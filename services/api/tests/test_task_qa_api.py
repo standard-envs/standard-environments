@@ -794,6 +794,7 @@ async def test_idle_stream_rechecks_on_interval_and_before_delivery(
 
     from ge_api.routers import task_qa_sessions as task_qa
     from ge_api.services.identity import DatabasePrincipalRepository
+    from ge_api.services.task_qa_wakes import task_qa_wakes
 
     row, _ = qa
     session_id = UUID(row["session_id"])
@@ -814,15 +815,15 @@ async def test_idle_stream_rechecks_on_interval_and_before_delivery(
     principal = await DatabasePrincipalRepository.read_principal(session, ADMIN)
     authorize = AsyncMock(wraps=task_qa.session_for)
     monkeypatch.setattr(task_qa, "session_for", authorize)
-    monkeypatch.setattr(task_qa.asyncio, "sleep", AsyncMock())
     clock = [0.0]
     monkeypatch.setattr(task_qa, "monotonic", lambda: clock[0], raising=False)
     response = await task_qa.stream(
         session_id, request, principal, after=0, last_event_id=None
     )
-    for tick in range(20):
-        clock[0] = float(tick)
+    for seconds in (0, 15, 30, 45, 60, 75):
+        clock[0] = float(seconds)
         assert await anext(response.body_iterator) == ": heartbeat\n\n"
+        task_qa_wakes.wake_all()
     assert authorize.await_count == 2
     session.add(
         TaskQaEvent(

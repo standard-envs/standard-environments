@@ -23,6 +23,7 @@ import sys
 from collections.abc import Awaitable, Callable, Iterable, Mapping
 from contextlib import nullcontext
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -154,10 +155,18 @@ def _build_spec(
     )
 
 
-def stage_images(images: dict[str, str], *, docker: str = "docker") -> None:
-    """Pull each registry digest and tag names that are not digest references."""
+def stage_images(
+    images: dict[str, str],
+    *,
+    docker: str = "docker",
+    login: Callable[[], None] | None = None,
+) -> None:
+    """Pull each registry digest and tag names that are not digest references;
+    *login* runs before each pull, because a registry token lasts about an hour."""
     validate_digest_aliases(images)
     for local, remote in sorted(images.items()):
+        if login is not None:
+            login()
         subprocess.run([docker, "pull", "--quiet", remote], check=True, timeout=1800)
         if "@" not in local:
             subprocess.run([docker, "tag", remote, local], check=True, timeout=60)
@@ -508,8 +517,14 @@ def main(argv: list[str] | None = None) -> int:
     from ge_core.gcp_batch.objects import GcsNamedObjectStore
 
     secret = _load_secret_from_env(os.environ)  # type: ignore[arg-type]
-    if args.registry_host:
-        _docker_login_artifact_registry(args.registry_host)
+    stage = (
+        partial(
+            stage_images,
+            login=partial(_docker_login_artifact_registry, args.registry_host),
+        )
+        if args.registry_host
+        else stage_images
+    )
 
     named = GcsNamedObjectStore(args.bucket, project=args.project)
 
@@ -533,6 +548,7 @@ def main(argv: list[str] | None = None) -> int:
             stop=stop,
             runner_image=args.runner_image,
             source_build_gcp_registry_host=args.registry_host,
+            stage=stage,
         )
 
     done = asyncio.run(_run())

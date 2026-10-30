@@ -345,7 +345,7 @@ it("uses one composer for questions and refinement objectives", async () => {
   vi.mocked(qa.qaRequest).mockImplementation(async (path, ...args) => {
     if (path.endsWith("/refinement-targets")) return [{ key: "prompts", prompt_workspace: true,
       paths: ["review/SKILL.md"], default_paths: ["review/SKILL.md"], label: "Prompts" }];
-    if (path.includes("/refinements/refresh")) return [];
+    if (path.includes("/refinements?")) return [];
     if (path.endsWith("/refinements")) return preparedRevision("Check evidence before proposing changes");
     return previous(path, ...args);
   });
@@ -374,7 +374,7 @@ it("restores the shared composer after a rejected refinement preparation", async
   vi.mocked(qa.qaRequest).mockImplementation(async (path, ...args) => {
     if (path.endsWith("/refinement-targets")) return [{ key: "prompts", prompt_workspace: true,
       paths: ["review/SKILL.md"], label: "Prompts" }];
-    if (path.includes("/refinements/refresh")) return [];
+    if (path.includes("/refinements?")) return [];
     if (path.endsWith("/refinements")) throw new Error("Current draft changed; retry");
     return previous(path, ...args);
   });
@@ -402,7 +402,7 @@ it("locks the composer action while preparing a refinement", async () => {
   vi.mocked(qa.qaRequest).mockImplementation(async (path, ...args) => {
     if (path.endsWith("/refinement-targets")) return [{ key: "prompts", prompt_workspace: true,
       paths: ["review/SKILL.md"], label: "Prompts" }];
-    if (path.includes("/refinements/refresh")) return [];
+    if (path.includes("/refinements?")) return [];
     if (path.endsWith("/refinements")) { await pending; return preparedRevision("Review evidence first"); }
     return previous(path, ...args);
   });

@@ -1,8 +1,9 @@
 ---
 title: Incorporating Evaluations and Refinement Loops for Non-Regressive Agentic Workflows
 dek: A code review workflow, the evaluations that grade it, and the refinement loop that keeps it from regressing, built and measured in four parts.
-published: 2026-10-13
-status: draft
+published: 2026-10-30
+status: published
+ogImage: /blog/og/evaluation-refinement-loops.png
 authors:
   - david
 topics:
@@ -53,29 +54,29 @@ import diagramLoop from "./diagram-ge-toml-loop.png";
    landing/README.md (Share images and syndication) records this. Only screenshots meant for the published post go here. */}
 
 <Aside title="TL;DR" collapsed>
-  General Environments (GE) is an app for testing AI agents of any kind (coding, research, computer use or chat) before a change to them ships. This article is one case study: the code review agents I built for GE itself, the tests that grade them, and what running those tests on ten models taught me.
+  General Environments (GE) helps individuals and teams evaluate and refine AI agents and workflows for the outcomes they want. This article is one case study: the code review agents I built for GE itself, the tests that grade them, and what running those tests on ten models taught me.
 
-  - **Price does not predict quality.** One round of the ten review tasks cost about $2 on the cheapest setting and $414 on the most expensive, and the most expensive was not the best.
-  - **A cheap model that thinks longer matched the best reviewer.** Luna at xhigh effort tied Haiku, the best reviewer per trial, on the answer key at a quarter of the cost: $0.42 a trial.
-  - **Extra context did not help.** Reviewers given a search index or a knowledge graph of the code found no measurably more bugs than reviewers that read the code themselves.
-  - **One attempt per task is not enough to rank models.** With five attempts at every task, and then a second judge from another model family, the ranking changed.
-  - **Reading the runs improves the tool.** GE Analyze read every trial and found a step that threw away real findings. Fixing that, and measuring the fix in the next round, is the refinement loop in the title.
+  - **Price does not predict quality.** One round of the ten review tasks cost about $2 with the cheapest model and effort combination and $414 with the most expensive, at API-equivalent rates. The most expensive did not score highest.
+  - **A cheaper model came close on the answer key.** On Part 3's five selected tasks, Luna at xhigh scored 0.42 against Haiku high's 0.46; five rounds could not resolve that gap. Luna cost about a quarter as much per trial: $0.42 against $1.63.
+  - **Extra context showed no measurable overall advantage.** Vector found 14 recorded bugs in VoiceOver, compared with 9 from the harness-tools-only arm, but its six-case F1 advantage was within the uncertainty; these studies do not establish a general benefit.
+  - **One attempt per task can misorder models.** With five attempts at every task and then a second judge from another model family, the ranking changed.
+  - **Reading the runs exposed a tool defect.** GE Analyze read every trial and found a step that threw away valid findings. The merge is fixed; its effect still needs a rerun.
 
   The terms these use are explained just below the four parts. To try it yourself, start at [Reproduce it](#reproduce-it).
 </Aside>
 
-Most companies are bringing AI into their organizations in one form or another. The pattern is becoming clear: instead of building one agent and making it the entire application, teams build agentic apps around a deterministic workflow that delivers a specific business outcome. Building an evaluation and refinement loop into those apps is what keeps them from regressing.
+General Environments (GE) is the application I have been building to evaluate and refine AI agents and workflows for specific outcomes, whether they support a business process or an individual's work. That includes agents for coding, research, computer use, conversation and other knowledge-work tasks. GE ships 258 open-source benchmarks across 12 domains, including software, cybersecurity, finance, law and medicine. It answers whether a change of model, prompt or harness made an agent better or worse, and what the change costs.
 
-General Environments (GE) is the application I have been building for the past two months to evaluate and improve AI agents: coding, research, computer-use and conversational agents alike. It ships 258 open-source benchmarks across 12 domains, including software, cybersecurity, finance, law and medicine. It answers whether a change of model, prompt or harness made an agent better or worse, and what the change costs. Agentic workflows run inside it as plugins, and I'll walk through one of them: a code review workflow, its evaluations and its refinement loop.
+Building GE quickly meant reviewing every change for code and security regressions. Paid review bots helped, but their subscriptions include only a handful of reviews, and usage-based overflow gets expensive. After I hit my monthly cap, I built a code-review pipeline for the platform.
 
-Building General Environments fast with minimal bugs meant running several code and security reviews on every change. A normal subscription to the review bots includes only a handful of reviews, and the overflow is billed by usage, which gets expensive fast. I am bootstrapped and cap my own monthly spend. After I blew through that cap, I decided a code review pipeline was mission critical for the platform, so I built my own.
+Evaluating that pipeline exposed a failure: two reviewers could report different problems on the same lines, and the merge treated them as duplicates and discarded one. GE Analyze traced the loss to the harness. I changed the merge to preserve both checked findings in one comment; the next evaluation has not run, so the recall effect remains an estimate. This case study shows how to evaluate an agent workflow, find a defect and measure a refinement.
 
-This article shows, on one real workflow, how to build evaluations for an agent, measure it and refine it without regressing. It also shows what each step costs. It builds that pipeline, then compares and evaluates it against the paid bots, in four parts:
+Agentic workflows run inside GE as plugins. This article follows one code-review workflow in four parts:
 
-- **Part 1** was by hand: Harbor on one machine, two models (Luna and Sol) and two kinds of grader, all on one small project. One grader checks recall against the bots' accepted comments; the other is an LLM judge scoring the whole review on four weighted 1-5 scales.
-- **Part 2** ran on General Environments and widened everything. It used more models and harnesses: Luna at five effort levels, Sol and Terra on Codex; Haiku and Sonnet on Claude Code, and Haiku again on Codex through OpenRouter; Grok 4.7 and its build-fast variant on Grok Build; Gemini Flash and Argon on Antigravity; and a self-hosted Nemotron 3.5 Lightning (Unsloth's `UD-Q4_K_XL` quant). It ran repeated trials of each task and put the LLM judge on every task. It also switched the code under review to General Environments itself. Its pull requests are larger, it changes daily, and each one collects several bot reviews, so it gives a harder and richer answer key than the first project.
-- **Part 3** went back to fewer tasks and more attempts: seven run groups, each with five attempts at every task on half the task set, to measure how steady the scores are, whether a fix to the reviewer's rules moved them, and whether the judge's ranking holds under a second judge from another model family.
-- **Part 4** starts the refinement loop: GE Analyze reads the latest runs for trends, and those trends become changes to the review team's own prompts.
+- **Part 1:** A hand-run study with Luna and Sol on a small project, scored by answer-key recall and a weighted LLM judge.
+- **Part 2:** The evaluation moves to GE, with more models and harnesses, repeated trials and an LLM judge on every task.
+- **Part 3:** Five attempts on half the tasks measure score stability, the rules fix and a second judge from another model family.
+- **Part 4:** GE Analyze reads the runs and guides changes to the review team's prompts.
 
 <Aside title="Terms used here" collapsed>
   - **Task:** one test case. Here it is a real pull request frozen before review, the instructions the agents get, and a grader that scores their review.
@@ -84,15 +85,15 @@ This article shows, on one real workflow, how to build evaluations for an agent,
   - **Reasoning effort:** how long a model may think before it answers, from low to max.
   - **Run group:** one model at one effort on one harness. Each row of a leaderboard is one.
   - **Trial and round:** a trial is one attempt at one task. A round is one attempt at every task.
-  - **Answer key and recall:** a task's answer key lists the bugs a review should find. Recall is the share of them it found.
+  - **Answer key and recall:** a task's answer key records known bugs a review should find; it is not necessarily a complete inventory. Recall is the share of recorded bugs it found.
   - **LLM judge:** a second model that reads the review and the code, then rates the review on four 1-5 scales.
   - **Mean score and pass@k:** the mean score averages every trial, so a review that finds half the key counts as 0.5. pass@k counts only perfect scores: the share of tasks where at least one of k attempts scored 1.0.
   - **Refinement loop:** reading the results, changing the agents' prompts or code, and rerunning to check that the change helped. Unlike reinforcement learning, it retrains no model.
 </Aside>
 
-Running every eval on every model turned out to be expensive, so part of the work is finding the most economically viable set of tasks and models. Group 1 of Part 2 alone cost about $1,434 across 319 trials, and one round of its ten tasks ranged from about $2 to $414:
+Running every eval on every model gets expensive. Group 1 alone cost about $1,434 at Harbor's API-equivalent rates across 319 trials, not in subscription charges; one round of its ten tasks ranged from about $2 to $414:
 
-| Run group | One round of ten tasks | Mean recall |
+| Run group | One round of ten tasks (API-equivalent, not billed) | Mean recall |
 | --- | --- | --- |
 | gpt-6-luna · medium | $2.10 | 0.17 |
 | gpt-6-luna · xhigh | $4.27 | 0.30 |
@@ -102,19 +103,19 @@ Running every eval on every model turned out to be expensive, so part of the wor
 | grok-4.7 · xhigh | $195.08 | 0.34 |
 | grok-4.7-build-fast · xhigh | $414.24 | 0.37 |
 
-The most expensive run group was not the best, and the best was not the cheapest. None comes near 1.0, and none should be expected to. A 1.0 means catching every bug in the answer key. Each key holds the comments several paid review bots left on that pull request, the ones I accepted and fixed. Haiku high caught 0.45 of them for $1.89 a trial.
+The most expensive run group was not the best, and the best was not the cheapest. None comes near 1.0, and none should be expected to. A 1.0 means matching every issue recorded in the answer key, not proving that every bug in the code was found. Each GE key holds comments several paid review bots left on that pull request, limited to the ones I accepted and fixed; it is a record of known issues, not a complete inventory. Haiku high matched 0.45 of them for $1.89 a trial.
 
-The review action and the first part's experiments, evals and results are in the [code\_review repository](https://github.com/davidbzyk/code_review). The second part's tasks stay private, because they contain General Environments' code and the bots' comments on it; their numbers are reported here.
+The review action and Part 1's experiments, evals and results are in the [code\_review repository](https://github.com/davidbzyk/code_review). Part 2 uses private General Environments code and bot comments, so its task snapshots and raw runs are not public; aggregate numbers are reported here.
 
 <Figure caption="Group 1's leaderboard in General Environments on Oct 22, ranked by mean score. One round of the ten tasks cost $4.27 on Luna xhigh and $414.24 on grok-4.7-build-fast, and the most expensive run group was not the best. The pass@1 to pass@5 columns count only perfect scores. Nearly all of those came on one easy task, ge-x540, so most rows read 10%, one task in ten. Mean score is the column to compare." source="General Environments, GE Code Review benchmark, Group 1">
   <a href={appLeaderboard.src}><img src={appLeaderboard.src} width={appLeaderboard.width} height={appLeaderboard.height} alt="Leaderboard table with columns for rank, model, harness and version, reasoning, mean score, rounds, tasks, tokens per round, completion time per round, cost per round and pass@1 to pass@5. claude-haiku-5-5 on claude-code at high ranks first with a mean score of 0.4536 and $18.92 a round; grok-4.7-build-fast at xhigh ranks second with 0.3681 and $414.24 a round." loading="lazy" decoding="async" /></a>
 </Figure>
 
-<p class="smallNote">A note on the examples. Some of the most compelling ones come from General Environments itself: a fast-moving Python and TypeScript monorepo with real users, reviewed by six paid bots and my own pipeline on every pull request. GE is the platform I'm building, so its repository stays closed. Its pull request numbers, results and eval runs appear here as they happened, but the links will not open for you. VoiceOver, written in Rust, Python, Svelte and TypeScript, is the fully public twin: every case, key and score is in the repository, so you can check my work and rerun it. The reviewers are not tied to one language. These two repositories are where they were measured.</p>
+<p class="smallNote">Some of the strongest examples come from General Environments, a fast-moving Python and TypeScript monorepo reviewed by six paid bots and my pipeline on every pull request. Its source snapshots, bot comments and raw eval runs are private; this article reports aggregate results. VoiceOver, written in Rust, Python, Svelte and TypeScript, is the public counterpart: every case, key and score is in the repository, so you can check the work and rerun it. The reviewers are not tied to one language; these are the two repositories where they were measured.</p>
 
 ## Building the code review pipeline
 
-Short version: I tested three common ways to give review agents context about a codebase: a vector index of the repository, a curated knowledge graph, and the agents' own context, where each agent reads and searches the code itself up to its context limit. The two context stores did not find more bugs. Agents working from their own context did as well, with nothing to build or serve, so that is what the shipped pipeline uses. The public repository keeps all three, so any of them can be rerun: the vector engine is in `src/context_engine/` and the knowledge notes in `research/okf-notes/`.
+Before measuring the full review pipeline, I compared harness tools, a vector index and OKF notes to see whether extra context improved reviews. The studies below report that comparison.
 
 ### The team
 
@@ -132,27 +133,25 @@ Over about two weeks I tried a handful of open-source code and security review p
 
 Each skill's `CITATIONS.md` traces every passage, line by line, to the plugin it came from and says whether it was changed. The [full source list](https://github.com/davidbzyk/code_review/blob/main/src/plugin/provenance/SOURCES.md) includes Every's [Compound Engineering](https://github.com/EveryInc/compound-engineering-plugin), Addy Osmani's [agent-skills](https://github.com/addyosmani/agent-skills), [brooks-lint](https://github.com/hyhmrright/brooks-lint), Cursor's [plugins](https://github.com/cursor/plugins), the [antigravity-awesome-skills](https://github.com/sickn33/antigravity-awesome-skills) collection, [Claude-BugHunter](https://github.com/elementalsouls/Claude-BugHunter), Anthropic's official Claude Code plugins, and Seth Hobson's claude-code-workflows.
 
-The two studies below were the early, initial experiments. Both used GPT-6 Luna (`gpt-6-luna`) at high reasoning effort through the Codex CLI: an affordable, capable model that Part 1 later compares with a stronger one.
+The two studies below were the initial experiments. Both used GPT-6 Luna (`gpt-6-luna`) at high reasoning effort through the Codex CLI: an affordable, capable model that Part 1 later compares with a stronger one.
 
 ### Three kinds of context
 
 GE runs on a graphed version of Google's Open Knowledge Format (OKF): curated notes about the architecture, interfaces, domains and deployment, linked into a graph. I also wanted to know how a vector database holds up as an application keeps growing. So every review ran in one of three arms. Each arm's reviewers got the same review instructions plus one paragraph on how to gather context, kept in `src/review_core/context/providers.toml`:
 
-- **Own context:** no store and no extra command. Each reviewer reads every changed line, then the code around it: the whole function or class, its callers and callees (found by searching the repository's text for their names) and the tests that cover it. What it learns sits in its own context window, up to the model's limit.
+- **Harness tools only:** no separate context engine or index. Each reviewer uses its harness's file and search tools to read every changed line and gather the surrounding code: the whole function or class, its callers and callees (found by searching the repository for their names), and the tests that cover it. The agent gathers this code context in the model's available context window.
 - **Vector:** the reviewers also get a search command over a vector database of the repository: `search "<words>"` for a question and `related <path>` for a file. They are told to look for how the changed code is used elsewhere, for code that resembles it and for the codebase's conventions, then open the files the results name. The index uses LanceDB, text-embedding-3-large (3,072 dimensions), full-text search and reciprocal-rank fusion, with code chunked along syntax boundaries into pieces of at most 80 lines (`src/context_engine/`).
 - **OKF:** the curated notes sit in an `okf/` folder at the top of the repository, and the reviewers read them with their ordinary file tools: start at its README, find the notes that cover the changed files, and follow them to the code they name (`research/okf-notes/` has the VoiceOver set).
 
 In every arm a finding has to come from the code itself, never from a search result or a note alone.
 
-<p class="smallNote">Speed per arm, the time to build each store and the time per review, will be added here.</p>
-
 ### How to read the numbers
 
 | Metric | What it measures | Why it matters |
 | --- | --- | --- |
-| Recall | Of the real bugs in the answer key, the share the review found | A missed bug ships. This is the number that protects production. |
-| Precision | Of the findings the review posted, the share that were real bugs | Every false finding costs a developer time to read and dismiss. Low precision teaches people to ignore the bot. |
-| F1 | One score that balances recall and precision (their harmonic mean) | It stops a reviewer from winning by flooding (high recall, low precision) or by staying silent (high precision, low recall). |
+| Recall | Of the recorded bugs in the answer key, the share the review found | It measures coverage of known issues, not every bug in the code. |
+| Key precision | Of the findings the review posted, the share that matched a recorded bug | The keys are incomplete, so an unmatched finding may still be valid. This measures agreement with known issues, not all finding validity. |
+| F1 | One score that balances key recall and key precision (their harmonic mean) | It balances coverage of recorded issues against the share of findings the key confirms; unmatched findings lower key precision, though they may still be valid. |
 | Macro average | Each case scored on its own, then averaged | A large change with many bugs cannot drown out the small ones. |
 | Findings kept per PR | How many findings survive validation and get posted | The developer's reading load per review. |
 | Billed input tokens | Input the provider actually charges for, excluding cached re-reads | The real cost of a review. Total tokens overstate it about thirtyfold. |
@@ -164,42 +163,42 @@ The formulas, and how each interval is computed, are at the end in [How the numb
 
 The ground truth came from the bots I was already paying for. Six commercial reviewers (Codex, Greptile, CodeRabbit, Devin, Graphite and Gitar) had left comments on 28 merged GE pull requests. The 111 comments I had accepted and acted on became the golden responses. An LLM judge, following the Martian Code Review Bench method, asked one question per finding: does it state the same underlying issue as a golden response? That made 84 reviews: 28 pull requests, three arms, one run each.
 
-| Arm | Recall | Precision | Findings kept per PR | Billed input per run |
+| Arm | Recall | Key precision | Findings kept per PR | Billed input per run |
 | --- | --- | --- | --- | --- |
-| Own context | 32/111 (29%) | 15% | 6.5 | 0.87M tokens |
+| Harness tools only | 32/111 (29%) | 15% | 6.5 | 0.87M tokens |
 | vector | 29/111 (26%) | 17% | 5.0 | 0.94M tokens |
 | OKF | 31/111 (28%) | 14% | 6.8 | 1.03M tokens |
 
-Context did not help. Pull request by pull request, own context beat vector on 5, lost on 2 and tied on 20 (sign test p = 0.45). OKF cost about 19% more billed input than own context for the same recall.
+The harness-tools-only arm beat vector on 5 pull requests, lost on 2 and tied on 20 (sign test p = 0.45). OKF cost about 19% more billed input than the harness-tools-only arm for similar recall.
 
 Three other things stood out:
 
-- **Variance beats context.** Only 17 of the 111 issues were found by all three arms, but 46 (41%) were found by at least one. Running the same own-context review twice and merging the results may buy more than any context store.
-- **Noise sits in a few reviewers.** Compliance kept 168 findings that matched only 4 golden responses. Dropping it alone lifts precision from 15% to 23% and costs one golden response. The correctness and language reviewers did most of the real work, at 32 to 57% precision.
+- **Variance beats context.** Only 17 of the 111 issues were found by all three arms, but 46 (41%) were found by at least one. Running the same harness-tools-only review twice and merging the results may buy more than any context store.
+- **Most unmatched findings came from one reviewer.** Compliance kept 168 findings that matched only 4 golden responses. Dropping it alone lifts key precision from 15% to 23% and costs one golden response. The correctness and language reviewers had the highest key-match rates, at 32 to 57% key precision.
 - **Billed tokens are the honest number.** A run reads 27 to 35 million tokens, but about 97% of that is cached re-reading of the agents' own growing conversations. Billed input is under 1 million per run. Quoting total tokens overstates the cost about thirtyfold.
 
-Against the paid bots, the team found about a quarter of what all six raised together. That is not a replacement yet, though it does find real bugs they miss.
+Against the paid bots, the team matched about a quarter of the issues all six raised together. That is not a replacement yet; it did surface some accepted bugs the paid reviewers had not raised.
 
 ### Study 2: a pre-registered replication on VoiceOver
 
 One private repository proves little, so I repeated the study on VoiceOver, an open-source app of mine. This time I froze the answer key on 2026-10-06, before any arm was scored. Six real changes (480 to 3,227 changed lines, each reviewed whole) hold 44 counted bugs. A deterministic matcher scored the findings, with macro F1 as the headline and a paired bootstrap over cases.
 
-| Arm | Precision | Recall | Macro F1 | F1 vs own context (95% interval) | Findings | Bugs found (of 44) |
+| Arm | Key precision | Recall | Macro F1 | F1 vs harness tools only (95% interval) | Findings | Bugs found (of 44) |
 | --- | --- | --- | --- | --- | --- | --- |
-| Own context | 0.31 | 0.22 | 0.243 | — | 36 | 9 |
+| Harness tools only | 0.31 | 0.22 | 0.243 | — | 36 | 9 |
 | vector | 0.25 | 0.32 | 0.277 | +0.033 (−0.109 to +0.144) | 59 | 14 |
 | OKF | 0.24 | 0.26 | 0.240 | −0.003 (−0.152 to +0.136) | 63 | 12 |
 
-Precision, recall and F1 are macro averages over the six cases. On the five development cases, used only for tuning, F1 was own context 0.352, vector 0.487 and OKF 0.399.
+Key precision, recall and F1 are macro averages over the six cases. The key is not a complete inventory, so an unmatched finding may still be valid; the matcher only measures whether it agrees with a recorded issue. On the five development cases, used only for tuning, F1 was harness tools only 0.352, vector 0.487 and OKF 0.399.
 
-Same answer: no measurable gain. Vector found the most bugs (14 of 44) but also wrote the most noise (59 findings against own context's 36). Own context was the most precise. More context bought more findings, not better ones. Everything is public and reproducible in `research/`: the exact trees the reviewers saw, the frozen keys, the OKF notes, every run's findings and the scores.
+On the six holdout cases, vector matched the most recorded bugs (14 of 44) and produced the most findings (59, against 36 from the harness-tools-only arm); harness tools only had the highest key precision. The frozen key is not complete, and the matcher cannot establish whether findings outside it were valid, so the extra findings cannot be called false positives. Everything is public and reproducible in `research/`: the exact trees the reviewers saw, the frozen keys, the OKF notes, every run's findings and the scores.
 
-<Figure caption="Neither vector search nor OKF notes beat the agents' own context. Study 1: GE, 28 PRs, 111 known issues. Study 2: VoiceOver, 6 holdout cases, paired bootstrap intervals." source="davidbzyk/code_review, research/" sourceHref="https://github.com/davidbzyk/code_review/tree/main/research">
-  <Chart kind="bars" data={study1} title="Study 1: known issues found" value="found" max="total" highlight={(r) => r.arm === "Own context"} text={(r) => `${r.found} of ${r.total}`} />
-  <Chart kind="intervals" data={study2} title="Study 2: F1 change against own context, 95% interval" estimate="delta" low="low" high="high" domain={[-0.2, 0.2]} ticks={[-0.2, -0.1, 0, 0.1, 0.2]} tickFormat={(v) => signed(v, 1)} reference={0} referenceLabel="own context" text={(r) => signed(r.delta)} />
+<Figure caption="Study 1: GE, 28 PRs and 111 recorded issues. Study 2: VoiceOver, six holdout cases and paired bootstrap intervals." source="davidbzyk/code_review, research/" sourceHref="https://github.com/davidbzyk/code_review/tree/main/research">
+  <Chart kind="bars" data={study1} title="Study 1: known issues found" value="found" max="total" highlight={(r) => r.arm === "Harness tools only"} text={(r) => `${r.found} of ${r.total}`} />
+  <Chart kind="intervals" data={study2} title="Study 2: F1 change against harness tools only, 95% interval" estimate="delta" low="low" high="high" domain={[-0.2, 0.2]} ticks={[-0.2, -0.1, 0, 0.1, 0.2]} tickFormat={(v) => signed(v, 1)} reference={0} referenceLabel="0" text={(r) => signed(r.delta)} />
 </Figure>
 
-The vector arm also costs something own context never will: an index to build (the GE repository needs about 25 million embedding tokens), store, serve and keep fresh. With no measured gain, own context wins.
+Neither study found a measurable advantage for extra context in this workflow. Harness tools alone were the simpler choice; the vector index also takes about 25 million embedding tokens to build for GE, plus storage, serving and upkeep.
 
 ## Building evals
 
@@ -327,7 +326,7 @@ The `-llm-judge` versions of the six ran on 2026-10-13, one trial each, with the
 
 ## Part 2: on the platform
 
-Part 2 moved everything onto General Environments, with many more models, and took its cases from GE's own pull requests. Any eval suite gets onto the platform the same way, as long as its evals are Harbor tasks. Each task is a folder of its own files: a `task.toml`, an instruction, an environment and its tests. A `ge.toml` file in the repository then tells GE where those tasks are and how to rebuild them, even when they share the repository with the code they test. These share the General Environments monorepo. GE imports each `ge.toml` as a benchmark of its own and runs it across models. A prompt changed in the Prompts tab goes back to the repository as a pull request, and merging it starts the next round.
+Part 2 moved the evaluations onto General Environments, compared more models, and used cases from GE's own pull requests. Any eval suite gets onto the platform the same way, as long as its evals are Harbor tasks. Each task is a folder of its own files: a `task.toml`, an instruction, an environment and its tests. A `ge.toml` file in the repository then tells GE where those tasks are and how to rebuild them, even when they share the repository with the code they test. These share the General Environments monorepo. GE imports each `ge.toml` as a benchmark of its own and runs it across models. A prompt changed in the Prompts tab goes back to the repository as a pull request, and merging it starts the next round.
 
 <Figure caption="How an eval suite joins GE and keeps improving. The ge.toml shown is the code-review plugin's, shortened." source="General Environments, packages/plugins/code-review/ge.toml">
   <a href={diagramLoop.src}><img src={diagramLoop.src} width={diagramLoop.width} height={diagramLoop.height} alt="Hand-drawn diagram titled Bring your own Harbor evals: one file connects them. On the left, your repo: packages/plugins/code-review/ with src/plugin/skills/ (prompts), generator/, evals/team-tasks/ (Harbor tasks) and ge.toml, marked connects them to GE. The ge.toml shown has schema = 1, a [generate] command and output, a [pipeline] digest_command, and [prompts] skills and mirrors. Arrows run in a loop: connect to Import evals (every ge.toml becomes a benchmark of its own), launch to Run groups (Luna, Sol, Haiku, Sonnet, Grok, Gemini, Nemotron), trials to GE Analyze (reads every trial and names the trends), what to try next to the Prompts tab (edit a skill in the app, run it against the committed one), and a pull request back to the repo. In the middle: merge it, and the loop starts over." loading="lazy" decoding="async" /></a>
@@ -381,7 +380,7 @@ How to read it:
 
 - **Click a column header to sort.** Each dollar amount is coloured against its column's median. Cheaper is green, deepening toward the cheapest; dearer is pink, deepening to full red at the most expensive. The median cell has no colour. The distance is measured in ratios, not dollars, so ten times the median is as far above as a tenth is below.
 - **The interval is over the ten cases.** Each case's trials are averaged, then the ten case means are resampled ([the math](#part-2-the-interval-on-each-run-group)). It is wide because the cases differ far more than the models do: `ge-x540` is solved by almost everyone, `ge-x632` by almost no one.
-- **Cost per 0.1 recall is the column that matters.** The advertised price per token says nothing about cost per bug found. A model that runs more turns, reads more files or writes more tokens can cost more per trial than a model with a higher price, and a model that finds nothing costs infinitely much per bug.
+- **Cost per 0.1 recall is the column that matters.** The advertised price per token says nothing about cost per known issue found. A model that runs more turns, reads more files or writes more tokens can cost more per trial than a model with a higher price, and a model that finds no known issues has an infinite cost per known issue found.
 - **The two time columns use different units.** Median agent time is one trial's agent phase in minutes and seconds, so 61:18 is just over an hour. Summed wall time is hours and minutes for every trial run one after another, which is how GE's leaderboard reports it. grok-4.7-build-fast at xhigh took 11 hours 36 minutes for ten trials.
 
 <Figure caption="Group 1, every run group: mean recall with its 95% interval, against cost per trial. Blue marks the cost-efficient frontier, where no cheaper run group scores higher. Hover a point for its numbers." source="GE Analyze exports, Group 1 (answer-key cases)">
@@ -407,7 +406,7 @@ How to read it:
 - **claude-sonnet-5-5 high · claude-code 2.1.296 · v4 · 10 trials · 0.34 · $5.46.** Nearly three times Haiku's cost per trial for a lower score. The bigger Claude did not buy more recall here.
 - **gpt-6.1-sol medium · codex 0.162.1 · v4 · 10 trials · 0.31 · $3.19.** The reference point for Luna. Sol is the most frugal writer in the group, 30 thousand output tokens a trial. It still costs seven times what Luna at xhigh costs, because its tokens are priced higher.
 - **gpt-5.6-terra xhigh · codex 0.163.0 · v8 · 10 trials · 0.30 · $10.08.** Luna xhigh's score at 23 times its cost. Planned as 100 trials across both groups, it has 13 graded: a runner-image preparation failure ended most of its early jobs, and ten of the 13 are here.
-- **gpt-6-luna xhigh · codex 0.162.1 and 0.163.0 · v4 and v8 · 86 trials · 0.30 · $0.43.** The same score as Sol on the same tasks, at about a seventh of the cost. Luna gets there by working longer: 386 turns a trial against Sol's 192, each of them cheap. Its 86 trials span two task versions and two Codex releases, more trials than any other run group in the benchmark.
+- **gpt-6-luna xhigh · codex 0.162.1 and 0.163.0 · v4 and v8 · 86 trials · 0.30 · $0.43.** Similar average recall to Sol on the same tasks, at about a seventh of the cost. Luna uses 386 turns a trial against Sol's 192. Its 86 trials span two task versions and two Codex releases, more trials than any other run group in the benchmark.
 - **gpt-6-luna max · codex 0.162.1 and 0.163.0 · v8 · 50 trials · 0.29 · $0.47.** The same recall as xhigh for a few cents more a trial: on this key, max effort buys nothing over xhigh. It also holds the one perfect review outside `ge-x540`, below.
 - **claude-sonnet-5-5 medium · claude-code 2.1.299 · v4 · 10 trials · 0.28 · $3.44.** The fastest trial in the group (7 minutes median). Dropping Sonnet from high to medium cost 0.06 of recall and saved 37% per trial.
 - **grok-4.7 low · grok-build 1.0.62 · v8 · 10 trials · 0.28 · $7.10.** Sonnet-medium territory at twice Sonnet medium's cost.
@@ -424,7 +423,7 @@ How to read it:
 
 #### What Group 1 says
 
-- **Luna xhigh matches Sol on recall for a seventh of the price.** Paired by case, Luna xhigh's run group minus Sol's is −0.01 (95% CI −0.16 to +0.13), and Luna max's −0.02 (−0.15 to +0.11). Luna is ahead on seven cases and Sol on three. At $0.43 against $3.19 a trial, Luna xhigh finds a tenth of the key for $0.14; Sol needs $1.04.
+- **Luna xhigh and Sol have similar average recall.** Paired by case, their mean difference is −0.01 (95% CI −0.16 to +0.13); Luna costs $0.43 versus Sol's $3.19 per trial. The comparison has uneven evidence: Luna's 86 trials span task versions v4 and v8 and two Codex releases, while Sol has ten trials on v4.
 
 <Figure caption="Group 1: per-case recall for the Luna xhigh and Sol medium run groups, each case averaged over every graded trial: 89 for Luna xhigh by Oct 26, three more than the Oct 22 export in the table above, and one per case for Sol. The two models trade cases rather than one dominating." source="GE trial records, Group 1, as of Oct 26">
   <PlotFigure data={lunaSolCases} title="Luna and Sol win different cases and tie overall" legend={[{ label: "Luna xhigh ($0.43 a trial)", color: colors.ACCENT }, { label: "Sol medium ($3.19 a trial)", color: colors.SECOND }]} spec={dumbbell({ col: "luna_xhigh", name: "Luna xhigh", color: colors.ACCENT }, { col: "sol_medium", name: "Sol medium", color: colors.SECOND }, "Recall")} />
@@ -440,10 +439,9 @@ How to read it:
   <a href={appGeD02.src}><img src={appGeD02.src} width={appGeD02.width} height={appGeD02.height} alt="Table of completed graded runs on task code-review-team/ge-d02 v8, 29 graded trials. Rows: Oct 22, gpt-5.6-terra xhigh, best grade 0.00, $5.77; Oct 21, gpt-6-luna xhigh, 0.33, four trials, $0.23; Oct 20, gpt-6-luna max, 1.00, pass@1 50%, pass@2 100%, two trials, $0.26; Oct 20, grok-4.7-build-fast xhigh, 0.00, $32.51." loading="lazy" decoding="async" /></a>
 </Figure>
 
-- **Haiku is the best reviewer per trial, and good value.** 0.45 at $0.42 per 0.1 recall. Only Luna is cheaper per point, at every effort level, and every Luna setting scores lower.
-- **Price per token does not predict cost per bug.** grok-4.7-build-fast costs twice grok-4.7 at the same effort for the same recall. Gemini Flash, sold for cheap work, ran more turns than any other model and cost $6.65 per 0.1 recall. Argon at low effort cost $25.75.
-- **Effort is not free and not linear.** Luna goes 0.09, 0.17, 0.18, 0.30, 0.29 from low to max: the jump is between high and xhigh, and max buys nothing more.
-- **Time is a cost too.** Grok xhigh and Argon high both run over 90 minutes a trial. A review that takes an hour and a half per pull request is not one you put in CI, whatever it scores.
+- **Haiku has the highest observed recall, but only one trial per case.** Its mean is 0.45, with a 95% interval of 0.27 to 0.64; Part 3 tests that lead with five attempts on selected tasks.
+- **Token price and effort do not translate linearly into cost or recall.** For example, fast Grok costs twice as much as Grok at the same effort for the same recall; Luna's largest gain is from high to xhigh, with no further gain at max.
+- **Time is a practical cost.** Grok xhigh and Argon high each take more than 90 minutes per trial, too long for many CI review loops.
 
 <Aside title="Why so few Claude runs">
   Group 1 has three Claude run groups, Haiku high and Sonnet at high and medium, with one run each: 30 of its 319 trials. Group 2 has only Haiku high. I would have run more. Every agent here runs on my own subscriptions, and I already spread my work across two Claude accounts and still run out of usage. Each Claude benchmark run uses the same allowance as the sessions I build with.
@@ -514,10 +512,8 @@ Sol did not run in Group 2, so the Luna-against-Sol comparison exists only on th
 
 #### What Group 2 says
 
-- **Haiku leads, and is expensive for the job.** 0.63 at $1.86 a trial. Luna max gives 0.56 at a quarter of the cost; Haiku costs $0.30 per 0.1 of judge reward against Luna max's $0.08.
-- **Luna max scores above the expensive models.** It beats Argon high, both Grok xhigh runs and Gemini Flash, each of which costs 20 to 72 times as much per trial.
-- **The judge is lenient and compresses the field.** Every run group scored 0.09 to 0.37 higher on the judge than on the key. Leaving out Nemotron, the spread shrank from 0.04–0.45 to 0.35–0.63. The weakest models gained the most: Gemini Flash +0.37, Argon low +0.31, Luna low +0.31.
-- **The judge still ranks like the key.** Across the 15 run groups that ran in both groups, the rank correlation between judge reward and recall is 0.80. The order mostly holds; the distances do not.
+- **Haiku's top judge score needs an independent check.** It leads at 0.63, but it was also the judge; Luna max scores 0.56 at a quarter of the cost. Part 3 regrades the reviews with a judge from another model family.
+- **The judge compresses scores while mostly preserving rank.** Across the 15 run groups present in both groups, reward and recall have a rank correlation of 0.80. Excluding Nemotron, the score spread narrows from 0.04–0.45 on the key to 0.35–0.63 on the judge, which raises the weakest run groups most.
 
 <Figure caption="Each dot is one run group. Across is its answer-key recall in Group 1; up is its judge reward in Group 2. On the diagonal line the two scores would be equal. Every dot sits above it, and the stroke from the line up to a dot is how much more the judge gave that run group than the key did." source="GE Analyze exports, Groups 1 and 2">
   <PlotFigure data={judgeKey} title="The judge scores every run group above its recall, and lifts the weakest most" spec={judgeVsKey({ "Haiku high": [8, 4, "start"], "Terra xhigh": [-8, -9, "end"], "Luna max": [-8, 4, "end"], "Flash high": [8, 4, "start"], "Argon low": [8, 4, "start"], "Grok 4.7 fast xhigh": [8, 4, "start"], "Nemotron 30B": [8, 4, "start"], "Luna low": [8, 4, "start"] }, ["Haiku high", "Flash high", "Argon low", "Nemotron 30B"])} />
@@ -592,7 +588,7 @@ The rest were mostly habits: checks the reviewers skipped on several tasks, such
 
 ## Part 3: testing what Part 2 found
 
-Part 2 left me with a shortlist and four doubts. The shortlist was two models: Luna on Codex, which matched Sol's recall at a seventh of the price and was the cheapest per point at every effort, and Haiku on Claude Code, the best reviewer per trial. The doubts were about how far to trust that:
+Part 2 left me with a shortlist and four doubts. The shortlist was two models: Luna on Codex, which had similar average recall to Sol at a seventh of the price and was the cheapest per point at every effort, and Haiku on Claude Code, which had the highest observed recall from one trial per case. The doubts were about how far to trust that:
 
 - **The ranking.** Most run groups ran once per task, which gives a first ordering, not a settled one. Haiku high's lead rested on ten trials, one per case.
 - **The effort step.** Luna's recall jumped between high and xhigh and went flat at max, but most effort levels had only one to five trials per task.
@@ -688,7 +684,7 @@ On that scale the two models' best steps look alike. Luna's high-to-xhigh step a
 
 The judge rises at both ends, Luna from 0.49 to 0.56 and Haiku from 0.51 to 0.60, but no single step between neighbouring efforts clears the noise; the largest, Luna high to xhigh, reaches t = 2.02.
 
-Across the two models, the top of each sweep ties on the answer key: Haiku high 0.46 against Luna xhigh 0.42 is a difference five rounds cannot resolve. Luna costs a quarter as much per trial ($0.42 against $1.63). On the judge, Haiku high leads by about 0.05, which five rounds cannot separate from Luna max (t = 2.13) or Luna xhigh (t = 1.88), and a second judge reverses that lead (see "A second judge" below).
+Across the two models, the answer-key means are close: Haiku high is 0.46 against Luna xhigh at 0.42, a difference five rounds cannot resolve. Luna costs a quarter as much per trial ($0.42 against $1.63). On the judge, Haiku high leads by about 0.05, which five rounds cannot separate from Luna max (t = 2.13) or Luna xhigh (t = 1.88), and a second judge reverses that lead (see "A second judge" below).
 
 ### Did the fix move the scores?
 
@@ -720,7 +716,7 @@ That is a result in itself. The reviewer now reads the rules, but neither grader
 
 ### How steady is one run group?
 
-A task's five attempts run side by side, so "round three" is just the third attempt. The honest measure of run-to-run spread is how far one task's five scores scatter. On the answer key that is 0.12 to 0.19; on the judge, 0.06 to 0.09. The judge is about twice as steady. That spread includes the judge's own wobble: no trial was graded twice by the same judge, so how much of it is the judge and how much the review is not separated here.
+A task's five attempts run side by side, so "round three" is just the third attempt. The observed run-to-run spread is how far one task's five scores scatter. On the answer key that is 0.12 to 0.19; on the judge, 0.06 to 0.09. In these trials, judge-score spread was about half as large. No trial was graded twice by the same judge, so the spread includes both judge and review variation; the two cannot be separated here.
 
 That spread sets what five rounds can resolve. Two run groups need to differ by roughly 0.16 on the answer key, or 0.08 on the judge, before five rounds each tell them apart. Most gaps between neighbouring efforts are smaller than that.
 
@@ -761,22 +757,15 @@ The last doubt is the judge. Haiku judged every judge trial, so Haiku's lead was
 - **Luna is the stricter judge.** It scored 137 of 175 attempts below Haiku and 0.10 lower on average. Attempt by attempt, the two judges' scores correlate at 0.74, but much of that is the tasks' shared difficulty: within one task the correlation runs from 0.18 (ge-x632) to 0.76 (ge-d11).
 - **The ranking does not survive the swap.** Haiku's judge puts Haiku high first and Luna xhigh fourth; Luna's judge puts Luna xhigh first and Haiku high fourth, level with Luna medium. Only 11 of the 21 pairs of run groups keep their order.
 - **The judges split along family lines.** Swapping the Haiku judge for the Luna judge costs Haiku's reviews 0.15 and Luna's 0.06. The 0.08 difference between those two drops is far outside the noise (Welch's t = 5.4 over the run groups' rounds). Two judges cannot say which one is off: Haiku may favour Haiku's reviews, Luna may mark them down, or both. Each judge is also a model inside its own CLI, so the split belongs to the whole judge setup, not to the model family alone.
-- **The answer key calls it a tie.** It asks a narrower question, whether each finding matches a known bug, though Haiku answers that too, and it was not regraded with Luna. It already had Haiku high and Luna xhigh closer than five rounds can separate (0.46 against 0.42). Haiku's lead on the judge depended on which judge did the grading.
+- **The answer key does not resolve the gap.** It asks the narrower question of whether each finding matches a known bug. Haiku high's mean is slightly higher than Luna xhigh's (0.46 against 0.42), but five rounds cannot separate them, and Haiku's answer-key trials were not regraded with Luna. Its lead on the broader judge score depended on which judge did the grading.
 
 So one judge, from the same family as one of the reviewers it ranks, cannot be checked against itself. Two judges from different families, with their disagreement reported beside the score, at least show when a ranking depends on who grades.
 
-### What Part 3 says
-
-- **The rules fix did not show up in the scores.** On the judge, every Luna effort moved by less than five rounds can detect, and on the same five answer-key tasks Luna moved by 0.05 or less.
-- **Effort pays in one step.** Luna's answer key jumps at xhigh and is flat on either side of it; Haiku's jumps at medium.
-- **Luna xhigh ties Haiku high on the answer key at a quarter of the cost.** Haiku high's small lead on the judge is within the noise.
-- **The judge is twice as steady as the answer key,** and it never awards full marks.
-- **One attempt per task is not enough to rank.** Haiku high scored 0.63 on three tasks with one attempt each, and 0.35 with five.
-- **A second judge reorders the run groups.** With Luna judging, Luna xhigh comes first and Haiku high fourth. The gap between the two judges is 0.08 wider on Haiku's reviews than on Luna's.
+At five rounds, Luna xhigh is not distinguishable from Haiku high on the answer key, the second judge ranks Luna xhigh first, and it costs $0.42 per trial. That makes it a practical run group to refine in Part 4.
 
 ## Part 4: refining the harness
 
-Parts 1 to 3 measured the review team; Part 4 starts changing it. Part 3 settled which team to refine: Luna at xhigh. It ties Haiku high on the answer key at a quarter of the cost, comes first under the second judge, and costs $0.42 a trial. Everything below works from that run group's 50 trials, and from the three other Luna efforts beside it.
+Part 4 reads Luna xhigh's 50 trials, alongside the three other Luna efforts, to identify what to change in the review team.
 
 ### Reading the runs with GE Analyze
 
@@ -814,7 +803,7 @@ Opus's last two suggestions change how the team runs. One is half done already. 
 
 ### What comes next
 
-The merge fix ships without a paid re-run, so its recall gain stays an estimate here. The next Luna xhigh round measures it. The five habits then run as a Prompts comparison, edited prompts against committed ones in the same launch, so the merge fix and the habits each get their own number.
+The merge fix ships without a rerun, so its recall gain stays an estimate here. The next Luna xhigh round measures it. The five habits then run as a Prompts comparison, edited prompts against committed ones in the same launch, so the merge fix and the habits each get their own number.
 
 Fine-tuning is the obvious next step, and not this article's. The per-attempt failure types and the habits these reports recorded are the training signal it would start from, so a later article picks up from this analysis.
 
@@ -856,18 +845,10 @@ Put together, the pieces form a loop that grades the review tool on its own bugs
 
 Steps 1, 4 and 5 are proven. Today a person runs steps 2, 3 and 6. Making those automatic is the work in progress: the app writing the regenerated tasks into the same pull request as a prompt edit, and the platform rerunning the benchmark when the digest moves.
 
-<Aside title="Why the reviewer matters to me">
-  This article measures the model that reviews the code, not the one that writes it. On the writing side, my experience with `gpt-6-astra`, the model my Codex sessions plan and build with, has frankly been bad. One pull request can use up the whole usage window of a $200 Pro plan, and the work still arrives with a lot of regressions, even when I split it into pull requests of about a thousand lines.
-
-  That is not a measured result, and I have not benchmarked it here. It is the reason the review step is not optional in my workflow: the more code an agent writes per change, the more a reviewer has to catch before it merges.
-
-  Luna max did well as a reviewer, but I have not used it to write code in this repository yet. Whether it holds up as the builder is the subject of a follow-up article.
-</Aside>
-
 ## Reproduce it
 
 1. Import the code\_review repository into General Environments. Every task folder under `evals/` becomes part of one benchmark.
-2. Pick the agents, harnesses and models to compare, and ideally a judge from a different model family than the agent. The results above used the same family for both.
+2. Pick the agents, harnesses and models to compare, and ideally a judge from a different model family. Part 2 used Haiku as the main judge, including for Haiku reviews; Part 3 also regraded 175 attempts with Luna from another model family and reports that comparison.
 3. Launch the team tasks (`evals/team-tasks/`) on your subscription or API keys. Start with the six above, or their `-llm-judge` versions.
 4. Compare recall, the llm-judge scales, tokens and cost per task, and keep the cheapest setup that holds up.
 
@@ -886,24 +867,24 @@ Every trial's numbers are in the repository: `research/results/team-evals-2026-1
 
 Every score in this article comes from a few formulas. They are here so you can check them, not so you have to read them first.
 
-### Part 1: recall, precision and F1
+### Part 1: recall, key precision and F1
 
-A matcher pairs each finding with at most one key entry. A matched finding is a true positive (TP), an unmatched finding is a false positive (FP), and a key entry nothing matched is a false negative (FN). A second finding on an entry already matched counts as a false positive, so repeating a bug earns nothing.
+A matcher pairs each finding with at most one key entry. For these calculations, a matched finding is a true positive (TP), an unmatched finding is counted as a false positive (FP), and a key entry nothing matched is a false negative (FN). Because the key is incomplete, an unmatched finding is not necessarily a false bug report; it is simply unconfirmed by this measure. A second finding on an entry already matched counts as a false positive, so repeating a bug earns nothing.
 
 | Metric | Formula |
 | --- | --- |
-| Precision | `TP / (TP + FP)` |
+| Key precision | `TP / (TP + FP)` |
 | Recall | `TP / (TP + FN)` |
-| F1 | `2·TP / (2·TP + FP + FN)`, the harmonic mean of precision and recall |
+| F1 | `2·TP / (2·TP + FP + FN)`, the harmonic mean of key precision and recall |
 | Macro average | Each case scored on its own, then the mean over cases |
 
 A ratio with nothing to divide by scores 0. A case with no key entries and no findings scores 1 on all three.
 
 ### Part 1: the sign test and the paired bootstrap
 
-**Study 1's sign test** ignores ties and asks whether the wins and losses could be a coin flip. Own context beat vector on 5 pull requests and lost on 2, so p is the chance of a split at least that lopsided in 7 fair flips: `2 × (1 + 7 + 21) / 2⁷ = 58/128 = 0.45`.
+**Study 1's sign test** ignores ties and asks whether the wins and losses could be a coin flip. The harness-tools-only arm beat vector on 5 pull requests and lost on 2, so p is the chance of a split at least that lopsided in 7 fair flips: `2 × (1 + 7 + 21) / 2⁷ = 58/128 = 0.45`.
 
-**Study 2's intervals** are a paired cluster bootstrap. For each case, take the arm's F1 minus own context's F1. Then draw six cases with replacement, average their differences, and repeat 10,000 times (seed 0). The 95% interval runs from the 2.5th to the 97.5th percentile of those 10,000 averages. Pairing matters: both arms reviewed the same cases, so the case-to-case difficulty cancels out of each difference. An interval that spans zero means the data cannot tell the arm from own context. The code is `paired_bootstrap` in `src/review_core/scoring/`. Running it on `research/results/scores.csv` reproduces both intervals to within 0.001, the rounding of the stored F1 scores.
+**Study 2's intervals** are a paired cluster bootstrap. For each case, take the arm's F1 minus the harness-tools-only arm's F1. Then draw six cases with replacement, average their differences, and repeat 10,000 times (seed 0). The 95% interval runs from the 2.5th to the 97.5th percentile of those 10,000 averages. Pairing matters: both arms reviewed the same cases, so the case-to-case difficulty cancels out of each difference. An interval that spans zero means the data cannot distinguish the arm from the harness-tools-only arm. The code is `paired_bootstrap` in `src/review_core/scoring/`. Running it on `research/results/scores.csv` reproduces both intervals to within 0.001, the rounding of the stored F1 scores.
 
 ### Part 2: the two rewards
 
@@ -942,4 +923,4 @@ A run group here is a harness, a model and a reasoning effort. For each task, ta
 
 GE is at [general-environments.ai](https://general-environments.ai/). Beyond the benchmark library, you can team up with others on campaigns, run evals cheaply on your own subscription or API keys, and fork tasks into custom benchmarks. A company can write its own evals (or have me or another expert write them), connect its workflow from GitHub, and run that benchmark against any harness or model to compare results, token economics and more.
 
-The review action, both studies, the eval tasks and every result in this article are on GitHub at [davidbzyk/code\_review](https://github.com/davidbzyk/code_review). Import it into GE, or run the tasks with Harbor, and check my numbers against your own models.
+The review action, public studies, public eval tasks and their result files are on GitHub at [davidbzyk/code\_review](https://github.com/davidbzyk/code_review). GE task snapshots and raw run records remain private; this article reports their aggregate results. Import the public repository into GE, or run its tasks with Harbor, and check those numbers against your own models.

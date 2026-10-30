@@ -285,13 +285,18 @@ describe("a lab note newer than every article, in a series with one", () => {
 describe("the first article", () => {
   const site = buildSite("real-article");
 
-  test("is a private draft: built under /blog/drafts/, absent from the public site", () => {
+  test("is published on the blog, in its index and feed, with no draft page", () => {
     assert.equal(site.status, 0, site.log);
-    const page = readBuilt(site.out, "blog/drafts/evaluation-refinement-loops/index.html");
-    assert.match(page, /Draft, in progress/);
-    assert.equal(readBuilt(site.out, "blog/evaluation-refinement-loops/index.html"), null);
-    assert.equal(readBuilt(site.out, "blog/rss.xml"), null);
-    assert.doesNotMatch(readBuilt(site.out, "index.html"), /href="\/blog\/"/);
+    const page = readBuilt(site.out, "blog/evaluation-refinement-loops/index.html");
+    assert.ok(page, "the public article is built");
+    assert.doesNotMatch(page, /Draft, in progress|name="robots" content="noindex/);
+    assert.match(page, /<link rel="canonical" href="https:\/\/general-environments\.ai\/blog\/evaluation-refinement-loops\/"/);
+    assert.match(page, /<meta property="og:image" content="https:\/\/general-environments\.ai\/blog\/og\/evaluation-refinement-loops\.png"/);
+    assert.ok(readBuilt(site.out, "blog/og/evaluation-refinement-loops.png"), "the article share image is built");
+    assert.equal(readBuilt(site.out, "blog/drafts/evaluation-refinement-loops/index.html"), null);
+    assert.match(readBuilt(site.out, "blog/index.html"), /href="\/blog\/evaluation-refinement-loops\/"/);
+    assert.match(readBuilt(site.out, "blog/rss.xml"), /https:\/\/general-environments\.ai\/blog\/evaluation-refinement-loops\//);
+    assert.match(readBuilt(site.out, "index.html"), /href="\/blog\/"/);
   });
 
   test("lists every built /_astro/ file under the drafts gate, for the Worker to keep when the draft is shared", () => {
@@ -304,7 +309,7 @@ describe("the first article", () => {
   });
 
   test("keeps its section headings, its tables and its twenty-two figures, four app screenshots and one diagram", () => {
-    const page = readBuilt(site.out, "blog/drafts/evaluation-refinement-loops/index.html");
+    const page = readBuilt(site.out, "blog/evaluation-refinement-loops/index.html");
     for (const h of ["Building the code review pipeline", "Turning it into a CI pipeline", "Building evals", "Part 1: by hand", "Part 2: on the platform", "Part 3: testing what Part 2 found", "Part 4: refining the harness", "Group 1: the answer-key benchmark", "Group 2: the judge benchmark", "The loop", "Reproduce it", "How the numbers are computed", "About General Environments"]) {
       assert.ok(page.includes(`>${h.replace("&", "&amp;")}<`), h);
     }
@@ -317,7 +322,7 @@ describe("the first article", () => {
   });
 
   test("The article's Plot charts ship as build-time SVG at every card width, with every log-axis tick labelled", () => {
-    const page = readBuilt(site.out, "blog/drafts/evaluation-refinement-loops/index.html");
+    const page = readBuilt(site.out, "blog/evaluation-refinement-loops/index.html");
     assert.equal(count(page, '<div class="chart chartPlot"'), 13);
     for (const width of [320, 560, 760, 960]) assert.equal(count(page, `<div class="plotRender w${width}"[^>]*><svg`), 13, `w${width}`);
     // Plot's log scale blanks the 0.5 and 5 tick labels on its own; charts.ts draws them as text.
@@ -327,7 +332,7 @@ describe("the first article", () => {
   });
 
   test("only the tables an author wraps in DataTable sort and colour their costs", () => {
-    const page = readBuilt(site.out, "blog/drafts/evaluation-refinement-loops/index.html");
+    const page = readBuilt(site.out, "blog/evaluation-refinement-loops/index.html");
     assert.equal(count(page, '<div class="dataTable" data-rows="10"><div class="tableWrap"'), 10);
     assert.ok(page.indexOf('<div class="dataTable"') > page.indexOf(">Part 1: by hand<"), "the Metric table above Part 1 stays plain");
   });
@@ -339,7 +344,7 @@ describe("the first article", () => {
   });
 
   test("sorting a scrolled data table returns its frame to the top", () => {
-    const page = readBuilt(site.out, "blog/drafts/evaluation-refinement-loops/index.html");
+    const page = readBuilt(site.out, "blog/evaluation-refinement-loops/index.html");
     // The build inlines SortTables' script into the page, so its body is read from the HTML, not an asset.
     // Both script tests run it for real: if the build ever emitted it as an asset, `script` would be undefined and they would fail.
     const script = [...page.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)].map((m) => m[1]).find((code) => code.includes("sortButton"));
@@ -358,7 +363,7 @@ describe("the first article", () => {
   });
 
   test("the frame cap makes room for a horizontal scrollbar that the cap itself creates", () => {
-    const page = readBuilt(site.out, "blog/drafts/evaluation-refinement-loops/index.html");
+    const page = readBuilt(site.out, "blog/evaluation-refinement-loops/index.html");
     const script = [...page.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)].map((m) => m[1]).find((code) => code.includes("sortButton"));
     const { document, table, wrap } = dataTableDom([1, 2, 3], 2);
     // A browser lays the scrollbar out only once the cap is set: 2px of borders always, 15px of bar after the cap.
@@ -377,7 +382,7 @@ describe("the first article", () => {
   });
 
   test("side notes render as labelled asides with their markdown", () => {
-    const page = readBuilt(site.out, "blog/drafts/evaluation-refinement-loops/index.html");
+    const page = readBuilt(site.out, "blog/evaluation-refinement-loops/index.html");
     const start = page.lastIndexOf('<aside class="postAside"', page.indexOf(">A perfect review</p>"));
     const note = page.slice(start, page.indexOf("</aside>", start));
     assert.match(note, /<p class="postAsideTitle"[^>]*>A perfect review<\/p>/);
@@ -385,16 +390,32 @@ describe("the first article", () => {
   });
 
   test("the TL;DR and the terms open from closed dropdowns, the TL;DR before the intro", () => {
-    const page = readBuilt(site.out, "blog/drafts/evaluation-refinement-loops/index.html");
+    const page = readBuilt(site.out, "blog/evaluation-refinement-loops/index.html");
     const folds = [...page.matchAll(/<details class="postAside postAsideFold"[^>]*>\s*<summary class="postAsideTitle"[^>]*>([^<]+)<\/summary>([\s\S]*?)<\/details>/g)];
     assert.deepEqual(folds.map((fold) => fold[1]), ["TL;DR", "Terms used here"]);
-    assert.ok(folds[0].index < page.indexOf("Most companies are bringing AI"));
+    const intro = page.indexOf("General Environments (GE) is the application");
+    assert.ok(intro > folds[0].index, "the introduction follows the TL;DR");
     assert.match(folds[0][2], /<strong>Price does not predict quality\.<\/strong>/);
     assert.match(folds[1][2], /<strong>Task:<\/strong>/);
   });
 
+  test("the first context study highlights the harness tools baseline", () => {
+    const page = readBuilt(site.out, "blog/evaluation-refinement-loops/index.html");
+    const { document } = parseHTML(page);
+    const chart = document.querySelector('[aria-label="Study 1: known issues found"]');
+    const highlighted = [...chart.querySelectorAll(".barRow[data-highlight] .rowLabel")];
+    assert.deepEqual(highlighted.map((label) => label.textContent), ["Harness tools only"]);
+  });
+
+  test("the second context study uses a short zero tick on its interval axis", () => {
+    const page = readBuilt(site.out, "blog/evaluation-refinement-loops/index.html");
+    const { document } = parseHTML(page);
+    const chart = document.querySelector('[aria-label="Study 2: F1 change against harness tools only, 95% interval"]');
+    assert.deepEqual([...chart.querySelectorAll(".tick")].map((tick) => tick.textContent), ["−0.2", "−0.1", "0", "+0.1", "+0.2"]);
+  });
+
   test("the math appendix is linked from the reading guide and Part 2, and its anchors resolve", () => {
-    const page = readBuilt(site.out, "blog/drafts/evaluation-refinement-loops/index.html");
+    const page = readBuilt(site.out, "blog/evaluation-refinement-loops/index.html");
     for (const id of ["how-the-numbers-are-computed", "part-2-the-interval-on-each-run-group"]) {
       assert.match(page, new RegExp(`id="${id}"`), id);
       assert.match(page, new RegExp(`href="#${id}"`), id);
@@ -402,7 +423,7 @@ describe("the first article", () => {
   });
 
   test("chart values round half up, matching the article's tables", () => {
-    const page = readBuilt(site.out, "blog/drafts/evaluation-refinement-loops/index.html");
+    const page = readBuilt(site.out, "blog/evaluation-refinement-loops/index.html");
     const judge = page.slice(page.indexOf("The judge rates two of the six"));
     assert.equal(count(judge.slice(0, 4000), '<span class="rowValue"[^>]*>0.43</span>'), 2);
     assert.match(judge.slice(0, 4000), /<span class="rowValue"[^>]*>0.18<\/span>/);

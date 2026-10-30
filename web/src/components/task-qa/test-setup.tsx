@@ -110,7 +110,7 @@ export function setupTaskQaTest(
       const row = getRow();
       if (path === "/sessions") return { items: [row] };
       if (path.endsWith("/prompts")) return [];
-      if (path.includes("/refinements/refresh")) return [];
+      if (path.includes("/refinements?")) return [];
       if (path.includes("/task-runs")) return { items: [], next_offset: null };
       if (path.endsWith("/messages")) return { turn_id: "accepted", message: (body as { message: string }).message, answer: "", status: "queued", context_revision: row.context_revision, usage: {}, evidence: [], feedback: null };
       if (method === "PUT") {

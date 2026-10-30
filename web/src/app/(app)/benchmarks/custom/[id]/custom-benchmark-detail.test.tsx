@@ -1045,7 +1045,7 @@ it.each(["delayed", "failed"])("waits for %s benchmark members before starting T
   vi.spyOn(taskQaApi, "qaRequest").mockImplementation(async (path, method, body) => {
     if (path.startsWith("/sessions?") && method === "GET") return { items: [] };
     if (path === "/sessions" && method === "POST") session = { ...session, context: (body as { context: taskQaApi.QaContext }).context };
-    if (path.endsWith("/prompts") || path.includes("/refinements/refresh") || path.endsWith("/refinement-targets")) return [];
+    if (path.endsWith("/prompts") || path.includes("/refinements?") || path.endsWith("/refinement-targets")) return [];
     if (path.endsWith("/evidence-choices")) return { groups: [], executions: [] };
     return session;
   });
@@ -1103,7 +1103,7 @@ it.each(["runs", "prompts"] as const)("loads Task QA evidence lazily from a %s d
     if (path.startsWith("/sessions?") && method === "GET") return { items: [] };
     if (path.endsWith("/prompts"))
       return session.context.task_ids.length ? [{ path: "instruction.md" }] : [];
-    if (path.includes("/refinements/refresh") || path.endsWith("/refinement-targets")) return [];
+    if (path.includes("/refinements?") || path.endsWith("/refinement-targets")) return [];
     if (path === "/sessions" && method === "POST") {
       session = { ...session, context: (body as { context: taskQaApi.QaContext }).context };
     }

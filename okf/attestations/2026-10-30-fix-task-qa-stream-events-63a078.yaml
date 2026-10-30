@@ -1,0 +1,42 @@
+- note: "okf/architectures/task-qa.md"
+  by: "claude/fix-task-qa-stream-events"
+  at: "2026-10-30T21:12:52Z"
+  kind: reread
+  status: pass
+  method: "Read the opening-conversation paragraph on SSE rechecks against frames(), append_event, TaskQaWakes and the listener's channels table. Did not re-read the chat layout, packet or refinement sections."
+  details: "The stream paragraph now says a delivery rests on a check at most a second old, idle streams recheck every 60 seconds, a committed event wakes streams through pg_notify on ge_task_qa_events, and one per-process timer wakes every open stream each 15 seconds."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "claude/fix-task-qa-stream-events"
+  at: "2026-10-30T21:12:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for stream, SSE, 15 seconds, heartbeat, every second and LISTEN and found none. Did not read the rest of the note."
+  details: "Named by the impact check only because it depends on task-qa.md; this change does not touch comparisons."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/fix-task-qa-stream-events"
+  at: "2026-10-30T21:35:14Z"
+  kind: reread
+  status: pass
+  method: "Re-read the stream paragraph after correcting it against frames(), WAKE_ALL_SECONDS and a 302 second count of idle access checks. Did not re-read the chat layout, packet or refinement sections."
+  details: "The paragraph now says an idle stream rechecks on the first wake after 60 seconds, about every 75 seconds, and runs no query between wakes."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/fix-task-qa-stream-events"
+  at: "2026-10-30T21:45:55Z"
+  kind: reread
+  status: pass
+  method: "Re-read the stream paragraph against frames() after review round 1. Did not re-read the chat layout, packet or refinement sections."
+  details: "The paragraph now says every batch gets a fresh check and a burst shares one batch a second."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/fix-task-qa-stream-events"
+  at: "2026-10-30T22:01:29Z"
+  kind: reread
+  status: pass
+  method: "Re-read the stream paragraph against frames() and main's loop after review round 2. Did not re-read the chat layout, packet or refinement sections."
+  details: "The paragraph now says the wait applies after an empty read and events that commit during a batch are read at once."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/fix-task-qa-stream-events"
+  at: "2026-10-30T22:08:10Z"
+  kind: reread
+  status: pass
+  method: "Re-read the stream paragraph against frames() after review round 3. Did not re-read the chat layout, packet or refinement sections."
+  details: "The paragraph states the wait directly, with no comparison to the earlier implementation."

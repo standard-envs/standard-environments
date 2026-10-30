@@ -28,7 +28,11 @@ from ge_api.services.analyses import (
     analysis_facts,
     may_read_analysis_metrics,
 )
-from ge_api.services.analyze_stats import zero_readable_boards
+from ge_api.services.analyze_stats import (
+    start_marked,
+    start_marked_pages,
+    zero_readable_boards,
+)
 from ge_api.services.custom_benchmarks import CustomBenchmarkNotFound, load_owned
 from ge_api.services.run_groups import _evidence_readable_group_ids
 from ge_api.services.run_visibility import job_visible_to
@@ -214,7 +218,7 @@ async def readable_resources(
     kinds: tuple[ReadKind, ...] = READ_KINDS,
 ) -> list[SyncResource]:
     """The resources the viewer may read now, by each kind's own rule. Nothing is
-    written: Zero asks again on its own timer, so an answer lives one retransform."""
+    written to Postgres; a marked board on a screen asks for a rebuild."""
     requested: dict[ResourceKind, set[UUID]] = defaultdict(set)
     for resource in resources:
         # An evidence id is decided with its analysis, never alone.
@@ -230,6 +234,9 @@ async def readable_resources(
             allowed.extend(
                 SyncResource(kind=kind, id=i) for i in sorted(decided.get(kind, ()))
             )
+    # A board on a screen with a mark asks for its owner's rebuild: the next pass
+    # asks again if this start was lost, and a running rebuild joins the ask.
+    await start_marked(session, [r.id for r in allowed if r.kind == "analyze_board"])
     return allowed
 
 
@@ -255,6 +262,9 @@ async def readable_pages(
             PageRequest(selection.group_id, selection.partition_id),
         )
         allowed.extend({**selection.key(), "page_id": str(i)} for i in ids)
+    await start_marked_pages(
+        session, [UUID(page["page_id"]) for page in allowed if page["page_id"]]
+    )
     return allowed
 
 

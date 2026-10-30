@@ -1,0 +1,105 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/analyze-board-lazy"
+  at: "2026-10-30T20:52:55Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sections against analyze_stats.py (mark_family_boards, rebuild_benchmark, rebuild_dataset, _status), analyze_parts.py (MARK, marks_of, clear_mark), score_projection.py (project_changes, drain), analyze_rebuild.py and the web analyze-board.tsx; the Delivery through Zero and later chart sections were not re-read."
+  details: "Writers mark boards stale, a reader or the permission pass starts one owner-keyed rebuild, the status gains building, the 10 s poll is gone."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/analyze-board-lazy"
+  at: "2026-10-30T20:52:56Z"
+  kind: reread
+  status: pass
+  method: "Read the stored-page paragraph against stored_leaderboard.py (marks_of, serves_stored_page) and the group save route; the rest of the note was not re-read."
+  details: "A definition mark sends leaderboard readers to the live computation; scores_updating includes the mark."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/analyze-board-lazy"
+  at: "2026-10-30T20:52:57Z"
+  kind: reread
+  status: pass
+  method: "Read the new paragraph against sync_reads.py (start_marked, start_marked_pages) and the authorize route; the other paragraphs were not re-read."
+  details: "/sync/authorize starts the owner's rebuild for allowed marked boards and pages; the poll is gone."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/analyze-board-lazy"
+  at: "2026-10-30T20:52:57Z"
+  kind: reread
+  status: pass
+  method: "Read the new section against workflows/analyze_rebuild.py, ge_worker/analyze_rebuild.py and temporal_control.start_analyze_rebuild; the earlier sections were not edited or re-read."
+  details: "Added the Analyze board rebuild workflow."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/analyze-board-lazy"
+  at: "2026-10-30T20:52:58Z"
+  kind: reread
+  status: pass
+  method: "Read the analyze endpoint paragraph against AnalyzeBoardStatus and the dataset rebuild; the rest of the note was not re-read."
+  details: "Status gains building; publish and group saves mark."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/analyze-board-lazy"
+  at: "2026-10-30T20:53:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for analyze_board, analyze/status, AnalyzeBoardRebuild, trial_outcomes, score_refresh, start_analyze_rebuild, ALEMBIC_HEAD and building; no passage describes what this change touches (a new analyze rebuild workflow start, a status field, a trial_outcomes.owner_only column and the head revision). Did not read the rest of the note."
+  details: "Named only because a changed source path maps to it."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/analyze-board-lazy"
+  at: "2026-10-30T20:53:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for analyze_board, analyze/status, AnalyzeBoardRebuild, trial_outcomes, score_refresh, start_analyze_rebuild, ALEMBIC_HEAD and building; no passage describes what this change touches (a new analyze rebuild workflow start, a status field, a trial_outcomes.owner_only column and the head revision). Did not read the rest of the note."
+  details: "Named only because a changed source path maps to it."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/analyze-board-lazy"
+  at: "2026-10-30T20:53:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for analyze_board, analyze/status, AnalyzeBoardRebuild, trial_outcomes, score_refresh, start_analyze_rebuild, ALEMBIC_HEAD and building; no passage describes what this change touches (a new analyze rebuild workflow start, a status field, a trial_outcomes.owner_only column and the head revision). Did not read the rest of the note."
+  details: "Named only because a changed source path maps to it."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/analyze-board-lazy"
+  at: "2026-10-30T20:53:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for analyze_board, analyze/status, AnalyzeBoardRebuild, trial_outcomes, score_refresh, start_analyze_rebuild, ALEMBIC_HEAD and building; no passage describes what this change touches (a new analyze rebuild workflow start, a status field, a trial_outcomes.owner_only column and the head revision). Did not read the rest of the note."
+  details: "Named only because a changed source path maps to it."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/analyze-board-lazy"
+  at: "2026-10-30T20:53:03Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for analyze_board, analyze/status, AnalyzeBoardRebuild, trial_outcomes, score_refresh, start_analyze_rebuild, ALEMBIC_HEAD and building; no passage describes what this change touches (a new analyze rebuild workflow start, a status field, a trial_outcomes.owner_only column and the head revision). Did not read the rest of the note."
+  details: "Named only because a changed source path maps to it."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/analyze-board-lazy"
+  at: "2026-10-30T20:53:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for analyze_board, analyze/status, AnalyzeBoardRebuild, trial_outcomes, score_refresh, start_analyze_rebuild, ALEMBIC_HEAD and building; no passage describes what this change touches (a new analyze rebuild workflow start, a status field, a trial_outcomes.owner_only column and the head revision). Did not read the rest of the note."
+  details: "Named only because a changed source path maps to it."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "claude/analyze-board-lazy"
+  at: "2026-10-30T20:53:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for analyze_board, analyze/status, AnalyzeBoardRebuild, trial_outcomes, score_refresh, start_analyze_rebuild, ALEMBIC_HEAD and building; no passage describes what this change touches (a new analyze rebuild workflow start, a status field, a trial_outcomes.owner_only column and the head revision). Did not read the rest of the note."
+  details: "Named only because a changed source path maps to it."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/analyze-board-lazy"
+  at: "2026-10-30T20:53:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for analyze_board, analyze/status, AnalyzeBoardRebuild, trial_outcomes, score_refresh, start_analyze_rebuild, ALEMBIC_HEAD and building; no passage describes what this change touches (a new analyze rebuild workflow start, a status field, a trial_outcomes.owner_only column and the head revision). Did not read the rest of the note."
+  details: "Named only because a changed source path maps to it."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/analyze-board-lazy"
+  at: "2026-10-30T21:25:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for analyze_board, trial_outcomes, score_refresh, owner_only and ALEMBIC_HEAD; trial_outcomes is unchanged by this change (nothing is compared any more); the drain gate only reads job and trial presence. Did not read the rest of the note."
+  details: "Named only because a changed source path maps to it."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/analyze-board-lazy"
+  at: "2026-10-30T21:25:35Z"
+  kind: reread
+  status: pass
+  method: "Re-read the new trigger sentence against migration 20261030_stored_flag_follows_mark.py; the rest of the note was not re-read."
+  details: "The stored page's scores_updating follows the mark."

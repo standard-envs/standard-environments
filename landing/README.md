@@ -49,6 +49,7 @@ ogImage: /blog/og/<slug>.png   # optional share image under public/
 - Charts: put the CSV in the article folder, import it with `?raw`, and wrap one or more
   `Chart` components in a `Figure` with a caption and source (see the first article).
   `kind` is `bars`, `intervals` or `scatter`; keep a chart to three series.
+  If a chart highlights a CSV row by label, keep the MDX highlight predicate in sync with that label.
 
 ## Share images and syndication
 
@@ -73,9 +74,8 @@ which sets the canonical link back to the blog, then add the Medium URL to the p
 The first article, `evaluation-refinement-loops`, was exported from its Claude Doc
 (`14fd8384-e2d6-4059-81e7-2e6530d339dd`) as Markdown and finished by hand: the three
 chart embeds became `Chart` components fed by the CSVs beside it, code fences got a
-language, and the doc's "Open items before publishing" notes were left out. While the
-doc remains the draft, re-export it before publishing and carry the changes over the
-same way.
+language, and the doc's "Open items before publishing" notes were left out. The article
+is now maintained in `index.mdx` and the CSVs beside it.
 
 ## Contact form
 

@@ -792,13 +792,42 @@ def status_read_first(statements: Sequence[str]) -> bool:
     return status < scores
 
 
-async def drain_score_queue(session: AsyncSession) -> None:
-    """Project every queued change and clear the queue, as a commit does, for tests
-    whose session never commits."""
+def worker_sessions(session: AsyncSession) -> async_sessionmaker[AsyncSession]:
+    """Worker-style sessions sharing a test session's rolled-back connection."""
+    return async_sessionmaker(
+        bind=session.bind,
+        expire_on_commit=False,
+        autoflush=False,
+        join_transaction_mode="create_savepoint",
+    )
+
+
+async def build_benchmark_boards(session: AsyncSession, benchmark: Any) -> None:
+    """Build every saved group's board of a benchmark as the lazy rebuild does: mark
+    them all, then rebuild; for tests that need a board without a scored change."""
+    from ge_api.services.analyze_stats import mark_saved_groups, rebuild_benchmark
+    from ge_api.services.group_owners import benchmark_owner
+    from ge_api.services.leaderboard_groups import saved_groups
+
+    stored = await benchmark_owner(benchmark).definitions(session)
+    await mark_saved_groups(
+        session, benchmark, {g.group_id for g in saved_groups(stored)}
+    )
+    await session.flush()
+    await rebuild_benchmark(worker_sessions(session), benchmark.benchmark_id)
+
+
+async def drain_score_queue(session: AsyncSession, *, rebuild: bool = True) -> None:
+    """Project every queued change as a commit does, then rebuild the boards it marked
+    as the lazy rebuild would; for tests whose session never commits."""
+    from ge_api.services.analyze_rebuild import rebuild_all_marked
     from ge_api.services.score_projection import QUEUE_COLUMNS, drain
 
     queued = (await session.execute(sa.select(*QUEUE_COLUMNS))).all()
     await drain(session, queued)
+    if rebuild:
+        await session.flush()
+        await rebuild_all_marked(worker_sessions(session))
 
 
 @pytest.fixture
@@ -832,8 +861,9 @@ def api_app(
         # A request begins on a fresh session in production, with earlier work
         # committed: what the test set up is written before the route runs.
         await session.flush()
-        # The worker projects queued families within seconds; a test that reads a
-        # still-queued state sets `session.info["score_projector"] = False`.
+        # The worker projects queued families, and the control worker rebuilds the
+        # boards they mark, within seconds; a test that reads a still-queued or marked
+        # state sets `session.info["score_projector"] = False`.
         if session.info.get("score_projector", True):
             fresh = not session.in_transaction()
             await drain_score_queue(session)

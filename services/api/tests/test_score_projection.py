@@ -490,11 +490,11 @@ async def test_the_counted_trial_migration_repairs_rows_the_old_rule_stored(
     assert (await _outcome(session, trial)).eligible
 
 
-async def test_a_start_up_pass_stopped_before_its_boards_leaves_the_family_queued(
+async def test_a_start_up_pass_stopped_before_its_marks_leaves_the_family_queued(
     session, users, monkeypatch
 ):
-    """The start-up pass deletes a family's queue rows only once its boards commit, so
-    a pass a worker shutdown stops between the two leaves the family for the next."""
+    """A family's queue rows go with its projection and marks in one savepoint, so a
+    pass a worker shutdown stops in between leaves the family for the next."""
     from ge_api.services import analyze_stats
     from ge_api.services.score_projection import project_queued
 
@@ -508,7 +508,7 @@ async def test_a_start_up_pass_stopped_before_its_boards_leaves_the_family_queue
         """Stop as the worker's shutdown cancels the start-up pass."""
         raise asyncio.CancelledError
 
-    monkeypatch.setattr(analyze_stats, "board_owners_for", stopped)
+    monkeypatch.setattr(analyze_stats, "mark_family_boards", stopped)
     with pytest.raises(asyncio.CancelledError):
         await project_queued(_sessions(session))
     assert [row.failed_at for row in await _queued(session, task)] == [None]
@@ -590,7 +590,7 @@ async def test_a_lock_conflict_is_retried_in_the_same_commit(
         calls.append(args)
         if len(calls) == 1:
             raise DBAPIError("SELECT 1", {}, Deadlock("deadlock detected"))
-        await working(*args, **kwargs)
+        return await working(*args, **kwargs)
 
     monkeypatch.setattr(score_projection, "project_changes", flaky)
     await _commit(session)

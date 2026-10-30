@@ -14,6 +14,8 @@ covers:
   - "services/api/src/ge_api/services/skill_refinement_discussion.py"
   - "services/api/tests/test_skill_refinement_dialogue.py"
   - "services/api/tests/test_skill_refinement_execution_display.py"
+  - "services/api/tests/test_refinement_collection.py"
+  - "services/worker/src/ge_worker/plugin_runs.py"
   - "web/src/components/task-qa/selector-divider.tsx"
   - "web/src/components/task-qa/refinement-dialogue.test.tsx"
   - "services/api/src/ge_api/routers/task_qa_sessions.py"
@@ -117,6 +119,9 @@ covers:
   - "services/api/src/ge_api/services/analyses.py"
   - "services/api/src/ge_api/services/prompt_workspaces.py"
   - "services/api/src/ge_api/services/task_qa.py"
+  - "services/api/src/ge_api/services/task_qa_wakes.py"
+  - "services/api/src/ge_api/services/task_share_invalidation.py"
+  - "services/api/tests/test_task_qa_wakes.py"
   - "services/api/src/ge_api/services/task_qa_analyze.py"
   - "services/api/src/ge_api/services/task_qa_proposals.py"
   - "services/api/src/ge_api/services/task_qa_tools.py"
@@ -329,7 +334,14 @@ identifiers, shows New conversation for the default untitled name, and refreshes
 server-generated first-message title after acceptance; meaningful saved titles remain visible.
 Repeated names receive numbered labels in retained history order, including unsent chats. Opening a
 conversation rechecks all current and historical evidence scopes.
-SSE rechecks those scopes before every event batch and every 15 seconds while idle.
+SSE rechecks those scopes before every event batch. After an empty read the next batch
+waits out the second since the last one, while events that commit during a batch are read at
+once. While idle it rechecks on the first wake after 60 seconds, about every 75 seconds.
+Between wakes an open stream runs no query: `append_event` runs `pg_notify` on
+`ge_task_qa_events` in its own transaction, so a committed event wakes that conversation's
+streams through the API's one `LISTEN` connection and a rolled-back event wakes nothing.
+One per-process timer wakes every open stream each 15 seconds to read anything a lost
+notice missed and to keep the tunnel from closing a quiet connection.
 An idle runtime poll checks the owner and credential; claiming or returning a turn
 also rechecks historical evidence. Completed groups freeze their job membership and displayed aggregates;
 saved reports freeze their manifest. Later retries cannot silently change a turn's
@@ -813,9 +825,9 @@ interrupted user corrections all start a new preparation identity.
 Current-proposal refresh failures stay visible outside collapsed controls with Retry
 current proposal, including when no candidate was cached. The same refresh failure is
 not repeated inside the history controls.
-The current proposal and unfiltered first history page share one five-second refresh
-schedule; filtered history and later pages keep their own execution refresh. Opening
-the default saved history explicitly refreshes that shared page even while its cache
+The current proposal and unfiltered first history page share one read, and no refinement
+read runs on a timer: a `refinement` stream event re-reads every page of the list. Opening
+the default saved history explicitly re-reads that shared page even while its cache
 is fresh, so newer cross-tab proposals are discoverable without focus polling.
 
 The retained non-benchmark API supports registered plugins that opt in through
@@ -946,25 +958,30 @@ which admission and execution reject through the credential-owner check.
 GET lists saved revisions without mutation in newest-first pages (20 by default,
 50 maximum). A queued analysis with an execution handle and launch timestamp reports
 `execution_status: launched`, which confirms submission rather than provider start.
-Ready, failed and cancelled statuses take precedence. The current card refreshes
-queued revisions and queued/launched/running executions or unavailable artifacts;
-history refreshes execution and unavailable-artifact states without polling an
-unlaunched preparation alone. The panel exposes older/newer pages and an Activated revisions only
-filter using current activation pointers. The panel automatically POSTs refresh
-for the displayed page while polling; collection commits each revision separately and marks malformed outputs
-invalid without hiding healthy siblings. Missing or corrupt retained CAS artifacts keep
-the revision retryable. Collection and cited-source reads share a bounded packet
+Ready, failed and cancelled statuses take precedence. The panel exposes older/newer pages and an Activated revisions only
+filter using current activation pointers. `plugin_run_finish` collects the revision
+a run was launched for, as the conversation's owner, and appends a `refinement` event
+to the session; `plugin_run_launch` appends the same event once the execution is
+recorded. An open conversation re-reads `GET /refinements` on that event, so the panel
+holds no timer and a run finishes into a proposal with no page open. Collection commits
+each revision separately and marks malformed outputs invalid without hiding healthy
+siblings. Unreachable CAS storage or a revoked source leaves the revision unchanged,
+and the worker's batched reconcile retries it (`collect_refinements` in
+`reconcile_remote_lanes`); a report file that can never be read marks it invalid.
+Collection and cited-source reads share a bounded packet
 reader that checks the retained digest before parsing. Citation artifact failures
 return 409 after authorization without exposing altered text; missing source IDs
 still return 404. Diff reads also
-isolate unavailable artifacts, and the panel keeps polling with adoption disabled
-until review artifacts recover. Analysis listings batch revision/conversation lookup
+isolate unavailable artifacts: the card keeps adoption disabled and its Retry artifacts
+button reads them again. Analysis listings batch revision/conversation lookup
 and reauthorize each distinct frozen benchmark/context once per request, including
 failed authorization results. Distinct source scopes still receive separate checks.
 Shared analysis listings scan bounded pages after source authorization, so unreadable
 recent reports cannot consume the requested limit or hide older readable reports.
-Refinement list/refresh checks session ownership before per-revision authorization;
-revoked current or historical conversation sources cannot hide recovery metadata.
+The refinement list checks session ownership before per-revision authorization and
+reauthorizes each distinct frozen context once per request; only a passed check is
+remembered, so a refused context is checked again for each revision. Revoked current or
+historical conversation sources cannot hide recovery metadata.
 Conversation content still requires every retained source scope to be readable.
 Revoked evidence yields only owner recovery
 metadata, with no objective, paths, candidate, feedback or report content.

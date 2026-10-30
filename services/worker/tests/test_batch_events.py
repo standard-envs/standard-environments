@@ -11,6 +11,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
 import pytest
@@ -799,3 +800,61 @@ async def test_a_worker_with_no_subscription_builds_no_consumer() -> None:
     worker = WorkerSettings(batch_events_subscription="", run_events_subscription=None)
     assert worker.batch_events_subscription is None
     assert await build_event_consumer(worker, SimpleNamespace(), None, Waker()) is None  # type: ignore[arg-type]
+
+
+async def test_the_reconcile_collects_each_refinement_finish_left_behind(
+    sessions, monkeypatch
+) -> None:
+    """One batch across all rows, scoped to this stack's deployment."""
+    from uuid import uuid4
+
+    from ge_worker import service as module
+
+    ids = [uuid4(), uuid4()]
+    listed = AsyncMock(return_value=ids)
+    collect = AsyncMock(return_value=True)
+    monkeypatch.setattr(module, "uncollected_refinements", listed)
+    monkeypatch.setattr(module, "collect_finished", collect)
+    service = _service(sessions, FakeExecutions({}))
+    service._services.storage = object()
+
+    await service.collect_refinements()
+
+    assert listed.await_args.args[1] == DEPLOYMENT
+    assert [call.args[2] for call in collect.await_args_list] == ids
+
+
+async def test_one_refinement_failing_leaves_the_rest_of_the_batch_to_run(
+    sessions, monkeypatch
+) -> None:
+    """A row that raises must not hold back the rows listed after it on every pass."""
+    from uuid import uuid4
+
+    from ge_worker import service as module
+
+    ids = [uuid4(), uuid4()]
+    listed = AsyncMock(return_value=ids)
+    collect = AsyncMock(side_effect=[RuntimeError("bad packet"), True])
+    monkeypatch.setattr(module, "uncollected_refinements", listed)
+    monkeypatch.setattr(module, "collect_finished", collect)
+    service = _service(sessions, FakeExecutions({}))
+    service._services.storage = object()
+
+    await service.collect_refinements()
+
+    assert [call.args[2] for call in collect.await_args_list] == ids
+
+
+async def test_a_failed_collection_pass_never_stops_the_tick(
+    sessions, monkeypatch
+) -> None:
+    """The pass runs after the other two, and its failure waits for the next tick."""
+    service = _service(sessions, FakeExecutions({}))
+    service._maybe_reconcile_remote_lanes = AsyncMock()
+    service.mark_batch_looks = AsyncMock(return_value=[])
+    service.mark_cloud_run_looks = AsyncMock(return_value=[])
+    service.collect_refinements = AsyncMock(side_effect=RuntimeError("storage down"))
+
+    await service.reconcile_remote_lanes()
+
+    service.collect_refinements.assert_awaited_once()

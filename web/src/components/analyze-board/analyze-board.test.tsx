@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { apiUrl } from "@/data/test-support";
 import { AnalyzeBoard } from "./analyze-board";
@@ -25,7 +25,7 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 /** The status read's fields, which the board read carries too (regrade counts inside the board). */
 const STATUS = { board_id: "11111111-1111-4111-8111-111111111111", judge_board_id: null, computed_at: "2026-10-23T14:00:00+00:00",
-  scores_updating: false, scores_stale: false, regrades: stored.stats.regrades, replicated: false };
+  scores_updating: false, scores_stale: false, regrades: stored.stats.regrades, replicated: false, building: false };
 
 /** Serve the stored board and its status (one body both reads parse), recording each request. */
 function serve(overrides: Record<string, unknown> = {}, status = 200) {
@@ -72,17 +72,24 @@ it("names a public board's failed read a dataset request when the server sends n
   expect((await screen.findByRole("alert", {}, { timeout: 4000 })).textContent).toBe("Dataset request failed with HTTP 502");
 });
 
-it("drops a loaded public board and stops polling when a later read is refused", async () => {
-  vi.useFakeTimers({ shouldAdvanceTime: true });
+/** The board under one shared query client, at a score *revision* of a source. */
+function boardAt(client: QueryClient, revision: number, source: Parameters<typeof AnalyzeBoard>[0]["source"] = SOURCE) {
+  return <QueryClientProvider client={client}>
+    <AnalyzeBoard source={source} revision={revision} userId="owner" selected={[row(A)]} select={vi.fn()} limit={20} />
+  </QueryClientProvider>;
+}
+
+it("drops a loaded public board when a later read is refused, and asks for nothing more", async () => {
   const fetchMock = serve({ scores_updating: true });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(<QueryClientProvider client={client}><AnalyzeBoard source={{ kind: "dataset", id: BENCHMARK, groupId: "group", partitionId: null }} userId="owner" selected={[row(A)]} select={vi.fn()} limit={20} /></QueryClientProvider>);
+  const source = { kind: "dataset", id: BENCHMARK, groupId: "group", partitionId: null } as const;
+  const { rerender } = render(boardAt(client, 1, source));
   expect(await screen.findByRole("heading", { name: "Outcome and quality" })).toBeTruthy();
   fetchMock.mockImplementation(async () => new Response(JSON.stringify({ detail: "Trials unavailable" }), { status: 403, headers: { "content-type": "application/json" } }));
-  await vi.advanceTimersByTimeAsync(10_000);
+  rerender(boardAt(client, 2, source));
   expect((await screen.findByRole("alert")).textContent).toContain("Trials unavailable");
   const refused = fetchMock.mock.calls.length;
-  await vi.advanceTimersByTimeAsync(30_000);
+  await new Promise((resolve) => setTimeout(resolve, 50));
   expect(fetchMock.mock.calls.length).toBe(refused);
 });
 
@@ -183,19 +190,23 @@ it("tells the viewer a click on a run group's mark toggles it, since every mark 
   expect(screen.queryByText(/grey mark/)).toBeNull();
 });
 
-it("polls only the status while scores are recalculated, and re-reads the board once it is recalculated", async () => {
+it("sets no status timer while scores are recalculated", async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   const fetchMock = serve({ scores_updating: true });
   mount([row(A)]);
   expect(await screen.findByText(/Scores are being recalculated/)).toBeTruthy();
-  const board = apiUrl(`/custom-benchmarks/${BENCHMARK}/analyze?group_id=${GROUP}`);
-  await vi.advanceTimersByTimeAsync(10_000);
-  await waitFor(() => expect(urls(fetchMock).filter((u) => u.includes("/status")).length).toBe(2));
-  expect(urls(fetchMock).filter((u) => u === board)).toHaveLength(1);
-  serve({ scores_updating: false, computed_at: "2026-10-23T14:05:00+00:00" });
-  await vi.advanceTimersByTimeAsync(10_000);
-  await waitFor(() => expect(screen.queryByText(/Scores are being recalculated/)).toBeNull());
-  expect(String(vi.mocked(fetch).mock.calls.at(-1)?.[0])).toBe(board);
+  const before = urls(fetchMock).length;
+  await vi.advanceTimersByTimeAsync(120_000);
+  expect(urls(fetchMock)).toHaveLength(before);
+  expect(urls(fetchMock).filter((u) => u.includes("/status"))).toHaveLength(1);
+});
+
+it("draws no board for a group still building, and asks REST for none", async () => {
+  const fetchMock = serve({ building: true });
+  mount([row(A)]);
+  expect(await screen.findByText(/Building this board/)).toBeTruthy();
+  expect(urls(fetchMock)).toEqual([apiUrl(`/custom-benchmarks/${BENCHMARK}/analyze/status?group_id=${GROUP}`)]);
+  expect(screen.queryByRole("heading", { name: "Outcome and quality" })).toBeNull();
 });
 
 it("ties each chart's (i) button to the tooltip a screen reader announces", async () => {
@@ -273,31 +284,16 @@ it("keeps the board on screen while a new score revision is read, but not across
   expect(screen.queryByRole("heading", { name: "Outcome and quality" })).toBeNull();
 });
 
-it("keeps the loaded board when one poll fails, and says the refresh failed", async () => {
-  vi.useFakeTimers({ shouldAdvanceTime: true });
+it.each([401, 404])("drops the loaded board when a later read is refused (%i)", async (status) => {
   const fetchMock = serve({ scores_updating: true });
-  mount([row(A)]);
-  expect(await screen.findByRole("heading", { name: "Outcome and quality" })).toBeTruthy();
-  fetchMock.mockImplementation(async () => new Response(JSON.stringify({ detail: "upstream unavailable" }), { status: 503, headers: { "content-type": "application/json" } }));
-  await vi.advanceTimersByTimeAsync(10_000);
-  expect(await screen.findByText(/Could not refresh/)).toBeTruthy();
-  expect(screen.getByRole("heading", { name: "Outcome and quality" })).toBeTruthy();
-});
-
-it.each([401, 404])("drops the loaded board and stops polling when a later read is refused (%i)", async (status) => {
-  vi.useFakeTimers({ shouldAdvanceTime: true });
-  const fetchMock = serve({ scores_updating: true });
-  mount([row(A)]);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const { rerender } = render(boardAt(client, 1));
   expect(await screen.findByRole("heading", { name: "Outcome and quality" })).toBeTruthy();
   // As the API answers once the viewer can no longer read a covered trial.
   fetchMock.mockImplementation(async () => new Response(JSON.stringify({ detail: "Trials unavailable" }), { status, headers: { "content-type": "application/json" } }));
-  await vi.advanceTimersByTimeAsync(10_000);
+  rerender(boardAt(client, 2));
   expect((await screen.findByRole("alert")).textContent).toContain("Trials unavailable");
   expect(screen.queryByRole("heading", { name: "Outcome and quality" })).toBeNull();
-  // The refused read keeps the last board's updating flag, which must not keep the poll running.
-  const refused = fetchMock.mock.calls.length;
-  await vi.advanceTimersByTimeAsync(30_000);
-  expect(fetchMock.mock.calls.length).toBe(refused);
 });
 
 it("sweeps effort alone in an every-effort preset, leaving out another version of the agent", async () => {

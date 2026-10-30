@@ -1689,6 +1689,11 @@
             "title": "Board Id",
             "type": "string"
           },
+          "building": {
+            "default": false,
+            "title": "Building",
+            "type": "boolean"
+          },
           "computed_at": {
             "format": "date-time",
             "title": "Computed At",
@@ -45050,7 +45055,7 @@
     },
     "/sync/authorize": {
       "post": {
-        "description": "Re-resolve the current identity and answer which of the asked resources and\nstored pages it may read now; nothing is written or locked.",
+        "description": "Re-resolve the current identity and answer which of the asked resources and\nstored pages it may read now; nothing is written to Postgres or locked, and a marked\nboard on a screen asks for its owner's rebuild.",
         "operationId": "authorize",
         "requestBody": {
           "content": {
@@ -46185,88 +46190,6 @@
           }
         },
         "summary": "Prepare Refinement",
-        "tags": [
-          "task-qa"
-        ]
-      }
-    },
-    "/task-qa/sessions/{session_id}/refinements/refresh": {
-      "post": {
-        "description": "Collect completed candidates, committing each revision independently.",
-        "operationId": "refreshRefinements",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "session_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Session Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "offset",
-            "required": false,
-            "schema": {
-              "default": 0,
-              "minimum": 0,
-              "title": "Offset",
-              "type": "integer"
-            }
-          },
-          {
-            "in": "query",
-            "name": "limit",
-            "required": false,
-            "schema": {
-              "default": 20,
-              "maximum": 50,
-              "minimum": 1,
-              "title": "Limit",
-              "type": "integer"
-            }
-          },
-          {
-            "in": "query",
-            "name": "active_only",
-            "required": false,
-            "schema": {
-              "default": false,
-              "title": "Active Only",
-              "type": "boolean"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "items": {
-                    "additionalProperties": true,
-                    "type": "object"
-                  },
-                  "title": "Response Refreshrefinements",
-                  "type": "array"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Refresh Refinements",
         "tags": [
           "task-qa"
         ]

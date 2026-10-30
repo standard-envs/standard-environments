@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">
+  <rect width="1200" height="630" fill="#f5f8f7"/>
+  <path d="M72 92H1128" stroke="#cfd9dd" stroke-width="2"/>
+  <text x="72" y="66" fill="#0a1a2c" font-family="Arial" font-weight="bold" font-size="25">General Environments</text>
+  <text x="72" y="159" fill="#4b6512" font-family="Arial" font-weight="bold" font-size="18" letter-spacing="3">RESEARCH  /  AI AGENTS</text>
+  <text x="72" y="246" fill="#0a1a2c" font-family="Arial" font-weight="bold" font-size="55">
+    <tspan x="72">Evaluations and</tspan><tspan x="72" dy="69">Refinement Loops</tspan><tspan x="72" dy="69">for Agentic Workflows</tspan>
+  </text>
+  <text x="72" y="501" fill="#3e5061" font-family="Arial" font-size="27">A code review workflow, measured and improved.</text>
+  <text x="72" y="571" fill="#155f84" font-family="Arial" font-size="20">general-environments.ai</text>
+</svg>

@@ -3,6 +3,8 @@
 import json
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace
+from uuid import UUID
 
 import pytest
 
@@ -57,6 +59,78 @@ def test_stage_images_pulls_a_digest_alias_of_another_digest(tmp_path: Path) -> 
     remote = f"registry.example/image@sha256:{'b' * 64}"
     stage_images({f"org/image@sha256:{'a' * 64}": remote}, docker=str(fake))
     assert log.read_text().splitlines() == [f"pull --quiet {remote}"]
+
+
+def test_stage_images_logs_in_before_every_pull(tmp_path: Path) -> None:
+    """A registry token lasts an hour, so no pull may reuse one from earlier."""
+    from ge_core.gcp_batch.runner import stage_images
+
+    log = tmp_path / "docker.log"
+    fake = tmp_path / "docker"
+    fake.write_text(f'#!/bin/sh\necho "$@" >> {log}\n')
+    fake.chmod(0o755)
+    digest = "sha256:" + "a" * 64
+    sidecar = f"us-east1-docker.pkg.dev/p/ge/harbor-egress-sidecar@{digest}"
+    base = f"us-east1-docker.pkg.dev/p/ge-source-mirror/library/ubuntu@{digest}"
+
+    def login() -> None:
+        """Record the login between the pulls."""
+        with log.open("a") as out:
+            out.write("login\n")
+
+    stage_images(
+        {"harbor-prebuilt:sidecar": sidecar, "ubuntu:22.04": base},
+        docker=str(fake),
+        login=login,
+    )
+
+    assert log.read_text().splitlines() == [
+        "login",
+        f"pull --quiet {sidecar}",
+        f"tag {sidecar} harbor-prebuilt:sidecar",
+        "login",
+        f"pull --quiet {base}",
+        f"tag {base} ubuntu:22.04",
+    ]
+
+
+def test_the_runner_logs_in_when_it_stages_not_when_it_starts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Restoring a big tree can outlast a token taken at the runner's start."""
+    from ge_core.gcp_batch import runner
+
+    logins: list[str] = []
+    staged: list[int] = []
+    monkeypatch.setattr(runner, "_docker_login_artifact_registry", logins.append)
+    monkeypatch.setattr(runner, "_load_secret_from_env", lambda _environ: None)
+    monkeypatch.setattr(
+        "ge_core.gcp_batch.objects.GcsNamedObjectStore", lambda *_a, **_k: object()
+    )
+    monkeypatch.setattr(runner.subprocess, "run", lambda *_a, **_k: None)
+
+    async def fake_run_phase(*, stage, **_kwargs) -> SimpleNamespace:
+        """Stage one image the way `run_phase` does, after its restores."""
+        staged.append(len(logins))
+        stage({"ubuntu:22.04": "registry.example/ubuntu@sha256:" + "a" * 64})
+        return SimpleNamespace(phase="grader", status="succeeded", output_digest="")
+
+    monkeypatch.setattr(runner, "run_phase", fake_run_phase)
+
+    code = runner.main(
+        [
+            "--phase=grader",
+            f"--job-id={UUID(int=1)}",
+            "--bucket=batch",
+            "--project=p",
+            f"--work={tmp_path}",
+            "--registry-host=registry.example",
+        ]
+    )
+
+    assert code == 0
+    assert staged == [0]
+    assert logins == ["registry.example"]
 
 
 def test_image_digest_receipt_keeps_iterable_and_lock_references(tmp_path, monkeypatch):

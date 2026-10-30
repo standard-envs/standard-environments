@@ -23,6 +23,7 @@ from ge_api.db.tables.skill_refinements import SkillActivation, SkillRefinement
 from ge_api.db.tables.task_qa import TaskQaProposal, TaskQaSession, TaskQaTurn
 from ge_api.refinement_schemas import RefinementCreate, RefinementDecision
 from ge_api.services import skill_overlays
+from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.skill_overlays import SkillOverlayNotFound, load_skill_overlay
 from ge_api.services.skill_refinement_discussion import discussion_answer_contexts
 from ge_api.services.skill_refinement_discussion import (
@@ -38,6 +39,7 @@ from ge_api.services.skill_refinement_targets import (
 )
 from ge_api.services.task_qa import (
     ACTIVE_TURNS,
+    append_event,
     authorize_context,
     task_sources,
     validate_execution_capacity,
@@ -76,6 +78,12 @@ from ge_core.skill_refinement import (
 PLUGIN = "trace-to-skill"
 MAX_PACKET_BYTES = 16 * 1024 * 1024
 EVIDENCE_LIMIT_ERROR = "Refinement packet exceeds 16 MiB; select fewer files or runs"
+
+
+#: Revisions a run's report can no longer change.
+CLOSED_STATUSES = ("rejected", "invalid", "no_candidate")
+#: Revisions with nothing left to collect from their run.
+SETTLED_STATUSES = (*CLOSED_STATUSES, "failed", "cancelled")
 
 
 async def live_refinement_benchmark(
@@ -151,18 +159,26 @@ async def authorized_refinement(
     *,
     lock: bool = False,
     activation_lock: bool = False,
+    checked: set[str] | None = None,
 ) -> SkillRefinement:
-    """Reauthorize the frozen sources only when refinement evidence is read."""
+    """Reauthorize the frozen sources only when refinement evidence is read; a list
+    passes one *checked* so revisions sharing a context pay for one check."""
     row = await owned_refinement(
         db, principal, refinement_id, lock=lock, activation_lock=activation_lock
     )
     conversation = await db.get(TaskQaSession, row.session_id)
     assert conversation
-    await authorize_context(db, principal, conversation.benchmark_id, row.context)
-    for context in await discussion_answer_contexts(
-        db, conversation, row.context.get("refinement_discussion", {})
-    ):
-        await authorize_context(db, principal, conversation.benchmark_id, context)
+    seen = set() if checked is None else checked
+    for context in [
+        row.context,
+        *await discussion_answer_contexts(
+            db, conversation, row.context.get("refinement_discussion", {})
+        ),
+    ]:
+        key = json.dumps(context, sort_keys=True)
+        if key not in seen:
+            await authorize_context(db, principal, conversation.benchmark_id, context)
+            seen.add(key)
     return row
 
 
@@ -900,11 +916,7 @@ async def collect_candidate(
     """Validate a proposal against retained inputs before exposing its revision."""
     from ge_api.services.analyses import find_analysis_file, read_analysis_file
 
-    if (
-        row.candidate_overlay_id
-        or not row.analysis_id
-        or row.status in {"rejected", "invalid", "no_candidate"}
-    ):
+    if row.candidate_overlay_id or not row.analysis_id or row.status in CLOSED_STATUSES:
         return row
     analysis = await db.get(Analysis, row.analysis_id)
     if analysis and analysis.status in {"failed", "cancelled"}:
@@ -959,6 +971,101 @@ async def collect_candidate(
     )
     row.status = "proposed"
     return row
+
+
+async def announce_refinement(db: AsyncSession, row: SkillRefinement) -> None:
+    """Tell an open conversation to re-read this revision; the caller commits."""
+    conversation = await db.get(
+        TaskQaSession, row.session_id, with_for_update=True, populate_existing=True
+    )
+    if conversation is not None:
+        await append_event(
+            db, conversation, "refinement", {"refinement_id": str(row.refinement_id)}
+        )
+
+
+async def announce_run(db: AsyncSession, analysis_id: UUID) -> None:
+    """Announce the revision a plugin run belongs to, if any; the caller commits."""
+    row = await db.scalar(
+        sa.select(SkillRefinement).where(SkillRefinement.analysis_id == analysis_id)
+    )
+    if row is not None:
+        await announce_refinement(db, row)
+
+
+async def collect_finished(
+    db: AsyncSession, storage: ObjectStorage, refinement_id: UUID
+) -> bool:
+    """Collect one ended run as its conversation's owner and tell the page, committing.
+    False leaves the row for the reconcile: storage failed or a source was revoked."""
+    row = await db.get(SkillRefinement, refinement_id)
+    conversation = await db.get(TaskQaSession, row.session_id) if row else None
+    principal = (
+        await DatabasePrincipalRepository.read_principal(db, conversation.owner_id)
+        if conversation
+        else None
+    )
+    if principal is None:
+        return False
+    try:
+        row = await authorized_refinement(db, principal, refinement_id, lock=True)
+    except HTTPException:
+        await db.rollback()
+        return False
+    before = (row.status, row.candidate_overlay_id)
+    try:
+        await collect_candidate(db, storage, principal, row)
+    except (TaskTreeUnavailable, OSError):
+        # CAS reads can recover; rollback partial collection and retry on the reconcile.
+        await db.rollback()
+        return False
+    except (ValueError, HTTPException, TaskTreeError, SkillOverlayNotFound) as exc:
+        # Review (PR 1305): no orphan overlay can commit here. Nothing raises after
+        # `overlay_from_entries` flushes; `collect_candidate` only assigns attributes.
+        if isinstance(exc, HTTPException) and exc.status_code not in {404, 409, 422}:
+            raise
+        row.status = "invalid"
+        row.feedback = [
+            *row.feedback,
+            {
+                "outcome": str(exc.detail if isinstance(exc, HTTPException) else exc),
+                "decision": "validation_failed",
+            },
+        ]
+    if (row.status, row.candidate_overlay_id) != before:
+        await announce_refinement(db, row)
+    await db.commit()
+    return True
+
+
+async def collect_run(
+    db: AsyncSession, storage: ObjectStorage, analysis_id: UUID
+) -> bool:
+    """Collect the revision a plugin run was launched for, if it has one."""
+    refinement_id = await db.scalar(
+        sa.select(SkillRefinement.refinement_id).where(
+            SkillRefinement.analysis_id == analysis_id
+        )
+    )
+    return refinement_id is not None and await collect_finished(
+        db, storage, refinement_id
+    )
+
+
+async def uncollected_refinements(db: AsyncSession, deployment: str) -> list[UUID]:
+    """Revisions whose run ended on *deployment* and that nothing collected yet."""
+    return list(
+        await db.scalars(
+            sa.select(SkillRefinement.refinement_id)
+            .join(Analysis, Analysis.analysis_id == SkillRefinement.analysis_id)
+            .where(
+                Analysis.deployment == deployment,
+                Analysis.status != AnalysisStatus.QUEUED,
+                SkillRefinement.candidate_overlay_id.is_(None),
+                SkillRefinement.status.not_in(SETTLED_STATUSES),
+            )
+        )
+    )
 
 
 def refinement_record(
@@ -1386,7 +1493,7 @@ async def detailed_record(
         except (TaskTreeError, OSError, SkillOverlayNotFound, ValueError):
             result["artifact_unavailable"] = True
             result["error"] = (
-                "Retained refinement artifacts are unavailable; retry refresh."
+                "Retained refinement artifacts are unavailable; retry to read them."
             )
     return result
 

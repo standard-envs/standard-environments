@@ -721,6 +721,9 @@ AWS Batch lane used it. `run_phase` in `gcp_batch/runner.py` opens it only when 
 `source_build_token_source`, and the shipped phase entry point passes none, so no deployed
 lane opens the channel today.
 Only approved dependencies at the bootstrap registry origin enable this channel.
+Image staging is separate: the shipped entry point logs the Docker CLI in to Artifact
+Registry before each `stage_images` pull, because the VM's token lasts about an hour and
+a grader's tree restore comes first (70,433 files took 76 minutes on job `388b30cf`).
 Every recipe/import validates its host and expiry before copying the token into
 the private Docker config. Renewal failure cancels Harbor and fails the phase;
 all exit paths remove the file outside uploaded artifacts. Shared, scratch and
@@ -1175,10 +1178,9 @@ changes its key columns.
 Queue rows another transaction left are projected once each time a `control` worker
 starts (`project_queued`, one family per commit; it logs how many families it projected and
 how many still fail, and how many stored leaderboard pages it backfilled: the pass then
-refreshes each benchmark holding a board stored before pages, `backfill_stored_pages`).
-Analyze boards follow once per benchmark, and the projected
-families' queue rows are deleted only after those boards commit, so a pass a shutdown
-stops in between projects them again at the next start: a migration's changes, writes an older release made between Migrate
+marks each benchmark holding a board stored before pages, `backfill_stored_pages`).
+The pass marks Analyze boards and rebuilds none, and a family's queue rows leave in that
+family's commit, so a pass a shutdown stops projects the rest at the next start: a migration's changes, writes an older release made between Migrate
 and Deploy, and failed projections, which a release with a fix then projects. The
 2026-10-22 migration carries each family the old loop marked failed into the queue, still
 failed, so it reads as stale until that pass. `ge-ingest score-projection-check [--family ORG/NAME]` compares every

@@ -57,9 +57,9 @@ from ge_api.schemas import (
 )
 from ge_api.services.analyze_stats import (
     AnalyzeStatsUnavailable,
+    mark_dataset_boards,
     read_dataset_stats,
     read_dataset_status,
-    refresh_dataset_boards,
 )
 from ge_api.services.custom_benchmarks import (
     CustomBenchmarkConflict,
@@ -772,7 +772,7 @@ async def _group_call[T](
         ) from exc
     if write is not None:
         # A removed group's board goes too, and the judge re-pairs either way.
-        await refresh_dataset_boards(session, dataset_id, {write})
+        await mark_dataset_boards(session, dataset_id, {write})
         await session.commit()
     return result
 

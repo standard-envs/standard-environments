@@ -91,6 +91,7 @@ from ge_api.routers import (
 from ge_api.routers import (
     studio_control as studio_control_router,
 )
+from ge_api.services.analyze_rebuild import set_rebuild_starter
 from ge_api.services.api_keys import ApiKeyRepository
 from ge_api.services.authoring import (
     AuthoringActionRefused,
@@ -114,6 +115,7 @@ from ge_api.services.model_catalogs import (
 )
 from ge_api.services.run_outputs import LaneOutputUnavailable
 from ge_api.services.runner_handles import PostgresHandleStore
+from ge_api.services.task_qa_wakes import TASK_QA_EVENT_CHANNEL, task_qa_wakes
 from ge_api.services.task_share_invalidation import TaskShareAuthorizationListener
 from ge_api.services.task_storage import TaskStorageUnreachable
 from ge_api.services.temporal_control import (
@@ -256,6 +258,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             cache,
             cloud_sql_instance=api_settings.cloud_sql_instance,
             cloud_sql_impersonate=api_settings.cloud_sql_impersonate,
+            channels={TASK_QA_EVENT_CHANNEL: task_qa_wakes.receive},
         )
         app.state.trial_stream_authorization_cache = cache
         app.state.trial_stream_authorization_listener = listener
@@ -263,6 +266,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
         set_dispatcher_waker(
             TemporalDatasetWorkflowClient(core_settings.job_temporal).wake_dispatcher
+        )
+        set_rebuild_starter(
+            TemporalDatasetWorkflowClient(
+                core_settings.job_temporal
+            ).start_analyze_rebuild
         )
         logger.info(
             "started environment=%s storage=%s identity=%s runner=%s",
@@ -281,6 +289,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         yield
     finally:
         set_dispatcher_waker(None)
+        set_rebuild_starter(None)
         await cancel_live_report(live_tasks)
         await cancel_platform_catalog_warm(warm_tasks)
         try:

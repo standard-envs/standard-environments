@@ -25,7 +25,7 @@ from ge_api.db.tables import (
     ValidityGateRun,
 )
 from ge_api.db.tables.repo_sources import RepoImport, RepoImportTask, RepoSource
-from ge_api.services.analyze_stats import refresh_member_boards
+from ge_api.services.analyze_stats import mark_member_boards
 from ge_api.services.bundles import lock_task_identity
 from ge_api.services.owned_run_deletion import (
     MAX_SELECTED_RUNS,
@@ -439,7 +439,7 @@ async def remove_version(session: AsyncSession, task: Task) -> None:
     # Its runs went in their own commit, while it was still listed or pinned; the boards
     # that held it now compare without it, as a member removal recalculates.
     for benchmark in listed:
-        await refresh_member_boards(session, benchmark, {task_id: family})
+        await mark_member_boards(session, benchmark, {task_id: family})
 
 
 async def _shrink_run_groups(session: AsyncSession, task_id: UUID) -> None:
