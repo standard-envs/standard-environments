@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 from uuid import UUID
 
@@ -87,6 +87,9 @@ class FamilyProjection:
     jobs: dict[UUID, dict[str, Any]]
     #: Keyed by (trial_id, metric_key).
     metric_values: dict[tuple[UUID, str], dict[str, Any]]
+    #: Set by `project_family`: whether an outcome, grade or metric value a board reads
+    #: differs from what was stored. `job_outcomes` is no board input.
+    changed: bool = False
 
 
 @dataclass(frozen=True)
@@ -503,17 +506,83 @@ def _job_best(
     )
 
 
+async def stored_rows(
+    session: AsyncSession,
+    org: str,
+    name: str,
+    extra: Sequence[UUID] = (),
+    jobs: Sequence[UUID] | None = None,
+) -> tuple[
+    dict[UUID, dict[str, Any]],
+    dict[UUID, dict[str, Any]],
+    dict[str, dict[str, Any]],
+]:
+    """A family's stored outcomes (only *jobs*'), and those trials' and *extra* trials'
+    grades and metric values, as the dicts `_compare` reads."""
+    where = [TrialOutcome.task_org == org, TrialOutcome.task_name == name]
+    if jobs is not None:
+        where.append(TrialOutcome.job_id == sa.any_(uuid_array(jobs)))
+    outcomes = {
+        row.trial_id: {field: getattr(row, field) for field in OUTCOME_FIELDS}
+        for row in await session.scalars(sa.select(TrialOutcome).where(*where))
+    }
+    keys = uuid_array([*outcomes, *extra])
+    grades = {
+        row.grade_trial_id: {field: getattr(row, field) for field in GRADE_FIELDS}
+        for row in await session.scalars(
+            sa.select(TrialGrade).where(TrialGrade.grade_trial_id == sa.any_(keys))
+        )
+    }
+    values = {
+        f"{row.trial_id}:{row.metric_key}": {
+            field: getattr(row, field) for field in VALUE_FIELDS
+        }
+        for row in await session.scalars(
+            sa.select(TrialMetricValue).where(
+                TrialMetricValue.trial_id == sa.any_(keys)
+            )
+        )
+    }
+    return outcomes, grades, values
+
+
+def board_differences(
+    stored: tuple[Any, Any, Any], expected: FamilyProjection
+) -> list[ProjectionDifference]:
+    """What a board reads that differs between stored rows and a projection."""
+    outcomes, grades, values = stored
+    return [
+        *_compare("trial_outcomes", OUTCOME_FIELDS, outcomes, expected.outcomes),
+        *_compare(
+            "trial_metric_values",
+            VALUE_FIELDS,
+            values,
+            {f"{t}:{k}": row for (t, k), row in expected.metric_values.items()},
+        ),
+        *_compare("trial_grades", GRADE_FIELDS, grades, expected.grades),
+    ]
+
+
 async def project_family(
     session: AsyncSession, org: str, name: str, jobs: Sequence[UUID] | None = None
 ) -> FamilyProjection:
-    """Replace one family's stored rows, or only *jobs*' rows, with a fresh projection
-    inside the caller's transaction, serialized per family by an advisory lock."""
+    """Replace a family's (or *jobs*') stored rows with a fresh projection under a
+    per-family lock; the result says whether a board input changed."""
     await session.execute(
         sa.select(
             sa.func.pg_advisory_xact_lock(sa.func.hashtext(f"score:{org}/{name}"))
         )
     )
     projection = await compute_family(session, org, name, jobs)
+    projection = replace(
+        projection,
+        changed=bool(
+            board_differences(
+                await stored_rows(session, org, name, list(projection.outcomes), jobs),
+                projection,
+            )
+        ),
+    )
     family = sa.and_(TrialOutcome.task_org == org, TrialOutcome.task_name == name)
     if jobs is not None:
         family = sa.and_(family, TrialOutcome.job_id == sa.any_(uuid_array(jobs)))
@@ -600,9 +669,10 @@ async def lineage_jobs(session: AsyncSession, jobs: Sequence[UUID]) -> list[UUID
 
 async def project_changes(
     session: AsyncSession, changes: Sequence[tuple[str, str, UUID | None]]
-) -> None:
+) -> bool:
     """Project each family's changed lineages, or the whole family when a change names
-    no job, in key order so two transactions take family locks the same way."""
+    no job, in key order so two transactions take family locks the same way; whether a
+    board input changed, which a whole-family change always counts as."""
     families: dict[tuple[str, str], set[UUID] | None] = {}
     for org, name, job in changes:
         jobs = families.get((org, name), set())
@@ -610,9 +680,32 @@ async def project_changes(
             families[(org, name)] = None
         else:
             families[(org, name)] = jobs | {job}
+    changed = False
     for (org, name), jobs in sorted(families.items()):
         scope = None if jobs is None else await lineage_jobs(session, sorted(jobs))
-        await project_family(session, org, name, scope)
+        projection = await project_family(session, org, name, scope)
+        changed |= projection.changed or jobs is None
+    return changed
+
+
+async def _left_a_board(session: AsyncSession, jobs: Sequence[UUID]) -> bool:
+    """Whether a job is gone or purged, or holds an owner-only trial: changes that can
+    take a trial off a board with no difference in the stored rows to show it."""
+    if not jobs:
+        return False
+    ids = uuid_array(jobs)
+    alive = set(
+        await session.scalars(
+            sa.select(JobSubmission.job_id).where(
+                JobSubmission.job_id == sa.any_(ids),
+                JobSubmission.purged_at.is_(None),
+            )
+        )
+    )
+    if not set(jobs) <= alive:
+        return True
+    hidden = sa.exists().where(Trial.job_id == sa.any_(ids), Trial.owner_only.is_(True))
+    return bool(await session.scalar(sa.select(hidden)))
 
 
 async def project_pending(session: AsyncSession) -> None:
@@ -701,9 +794,9 @@ async def drain(
     session: AsyncSession, queued: Sequence[Any], *, boards: bool = True
 ) -> int:
     """Project *queued* queue rows per family and delete them, retrying lock conflicts,
-    then recalculate their Analyze boards; a caller batching boards keeps the rows to
-    delete once they commit. A family that fails keeps its rows, marked; returns how
-    many failed."""
+    then recalculate the Analyze boards of the families a board input changed in; a
+    caller batching boards keeps the rows to delete once they commit. A family that
+    fails keeps its rows, marked; returns how many failed."""
     failed = 0
     projected: set[tuple[str, str]] = set()
     by_family: dict[tuple[str, str], list[Any]] = {}
@@ -715,13 +808,17 @@ async def drain(
         for _attempt in range(TRANSIENT_ATTEMPTS):
             try:
                 async with session.begin_nested():
-                    await project_changes(
+                    changed = await project_changes(
                         session, [(org, name, row.job_id) for row in rows]
+                    )
+                    changed |= await _left_a_board(
+                        session, [row.job_id for row in rows if row.job_id is not None]
                     )
                     if boards:
                         await _dequeue(session, ids)
                 error = None
-                projected.add((org, name))
+                if changed:
+                    projected.add((org, name))
                 break
             except DBAPIError as exc:
                 error = exc

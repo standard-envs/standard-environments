@@ -46,7 +46,11 @@ report) is separate and unchanged.
 ## When a board is calculated
 
 - **A run is scored.** `score_projection.drain` projects each queued task family, then
-  calls `refresh_boards` for the families it projected. `project_queued` defers boards
+  calls `refresh_boards` for the families where something a board reads changed:
+  `project_family` compares the stored outcomes, grades and metric values with the new
+  projection. A whole-family change, a job that is gone or purged, and a job holding an
+  owner-only trial also count, since no stored row shows those. A job with no trials
+  changes none of them, so a launch, a retry or a cancel of one recalculates no board. `job_outcomes` is no board input. `project_queued` defers boards
   until every family is done, then refreshes once per benchmark in its own transaction,
   each refresh reading only its own benchmark row. It deletes the families' queue rows
   only after those refreshes, so a pass a worker shutdown stops in between leaves them
