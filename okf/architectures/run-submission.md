@@ -969,11 +969,15 @@ do not become retryable. This adds no credential substitution or budget authorit
   bytes. Links are walked inside the trial, never by the host path, so an absolute
   link, one climbing above the trial, a loop or a link to a directory still refuses
   as invalid outputs; a link-free tree keeps its digest
-  (2026-10-10). Remote sources read a CAS tree, whose manifest has no link entry.
+  (2026-10-10). Remote sources read a CAS tree, whose manifest carries a link entry only for a run folder shipped by `put_run_tree`.
   Since 2026-10-28 every lane ships its run folder through `layer_manifest.put_run_tree`:
-  a link to a file inside its own trial is stored as that file's bytes (Harbor's
-  single-step replay copies it the same way), as is a link outside any trial to a file in
-  the folder; any other link (absolute, leaving its
+  a link to a file inside its own trial is stored as that file's bytes plus a `link`
+  entry field holding the link text (manifest version 4, written only when a tree has a
+  link; version 3 trees keep their digests and still read), as is a link outside any
+  trial to a file in the folder, and both storage adapters recreate it as a link on
+  materialisation, so a regrade's patch derivation sees the symlink the repo tracks
+  (preactjs__preact-3567's `node_modules/.bin/karma`); trees stored before this hold
+  those links as plain files; any other link (absolute, leaving its
   trial for the run's own files or another trial, dangling, or naming a directory) and
   any socket or fifo is left out and named in the folder's
   `unshipped-paths.json`. Before, one such link stopped the whole tree shipping and lost

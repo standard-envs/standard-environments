@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import dataclasses
 import gzip
 import hashlib
 import io
@@ -239,6 +240,14 @@ def _prepare_layer_entry(target: Path, entry: LayerEntry) -> tuple[Path, Path] |
     fd, name = tempfile.mkstemp(dir=output.parent, suffix=".tmp")
     os.close(fd)
     return Path(name), output
+
+
+def _link_layer_entry(target: Path, entry: LayerEntry) -> None:
+    """Recreate a file link entry as the link the run tree held."""
+    output = target.joinpath(*entry.path.split("/"))
+    output.parent.mkdir(parents=True, exist_ok=True)
+    assert entry.link is not None
+    os.symlink(entry.link, output)
 
 
 def _publish_layer_entry(staged: Path, output: Path, mode: int) -> None:
@@ -781,7 +790,8 @@ class GcsStorage:
         # manifest is a function of the sorted walk, never of completion order.
         slots: list[LayerEntry | None] = []
         pending: list[tuple[int, str, Path]] = []
-        for relative, path in layered_source(source, resolve_links=resolve_links).paths:
+        layered = layered_source(source, resolve_links=resolve_links)
+        for relative, path in layered.paths:
             if path is None:
                 slots.append(LayerEntry(path=relative, directory=True))
                 continue
@@ -815,9 +825,11 @@ class GcsStorage:
                     ]
             except BaseExceptionGroup as group_error:
                 raise _first_error(group_error) from group_error
-            for (index, _relative, _path), task in zip(pending, tasks, strict=True):
+            for (index, relative, _path), task in zip(pending, tasks, strict=True):
                 entry, created_bytes = task.result()
-                slots[index] = entry
+                slots[index] = dataclasses.replace(
+                    entry, link=layered.links.get(relative)
+                )
                 stored_bytes += created_bytes
 
         entries = [entry for entry in slots if entry is not None]
@@ -857,6 +869,11 @@ class GcsStorage:
                 asyncio.to_thread(_create_materialisation_target, target)
             )
             for entry in entries:
+                if entry.link is not None:
+                    await self._finish_on_cancel(
+                        asyncio.to_thread(_link_layer_entry, target, entry)
+                    )
+                    continue
                 prepared = await self._finish_on_cancel(
                     asyncio.to_thread(_prepare_layer_entry, target, entry)
                 )

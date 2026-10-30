@@ -449,7 +449,8 @@ class LocalFileStorage:
 
         entries: list[LayerEntry] = []
         stored_bytes = 0
-        for rel, path in layered_source(source, resolve_links=resolve_links).paths:
+        layered = layered_source(source, resolve_links=resolve_links)
+        for rel, path in layered.paths:
             if path is None:
                 entries.append(LayerEntry(path=rel, directory=True))
                 continue
@@ -479,6 +480,7 @@ class LocalFileStorage:
                     digest=digest,
                     size=target.stat().st_size,
                     mode=mode,
+                    link=layered.links.get(rel),
                 )
             )
 
@@ -529,6 +531,9 @@ class LocalFileStorage:
                     out.mkdir(parents=True, exist_ok=True)
                     continue
                 out.parent.mkdir(parents=True, exist_ok=True)
+                if entry.link is not None:
+                    os.symlink(entry.link, out)
+                    continue
                 assert entry.digest is not None and entry.size is not None
                 blob = self._path_for(entry.digest)
                 if not blob.is_file():

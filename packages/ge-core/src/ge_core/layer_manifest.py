@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import posixpath
 import re
 import stat
 from collections.abc import Callable, Mapping, Sequence
@@ -19,6 +20,8 @@ if TYPE_CHECKING:
 
 VERSION = 3
 LEGACY_VERSION = 2
+#: Written only for a tree holding a file link, so link-free digests do not move.
+LINK_VERSION = 4
 CONTENT_TYPE = "application/vnd.ge.layer-manifest+json"
 #: A run folder's own record of the paths `put_run_tree` left out of its tree.
 UNSHIPPED_PATHS = "unshipped-paths.json"
@@ -40,6 +43,7 @@ class LayerEntry:
     size: int | None = None
     directory: bool = False
     mode: int | None = None
+    link: str | None = None
 
 
 def selected_entries(
@@ -129,6 +133,7 @@ class LayeredSource:
 
     paths: list[tuple[str, Path | None]]
     left_out: list[str]
+    links: dict[str, str]
 
 
 def _linked_file(root: Path, path: Path) -> Path | None:
@@ -158,6 +163,7 @@ def layered_source(source: Path, *, resolve_links: bool = False) -> LayeredSourc
     *resolve_links* a link to a file in its `_link_scope` ships as it, the rest out."""
     paths: list[tuple[str, Path | None]] = []
     left_out: list[str] = []
+    links: dict[str, str] = {}
     for path in sorted(source.rglob("*"), key=lambda item: item.as_posix()):
         relative = path.relative_to(source).as_posix()
         if not path.is_symlink() and path.is_dir():
@@ -171,9 +177,10 @@ def layered_source(source: Path, *, resolve_links: bool = False) -> LayeredSourc
             and (target := _linked_file(_link_scope(source, path), path)) is not None
         ):
             paths.append((relative, target))
+            links[relative] = os.readlink(path)
         else:
             left_out.append(relative)
-    return LayeredSource(paths, left_out)
+    return LayeredSource(paths, left_out, links)
 
 
 def tree_entries(
@@ -276,6 +283,16 @@ def _path(raw: object) -> str:
     return raw
 
 
+def _link_text(raw: object, path: str) -> str:
+    """A file link's text: relative and landing inside the tree from *path*."""
+    if not isinstance(raw, str) or not raw or "\0" in raw or raw.startswith("/"):
+        raise LayerManifestError(f"layer link must be relative text: {path!r}")
+    landing = posixpath.normpath(posixpath.join(posixpath.dirname(path), raw))
+    if landing == ".." or landing.startswith("../") or landing == ".":
+        raise LayerManifestError(f"layer link leaves the tree: {path!r}")
+    return raw
+
+
 def _mode(raw: object) -> int:
     if not isinstance(raw, int) or isinstance(raw, bool) or raw not in _MODE_TO_TEXT:
         raise LayerManifestError("file mode must be portable 0644 or 0755")
@@ -316,8 +333,12 @@ def _encode(entries: Sequence[LayerEntry], *, version: int) -> bytes:
             "path": path,
             "size": entry.size,
         }
-        if version == VERSION:
+        if version >= VERSION:
             item["mode"] = _MODE_TO_TEXT[_mode(entry.mode or REGULAR_MODE)]
+        if entry.link is not None:
+            if version < LINK_VERSION:
+                raise LayerManifestError(f"layer link needs version 4: {path!r}")
+            item["link"] = _link_text(entry.link, path)
         payload.append(item)
     return json.dumps(
         {"entries": payload, "version": version},
@@ -327,7 +348,9 @@ def _encode(entries: Sequence[LayerEntry], *, version: int) -> bytes:
 
 
 def encode_layer_manifest(entries: Sequence[LayerEntry]) -> bytes:
-    return _encode(entries, version=VERSION)
+    """The canonical manifest; version 4 only when an entry is a file link."""
+    linked = any(entry.link is not None for entry in entries)
+    return _encode(entries, version=LINK_VERSION if linked else VERSION)
 
 
 def decode_layer_manifest(data: bytes) -> tuple[LayerEntry, ...]:
@@ -338,7 +361,7 @@ def decode_layer_manifest(data: bytes) -> tuple[LayerEntry, ...]:
     if not isinstance(raw, Mapping) or set(raw) != {"entries", "version"}:
         raise LayerManifestError("layer manifest has unexpected fields")
     version = raw["version"]
-    if version not in {LEGACY_VERSION, VERSION}:
+    if version not in {LEGACY_VERSION, VERSION, LINK_VERSION}:
         raise LayerManifestError(f"unsupported layer manifest version {version!r}")
     if not isinstance(raw["entries"], list):
         raise LayerManifestError("layer manifest entries must be a list")
@@ -349,9 +372,10 @@ def decode_layer_manifest(data: bytes) -> tuple[LayerEntry, ...]:
             raise LayerManifestError("layer entry must be an object")
         directory = item.get("dir") is True
         allowed = {"dir", "path"} if directory else {"digest", "path", "size"}
-        if not directory and version == VERSION:
+        if not directory and version >= VERSION:
             allowed.add("mode")
-        if set(item) != allowed:
+        optional = {"link"} if not directory and version == LINK_VERSION else set()
+        if set(item) - optional != allowed:
             raise LayerManifestError("layer entry has unexpected fields")
         mode = None
         if not directory:
@@ -372,6 +396,7 @@ def decode_layer_manifest(data: bytes) -> tuple[LayerEntry, ...]:
                 size=None if directory else item.get("size"),
                 directory=directory,
                 mode=mode,
+                link=item.get("link"),
             )
         )
     if _encode(entries, version=version) != data:
