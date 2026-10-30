@@ -1333,6 +1333,40 @@ async def test_a_normally_scored_batch_trial_is_unaffected_by_the_attestation(
     assert ATTEMPT_OUTCOME_KEY not in trial.harbor_payload
 
 
+async def test_a_regrade_keeps_its_per_criterion_results(session, users) -> None:
+    """A regrade-only job proves its grader phase; its agent ran in the source job, so
+    agent evidence stays unproven and the criteria are stored (0 of 214 before)."""
+    from ge_api.db.tables import TrialCriterionResult
+    from ge_api.services.results import _TrialEvidence
+
+    trial_id = uuid4()
+    details = {
+        "mean_score": {
+            "score": 1.0,
+            "kind": "judge",
+            "criteria": [{"id": "c1", "name": "correct", "value": 1.0, "weight": 1.0}],
+        }
+    }
+
+    await ingest_trial_result(
+        session,
+        _trial_result(trial_id, usage=1500, rewards={"mean_score": 1.0}),
+        submitted_by="dev-admin",
+        _evidence=_TrialEvidence(
+            authority="invalid",
+            reason="batch_regrade_agent_elsewhere",
+            reward_details=details,
+            reward_details_present=True,
+        ),
+    )
+    await session.flush()
+
+    rows = await session.scalars(
+        sa.select(TrialCriterionResult).where(TrialCriterionResult.trial_id == trial_id)
+    )
+    assert list(rows)
+
+
 async def test_a_failed_re_ingest_clears_a_prior_scored_criterion_sidecar(
     session, users
 ) -> None:

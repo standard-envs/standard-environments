@@ -18,6 +18,7 @@ from ge_api.services.attempt_outcome_backfill import (
     retained_evidence_validator,
 )
 from ge_api.services.cli_evidence_policy import protected_projection
+from ge_api.services.jobs import is_cas_regrade_config
 from ge_api.services.results import (
     _collect_reward_details,
     _task_trees,
@@ -132,6 +133,12 @@ async def _trial_task_tree(
     return tree.root
 
 
+#: The stamps a regrade can carry: ingested before its grader tree was read, and since.
+_REGRADE_REASONS = frozenset(
+    {"batch_phase_not_succeeded", "batch_regrade_agent_elsewhere"}
+)
+
+
 async def _backfill_one(
     session: AsyncSession,
     resolve: Resolve,
@@ -146,6 +153,18 @@ async def _backfill_one(
     submission = await session.get(JobSubmission, trial.job_id)
     if submission is not None and protected_projection(submission.harbor_job_config):
         return False  # its stored tree is the private original: never public criteria
+    payload = trial.harbor_payload or {}
+    regrade = (
+        submission is not None
+        and is_cas_regrade_config(submission.harbor_job_config)
+        and payload.get("_ge_evidence_reason") in _REGRADE_REASONS
+        and bool(payload.get("verifier_result"))
+    )
+    if (
+        payload.get("_ge_evidence_authority") not in ATTESTED_AUTHORITIES
+        and not regrade
+    ):
+        return False
     task_tree = await _trial_task_tree(session, trial, task_storage)
     task_trees = (
         await _task_trees(session, trial.job_id, task_storage)
@@ -155,7 +174,7 @@ async def _backfill_one(
     resolved = await resolve(trial.trial_id) if job is not None else None
     if job is None or resolved is None:
         return False
-    still_attested = retained_evidence_validator(trial, job, resolved)
+    still_attested = retained_evidence_validator(trial, job, resolved, regrade=regrade)
     try:
         if resolved.tree is None:
             details = await asyncio.to_thread(
@@ -223,7 +242,12 @@ async def backfill_verifier_details(
     query = (
         sa.select(Trial.trial_id)
         .where(
-            authority.in_(sorted(ATTESTED_AUTHORITIES)),
+            sa.or_(
+                authority.in_(sorted(ATTESTED_AUTHORITIES)),
+                Trial.harbor_payload["_ge_evidence_reason"].astext.in_(
+                    sorted(_REGRADE_REASONS)
+                ),
+            ),
             sa.func.coalesce(Trial.harbor_payload[ATTEMPT_OUTCOME_KEY].astext, "")
             != "failed",
             sa.or_(

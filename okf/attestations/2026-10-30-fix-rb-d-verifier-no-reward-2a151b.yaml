@@ -5,3 +5,31 @@
   status: pass
   method: "Read the changed bullet against classify_grader_attestation, _verifier_detail and the results.py stdout reader. The rest of the note was not re-read."
   details: "Regrade-only jobs (batch_phase_not_succeeded) have their stdout read for diagnosis; any grader's NOT SCORED or HARD FAIL line counts; the detail adds the traceback's final exception or the last line."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/fix-rb-d-verifier-no-reward"
+  at: "2026-10-30T16:08:32Z"
+  kind: reread
+  status: pass
+  method: "Read the regrade sentences against batch_evidence._job_reason and inspect_batch_runs, attempt_outcome.classify_grader_attestation, results.sidecars_allowed and verifier_details_backfill. The rest of each note was not re-read."
+  details: "Regrades whose grader phase checks out are stamped batch_regrade_agent_elsewhere, count, and store per-criterion results; agent model calls stay untrusted; verifier-details-backfill covers past regrades."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/fix-rb-d-verifier-no-reward"
+  at: "2026-10-30T16:08:32Z"
+  kind: reread
+  status: pass
+  method: "Read the regrade sentences against batch_evidence._job_reason and inspect_batch_runs, attempt_outcome.classify_grader_attestation, results.sidecars_allowed and verifier_details_backfill. The rest of each note was not re-read."
+  details: "Regrades whose grader phase checks out are stamped batch_regrade_agent_elsewhere, count, and store per-criterion results; agent model calls stay untrusted; verifier-details-backfill covers past regrades."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/fix-rb-d-verifier-no-reward"
+  at: "2026-10-30T16:08:32Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because evidence.py and test_jobs_api.py changed. Searched security-threat-model.md for sidecars, aggregate-only, batch_attested and regrade and found no claim about regrade evidence; local-workos-setup.md covers none of this. Neither note was re-read in full."
+  details: "No claim in these notes moves with this change."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/fix-rb-d-verifier-no-reward"
+  at: "2026-10-30T16:08:32Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because evidence.py and test_jobs_api.py changed. Searched security-threat-model.md for sidecars, aggregate-only, batch_attested and regrade and found no claim about regrade evidence; local-workos-setup.md covers none of this. Neither note was re-read in full."
+  details: "No claim in these notes moves with this change."

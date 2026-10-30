@@ -383,9 +383,13 @@ Rules that keep it honest:
   `verifier/test-stdout.txt` for diagnosis only, and the attestation carries the
   judge's own refusal line (for example a provider refusing the judge model for
   a ChatGPT-plan Codex credential) instead of the generic "batch grader did not score".
-  A regrade-only job (no agent phase of its own) is always stamped
-  `batch_phase_not_succeeded`; with no verifier result its stdout is read the same
-  way. Any grader's `[<grader>] NOT SCORED` or `HARD FAIL` line counts, and the
+  A regrade-only job (no agent phase of its own) never reaches `batch_attested`.
+  When its grader phase checks out it is stamped `batch_regrade_agent_elsewhere`,
+  which counts like `verifier_isolation_unproven` and stores its per-criterion
+  results, while agent model calls stay untrusted; a failed grader phase stays
+  `batch_phase_not_succeeded`. With no verifier result, either one's stdout is read
+  the same way. `verifier-details-backfill` stores the criteria of scored regrades
+  ingested under the older stamp. Any grader's `[<grader>] NOT SCORED` or `HARD FAIL` line counts, and the
   detail adds the exception that ends a traceback, or the last line when none
   names a refusal, so the failure no longer reads only Harbor's `RewardFileNotFoundError`.
 - **Every failure detail is scrubbed** before it is persisted or shown.

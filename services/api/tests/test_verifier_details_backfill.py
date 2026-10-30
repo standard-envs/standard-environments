@@ -75,7 +75,13 @@ def _write_tree(root: Path, job_id: UUID) -> Path:
     return trial_dir
 
 
-async def _stored_trial(session, *, authority: str | None = "batch_attested") -> Trial:
+async def _stored_trial(
+    session,
+    *,
+    authority: str | None = "batch_attested",
+    reason: str | None = None,
+    config: dict | None = None,
+) -> Trial:
     job_id = uuid4()
     session.add(
         JobSubmission(
@@ -85,7 +91,7 @@ async def _stored_trial(session, *, authority: str | None = "batch_attested") ->
             submitted_by="dev-admin",
             status=RunStatus.SUCCEEDED,
             environment="gcpbatch",
-            harbor_job_config={},
+            harbor_job_config=config or {},
         )
     )
     await session.flush()
@@ -102,6 +108,7 @@ async def _stored_trial(session, *, authority: str | None = "batch_attested") ->
         harbor_payload={
             "verifier_result": {"rewards": {"reward": 0.0, VERIFIER: 0.0}},
             **({"_ge_evidence_authority": authority} if authority else {}),
+            **({"_ge_evidence_reason": reason} if reason else {}),
         },
     )
     session.add(trial)
@@ -167,8 +174,8 @@ def attested(monkeypatch) -> dict[str, bool]:
     monkeypatch.setattr(
         backfill_module,
         "retained_evidence_validator",
-        lambda trial, job, resolved: (
-            real(trial, job, resolved)
+        lambda trial, job, resolved, **kwargs: (
+            real(trial, job, resolved, **kwargs)
             if resolved.tree is not None
             else lambda: state["ok"]
         ),
@@ -250,6 +257,55 @@ async def test_an_unattested_trial_is_never_considered(
     )
 
     assert report.considered == 0
+
+
+#: A regrade-only job's config as `_submit_grading_only` admits it (job 6337fb22).
+_REGRADE_CONFIG = {
+    "source_jobs": [
+        {"action": "regrade", "type": "cas", "path": "cas:sha256:ab:job", "trial": "t"}
+    ]
+}
+
+
+async def test_a_scored_regrade_gets_the_criteria_its_stored_tree_holds(
+    session, users, tmp_path, attested
+) -> None:
+    """Past regrades were stamped `batch_phase_not_succeeded` with no criteria."""
+    trial = await _stored_trial(
+        session,
+        authority="invalid",
+        reason="batch_phase_not_succeeded",
+        config=_REGRADE_CONFIG,
+    )
+
+    report = await backfill_verifier_details(
+        session,
+        _resolver(tmp_path, trial, stored=True),
+        task_bundle_root=None,
+        job_id=trial.job_id,
+    )
+
+    assert report.backfilled_trial_ids == [trial.trial_id]
+    assert await _criteria(session, trial)
+
+
+async def test_a_failed_phase_outside_a_regrade_is_never_read(
+    session, users, tmp_path, attested
+) -> None:
+    """The same stamp on an ordinary job means a phase failed: its files stay out."""
+    trial = await _stored_trial(
+        session, authority="invalid", reason="batch_phase_not_succeeded"
+    )
+
+    report = await backfill_verifier_details(
+        session,
+        _resolver(tmp_path, trial, stored=True),
+        task_bundle_root=None,
+        job_id=trial.job_id,
+    )
+
+    assert report.backfilled_trial_ids == []
+    assert await _criteria(session, trial) == []
 
 
 async def test_a_bucket_slice_is_trusted_by_its_digest_not_by_the_worker_layout(

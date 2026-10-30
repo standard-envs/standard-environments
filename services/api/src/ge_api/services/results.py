@@ -330,6 +330,7 @@ _INVALID_EVIDENCE_REASONS = frozenset(
         "batch_source_trial_mismatch",
         "batch_task_digest_mismatch",
         "batch_grader_incomplete",
+        "batch_regrade_agent_elsewhere",
         "platform_job_identity_mismatch",
         "output_identity_mismatch",
         "child_exit_unproven",
@@ -1718,6 +1719,7 @@ async def ingest_trial_result(
             verifier_stdout=(
                 scrub(evidence.verifier_stdout) if evidence.verifier_stdout else None
             ),
+            scored=bool(scrubbed_trial.get("verifier_result")),
         )
     )
     if attempt_failure is not None and attempt_failure.message:
@@ -2449,7 +2451,8 @@ async def ingest_trial_result(
     # what makes the END-hashed sidecars believable. Keep this guard at ingestion
     # as well as the filesystem reader so a typed internal candidate cannot
     # accidentally carry sidecars across the authority boundary.
-    # An unproven Docker-lane trial carries them only when its reader read them.
+    # An unproven trial (the Docker lane, or a regrade whose agent ran in its source
+    # job) carries them only when its reader read them.
     sidecars_allowed = evidence.authority in (
         "host_attested",
         "batch_attested",

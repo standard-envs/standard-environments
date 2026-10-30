@@ -38,6 +38,8 @@ class LayerManifestError(ValueError):
 
 @dataclass(frozen=True, slots=True)
 class LayerEntry:
+    """One file or directory of a layered tree; `link` is a file link's text."""
+
     path: str
     digest: str | None = None
     size: int | None = None
@@ -114,16 +116,31 @@ def _link_target(root: Path, path: Path) -> Path:
     return target
 
 
-def _symlink_entry(root: Path, path: Path, relative: str) -> LayerEntry:
-    """An entry digesting an in-tree link's text; `_link_target` sets the rules."""
-    _link_target(root, path)
-    text = os.fsencode(os.readlink(path))
+def _link_fingerprint(relative: str, text: bytes) -> LayerEntry:
+    """A link as a tree fingerprint records it: by its text, never its target."""
     return LayerEntry(
         path=relative,
         digest=digest_bytes(_SYMLINK_DIGEST_PREFIX + text),
         size=len(text),
         mode=REGULAR_MODE,
     )
+
+
+def _symlink_entry(root: Path, path: Path, relative: str) -> LayerEntry:
+    """An entry digesting an in-tree link's text; `_link_target` sets the rules."""
+    _link_target(root, path)
+    return _link_fingerprint(relative, os.fsencode(os.readlink(path)))
+
+
+def fingerprint_entries(entries: Sequence[LayerEntry]) -> list[LayerEntry]:
+    """Shipped entries as a rehash of their materialised tree sees them, so a digest
+    of either shape agrees: each link by its text, as `tree_entries` records it."""
+    return [
+        entry
+        if entry.link is None
+        else _link_fingerprint(entry.path, os.fsencode(entry.link))
+        for entry in entries
+    ]
 
 
 @dataclass(frozen=True, slots=True)
@@ -177,7 +194,14 @@ def layered_source(source: Path, *, resolve_links: bool = False) -> LayeredSourc
             and (target := _linked_file(_link_scope(source, path), path)) is not None
         ):
             paths.append((relative, target))
-            links[relative] = os.readlink(path)
+            # A link stays one only where its text lands on its target: crossing a
+            # directory link, which no tree keeps, would dangle once materialised.
+            text = os.readlink(path)
+            landing = posixpath.normpath(
+                posixpath.join(posixpath.dirname(relative), text)
+            )
+            if landing == target.relative_to(source).as_posix():
+                links[relative] = text
         else:
             left_out.append(relative)
     return LayeredSource(paths, left_out, links)
@@ -354,6 +378,7 @@ def encode_layer_manifest(entries: Sequence[LayerEntry]) -> bytes:
 
 
 def decode_layer_manifest(data: bytes) -> tuple[LayerEntry, ...]:
+    """The validated entries of a canonical manifest; anything else is refused."""
     try:
         raw = json.loads(data)
     except (json.JSONDecodeError, UnicodeDecodeError) as exc:

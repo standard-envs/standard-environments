@@ -241,10 +241,15 @@ def _stored_no_answer_clause(
 
 
 def retained_evidence_validator(
-    trial: Trial, job: Job, resolved: ResolvedTrialArtifacts
+    trial: Trial,
+    job: Job,
+    resolved: ResolvedTrialArtifacts,
+    *,
+    regrade: bool = False,
 ) -> Callable[[], bool]:
     """Re-attest a retained tree under its ingest authority (blocking): a stored tree
-    rests on the digest ingest recorded, so a host or batch attestation holds there."""
+    rests on the digest ingest recorded, so a host or batch attestation holds there,
+    and a scored *regrade* reads as attested: only its agent phase ran elsewhere."""
     job_id, harbor_job_id, trial_id = trial.job_id, job.harbor_job_id, trial.trial_id
     authority = (trial.harbor_payload or {}).get("_ge_evidence_authority")
     if resolved.tree is not None:
@@ -252,13 +257,13 @@ def retained_evidence_validator(
         # rule is that a finished run with results is valid, attested or not, and
         # legacy rows carry no digest. The tree is read by the digest its row names,
         # and protected projections are excluded by the caller.
-        stored_attests = authority in ATTESTED_AUTHORITIES
+        stored_attests = regrade or authority in ATTESTED_AUTHORITIES
         return lambda: stored_attests
 
     def revalidate() -> bool:
         """Re-run the recorded authority's inspection on this host's tree."""
         output = Path(resolved.trial_dir.parent)
-        if authority == "batch_attested":
+        if regrade or authority == "batch_attested":
             evidence = inspect_batch_runs(
                 output, expected_platform_job_id=job_id, trial_ids=(trial_id,)
             )[trial_id]

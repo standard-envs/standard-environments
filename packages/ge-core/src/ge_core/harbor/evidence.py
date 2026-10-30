@@ -80,13 +80,14 @@ EvidenceInvalidReason = Literal[
     "batch_source_trial_mismatch",
     "batch_task_digest_mismatch",
     "batch_grader_incomplete",
+    "batch_regrade_agent_elsewhere",
 ]
 EvidenceAbsentReason = Literal["trial_cancelled"]
 EvidenceReason = EvidenceInvalidReason | EvidenceAbsentReason
-#: The one reason that only says the host did not prove isolation: every Docker-lane
-#: trial gets it, since nothing writes the files `host_attested` needs. It counts.
+#: Reasons that only say a phase went unproven, not that anything failed: every Docker
+#: trial lacks `host_attested`'s files, and a regrade's agent ran in its source job.
 UNPROVEN_EVIDENCE_REASONS: frozenset[EvidenceInvalidReason] = frozenset(
-    {"verifier_isolation_unproven"}
+    {"verifier_isolation_unproven", "batch_regrade_agent_elsewhere"}
 )
 #: Review (pre-push, 2026-10-06): the other `*_unproven` reasons stay out of the set.
 #: `child_exit_unproven` also covers a failed HMAC, and the session reasons fire on

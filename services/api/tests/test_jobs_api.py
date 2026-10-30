@@ -19,6 +19,7 @@ import asyncio
 import builtins
 import dataclasses
 import json
+import os
 import shutil
 import tarfile
 from copy import deepcopy
@@ -3620,7 +3621,7 @@ async def test_agent_retry_excludes_non_harbor_job_kinds(
 
 
 async def _failed_grading_source(
-    client, api_app, session, task, tmp_path, *, suffix: str
+    client, api_app, session, task, tmp_path, *, suffix: str, prepare=None
 ):
     _with_meter(api_app, tmp_path, max_job_usd=None)
     created = await client.post(
@@ -3643,6 +3644,8 @@ async def _failed_grading_source(
     (trial_dir / "artifacts" / "manifest.json").write_text("[]")
     (trial_dir / "config.json").write_text("{}")
     (trial_dir / "result.json").write_text("{}")
+    if prepare is not None:
+        prepare(trial_dir)
     # The worker ships the finished folder (457); a regrade reads only that tree.
     await ship_local_run(session, source, api_app.state.services.storage)
     session.add(Job(job_id=source.job_id, harbor_payload={}, n_total_trials=1))
@@ -6561,6 +6564,38 @@ async def test_a_local_trial_regrades_on_gcpbatch_from_its_shipped_tree(
     ]
 
 
+async def test_a_shipped_trial_with_a_file_link_digests_as_the_worker_rehashes_it(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    """Review of rb-d: admission reads the shipped entries and the worker rehashes the
+    rebuilt folder; a link must read the same to both, or the regrade is refused."""
+
+    def link_a_file(trial_dir: Path) -> None:
+        (trial_dir / "artifacts" / "bin").mkdir()
+        (trial_dir / "artifacts" / "bin" / "tool").write_text("#!/bin/sh\n")
+        (trial_dir / "artifacts" / "tool").symlink_to("bin/tool")
+
+    _, trial, trial_dir = await _failed_grading_source(
+        client,
+        api_app,
+        session,
+        task,
+        tmp_path,
+        suffix="file-link",
+        prepare=link_a_file,
+    )
+
+    response = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading",
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 202, response.text
+    replacement = await session.get(JobSubmission, response.json()["job_id"])
+    assert replacement is not None
+    assert replacement.source_evidence_digest == bounded_tree_digest(trial_dir)
+
+
 async def test_a_local_trial_missing_from_its_shipped_tree_is_refused_on_gcpbatch(
     client, api_app, session, users, task, tmp_path, monkeypatch
 ) -> None:
@@ -9186,8 +9221,8 @@ async def test_a_credentialed_judge_regrades_a_hosted_run_without_its_gateway(
 async def test_a_workspace_holding_a_link_ships_and_its_regrade_rebuilds_it(
     client, api_app, session, users, task, tmp_path, link, target
 ) -> None:
-    """An in-tree file link ships as its target's bytes and any other link is left
-    out, so the run keeps its tree and the rebuilt trial re-hashes to its digest."""
+    """An in-tree file link ships as a link and any other link is left out, so the
+    run keeps its tree and the rebuilt trial re-hashes to its digest."""
     source, trial, job_dir = await _shipped_grading_source(
         client, api_app, session, task, tmp_path, suffix="workspace-link"
     )
@@ -9218,10 +9253,11 @@ async def test_a_workspace_holding_a_link_ships_and_its_regrade_rebuilds_it(
 
     path = retry.harbor_job_config["source_jobs"][0]["path"]
     rebuilt = (Path(path) / trial.trial_name).resolve() / "artifacts" / link
-    assert not rebuilt.is_symlink()
     if target.startswith("/"):
+        assert not rebuilt.is_symlink()
         assert not rebuilt.exists()
     else:
+        assert os.readlink(rebuilt) == target
         assert rebuilt.read_text() == "#!/bin/sh\n"
 
 

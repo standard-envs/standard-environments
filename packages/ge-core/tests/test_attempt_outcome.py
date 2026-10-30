@@ -1287,3 +1287,30 @@ def test_a_regrade_with_no_stdout_names_nothing() -> None:
         classify_grader_attestation("batch_phase_not_succeeded", verifier_stdout=" \n")
         is None
     )
+
+
+def test_a_scored_regrade_is_no_failure_whatever_its_stdout_says() -> None:
+    """A regrade reads its verifier files, so ordinary grader logs reach this check."""
+    from ge_core.harbor.attempt_outcome import classify_grader_attestation
+
+    assert (
+        classify_grader_attestation(
+            "batch_regrade_agent_elsewhere",
+            verifier_stdout="tests passed: 12 of 12",
+            scored=True,
+        )
+        is None
+    )
+
+
+def test_an_unscored_regrade_names_the_graders_reason() -> None:
+    """The same regrade with no result fails on what its grader printed."""
+    from ge_core.harbor.attempt_outcome import classify_grader_attestation
+
+    failure = classify_grader_attestation(
+        "batch_regrade_agent_elsewhere",
+        verifier_stdout=(_REGRADE_STDOUT / "bart.txt").read_text(),
+    )
+
+    assert failure is not None
+    assert "API-key authentication is disabled" in (failure.message or "")

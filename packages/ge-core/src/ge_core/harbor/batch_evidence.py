@@ -46,6 +46,7 @@ BATCH_INVALID_REASONS: tuple[EvidenceInvalidReason, ...] = (
     "batch_source_trial_mismatch",
     "batch_task_digest_mismatch",
     "batch_grader_incomplete",
+    "batch_regrade_agent_elsewhere",
 )
 
 #: Local-chain predicates that are meaningless for a materialised tree, and the
@@ -72,6 +73,7 @@ _Reason = Literal[
     "batch_source_trial_mismatch",
     "batch_task_digest_mismatch",
     "batch_grader_incomplete",
+    "batch_regrade_agent_elsewhere",
 ]
 
 
@@ -298,12 +300,13 @@ def agent_phase_window(grader_trial: TaskPath) -> dict[str, Any] | None:
 
 def _job_reason(handle: GcpBatchHandle, job_dir: TaskPath) -> _Reason | None:
     """Why a GCP Batch job's evidence is not attested, or None if every phase checks;
-    a job graded in place has only its agent phase."""
+    a job graded in place has only its agent phase, and a regrade only its grader."""
     if handle.phase is not handle.grading_phase() or (
         handle.graded_in_place and handle.grader is not None
     ):
         return "batch_phase_not_succeeded"
-    phases = [(BatchPhase.AGENT, handle.agent)]
+    regrade = handle.regrade_source_job_id is not None
+    phases = [] if regrade else [(BatchPhase.AGENT, handle.agent)]
     if not handle.graded_in_place:
         if handle.grader is None:
             return "batch_phase_not_succeeded"
@@ -323,7 +326,7 @@ def _job_reason(handle: GcpBatchHandle, job_dir: TaskPath) -> _Reason | None:
     for phase, _ in phases:
         if _shim_state_dir(job_dir / phase.value) is None:
             return "batch_shim_state_missing"
-    return None
+    return "batch_regrade_agent_elsewhere" if regrade else None
 
 
 def _graded_in_place_reason(trial: TaskPath) -> _Reason | None:
@@ -429,7 +432,8 @@ def inspect_batch_runs(
         return refuse("batch_handle_missing")
 
     job_reason = _job_reason(handle, job_dir)
-    if job_reason is not None:
+    regrade = job_reason == "batch_regrade_agent_elsewhere"
+    if job_reason is not None and not regrade:
         return refuse(job_reason)
 
     agent_trials = _trial_dirs(
@@ -461,6 +465,13 @@ def inspect_batch_runs(
         if trial_dir is None:
             classified[trial_id] = FilesystemEvidence(
                 "invalid", "batch_source_trial_mismatch", False
+            )
+            continue
+        if regrade:
+            # Nothing here can vouch for the source job's agent phase; the grader's
+            # files are this job's own, so they are read and the reason says so.
+            classified[trial_id] = FilesystemEvidence(
+                "invalid", "batch_regrade_agent_elsewhere", True
             )
             continue
         reason = (
