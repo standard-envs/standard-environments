@@ -244,6 +244,27 @@ async def test_changed_config_digest_supersedes_stored_intent(
     assert len(service.builds) == 2
 
 
+async def test_build_identity_digest_ignores_remaining_budget(
+    context, archive_stub, image_request, tmp_path, monkeypatch
+):
+    """The time left in the activity never changes the digest; a recipe change does."""
+
+    async def digest():
+        """Run one build on a fresh service and return the digest it stored."""
+        service = ManagedService()
+        await module.remote_build(
+            image_request, tmp_path, {}, no_command, client=service
+        )
+        return service.intent.data["config_digest"]
+
+    roomy = await digest()
+    context[0].started_time -= timedelta(seconds=600)
+    assert await digest() == roomy
+    moved = HarborPin("git", None, "https://private.invalid/moved", "c" * 40)
+    monkeypatch.setattr(module, "harbor_pin", lambda _: moved)
+    assert await digest() != roomy
+
+
 @pytest.mark.parametrize("exit_code", [1, 42, 255])
 async def test_failed_probe_is_retryable(
     context, archive_stub, image_request, tmp_path, exit_code

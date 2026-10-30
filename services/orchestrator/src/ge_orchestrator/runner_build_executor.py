@@ -384,6 +384,19 @@ async def _abandon_pre_submission(
     return True
 
 
+def config_digest(
+    request: RunnerImageRequest,
+    config: RunnerCloudBuildSettings,
+    pin: HarborPin,
+    checkout: Path,
+) -> str:
+    """Hash the build at its full budget so the time left never changes it."""
+    full = 4 * (config.timeout_seconds + config.queue_seconds + 60)
+    template = build_config(request, config, pin, full, checkout=checkout)
+    identity = {k: v for k, v in template.items() if k not in {"timeout", "queueTtl"}}
+    return hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
+
+
 async def remote_build(
     request: RunnerImageRequest,
     checkout: Path,
@@ -421,12 +434,7 @@ async def remote_build(
     template = build_config(
         request, config, pin, int(deadline - time.time()), checkout=checkout
     )
-    identity_config = {
-        k: v for k, v in template.items() if k not in {"timeout", "queueTtl"}
-    }
-    digest = hashlib.sha256(
-        json.dumps(identity_config, sort_keys=True).encode()
-    ).hexdigest()
+    digest = config_digest(request, config, pin, checkout)
     own_client = client is None
     if own_client:
         client = await _call(
