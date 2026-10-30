@@ -16,7 +16,7 @@ p { text-wrap: pretty; }
 .skipLink:focus { transform: translateY(0); }
 .header { display: flex; align-items: center; gap: 18px; min-height: 64px; border-bottom: 1px solid var(--rule); font-size: 14px; }
 .brand { display: inline-flex; align-items: center; gap: 9px; font-size: 16px; font-weight: 700; letter-spacing: -.025em; }
-.brandMark { flex: none; width: 26px; height: 26px; color: #56c9fb; }
+.brandMark { flex: none; width: 26px; height: 26px; }
 .header nav { margin-left: auto; display: flex; align-items: center; gap: 28px; }
 .signIn { padding-left: 28px; border-left: 1px solid var(--rule); }
 .header nav a[aria-current="page"] { color: var(--blue); }
@@ -108,6 +108,8 @@ h3 { font-size: 18px; font-weight: 600; line-height: 1.35; letter-spacing: -.015
 }
 
 @media (max-width: 1000px) {
+  .header { flex-wrap: wrap; padding: 16px 0; gap: 12px; }
+  .header nav { width: 100%; margin: 0; justify-content: space-between; }
   .hero { grid-template-columns: 1fr; }
   .heroDiagram { max-width: 600px; }
   .howGrid { grid-template-columns: 1fr; }
@@ -115,9 +117,7 @@ h3 { font-size: 18px; font-weight: 600; line-height: 1.35; letter-spacing: -.015
 }
 
 @media (max-width: 850px) {
-  .header { flex-wrap: wrap; padding: 16px 0; gap: 12px; }
   .howGrid .pillars { grid-template-columns: 1fr; }
-  .header nav { width: 100%; margin: 0; justify-content: space-between; }
   .counts { grid-template-columns: 1fr 1fr; gap: 16px; }
   .counts div + div { padding-left: 0; border-left: 0; }
   .counts div:nth-child(even) { padding-left: 16px; border-left: 1px solid var(--rule); }
