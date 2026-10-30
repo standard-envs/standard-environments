@@ -869,9 +869,9 @@ def execute(
                 "pyproject.toml",
                 *session,
                 "-q",
-                # Each worker takes its own database (ge_api.testing); a file stays on
-                # one worker, so its module fixtures run once.
-                *("-n", "auto", "--dist", "loadfile"),
+                # Each worker takes its own database (ge_api.testing); an idle worker
+                # takes single tests from a busy one, so no long file holds the session.
+                *("-n", "auto", "--dist", "worksteal"),
             ]
         )
     if full_web:

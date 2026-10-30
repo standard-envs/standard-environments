@@ -159,7 +159,7 @@ flowchart TD
 
 - The workspace branch seen here was 3 commits ahead of a merge base behind `main`; `git diff origin/main` would include other people's work. CLAUDE.md Git rule 2: fast-forward root `main` before creating a worktree.
 - If `origin/HEAD` points somewhere other than `main`, the hook sees a different diff (`git remote set-head origin main` fixed a ~250-path surprise in a scratch clone).
-- `xdist` uses one database per worker; `--dist loadfile` is deliberate because some test files depend on order (`Makefile:94-107`).
+- `xdist` uses one database per worker; `--dist worksteal` lets an idle worker take single tests from a busy one, so no long file holds a suite (`Makefile`).
 - CLAUDE.md: long commands run as a background process with a watcher; delegated Claude agents run Sonnet 5.5 and never spawn further agents.
 
 ## Where to start reading

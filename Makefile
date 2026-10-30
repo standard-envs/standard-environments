@@ -75,35 +75,34 @@ lint: lint-py type-py lint-web
 # (`ge_api.testing.worker_database_url`) -- rule 10's reason for per-agent
 # databases is the same one level down, since the suite resets schema.
 #
-# `--dist loadfile` keeps a whole file on one worker rather than scattering
-# individual tests. Files here are not independent of their own order: the
-# process-wide Docker snapshot in `LocalHarborRunner._runtime()` is frozen by
-# whichever test touches it first, and the `test_z_*` files are named to sort
-# last on purpose. loadfile preserves both for free; `--dist load` would not.
+# `--dist worksteal` lets an idle worker take single tests from a busy one, so no
+# long file holds a suite: on 2026-10-30 the CLI suite ran in 33 s instead of
+# 124 s and the API suite in 775 s instead of 1277 s, with the same failures.
+# The root conftest resets the process-wide Docker snapshot around every test.
 #
 # suite_lock stays. It serializes whole suites across worktrees so two agents
 # cannot run the destructive migration tests at once; it has nothing to say
 # about workers inside one suite, which are isolated by database instead.
 test-py:
-	uv run python scripts/suite_lock.py -- uv run pytest packages services cli -q -n auto --dist loadfile -m "not docker and not apex and not gcs and not live"
+	uv run python scripts/suite_lock.py -- uv run pytest packages services cli -q -n auto --dist worksteal -m "not docker and not apex and not gcs and not live"
 
 test-api:
-	uv run python scripts/suite_lock.py -- uv run pytest services/api/tests -q -n auto --dist loadfile -m "not docker and not apex and not gcs"
+	uv run python scripts/suite_lock.py -- uv run pytest services/api/tests -q -n auto --dist worksteal -m "not docker and not apex and not gcs"
 
 test-worker:
-	uv run python scripts/suite_lock.py -- uv run pytest services/worker/tests -q -n auto --dist loadfile -m "not docker"
+	uv run python scripts/suite_lock.py -- uv run pytest services/worker/tests -q -n auto --dist worksteal -m "not docker"
 
 test-orchestrator:
-	uv run python scripts/suite_lock.py -- uv run pytest services/orchestrator/tests -q -n auto --dist loadfile -m "not docker"
+	uv run python scripts/suite_lock.py -- uv run pytest services/orchestrator/tests -q -n auto --dist worksteal -m "not docker"
 
 test-cli:
-	uv run pytest cli -q -n auto --dist loadfile -m "not docker"
+	uv run pytest cli -q -n auto --dist worksteal -m "not docker"
 
 test-criteria:
-	uv run pytest packages/ge-criteria -q -n auto --dist loadfile -m "not docker"
+	uv run pytest packages/ge-criteria -q -n auto --dist worksteal -m "not docker"
 
 test-adapter-apex:
-	uv run pytest packages/ge-adapter-apex -q -n auto --dist loadfile -m "not docker and not apex"
+	uv run pytest packages/ge-adapter-apex -q -n auto --dist worksteal -m "not docker and not apex"
 
 test-okf:
 	uv run pytest packages/ge-okf -q -m "not live"

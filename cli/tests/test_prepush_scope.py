@@ -447,7 +447,7 @@ def test_selected_python_tests_run_on_one_worker_per_cpu(
     assert len(commands) == 1
     assert commands[0][-7:] == [
         *("pyproject.toml", "services/worker/tests", "-q"),
-        *("-n", "auto", "--dist", "loadfile"),
+        *("-n", "auto", "--dist", "worksteal"),
     ]
 
 

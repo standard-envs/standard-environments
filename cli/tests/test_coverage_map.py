@@ -129,3 +129,29 @@ def test_a_recording_replaces_the_last_ones_log(
         monkeypatch.setattr(sys, "stdout", stream)
         assert coverage_map.record("main") == 0
     assert log.read_text() == ""
+
+
+def test_a_recording_runs_on_a_quarter_of_the_cpus(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A background recording leaves three quarters of the machine to its owner."""
+    commands: list[list[str]] = []
+    monkeypatch.setattr(coverage_map.os, "cpu_count", lambda: 18)
+    monkeypatch.setattr(
+        coverage_map.subprocess,
+        "run",
+        lambda command, **kwargs: (
+            commands.append(command) or subprocess.CompletedProcess(command, 0)
+        ),
+    )
+    (tmp_path / "cli/tests").mkdir(parents=True)
+    assert coverage_map._record_root(tmp_path, tmp_path / "cli/tests", {}) is None
+    command = commands[0]
+    assert command[command.index("-n") + 1] == "4"
+    assert command[command.index("--dist") + 1] == "worksteal"
+
+
+def test_the_refresh_hook_records_at_the_lowest_priority() -> None:
+    """The recording yields the CPU to anything else the machine is doing."""
+    hook = (REPO / ".githooks/coverage-map-refresh").read_text()
+    assert "nice -n 19 uv run" in hook

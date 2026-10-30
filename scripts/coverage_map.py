@@ -250,10 +250,13 @@ def test_roots(tree: Path) -> list[Path]:
 def _record_root(tree: Path, root: Path, environment: dict[str, str]) -> int | None:
     """Run one root as the gate would (pyproject's markers), taking the full-suite lock
     for that root alone; returns an exit status only when the recording must stop."""
+    # Measured 2026-10-29: `-n auto` put 18 workers on 18 cores (load average 26) for
+    # the whole recording; it runs in the background, so it takes a quarter of them.
+    workers = str(max(1, (os.cpu_count() or 4) // 4))
     command = [
         *("uv", "run", "python", str(Path(__file__).with_name("suite_lock.py")), "--"),
         *("uv", "run", "python", "-m", "pytest", "-c", "pyproject.toml"),
-        *(str(root.relative_to(tree)), "-q", "-n", "auto", "--dist", "loadfile"),
+        *(str(root.relative_to(tree)), "-q", "-n", workers, "--dist", "worksteal"),
         *("-p", "scripts.coverage_contexts"),
     ]
     result = subprocess.run(command, cwd=tree, env=environment, check=False)
