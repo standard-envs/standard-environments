@@ -283,10 +283,7 @@ export function Conversation({
           },
         );
         if (event.kind === "started") setActivity("");
-        if (event.kind === "activity")
-          setActivity(
-            `${event.payload.type ?? "Evidence tool"} · ${event.payload.status ?? "working"}`,
-          );
+        if (event.kind === "activity") setActivity("Reading selected evidence…");
         if (event.kind !== "text" && event.kind !== "activity")
           void client.invalidateQueries({
             queryKey: ["task-qa", identity.userId, sessionId],

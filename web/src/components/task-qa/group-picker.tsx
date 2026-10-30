@@ -125,11 +125,11 @@ export function GroupPicker({
   const hasFrozenEvidence = draft.group_ids.length > 0 || draft.job_ids.length > 0 || (draft.trial_ids?.length ?? 0) > 0;
   const retained = Boolean(filter.comparison_id && hasFrozenEvidence && evidenceKey(draft) !== evidenceKey(current));
   const activeGroup = data.groups.find((group) => group.id === sharedGroup && !group.unavailable);
-  const oversized =
+  const oversized = !retained && (
     new Set(matching.map((row) => row.run_id)).size >
     (data.max_selected_runs ?? MAX_SELECTED_RUNS) ||
     rowIdentityCount(matching) >
-    (data.max_selected_execution_identities ?? MAX_SELECTED_EXECUTION_IDENTITIES);
+    (data.max_selected_execution_identities ?? MAX_SELECTED_EXECUTION_IDENTITIES));
   const group = data.groups.find((group) => group.id === filter.comparison_id);
   const base = filterExecutions(data, {
     ...filter,

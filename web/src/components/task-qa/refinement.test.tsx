@@ -149,6 +149,8 @@ it.each([false, true])("applies reviewed Prompts drafts before evaluation, handl
   expect(screen.getByLabelText("Evaluation benchmark")).toBeInTheDocument();
   await user.click(apply);
   try {
+    expect(apply).toHaveTextContent("Saving drafts…");
+    expect(apply).toBeDisabled();
     expect(screen.queryByRole("button", { name: "Loading skills…" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Revise proposal" })).toBeDisabled();
   } finally { await act(async () => { finish(); }); }
@@ -631,6 +633,40 @@ it("shows target loading errors and lets the user retry", async () => {
   await user.click(screen.getByRole("button", { name: "Retry loading skills" }));
   expect(await screen.findByLabelText("review-orchestrator/SKILL.md")).toBeChecked();
   await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+});
+
+/** A slow skills read shows progress on the button that started it. */
+it("shows progress while Revise with feedback reloads the skills", async () => {
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  let targetReads = 0;
+  vi.mocked(qaRequest).mockImplementation(async (path) => {
+    if (path.endsWith("refinement-targets")) {
+      targetReads += 1;
+      if (targetReads > 1) await held;
+      return [{
+        key: "benchmark:benchmark", label: "Benchmark Prompts skills", prompt_workspace: true,
+        paths: ["review-security/SKILL.md"],
+      }];
+    }
+    if (path.split("?")[0].endsWith("/refresh")) return [{
+      refinement_id: "historical", objective: "Check the evidence", target: {
+        key: "benchmark:benchmark", paths: ["review-security/SKILL.md"],
+        request: { prompt_workspace: true },
+      },
+      status: "prepared", execution_status: "failed", error: null,
+      active_refinement_id: null, candidate: {}, feedback: [], proposal_id: null,
+      experiment: null, evaluation: {},
+    }];
+    return [];
+  });
+  const user = userEvent.setup();
+  mount();
+  await user.click(screen.getByText("Refine a skill"));
+  await user.click(await screen.findByRole("button", { name: "Revise with feedback" }));
+  expect(await screen.findByRole("button", { name: "Loading skills…" })).toBeDisabled();
+  release();
+  await screen.findByText(/Using feedback from revision historic/);
 });
 
 it("refuses to revise a historical Prompts refinement with disabled files", async () => {

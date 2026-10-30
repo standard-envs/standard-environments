@@ -285,6 +285,20 @@ it("uses the published run limit and supports narrowing an oversized group", asy
 });
 
 
+/** A chat keeping its own small selection is not staging the larger group behind it. */
+it("warns about a group's size only when the group is what would be applied", async () => {
+  data.max_selected_runs = 1;
+  localStorage.setItem("ge.leaderboard-group:owner:benchmark", JSON.stringify(["group", null]));
+  const filter = { comparison_id: "group", model: "", harness: "", version: "", run_id: "" };
+  const retained = { ...context, evidence_filter: filter, group_ids: ["original-run"], selected_jobs: { "original-run": ["original-job"] } };
+  try {
+    render(<QueryClientProvider client={new QueryClient()}><Harness initial={retained} /></QueryClientProvider>);
+    await screen.findByLabelText("Evidence group");
+    expect(screen.getByText(/Current group evidence differs/)).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  } finally { delete data.max_selected_runs; }
+});
+
 /** A new task scope cannot inherit permissions for the previous task files. */
 it("clears prompt permissions only when the derived task scope changes", () => {
   const filter = { comparison_id: "group", model: "", harness: "", version: "", run_id: "" };

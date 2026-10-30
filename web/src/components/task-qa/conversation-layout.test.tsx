@@ -374,6 +374,22 @@ it("says Connecting before the first stream opens and Reconnecting only after it
   expect(screen.getByText("Reconnecting…")).toBeInTheDocument();
 });
 
+/** Tool activity reads as plain progress, never a runtime's internal event name. */
+it("describes tool activity in words", async () => {
+  let emit!: Parameters<typeof qa.qaStream>[2];
+  vi.mocked(qa.qaStream).mockImplementation((_id, _cursor, onEvent) => {
+    emit = onEvent;
+    return vi.fn();
+  });
+  row = { ...row, cursor: 0, turns: [savedTurn("t1", "2026-10-30T14:00:00Z", "running")] };
+  mount();
+  await screen.findByText("Question t1");
+  await waitFor(() => expect(emit).toBeDefined());
+  act(() => emit({ sequence: 1, turn_id: "t1", kind: "activity", payload: { type: "dynamicToolCall", status: "completed" } }));
+  expect(screen.queryByText(/dynamicToolCall/)).not.toBeInTheDocument();
+  expect(screen.getAllByText("Reading selected evidence…").length).toBeGreaterThan(0);
+});
+
 /** A slow history read shows progress instead of an empty sheet of paper. */
 it("says the conversation is loading until its history arrives", async () => {
   let finish!: () => void;

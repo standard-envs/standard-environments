@@ -58,6 +58,8 @@ covers:
   - "services/api/migrations/versions/20261015_merge_refinement_and_harness_quota.py"
   - "services/api/migrations/versions/20261015_merge_refinement_and_analysis_usage.py"
   - "web/src/components/task-qa/refinement.tsx"
+  - "web/src/components/task-qa/timeline.tsx"
+  - "web/src/components/task-qa/timeline.test.ts"
   - "web/qa/task-qa-short-pane.check.js"
   - "web/src/components/task-qa/prompts-draft-review.tsx"
   - "web/src/components/task-qa/skill-activations.tsx"
@@ -905,8 +907,9 @@ under a trial folder or a step, and leaves out what that harness's registry row 
 `HarnessLiveProfile.native_files`, its live log plus `native_records`. Those rows come from a
 sweep of one clean trial per harness (2026-10-30); a harness with no row keeps every file,
 as does a folder with no ATIF, and the recorded listing names what was left out under
-`omitted_natives`. The next harness is a registry row. A real 250-trial Codex selection went
-from about 27.8 MiB of packet, over the cap, to about 10.5 MiB. Container state snapshots
+`omitted_natives`. The next harness is a registry row. Sized from one Codex trial, a 250-trial
+selection's estimated packet fell from about 27.8 MiB, over the cap, to about 10.5 MiB. Container
+state snapshots
 (`steps/*/state/files/**`) are not paired and still stage.
 Each selected execution's grader comes from the manifest it ran, so a draft arm reads its own
 tests. `_task_grader_entries` resolves `task_sources`, reads each distinct manifest once, and

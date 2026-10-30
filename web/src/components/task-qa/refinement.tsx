@@ -930,7 +930,7 @@ function RevisionCard({
       ["failed", "cancelled"].includes(revision.execution_status ?? "") ||
       revision.status === "no_candidate" ? (
         <button className="button-secondary" onClick={() => void requestRevision()} disabled={busy || revision.evidence_unavailable}>
-          Revise with feedback
+          {revising ? "Loading skills…" : "Revise with feedback"}
         </button>
       ) : null}
     </section>
