@@ -750,7 +750,7 @@ describe("RunsSurface table", () => {
       resolveNextPage = resolve;
     });
     vi.spyOn(runsApi, "fetchRuns").mockImplementation((query) =>
-      query.offset === 50 ? nextPage : Promise.resolve(archivePage(0)),
+      query?.offset === 50 ? nextPage : Promise.resolve(archivePage(0)),
     );
 
     renderRuns();
