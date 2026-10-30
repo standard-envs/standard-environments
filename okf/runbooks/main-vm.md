@@ -225,9 +225,7 @@ re-mints every client.
   a token the API signed for an admin or dev, checked against the Worker secret
   `BLOG_DRAFT_SECRET`; anyone else is sent to `dev.general-environments.ai/blog/draft-access`
   to sign in. That secret and the API's `GE_API_BLOG_DRAFT_SIGNING_SECRET` hold one value, and
-  until both are set drafts answer 503 and comments cannot be posted ("Drafts" in `landing/README.md`).
-  A draft chart's CSV label and its MDX highlight predicate must match for the highlighted row to render.
-  Draft reviews and
+  until both are set drafts answer 503 and comments cannot be posted ("Drafts" in `landing/README.md`). Draft reviews and
   the public comments on published posts make the Worker call the app. Reviewer pages and
   saves, the author's review panel and every comment section reach
   `APP_ORIGIN/api/blog/*`, which is `dev.general-environments.ai` through this tunnel. That web
@@ -236,7 +234,8 @@ re-mints every client.
   Worker's own short-lived signature. While the tunnel or
   the VM is down, reviewer pages and the panel answer 503 and comment sections say comments are
   unavailable. A draft already unlocked by its `ge_drafts` cookie still opens ("Review
-  rounds" and "Comments" in `landing/README.md`). When a draft is shared, the Worker sends that
+  rounds" and "Comments" in `landing/README.md`). Article and chart-data edits reach the live
+  draft in the next landing deploy. When a draft is shared, the Worker sends that
   build to the app, which stores it as a numbered version in the database. A reviewer's page and
   the files it loads from `<draft>_review/files/` come from the app through this tunnel too, so
   later deploys do not change their copy, and a share the app cannot store answers 503. There is no Cloudflare Access app: WorkOS invite-only sign-in is
