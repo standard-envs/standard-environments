@@ -1,0 +1,7 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/rb-d-verifier-no-reward"
+  at: "2026-10-30T18:18:31Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentence in 'A grader-stage job failure names Harbor's exception' against trial_projection.trial_read (blanks attempt_failure.message for a non-owner) and trial_stream._attempt_failure (viewer_owns, then drops message), and every caller of _attempt_failure and current_attempt_failure in trial_stream.py and routers/trials.py."
+  details: "The trial stream now blanks an attempt's failure message for a non-owner, matching the trial read, on every lane."

@@ -252,14 +252,17 @@ _CLOSING_STATES = frozenset(
 
 
 async def _closing_failure(
-    meta: LiveStreamMeta, resolved: ResolvedTrialStream, stream_sessionmaker: Any
+    meta: LiveStreamMeta,
+    resolved: ResolvedTrialStream,
+    stream_sessionmaker: Any,
+    principal: Principal,
 ) -> dict[str, Any] | None:
     """166: ingest can commit after resolve, so a frozen attempt_failure would
     miss the failure; re-read it once the trial id is known."""
     if meta.state is not LiveStreamState.COMPLETE or meta.trial_id is None:
         return resolved.attempt_failure
     async with stream_sessionmaker() as attempt_session:
-        return await current_attempt_failure(attempt_session, meta.trial_id)
+        return await current_attempt_failure(attempt_session, meta.trial_id, principal)
 
 
 def _closing_events(
@@ -327,7 +330,9 @@ async def _shipped_closing_events(
         )
     if refallback is None or refallback.trial_dir is not None:
         return None
-    failure = await _closing_failure(refallback.meta, refallback, stream_sessionmaker)
+    failure = await _closing_failure(
+        refallback.meta, refallback, stream_sessionmaker, principal
+    )
     return _closing_events(
         refallback.meta, None, TrajectoryAvailability.ABSENT, failure
     )
@@ -476,7 +481,7 @@ async def stream_trial(
                         else None
                     )
                     failure = await _closing_failure(
-                        meta, resolved, stream_sessionmaker
+                        meta, resolved, stream_sessionmaker, principal
                     )
                     for closing in _closing_events(
                         meta, document, availability, failure
@@ -585,7 +590,7 @@ async def stream_trial(
                             resolved, trial_dir, stream_sessionmaker, services.secrets
                         )
                         failure = await _closing_failure(
-                            meta, resolved, stream_sessionmaker
+                            meta, resolved, stream_sessionmaker, principal
                         )
                         for closing in _closing_events(
                             meta, trajectory, availability, failure

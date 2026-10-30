@@ -333,6 +333,9 @@ def _job_reason(handle: GcpBatchHandle, job_dir: TaskPath) -> _Reason | None:
 def _finished_grade(result: dict[str, Any] | None) -> bool:
     """Whether a grader trial's record holds a grade: it raised nothing and has
     rewards; the tree may be honest and still be incomplete."""
+    # Review (PR 1299): this also gates ordinary grader trials, and no error sidecar is
+    # lost: none of 6,726 stored trials with rewards has them empty (2026-10-30). An
+    # empty result scored nothing, as `holds_rewards` holds for every other reader.
     return (
         result is not None
         and not result.get("exception_info")

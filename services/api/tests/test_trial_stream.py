@@ -275,6 +275,7 @@ async def _add_failed_attempt_trial(
             trial_name=trial.name,
             task_name=task.name,
             agent_name="codex",
+            submitted_by=job.submitted_by,
             credential_source=CredentialSource.UNKNOWN,
             harbor_payload={
                 ATTEMPT_OUTCOME_KEY: "failed",
@@ -1363,8 +1364,38 @@ async def test_current_attempt_failure_rereads_after_resolve(
     await _add_failed_attempt_trial(session, job, trial, stream_task)
 
     assert resolved.attempt_failure is None
-    assert await current_attempt_failure(session, FINAL_TRIAL_ID) == {
+    assert await current_attempt_failure(session, FINAL_TRIAL_ID, CONTRIBUTOR) == {
         "code": "agent_no_model_calls"
+    }
+
+
+async def test_a_shared_reader_gets_the_failure_code_and_not_its_detail(
+    session, users, stream_task, tmp_path
+) -> None:
+    """Review, PR 1299: the trial read blanks this detail for a non-owner, and the
+    stream handed it to any shared reader, now including a grader's last line."""
+    job, trial = await _stream_job(session, stream_task, tmp_path)
+    await _add_failed_attempt_trial(session, job, trial, stream_task)
+    row = await session.get(Trial, FINAL_TRIAL_ID)
+    row.harbor_payload = {
+        **row.harbor_payload,
+        ATTEMPT_FAILURE_KEY: {
+            "phase": "verifier",
+            "code": "verifier_not_scored",
+            "message": "connect to 10.0.0.7 refused",
+            "retryable": True,
+        },
+    }
+    await session.flush()
+
+    owner = await current_attempt_failure(session, FINAL_TRIAL_ID, CONTRIBUTOR)
+    shared = await current_attempt_failure(session, FINAL_TRIAL_ID, REVIEWER)
+
+    assert owner["message"] == "connect to 10.0.0.7 refused"
+    assert shared == {
+        "phase": "verifier",
+        "code": "verifier_not_scored",
+        "retryable": True,
     }
 
 

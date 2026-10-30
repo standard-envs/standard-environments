@@ -260,7 +260,7 @@ grading exception from `retry_policy` to `verifier_not_scored`, and any other ex
 shows Harbor's own words under the label. Like any `last_error`, that text is public
 wherever the run row is (`run_read`), though it can name the operator's checkout paths or a
 command's output: the principal ruled on 2026-10-27 that a public run's error is meant to be
-read. Trial pages still blank attempt messages for non-owners (`trial_read`). Only a failure with no recorded exception keeps
+read. Trial pages and the trial stream still blank attempt messages for non-owners on every lane (`trial_read`, `_attempt_failure` in `trial_stream.py`): a reader through a share sees the code and phase. Only a failure with no recorded exception keeps
 `grader_transport` ("its connection failed"). Before 2026-10-27 every grader failure got it;
 migration `98edd63ee752` relabelled the 57 such jobs from their trials. The rule is the
 same on every lane and for grading retries and fresh runs alike.

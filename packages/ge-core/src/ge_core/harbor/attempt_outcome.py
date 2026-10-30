@@ -484,6 +484,9 @@ def classify_verifier_phase(
 def _not_scored_failure(verifier_stdout: str) -> AttemptFailure:
     """Name why the judge did not score: a bad credential and a refused model
     both fail the same way again, so neither is retryable as submitted."""
+    # Review (PR 1299): a grader's own refusal stays retryable. Only a judge CLI's exit
+    # line has a known format; these marks in free grader text could be a passing
+    # mention of a token, and a regrade under another judge is what clears a refusal.
     lowered = verifier_stdout.lower()
     judge_cli = "agent cli '" in lowered and "exited with code" in lowered
     if judge_cli and any(mark in lowered for mark in _JUDGE_AUTH_MARKS):
