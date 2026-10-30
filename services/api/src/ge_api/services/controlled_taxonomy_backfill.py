@@ -15,7 +15,6 @@ from uuid import UUID
 import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import aliased
 
 from ge_api.db.tables import (
     CanonicalDatasetPublication,
@@ -26,11 +25,7 @@ from ge_api.db.tables import (
 )
 from ge_api.services.application_taxonomy_budget import TaxonomyBudgetExhausted
 from ge_api.services.bundles import lock_task_identity
-from ge_api.services.controlled_taxonomy import (
-    inherit_task_taxonomy,
-    inheritable_labels,
-    persist_controlled_taxonomy,
-)
+from ge_api.services.controlled_taxonomy import persist_controlled_taxonomy
 from ge_api.services.controlled_taxonomy_reports import (
     ControlledBackfillAssignmentReport,
     ControlledBackfillReport,
@@ -39,7 +34,6 @@ from ge_api.services.controlled_taxonomy_reports import (
     replay_decision_from_report,
 )
 from ge_api.services.controlled_taxonomy_status import (
-    assigned_task,
     controlled_taxonomy_status,
 )
 from ge_api.services.controlled_taxonomy_status import (
@@ -1263,59 +1257,13 @@ async def backfill_controlled_taxonomy(
     )
 
 
-@dataclass(frozen=True, slots=True)
-class ForkTaxonomyBackfillReport:
-    """One pass over unlabelled fork lineage; `skipped` have no labels to inherit."""
-
-    applied: bool
-    selected: int
-    skipped: tuple[UUID, ...]
-
-
-async def backfill_fork_taxonomy(
-    session: AsyncSession, *, apply: bool
-) -> ForkTaxonomyBackfillReport:
-    """Label forks and versions pushed over them, made before inheritance, with no model
-    call; without `apply` it only reports, and a re-run skips what is labelled."""
-    parent, previous = aliased(Task), aliased(Task)
-    rows = (
-        await session.execute(
-            sa.select(Task, sa.func.coalesce(previous.task_id, parent.task_id))
-            .outerjoin(parent, parent.digest == Task.forked_from_digest)
-            .outerjoin(previous, previous.superseded_by_task_id == Task.task_id)
-            .where(
-                sa.or_(
-                    Task.forked_from_digest.is_not(None),
-                    previous.forked_from_digest.is_not(None),
-                    assigned_task(previous.task_id),
-                ),
-                ~assigned_task(),
-            )
-            .order_by(Task.task_id)
-        )
-    ).all()
-    skipped: list[UUID] = []
-    # One pass and per-row reads stand: this is a one-off over a few hundred rows. Each
-    # run labels one more step of a chain; repeat until `selected` equals `skipped`.
-    for task, source_id in rows:
-        if source_id is None or not (
-            await inherit_task_taxonomy(session, source_id, task)
-            if apply
-            else await inheritable_labels(session, source_id)
-        ):
-            skipped.append(task.task_id)
-    return ForkTaxonomyBackfillReport(apply, len(rows), tuple(skipped))
-
-
 __all__ = [
     "ControlledBackfillAssignmentReport",
     "ControlledBackfillReport",
     "ControlledBackfillRetryableError",
     "ControlledBackfillTaskReport",
     "ControlledTaxonomyStatus",
-    "ForkTaxonomyBackfillReport",
     "backfill_controlled_taxonomy",
-    "backfill_fork_taxonomy",
     "controlled_taxonomy_candidate_task_ids",
     "controlled_taxonomy_status",
 ]

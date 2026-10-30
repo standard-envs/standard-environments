@@ -104,7 +104,6 @@ from ge_api.services.controlled_taxonomy_backfill import (
     ControlledBackfillReport,
     ControlledBackfillRetryableError,
     backfill_controlled_taxonomy,
-    backfill_fork_taxonomy,
     controlled_taxonomy_candidate_task_ids,
     controlled_taxonomy_status,
 )
@@ -170,6 +169,7 @@ from ge_api.services.docker_output_backfill import (
     remove_shipped_docker_run_outputs,
 )
 from ge_api.services.evaluation_config_backfill import backfill_evaluation_configs
+from ge_api.services.fork_taxonomy_backfill import backfill_fork_taxonomy
 from ge_api.services.forks import ForkRefused, fork_task
 from ge_api.services.gate import (
     NOP_AGENT,

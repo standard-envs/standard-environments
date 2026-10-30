@@ -23,7 +23,6 @@ from ge_api.services.controlled_taxonomy_backfill import (
     ControlledBackfillRetryableError,
     ControlledBackfillTaskReport,
     ControlledTaxonomyStatus,
-    ForkTaxonomyBackfillReport,
 )
 from ge_api.services.controlled_taxonomy_rollout import (
     ControlledTaxonomyJournal,
@@ -31,6 +30,7 @@ from ge_api.services.controlled_taxonomy_rollout import (
     OpenRouterKeyMetadata,
     taxonomy_fallback_route,
 )
+from ge_api.services.fork_taxonomy_backfill import ForkTaxonomyBackfillReport
 from ge_api.services.harbor_dataset_publish import ImportAttemptRecord
 from ge_api.settings import ApiSettings
 from ge_core.adapters.dev_identity import DevHeaderIdentity

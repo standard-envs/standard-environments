@@ -14,6 +14,7 @@ sources:
   - "services/api/src/ge_api/cli.py"
   - "services/api/src/ge_api/services/controlled_taxonomy.py"
   - "services/api/src/ge_api/services/controlled_taxonomy_backfill.py"
+  - "services/api/src/ge_api/services/fork_taxonomy_backfill.py"
   - "services/api/src/ge_api/services/controlled_taxonomy_rollout.py"
   - "services/api/src/ge_api/services/controlled_taxonomy_status.py"
 verified:
