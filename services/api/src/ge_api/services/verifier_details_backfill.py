@@ -27,6 +27,7 @@ from ge_api.services.results import (
 )
 from ge_api.services.trial_artifacts import Resolve, ResolvedTrialArtifacts
 from ge_core.harbor.attempt_outcome import ATTEMPT_OUTCOME_KEY
+from ge_core.harbor.evidence import holds_rewards
 from ge_core.harbor.verifier_details import (
     MAX_COMPANION_BYTES,
     MAX_DETAILS_BYTES,
@@ -158,7 +159,7 @@ async def _backfill_one(
         submission is not None
         and is_cas_regrade_config(submission.harbor_job_config)
         and payload.get("_ge_evidence_reason") in _REGRADE_REASONS
-        and bool(payload.get("verifier_result"))
+        and holds_rewards(payload.get("verifier_result"))
     )
     if (
         payload.get("_ge_evidence_authority") not in ATTESTED_AUTHORITIES

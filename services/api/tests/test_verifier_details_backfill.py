@@ -290,6 +290,30 @@ async def test_a_scored_regrade_gets_the_criteria_its_stored_tree_holds(
     assert await _criteria(session, trial)
 
 
+async def test_a_regrade_with_an_empty_result_is_not_backfilled(
+    session, users, tmp_path, attested
+) -> None:
+    """Review, PR 1299: the backfill kept its own truthy check of a scored result."""
+    trial = await _stored_trial(
+        session,
+        authority="invalid",
+        reason="batch_phase_not_succeeded",
+        config=_REGRADE_CONFIG,
+    )
+    trial.harbor_payload = {**trial.harbor_payload, "verifier_result": {"rewards": {}}}
+    await session.flush()
+
+    report = await backfill_verifier_details(
+        session,
+        _resolver(tmp_path, trial, stored=True),
+        task_bundle_root=None,
+        job_id=trial.job_id,
+    )
+
+    assert report.backfilled_trial_ids == []
+    assert not await _criteria(session, trial)
+
+
 async def test_a_failed_phase_outside_a_regrade_is_never_read(
     session, users, tmp_path, attested
 ) -> None:
