@@ -14,6 +14,7 @@ from ge_core.gcp_batch.shape import (
     run_seconds,
     sized_like,
 )
+from ge_core.ports.runner import SettledPlacement
 
 #: 9e238c86 (payments-pipeline-fix-fork): killed at 4 h by the fixed maxRunDuration.
 PAYMENTS = b"""
@@ -170,6 +171,90 @@ async def test_submit_sizes_the_vm_for_an_8_cpu_task(tmp_path, monkeypatch):
     [request] = h.batch.requests
     assert request.machine_type.endswith("-8") or request.machine_type.endswith("-16")
     assert request.max_run_seconds > 72000
+
+
+async def test_a_run_groups_shared_machine_type_still_resizes_a_bigger_task(
+    tmp_path, monkeypatch
+):
+    """f903077d: the worker stamps a group sibling with the group's n2-standard-4, and
+    the 8-CPU task kept it ("only 4 CPUs"); the group's type is where sizing starts."""
+    h, _ = await _launched(
+        tmp_path,
+        monkeypatch,
+        REMOTION,
+        machine_type="n2-standard-4",
+        placement_machine_type="n2-standard-4",
+        placement_candidate_index=0,
+    )
+    [request] = h.batch.requests
+    assert request.machine_type == "n2-standard-8"
+
+
+class _GroupAt:
+    """`PlacementDecisionObserver`'s contract for a group seeded on *machine_type*:
+    a start on any other shape is answered with the group's decision."""
+
+    def __init__(self, machine_type: str) -> None:
+        """A decision at candidate 0 in *machine_type*."""
+        self.decision = SettledPlacement(0, machine_type, None)
+
+    async def cancel_requested(self) -> bool:
+        """No cancel."""
+        return False
+
+    async def attempt_started(
+        self, index, region, zone, machine_type, attempt, *, phase
+    ):
+        """The decision when this start's shape differs, as `attempt_started` does."""
+        if phase != "agent" or self.decision.machine_type == machine_type:
+            return None
+        return self.decision
+
+    async def attempt_ended(self, *args, **kwargs):
+        """No re-rank."""
+        return None
+
+    async def current_placement(self):
+        """The group's decision."""
+        return self.decision
+
+
+async def test_a_resized_sibling_keeps_its_size_when_its_group_answers(
+    tmp_path, monkeypatch
+):
+    """Review of 34a6b8f: the group's observer answered n2-standard-4 to the sibling's
+    n2-standard-8 start and the runner followed it back down; it fits the answer."""
+    from ge_core.gcp_batch.testing import Harness
+
+    async def fake_read(_storage, _digest, _patterns):
+        """REMOTION as every digest's task.toml."""
+        return {"task.toml": REMOTION}
+
+    monkeypatch.setattr(
+        "ge_core.adapters.gcp_batch_runner.read_bundle_files", fake_read
+    )
+    h = Harness(tmp_path)
+    spec = h.spec(
+        machine_type="n2-standard-4",
+        placement_machine_type="n2-standard-4",
+        placement_candidate_index=0,
+    )
+    await h.launch(spec, _GroupAt("n2-standard-4"))
+    assert [r.machine_type for r in h.batch.requests] == ["n2-standard-8"]
+
+
+async def test_a_run_groups_shared_machine_type_is_never_shrunk(tmp_path, monkeypatch):
+    """A 2-CPU sibling keeps the group's n2-standard-4: sizing only ever goes up."""
+    small = REMOTION.replace(b"cpus = 8", b"cpus = 2")
+    h, _ = await _launched(
+        tmp_path,
+        monkeypatch,
+        small,
+        machine_type="n2-standard-4",
+        placement_machine_type="n2-standard-4",
+    )
+    [request] = h.batch.requests
+    assert request.machine_type == "n2-standard-4"
 
 
 async def test_a_named_machine_type_wins_over_the_derived_size(tmp_path, monkeypatch):
@@ -455,3 +540,18 @@ async def test_an_unparseable_task_toml_keeps_the_default_shape(tmp_path, monkey
     h = Harness(tmp_path)
     handle = await h.runner.submit(h.spec())
     assert handle.external_ref is not None
+
+
+def test_harbors_deprecated_size_strings_are_read_like_harbor_reads_them():
+    """algotune-lyapunov and go-oidc (CAS task.tomls) still write `memory = "16G"` and
+    `storage = "20G"`, which Harbor converts to MB; sizing had read them as 0."""
+    algotune = declared_task(
+        b"[agent]\ntimeout_sec = 3600.0\n[environment]\nbuild_timeout_sec = 1800.0\n"
+        b'cpus = 8\nmemory = "16G"\n'
+    )
+    go_oidc = declared_task(
+        b'[environment]\nbuild_timeout_sec = 600.0\ncpus = 2\nmemory = "8G"\n'
+        b'storage = "20G"\n'
+    )
+    assert (algotune.cpus, algotune.memory_mib) == (8, 16384)
+    assert (go_oidc.memory_mib, go_oidc.storage_mib) == (8192, 20480)

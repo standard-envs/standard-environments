@@ -1361,8 +1361,10 @@ class JobService:
         # `attempt_started` answers the settled candidate and the runner follows.
         kwargs = {**spec.environment_kwargs, "placement_candidate_index": index}
         if decided_machine_type and not kwargs.get("machine_type"):
-            # Every sibling submits the shape the group's headroom was sized on.
+            # Every sibling submits the shape the group's headroom was sized on; the
+            # mark tells the runner the group chose it, so a bigger task still resizes.
             kwargs["machine_type"] = decided_machine_type
+            kwargs["placement_machine_type"] = decided_machine_type
         return spec.model_copy(update={"environment_kwargs": kwargs})
 
     async def _resolve_decided_candidate(

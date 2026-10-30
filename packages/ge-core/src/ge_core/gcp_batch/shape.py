@@ -129,7 +129,9 @@ def declared_task(task_toml: bytes | str | Mapping[str, Any]) -> DeclaredTask:
 
     def largest(key: str) -> int:
         """The largest *key* the task environment or any verifier one declares."""
-        return int(max(number(e.get(key)) for e in (env, *verifier_envs)))
+        return int(
+            max(number(e.get(key) or legacy_mb(e, key)) for e in (env, *verifier_envs))
+        )
 
     return DeclaredTask(
         cpus=largest("cpus"),
@@ -249,6 +251,18 @@ def boot_disk_gb(
             f"({image_bytes / GIB:.1f} GiB of images) but the estate cap is {cap} GB"
         )
     return max(default, wanted)
+
+
+def legacy_mb(env: Mapping[str, Any], key: str) -> int:
+    """Harbor's deprecated `memory`/`storage` string ("16G") for *key* in MB, else 0;
+    12 of 560 Batch tasks still declare one (checked 2026-10-30)."""
+    raw = env.get(key.removesuffix("_mb")) if key.endswith("_mb") else None
+    text = raw.strip().upper() if isinstance(raw, str) else ""
+    scale = {"G": 1024.0, "M": 1.0, "K": 1 / 1024}.get(text[-1:])
+    try:
+        return int(float(text[:-1]) * scale) if scale else 0
+    except ValueError:
+        return 0
 
 
 def sized_like(machine_type: str, cpus: int, memory_mib: int) -> str | None:

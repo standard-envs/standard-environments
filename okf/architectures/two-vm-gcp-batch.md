@@ -133,12 +133,17 @@ The Two-VM GCP Batch Execution Architecture provides cryptographic isolation, an
    Since 2026-10-29 `ge_core/gcp_batch/shape.py` derives, from each task's `task.toml` and the
    registry bytes of its images, the boot disk (twice the compressed image bytes + declared
    storage + 20 GB, at least the default, refused above the estate cap), the machine type (the
-   smallest type in the configured family holding the declared CPUs and memory; a
-   `machine_type` the launch names wins, and a derived type's fallbacks resize within their
-   family), and each phase's `maxRunDuration` (build + agent or verifier timeout, times Harbor's
+   smallest type in the family holding the declared CPUs and memory, never smaller than the
+   starting type; a `machine_type` the launch names wins, and a derived type's fallbacks resize
+   within their family), and each phase's `maxRunDuration` (build + agent or verifier timeout, times Harbor's
    multipliers, + 1,800 s of measured overhead; never below the 4 h `max_run_seconds`, refused
    above Batch's 14-day ceiling, 7 for FLEX_START and A3). The limit rides
-   `GcpBatchHandle.run_seconds`. A task graded in place adds its verifier timeout to the
+   `GcpBatchHandle.run_seconds`. A run group's sibling starts from the type the group's shared
+   placement decision chose: the worker marks it `placement_machine_type`, so it counts as the
+   group's choice, not the launch's, and a sibling that declares more still resizes (before
+   2026-10-30 none did). A resized sibling reads each shape its group's observer answers fitted
+   to its own type, the rule its fallbacks follow, so following the group never shrinks it. Harbor's deprecated `memory = "16G"` and `storage = "20G"` strings are
+   read in MB the way Harbor converts them. A task graded in place adds its verifier timeout to the
    agent phase. A regrade-only submit sizes its grader the same way. A configured family
    with no sizing row in `shape._FAMILIES` keeps the configured type instead of refusing.
    A task with `[[steps]]` counts every step in turn, as Harbor's `multi_step.py` runs them:

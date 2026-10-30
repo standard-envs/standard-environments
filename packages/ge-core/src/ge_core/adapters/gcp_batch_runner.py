@@ -1453,20 +1453,7 @@ class GcpBatchRunner:
         shapes = try_list(candidate, requested if override else None)
         if not (override and derived):
             return shapes
-        # Fallbacks compare vCPUs only: at equal vCPUs only a highmem derived type holds
-        # more memory, and no task derives one (1 of the 258 run-group tasks asks over
-        # 4 GiB per vCPU, and the default holds it; checked 2026-10-29).
-        held, memory = machine_vcpus(requested), type_memory_mib(requested)
-        return [
-            m
-            for m in (
-                shape
-                if machine_vcpus(shape) >= held
-                else sized_like(shape, held, memory)
-                for shape in shapes
-            )
-            if m
-        ]
+        return [m for m in (_fit_to(shape, requested) for shape in shapes) if m]
 
     async def _eligible(
         self,
@@ -2754,6 +2741,7 @@ class GcpBatchRunner:
             derived,
             machine_type,
             requested,
+            named=_job_named_machine_type(kwargs),
             gpu=bool(gpu_shapes),
             boot_disk_gb=int(kwargs.get("disk_gb") or s.boot_disk_gb),
             disk_named=bool(kwargs.get("disk_gb")),
@@ -2811,15 +2799,18 @@ class GcpBatchRunner:
         # 8 GiB tasks on 4-vCPU, 50 GB VMs; none of their 855 trials failed on memory or
         # disk (checked 2026-10-29).
         machine = None
-        if not kwargs.get("machine_type") and (declared.cpus or declared.memory_mib):
-            sized = sized_like(s.machine_type, declared.cpus, declared.memory_mib)
+        # A run group's shared type is the family to size from, never shrunk below.
+        base = str(kwargs.get("machine_type") or s.machine_type)
+        named = _job_named_machine_type(kwargs)
+        if not named and (declared.cpus or declared.memory_mib):
+            sized = sized_like(base, declared.cpus, declared.memory_mib)
             # A family with no sizing row keeps the configured default.
-            if sized is None and sizes(s.machine_type):
+            if sized is None and sizes(base):
                 raise GcpBatchRefused(
                     f"the task needs {declared.cpus} vCPUs, {declared.memory_mib} MiB; "
-                    f"no {s.machine_type.split('-')[0]} machine type holds that"
+                    f"no {base.split('-')[0]} machine type holds that"
                 )
-            machine = sized if sized not in (None, s.machine_type) else None
+            machine = sized if sized not in (None, base) else None
         image_bytes = 0
         # One remote behind several local aliases (`frozen_images`) is stored once.
         # Shared base layers count per image: that only adds disk, and a refusal waits
@@ -3294,6 +3285,8 @@ class GcpBatchRunner:
         self, typed: GcpBatchHandle, observer: PlacementObserver | None
     ) -> RunHandle:
         """One poll of *typed*: settle, advance a phase, or report it running."""
+        if observer is not None and typed.machine_type_derived and typed.machine_type:
+            observer = _SizedSiblingObserver(observer, typed.machine_type)
         record = typed.live()
         if record.job_name is None:
             if typed.terminal_status is not None:
@@ -3665,21 +3658,108 @@ def _from_settled(
     ]
 
 
+def _fit_to(shape: str, derived: str) -> str | None:
+    """*shape*, or the smallest type of its family holding the *derived* type."""
+    # Fallbacks compare vCPUs only: at equal vCPUs only a highmem derived type holds
+    # more memory, and no task derives one (1 of the 258 run-group tasks asks over
+    # 4 GiB per vCPU, and the default holds it; checked 2026-10-29).
+    held = machine_vcpus(derived)
+    if machine_vcpus(shape) >= held:
+        return shape
+    return sized_like(shape, held, type_memory_mib(derived))
+
+
+class _SizedSiblingObserver:
+    """A resized run-group sibling's view of its group's observer: each shape the group
+    settles on is fitted to the sibling's own type, as its fallbacks already are."""
+
+    def __init__(self, inner: PlacementObserver, derived: str) -> None:
+        """Wrap *inner* for a handle whose derived machine type is *derived*."""
+        self._inner = inner
+        self._derived = derived
+
+    def _fitted(self, answer: SettledPlacement | None) -> SettledPlacement | None:
+        """*answer* with its machine type fitted; an index-only one passes through."""
+        settled = answer if isinstance(answer, SettledPlacement) else None
+        if settled is None or settled.machine_type is None:
+            return answer
+        fitted = _fit_to(settled.machine_type, self._derived)
+        return settled._replace(machine_type=fitted or settled.machine_type)
+
+    async def cancel_requested(self) -> bool:
+        """The group's own answer."""
+        return await self._inner.cancel_requested()
+
+    async def attempt_started(
+        self,
+        candidate_index: int,
+        region: str,
+        zone: str | None,
+        machine_type: str,
+        attempt: int,
+        *,
+        phase: str,
+    ) -> SettledPlacement | None:
+        """The group's answer to this start, in this sibling's size."""
+        return self._fitted(
+            await self._inner.attempt_started(
+                candidate_index, region, zone, machine_type, attempt, phase=phase
+            )
+        )
+
+    async def attempt_ended(
+        self,
+        candidate_index: int,
+        attempt: int,
+        outcome: str,
+        reason_code: str | None,
+        *,
+        phase: str,
+        next_candidate_index: int | None = None,
+        zone: str | None = None,
+        machine_type: str | None = None,
+    ) -> SettledPlacement | None:
+        """The group's answer to this outcome, in this sibling's size."""
+        return self._fitted(
+            await self._inner.attempt_ended(
+                candidate_index,
+                attempt,
+                outcome,
+                reason_code,
+                phase=phase,
+                next_candidate_index=next_candidate_index,
+                zone=zone,
+                machine_type=machine_type,
+            )
+        )
+
+    async def current_placement(self) -> SettledPlacement | None:
+        """Where the group sits, in this sibling's size."""
+        return self._fitted(await self._inner.current_placement())
+
+
+def _job_named_machine_type(kwargs: dict[str, Any]) -> bool:
+    """Whether the job itself named its machine type, not its run group's placement."""
+    named = kwargs.get("machine_type")
+    return bool(named) and named != kwargs.get("placement_machine_type")
+
+
 def _with_derived(
     derived: _DerivedShape,
     machine_type: str,
     requested: bool,
     *,
+    named: bool,
     gpu: bool,
     boot_disk_gb: int,
     disk_named: bool,
 ) -> tuple[str, bool, bool, int]:
     """The handle's machine type, requested and derived flags and boot disk once the
-    task's derived shape applies; a named type, a GPU shape or a named disk wins."""
+    task's derived shape applies; a job-named type, a GPU shape or a named disk wins."""
     is_derived = False
     # A GPU shape keeps its own vCPUs: the run group's one GPU task (T4 or L4)
     # declares 2 CPUs, under every GPU shape's count (checked 2026-10-29).
-    if derived.machine_type and not requested and not gpu:
+    if derived.machine_type and not named and not gpu:
         machine_type, requested, is_derived = derived.machine_type, True, True
     if not disk_named:
         boot_disk_gb = derived.boot_disk_gb or boot_disk_gb

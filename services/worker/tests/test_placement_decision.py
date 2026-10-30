@@ -1525,6 +1525,31 @@ async def test_every_sibling_submits_the_machine_type_the_group_was_sized_on(
     ]
 
 
+async def test_a_siblings_shared_machine_type_is_marked_as_the_groups(
+    session, users
+) -> None:
+    """The runner resizes a bigger task only when it can tell the group, not the job,
+    chose the type (f903077d kept n2-standard-4 for an 8-CPU task)."""
+    gcp = GcpBatchSettings(
+        machine_type="n2-standard-4",
+        placements=[
+            PlacementCandidate(
+                region="us-east1", zones=["us-east1-b"], machine_types=["n2-standard-4"]
+            )
+        ],
+    )
+    capacity = FakeCapacity({"us-east1": {"N2_CPUS": 100.0}})
+    group_id, jobs = await _seed_group(session, count=2)
+    await session.commit()
+    runner = PlacementFakeRunner(capacity=capacity)
+    service = _service(session, runner, gcp=gcp)
+    await _launch(service, session, jobs[0])
+    await _launch(service, session, jobs[1])
+    assert [
+        s.environment_kwargs.get("placement_machine_type") for s in runner.submissions
+    ] == ["n2-standard-4", "n2-standard-4"]
+
+
 async def test_group_placement_fits_the_jobs_boot_disk_not_the_default(
     session,
 ) -> None:

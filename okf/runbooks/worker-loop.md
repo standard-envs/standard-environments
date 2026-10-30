@@ -428,7 +428,9 @@ candidate's own regional headroom; `PlacementDecisionObserver._decide`
 (`ge_worker.placement_observer`) persists that as `quota_paced` on the
 decision and logs once per state change, not once per poll. A wave
 smaller than the group is normal, not a stall; a wave of zero waits quietly
-until headroom frees up.
+until headroom frees up. Each sibling submits the decision's machine type, marked
+`placement_machine_type` so the runner treats it as the group's choice: a sibling
+whose task declares more CPUs or memory still gets a bigger type of that family.
 
 Candidates are ranked by that live `available_vm_count`, descending, with
 declared order only as the tie-break (ticket 183, reversing 164's KD1 "eligibility
