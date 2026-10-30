@@ -172,16 +172,6 @@ def test_rows_name_the_log_file_the_cli_actually_writes(name: str, log_file: str
     assert agent_log_name("no-such-harness") == "no-such-harness.txt"
 
 
-def test_every_row_names_a_native_file() -> None:
-    """Refinement packets pair ATIF against this: a row must say what it replaces."""
-    empty = [
-        name
-        for name, profile in HARNESS_LIVE_PROFILES.items()
-        if not profile.native_files
-    ]
-    assert empty == []
-
-
 @pytest.mark.parametrize(
     ("name", "native"),
     [

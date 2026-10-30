@@ -1,7 +1,9 @@
-import { act, fireEvent, screen } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { qaRequest } from "@/data/task-qa-client";
-import { mount, preparedRevision } from "./refinement-test-helpers";
+import { Refinement } from "./refinement";
+import { mount, preparedRevision, row } from "./refinement-test-helpers";
 
 vi.mock("@/data/task-qa-client", () => ({ qaRequest: vi.fn() }));
 vi.mock("@/data/plugin-settings-client", () => ({
@@ -38,6 +40,30 @@ it.each(["latest", "older"])("polls the first page once per interval while defau
     const closed = reads();
     await act(async () => { await vi.advanceTimersByTimeAsync(10000); });
     expect(reads() - closed).toBe(pending === "latest" ? 2 : 0);
+  } finally {
+    client.clear();
+    vi.useRealTimers();
+  }
+});
+
+/** Inline cards show every revision, so an older launch keeps refreshing with the panel closed. */
+it("polls an older inline revision's execution while the panel is closed", async () => {
+  vi.useFakeTimers();
+  const revision = { ...preparedRevision({ objective: "Older launch", editable_paths: ["review/SKILL.md"], prompt_workspace: true }), status: "queued", execution_status: "running" };
+  const entries = [{ ...revision, refinement_id: "latest", objective: "Latest complete proposal", status: "proposed", execution_status: "ready" }, revision];
+  vi.mocked(qaRequest).mockImplementation(async (path) => path.endsWith("refinement-targets") ? [] : entries);
+  const reads = () => vi.mocked(qaRequest).mock.calls.filter(([path]) => path.includes("/refinements/refresh?offset=0&limit=20&active_only=false")).length;
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={client}>
+      <Refinement row={row} benchmarkId="benchmark" onObjectiveChange={() => {}} revisionSlots={new Map()} />
+    </QueryClientProvider>,
+  );
+  try {
+    await act(async () => {});
+    const before = reads();
+    await act(async () => { await vi.advanceTimersByTimeAsync(10000); });
+    expect(reads() - before).toBe(2);
   } finally {
     client.clear();
     vi.useRealTimers();

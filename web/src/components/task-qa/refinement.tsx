@@ -163,7 +163,7 @@ export function Refinement({
     queryFn: ({ signal }) => refreshRevisions(0, false, signal),
     refetchInterval: (query) => {
       const current = (prepared ? query.state.data?.find((item) => item.refinement_id === prepared.refinement_id) : query.state.data?.[0]) ?? prepared;
-      const historyPending = open && !separateHistory && query.state.data?.some(needsExecutionRefresh);
+      const historyPending = (open || revisionSlots !== undefined) && !separateHistory && query.state.data?.some(needsExecutionRefresh);
       return historyPending || (current && (current.status === "queued" || needsExecutionRefresh(current))) ? 5000 : false;
     },
   });
