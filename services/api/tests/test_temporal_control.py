@@ -289,6 +289,7 @@ async def test_a_finished_publish_reports_when_it_started(monkeypatch) -> None:
 
     class Handle:
         """A finished run's handle."""
+
         async def describe(self):
             """Report the run as completed, with its start and close times."""
             return SimpleNamespace(

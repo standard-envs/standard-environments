@@ -1264,6 +1264,7 @@ async def test_a_publish_that_failed_before_the_job_existed_starts_again(
 
     class Stale:
         """An org whose last publish failed before the job existed."""
+
         started = 0
 
         async def poll_images(self, workflow_id, *, run_id=None):
@@ -1308,6 +1309,7 @@ async def test_a_publish_that_failed_after_the_job_existed_fails_it(
 
     class FailedSinceSubmit:
         """An org whose publish failed after the job was submitted."""
+
         async def poll_images(self, workflow_id, *, run_id=None):
             """Report that failure."""
             return ImagesPublishStatus(
@@ -1346,6 +1348,7 @@ async def test_the_publish_ceiling_wins_over_a_failure_from_before_the_job(
 
     class Stale:
         """An org whose stale failure is read past the ceiling."""
+
         async def poll_images(self, workflow_id, *, run_id=None):
             """Report the stale failure."""
             return ImagesPublishStatus(
@@ -1643,6 +1646,7 @@ async def test_a_publish_begun_before_the_job_existed_starts_again(
 
     class Earlier:
         """An org whose finished publish began before the job existed."""
+
         started = 0
 
         async def poll_images(self, workflow_id, *, run_id=None):
@@ -1688,6 +1692,7 @@ async def test_a_publish_begun_after_the_job_gives_it_the_verdict(
 
     class Later:
         """An org whose finished publish began after the job was submitted."""
+
         async def poll_images(self, workflow_id, *, run_id=None):
             """Report the later successful run."""
             return ImagesPublishStatus(
@@ -1730,6 +1735,7 @@ async def test_a_job_behind_a_finished_publish_stops_at_the_ceiling(
 
     class Earlier:
         """An org whose earlier run is read past the ceiling."""
+
         async def poll_images(self, workflow_id, *, run_id=None):
             """Report the earlier successful run."""
             return ImagesPublishStatus(
