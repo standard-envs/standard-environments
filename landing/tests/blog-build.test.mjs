@@ -402,6 +402,13 @@ describe("the first article", () => {
     assert.deepEqual(highlighted.map((label) => label.textContent), ["Harness tools only"]);
   });
 
+  test("the second context study uses a short zero tick on its interval axis", () => {
+    const page = readBuilt(site.out, "blog/drafts/evaluation-refinement-loops/index.html");
+    const { document } = parseHTML(page);
+    const chart = document.querySelector('[aria-label="Study 2: F1 change against harness tools only, 95% interval"]');
+    assert.deepEqual([...chart.querySelectorAll(".tick")].map((tick) => tick.textContent), ["−0.2", "−0.1", "0", "+0.1", "+0.2"]);
+  });
+
   test("the math appendix is linked from the reading guide and Part 2, and its anchors resolve", () => {
     const page = readBuilt(site.out, "blog/drafts/evaluation-refinement-loops/index.html");
     for (const id of ["how-the-numbers-are-computed", "part-2-the-interval-on-each-run-group"]) {

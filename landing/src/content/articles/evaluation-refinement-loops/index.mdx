@@ -194,7 +194,7 @@ On the six holdout cases, vector matched the most recorded bugs (14 of 44) and p
 
 <Figure caption="Study 1: GE, 28 PRs and 111 recorded issues. Study 2: VoiceOver, six holdout cases and paired bootstrap intervals." source="davidbzyk/code_review, research/" sourceHref="https://github.com/davidbzyk/code_review/tree/main/research">
   <Chart kind="bars" data={study1} title="Study 1: known issues found" value="found" max="total" highlight={(r) => r.arm === "Harness tools only"} text={(r) => `${r.found} of ${r.total}`} />
-  <Chart kind="intervals" data={study2} title="Study 2: F1 change against harness tools only, 95% interval" estimate="delta" low="low" high="high" domain={[-0.2, 0.2]} ticks={[-0.2, -0.1, 0, 0.1, 0.2]} tickFormat={(v) => signed(v, 1)} reference={0} referenceLabel="harness tools only" text={(r) => signed(r.delta)} />
+  <Chart kind="intervals" data={study2} title="Study 2: F1 change against harness tools only, 95% interval" estimate="delta" low="low" high="high" domain={[-0.2, 0.2]} ticks={[-0.2, -0.1, 0, 0.1, 0.2]} tickFormat={(v) => signed(v, 1)} reference={0} referenceLabel="0" text={(r) => signed(r.delta)} />
 </Figure>
 
 Neither study found a measurable advantage for extra context in this workflow. Harness tools alone were the simpler choice; the vector index also takes about 25 million embedding tokens to build for GE, plus storage, serving and upkeep.
