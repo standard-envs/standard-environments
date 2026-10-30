@@ -298,6 +298,20 @@ async def test_an_unparseable_message_is_acked_and_logged(
     assert len(named) == len(messages)
 
 
+async def test_a_dropped_message_logs_only_scrubbed_text(
+    sessions, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A message's attributes are outside text, like all text this module logs."""
+    canary = "sk-ant-api03-" + "Q7" * 24
+    message = Received("ack-1", {"JobName": f"projects/p/jobs/{canary}"}, b"")
+    with caplog.at_level(logging.INFO, logger="ge_worker.batch_events"):
+        await _consumer(sessions, Waker()).handle(
+            BATCH_EVENTS, FakeSubscription(), [message]
+        )
+    assert "not ours or unparseable" in caplog.text
+    assert canary not in caplog.text
+
+
 async def test_a_database_failure_acks_nothing_and_returns_the_batch(
     sessions, monkeypatch
 ) -> None:

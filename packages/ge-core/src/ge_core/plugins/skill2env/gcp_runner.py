@@ -127,7 +127,6 @@ class Skill2EnvGcpRunner:
         self._egress_sidecar_image: str | None = None
         self._phase = "generation"
         self._job_id: UUID | None = None
-        self._image_probe_owner = self
         self._admit_image: Callable[[UUID, str, str], Awaitable[None]] | None = None
         self._meter: LaunchMeter | None = None
         self._prepared_runner_image: str | None = None
@@ -155,16 +154,6 @@ class Skill2EnvGcpRunner:
     def runner_image_policy_key(self) -> str:
         """Keep phase selections separate from the ordinary Harbor runner policy."""
         return PLUGIN.image_policy_key(self._phase)
-
-    @property
-    def runner_image_probe_key(self) -> tuple[int, str, str, int]:
-        """Share a configured phase's queued probe across its job-local copies."""
-        return (
-            id(self._image_probe_owner),
-            self._phase,
-            self.runner_image_reference,
-            id(self.publication_verifier),
-        )
 
     def runner_image_request(self, provider: str) -> RunnerImageRequest:
         """Request a build under the selected image's publication authority."""

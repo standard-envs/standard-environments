@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import re
-from collections.abc import Awaitable, Callable, Hashable, Iterator, Mapping
+from collections.abc import Awaitable, Callable, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -67,11 +67,6 @@ class RunnerImageProfiles(RunnerImagePreparation, Protocol):
     @property
     def runner_image_policy_key(self) -> str:
         """Return the current phase's selected-policy namespace."""
-        ...
-
-    @property
-    def runner_image_probe_key(self) -> Hashable:
-        """Share queued probes across copies of this configured phase adapter."""
         ...
 
     def runner_image_profiles(self) -> Mapping[str, RunnerImagePreparation]:

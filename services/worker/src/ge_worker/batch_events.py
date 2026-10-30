@@ -237,7 +237,7 @@ class EventConsumer:
                 logger.info(
                     "%s event not ours or unparseable: %s",
                     route.name,
-                    message.attributes,
+                    scrub(str(message.attributes)),
                 )
             else:
                 names.add(name)
