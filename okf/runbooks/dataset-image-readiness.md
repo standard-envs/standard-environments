@@ -18,6 +18,7 @@ sources:
   - "services/api/src/ge_api/services/cli_evidence_storage.py"
   - "services/api/src/ge_api/settings.py"
   - "services/api/src/ge_api/services/sandbox.py"
+  - "services/api/src/ge_api/services/image_bindings.py"
   - "services/api/src/ge_api/cli.py"
   - "packages/ge-core/src/ge_core/harbor/source_approval.py"
   - "packages/ge-core/src/ge_core/harbor/image_build.py"
@@ -260,8 +261,10 @@ operator retry of a publish failure could never succeed. The replacement now res
 publish by the same rule.
 
 Since 2026-10-30 a replacement's images are recomputed, not copied (`jobs.replacement_images`,
-used by `retry_agent_job` and both run-group builders): each reference the task's stored
-`runtime_image_references` names keeps the digest the source froze, a name not frozen is
+used by `retry_agent_job`, `retry_grading_job`'s same-version regrade and both run-group
+builders): each reference the task's stored `runtime_image_references` names keeps the digest
+the source froze, as does each registry-pinned reference (the index leaves those out and
+admission freezes each as itself), a name not frozen is
 resolved through `registry_image_map`, and `pending_publish_hold` applies only while a named
 reference is still unmapped. A held source whose images were registered since (finqa and
 referral in run group `b0407d05`) therefore yields a replacement with its images and no hold.

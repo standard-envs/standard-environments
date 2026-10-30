@@ -68,3 +68,45 @@
   status: pass
   method: "Read the added paragraphs against jobs.replacement_images, sandbox.honours_digest_pin, registry_image_bindings, RUNTIME_INDEX_REVISION in the backfill, and COMPANIONS; the rest of each note was not re-read."
   details: "Replacements recompute images; pins must be honoured; index revision stamp; cargo and node-gyp companion hosts."
+- note: "okf/runbooks/dataset-image-readiness.md"
+  by: "claude/fix-rb-c-images-env-containers"
+  at: "2026-10-30T16:01:15Z"
+  kind: reread
+  status: pass
+  method: "Read the replacement-image paragraphs against jobs.replacement_images and image_bindings.py (registry_image_map, registry_image_bindings, honours_digest_pin): frozen rows kept, registry pins kept, hold only while a named reference is unmapped. The rest of each note was not re-read."
+  details: "Replacements recompute their images; the image-binding readers moved from sandbox.py to image_bindings.py so jobs can use them without a cycle."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/fix-rb-c-images-env-containers"
+  at: "2026-10-30T16:01:15Z"
+  kind: reread
+  status: pass
+  method: "Read the replacement-image paragraphs against jobs.replacement_images and image_bindings.py (registry_image_map, registry_image_bindings, honours_digest_pin): frozen rows kept, registry pins kept, hold only while a named reference is unmapped. The rest of each note was not re-read."
+  details: "Replacements recompute their images; the image-binding readers moved from sandbox.py to image_bindings.py so jobs can use them without a cycle."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/fix-rb-c-images-env-containers"
+  at: "2026-10-30T16:01:16Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md and test_jobs_api.py changed. Searched each note for replacement_images, registry_image_map and sandbox_images and found nothing that changes meaning; the notes were not re-read in full."
+  details: "No claim in these notes moves with this change."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/fix-rb-c-images-env-containers"
+  at: "2026-10-30T16:01:16Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md and test_jobs_api.py changed. Searched each note for replacement_images, registry_image_map and sandbox_images and found nothing that changes meaning; the notes were not re-read in full."
+  details: "No claim in these notes moves with this change."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/fix-rb-c-images-env-containers"
+  at: "2026-10-30T16:01:16Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md and test_jobs_api.py changed. Searched each note for replacement_images, registry_image_map and sandbox_images and found nothing that changes meaning; the notes were not re-read in full."
+  details: "No claim in these notes moves with this change."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/fix-rb-c-images-env-containers"
+  at: "2026-10-30T16:01:16Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md and test_jobs_api.py changed. Searched each note for replacement_images, registry_image_map and sandbox_images and found nothing that changes meaning; the notes were not re-read in full."
+  details: "No claim in these notes moves with this change."

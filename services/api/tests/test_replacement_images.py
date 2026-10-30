@@ -108,6 +108,23 @@ async def test_a_clone_keeps_the_digest_it_already_froze(session, users) -> None
     assert [i.registry_reference for i in images] == [frozen]
 
 
+async def test_a_clone_keeps_a_registry_pin_the_index_leaves_out(
+    session, users
+) -> None:
+    """Review of rb-c: the stored index leaves registry-pinned refs out, and admission
+    freezes each as itself (`images[pinned] = pinned`); the clone must keep it."""
+    await _record(session, "ds-env:1")
+    pinned = f"ghcr.io/org/tool@{NEW}"
+    task = await _task(session, ["ds-env:1"])
+    source = _source(task, [("ds-env:1", f"{REGISTRY}/ds-env@{OLD}"), (pinned, pinned)])
+    session.add(source)
+    await session.flush()
+
+    images, _ = await replacement_images(session, source)
+
+    assert (pinned, pinned) in {(i.reference, i.registry_reference) for i in images}
+
+
 async def test_a_clone_stays_held_while_a_named_image_is_unmapped(
     session, users
 ) -> None:

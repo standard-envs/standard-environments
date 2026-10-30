@@ -2790,6 +2790,10 @@ async def test_agent_retry_of_a_job_that_died_while_held_keeps_the_hold(
     assert created.status_code == 202, created.text
     source = await session.get(JobSubmission, created.json()["job_id"])
     assert source is not None
+    # As production holds it: the task names an image still unpublished, unfrozen.
+    task.runtime_image_references = ["unpublished-env:1"]
+    await session.refresh(source, ["sandbox_images"])
+    source.sandbox_images.clear()
     source.wait_reason = "image_publish"
     source.status = RunStatus.FAILED
     source.failure_stage = "agent"
