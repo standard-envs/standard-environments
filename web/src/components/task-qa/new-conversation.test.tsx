@@ -1,0 +1,184 @@
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { expect, it, vi } from "vitest";
+import { analyzePreview, context, mount, queryClient, setupTaskQaTest } from "./test-setup";
+import * as qa from "@/data/task-qa-client";
+
+let row: qa.QaSession;
+
+setupTaskQaTest(() => row, (value) => { row = value; });
+
+const HANDOFF = "ge.task-qa-analyze:admin:benchmark";
+const REFUSAL = "Select the completed run underlying this analysis first";
+
+/** One completed run in the active group, as `/evidence-choices` returns it. */
+const inventory = { groups: [{ id: "comparison", name: "Active group", unavailable: false, choices: [0] }],
+  executions: [{ run_id: "run", job_id: "job", task_id: "task", task_name: "Task", trial_id: "trial",
+    model: "gpt-6-luna", harness: "codex", version: "1", status: "completed", created_at: "2026-10-30" }] };
+
+/** Serve an open benchmark conversation whose history lags behind newly created rows. */
+function serveBenchmark(preview: () => Promise<qa.QaContext>) {
+  localStorage.setItem("ge.task-qa:admin:benchmark", "session");
+  row = { ...row, turns: [] };
+  const opened = row;
+  const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
+  vi.mocked(qa.qaRequest).mockImplementation(async (path, method, body, ...args) => {
+    if (path.endsWith("/analyze-context")) return preview();
+    if (path.startsWith("/sessions?")) return { items: [opened], next_offset: null };
+    if (path.endsWith("/evidence-choices")) return inventory;
+    if (path.endsWith("/refinement-targets")) return [];
+    if (path === "/sessions" && method === "POST") {
+      row = { ...opened, session_id: "fresh", title: "Task QA", turns: [], context: (body as { context: qa.QaContext }).context };
+      return row;
+    }
+    return previous(path, method, body, ...args);
+  });
+}
+
+/** The context each POST /sessions call sent, oldest first. */
+function created() {
+  return vi.mocked(qa.qaRequest).mock.calls
+    .filter(([path, method]) => path === "/sessions" && method === "POST")
+    .map(([, , body]) => (body as { context: qa.QaContext }).context);
+}
+
+it("opens a new conversation from New and selects it before history refreshes", async () => {
+  serveBenchmark(async () => { throw new Error("no handoff"); });
+  let release!: () => void;
+  const refreshed = new Promise<void>((done) => { release = done; });
+  const served = vi.mocked(qa.qaRequest).getMockImplementation()!;
+  vi.mocked(qa.qaRequest).mockImplementation(async (path, ...args) => {
+    if (path.startsWith("/sessions?") && created().length) {
+      await refreshed;
+      return { items: [row, { ...row, session_id: "session", title: "Question" }], next_offset: null };
+    }
+    return served(path, ...args);
+  });
+  const user = userEvent.setup();
+  mount("benchmark");
+  await user.click(screen.getByRole("button", { name: "Task QA" }));
+  await screen.findByRole("option", { name: "Question" });
+  await user.click(screen.getByRole("button", { name: "New" }));
+  await waitFor(() => expect(created()).toHaveLength(1));
+  const picker = screen.getByRole("combobox", { name: "Conversation history" });
+  await waitFor(() => expect(picker).toHaveValue("fresh"));
+  expect(within(picker).getByRole("option", { name: "New conversation" })).toBeInTheDocument();
+  release();
+  await waitFor(() => expect(within(picker).getAllByRole("option")).toHaveLength(3));
+  expect(picker).toHaveValue("fresh");
+});
+
+/** Analyze's rows stay in the URL after a chat used them, and they are no new request. */
+it("starts a plain conversation after a handoff whose rows stay in the URL", async () => {
+  const preview = await analyzePreview();
+  const saved = JSON.parse(localStorage.getItem(HANDOFF)!) as { candidate_ids: string[]; baseline_id: string };
+  const rows = saved.candidate_ids.map((id) => `compare=${encodeURIComponent(id)}`).join("&");
+  window.history.pushState({}, "", `?view=qa&${rows}&baseline=${encodeURIComponent(saved.baseline_id)}`);
+  serveBenchmark(async () => preview);
+  localStorage.removeItem("ge.task-qa:admin:benchmark");
+  const user = userEvent.setup();
+  mount("benchmark");
+  try {
+    await user.click(screen.getByRole("button", { name: "Task QA" }));
+    await user.click(await screen.findByRole("button", { name: "Start conversation" }));
+    await waitFor(() => expect(created()).toHaveLength(1));
+    await waitFor(() => expect(localStorage.getItem(HANDOFF)).toBeNull());
+    await user.click(screen.getByRole("button", { name: "New" }));
+    await waitFor(() => expect(created()).toHaveLength(2));
+    expect(created()[1]).not.toHaveProperty("analyze_selection");
+    expect(screen.queryByText(/Open Analyze to resolve/)).not.toBeInTheDocument();
+  } finally {
+    window.history.pushState({}, "", "/");
+  }
+});
+
+/** A conversation started before history arrives still has its row in the picker. */
+it("lists a conversation created before history loaded", async () => {
+  serveBenchmark(async () => { throw new Error("no handoff"); });
+  let release!: () => void;
+  const loaded = new Promise<void>((done) => { release = done; });
+  const served = vi.mocked(qa.qaRequest).getMockImplementation()!;
+  vi.mocked(qa.qaRequest).mockImplementation(async (path, ...args) => {
+    if (path.startsWith("/sessions?")) await loaded;
+    return served(path, ...args);
+  });
+  const user = userEvent.setup();
+  mount("benchmark");
+  await user.click(screen.getByRole("button", { name: "Task QA" }));
+  await user.click(await screen.findByRole("button", { name: "New" }));
+  try {
+    await waitFor(() => expect(created()).toHaveLength(1));
+    const picker = screen.getByRole("combobox", { name: "Conversation history" });
+    await waitFor(() => expect(picker).toHaveValue("fresh"));
+    expect(within(picker).getByRole("option", { name: "New conversation" })).toBeInTheDocument();
+  } finally { release(); }
+});
+
+it("keeps New enabled for a refused handoff and offers to start without it", async () => {
+  await analyzePreview();
+  serveBenchmark(async () => { throw new Error(REFUSAL); });
+  const user = userEvent.setup();
+  mount("benchmark");
+  await user.click(screen.getByRole("button", { name: "Task QA" }));
+  await screen.findByRole("option", { name: "Question" });
+  await waitFor(() => expect(queryClient.getQueryCache().findAll({ queryKey: ["task-qa-analyze-context"] })[0]?.state.status).toBe("error"));
+  const fresh = screen.getByRole("button", { name: "New" });
+  expect(fresh).toBeEnabled();
+  await user.click(fresh);
+  expect(await screen.findByText(REFUSAL)).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Retry Analyze selection" })).toBeInTheDocument();
+  expect(created()).toHaveLength(0);
+  await user.click(screen.getByRole("button", { name: "Start without Analyze selection" }));
+  await waitFor(() => expect(created()).toHaveLength(1));
+  expect(created()[0]).not.toHaveProperty("analyze_selection");
+  expect(created()[0]).toMatchObject({ group_ids: ["run"], selected_jobs: { run: ["job"] } });
+  expect(localStorage.getItem(HANDOFF)).toBeNull();
+});
+
+it("consumes the handoff once a conversation is created from it", async () => {
+  const preview = await analyzePreview();
+  serveBenchmark(async () => preview);
+  localStorage.removeItem("ge.task-qa:admin:benchmark");
+  const user = userEvent.setup();
+  mount("benchmark");
+  await user.click(screen.getByRole("button", { name: "Task QA" }));
+  await screen.findByText("Shared comparison", { selector: "strong" });
+  await user.click(screen.getByRole("button", { name: "Start conversation" }));
+  await waitFor(() => expect(created()).toHaveLength(1));
+  expect(created()[0].analyze_selection).toEqual(preview.analyze_selection);
+  await waitFor(() => expect(localStorage.getItem(HANDOFF)).toBeNull());
+  await user.click(screen.getByRole("button", { name: "New" }));
+  await waitFor(() => expect(created()).toHaveLength(2));
+  expect(created()[1]).not.toHaveProperty("analyze_selection");
+});
+
+it("keeps the composer mode and a hidden rail when switching conversations", async () => {
+  serveBenchmark(async () => { throw new Error("no handoff"); });
+  const served = vi.mocked(qa.qaRequest).getMockImplementation()!;
+  vi.mocked(qa.qaRequest).mockImplementation(async (path, ...args) => path.startsWith("/sessions?")
+    ? { items: [row, { ...row, session_id: "other", title: "Other question" }], next_offset: null }
+    : served(path, ...args));
+  const user = userEvent.setup();
+  mount("benchmark");
+  await user.click(screen.getByRole("button", { name: "Task QA" }));
+  await user.selectOptions(await screen.findByLabelText("Message action"), "refine");
+  await user.click(screen.getByRole("button", { name: "Hide selectors" }));
+  await user.selectOptions(screen.getByRole("combobox", { name: "Conversation history" }), "other");
+  await waitFor(() => expect(vi.mocked(qa.qaRequest).mock.calls.some(([path]) => path === "/sessions/other")).toBe(true));
+  expect(await screen.findByLabelText("Message action")).toHaveValue("refine");
+  expect(screen.getByRole("button", { name: "Show selection" })).toBeInTheDocument();
+  expect(screen.queryByRole("complementary", { name: "Task QA controls" })).not.toBeInTheDocument();
+});
+
+it("shows handoff errors only in conversations that came from Analyze", async () => {
+  await analyzePreview();
+  serveBenchmark(async () => { throw new Error(REFUSAL); });
+  row = { ...row, context };
+  const user = userEvent.setup();
+  mount("benchmark");
+  await user.click(screen.getByRole("button", { name: "Task QA" }));
+  await screen.findByText("Evidence");
+  await waitFor(() => expect(vi.mocked(qa.qaRequest).mock.calls.some(([path]) => path.endsWith("/analyze-context"))).toBe(true));
+  expect(screen.queryByText(REFUSAL)).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Retry Analyze selection" })).not.toBeInTheDocument();
+});

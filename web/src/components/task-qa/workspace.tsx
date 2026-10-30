@@ -4,9 +4,9 @@ import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-quer
 import { useState } from "react";
 import { qaRequest, qaContextRequest, type QaContext, type QaSession } from "@/data/task-qa-client";
 import { fetchLeaderboardGroupsSummary } from "@/data/custom-benchmark-leaderboard";
-import { useQaAnalyzeSelection } from "@/data/task-qa-analyze";
+import { forgetQaAnalyzeSelection, useQaAnalyzeSelection } from "@/data/task-qa-analyze";
 import { useIdentity } from "@/lib/identity";
-import { Conversation } from "./conversation";
+import { Conversation, useConversationLayout } from "./conversation";
 import { conversationOptions } from "./conversation-title";
 import type { TaskQaProps } from "./types";
 import { AnalyzeSelection } from "./analyze-selection";
@@ -77,6 +77,9 @@ export function TaskQaWorkspace({
   const [contextNotice, setContextNotice] = useState("");
   const [creating, setCreating] = useState(false);
   const [precreate, setPrecreate] = useState<{ context: QaContext; choices: EvidenceChoices; initialTaskIds: string[] } | null>(null);
+  // Composer mode and rail state survive switching conversations, which remounts each one.
+  const layout = useConversationLayout();
+  const [headerSlot, setHeaderSlot] = useState<HTMLDivElement | null>(null);
   const analyze = useQaAnalyzeSelection(identity.userId, benchmarkId, open);
   const navigation = useLeaderboardGroupSelection(identity.userId, benchmarkId ?? "", open && Boolean(benchmarkId));
   const membersUnavailable = Boolean(benchmarkId && !analyze.selected && !taskIds.length && (availableTasksPending || availableTasksError));
@@ -134,20 +137,24 @@ export function TaskQaWorkspace({
   }
 
   /** Compute starts on the first message, after the user selects evidence. */
-  async function create() {
-    if (tasksUnavailable || (precreate && !precreateValid)) return;
+  async function create({ withoutAnalyze = false } = {}) {
+    if (tasksUnavailable) return setError("Benchmark tasks are still loading; start the conversation once they load.");
+    if (precreate && !precreateValid) return setError("Narrow the selection to the run and job limits before creating the conversation.");
+    const fromAnalyze = analyze.selected && !withoutAnalyze && !precreate;
     setCreating(true);
     setError(null);
     setContextNotice("");
     try {
       let notice = "";
-      let context = precreate?.context ?? (analyze.selected ? analyze.data! : { ...emptyContext,
+      let context = precreate?.context ?? (fromAnalyze ? analyze.data! : { ...emptyContext,
         task_ids: taskIds.length || !benchmarkId ? taskIds : availableTasks.map((task) => task.id) });
-      if (benchmarkId && !analyze.selected && !precreate) {
+      if (benchmarkId && !fromAnalyze && !precreate) {
         const result = await benchmarkEvidence.refetch();
         if (result.error) throw result.error;
         const selected = result.data!;
-        if (membersUnavailable && (!selected.context.group_ids.length || selected.choices)) return;
+        if (membersUnavailable && (!selected.context.group_ids.length || selected.choices)) {
+          return setError("Benchmark tasks are unavailable and the active group has no completed runs to start from.");
+        }
         if (selected.choices) {
           setPrecreate({ context: { ...selected.context, task_ids: context.task_ids, editable_paths: context.editable_paths }, choices: selected.choices, initialTaskIds: context.task_ids });
           return;
@@ -161,12 +168,17 @@ export function TaskQaWorkspace({
         benchmark_id: benchmarkId ?? null,
         context: qaContextRequest(context),
       });
+      if (fromAnalyze && benchmarkId) forgetQaAnalyzeSelection(identity.userId, benchmarkId);
+      // The picker lists the new row at once; the refetch below replaces this page.
+      client.setQueryData<typeof history.data>(historyKey, (data) => data ? {
+        ...data, pages: data.pages.map((page, index) => index ? page : { ...page, items: [row, ...page.items] }),
+      } : { pages: [{ items: [row], next_offset: null }], pageParams: [0] });
       select(row.session_id);
       setPrecreate(null);
       setContextNotice(notice);
       await client.invalidateQueries({ queryKey: historyKey });
     } catch (cause) {
-      setError(String(cause));
+      setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
       setCreating(false);
     }
@@ -197,7 +209,7 @@ export function TaskQaWorkspace({
             width: expanded ? "min(1100px, 100vw)" : `min(${width}px, 100vw)`,
           }}
         >
-          <header className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border-soft p-3">
+          <header className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border-soft px-3 py-2">
             <strong className="mr-auto text-sm">
               Task QA <span className="font-normal text-muted">· private</span>
             </strong>
@@ -256,11 +268,13 @@ export function TaskQaWorkspace({
             ) : null}
             <button
               className="button-secondary"
-              onClick={() => void create()}
-              disabled={creating || analyzeUnavailable || tasksUnavailable || Boolean(precreate)}
+              // An unresolved handoff opens the start panel, which says why and offers to start without it.
+              onClick={() => analyzeUnavailable ? select(null) : void create()}
+              disabled={creating || tasksUnavailable || Boolean(precreate)}
             >
               New
             </button>
+            <div ref={setHeaderSlot} className="contents" />
           </header>
           {error || history.error ? (
             <p role="alert" className="p-3 text-sm text-err">
@@ -293,9 +307,11 @@ export function TaskQaWorkspace({
               taskIds={taskIds}
               availableTasks={availableTasks}
               analyze={analyze}
+              layout={layout}
+              headerSlot={headerSlot}
             />
           ) : (
-            <div className="space-y-4 p-6 text-sm">
+            <div className="mx-auto w-full max-w-3xl space-y-4 p-6 text-sm">
               <h2 className="font-semibold">
                 Understand a task. Test a better prompt.
               </h2>
@@ -310,7 +326,16 @@ export function TaskQaWorkspace({
               </p>
               {analyze.data ? <AnalyzeSelection context={analyze.data} /> : null}
               {analyze.selected && analyze.isPending ? <p role="status">Loading Analyze selection…</p> : null}
-              {analyze.error ? <p role="alert">{analyze.error.message} <button onClick={() => void analyze.refetch()}>Retry</button></p> : null}
+              {analyze.error ? <div role="alert" className="space-y-2">
+                <p>{analyze.error.message}</p>
+                <div className="flex flex-wrap gap-2">
+                  <button className="button-secondary" disabled={creating} onClick={() => void analyze.refetch()}>Retry Analyze selection</button>
+                  <button className="button-secondary" disabled={creating || tasksUnavailable} onClick={() => {
+                    if (benchmarkId) forgetQaAnalyzeSelection(identity.userId, benchmarkId);
+                    void create({ withoutAnalyze: true });
+                  }}>Start without Analyze selection</button>
+                </div>
+              </div> : null}
               <button
                 className="button-primary"
                 disabled={creating || analyzeUnavailable || tasksUnavailable}

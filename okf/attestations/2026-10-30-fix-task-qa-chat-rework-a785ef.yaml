@@ -1,0 +1,33 @@
+- note: "okf/architectures/task-qa.md"
+  by: "claude/fix-task-qa-chat-rework"
+  at: "2026-10-30T16:19:20Z"
+  kind: reread
+  status: pass
+  method: "Read the details band, transcript and timeline, composer, rail summary, plugin version and refinement packet passages against conversation.tsx, timeline.tsx, refinement.tsx, workspace.tsx, skill_refinement.py and plugin_inputs.py, and the live packet of refinement e6dc3360; the rest of the note was not re-read."
+  details: "Task QA reads as a chat; the refinement packet carries each execution's grader files and pairs ATIF with native logs."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/fix-task-qa-chat-rework"
+  at: "2026-10-30T16:19:23Z"
+  kind: reread
+  status: pass
+  method: "Read the new is_grader_path sentence against verifier_details.py and test_verifier_details.py; the rest of the note was not re-read."
+  details: "Names is_grader_path, used by Task QA's refinement packet."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/fix-task-qa-chat-rework"
+  at: "2026-10-30T16:19:24Z"
+  kind: reread
+  status: pass
+  method: "Read the masthead sentence against custom-benchmark-detail.tsx, workspace-header.tsx and benchmark-details.tsx; the rest of the note was not re-read."
+  details: "States the Task QA tab's one-line masthead and shared tab strip."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "claude/fix-task-qa-chat-rework"
+  at: "2026-10-30T16:19:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because task-qa.md changed. Searched the note for packet, grader, native, trajectory, ATIF, details band, composer and transcript and found none; the note was not re-read."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix-task-qa-chat-rework"
+  at: "2026-10-30T16:19:51Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because custom-benchmarks.md changed. Searched the note for masthead, details band and tab strip and found none; the note was not re-read."

@@ -106,6 +106,9 @@ async def test_prepare_is_private_idempotent_and_does_not_launch(
     again = await client.post(base, headers=as_user(ADMIN), json=body)
     assert again.json()["refinement_id"] == row["refinement_id"]
     assert again.json()["analysis_id"] is None
+    # The chat places each revision among its turns by this timestamp.
+    stored = await session.get(SkillRefinement, UUID(row["refinement_id"]))
+    assert again.json()["created_at"] == stored.created_at.isoformat()
     conflict = await client.post(
         base, headers=as_user(ADMIN), json={**body, "objective": "different"}
     )
@@ -659,7 +662,7 @@ async def test_launch_uses_shared_plugin_settings_and_reuses_execution(
     analysis = await session.get(Analysis, UUID(first.json()["analysis_id"]))
     target = await staging_target(session, analysis)
     assert str(target.spec.refinement_id) == record["refinement_id"]
-    assert analysis.producer == "trace-to-skill@0.2.1"
+    assert analysis.producer == "trace-to-skill@0.3.0"
     assert not analysis.public_inputs
     analysis.status = terminal
     await session.commit()
@@ -2475,9 +2478,11 @@ async def test_analysis_inputs_retain_executed_bundle_separately_from_baseline(
     assert any(
         s.kind == "executed_skill" and s.digest == blob.digest for s in packet.sources
     )
+    # The first pass leaves these rows detached, so a change must load them afresh.
+    row = await session.get(SkillRefinement, row.refinement_id)
     row.inputs_digest = None
     row.packet_digest = None
-    executed.owner_id = "dev-lab"
+    (await session.get(SkillOverlay, executed.overlay_id)).owner_id = "dev-lab"
     await session.commit()
     with pytest.raises(SkillOverlayNotFound):
         await service.refinement_inputs(session, reads, principal, row.refinement_id)
@@ -2926,7 +2931,7 @@ async def test_generated_candidate_respects_overlay_limits(
 
 
 async def test_native_trace_enumeration_stops_before_excess_copy(api_app, monkeypatch):
-    """Stop listing and opening remote objects at the evidence admission bound."""
+    """Stop opening remote objects at the admission bound; pairing lists them all."""
     import io
     from types import SimpleNamespace
 
@@ -2972,7 +2977,7 @@ async def test_native_trace_enumeration_stops_before_excess_copy(api_app, monkey
         await service.analysis_trace_entries(
             reads, analysis, max_source_bytes=3 * service._source_bytes(entry)
         )
-    assert seen == {"listed": 4, "opened": 3, "closed": True}
+    assert seen == {"listed": 1000, "opened": 3, "closed": True}
 
 
 @pytest.mark.parametrize("near_full_baseline", [False, True])
@@ -3508,10 +3513,10 @@ async def test_preparation_waits_for_deletion_before_locking_conversation(
             await deleting.rollback()
 
 
-async def test_preparation_refuses_uploaded_reports_without_analyst_execution(
+async def test_preparation_accepts_uploaded_reports_without_analyst_execution(
     client, session, bundle_storage, refinement
 ):
-    """Uploaded report evidence remains readable but cannot imply an analyst trace."""
+    """An uploaded report has no analyst execution, and that alone never refuses it."""
     from test_analyses_api import _custom_run_group
 
     from ge_api.db.tables import RunGroupJob, RunGroupTask, Task
@@ -3569,8 +3574,8 @@ async def test_preparation_refuses_uploaded_reports_without_analyst_execution(
     response = await client.post(
         base, headers=as_user(ADMIN), json={**body, "request_id": str(uuid4())}
     )
-    assert response.status_code == 422, response.text
-    assert "execution" in response.text
+    assert response.status_code == 200, response.text
+    assert response.json()["status"] == "prepared"
 
 
 @pytest.mark.parametrize(
@@ -4086,3 +4091,62 @@ async def test_refinement_retains_trialless_job_failure_diagnostics(
     assert "estimated_usd" not in scoped
     assert "model_sampling" not in scoped
     assert "live_trial_ids" not in scoped
+
+
+async def test_refinement_evidence_carries_each_selected_tasks_grader(
+    session, api_app, bundle_storage, refinement, monkeypatch
+):
+    """Grader files join the inventory beside trial evidence, under their own kind."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from ge_api import plugin_inputs
+
+    _, record, _ = refinement
+    row = await session.get(SkillRefinement, UUID(record["refinement_id"]))
+    monkeypatch.setattr(plugin_inputs, "record_inputs", AsyncMock(return_value=[]))
+    reads = SimpleNamespace(services=SimpleNamespace(storage=bundle_storage))
+
+    entries, _, _ = await service._collect_refinement_evidence(
+        session,
+        reads,
+        Principal(user_id=ADMIN, role=Role.ADMIN),
+        row,
+        service.plugins_root(),
+    )
+
+    index = next(entry for entry in entries if entry.path == "task-graders/index.json")
+    assert service._evidence_source(index).kind == "task_grader"
+
+
+async def test_grader_files_count_toward_the_packet_cap(
+    session, api_app, bundle_storage, refinement, monkeypatch
+):
+    """Their source rows are measured with the rest, so the refusal covers them."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from ge_api import plugin_inputs
+
+    _, record, _ = refinement
+    row = await session.get(SkillRefinement, UUID(record["refinement_id"]))
+    blob = await bundle_storage.put_bytes(b"grader")
+    graders = [
+        LayerEntry(f"task-graders/manifest/tests/{index}.py", blob.digest, 6)
+        for index in range(1000)
+    ]
+    monkeypatch.setattr(plugin_inputs, "record_inputs", AsyncMock(return_value=[]))
+    monkeypatch.setattr(
+        service, "_task_grader_entries", AsyncMock(return_value=graders)
+    )
+    monkeypatch.setattr(service, "MAX_PACKET_BYTES", 200000)
+    reads = SimpleNamespace(services=SimpleNamespace(storage=bundle_storage))
+
+    with pytest.raises(ValueError, match="16 MiB"):
+        await service._collect_refinement_evidence(
+            session,
+            reads,
+            Principal(user_id=ADMIN, role=Role.ADMIN),
+            row,
+            service.plugins_root(),
+        )

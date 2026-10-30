@@ -39,8 +39,8 @@ The agent selects full staged files to read. Citation excerpts load on demand.
 Full source artifacts are staged beside the packet, along with the complete
 baseline bundle and any prior candidate.
 Benchmark executions, analyst executions and analysis reports have
-separate source kinds. Analyst evidence includes the retained native/ATIF files;
-an analysis without retained execution evidence refuses staging.
+separate source kinds. Analyst evidence keeps ATIF in place of each paired native log,
+and a report with no retained traces stages without them.
 
 The output is `candidate.json` plus `SUMMARY.md`, or a summary explaining why no
 candidate is supported. Each changed file names its base
@@ -57,6 +57,11 @@ Settings shows active revisions and can reset them without opening their evidenc
 not supported.
 
 [Live acceptance](ACCEPTANCE.md) records the exercised workflow and remaining gates.
+
+Version `0.3.0` adds each selected execution's grader files under `task-graders/`, never
+its `solution/`. ATIF replaces paired native logs for benchmark trials and analysts alike,
+and a selected analysis with no retained traces no longer refuses a refinement. Queued
+`0.2.1` executions and private overrides targeting it cannot run as this revision.
 
 Version `0.2.1` reads frozen QA discussion alongside the existing objective and evidence.
 Human corrections remain requirements; prior assistant suggestions remain hypotheses.

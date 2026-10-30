@@ -224,6 +224,7 @@ function CustomBenchmarkDetailView({
     <ZeroLeaderboardPageProvider input={comparisonInput} value={liveComparison} enabled={comparisonEnabled}>
     <div className={view === "qa" ? "flex h-full min-h-0 flex-col overflow-hidden [&>.workspace-header]:shrink-0" : "h-full overflow-y-auto"}>
       <WorkspaceHeader
+        compact={view === "qa"}
         eyebrow={
           <Link href="/tasks" className="hover:text-text">
             my benchmark / detail
@@ -324,7 +325,9 @@ function CustomBenchmarkDetailView({
             </p>
           ) : null}
 
-          <BenchmarkDetails key={`${identity.userId}:${benchmarkId}`} storageKey={`ge.benchmark-details:${identity.userId}:${benchmarkId}`} workspaceRef={view === "qa" ? qaWorkspace : undefined}>
+          {/* Task QA keeps its own band preference, collapsed until the user opens it. */}
+          <BenchmarkDetails key={`${identity.userId}:${benchmarkId}`} storageKey={`ge.benchmark-details:${identity.userId}:${benchmarkId}${view === "qa" ? ":qa" : ""}`}
+            defaultCollapsed={view === "qa"} holdOpen={Boolean(editing)} workspaceRef={view === "qa" ? qaWorkspace : undefined}>
           {editing ? (
             <section aria-label="Edit benchmark" className="surface-card m-4 max-w-xl p-4">
               <CustomBenchmarkForm

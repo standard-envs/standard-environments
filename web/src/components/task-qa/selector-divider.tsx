@@ -9,10 +9,10 @@ const MAX_WIDTH = 512;
 const CHAT_MIN_WIDTH = 360;
 const DIVIDER_WIDTH = 12;
 
-/** Share the container breakpoint and reserve usable chat width when resizing selection. */
-export function useSelectorLayout(layout: RefObject<HTMLDivElement | null>) {
+/** Share the container breakpoint and reserve usable chat width when resizing selection.
+    The preferred width is owned by the caller so it outlives one conversation. */
+export function useSelectorLayout(layout: RefObject<HTMLDivElement | null>, preferredWidth: number, setPreferredWidth: (width: number) => void) {
   const [containerWidth, setContainerWidth] = useState<number | null>(null);
-  const [preferredWidth, setPreferredWidth] = useState(304);
   const maximum = Math.max(MIN_WIDTH, Math.min(MAX_WIDTH, (containerWidth ?? 1000) - CHAT_MIN_WIDTH - DIVIDER_WIDTH));
   const width = Math.min(preferredWidth, maximum);
 

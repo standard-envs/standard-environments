@@ -116,7 +116,7 @@ it("keeps collapsed evidence closed through query and parent rerenders", async (
   const props = { row, taskIds: [], availableTasks: [], disabled: false, saving: false, onSave: vi.fn(), initiallyOpen: true };
   try {
     const view = render(<QueryClientProvider client={client}><EvidencePicker {...props} /></QueryClientProvider>);
-    const summary = screen.getByText(/^Evidence ·/);
+    const summary = screen.getByText("Evidence");
     const disclosure = summary.closest("details")!;
     expect(disclosure).toHaveAttribute("open");
     await userEvent.setup().click(summary);
@@ -168,7 +168,7 @@ it("blocks an empty group selection and lets the user recover to task-only evide
       />
     </QueryClientProvider>,
   );
-  fireEvent.click(screen.getByText(/^Evidence ·/));
+  fireEvent.click(screen.getByText("Evidence"));
   fireEvent.change(await screen.findByLabelText("Evidence group"), {
     target: { value: "empty" },
   });
@@ -202,7 +202,7 @@ it.each(["runs", "executions"])("blocks oversized retained %s before fetching re
   render(<QueryClientProvider client={new QueryClient()}><EvidencePicker
     row={row} taskIds={[]} availableTasks={[]} disabled={false} saving={false} onSave={onSave}
   /></QueryClientProvider>);
-  fireEvent.click(screen.getByText(/^Evidence ·/));
+  fireEvent.click(screen.getByText("Evidence"));
   expect(await screen.findByRole("alert")).toHaveTextContent("Select at most 100 runs");
   expect(screen.getByRole("button", { name: "Apply selection" })).toBeDisabled();
   expect(fetchAnalyses).not.toHaveBeenCalled();
@@ -260,7 +260,7 @@ it.each(["pending", "capacity", "network", "direct"])("clears evidence while inv
       row={row} benchmarkId="benchmark" taskIds={[]} availableTasks={[]}
       disabled={false} saving={false} onSave={onSave}
     /></QueryClientProvider>);
-    fireEvent.click(screen.getByText(/^Evidence ·/));
+    fireEvent.click(screen.getByText("Evidence"));
     if (state !== "pending") await screen.findByText(/Could not load groups:/);
     else await screen.findByText("Report discovery failed");
     fireEvent.click(screen.getByRole("button", { name: "Clear run evidence" }));
@@ -304,7 +304,7 @@ it.each(["empty", "runs", "executions"])("preserves tasks and permissions after 
       row={row} benchmarkId="benchmark" taskIds={[]} availableTasks={[]}
       disabled={false} saving={false} onSave={onSave}
     /></QueryClientProvider>);
-    fireEvent.click(screen.getByText(/^Evidence ·/));
+    fireEvent.click(screen.getByText("Evidence"));
     fireEvent.change(await screen.findByLabelText("Evidence group"), { target: { value: "rejected" } });
     expect(screen.getByRole("button", { name: "Apply selection" })).toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: "Clear run evidence" }));

@@ -12,10 +12,12 @@ from leaderboard_groups_support import (
     seed_comparison_evidence,
     store_groups,
 )
+from test_analyses_api import _job
 from test_custom_benchmark_rounds_api import OWNER, _trial
 from test_leaderboard_groups import _save, _settings
 from test_task_qa_api import qa as qa  # noqa: F401 -- fixture
 
+from ge_api.db.tables import Analysis, AnalysisJob
 from ge_api.services.custom_benchmark_leaderboard import benchmark_leaderboard
 from ge_api.services.run_groups import canonical_run_group_digest
 from ge_api.services.task_qa import authorize_context, selected_context
@@ -281,6 +283,45 @@ async def test_analyze_analysis_ids_require_matching_scope_and_authorization(
     )
     assert response.status_code == 404, response.text
     assert "analysis is unavailable" in response.text
+
+
+@pytest.mark.parametrize("outside", [False, True])
+async def test_multi_run_row_report_is_accepted_when_its_jobs_are_selected(
+    session, selected, outside
+):
+    """A row spanning runs is analysed as a jobs target, which carries no run group."""
+    benchmark, principal, _, selection = selected
+    context = await analyze_context(
+        session, principal, benchmark.benchmark_id, selection
+    )
+    jobs = [UUID(job) for row in context["selected_jobs"].values() for job in row]
+    report = Analysis(
+        target_kind="jobs",
+        producer="run-analysis@0.1.0",
+        submitted_by=principal.user_id,
+        status="ready",
+        manifest_digest="sha256:" + "a" * 64,
+        file_count=1,
+        unpacked_bytes=1,
+    )
+    session.add(report)
+    await session.flush()
+    if outside:
+        jobs.append((await _job(session, principal.user_id)).job_id)
+    for job_id in jobs:
+        session.add(AnalysisJob(analysis_id=report.analysis_id, job_id=job_id))
+    await session.commit()
+    context.pop("analyze_snapshot")
+    context["analysis_ids"] = [str(report.analysis_id)]
+    context["analyze_selection"]["analysis_ids"] = [str(report.analysis_id)]
+    if outside:
+        with pytest.raises(HTTPException, match="underlying this analysis"):
+            await authorize_context(session, principal, benchmark.benchmark_id, context)
+        return
+    frozen = await authorize_context(
+        session, principal, benchmark.benchmark_id, context
+    )
+    assert frozen["analysis_ids"] == [str(report.analysis_id)]
 
 
 @pytest.mark.parametrize("comparison", [False, True])

@@ -58,6 +58,8 @@ covers:
   - "services/api/migrations/versions/20261015_merge_refinement_and_harness_quota.py"
   - "services/api/migrations/versions/20261015_merge_refinement_and_analysis_usage.py"
   - "web/src/components/task-qa/refinement.tsx"
+  - "web/src/components/task-qa/timeline.tsx"
+  - "web/src/components/task-qa/timeline.test.ts"
   - "web/qa/task-qa-short-pane.check.js"
   - "web/src/components/task-qa/prompts-draft-review.tsx"
   - "web/src/components/task-qa/skill-activations.tsx"
@@ -194,15 +196,30 @@ The resizable assistant-ui panel keeps GE-owned messages and ordered SSE events.
 In private benchmark tabs, chat fills the remaining workspace height. The divider above
 the tabs resizes benchmark details with pointer or arrow keys; Expand workspace hides
 them, Show details restores them, and Reset layout clears the per-user, per-benchmark
-height preference. The masthead stays visible. Public benchmarks have no equivalent
-repository-details panel or Task QA tab, so this resize control is private-only.
+height preference. The Task QA tab keeps that preference under its own key and starts
+collapsed, so opening it never inherits another tab's height, and its masthead becomes
+one slim line (`WorkspaceHeader compact`). Show details there stores natural height.
+Public benchmarks have no equivalent repository-details panel or Task QA tab, so this
+resize control is private-only.
 The conversation viewport and input use white paper with dark text in both themes.
 Assistant messages sit directly on paper; user messages use a light wash without
 separate paper mats or thick outlines.
+The transcript is one centered column between the header and the composer. Each answer
+keeps its sources in a collapsed `Sources · N` disclosure with its feedback buttons, so
+evidence reads per message rather than as a summary above the chat. Revision cards and
+prompt proposals render in the transcript where they were prepared, ordered by server
+timestamps (`timeline.tsx`): a revision follows the last saved turn at or before its
+`created_at`, and one with no timestamp yet is the newest item. The current revision is
+open and takes focus; earlier ones are collapsed and mount their card on opening. The rail
+keeps the index of revisions, with a link to each inline card. The header carries the
+connection status (`Connecting…` before the first stream opens, `Reconnecting…` only after
+a drop) and an Export menu holding the conversation bundle and trace downloads.
 The evidence controls, composer action selector, conversation status, export links,
 and Stop/Send controls retain the surrounding slate chrome. Code blocks remain
 dark, and links, errors, placeholders and keyboard focus use contrasting paper colors.
 The single composer selects Ask a question or Refine skills without clearing its text.
+Send and Stop swap in one place, Stop showing only while a turn is queued or running.
+The composer mode and the rail's visibility and width survive switching conversations.
 Refine skills opens the selector rail and skill-file controls. Send continues the
 conversation with a refinement intent; Prepare proposal separately freezes the draft
 objective and saved discussion. Nonempty composer text takes precedence over the saved
@@ -214,9 +231,11 @@ characters disable Prepare with guidance to enter a concise objective; the saved
 discussion remains unchanged. Launch and reviewed
 application remain separate
 actions. Preparation waits for the active discussion to finish or be stopped. Evidence selectors and skill
-files/history occupy a scrolling left rail beside the transcript. Hide selectors gives
-chat the full width; the saved evidence summary stays above chat with Edit selection.
-The summary reads the saved context, independently of staged selector changes.
+files/history occupy a scrolling left rail beside the transcript, and the attached-evidence
+summary lives at the top of that rail. Hide selectors gives chat the full width and moves
+the summary's counts into the header beside Show selection, so nothing sits between the
+transcript and the header. The summary reads the saved context, independently of staged
+selector changes.
 If the pane is shorter than its summary and composer, the conversation column keeps
 a vertical scroll fallback so Send and Stop remain reachable; the transcript retains
 its independent scrollbar at normal heights. `web/qa/task-qa-short-pane.check.js` checks
@@ -380,6 +399,8 @@ Analyze evidence before locking the session, then reread its revision under lock
 and reject intervening edits or turns before saving. Pending off-page selections block
 handoff until every selected row is resolved; clearing the active group resolves its
 canonical default before preview or creation. Public dataset Analyze has no handoff.
+A used handoff leaves its rows in the URL for Analyze, so the browser records them and
+New starts a plain conversation until Analyze publishes a selection again.
 
 Private benchmark evidence starts with a saved leaderboard group or all benchmark
 runs. Model, harness, harness version and individual-run controls narrow that
@@ -733,7 +754,8 @@ The no-op merge `e947b79d42e8` joins that history with harness quota head
 usage head `b955d610a015`; runtime expects this single head with all histories retained.
 
 The Refine a skill panel prepares and launches the GE-native `trace-to-skill`
-plugin. Version `0.2.1` includes frozen authenticated discussion beside the objective
+plugin. Version `0.3.0` adds the task's grader files and pairs ATIF with native logs
+(below); `0.2.1` added frozen authenticated discussion beside the objective
 and existing evidence. User messages with saved refine intent are requirements, with later
 corrections taking precedence; ordinary questions remain discussion and prior assistant
 messages remain hypotheses. Discussion grants no permission
@@ -877,10 +899,34 @@ remain in the inventory; empty `text` means content was not preloaded. Citation 
 Missing objects and provider prefix-integrity failures return unavailable evidence (HTTP 409).
 Existing packets keep their stored excerpts. Full files still stage before agent launch;
 this change does not make cloud artifact downloads lazy.
-Analyst trace files stream from their named objects into CAS. Oversized packets and analyst runs
-without retained execution traces refuse staging instead of inventing coverage.
-Benchmark executions, analyst native/ATIF traces and analysis reports remain distinct
-source kinds. The `analysis_files` tool pages a report's files 100 at a time from its
+Analyst trace files stream from their named objects into CAS. Oversized packets refuse staging.
+A selected analysis with no retained traces (an uploaded report, an older run, or no trace
+storage) stages its report alone and never refuses; the skill tells the refiner an absent
+trace proves nothing. Names are listed first so a `home/<x>` is left out when
+`home/<x>.trajectory.json` was retained; unpaired natives, `cli/*` and `.atif-status.json`
+receipts stay.
+A benchmark trial's run folder pairs the same way, for plugins that set
+`[inputs] omit_native_logs` (only `trace-to-skill`; `run-analysis` reads native logs and
+stages every file). `_paired_natives` finds each agent folder holding `trajectory.json`,
+under a trial folder or a step, and leaves out what that harness's registry row names:
+`HarnessLiveProfile.native_files`, its live log plus `native_records`. Those rows come from a
+sweep of one clean trial per harness (2026-10-30); a harness with no row keeps every file,
+as does a folder with no ATIF, and the recorded listing names what was left out under
+`omitted_natives`. The next harness is a registry row. Sized from one Codex trial, a 250-trial
+selection's estimated packet fell from about 27.8 MiB, over the cap, to about 10.5 MiB. Container
+state snapshots
+(`steps/*/state/files/**`) are not paired and still stage.
+Each selected execution's grader comes from the manifest it ran, so a draft arm reads its own
+tests. `_task_grader_entries` resolves `task_sources`, reads each distinct manifest once, and
+stages `is_grader_path` files by CAS reference under `task-graders/<manifest hex>/`:
+`task.toml`, `tests/**`, `steps/*/tests/**` and registered verifier companions, at the root or
+in a step. `solution/**` never counts, by the principal's decision, so the refiner learns what
+a grader rewards without a reference answer to copy. `task-graders/index.json` maps each job
+to its task, revision, manifest and folder. The refusals `task_sources` raises still refuse;
+a manifest unreadable from CAS after that is marked `unavailable` in the index and the
+refinement proceeds.
+Benchmark executions, analyst native/ATIF traces, analysis reports and task graders remain
+distinct source kinds. The `analysis_files` tool pages a report's files 100 at a time from its
 `analysis_files` rows (`{items, next_offset}`, as `task_files` pages), narrative files only
 when the asker may not read the evidence, and `analysis_file` finds its file by row (2026-10-21). Selected analyses with private overrides stage the actually executed
 overlay manifest and full files as owned `executed_skill` evidence, separately from

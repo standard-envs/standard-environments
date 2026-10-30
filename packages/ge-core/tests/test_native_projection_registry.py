@@ -172,6 +172,27 @@ def test_rows_name_the_log_file_the_cli_actually_writes(name: str, log_file: str
     assert agent_log_name("no-such-harness") == "no-such-harness.txt"
 
 
+@pytest.mark.parametrize(
+    ("name", "native"),
+    [
+        ("codex", "sessions/"),
+        ("claude-code", "sessions/"),
+        ("grok-build", "sessions/"),
+        ("goose", "goose/"),
+        ("opencode", "opencode/"),
+        ("openhands", "completions/"),
+        ("swe-agent", "swe-agent-output/"),
+        ("antigravity-cli", "antigravity-conversation.db"),
+        ("mini-swe-agent", "mini-swe-agent.trajectory.json"),
+        ("trae-agent", "trae-trajectory.json"),
+        ("terminus-2", "terminus_2.pane"),
+    ],
+)
+def test_rows_name_the_records_seen_beside_the_atif(name: str, native: str) -> None:
+    """Swept from one clean retained trial per harness on 2026-10-30."""
+    assert native in live_profile_for(name).native_files
+
+
 def test_universal_projectors_name_their_agent() -> None:
     """The API's projected-transcript model requires `agent.name`; a registry
     projector must carry the harness it was built for (gate, 417)."""

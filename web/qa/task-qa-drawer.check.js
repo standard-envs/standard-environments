@@ -5,10 +5,10 @@
   const composerSelector = 'textarea[aria-label="Message Task QA"]';
   const input = workspace?.querySelector(composerSelector);
   const action = Array.from(workspace?.querySelectorAll('button') ?? []).find(
-    (button) => ['Send', 'Prepare refinement'].includes(button.textContent.trim()),
+    (button) => ['Send', 'Stop', 'Prepare proposal'].includes(button.textContent.trim()),
   );
   if (!workspace || !selectors || selectors.hidden || !input || !action) {
-    throw new Error('Open Task QA at a narrow width, expand Edit selection, and wait for it to load.');
+    throw new Error('Open Task QA at a narrow width, choose Show selection, and wait for it to load.');
   }
   const panel = workspace.getBoundingClientRect();
   const drawer = selectors.getBoundingClientRect();

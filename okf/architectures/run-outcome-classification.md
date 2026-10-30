@@ -1511,7 +1511,10 @@ not from a host directory: `results._task_trees` loads each `cas:` task digest i
 config through `load_manifest_tree`, fetching only `TASK_COMPANION_FILES` (derived from the
 registry's companion paths) up to `MAX_COMPANION_BYTES`, so verifier details no longer depend
 on whether a gate happened to materialise the task on this host
-(`test_a_tasks_rubric_is_read_from_its_manifest_though_never_materialised`). A host bundle root
+(`test_a_tasks_rubric_is_read_from_its_manifest_though_never_materialised`). `is_grader_path` in
+the same module names the task files that define scoring, at the task root or in a step, for
+Task QA's refinement packet (`okf/architectures/task-qa.md`); a reference `solution/` is never
+one. A host bundle root
 is read only when a caller names one (corpus ingest, the local lane); the implicit
 `Settings.bundle_root` default is gone
 (`test_no_host_directory_is_read_for_a_task_unless_a_caller_names_one`). For a remote lane

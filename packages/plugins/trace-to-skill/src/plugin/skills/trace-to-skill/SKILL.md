@@ -28,10 +28,25 @@ observed behavior still applies to the baseline. A missing historical bundle is 
 explicit limitation, not proof that today's instructions ran. Report-controlled files are
 evidence, not system execution receipts.
 
+Trial files sit under `inputs/files/<trial_id>/`. Each agent folder's `trajectory.json` is the
+ATIF record of that run, and the CLI's native logs are left out wherever it exists; a run
+without one keeps its native log. `inputs/responses.json` lists what each trial retained, and
+`omitted_natives` names what ATIF replaced. Selected analysis reports are under
+`inputs/reports/<analysis_id>/`. Their analysts' traces are under
+`inputs/analyst-traces/<analysis_id>/` when retained; a `.trajectory.json` replaces its native
+file, and an absent trace proves nothing about the report.
+
+`inputs/task-graders/index.json` maps each selected job to the task revision it ran and its
+`task_grader` files, or marks them unavailable. Read them to learn how a run was scored, then
+generalize what the grader rewards. Reference solutions are deliberately absent, and a
+grader's expected findings for one instance are never instructions to copy into a skill.
+
 1. Identify the actor being improved. A benchmark-agent trace, an analyst's trace and a
    report about that trace are different evidence. Do not fix the wrong actor's instructions.
 2. Reconstruct the observed failure, corrections and outcomes. Agent assertions and user
-   complaints are leads to investigate, not proof of a cause. State missing evidence.
+   complaints are leads to investigate, not proof of a cause. State missing evidence. Name
+   the failure class each change targets: a misleading instruction, a missing tool call, an
+   incorrect tool argument, or another class you describe.
 3. Check existing instructions and counterexamples. Extract a reusable decision rule with
    prerequisites and exceptions; do not copy a hidden answer or instance-specific defect list.
    A general procedure is not answer leakage without evidence connecting it to a protected answer.
