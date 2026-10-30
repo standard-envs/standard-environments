@@ -599,18 +599,21 @@ function IdentityTasksPage({
               {forks.data.total}
             </span>
           </div>
-          <TaskSetTable
-            rows={forks.data.items.map((task) => ({ task }))}
-            selection={selectionFor(forks.data.items, "Select this page of forks")}
-            columns={[domainColumn(), capabilityColumn(), updatedColumn()]}
-            actions={({ task }) => (
-              <span className="flex items-center gap-1.5">
-                <TaskRowActions task={task} canFork={false} onFork={() => undefined} />
-                {capabilities.canWrite ? <TaskDeleteMenu task={task} onDeleted={unpick} held={selectionHeld} /> : null}
-              </span>
-            )}
-            ariaLabel="Forks"
-          />
+          <FourRowScroll key={forks.data.offset} label="Fork tasks">
+            <TaskSetTable
+              rows={forks.data.items.map((task) => ({ task }))}
+              selection={selectionFor(forks.data.items, "Select this page of forks")}
+              columns={[domainColumn(), capabilityColumn(), updatedColumn()]}
+              actions={({ task }) => (
+                <span className="flex items-center gap-1.5">
+                  <TaskRowActions task={task} canFork={false} onFork={() => undefined} />
+                  {capabilities.canWrite ? <TaskDeleteMenu task={task} onDeleted={unpick} held={selectionHeld} /> : null}
+                </span>
+              )}
+              ariaLabel="Forks"
+              scrollContained
+            />
+          </FourRowScroll>
           {forks.data.total > forks.data.items.length ? (
             <nav
               aria-label="Fork pages"

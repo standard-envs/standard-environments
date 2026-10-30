@@ -357,8 +357,9 @@ with an error rather than a create. Both tables
 show Domain, Capability, Updated and, on My tasks with write access, Author, with the
 state chip in the Task cell; the old Category, Criteria and Last score columns are
 gone (Capability shows the category, and the list API never filled the other two).
-My tasks uses the same measured four-row viewport as completed graded runs, with a
-sticky header. Scrolling near the end requests the next 50 task versions and appends
+My tasks and Forks use the same measured four-row viewport with a sticky header.
+Forks keeps its page controls outside the viewport and starts each offset at the top.
+Scrolling near the end of My tasks requests the next 50 task versions and appends
 them without replacing loaded rows or selection; My tasks has no paging controls.
 The viewport sentinel starts continuation through IntersectionObserver; scroll
 events are the fallback when that API is unavailable. Only one request runs at a

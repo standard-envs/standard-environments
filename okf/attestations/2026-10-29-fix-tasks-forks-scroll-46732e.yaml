@@ -1,0 +1,14 @@
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/tasks-forks-scroll"
+  at: "2026-10-29T22:34:41Z"
+  kind: reread
+  status: pass
+  method: "Read the My tasks and Forks viewport paragraph against tasks/page.tsx, FourRowScroll and TaskSetTable; other sections were not re-read."
+  details: "Forks now uses the shared measured four-row viewport and sticky header, keeps page controls outside, and resets scroll on each returned page offset."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/tasks-forks-scroll"
+  at: "2026-10-29T22:34:42Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for My tasks, /tasks, tasks/page and Forks; tasks/page.tsx is a dependency and the matching body passage concerns task-detail artifacts. The Task QA note was not otherwise re-read."
+  details: "Only the Forks viewport on My tasks changes; Task QA entrypoints and artifact behavior are unchanged."
