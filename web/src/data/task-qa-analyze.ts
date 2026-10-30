@@ -41,6 +41,17 @@ export async function rememberQaAnalyzeSelection(userId: string, benchmarkId: st
   } catch { /* Task QA requires a resolved selection when browser preferences are disabled. */ }
 }
 
+/** Drop the saved handoff once a chat used it or the user discarded it; Analyze republishes on its next visit. */
+export function forgetQaAnalyzeSelection(userId: string, benchmarkId: string) {
+  const storageKey = key(userId, benchmarkId);
+  pending.set(storageKey, (pending.get(storageKey) ?? 0) + 1);
+  try {
+    if (localStorage.getItem(storageKey) === null) return;
+    localStorage.removeItem(storageKey);
+    window.dispatchEvent(new Event("ge-task-qa-analyze"));
+  } catch { /* Without browser storage there is no saved handoff to drop. */ }
+}
+
 /** Resolve the saved Analyze selectors through the server's canonical leaderboard reader. */
 export function useQaAnalyzeSelection(userId: string, benchmarkId?: string, enabled = true) {
   const navigation = useLeaderboardGroupSelection(userId, benchmarkId ?? "", enabled && Boolean(benchmarkId));

@@ -144,7 +144,8 @@ export function EvidencePicker({
           <AnalyzeSelection context={analyze.data} />
           <button className="button-secondary" disabled={saving || analyze.isFetching} onClick={() => void onSave({ ...analyze.data!, ...taskScope(row.context, analyze.data!.task_ids) })}>Update from Analyze</button>
         </div> : null}
-        {analyze?.error ? <p role="alert">{analyze.error.message} <button onClick={() => void analyze.refetch()}>Retry Analyze selection</button></p> : null}
+        {/* A chat that did not start from Analyze has no handoff to repair. */}
+        {analyze?.error && row.context.analyze_selection ? <p role="alert">{analyze.error.message} <button onClick={() => void analyze.refetch()}>Retry Analyze selection</button></p> : null}
         {benchmarkId ? (
           <GroupPicker
             benchmarkId={benchmarkId}

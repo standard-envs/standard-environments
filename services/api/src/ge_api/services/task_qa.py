@@ -478,20 +478,20 @@ async def authorize_context(
             raise HTTPException(404, "A selected task run is unavailable")
         if any(job.status not in TERMINAL_JOBS for job in jobs):
             raise HTTPException(409, "Select completed task runs")
+    selected_job_ids = set(direct_jobs) | {
+        UUID(job) for jobs in jobs_by_group.values() for job in jobs
+    }
     # Trial IDs identify artifacts globally; run membership only authorizes their jobs.
     # The picker applies one filter across all selected runs, not per-run model choices.
     trial_ids = context.get("trial_ids")
     if trial_ids is not None:
         from ge_api.db.tables import Trial
 
-        allowed_jobs = set(direct_jobs) | {
-            UUID(job) for jobs in jobs_by_group.values() for job in jobs
-        }
         found_trials = set(
             await db.scalars(
                 sa.select(Trial.trial_id).where(
                     Trial.trial_id.in_([UUID(value) for value in trial_ids]),
-                    Trial.job_id.in_(allowed_jobs),
+                    Trial.job_id.in_(selected_job_ids),
                     trial_visible_to(principal),
                 )
             )
@@ -505,7 +505,15 @@ async def authorize_context(
         if analysis is None or analysis.status != AnalysisStatus.READY:
             raise HTTPException(404, "A selected analysis is unavailable")
         facts = await analysis_facts(db, [analysis], principal)
-        if analysis_id not in facts.readable or analysis.group_id not in group_ids:
+        analysed_jobs = set(facts.job_ids.get(analysis_id, []))
+        # A jobs target (a model row over several runs) has no run group; its jobs
+        # are its scope.
+        underlying = (
+            analysis.group_id in group_ids
+            if analysis.group_id is not None
+            else bool(analysed_jobs) and analysed_jobs <= selected_job_ids
+        )
+        if analysis_id not in facts.readable or not underlying:
             raise HTTPException(
                 404, "Select the completed run underlying this analysis first"
             )
