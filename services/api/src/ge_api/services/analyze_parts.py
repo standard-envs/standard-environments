@@ -52,6 +52,9 @@ def _name(*fields: Any) -> str:
 #: The reserved part marking a board stale; its digest is the mark's time. Not part of
 #: the document: no split, assemble or refresh touches it, only a mark or a clear.
 MARK = _name("stale")
+#: The part holding a board's document apart from the split lists: a board without it
+#: is a placeholder, not yet built.
+BOARD_PART = _name("board")
 #: Why a board is marked: scores or removals changed, or its group's definition did.
 DATA, DEFINITION = "data", "definition"
 
@@ -299,7 +302,7 @@ async def built_boards(session: AsyncSession, board_ids: Sequence[UUID]) -> set[
         await session.scalars(
             sa.select(AnalyzeBoardPart.board_id).where(
                 AnalyzeBoardPart.board_id.in_(list(board_ids)),
-                AnalyzeBoardPart.part == _name(REST),
+                AnalyzeBoardPart.part == BOARD_PART,
             )
         )
     )

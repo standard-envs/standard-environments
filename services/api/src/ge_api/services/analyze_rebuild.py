@@ -74,32 +74,10 @@ async def rebuild_owner(
 async def rebuild_all_marked(sessions: async_sessionmaker[AsyncSession]) -> int:
     """Rebuild every owner that has a marked board, for tests and recovery; returns the
     number of owners rebuilt."""
-    import sqlalchemy as sa
+    from ge_api.services.analyze_stats import marked_owners
 
-    from ge_api.db.tables import (
-        AnalyzeBoardPart,
-        AnalyzeDatasetJudgeStats,
-        AnalyzeDatasetStats,
-        AnalyzeGroupStats,
-        AnalyzeJudgeStats,
-    )
-    from ge_api.services.analyze_parts import MARK
-
-    marked = sa.select(AnalyzeBoardPart.board_id).where(AnalyzeBoardPart.part == MARK)
-    owners: set[Owner] = set()
     async with sessions() as session:
-        for table in (AnalyzeGroupStats, AnalyzeJudgeStats):
-            found = await session.scalars(
-                sa.select(table.benchmark_id).where(table.board_id.in_(marked))
-            )
-            owners |= {("benchmark", owner) for owner in found}
-        for dataset_table in (AnalyzeDatasetStats, AnalyzeDatasetJudgeStats):
-            found = await session.scalars(
-                sa.select(dataset_table.dataset_id).where(
-                    dataset_table.board_id.in_(marked)
-                )
-            )
-            owners |= {("dataset", owner) for owner in found}
+        owners = await marked_owners(session)
     for kind, owner_id in sorted(owners):
         await rebuild_owner(sessions, kind, owner_id)
     return len(owners)

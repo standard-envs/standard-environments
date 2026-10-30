@@ -27,10 +27,17 @@ from ge_api.db.tables import (
     User,
 )
 from ge_api.services import analyze_stats, custom_benchmark_leaderboard
-from ge_api.services.analyze_stats import refresh_benchmark
+from ge_api.services.analyze_parts import marks_of
+from ge_api.services.analyze_rebuild import rebuild_all_marked
 from ge_api.services.leaderboard_groups import read_groups
 from ge_api.services.score_state import scores_state
-from ge_api.testing import as_user, drain_score_queue, statement_log
+from ge_api.testing import (
+    as_user,
+    build_benchmark_boards,
+    drain_score_queue,
+    statement_log,
+    worker_sessions,
+)
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal, Role
 
@@ -46,6 +53,7 @@ async def _saved(client, session, **overrides):
     group = comparison_document(settings, **overrides)
     response = await _save(client, benchmark, settings, group)
     assert response.status_code == 200, response.text
+    await rebuild_all_marked(worker_sessions(session))
     return benchmark, group["group_id"], runs
 
 
@@ -163,6 +171,7 @@ async def test_start_up_pass_stores_pages_for_boards_stored_before_pages(
         )
     )
     assert await backfill_stored_pages(_sessions(session)) == 1
+    await rebuild_all_marked(worker_sessions(session))
     assert await backfill_stored_pages(_sessions(session)) == 0
     with statement_log(session) as statements:
         response = await _read(client, benchmark, group_id=group_id)
@@ -248,7 +257,7 @@ async def test_refresh_stores_view_columns(client, session, users):
     assert [r.is_default for r in first].count(True) == 1
     assert all(r.page_id and r.page_orders and r.group_summary for r in first)
     assert first[0].group_summary["group_id"] == group_id
-    await refresh_benchmark(session, benchmark)
+    await build_benchmark_boards(session, benchmark)
     again = [r for r in await _rows(session, benchmark) if r.group_id == UUID(group_id)]
     assert {r.partition_id: r.page_id for r in again} == {
         r.partition_id: r.page_id for r in first
@@ -266,6 +275,7 @@ async def test_refresh_stores_view_columns(client, session, users):
         },
     )
     assert response.status_code == 200, response.text
+    await rebuild_all_marked(worker_sessions(session))
     kept = [r for r in await _rows(session, benchmark) if r.group_id == UUID(group_id)]
     assert len(kept) == 1
 
@@ -314,7 +324,7 @@ async def test_page_id_follows_coverage(client, session, users):
     await _add_run(session, benchmark)
     after = (await _rows(session, benchmark))[0].page_id
     assert after != before
-    await refresh_benchmark(session, benchmark)
+    await build_benchmark_boards(session, benchmark)
     assert (await _rows(session, benchmark))[0].page_id == after
 
 
@@ -464,27 +474,18 @@ async def test_stored_groups_summary_equals_live_read_groups(
     assert hidden.json() == expected.model_dump(mode="json")
 
 
-async def test_backfill_fills_new_columns_and_a_failed_benchmark_keeps_its_rows(
-    client, session, users, monkeypatch
+async def test_backfill_marks_boards_stored_before_orders_and_the_rebuild_fills_them(
+    client, session, users
 ):
-    """A row with a page but no stored orders is refreshed by the start-up pass; a
-    benchmark whose refresh fails keeps its rows for the next start."""
-    from ge_api.services import analyze_stats
-
+    """A built row with a page but no stored orders is marked by the start-up pass; the
+    rebuild fills it, after which the pass finds nothing."""
     benchmark, _group_id, _runs = await _saved(client, session)
     await session.execute(sa.update(AnalyzeGroupStats).values(page_orders=sa.null()))
-    real = analyze_stats.refresh_benchmark
-
-    async def failing(_session, _benchmark):
-        """Fail every refresh once."""
-        raise RuntimeError("boom")
-
-    monkeypatch.setattr(analyze_stats, "refresh_benchmark", failing)
-    assert await analyze_stats.backfill_stored_pages(_sessions(session)) == 0
-    assert all(r.page_orders is None for r in await _rows(session, benchmark))
-    monkeypatch.setattr(analyze_stats, "refresh_benchmark", real)
     assert await analyze_stats.backfill_stored_pages(_sessions(session)) == 1
+    assert all(r.page_orders is None for r in await _rows(session, benchmark))
+    await rebuild_all_marked(worker_sessions(session))
     assert all(r.page_orders for r in await _rows(session, benchmark))
+    assert await analyze_stats.backfill_stored_pages(_sessions(session)) == 0
 
 
 async def _put_groups(client, benchmark, groups):
@@ -524,17 +525,15 @@ async def test_reordering_or_removing_groups_renumbers_the_stored_pages(
     assert {r.group_position for r in rows} == {0}
 
 
-async def test_failed_refresh_still_removes_and_reorders_the_stored_pages(
-    client, session, users, monkeypatch
+async def test_a_save_that_only_removes_or_reorders_renumbers_without_a_rebuild(
+    client, session, users
 ):
-    """A save that only removes or reorders changes no group, so its refresh failing
-    must still delete the removed group's rows and number the rest in saved order."""
+    """A save that only removes or reorders changes no group, so it deletes the removed
+    group's rows and numbers the rest in saved order itself, before any rebuild."""
     benchmark, _group_id, _runs = await _saved(client, session)
+    session.info["score_projector"] = False
     groups = (await _settings(client, benchmark))["groups"]
     assert len(groups) == 2
-    monkeypatch.setattr(
-        analyze_stats, "refresh_benchmark", AsyncMock(side_effect=RuntimeError("boom"))
-    )
     await _put_groups(client, benchmark, groups[::-1])
     order = [g["group_id"] for g in groups[::-1]]
     assert {
@@ -583,30 +582,32 @@ async def test_a_summary_missing_its_stored_page_holds_no_lock_while_it_queues(
     assert held == [False]
 
 
-async def test_failed_refresh_after_a_group_edit_never_serves_the_old_page(
-    client, session, users, monkeypatch
+async def test_a_group_edit_never_serves_the_old_page_while_its_rebuild_is_pending(
+    client, session, users
 ):
-    """When the board refresh of an edit fails, reads of the edited group are live until
-    the retry stores a fresh page; the page of the old definition is not served."""
+    """After an edit the group's old board stays, marked, for Analyze; the leaderboard
+    reads live until the rebuild stores the new page, never the old definition's."""
     benchmark, group_id, _runs = await _saved(client, session, task_versions="separate")
     stored = await _read(client, benchmark, group_id=group_id)
     assert stored.json()["computed_at"] is not None
+    session.info["score_projector"] = False
     settings = await _settings(client, benchmark)
     edited = comparison_document(settings, task_versions="combine", group_id=group_id)
-    monkeypatch.setattr(
-        analyze_stats, "refresh_benchmark", AsyncMock(side_effect=RuntimeError("boom"))
-    )
     await _put_groups(
         client,
         benchmark,
         [edited if g["group_id"] == group_id else g for g in settings["groups"]],
     )
-    assert not [
-        r for r in await _rows(session, benchmark) if str(r.group_id) == group_id
-    ]
+    held = [r for r in await _rows(session, benchmark) if str(r.group_id) == group_id]
+    marks = await marks_of(session, [r.board_id for r in held])
+    assert held and {why for _, why in marks.values()} == {"definition"}
     after = await _read(client, benchmark, group_id=group_id)
     assert after.status_code == 200, after.text
     assert after.json()["computed_at"] is None
+    await rebuild_all_marked(worker_sessions(session))
+    assert (await _read(client, benchmark, group_id=group_id)).json()[
+        "computed_at"
+    ] is not None
 
 
 async def _make_stranger_a_sharee(session):
@@ -638,7 +639,7 @@ async def test_a_sharee_with_a_private_run_of_their_own_reads_live(
     live = await _live(client, monkeypatch, benchmark, user=STRANGER, **params)
     assert _body(mine) == _body(live)
     assert _body(mine) != _body(owners)
-    await refresh_benchmark(session, benchmark)
+    await build_benchmark_boards(session, benchmark)
     again = await _read(client, benchmark, **params)
     assert again.json()["computed_at"] is not None
 
@@ -705,7 +706,7 @@ async def test_an_all_runs_group_covers_an_owner_only_run_with_no_graded_attempt
     private.owner_only = True
     await session.flush()
     await drain_score_queue(session)
-    await refresh_benchmark(session, benchmark)
+    await build_benchmark_boards(session, benchmark)
     read = await _read(client, benchmark, user=STRANGER, group_id=group_id)
     assert read.status_code == 200, read.text
     assert read.json()["computed_at"] is None

@@ -147,7 +147,7 @@ async def create_custom_benchmark(
         if tasks:
             await _append_members(session, benchmark, tasks)
         # Even with no members: the legacy group exists, and its board says it is empty.
-        await _refresh_member_boards(session, benchmark)
+        await _mark_member_boards(session, benchmark)
     return benchmark
 
 
@@ -455,7 +455,7 @@ async def set_member_order(
     dropped = await _rewrite_members(session, benchmark_id, task_ids)
     benchmark.updated_at = datetime.now(UTC)
     await session.flush()
-    await _refresh_member_boards(session, benchmark, dropped)
+    await _mark_member_boards(session, benchmark, dropped)
     return benchmark
 
 
@@ -471,7 +471,7 @@ async def append_forks(
             )
     await _append_members(session, benchmark, forks)
     if forks:
-        await _refresh_member_boards(session, benchmark)
+        await _mark_member_boards(session, benchmark)
 
 
 async def _append_members(
@@ -502,14 +502,14 @@ async def _append_members(
     await session.flush()
 
 
-async def _refresh_member_boards(
+async def _mark_member_boards(
     session: AsyncSession, benchmark: CustomBenchmark, changed: Iterable[UUID] = ()
 ) -> None:
     """Recalculate the stored boards that compare the member list, after it changed."""
     # Review finding (PR 1174, the import cycle lets leaderboard code break member
-    # writes) does not hold: `refresh_saved_groups` runs in a savepoint and queues a
+    # writes) does not hold: `mark_saved_groups` runs in a savepoint and queues a
     # failed refresh, so the write still commits. Local: the leaderboard imports this.
-    from ge_api.services.analyze_stats import refresh_member_boards
+    from ge_api.services.analyze_stats import mark_member_boards
 
     ids = list(changed)
     families = (
@@ -524,7 +524,7 @@ async def _refresh_member_boards(
         if ids
         else {}
     )
-    await refresh_member_boards(session, benchmark, families)
+    await mark_member_boards(session, benchmark, families)
 
 
 async def repoint_members(
@@ -650,7 +650,7 @@ async def append_owned_tasks(
     boards when any was added."""
     benchmark, added = await _append_owned(session, principal, benchmark_id, references)
     if added:
-        await _refresh_member_boards(session, benchmark, added)
+        await _mark_member_boards(session, benchmark, added)
     return benchmark
 
 
@@ -702,5 +702,5 @@ async def replace_owned_tasks(
     dropped = await _rewrite_members(
         session, benchmark_id, [task_id for task_id, _ in references]
     )
-    await _refresh_member_boards(session, benchmark, {*added, *dropped})
+    await _mark_member_boards(session, benchmark, {*added, *dropped})
     return benchmark

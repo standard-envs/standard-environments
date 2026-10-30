@@ -304,6 +304,7 @@ async def compute_family(
                 Trial.harbor_payload,
                 Trial.evaluation_config_digest,
                 Trial.agent_name,
+                Trial.owner_only,
                 Trial.n_input_tokens,
                 Trial.n_cache_tokens,
                 Trial.n_output_tokens,
@@ -411,6 +412,7 @@ async def compute_family(
             "task_digest": trial.task_digest,
             "root_trial_id": ranked.root_trial_id if ranked is not None else root,
             "authoritative": bool(trial.authoritative),
+            "owner_only": bool(trial.owner_only),
             "eligible": trial.trial_id in eligible,
             "ungraded": trial.trial_id in ungraded,
             "outcome_class": trial.outcome_class,
@@ -741,34 +743,6 @@ async def project_pending(session: AsyncSession) -> None:
     ).all()
     if queued:
         await drain(session, queued)
-
-
-# Review finding (PR 1174, a retry row re-projects its whole family) stands as built:
-# a retry follows only a failed board refresh, and re-projecting a family takes about
-# 0.2 s (1,527 in 319 s on a local production copy), all a marker column would save.
-async def queue_board_retry(
-    session: AsyncSession, families: set[tuple[str, str]], exc: Exception
-) -> None:
-    """Log a failed Analyze board refresh and queue its families again, marked, so the
-    scorer retries it; scoring and group saves both fail this way."""
-    logger.warning(
-        "analyze board refresh failed families=%d type=%s error=%s",
-        len(families),
-        type(exc).__name__,
-        exc,
-    )
-    session.add_all(
-        ScoreRefreshQueue(
-            task_org=org,
-            task_name=name,
-            # No transaction's id, so this commit's `project_pending` leaves it queued.
-            xact_id=0,
-            failed_at=sa.func.clock_timestamp(),
-            last_error=f"analyze board: {type(exc).__name__}: {exc}"[:2000],
-        )
-        for org, name in sorted(families)
-    )
-    await session.flush()
 
 
 async def _dequeue(session: AsyncSession, ids: Sequence[int]) -> None:

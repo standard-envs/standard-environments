@@ -802,6 +802,21 @@ def worker_sessions(session: AsyncSession) -> async_sessionmaker[AsyncSession]:
     )
 
 
+async def build_benchmark_boards(session: AsyncSession, benchmark: Any) -> None:
+    """Build every saved group's board of a benchmark as the lazy rebuild does: mark
+    them all, then rebuild; for tests that need a board without a scored change."""
+    from ge_api.services.analyze_stats import mark_saved_groups, rebuild_benchmark
+    from ge_api.services.group_owners import benchmark_owner
+    from ge_api.services.leaderboard_groups import saved_groups
+
+    stored = await benchmark_owner(benchmark).definitions(session)
+    await mark_saved_groups(
+        session, benchmark, {g.group_id for g in saved_groups(stored)}
+    )
+    await session.flush()
+    await rebuild_benchmark(worker_sessions(session), benchmark.benchmark_id)
+
+
 async def drain_score_queue(session: AsyncSession, *, rebuild: bool = True) -> None:
     """Project every queued change as a commit does, then rebuild the boards it marked
     as the lazy rebuild would; for tests whose session never commits."""
@@ -846,8 +861,9 @@ def api_app(
         # A request begins on a fresh session in production, with earlier work
         # committed: what the test set up is written before the route runs.
         await session.flush()
-        # The worker projects queued families within seconds; a test that reads a
-        # still-queued state sets `session.info["score_projector"] = False`.
+        # The worker projects queued families, and the control worker rebuilds the
+        # boards they mark, within seconds; a test that reads a still-queued or marked
+        # state sets `session.info["score_projector"] = False`.
         if session.info.get("score_projector", True):
             fresh = not session.in_transaction()
             await drain_score_queue(session)

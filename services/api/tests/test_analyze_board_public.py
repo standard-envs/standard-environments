@@ -330,15 +330,17 @@ async def test_purging_a_counted_job_drops_its_trials_from_the_board(session, us
     assert (await _board(session, dataset, group)).trial_ids == [second]
 
 
-async def test_a_failed_dataset_refresh_keeps_the_board_and_queues_a_retry(
+async def test_a_failed_dataset_rebuild_keeps_the_board_and_its_mark(
     session, users, monkeypatch
 ):
-    """The previous board stays served, and the families are queued again, marked."""
+    """The previous board stays served, and the board stays marked for the next ask."""
+    from ge_api.services.analyze_parts import marks_of
+
     dataset, members, families = await _dataset(session)
     group = await _group(session, dataset, members)
     await _round(session, members)
     await drain_score_queue(session)
-    before = (await _board(session, dataset, group)).trial_ids
+    before = await _board(session, dataset, group)
 
     async def broken(*args, **kwargs):
         """Fail as a database or statistics error would."""
@@ -347,10 +349,10 @@ async def test_a_failed_dataset_refresh_keeps_the_board_and_queues_a_retry(
     monkeypatch.setattr(analyze_stats, "score_saved_group", broken)
     await _round(session, members, start=10)
     await drain_score_queue(session)
-    assert (await _board(session, dataset, group)).trial_ids == before
-    queued = list(await session.scalars(sa.select(ScoreRefreshQueue)))
-    assert {(q.task_org, q.task_name) for q in queued} == families
-    assert all(q.failed_at and "analyze board" in q.last_error for q in queued)
+    held = await _board(session, dataset, group)
+    assert held.trial_ids == before.trial_ids
+    assert set(await marks_of(session, [held.board_id])) == {held.board_id}
+    assert list(await session.scalars(sa.select(ScoreRefreshQueue))) == []
 
 
 async def test_a_signed_in_viewer_reads_a_public_groups_board_naming_no_run(
@@ -599,27 +601,41 @@ async def test_only_public_groups_boards_pair_for_the_judge(
 
 
 async def test_a_new_kind_of_board_is_one_registry_row(session, monkeypatch):
-    """Refreshing families reaches every kind of board `BOARD_OWNERS` lists, so a third
-    kind needs no edit to the refresh or the start-up pass."""
+    """Marking and rebuilding reach every kind of board `BOARD_OWNERS` lists, so a
+    third kind needs no edit to the mark, the rebuild or the start-up pass."""
     from test_score_projection import _sessions
 
-    owner, calls = uuid4(), []
+    from ge_api.services.analyze_rebuild import rebuild_owner
+
+    owner, board, marked, rebuilt = uuid4(), uuid4(), [], []
 
     async def holdings(session, families, board_owner_id=None):
         """This kind's one owner holds every family."""
         return {owner: set(families)} if board_owner_id in (None, owner) else {}
 
-    async def refresh(session, board_owner_id, families):
-        """Record the refresh instead of storing a board."""
-        calls.append((board_owner_id, families))
+    async def affected(session, board_owner_id, families):
+        """This kind's one board."""
+        return [board]
+
+    async def rebuild(sessions, board_owner_id):
+        """Record the rebuild instead of storing a board."""
+        rebuilt.append(board_owner_id)
+        return False
+
+    async def record(session, boards, why="data"):
+        """Record the mark instead of storing it."""
+        marked.extend(boards)
 
     monkeypatch.setattr(
         analyze_stats,
         "BOARD_OWNERS",
-        (*analyze_stats.BOARD_OWNERS, analyze_stats.BoardOwner(holdings, refresh)),
+        (
+            *analyze_stats.BOARD_OWNERS,
+            analyze_stats.BoardOwner("third", holdings, affected, rebuild),
+        ),
     )
-    await analyze_stats.refresh_families(session, {("org", "name")})
-    assert calls == [(owner, {("org", "name")})]
-    assert owner in await analyze_stats.board_owners_for(
-        _sessions(session), {("org", "name")}
-    )
+    monkeypatch.setattr(analyze_stats, "mark_boards", record)
+    owners = await analyze_stats.mark_family_boards(session, {("org", "name")})
+    assert ("third", owner) in owners and marked == [board]
+    await rebuild_owner(_sessions(session), "third", owner)
+    assert rebuilt == [owner]

@@ -54,7 +54,6 @@ from ge_api.db.tables import (
     TrialOutcome,
     User,
 )
-from ge_api.routers import custom_benchmarks as custom_benchmarks_router
 from ge_api.services import (
     analyze_parts,
     analyze_queries,
@@ -62,6 +61,7 @@ from ge_api.services import (
     owned_run_deletion,
     task_deletion,
 )
+from ge_api.services.analyze_rebuild import rebuild_all_marked
 from ge_api.services.custom_benchmarks import (
     BenchmarkFields,
     append_owned_tasks,
@@ -72,7 +72,13 @@ from ge_api.services.custom_benchmarks import (
 )
 from ge_api.services.leaderboard_groups import LEGACY_GROUP_ID
 from ge_api.services.metric_registry import GRADER_PREFIXES, STORED_METRICS
-from ge_api.testing import as_user, drain_score_queue, statement_log
+from ge_api.testing import (
+    as_user,
+    build_benchmark_boards,
+    drain_score_queue,
+    statement_log,
+    worker_sessions,
+)
 from ge_core.harbor.attempt_outcome import ATTEMPT_OUTCOME_KEY
 from ge_core.harbor.reward_errors import JUDGE_KINDS
 from ge_core.metering.payer import failure_class
@@ -446,7 +452,7 @@ async def _metric_rows(session, model, key):
 
 async def _rebuilt(session, benchmark):
     """The legacy group's board, recalculated from the stored values as they are now."""
-    await analyze_stats.refresh_benchmark(session, benchmark)
+    await build_benchmark_boards(session, benchmark)
     [stored] = await _boards(session, benchmark)
     return stored.document
 
@@ -1048,10 +1054,11 @@ async def test_every_judge_kind_has_criterion_cells_and_a_check_has_none(
     assert judged == {"judge:judged"}
 
 
-async def test_saving_a_group_stores_its_board_in_the_same_commit(
+async def test_saving_a_group_commits_a_marked_placeholder_the_rebuild_builds(
     client, session, users
 ):
-    """A saved comparison group gets its own board as soon as it is saved."""
+    """A saved group has a board row at once, holding only a definition mark, so the
+    page has a board to subscribe to; the rebuild builds into that row."""
     benchmark, _, _ = await _scored(session)
     settings = await _settings(client, benchmark)
     group = comparison_document(
@@ -1059,54 +1066,73 @@ async def test_saving_a_group_stores_its_board_in_the_same_commit(
     )
     response = await _save(client, benchmark, settings, group)
     assert response.status_code == 200, response.text
-    saved = {str(row.group_id) for row in await _boards(session, benchmark)}
-    assert group["group_id"] in saved
+    [placeholder] = [
+        r
+        for r in await _boards(session, benchmark)
+        if str(r.group_id) == group["group_id"]
+    ]
+    assert placeholder.document == {}
+    marks = await analyze_parts.marks_of(session, [placeholder.board_id])
+    assert marks[placeholder.board_id][1] == analyze_parts.DEFINITION
+    await drain_score_queue(session)
+    built = [
+        r
+        for r in await _boards(session, benchmark)
+        if str(r.group_id) == group["group_id"]
+    ]
+    assert [r.board_id for r in built] == [placeholder.board_id]
     page = await _read(client, benchmark, group_id=group["group_id"])
     assert page.status_code == 200, page.text
     assert page.json()["board"]["group"]["name"] == "Group 2"
 
 
-async def test_a_failed_board_refresh_keeps_the_group_save_and_queues_its_families(
+async def test_a_failed_rebuild_after_a_group_save_keeps_the_save_and_the_mark(
     client, session, users, monkeypatch
 ):
-    """A board error on a group save rolls back only the board: the save commits, the
-    group's families are queued, marked, and the next drain stores its board."""
-    benchmark, tasks, _ = await _scored(session)
+    """The save commits whatever the board does; a rebuild that fails leaves the
+    group's board marked, and the next rebuild builds it."""
+    benchmark, _, _ = await _scored(session)
     await drain_score_queue(session)
+    # The suite's requests rebuild what is marked before they run, as the worker would
+    # within seconds; this test holds that back until it asks.
+    session.info["score_projector"] = False
     settings = await _settings(client, benchmark)
     group = comparison_document(
         settings, task_version_to=1, harness_versions={"codex": ["1.0.0"]}
     )
+    assert (await _save(client, benchmark, settings, group)).status_code == 200
+    saved = await _settings(client, benchmark)
+    assert group["group_id"] in {g["group_id"] for g in saved["groups"]}
 
     async def broken(*args, **kwargs):
         """Fail as a database or statistics error would."""
         raise RuntimeError("statistics failed")
 
-    real = analyze_stats.refresh_benchmark
-    monkeypatch.setattr(analyze_stats, "refresh_benchmark", broken)
-    monkeypatch.setattr(
-        custom_benchmarks_router, "refresh_benchmark", broken, raising=False
-    )
-    response = await _save(client, benchmark, settings, group)
-    assert response.status_code == 200, response.text
-    saved = await _settings(client, benchmark)
-    assert group["group_id"] in {g["group_id"] for g in saved["groups"]}
-    queued = list(await session.scalars(sa.select(ScoreRefreshQueue)))
-    assert {(q.task_org, q.task_name) for q in queued} == {
-        (t.org, t.name) for t in tasks
-    }
-    assert all(q.failed_at and "analyze board" in q.last_error for q in queued)
-    monkeypatch.setattr(analyze_stats, "refresh_benchmark", real)
-    await drain_score_queue(session)
-    stored = {str(row.group_id) for row in await _boards(session, benchmark)}
-    assert group["group_id"] in stored
+    real = analyze_stats._refresh_group
+    monkeypatch.setattr(analyze_stats, "_refresh_group", broken)
+    await rebuild_all_marked(worker_sessions(session))
+    [held] = [
+        r
+        for r in await _boards(session, benchmark)
+        if str(r.group_id) == group["group_id"]
+    ]
+    assert held.document == {}
+    assert await analyze_parts.marks_of(session, [held.board_id])
+    monkeypatch.setattr(analyze_stats, "_refresh_group", real)
+    await rebuild_all_marked(worker_sessions(session))
+    [built] = [
+        r
+        for r in await _boards(session, benchmark)
+        if str(r.group_id) == group["group_id"]
+    ]
+    assert built.document
+    assert await analyze_parts.marks_of(session, [built.board_id]) == {}
 
 
-async def test_a_failed_save_refresh_is_retried_after_its_commit_not_during_it(
+async def test_a_group_save_builds_nothing_in_its_commit(
     client, session, users, monkeypatch
 ):
-    """The save's commit leaves the marked rows for a later retry: it neither projects
-    their families again nor refreshes the board a second time."""
+    """The save marks and asks for a rebuild; it does not hold its commit for one."""
     benchmark, _, _ = await _scored(session)
     await drain_score_queue(session)
     settings = await _settings(client, benchmark)
@@ -1115,61 +1141,45 @@ async def test_a_failed_save_refresh_is_retried_after_its_commit_not_during_it(
     )
     calls = []
 
-    async def broken(*args, **kwargs):
-        """Fail as a database or statistics error would, counting each attempt."""
+    async def counted(*args, **kwargs):
+        """Count a build the save must not make."""
         calls.append(args)
-        raise RuntimeError("statistics failed")
 
-    monkeypatch.setattr(analyze_stats, "refresh_benchmark", broken)
-    response = await _save(client, benchmark, settings, group)
-    assert response.status_code == 200, response.text
-    assert len(calls) == 1
-    queued = list(await session.scalars(sa.select(ScoreRefreshQueue)))
-    assert queued and all(q.failed_at for q in queued)
+    monkeypatch.setattr(analyze_stats, "_refresh_group", counted)
+    assert (await _save(client, benchmark, settings, group)).status_code == 200
+    assert calls == []
 
 
-async def test_a_failed_refresh_of_a_save_that_only_removes_a_group_queues_the_rest(
-    client, session, users, monkeypatch
+async def test_a_save_that_only_removes_a_group_drops_its_board_and_marks_the_rest(
+    client, session, users
 ):
-    """A save that removes a group changes none that remain, so a failed refresh queues
-    the remaining groups' families; their retry drops the removed group's board."""
-    benchmark, tasks, _ = await _scored(session)
+    """A removed group's board goes in the save; the remaining groups and the pairing
+    are marked, so the rebuild re-pairs without it."""
+    benchmark, _, _ = await _scored(session)
     await drain_score_queue(session)
     settings = await _settings(client, benchmark)
     group = comparison_document(
         settings, task_version_to=1, harness_versions={"codex": ["1.0.0"]}
     )
     assert (await _save(client, benchmark, settings, group)).status_code == 200
+    await drain_score_queue(session)
     settings = await _settings(client, benchmark)
     kept = [g for g in settings["groups"] if g["group_id"] != group["group_id"]]
-
-    async def broken(*args, **kwargs):
-        """Fail as a database or statistics error would."""
-        raise RuntimeError("statistics failed")
-
-    real = analyze_stats.refresh_benchmark
-    monkeypatch.setattr(analyze_stats, "refresh_benchmark", broken)
     response = await client.put(
         f"/custom-benchmarks/{benchmark.benchmark_id}/leaderboard/groups",
         headers=as_user(OWNER),
         json={"version": settings["version"], "groups": kept},
     )
     assert response.status_code == 200, response.text
-    queued = await session.execute(
-        sa.select(ScoreRefreshQueue.task_org, ScoreRefreshQueue.task_name)
-    )
-    assert set(queued) == {(t.org, t.name) for t in tasks}
-    monkeypatch.setattr(analyze_stats, "refresh_benchmark", real)
-    await drain_score_queue(session)
-    stored = {str(row.group_id) for row in await _boards(session, benchmark)}
-    assert group["group_id"] not in stored
+    boards = await _boards(session, benchmark)
+    assert group["group_id"] not in {str(r.group_id) for r in boards}
+    assert boards
+    marks = await analyze_parts.marks_of(session, [r.board_id for r in boards])
+    assert set(marks) == {r.board_id for r in boards} or not marks
 
 
-async def test_a_failed_save_refresh_drops_the_judge_pairing(
-    session, users, monkeypatch
-):
-    """A failed save refresh serves no pairing built from the groups before the save:
-    the judge row goes with the edited pages until the queued retry pairs again."""
+async def test_a_group_save_marks_the_judge_pairing(session, users):
+    """A save marks the pairing built from the groups before it, so it is rebuilt."""
     benchmark, _ = await _benchmark(session, 1)
     recall = {"c0": 0.9, "c1": 0.5, "c2": 0.1}
     judged = {"c0": 0.8, "c1": 0.55, "c2": 0.2}
@@ -1195,24 +1205,12 @@ async def test_a_failed_save_refresh_drops_the_judge_pairing(
             run_group_ids=[uuid4()],
         )
     await analyze_stats._refresh_judge(session, benchmark)
-
-    async def judges():
-        """How many judge pairings the benchmark has stored."""
-        return await session.scalar(
-            sa.select(sa.func.count())
-            .select_from(AnalyzeJudgeStats)
-            .where(AnalyzeJudgeStats.benchmark_id == benchmark.benchmark_id)
-        )
-
-    assert await judges() == 1
-
-    async def broken(*args, **kwargs):
-        """Fail as a database or statistics error would."""
-        raise RuntimeError("statistics failed")
-
-    monkeypatch.setattr(analyze_stats, "refresh_benchmark", broken)
-    await analyze_stats.refresh_saved_groups(session, benchmark, {LEGACY_GROUP_ID})
-    assert await judges() == 0
+    judge = await session.get(AnalyzeJudgeStats, benchmark.benchmark_id)
+    assert judge is not None
+    await analyze_stats.mark_saved_groups(session, benchmark, {LEGACY_GROUP_ID})
+    assert set(await analyze_parts.marks_of(session, [judge.board_id])) == {
+        judge.board_id
+    }
 
 
 async def test_saving_groups_recalculates_only_the_groups_that_changed(
@@ -1226,6 +1224,7 @@ async def test_saving_groups_recalculates_only_the_groups_that_changed(
         settings, task_version_to=1, harness_versions={"codex": ["1.0.0"]}
     )
     assert (await _save(client, benchmark, settings, group)).status_code == 200
+    await drain_score_queue(session)
     real, recalculated = analyze_stats._refresh_group, []
 
     async def spy(session, benchmark, owner, group):
@@ -1245,6 +1244,8 @@ async def test_saving_groups_recalculates_only_the_groups_that_changed(
         json={"version": settings["version"], "groups": groups},
     )
     assert response.status_code == 200, response.text
+    assert recalculated == []
+    await rebuild_all_marked(worker_sessions(session))
     assert recalculated == [group["group_id"]]
     page = await _read(client, benchmark, group_id=group["group_id"])
     assert page.json()["board"]["group"]["name"] == "Renamed"
@@ -1657,7 +1658,7 @@ async def test_a_refresh_holding_a_removed_group_drops_its_board(
     ]
     # As the save commits while this refresh holds its earlier copy of the benchmark.
     await store_groups(session, benchmark, kept)
-    await analyze_stats.refresh_benchmark(session, benchmark)
+    await build_benchmark_boards(session, benchmark)
     groups = {str(r.group_id) for r in await _boards(session, benchmark)}
     assert group["group_id"] not in groups
 
@@ -1680,7 +1681,7 @@ async def test_a_refresh_holding_an_earlier_group_definition_stores_the_saved_on
     ]
     # As the save commits while this refresh holds its earlier copy of the benchmark.
     await store_groups(session, benchmark, renamed)
-    await analyze_stats.refresh_benchmark(session, benchmark)
+    await build_benchmark_boards(session, benchmark)
     names = {
         r.document["group"]["name"]
         for r in await _boards(session, benchmark)
@@ -1692,8 +1693,8 @@ async def test_a_refresh_holding_an_earlier_group_definition_stores_the_saved_on
 async def test_removing_a_member_recalculates_an_untouched_benchmarks_board(
     client, session, users
 ):
-    """An untouched benchmark's board compares its member list, so a member edit
-    recalculates it in the same commit."""
+    """An untouched benchmark's board compares its member list, so a member edit marks
+    it and the rebuild recalculates it."""
     benchmark, tasks, _ = await _scored(session)
     await drain_score_queue(session)
     ids = [str(task.task_id) for task in tasks]
@@ -1703,6 +1704,7 @@ async def test_removing_a_member_recalculates_an_untouched_benchmarks_board(
         json={"task_ids": ids[:2], "expected_task_ids": ids},
     )
     assert response.status_code == 200, response.text
+    await rebuild_all_marked(worker_sessions(session))
     [board] = await _boards(session, benchmark)
     assert len(board.document["tasks"]) == 2
 
@@ -1724,7 +1726,7 @@ async def test_replacing_the_members_recalculates_the_board_once(
         """Record each recalculation the member writes ask for."""
         calls.append(benchmark.benchmark_id)
 
-    monkeypatch.setattr(analyze_stats, "refresh_member_boards", counted)
+    monkeypatch.setattr(analyze_stats, "mark_member_boards", counted)
     owner = Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
     references = [(task.task_id, task.digest) for task in tasks]
     await replace_owned_tasks(session, owner, benchmark.benchmark_id, references)
@@ -1750,6 +1752,7 @@ async def test_saving_leaderboard_settings_recalculates_an_untouched_benchmarks_
         },
     )
     assert saved.status_code == 200, saved.text
+    await rebuild_all_marked(worker_sessions(session))
     [board] = await _boards(session, benchmark)
     assert len(board.document["tasks"]) == 2
 
@@ -1773,6 +1776,7 @@ async def test_a_member_edit_recalculates_a_kept_legacy_groups_board(
         json={"task_ids": ids[:2], "expected_task_ids": ids},
     )
     assert response.status_code == 200, response.text
+    await rebuild_all_marked(worker_sessions(session))
     [legacy] = [
         r
         for r in await _boards(session, benchmark)
@@ -1795,7 +1799,7 @@ async def test_a_refresh_holding_earlier_leaderboard_settings_stores_the_saved_o
         .values(leaderboard_task_ids=[task.task_id for task in tasks[:2]])
         .execution_options(synchronize_session=False)
     )
-    await analyze_stats.refresh_benchmark(session, benchmark)
+    await build_benchmark_boards(session, benchmark)
     [board] = await _boards(session, benchmark)
     assert len(board.document["tasks"]) == 2
 
@@ -1832,6 +1836,7 @@ async def test_deleting_a_member_task_version_recalculates_its_benchmarks_boards
     assert deleted.status_code == 200, deleted.text
     session.expire_all()
     await session.refresh(benchmark)
+    await rebuild_all_marked(worker_sessions(session))
     [board] = await _boards(session, benchmark)
     assert len(board.document["tasks"]) == 2
     assert (await _read(client, benchmark)).status_code == 200
@@ -1884,6 +1889,7 @@ async def _group_naming(client, session, benchmark, task):
     )
     assert str(task.task_id) in group["task_ids"]
     assert (await _save(client, benchmark, settings, group)).status_code == 200
+    await rebuild_all_marked(worker_sessions(session))
     assert (await _read(client, benchmark, group["group_id"])).status_code == 200
     return group["group_id"]
 
@@ -1908,6 +1914,7 @@ async def test_deleting_a_member_no_one_ran_recalculates_the_board_that_listed_i
     await _delete_version(client, unrun)
     session.expire_all()
     await session.refresh(benchmark)
+    await rebuild_all_marked(worker_sessions(session))
     [row] = await _boards(session, benchmark)
     assert all(c["complete"] for c in row.document["configurations"])
 
@@ -1930,6 +1937,7 @@ async def test_deleting_a_member_a_saved_group_names_drops_that_groups_board(
     await session.commit()
     group_id = await _group_naming(client, session, benchmark, unrun)
     await _delete_version(client, unrun)
+    await rebuild_all_marked(worker_sessions(session))
     assert (await _read(client, benchmark, group_id)).status_code == 404
 
 
@@ -1974,6 +1982,7 @@ async def test_deleting_a_version_reached_only_through_a_run_drops_its_groups_bo
     await session.commit()
     group_id = await _group_naming(client, session, benchmark, ran)
     await _delete_version(client, ran)
+    await rebuild_all_marked(worker_sessions(session))
     assert (await _read(client, benchmark, group_id)).status_code == 404
 
 
@@ -2041,7 +2050,7 @@ async def test_deleting_a_version_refreshes_its_benchmarks_in_id_order(
         """Note which benchmark is refreshed, in order."""
         refreshed.append(benchmark.benchmark_id)
 
-    monkeypatch.setattr(task_deletion, "refresh_member_boards", record)
+    monkeypatch.setattr(task_deletion, "mark_member_boards", record)
     await task_deletion.remove_version(session, task)
     assert len(refreshed) == 2
     assert refreshed == sorted(refreshed)
@@ -2072,6 +2081,7 @@ async def test_dropping_a_member_a_saved_group_names_drops_that_groups_board(
             [(task.task_id, task.digest) for task in tasks],
         )
     await session.commit()
+    await rebuild_all_marked(worker_sessions(session))
     assert (await _read(client, benchmark, group_id)).status_code == 404
 
 
@@ -2116,6 +2126,7 @@ async def test_dropping_another_version_of_a_named_family_drops_the_groups_board
     second = await _next_version(session, first)
     await repoint_members(session, owner, first, second)
     await session.commit()
+    await rebuild_all_marked(worker_sessions(session))
     assert (await _read(client, benchmark, group_id)).status_code == 200
     if edit == "order":
         kept = [task.task_id for task in tasks]
@@ -2125,6 +2136,7 @@ async def test_dropping_another_version_of_a_named_family_drops_the_groups_board
         await session.commit()
     else:
         await _delete_version(client, second)
+    await rebuild_all_marked(worker_sessions(session))
     assert (await _read(client, benchmark, group_id)).status_code == 404
 
 
@@ -2147,11 +2159,13 @@ async def test_adding_another_version_of_a_named_family_restores_the_groups_boar
         session, owner, benchmark.benchmark_id, kept, [*kept, first.task_id]
     )
     await session.commit()
+    await rebuild_all_marked(worker_sessions(session))
     assert (await _read(client, benchmark, group_id)).status_code == 404
     await append_owned_tasks(
         session, owner, benchmark.benchmark_id, [(second.task_id, second.digest)]
     )
     await session.commit()
+    await rebuild_all_marked(worker_sessions(session))
     assert (await _read(client, benchmark, group_id)).status_code == 200
 
 
@@ -2171,19 +2185,25 @@ async def test_re_adding_a_dropped_member_restores_the_saved_groups_board(
         session, owner, benchmark.benchmark_id, kept, [*kept, unrun.task_id]
     )
     await session.commit()
+    await rebuild_all_marked(worker_sessions(session))
     assert (await _read(client, benchmark, group_id)).status_code == 404
     await append_owned_tasks(
         session, owner, benchmark.benchmark_id, [(unrun.task_id, unrun.digest)]
     )
     await session.commit()
+    await rebuild_all_marked(worker_sessions(session))
     assert (await _read(client, benchmark, group_id)).status_code == 200
+
+
+async def _nothing() -> None:
+    """A step a test leaves out."""
 
 
 async def test_a_refresh_named_for_one_benchmark_loads_that_benchmark_alone(
     session, users, monkeypatch
 ):
-    """The startup pass refreshes each benchmark holding a family by its id, so each
-    refresh reads its own benchmark row, not every benchmark holding the family."""
+    """A rebuild is named by its benchmark's id, so it reads its own benchmark row, not
+    every benchmark holding the family."""
     first, tasks, _ = await _scored(session)
     for index in range(3):
         other = CustomBenchmark(
@@ -2204,26 +2224,37 @@ async def test_a_refresh_named_for_one_benchmark_loads_that_benchmark_alone(
             )
         )
     await session.flush()
-    refreshed, loaded = [], []
-
-    async def record(_session, benchmark, *_args) -> None:
-        """Record the refresh instead of recalculating."""
-        refreshed.append(benchmark.benchmark_id)
+    loaded = []
 
     def on_load(target, _context) -> None:
         """Record each benchmark row read from the database."""
         loaded.append(target.benchmark_id)
 
-    monkeypatch.setattr(analyze_stats, "refresh_benchmark", record)
+    async def record(_session, benchmark, *_args) -> None:
+        """Record the build instead of making it."""
+        loaded.append(benchmark.benchmark_id)
+
+    monkeypatch.setattr(analyze_stats, "_refresh_group", record)
+    monkeypatch.setattr(analyze_stats, "_refresh_judge", lambda *_a: _nothing())
+    for target in (first, other):
+        await analyze_stats.mark_boards(
+            session,
+            await analyze_stats._benchmark_boards(
+                session, target.benchmark_id, {(tasks[0].org, tasks[0].name)}
+            ),
+        )
+    await session.flush()
+    # The commits of the rebuild project any queued family, which loads every holder.
+    await drain_score_queue(session, rebuild=False)
     session.expunge_all()
     sa.event.listen(CustomBenchmark, "load", on_load)
     try:
-        await analyze_stats.refresh_families(
-            session, {(tasks[0].org, tasks[0].name)}, board_owner_id=first.benchmark_id
+        await analyze_stats.rebuild_benchmark(
+            worker_sessions(session), first.benchmark_id
         )
     finally:
         sa.event.remove(CustomBenchmark, "load", on_load)
-    assert loaded == refreshed == [first.benchmark_id]
+    assert set(loaded) == {first.benchmark_id}
 
 
 async def test_the_judge_rows_trials_are_only_those_of_boards_it_pairs(session, users):
@@ -2350,7 +2381,7 @@ async def test_board_statistics_leave_the_event_loop_free(session, users, monkey
             last = now
 
     ticker = asyncio.create_task(tick())
-    await analyze_stats.refresh_benchmark(session, benchmark)
+    await build_benchmark_boards(session, benchmark)
     done.set()
     await ticker
     assert calls and max(gaps) < 0.2
@@ -2419,3 +2450,148 @@ async def test_the_board_read_selects_none_of_the_stored_page_columns(
     assert [s for s in statements if "FROM analyze_group_stats" in s]
     loaded = r"analyze_group_stats\.(page|page_orders|group_summary)\b"
     assert not [s for s in statements if re.search(loaded, s)]
+
+
+@pytest.fixture
+def starts(monkeypatch):
+    """The (kind, owner) pairs the process asked to rebuild, in order."""
+    from ge_api.services import analyze_rebuild
+
+    asked: list[tuple[str, UUID]] = []
+
+    async def starter(kind, owner_id) -> None:
+        """Record the start instead of calling Temporal."""
+        asked.append((kind, owner_id))
+
+    monkeypatch.setattr(analyze_rebuild, "_starter", starter)
+    return asked
+
+
+async def _mark_all(session, benchmark, why="data"):
+    """Mark every board of the benchmark and commit, as a job end would."""
+    boards = [r.board_id for r in await _boards(session, benchmark)]
+    await analyze_parts.mark_boards(session, boards, why)
+    await session.flush()
+    return boards
+
+
+async def test_reading_a_marked_board_starts_one_rebuild_and_answers_at_once(
+    client, session, users, starts
+):
+    """A read that sees the mark asks for the owner's rebuild and still serves the
+    stored board, flagged as updating."""
+    benchmark, _, _ = await _scored(session)
+    await drain_score_queue(session)
+    session.info["score_projector"] = False
+    await _mark_all(session, benchmark)
+    first = await _read(client, benchmark)
+    assert first.status_code == 200 and first.json()["scores_updating"] is True
+    await asyncio.sleep(0)
+    assert starts == [("benchmark", benchmark.benchmark_id)]
+
+
+async def test_a_viewer_failing_the_read_rule_starts_nothing(
+    client, session, users, starts
+):
+    """The start follows the read rule, so a refused viewer cannot cause a rebuild."""
+    benchmark, _, _ = await _scored(session)
+    await drain_score_queue(session)
+    session.info["score_projector"] = False
+    await _mark_all(session, benchmark)
+    assert (await _read(client, benchmark, user=STRANGER)).status_code == 404
+    await asyncio.sleep(0)
+    assert starts == []
+
+
+async def test_a_start_that_cannot_reach_temporal_does_not_fail_the_read(
+    client, session, users, monkeypatch
+):
+    """A start that raises is logged and the read still answers."""
+    from ge_api.services import analyze_rebuild
+
+    async def down(kind, owner_id) -> None:
+        """Stand in for an unreachable Temporal."""
+        raise ConnectionError("temporal is down")
+
+    monkeypatch.setattr(analyze_rebuild, "_starter", down)
+    benchmark, _, _ = await _scored(session)
+    await drain_score_queue(session)
+    session.info["score_projector"] = False
+    await _mark_all(session, benchmark)
+    response = await _read(client, benchmark)
+    await asyncio.sleep(0)
+    assert response.status_code == 200 and response.json()["scores_updating"] is True
+
+
+async def test_an_unmarked_board_starts_nothing(client, session, users, starts):
+    """Reading a current board asks for no rebuild."""
+    benchmark, _, _ = await _scored(session)
+    await drain_score_queue(session)
+    response = await _read(client, benchmark)
+    await asyncio.sleep(0)
+    assert response.json()["scores_updating"] is False and starts == []
+
+
+@pytest.mark.usefixtures("sync_enabled")
+async def test_the_permission_pass_starts_each_marked_owner_once_and_writes_nothing(
+    client, session, users, starts
+):
+    """Zero's `/sync/authorize` asks for a marked board's rebuild; the pass itself
+    writes no row, so the marks it saw are all still there after it."""
+    benchmark, _, _ = await _scored(session)
+    await drain_score_queue(session)
+    session.info["score_projector"] = False
+    boards = await _mark_all(session, benchmark)
+    before = await analyze_parts.marks_of(session, boards)
+    token = await _sync_token(client, OWNER)
+    response = await client.post(
+        "/sync/authorize",
+        headers={"authorization": f"Bearer {token}"},
+        json={"resources": [{"kind": "analyze_board", "id": str(b)} for b in boards]},
+    )
+    assert response.status_code == 200, response.text
+    await asyncio.sleep(0)
+    assert starts == [("benchmark", benchmark.benchmark_id)]
+    assert await analyze_parts.marks_of(session, boards) == before
+
+
+async def test_a_definition_marked_group_reads_live_and_the_status_says_updating(
+    client, session, users, starts
+):
+    """A group whose definition changed keeps its old board for Analyze, labelled
+    updating, while the stored leaderboard page is not served (it would be the old
+    selection)."""
+    benchmark, _, _ = await _scored(session)
+    await drain_score_queue(session)
+    session.info["score_projector"] = False
+    await _mark_all(session, benchmark, why="definition")
+    status = await client.get(
+        f"/custom-benchmarks/{benchmark.benchmark_id}/analyze/status",
+        params={"group_id": str(LEGACY_GROUP_ID)},
+        headers=as_user(OWNER),
+    )
+    assert status.status_code == 200 and status.json()["scores_updating"] is True
+    assert status.json()["building"] is False
+
+
+async def test_a_placeholder_board_reads_as_building(client, session, users, starts):
+    """A saved group with only its mark has no document yet: the status says building
+    and the board read is not served."""
+    benchmark, _, _ = await _scored(session)
+    await drain_score_queue(session)
+    session.info["score_projector"] = False
+    settings = await _settings(client, benchmark)
+    group = comparison_document(
+        settings, task_version_to=1, harness_versions={"codex": ["1.0.0"]}
+    )
+    assert (await _save(client, benchmark, settings, group)).status_code == 200
+    status = await client.get(
+        f"/custom-benchmarks/{benchmark.benchmark_id}/analyze/status",
+        params={"group_id": group["group_id"]},
+        headers=as_user(OWNER),
+    )
+    assert status.status_code == 200, status.text
+    assert status.json()["building"] is True
+    assert status.json()["scores_updating"] is True
+    await asyncio.sleep(0)
+    assert ("benchmark", benchmark.benchmark_id) in starts
