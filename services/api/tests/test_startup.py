@@ -488,16 +488,22 @@ async def test_lifespan_listens_for_task_qa_events(monkeypatch) -> None:
     seen: dict[str, Any] = {}
 
     class Listener:
+        """Record what lifespan passes, connecting to nothing."""
+
         def __init__(self, *_args, **kwargs) -> None:
+            """Keep the keyword arguments for the assertion."""
             seen.update(kwargs)
 
         async def start(self) -> None:
+            """Connect to nothing."""
             return None
 
         async def close(self) -> None:
+            """Close nothing."""
             return None
 
     async def dispose_engine() -> None:
+        """Dispose of nothing."""
         return None
 
     monkeypatch.setattr(main_module, "TaskShareAuthorizationListener", Listener)

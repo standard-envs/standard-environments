@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import AsyncIterator
 from time import monotonic
@@ -46,8 +47,9 @@ from ge_api.services.task_qa_wakes import task_qa_wakes
 from ge_api.task_qa_schemas import QaContextUpdate, QaCreate, QaFeedback, QaMessage
 from ge_api.workspace_errors import WORKSPACE_FAILURES, workspace_error
 
-# A delivery rests on a check at most this old, so a burst costs one check a second.
-DELIVERY_REAUTHORIZE_SECONDS = 1
+# Every batch gets a fresh check, which measured 59 queries, so a burst shares one
+# batch a second; events peaked at 12 a second.
+BATCH_SECONDS = 1
 # An idle stream delivers nothing; this only closes it for a viewer who lost access.
 IDLE_REAUTHORIZE_SECONDS = 60
 
@@ -465,10 +467,10 @@ async def stream(
         await session_for(db, principal, session_id)
 
     async def frames() -> AsyncIterator[str]:
-        """Deliver from the last sequence on an access check at most a second old;
+        """Recheck access before every batch and resume from the last sequence;
         between batches wait for a wake, cleared first so a mid-read notice survives."""
         nonlocal cursor
-        last_authorized = monotonic()
+        last_authorized = next_batch_at = monotonic()
         with task_qa_wakes.subscribe(session_id) as wake:
             while not await request.is_disconnected():
                 wake.clear()
@@ -484,12 +486,8 @@ async def stream(
                             .limit(200)
                         )
                     )
-                    limit = (
-                        DELIVERY_REAUTHORIZE_SECONDS
-                        if rows
-                        else IDLE_REAUTHORIZE_SECONDS
-                    )
-                    if monotonic() - last_authorized >= limit:
+                    idle = monotonic() - last_authorized
+                    if rows or idle >= IDLE_REAUTHORIZE_SECONDS:
                         current = await DatabasePrincipalRepository.read_principal(
                             db, principal.user_id
                         )
@@ -506,9 +504,13 @@ async def stream(
                     cursor = event.sequence
                     payload = json.dumps(jsonable_encoder(_event(event)))
                     yield f"id: {cursor}\ndata: {payload}\n\n"
-                if not rows:
+                if rows:
+                    next_batch_at = monotonic() + BATCH_SECONDS
+                else:
                     yield ": heartbeat\n\n"
                     await wake.wait()
+                    if (hold := next_batch_at - monotonic()) > 0:
+                        await asyncio.sleep(hold)
 
     return StreamingResponse(
         frames(),

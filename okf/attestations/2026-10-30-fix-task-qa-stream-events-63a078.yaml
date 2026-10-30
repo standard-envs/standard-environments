@@ -19,3 +19,10 @@
   status: pass
   method: "Re-read the stream paragraph after correcting it against frames(), WAKE_ALL_SECONDS and a 302 second count of idle access checks. Did not re-read the chat layout, packet or refinement sections."
   details: "The paragraph now says an idle stream rechecks on the first wake after 60 seconds, about every 75 seconds, and runs no query between wakes."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/fix-task-qa-stream-events"
+  at: "2026-10-30T21:45:55Z"
+  kind: reread
+  status: pass
+  method: "Re-read the stream paragraph against frames() after review round 1. Did not re-read the chat layout, packet or refinement sections."
+  details: "The paragraph now says every batch gets a fresh check and a burst shares one batch a second."

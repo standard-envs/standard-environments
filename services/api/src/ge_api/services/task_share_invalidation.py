@@ -80,6 +80,7 @@ class TaskShareAuthorizationListener:
         cloud_sql_impersonate: str = "",
         channels: Mapping[str, Callable[[Any, int, str, str], None]] | None = None,
     ) -> None:
+        """Keep the connection settings and each extra channel's callback."""
         self._database_url = database_url
         self._cloud_sql_instance = cloud_sql_instance
         self._cloud_sql_impersonate = cloud_sql_impersonate
@@ -104,6 +105,7 @@ class TaskShareAuthorizationListener:
             self._supervisor_task = asyncio.create_task(self._supervise())
 
     async def _connect(self) -> bool:
+        """Open the connection and subscribe every channel; False once closed."""
         async with self._connection_lock:
             if self.closed:
                 return False
@@ -196,6 +198,7 @@ class TaskShareAuthorizationListener:
         self._cache.invalidate_key(key)
 
     async def close(self) -> None:
+        """Stop the supervisor, leave every channel and close the connection."""
         self.closed = True
         supervisor_task = self._supervisor_task
         self._supervisor_task = None

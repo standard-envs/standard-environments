@@ -8,6 +8,7 @@ from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
+from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from test_task_qa_api import ADMIN
 from test_task_qa_api import qa as qa  # noqa: F401
@@ -178,29 +179,63 @@ async def test_the_shared_timer_delivers_an_event_whose_notice_was_lost(session,
     assert "new evidence" in frame
 
 
-async def test_a_burst_shares_one_access_check_a_second(session, body, monkeypatch):
-    """Events arrive at once, but a burst costs one check a second, not one an event."""
+async def test_a_burst_shares_one_freshly_checked_batch_a_second(
+    session, body, monkeypatch
+):
+    """A burst's later events wait for one shared batch, which gets its own check."""
     authorize = AsyncMock(wraps=router.session_for)
     monkeypatch.setattr(router, "session_for", authorize)
     clock = [0.0]
     monkeypatch.setattr(router, "monotonic", lambda: clock[0])
+    held = []
+
+    async def sleep(seconds):
+        """Record the hold and move the fake clock past it."""
+        held.append(seconds)
+        clock[0] += seconds
+
+    monkeypatch.setattr(router, "asyncio", SimpleNamespace(sleep=sleep))
     assert await anext(body.frames) == ": heartbeat\n\n"
 
-    delivered = []
-    for sequence, seconds in enumerate((5.0, 5.5, 6.5), start=1):
-        clock[0] = seconds
-        await _add_event(session, body.session_id, sequence)
-        _notify(task_qa_wakes, body.session_id)
-        delivered.append(await asyncio.wait_for(anext(body.frames), timeout=1))
-        delivered.append(authorize.await_count)
-        assert await anext(body.frames) == ": heartbeat\n\n"
+    clock[0] = 5.0
+    await _add_event(session, body.session_id, 1)
+    _notify(task_qa_wakes, body.session_id)
+    first = await asyncio.wait_for(anext(body.frames), timeout=1)
+    assert first.startswith("id: 1\n") and authorize.await_count == 1 and not held
+    assert await anext(body.frames) == ": heartbeat\n\n"
 
-    assert [frame.split("\n")[0] for frame in delivered[0::2]] == [
-        "id: 1",
-        "id: 2",
-        "id: 3",
-    ]
-    assert delivered[1::2] == [1, 1, 2]
+    clock[0] = 5.25
+    await _add_event(session, body.session_id, 2)
+    await _add_event(session, body.session_id, 3)
+    _notify(task_qa_wakes, body.session_id)
+    _notify(task_qa_wakes, body.session_id)
+    second = await asyncio.wait_for(anext(body.frames), timeout=1)
+    third = await anext(body.frames)
+
+    assert (second.split("\n")[0], third.split("\n")[0]) == ("id: 2", "id: 3")
+    assert held == [0.75]
+    assert authorize.await_count == 2
+
+
+async def test_a_viewer_revoked_just_after_a_batch_gets_no_more(
+    session, body, monkeypatch
+):
+    """Access lost right after one batch stops the next, however close it follows."""
+    authorize = AsyncMock(wraps=router.session_for)
+    monkeypatch.setattr(router, "session_for", authorize)
+    assert await anext(body.frames) == ": heartbeat\n\n"
+    await _add_event(session, body.session_id, 1)
+    _notify(task_qa_wakes, body.session_id)
+    frame = await asyncio.wait_for(anext(body.frames), timeout=3)
+    assert frame.startswith("id: 1\n")
+    assert await anext(body.frames) == ": heartbeat\n\n"
+
+    authorize.side_effect = HTTPException(404)
+    await _add_event(session, body.session_id, 2)
+    _notify(task_qa_wakes, body.session_id)
+
+    frame = await asyncio.wait_for(anext(body.frames), timeout=3)
+    assert frame == "event: unavailable\ndata: {}\n\n"
 
 
 async def test_a_notice_landing_during_the_read_is_not_lost(session, body):
