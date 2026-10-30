@@ -1,3 +1,4 @@
+import { isTaskScore } from "@/lib/machine-measure";
 import { configurationKey, type ExecutionMetrics } from "./observability";
 import { passes as verdict } from "./runs-client";
 
@@ -126,8 +127,9 @@ export function passHatK(n: number, c: number, k: number): number {
 }
 
 /** An attempt's role in the statistics: counted with its reward, or left out with a reason. */
-type Role = { kind: "counted"; reward: number; solved: boolean | null } | { kind: "system" | "ungraded" | "regrade" | "retried" };
+type Role = { kind: "counted"; reward: number; solved: boolean | null } | { kind: "system" | "ungraded" | "regrade" | "retried" | "integrity" };
 function roleOf(e: ExecutionMetrics): Role {
+  if (!isTaskScore(e)) return { kind: "integrity" };
   if (e.detail?.graded_trial_of) return { kind: "regrade" };
   // A slot a later retry replaced counts once, by its current attempt.
   if (e.lineage?.is_current === false) return { kind: "retried" };
@@ -255,7 +257,7 @@ function judgedRows(executions: readonly ExecutionMetrics[], gradings: readonly 
   const current = executions.filter((e) => e.lineage?.is_current !== false);
   // A replaced attempt drops out, unless a current Regrade re-judged its same output.
   const regraded = new Set(current.flatMap((e) => (e.detail?.graded_trial_of ? [e.detail.graded_trial_of] : [])));
-  return [...executions.filter((e) => e.lineage?.is_current !== false || regraded.has(e.trial_id ?? "")), ...gradings].filter((e) => e.trial_id && e.outcome === "scored" && e.reward != null);
+  return [...executions.filter((e) => e.lineage?.is_current !== false || regraded.has(e.trial_id ?? "")), ...gradings].filter((e) => isTaskScore(e) && e.trial_id && e.outcome === "scored" && e.reward != null);
 }
 
 /** One configuration's mean reward under one judge, over every output that judge scored. */
@@ -291,7 +293,7 @@ function pairwiseDelta(scores: readonly number[]): number {
  *  more times is one example; reward verdicts use the pass line, criterion verdicts full marks on that criterion. */
 function judgeConsistency(configurations: ReadonlyMap<string, ExecutionMetrics[]>, passLine: number, name: (key: string) => string): JudgeConsistency[] {
   return [...configurations].map(([key, own]) => {
-    const judged = own.filter((e) => e.trial_id && e.outcome === "scored" && e.reward != null);
+    const judged = own.filter((e) => isTaskScore(e) && e.trial_id && e.outcome === "scored" && e.reward != null);
     const examples = [...groupBy(judged, (e) => e.detail?.graded_trial_of ?? e.trial_id!).values()].filter((rows) => rows.length > 1);
     const rewards = examples.map((rows) => rows.map((e) => e.reward!));
     const reward = examples.map((rows) => verdicts(rows.map((e) => passed(e.reward!, e.solved, passLine))));

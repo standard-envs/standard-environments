@@ -55,6 +55,7 @@ from ge_api.routers import (
     forks,
     harnesses,
     health,
+    human_reviews,
     identity,
     jobs,
     judges,
@@ -617,6 +618,7 @@ def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
     app.include_router(jobs.router)
     app.include_router(judges.router)
     app.include_router(run_groups.router)
+    app.include_router(human_reviews.router)
     app.include_router(run_group_reruns.router)
     app.include_router(skill_overlays.router)
     app.include_router(orgs.router)

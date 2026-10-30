@@ -19,7 +19,7 @@ FENCED_JSON_RE = re.compile(r"^```json[ \t]*\n(.*?)^```[ \t]*$", re.MULTILINE | 
 #: A problem with one suggestion of a block, as check_loop and check_run_block word it.
 SUGGESTION_PROBLEM_RE = re.compile(r"^suggestion (\d+): (.*)$", re.DOTALL)
 #: Facts a script owns; an analysis that states one could disagree with the index.
-SCRIPT_FACTS = ("reward", "outcome", "passed", "round", "task_status")
+SCRIPT_FACTS = ("reward", "outcome", "passed", "round", "task_status", "machine_measure", "machine_result_role")
 LEDGER_COLUMNS = ("task_id", "task", "configuration", "capability", "state", "problems", "analysis_path")
 
 

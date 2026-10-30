@@ -393,6 +393,10 @@ function RunRow({
   const logsHref = runLogsHref(run, devUserId);
   const own = isOwnRun(run, devUserId);
   const active = run.status === "pending" || run.status === "running";
+  const machineMeasures = Object.entries(run.trialMachineMeasures ?? {});
+  const hasExecutionIntegrity = machineMeasures.some(
+    ([, measure]) => measure.role === "execution_integrity",
+  );
   const hasRowError = Boolean(
     cancelError || retryError || run.lastError || run.failureReason,
   );
@@ -468,6 +472,8 @@ function RunRow({
             "px-3.5 py-2.5 font-mono text-[12px]",
             run.status === "failed"
               ? "text-err"
+              : hasExecutionIntegrity
+                ? "text-muted"
               : run.reward === null
                 ? "text-faint"
                 : passes(run.reward, run.solved)
@@ -475,7 +481,16 @@ function RunRow({
                   : "text-warn",
           )}
         >
-          {run.status === "failed"
+          {hasExecutionIntegrity ? (
+            machineMeasures.map(([trialId, measure]) => (
+              <span key={trialId} className="block">
+                {measure.role === "execution_integrity"
+                  ? "Execution integrity"
+                  : `Machine task score · ${measure.label}`}: {measure.value ?? "—"}
+                <span className="text-faint"> · trial {trialId}</span>
+              </span>
+            ))
+          ) : run.status === "failed"
             ? "error"
             : run.reward === null
               ? "not graded"

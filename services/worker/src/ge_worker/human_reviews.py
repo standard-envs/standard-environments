@@ -1,0 +1,89 @@
+"""Event-triggered review preparation and the single bounded repair sweep."""
+
+from __future__ import annotations
+
+import logging
+from uuid import UUID
+
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from ge_api.db.tables import JobSubmission, RunGroup, RunGroupTask
+from ge_api.db.tables.human_reviews import HumanReviewCollection
+from ge_api.services.human_reviews import prepare_human_review, renderer_policy_version
+from ge_api.services.run_group_membership import group_job_membership
+from ge_api.services.run_outputs import LaneOutputStorage
+from ge_core.ports.identity import Principal, Role
+from ge_core.ports.storage import ObjectStorage
+
+logger = logging.getLogger(__name__)
+
+
+async def prepare_reviews(
+    sessions: async_sessionmaker[AsyncSession],
+    storage: ObjectStorage,
+    lane_outputs: LaneOutputStorage,
+    *,
+    deployment: str,
+    job_id: UUID | None = None,
+    limit: int = 25,
+) -> int:
+    """Prepare only declared pending groups; failures never change an agent outcome."""
+    membership = group_job_membership(job_ids=[job_id] if job_id else None)
+    jobs = (
+        sa.select(membership.c.group_id)
+        .join(JobSubmission, JobSubmission.job_id == membership.c.job_id)
+        .where(JobSubmission.deployment == deployment)
+    )
+    async with sessions() as session:
+        pending = list(
+            await session.execute(
+                sa.select(
+                    RunGroup.group_id, RunGroupTask.task_id, RunGroup.submitted_by
+                )
+                .join(RunGroupTask, RunGroupTask.group_id == RunGroup.group_id)
+                .outerjoin(
+                    HumanReviewCollection,
+                    sa.and_(
+                        HumanReviewCollection.group_id == RunGroup.group_id,
+                        HumanReviewCollection.task_id == RunGroupTask.task_id,
+                        HumanReviewCollection.renderer_policy_version
+                        == renderer_policy_version(),
+                    ),
+                )
+                .where(
+                    RunGroup.group_id.in_(jobs),
+                    RunGroupTask.review_snapshot.is_not(None),
+                    sa.or_(
+                        HumanReviewCollection.collection_id.is_(None),
+                        HumanReviewCollection.state.in_(
+                            ["collecting_runs", "waiting_for_artifacts"]
+                        ),
+                    ),
+                )
+                .order_by(
+                    sa.func.coalesce(
+                        HumanReviewCollection.updated_at, RunGroup.created_at
+                    ),
+                    RunGroupTask.ordinal,
+                )
+                .limit(limit)
+            )
+        )
+    prepared = 0
+    for group_id, task_id, owner in pending:
+        try:
+            async with sessions() as session:
+                result = await prepare_human_review(
+                    session,
+                    Principal(user_id=owner, role=Role.CONTRIBUTOR),
+                    group_id,
+                    task_id,
+                    storage,
+                    lane_output_storage=lane_outputs,
+                )
+                await session.commit()
+                prepared += result.state == "ready"
+        except Exception as exc:  # noqa: BLE001 -- a display failure cannot fail the run
+            logger.warning("human review preparation failed (%s)", type(exc).__name__)
+    return prepared

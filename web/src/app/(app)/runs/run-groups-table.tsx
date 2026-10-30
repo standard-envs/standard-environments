@@ -10,6 +10,7 @@ import { useEffect, useRef, useState } from "react";
 import { useIdentity } from "@/lib/identity";
 import { AnalyzeControl } from "@/components/analyze-control";
 import { PersonName } from "@/components/person-name";
+import { HumanReviewGroup } from "@/components/human-review-group";
 import { Chip, type ChipProps } from "@/components/ui/chip";
 import type { PersonName as PersonNameData } from "@/data/person-names-client";
 import { customBenchmarkKeys } from "@/data/custom-benchmarks-hooks";
@@ -555,6 +556,7 @@ function GroupRow({
                           {taskLabel(aggregate.taskId)}
                         </Link>
                         <span>{aggregate.evalName}</span>
+                        <span>{aggregate.machineResultRole === "execution_integrity" ? "Execution integrity · raw machine metrics" : "Machine result"}</span>
                         <span>job {aggregate.jobId.slice(0, 8)}</span>
                       </div>
                       {aggregate.metrics.map((metrics, index) => (
@@ -569,7 +571,7 @@ function GroupRow({
                       ) : (
                         <div className="flex flex-wrap gap-2">
                           {Object.entries(aggregate.passAtK).map(([k, value]) => (
-                            <span key={k}>pass@{k} {value}</span>
+                            <span key={k}>{aggregate.machineResultRole === "execution_integrity" ? "Integrity " : ""}pass@{k} {value}</span>
                           ))}
                         </div>
                       )}
@@ -578,6 +580,7 @@ function GroupRow({
                 </div>
               </FourRowScroll>
             )}
+            {(group.machineMeasureCoverage?.execution_integrity ?? 0) > 0 && <p>Frozen task roles: {group.machineMeasureCoverage?.execution_integrity} execution integrity; {group.machineMeasureCoverage?.task_score ?? 0} machine task scores. Raw Harbor metrics remain technical evidence.</p>}
             {group.comparisonFingerprint == null ? null : (
               <section className="mt-2 rounded border border-border-soft p-2">
                 <span className="section-label">comparable cohort</span>
@@ -662,6 +665,7 @@ function GroupRow({
                 {cancellation.isPending ? "Cancelling…" : "Cancel group"}
               </button>
             ) : null}
+            {expanded ? <HumanReviewGroup devUserId={devUserId} groupId={group.groupId} taskNames={taskNames} /> : null}
             {/* Mounted only while open, so rows fetch nothing; a group with runs still going
                 or failures awaiting a retry is analyzed over what it has (R4). */}
             {expanded ? (
@@ -1039,10 +1043,14 @@ function GroupRow({
       </td>
       <td className="px-3.5 py-2.5 font-mono text-[11.5px]">
         <span>
-          {group.nAttempts} rounds · pass@{group.nAttempts} enabled
+          {(group.machineMeasureCoverage?.execution_integrity ?? 0) > 0
+            ? `${group.nAttempts} samples × ${group.targetCount} models`
+            : `${group.nAttempts} rounds · pass@${group.nAttempts} enabled`}
         </span>
         <span className="block text-[10.5px] text-faint">
-          {group.plannedTrialCount} planned trials
+          {(group.machineMeasureCoverage?.execution_integrity ?? 0) > 0
+            ? `${group.plannedTrialCount} configured outputs`
+            : `${group.plannedTrialCount} planned trials`}
         </span>
       </td>
       <td className="px-3.5 py-2.5">

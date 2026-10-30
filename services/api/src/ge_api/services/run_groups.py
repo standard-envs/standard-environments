@@ -9,6 +9,7 @@ import hashlib
 import json
 import re
 import unicodedata
+from collections import Counter
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
@@ -88,7 +89,12 @@ from ge_api.services.group_trial_outcomes import (
     regraded_no_answers,
     void_trials_by_job,
 )
+from ge_api.services.human_review_bindings import (
+    executed_review_snapshot,
+    launch_review_bindings,
+)
 from ge_api.services.jobs import DraftRunSubject, judge_selectors_for_jobs
+from ge_api.services.machine_measure_roles import captured_machine_role
 from ge_api.services.retained_metrics import (
     combine_trial_summaries,
     retained_metrics_read,
@@ -218,6 +224,8 @@ class SelectedTask:
     task: Task
     #: The caller's draft revision that runs in this member's slot, if any.
     draft: DraftRunSubject | None = None
+    review_snapshot: dict[str, Any] | None = None
+    machine_result_role: str = "task_score"
 
     @property
     def ran(self) -> Task | DraftRunSubject:
@@ -1020,9 +1028,25 @@ async def prepare_run_group(
         )
 
     selection = await select_tasks(session, principal, body)
+    review_bindings = await launch_review_bindings(
+        session, body.custom_benchmark_id, [row.task for row in selection.tasks]
+    )
+    selected = tuple(
+        replace(
+            row,
+            review_snapshot=review_bindings[row.task.task_id].snapshot,
+            machine_result_role=review_bindings[row.task.task_id].machine_result_role,
+        )
+        for row in selection.tasks
+    )
+    if body.run.n_attempts != 1 and any(row.review_snapshot for row in selected):
+        raise RunGroupRefused(
+            "human preference runs use one attempt per model; "
+            "create a new group after revisions"
+        )
     return PreparedRunGroup(
         group_id=uuid4(),
-        tasks=selection.tasks,
+        tasks=selected,
         source_digest=selection.source_digest,
         request_digest=digest,
         replayed=False,
@@ -1209,6 +1233,10 @@ async def finalize_run_group(
                 task_id=row.task.task_id,
                 task_digest=row.task.digest,
                 archive_digest=row.task.archive_digest,
+                review_snapshot=executed_review_snapshot(
+                    row.review_snapshot, row.ran.digest
+                ),
+                machine_result_role=row.machine_result_role,
             )
             for row in prepared.tasks
         ]
@@ -1810,6 +1838,28 @@ async def _run_group_reads(
     if not groups:
         return []
     group_ids = tuple(group.group_id for group in groups)
+    task_roles: dict[UUID, dict[UUID, str]] = {key: {} for key in group_ids}
+    for group_id, task_id, role in await session.execute(
+        sa.select(
+            RunGroupTask.group_id,
+            RunGroupTask.task_id,
+            captured_machine_role(
+                RunGroupTask,
+                sa.func.coalesce(
+                    RunGroupTaskRevision.revision_digest, RunGroupTask.task_digest
+                ),
+            ),
+        )
+        .outerjoin(
+            RunGroupTaskRevision,
+            sa.and_(
+                RunGroupTaskRevision.group_id == RunGroupTask.group_id,
+                RunGroupTaskRevision.task_id == RunGroupTask.task_id,
+            ),
+        )
+        .where(RunGroupTask.group_id.in_(group_ids))
+    ):
+        task_roles[group_id][task_id] = role
     # Execution FKs pin each job to its slot's task version, including migrated rows.
     # External cross-version regrades are not registered here or in slot history.
     lineage_jobs = (
@@ -2408,8 +2458,12 @@ async def _run_group_reads(
                     ]
                 )
             ),
+            machine_measure_coverage=dict(Counter(task_roles[group.group_id].values())),
             harbor_aggregates=(
-                _harbor_aggregates(metric_jobs_by_group[group.group_id])
+                _harbor_aggregates(
+                    metric_jobs_by_group[group.group_id],
+                    task_roles=task_roles[group.group_id],
+                )
                 if all(child.is_durably_terminal for child in by_group[group.group_id])
                 else []
             ),
@@ -2532,8 +2586,10 @@ def _cost_usd(jobs: list[RetainedJobProjection]) -> float | None:
 
 def _harbor_aggregates(
     jobs: list[RetainedJobProjection],
+    *,
+    task_roles: Mapping[UUID, str] | None = None,
 ) -> list[RunGroupHarborAggregateRead]:
-    """Decode retained eval summaries without fetching full Harbor payloads."""
+    """Label raw Harbor technical summaries with each frozen task role."""
     aggregates: list[RunGroupHarborAggregateRead] = []
     for row in jobs:
         evals = row.harbor_evals
@@ -2547,6 +2603,9 @@ def _harbor_aggregates(
                     task_id=row.task_id,
                     job_id=row.job_id,
                     eval_name=eval_name,
+                    machine_result_role=(task_roles or {}).get(
+                        row.task_id, "task_score"
+                    ),
                     metrics=retained.get("metrics", []),
                     pass_at_k=retained.get("pass_at_k", {}),
                 )

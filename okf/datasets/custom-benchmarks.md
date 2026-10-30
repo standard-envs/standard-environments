@@ -1156,6 +1156,11 @@ exposes twelve decimals in its title. Pass@k is secondary: the solved flag (the 
 separate binary indicator to Harbor's pass@k estimator and supported k selection,
 plus k equal to the completed rounds (Harbor's ladder skips values such as 3).
 No fractional reward is overwritten and no pass/fail task status is introduced.
+
+Captured `execution_integrity` results are retained as machine evidence with role
+coverage, but the leaderboard does not treat them as task quality: the affected
+configuration's numeric score and pass@k values are omitted. Consumers should read
+the role coverage before interpreting an evidence row.
 Unavailable k values remain absent. Rows expose configuration details and per-task
 round grades linked to their trials and groups. The API paginates ranked rows and
 returns incomplete coverage and unresolved group references separately. The view

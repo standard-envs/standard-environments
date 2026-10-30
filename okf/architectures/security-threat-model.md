@@ -524,6 +524,11 @@ not evidence that the threat is controlled.
   unreadable artifacts cannot become `scored`, `succeeded`, or a green lineage.
 - Agent-produced artifacts cross into a fresh grader only through the declared,
   bounded, digest-verified allowlist.
+- Repository-declared preference artifacts remain untrusted retained evidence.
+  The host renderer sanitizes HTML into passive `srcdoc`; author scripts,
+  navigation and remote loads are removed. Document, history and export reads
+  recheck group and covered-trial access. A renderer-policy update blocks old
+  documents while keeping their saved categorical decisions and history.
 
 ### Network and provider safety
 

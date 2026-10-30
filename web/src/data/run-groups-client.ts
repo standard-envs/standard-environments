@@ -192,11 +192,14 @@ export const groupWireSchema = z.object({
   elapsed_seconds: z.number().nonnegative().nullable(),
   retained_metrics: retainedMetricsSchema.nullable().default(null),
   cost_usd: z.number().nonnegative().nullable(),
+  machine_measure_coverage: z.record(z.string(), z.number()).default({}),
   harbor_aggregates: z.array(
     z.object({
       task_id: z.string().uuid(),
       job_id: z.string().uuid(),
       eval_name: z.string(),
+      source: z.literal("machine").default("machine"),
+      machine_result_role: z.enum(["task_score", "execution_integrity"]).default("task_score"),
       metrics: z.array(z.record(z.string(), z.number())),
       pass_at_k: z.record(z.string(), z.number()),
     }),
@@ -475,10 +478,13 @@ export interface RunGroup {
   readonly elapsedSeconds: number | null;
   readonly retainedMetrics?: RetainedMetrics | null;
   readonly costUsd: number | null;
+  readonly machineMeasureCoverage?: Readonly<Record<string, number>>;
   readonly harborAggregates: readonly {
     readonly taskId: string;
     readonly jobId: string;
     readonly evalName: string;
+    readonly source?: "machine";
+    readonly machineResultRole?: "task_score" | "execution_integrity";
     readonly metrics: readonly Readonly<Record<string, number>>[];
     readonly passAtK: Readonly<Record<string, number>>;
   }[];
@@ -750,10 +756,13 @@ export function fromWire(wire: z.infer<typeof groupWireSchema>): RunGroup {
     elapsedSeconds: wire.elapsed_seconds,
     retainedMetrics: wire.retained_metrics,
     costUsd: wire.cost_usd,
+    machineMeasureCoverage: wire.machine_measure_coverage,
     harborAggregates: wire.harbor_aggregates.map((aggregate) => ({
       taskId: aggregate.task_id,
       jobId: aggregate.job_id,
       evalName: aggregate.eval_name,
+      source: aggregate.source,
+      machineResultRole: aggregate.machine_result_role,
       metrics: aggregate.metrics,
       passAtK: aggregate.pass_at_k,
     })),

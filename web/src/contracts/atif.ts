@@ -244,6 +244,7 @@ export interface GateResult {
 
 /** One trial's verifier output, exactly as the two files carry it. */
 export interface VerifierArtifacts {
+  readonly machineMeasure?: import("@/lib/machine-measure").MachineMeasure | null;
   readonly detailsError?: string | null;
   readonly evidenceInvalid?: boolean;
   readonly trialId: string;

@@ -80,6 +80,10 @@ from ge_api.services.evaluation_config import (
     public_evaluation_configuration_digest,
     public_reasoning_effort,
 )
+from ge_api.services.machine_measure_roles import (
+    machine_measure_projection,
+    trial_machine_roles,
+)
 from ge_api.services.retained_metrics import (
     combine_trial_summaries,
     retained_metrics_read,
@@ -200,6 +204,7 @@ class RunRow:
     model_load_settings: LoadSettingValues | None = None
     model_parallel_slots: int | None = None
     trial_rewards: dict[UUID, float | None] | None = None
+    trial_machine_measures: dict[UUID, dict[str, Any]] | None = None
     retained_cost_usd: float | None = None
     retained_metrics: dict[str, Any] | None = None
     can_retry_agent: bool = False
@@ -515,6 +520,7 @@ def run_read(row: RunRow, principal: Principal | None) -> RunRead:
         solved=row.solved,
         trial_ids=list(row.trial_ids),
         trial_rewards=row.trial_rewards or {},
+        trial_machine_measures=row.trial_machine_measures or {},
         trial_summaries_deferred=bool(row.trial_ids),
         evaluation_configurations=list(row.evaluation_configurations),
         evaluation_configuration_unresolved_count=(
@@ -1050,6 +1056,7 @@ async def _hydrate_run_rows(
         )
     ).all()
     rewards = await trial_reward_summaries(session, readable_trial_ids)
+    roles = await trial_machine_roles(session, readable_trial_ids)
     replacements = await _replacements_by_job(session, job_ids)
     frozen_models = await _frozen_models_by_job(session, job_ids)
     return [
@@ -1064,6 +1071,18 @@ async def _hydrate_run_rows(
             trial_ids=trials.get(row.job.job_id, ()),
             trial_rewards={
                 trial_id: rewards.get(trial_id, (None, None))[1]
+                for trial_id in trials.get(row.job.job_id, ())
+                if trial_id in rewards
+            },
+            trial_machine_measures={
+                trial_id: machine_measure_projection(
+                    reward=rewards.get(trial_id, (None, None))[1],
+                    role=roles.get(trial_id, "task_score"),
+                    status="scored"
+                    if rewards.get(trial_id, (None, None))[1] is not None
+                    else "unscored",
+                    context_origin="captured_group" if trial_id in roles else "legacy",
+                )
                 for trial_id in trials.get(row.job.job_id, ())
                 if trial_id in rewards
             },

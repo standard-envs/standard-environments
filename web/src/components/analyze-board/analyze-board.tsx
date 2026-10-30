@@ -208,6 +208,7 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
     {read.isRefetchError ? <p role="status" className="text-sm text-warn">Could not refresh ({read.error?.message}); showing the statistics last read.</p> : null}
     {read.data.scores_stale ? <p role="status" className="text-sm text-warn">Some scores are out of date and queued for recalculation.</p> : null}
 
+    {(m.d.machine_measure_coverage?.execution_integrity ?? 0) > 0 && <p className="text-sm text-muted">Execution integrity: {m.d.machine_measure_coverage?.execution_integrity}; machine task scores: {m.d.machine_measure_coverage?.task_score ?? 0}. Integrity is technical evidence and has no numeric quality or pass rate. Human choices are recorded in each run group.</p>}
     <section aria-label="Lineup" className="sticky top-0 z-10 space-y-2 rounded border border-border-soft bg-panel p-3">
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-xs font-medium uppercase tracking-wide text-muted">Lineup</span>

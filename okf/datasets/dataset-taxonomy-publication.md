@@ -744,3 +744,8 @@ wait time is now recorded separately from SQL execution.
 A benchmark card's community round links its newest analysis and, for a contributor or
 admin, offers GE analyze, which launches an in-app analysis of that round unless an admin has
 switched the plugin off or limited it to admins (`okf/architectures/run-submission.md`).
+
+Trial API projections also carry a machine-measure role. A captured
+`execution_integrity` result remains raw evidence and is excluded from leaderboard
+quality scores; leaderboard responses expose per-role coverage, and the affected
+score is null.

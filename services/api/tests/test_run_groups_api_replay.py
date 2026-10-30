@@ -1883,6 +1883,8 @@ async def test_run_group_detail_reports_cost_and_wall_elapsed_only_when_complete
             "task_id": str(tasks[0].task_id),
             "job_id": str(child_ids[0]),
             "eval_name": "nop__ticket-154/benchmark",
+            "source": "machine",
+            "machine_result_role": "task_score",
             "metrics": [{"reward": 0.75}],
             "pass_at_k": {"4": 0.9},
         }

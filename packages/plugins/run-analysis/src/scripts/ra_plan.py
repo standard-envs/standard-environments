@@ -168,6 +168,8 @@ def execution_facts(
     """What a script can state about one execution before any agent reads its files; *observed* is
     its record from the extractor that writes metrics.json."""
     facts: dict[str, Any] = {name: execution[name] for name in FACT_FIELDS}
+    if execution.get("machine_measure") is not None:
+        facts["machine_measure"] = execution["machine_measure"]
     signals = {part.split("=", 1)[1] for part in execution["platform_signal"].split("; ") if "=" in part}
     folder = out / execution["files"]["dir"]
     if execution["trial_id"] is None:
@@ -303,7 +305,14 @@ def unit_section(run: ra_report.Run, unit_id: str) -> str:
         reasons = "; ".join(ra_common.one_line(message) for message in messages)
         lines.append(f"- your previous analysis was refused; fix: {reasons}")
     for e in unit["executions"]:
-        result = f"{e['outcome']}, reward {e['reward']}, {'passed' if e['passed'] else 'did not pass'}"
+        verdict = (
+            "execution integrity; no numeric quality"
+            if not ra_common.is_task_score(e)
+            else "passed"
+            if e["passed"]
+            else "did not pass"
+        )
+        result = f"{e['outcome']}, reward {e['reward']}, {verdict}"
         unread = (
             " (its files are not readable with this key: judge it from the facts only)"
             if e["files"].get("unreadable")

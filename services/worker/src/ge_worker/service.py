@@ -6069,8 +6069,25 @@ class JobService:
             await session.commit()
         # Last, so no step before the workflow's end waits on trace extraction.
         await self._save_trial_metrics(job_id)
+        await self.prepare_human_reviews(job_id=job_id)
 
     # -- housekeeping, each run by a Temporal Schedule --------------------------
+
+    async def prepare_human_reviews(self, *, job_id: UUID | None = None) -> int:
+        """Prepare finished output, or repair missed events in one batch."""
+        from ge_worker.human_reviews import prepare_reviews
+
+        try:
+            return await prepare_reviews(
+                self._sessionmaker,
+                self._services.storage,
+                self._lane_output_storage,
+                deployment=self.deployment,
+                job_id=job_id,
+            )
+        except Exception as exc:  # noqa: BLE001 -- review display cannot fail a run
+            logger.warning("human review sweep failed (%s)", type(exc).__name__)
+            return 0
 
     async def sweep_gateway_routes(self) -> int:
         async with self._sessionmaker() as session:

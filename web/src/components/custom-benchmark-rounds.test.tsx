@@ -156,3 +156,12 @@ it("uses retained token coverage when legacy task totals are incomplete", async 
   expect(table).toHaveTextContent("250 · partial (2/3 trajectories)");
   expect(table).toHaveTextContent("25 · partial (2/3 trajectories)");
 });
+
+it("shows integrity coverage without a quality zero, pass fraction or best mark", async () => {
+  const table = await renderRounds([roundWire({ score: null, best_grade: null, full_marks_tasks: 0, machine_measure_coverage: { execution_integrity: 3, task_score: 0 } })]);
+  const [row] = within(table).getAllByRole("row").slice(1);
+  expect(row).toHaveTextContent("Execution integrity: 3; machine task scores: 0");
+  expect(row).not.toHaveTextContent("0.000");
+  expect(row).not.toHaveTextContent("0/3");
+  expect(row).not.toHaveTextContent("★");
+});

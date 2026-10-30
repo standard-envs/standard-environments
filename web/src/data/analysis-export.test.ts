@@ -334,3 +334,10 @@ it("csv escaping keeps commas, quotes and newlines inside one cell", () => {
   expect(csvCell("one\ntwo")).toBe('"one\ntwo"');
   expect([csvCell(null), csvCell(undefined), csvCell(Number.NaN), csvCell(0), csvCell(false)]).toEqual(["", "", "", "0", "false"]);
 });
+
+it("exports raw integrity values with source and role while quality stays empty", async () => {
+  const { executions, configurations } = await exported(false, { reward: 1, machine_measure: { source: "machine", role: "execution_integrity", label: "Execution integrity", value: 1, status: "scored", solved: true, quality_value: null, context_origin: "captured_group" } });
+  const technical = executions.find((row) => row.trial_id === TRIAL)!;
+  expect(technical).toMatchObject({ reward: "1", measure_source: "machine", machine_result_role: "execution_integrity", measure_context_origin: "captured_group" });
+  expect(configurations.every((row) => row.reward_mean === "")).toBe(true);
+});

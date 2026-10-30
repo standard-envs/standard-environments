@@ -118,6 +118,11 @@ class RepoImport(Base):
     gate_evidence: Mapped[str] = mapped_column(
         sa.Text, nullable=False, default=DEFAULT_GATE_EVIDENCE
     )
+    #: Import-time manifest identity and defaults, separate from the Prompts cache.
+    manifest_digest: Mapped[str | None] = mapped_column(sa.Text)
+    review_settings: Mapped[dict[str, Any] | None] = mapped_column(
+        JSONB(none_as_null=True)
+    )
     state: Mapped[str] = mapped_column(
         sa.Text, nullable=False, default="running", server_default="running"
     )
@@ -197,6 +202,12 @@ class RepoImportTask(Base):
     )
     task_id: Mapped[UUID | None] = mapped_column(
         sa.Uuid, sa.ForeignKey("tasks.task_id")
+    )
+    review_snapshot: Mapped[dict[str, Any] | None] = mapped_column(
+        JSONB(none_as_null=True)
+    )
+    machine_result_role: Mapped[str] = mapped_column(
+        sa.Text, nullable=False, default="task_score", server_default="task_score"
     )
     trusted: Mapped[bool] = mapped_column(
         sa.Boolean, nullable=False, default=False, server_default=sa.false()

@@ -104,6 +104,9 @@ def test_csv_has_one_line_per_execution_and_the_agreed_columns(analyzed, out, ca
         "started_at",
         "outcome",
         "reward",
+        "measure_source",
+        "machine_result_role",
+        "measure_context_origin",
         "passed",
         "pass_rule",
         "task_status",
@@ -590,3 +593,38 @@ def test_a_follow_up_of_one_task_judges_its_shared_pages_advice(tmp_path):
     found = ra_common.prior_for_page(ra_common.prior_suggestions(later), index, unit)
 
     assert [item["id"] for item in found] == [advice["id"]]
+
+
+def test_integrity_keeps_value_and_has_no_pass_status():
+    """The shared unit projection distinguishes technical completion from quality misses."""
+    index = {
+        "run_groups": [],
+        "tasks": {"t": {"name": "writing"}},
+        "executions": [
+            {
+                "execution_id": "x",
+                "run_group_id": None,
+                "task_id": "t",
+                "sample_ordinal": 0,
+                "attempt_number": 0,
+                "started_at": None,
+                "reward": 1.0,
+                "outcome": "scored",
+                "passed": None,
+                "machine_measure": {"role": "execution_integrity", "value": 1.0},
+                "harness": "codex",
+                "model": "m",
+                "configuration": {},
+            }
+        ],
+    }
+    [unit] = ra_common.units(index).values()
+    [execution] = unit["executions"]
+    assert execution["task_status"] == "no numeric quality"
+    assert execution["reward"] == 1.0 and execution["passed"] is None
+    run = object.__new__(ra_report.Run)
+    run.by_task = {"t": [execution]}
+    stats = run.stats(["t"])
+    assert stats["mean_scored_reward"] is None and stats["passed"] is None
+    assert stats["rounds"] == {}
+    assert stats["machine_measure_coverage"] == {"execution_integrity": 1}

@@ -1041,6 +1041,7 @@ class RepoImportRead(BaseModel):
     created_at: datetime
     finished_at: datetime | None
     tasks: list[RepoImportTaskRead]
+    human_review_task_count: int = 0
 
 
 class RepoBenchmarkLink(RepoImportCreate):
@@ -1413,6 +1414,8 @@ class RunGroupHarborAggregateRead(BaseModel):
     task_id: UUID
     job_id: UUID
     eval_name: str
+    source: Literal["machine"] = "machine"
+    machine_result_role: str = "task_score"
     metrics: list[dict[str, float]]
     pass_at_k: dict[str, float]
 
@@ -1517,6 +1520,7 @@ class RunGroupRead(BaseModel):
     retained_metrics: RetainedMetricsRead | None = None
     cost_usd: float | None
     harbor_aggregates: list[RunGroupHarborAggregateRead]
+    machine_measure_coverage: dict[str, int] = Field(default_factory=dict)
     #: Null when the group's placement decision has a full fit, or none yet (180).
     quota_paced: RunGroupQuotaPacedRead | None = None
     #: Null unless the decided region has recent stock-outs for the decided shape.
@@ -2529,6 +2533,7 @@ class TrialRead(ORMModel):
     #: value and must not be read as a zero.
     reward: float | None = None
     reward_dimension: str | None = None
+    machine_measure: dict[str, Any] | None = None
     #: Whether the task's pass measure marks this trial solved (the pass@k fact).
     solved: bool | None = None
     #: `failed` when the platform classified the attempt as failed before
@@ -3578,7 +3583,8 @@ class DatasetLeaderboardRow(BaseModel):
     configuration: DatasetLeaderboardConfigurationRead
     contributors: list[DatasetLeaderboardContributorRead]
     round_number: int = Field(ge=1)
-    score: float
+    score: float | None
+    machine_measure_coverage: dict[str, int] = Field(default_factory=dict)
     completed_at: datetime
     task_count: int = Field(ge=1)
     retained_metrics: RetainedMetricsRead | None = None
@@ -3609,8 +3615,11 @@ class CustomBenchmarkRoundRead(BaseModel):
     group_submitted_at: datetime
     configuration: DatasetLeaderboardConfigurationRead
     round_number: int = Field(ge=1)
-    score: float = Field(description="Mean reward over the tasks scored so far.")
-    best_grade: float
+    score: float | None = Field(
+        description="Mean task score; absent for mixed roles or integrity-only rounds."
+    )
+    best_grade: float | None
+    machine_measure_coverage: dict[str, int] = Field(default_factory=dict)
     task_count: int = Field(ge=1, description="Tasks the run group selected.")
     covered_tasks: int = Field(ge=0)
     complete: bool = Field(description="False while the round is in progress.")
@@ -3855,6 +3864,7 @@ class BenchmarkLeaderboardEvidence(BaseModel):
     configuration_id: str | None = None
     task_version: int | None = None
     score: float
+    machine_result_role: str = "task_score"
     included: bool
     completion_seconds: float | None = None
 
@@ -3916,6 +3926,7 @@ class BenchmarkLeaderboardRow(BaseModel):
     covered_tasks: int
     next_round_covered_tasks: int
     pass_at_k: dict[str, float]
+    machine_measure_coverage: dict[str, int] = Field(default_factory=dict)
     evidence: list[BenchmarkLeaderboardEvidence]
     original_configurations: list[dict[str, Any]] = Field(default_factory=list)
     usage: BenchmarkLeaderboardUsage = Field(default_factory=BenchmarkLeaderboardUsage)
@@ -4200,6 +4211,7 @@ class RunRead(BaseModel):
     #: is `trial_visible_to`'s decision at `/trials/{id}`, not this row's.
     trial_ids: list[UUID] = Field(default_factory=list)
     trial_rewards: dict[UUID, float | None] = Field(default_factory=dict)
+    trial_machine_measures: dict[UUID, dict[str, Any]] = Field(default_factory=dict)
     trial_summaries: dict[UUID, RunTrialSummaryRead] = Field(default_factory=dict)
     trial_summaries_deferred: bool = False
     #: Distinct compatibility classes across authoritative trials; plural

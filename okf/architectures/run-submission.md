@@ -3336,3 +3336,15 @@ Runtime schema readiness uses xAI-provider revision head `9e1a2b3c4d5f`, which a
 Revision `a9e6c023d710` adds derived task/trial content and its preparation queue
 following compute-amount-parts head `a4c2f90b1d37`; `d4e10f962ab7` adds revocable
 replica read grants. Retained run evidence stays in its existing storage.
+
+## Human preference on run groups (2026-10-30)
+
+The group page mounts **Review outputs** when the launch captured supported review
+tasks. Each authorized editor gets a private presentation and can save a categorical
+choice with notes; this does not launch work or change machine grades. Group review
+history and export recheck the viewer's current group and evidence access. The saved
+review contract and same-launch scope are in [repository human review](repository-human-review.md).
+Run-group rows label technical measures `Execution integrity · raw machine metrics`
+and expose role coverage so those values are not read as task-quality scores.
+Migration `c4e8b2169a03` adds the captured review context, personal decisions,
+prepared displays and group review event row after runtime-index head `d4a7c19e6b52`.

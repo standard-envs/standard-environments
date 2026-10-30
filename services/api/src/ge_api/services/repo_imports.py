@@ -47,6 +47,7 @@ from ge_api.services.custom_benchmarks import (
     replace_owned_tasks,
     require_live,
 )
+from ge_api.services.human_review_bindings import review_binding
 from ge_api.services.owner_trust import TrustRefused, trust_task
 from ge_api.services.repo_blobs import CopiedBlob, copy_blob, kept_blobs, record_blob
 from ge_api.services.repo_sources import (
@@ -282,14 +283,16 @@ async def start_import(
     evidence = manifest.gate.evidence if manifest else DEFAULT_GATE_EVIDENCE
     # Trust was judged on one gate file, so a reused row must have been read with it.
     earlier = {
-        (row.path, row.tree_sha): row
-        for row in await session.scalars(
-            sa.select(RepoImportTask)
+        (row.path, row.tree_sha): (row, task)
+        for row, task in await session.execute(
+            sa.select(RepoImportTask, Task)
             .join(RepoImport, RepoImport.import_id == RepoImportTask.import_id)
+            .join(Task, Task.task_id == RepoImportTask.task_id)
             .where(
                 RepoImport.source_id == source.source_id,
                 RepoImport.gate_evidence == evidence,
                 RepoImportTask.state == "done",
+                Task.review_metadata.is_not(None),
             )
             .order_by(RepoImport.created_at)
         )
@@ -301,6 +304,10 @@ async def start_import(
         # The clock, not the transaction's `now()`: imports order by when each began.
         created_at=datetime.now(UTC),
         gate_evidence=evidence,
+        manifest_digest=report.manifest_digest,
+        review_settings=(
+            manifest.review.normalized_json() if manifest and manifest.review else None
+        ),
     )
     await _supersede_stale(session, source.source_id)
     try:
@@ -312,7 +319,7 @@ async def start_import(
             "an import of this eval set is already running"
         ) from exc
     for folder in folders:
-        prior = earlier.get((folder.path, folder.tree_sha))
+        prior, prior_task = earlier.get((folder.path, folder.tree_sha), (None, None))
         trusted, reason = False, None
         if prior is not None and prior.task_id is not None:
             # Older imports named a missing gate file; versions now run without one.
@@ -324,6 +331,13 @@ async def start_import(
             trusted, reason = await _standing(
                 session, prior.task_id, prior.trusted, reason
             )
+        binding = (
+            review_binding(
+                prior_task.review_metadata or {}, prior_task.digest, imported
+            )
+            if prior_task
+            else None
+        )
         session.add(
             RepoImportTask(
                 import_id=imported.import_id,
@@ -333,6 +347,10 @@ async def start_import(
                 task_id=prior.task_id if prior else None,
                 trusted=trusted,
                 reason=reason,
+                review_snapshot=binding.snapshot if binding else None,
+                machine_result_role=binding.machine_result_role
+                if binding
+                else "task_score",
             )
         )
     await session.flush()
@@ -805,6 +823,11 @@ async def index_folder(
         # Dev-header deployments default new versions to public; imports are My tasks.
         await set_visibility(session, result.task, principal, TaskVisibility.PRIVATE)
     task_id = result.task.task_id
+    binding = review_binding(
+        read.prepared.metadata.review_metadata, result.task.digest, imported
+    )
+    row.review_snapshot = binding.snapshot
+    row.machine_result_role = binding.machine_result_role
     # Review note (PR 1288): trust is its own transaction, so a supersede or a failed
     # trust step can leave this version unlinked from its failed folder: the owner's
     # private row, which their next import of the folder finds by digest and links.

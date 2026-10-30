@@ -20,6 +20,7 @@ from collections import Counter
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+import ra_common
 from ra_common import (
     EXIT_FINDINGS,
     EXIT_OK,
@@ -265,7 +266,10 @@ def job_executions(
                 "finished_at": facts.get("finished_at"),
                 "outcome": outcome,
                 "reward": trial and trial.get("reward"),
-                "passed": passed(outcome, trial and trial.get("reward"), bar),
+                "machine_measure": (trial or {}).get("machine_measure"),
+                "passed": passed(outcome, trial and trial.get("reward"), bar)
+                if ra_common.is_task_score(trial or {})
+                else None,
                 "platform_signal": "; ".join(f"{name}={facts[name]}" for name in SIGNAL_FIELDS if facts.get(name)),
                 "error_excerpt": (job.get("last_error") or "")[:400],
                 "tokens_in": facts.get("n_input_tokens"),

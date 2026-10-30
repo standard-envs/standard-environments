@@ -773,3 +773,24 @@ def test_a_task_whose_file_list_is_not_served_is_its_own_problem(api, out, capsy
     assert problems[TASK_PASSED_ONCE] == expected
     assert problems[TASK_NEVER_PASSED] is None
     assert all(problems[t] is None for t in problems if t != TASK_PASSED_ONCE)
+
+
+def test_captured_integrity_stays_raw_and_is_not_a_pass():
+    """The API role remains attached to the value without inventing quality or a miss."""
+
+    class Api:
+        """Serve one retained trial with a synthetic captured integrity contract."""
+
+        def json(self, path):
+            """Keep the retained reward and add its machine meaning."""
+            return {
+                **WORLD[path],
+                "machine_measure": {"source": "machine", "role": "execution_integrity", "value": 1.0},
+            }
+
+    job = next(
+        value for value in WORLD.values() if isinstance(value, dict) and value.get("trial_ids") == [TRIAL_PASSED_ONCE]
+    )
+    [entry] = ra_fetch.job_executions(Api(), job, None)
+    assert entry["reward"] == 1.0 and entry["passed"] is None
+    assert entry["machine_measure"]["role"] == "execution_integrity"

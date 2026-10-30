@@ -1027,3 +1027,14 @@ never from artifact-supplied extras or synthesized playback totals.
 Readable source names retain measured zero turns and tool calls for empty or copied-only
 steps; missing sources stay uncovered. Aggregate cost or call-count overflow is missing,
 not an infinite measurement. Extractor version 4 invalidates older projections.
+
+## Captured machine-measure roles (2026-10-30)
+
+Analyze keeps captured `execution_integrity` values as raw machine measures and
+reports role coverage. They do not enter task-quality, pass-rate, pass@k or
+task-score comparison statistics. Separate run-resource metrics remain available.
+The saved report export names each execution's role and
+whether its context came from a captured group or a legacy row; the run-analysis
+metrics CSV carries the raw machine measure. Trial pages label the technical
+result separately from task quality. See [outcome classification](../architectures/run-outcome-classification.md)
+for the shared role projection.

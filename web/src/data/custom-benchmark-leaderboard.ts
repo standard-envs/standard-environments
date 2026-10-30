@@ -13,12 +13,13 @@ const rowSchema = z.object({
   task_count: z.number(),
   next_round_covered_tasks: z.number(),
   pass_at_k: z.record(z.string(), z.number()),
+  machine_measure_coverage: z.record(z.string(), z.number()).optional(),
   usage: leaderboardUsageSchema.nullable().default(null),
   original_configurations: z.array(z.record(z.string(), z.unknown())).default([]),
   evidence: z.array(z.object({
     task_id: z.string().uuid(), task_name: z.string(), trial_id: z.string().uuid(), job_id: z.string().uuid(),
     configuration_id: z.string().nullable().optional(), task_version: z.number().nullable().optional(),
-    task_digest: z.string().default(""), group_id: z.string().uuid(), round_number: z.number(), score: z.number(), included: z.boolean(), completion_seconds: z.number().nullable().default(null),
+    task_digest: z.string().default(""), group_id: z.string().uuid(), round_number: z.number(), score: z.number(), machine_result_role: z.enum(["task_score", "execution_integrity"]).optional(), included: z.boolean(), completion_seconds: z.number().nullable().default(null),
   })),
 });
 

@@ -430,7 +430,9 @@ lists the sign-ins users asked for with the CLI its image baked, elsewhere it
 claims nothing, and the round registry (`round-registry`, every 5 minutes), which
 runs `register_completed_rounds` to give each complete community round a stored id
 (run-outcome-classification.md). Overlap policy is skip. Startup deletes any
-housekeeping Schedule no row names, so a sweep the settings turn off stops.
+housekeeping Schedule no row names, so a sweep the settings turn off stops. The
+`human-review-repair` sweep runs `prepare_human_reviews` every minute to recover
+pending display preparation in bounded batches; it does not change a job outcome.
 
 The batch status sweep wakes what changes with no event, in this order: plugin runs and Task QA
 sessions whose people or credential lost access (`mark_revoked_runs`, which repeats each poll's

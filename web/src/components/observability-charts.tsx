@@ -1,5 +1,6 @@
 "use client";
 
+import { isTaskScore } from "@/lib/machine-measure";
 import { ObservabilityLabel } from "./observability-label";
 
 import { useState, type ReactNode } from "react";
@@ -57,7 +58,7 @@ const PLOT_VIEWBOX = "-24 0 584 240";
 
 /** Plot each scored trial against a measured resource, with direct evidence links. */
 export function Scatter({ rows, x, label, money = false }: { rows: ExecutionMetrics[]; x: (e: ExecutionMetrics) => number | null; label: string; money?: boolean }) {
-  const points = rows.flatMap((e) => { const value = x(e); return e.outcome === "scored" && e.reward != null && value != null ? [{ e, value }] : []; });
+  const points = rows.flatMap((e) => { const value = x(e); return isTaskScore(e) && e.outcome === "scored" && e.reward != null && value != null ? [{ e, value }] : []; });
   if (!points.length) return <p className="flex min-h-52 items-center justify-center text-sm text-muted">Score and {label.toLowerCase()} must both be recorded.</p>;
   const maxX = Math.max(1e-6, ...points.map((p) => p.value));
   const minY = Math.min(0, ...points.map((p) => p.e.reward!));

@@ -79,6 +79,7 @@ from ge_core.harbor.image_sources import ImageReferenceBudgetError, ImageSourceE
 from ge_core.harbor.scaffold import instruction_has_canary
 from ge_core.harbor.task_compose import validate_task_compose
 from ge_core.harbor.task_instruction import ROOT_INSTRUCTION, has_required_instruction
+from ge_core.human_review import resolve_human_review
 from ge_core.layer_manifest import CONTENT_TYPE, LayerEntry
 from ge_core.models.task import TaskProvenance
 from ge_core.ports.identity import Principal
@@ -321,6 +322,7 @@ class BundleMetadata:
     runtime_image_policy: str | None = None
     runtime_image_references: list[str] = field(default_factory=list)
     runtime_index_revision: int = RUNTIME_INDEX_REVISION
+    review_metadata: dict[str, Any] = field(default_factory=dict)
 
     # --- gate inputs, answered from the bundle alone ----------------------
     canary_present: bool = False
@@ -357,6 +359,11 @@ def parse_bundle(
     org, _, name = qualified.partition("/")
 
     metadata = raw.get("metadata") or {}
+    try:
+        resolve_human_review(raw)
+    except ValueError as exc:
+        raise BundleError(f"invalid human review declaration: {exc}") from exc
+    review_metadata = _review_metadata(metadata)
     profile = raw.get(PROFILE_TABLE) or {}
     environment = raw.get("environment") or {}
 
@@ -418,10 +425,28 @@ def parse_bundle(
         runtime_has_explicit_steps=runtime.has_explicit_steps,
         runtime_image_references=list(runtime.image_references),
         runtime_image_policy=runtime.image_policy,
+        review_metadata=review_metadata,
         canary_present=canary_present,
         schema_valid=not errors,
         schema_errors=errors,
     )
+
+
+def _review_metadata(metadata: Mapping[str, Any]) -> dict[str, Any]:
+    """Keep recognized task-owned review settings for capability queries."""
+    selected: dict[str, Any] = {}
+    if "human_review" in metadata:
+        selected["human_review"] = metadata["human_review"]
+    ge = metadata.get("ge")
+    if isinstance(ge, dict):
+        flags = {
+            key: ge[key]
+            for key in ("human_review_enabled", "machine_result_role")
+            if key in ge
+        }
+        if flags:
+            selected["ge"] = flags
+    return {"metadata": selected} if selected else {}
 
 
 def metadata_case_key(metadata: Mapping[str, Any]) -> str | None:
@@ -671,6 +696,7 @@ async def index_prepared_bundle(
 
     existing = await session.scalar(sa.select(Task).where(Task.digest == digest))
     if existing is not None:
+        existing.review_metadata = metadata.review_metadata
         existing.runtime_verifier_environment_mode = (
             metadata.runtime_verifier_environment_mode
         )
@@ -739,6 +765,7 @@ async def index_prepared_bundle(
         category=taxonomy.category,
         difficulty=metadata.difficulty,
         case_key=metadata.case_key,
+        review_metadata=metadata.review_metadata,
         tags=metadata.tags,
         profile_version=metadata.profile_version,
         task_format_version=metadata.task_format_version,

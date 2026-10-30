@@ -1867,3 +1867,15 @@ fall back to direct API reads; failed cache clients cannot block invalidation or
 authorization purges. Cache diagnostics omit query contents and identities.
 The browser records `benchmark-cache-restore` timing through the next animation
 frame without including query values or identities.
+
+## Human preference and machine measure roles
+
+A captured review contract can label a machine measure `execution_integrity`.
+Its numeric reward and execution outcome remain raw technical evidence; they do
+not become a writing-quality pass or enter quality averages. Human favorites,
+ties, none and skips are saved categories, and pending review is not a zero.
+Trial/run/group, public/private leaderboard, Analyze, exports and the repository's
+run-analysis plugin preserve the source and declared role. Role binding follows
+exact captured root-output bytes, including verifier-only regrades; a newer
+repository manifest never reinterprets legacy trials. The human-review UI is
+nested in existing run groups, and every saved v1 outcome reveals identities.

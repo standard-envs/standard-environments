@@ -1,0 +1,196 @@
+- note: "okf/architectures/repository-human-review.md"
+  by: "codex/feat-repo-preference-ui"
+  at: "2026-10-30T17:27:46Z"
+  kind: reread
+  status: pass
+  method: "Read the policy-version, obsolete-document, caller history/export, ACL and v1-scope sections against services/api/src/ge_api/services/human_reviews.py, services/api/src/ge_api/routers/human_reviews.py and human_review_schemas.py; checked renderer/scrubber digest, frozen-sample rebuild, save revision fields and current authorization."
+  details: "Documented display-policy history and the implemented same-group v1 selection boundary."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "codex/feat-repo-preference-ui"
+  at: "2026-10-30T17:27:47Z"
+  kind: reread
+  status: pass
+  method: "Read the changed source-hash and policy-upgrade paragraph against services/api/src/ge_api/services/human_review_artifacts.py and services/api/src/ge_api/services/human_reviews.py; checked the renderer/scrub fingerprint and re-preparation from retained samples without changing old hashes or decisions."
+  details: "Clarified how policy changes create a current display while preserving the earlier saved judgment."
+- note: "okf/architectures/repo-imports.md"
+  by: "codex/feat-repo-preference-ui"
+  at: "2026-10-30T17:27:48Z"
+  kind: reread
+  status: pass
+  method: "Read the captured human-review context section against services/api/src/ge_api/services/repo_imports.py, services/api/src/ge_api/services/human_review_bindings.py, packages/ge-core/src/ge_core/human_review.py and run_groups.py; checked import snapshot capture, per-folder binding and launch copy."
+  details: "Added imported review context behavior and linked the group workflow note."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/feat-repo-preference-ui"
+  at: "2026-10-30T17:27:49Z"
+  kind: reread
+  status: pass
+  method: "Read the human preference and machine-role section against services/api/src/ge_api/services/machine_measure_roles.py, leaderboard_scoring.py, analyze_queries.py, analyze_stats.py and human_reviews.py; checked frozen output-role matching, technical quality projection and categorical review state."
+  details: "Recorded the separate human-choice and machine-measure contracts."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/feat-repo-preference-ui"
+  at: "2026-10-30T17:27:50Z"
+  kind: reread
+  status: pass
+  method: "Read the human-review invalidation section against services/api/migrations/versions/20261030_human_reviews.py, services/zero/src/schema.ts, services/zero/src/queries.ts and web/src/lib/use-human-review-events.ts; checked event row contents, update paths and group-access invalidation."
+  details: "Documented the group revision event used for review readiness and revocation."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/feat-repo-preference-ui"
+  at: "2026-10-30T17:27:51Z"
+  kind: reread
+  status: pass
+  method: "Read the captured execution-integrity section against services/api/src/ge_api/services/machine_measure_roles.py, analyze_queries.py, analyze_stats.py and leaderboard_scoring.py; checked role preservation, quality filtering and pass-at-k suppression."
+  details: "Added role-aware leaderboard and Analyze behavior for technical verifier results."
+- note: "okf/schemas/task-toml.md"
+  by: "codex/feat-repo-preference-ui"
+  at: "2026-10-30T17:27:52Z"
+  kind: reread
+  status: pass
+  method: "Read the human-review declaration section against packages/ge-core/src/ge_core/human_review.py, repo_manifest.py and harbor/authoring.py; checked strict descriptor validation, path constraints, whole task override and independent role resolution."
+  details: "Recorded the supported v1 repository and task declaration contract."
+- note: "okf/architectures/repo-sources.md"
+  by: "codex/feat-repo-preference-ui"
+  at: "2026-10-30T17:37:25Z"
+  kind: reread
+  status: pass
+  method: "Read the import response projection and repository summary against repo_sources.py, repo_imports.py, routers/repo_sources.py and repo-imports.tsx; confirmed the count comes from captured task review snapshots."
+  details: "Documented the saved import human-review support count shown in Settings."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/feat-repo-preference-ui"
+  at: "2026-10-30T17:38:06Z"
+  kind: reread
+  status: pass
+  method: "Read the added role behavior against analyze_queries.py, analyze_stats.py, analysis-export.ts, ra_metrics.py and ge-analysis-results.tsx; confirmed raw measures and role coverage persist while task-quality series filter execution-integrity values."
+  details: "Documented role-tagged machine evidence in Analyze output and exports."
+- note: "okf/strategy/ge-analyze-math-audit.md"
+  by: "codex/feat-repo-preference-ui"
+  at: "2026-10-30T17:38:07Z"
+  kind: reread
+  status: pass
+  method: "Read the added statistics boundary against analyze_queries.py and analysis-stats.ts; reward and judge series filter to task_score, while resource metrics remain separate."
+  details: "Documented which Analyze quality statistics exclude execution-integrity values."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/feat-repo-preference-ui"
+  at: "2026-10-30T17:38:07Z"
+  kind: reread
+  status: pass
+  method: "Read the run-group review and role labels against run-groups-table.tsx, HumanReviewGroup, human_reviews.py and migration c4e8b2169a03; confirmed current access checks and the migration predecessor."
+  details: "Documented the group review entry, role coverage label and new schema head."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/feat-repo-preference-ui"
+  at: "2026-10-30T17:38:08Z"
+  kind: reread
+  status: pass
+  method: "Read the trial projection and Task Runs/verifier labels against routers/trials.py, trial_projection.py, machine_measure_roles.py, task-sections.tsx and verifier-panel/module.tsx; confirmed legacy task_score fallback and null quality_value for execution_integrity."
+  details: "Documented the trial machine-measure role and visible technical label."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/feat-repo-preference-ui"
+  at: "2026-10-30T17:38:09Z"
+  kind: reread
+  status: pass
+  method: "Read the Task Runs row against task-sections.tsx and machine_measure_roles.py; confirmed it shows the machine_measure label and keeps execution-integrity evidence distinct from quality."
+  details: "Documented the shared Task Runs technical label."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/feat-repo-preference-ui"
+  at: "2026-10-30T17:38:10Z"
+  kind: reread
+  status: pass
+  method: "Read role coverage and score suppression against leaderboard_scoring.py, schemas.py and custom-benchmark-leaderboard.tsx; confirmed numeric score and pass_at_k are omitted when the scored population includes execution_integrity."
+  details: "Documented the leaderboard's role-aware score contract."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/feat-repo-preference-ui"
+  at: "2026-10-30T17:38:11Z"
+  kind: reread
+  status: pass
+  method: "Read the public leaderboard row projection against dataset_leaderboard.py and schemas.py; confirmed per-role coverage and nullable score for execution-integrity evidence."
+  details: "Documented role coverage and null quality score in published leaderboard responses."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "codex/feat-repo-preference-ui"
+  at: "2026-10-30T17:38:11Z"
+  kind: reread
+  status: pass
+  method: "Read the trial-list/detail projection against routers/trials.py, trial_projection.py and machine_measure_roles.py; confirmed captured group role resolution, legacy fallback and quality_value semantics."
+  details: "Documented the trial API machine_measure projection."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/feat-repo-preference-ui"
+  at: "2026-10-30T17:38:12Z"
+  kind: reread
+  status: pass
+  method: "Read the housekeeping schedule against schedules.py and worker human_reviews.py; confirmed the one-minute repair sweep and bounded pending work."
+  details: "Documented the human-review repair schedule."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/feat-repo-preference-ui"
+  at: "2026-10-30T17:38:13Z"
+  kind: reread
+  status: pass
+  method: "Read the added repair description against ge_worker/human_reviews.py and schedules.py; confirmed 25-item oldest-first selection and that a preparation exception does not alter the agent job outcome."
+  details: "Documented bounded worker repair behavior."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/feat-repo-preference-ui"
+  at: "2026-10-30T17:38:14Z"
+  kind: reread
+  status: pass
+  method: "Read the added untrusted-artifact controls against human_review_artifacts.py, human_reviews.py and routers/human_reviews.py; confirmed passive srcdoc sanitization, current ACL rechecks and old-policy document refusal with saved decision history retained."
+  details: "Documented the human-review artifact trust boundary."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/feat-repo-preference-ui"
+  at: "2026-10-30T17:38:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for human-review route names, review_snapshot, machine-result role fields and current schema-head claims; it describes none of these behaviors, and the new API registration does not change the conversion lifecycle covered here. Not re-read otherwise."
+  details: "The API schema and router registry changed, but no Skill2Env authoring claim moved."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "codex/feat-repo-preference-ui"
+  at: "2026-10-30T17:38:51Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for the current ALEMBIC_HEAD, c4e8b2169a03 and human-review tables/routes. Its schema references are dated historical migration steps, not the current runtime head; identity tables, tombstones and reconciliation are unchanged. Not re-read otherwise."
+  details: "A later migration head does not change the identity lifecycle documented here."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "codex/feat-repo-preference-ui"
+  at: "2026-10-30T17:38:52Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for review_metadata, RunGroupReviewEvent, human_reviews route registration and the c4e8b2169a03 head; this note has no API router inventory or task review metadata claim. Its GCP resource and deployment boundaries are unchanged. Not re-read otherwise."
+  details: "The added API route and tables do not change the control-plane infrastructure claims."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "codex/feat-repo-preference-ui"
+  at: "2026-10-30T17:38:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for TrialRead, RepoImportRead, machine_measure, human_reviews and review snapshot fields; the note's schema claims concern API-key routes and schemas, which did not change. Not re-read otherwise."
+  details: "Trial and review schemas were added outside the API-key contract."
+- note: "okf/architectures/task-orgs.md"
+  by: "codex/feat-repo-preference-ui"
+  at: "2026-10-30T17:38:54Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for parse_bundle, review_metadata, resolve_human_review and human_review; this note covers organization ownership, roles and sharing and makes no bundle descriptor-validation claim. Organization grants and sharing behavior are unchanged. Not re-read otherwise."
+  details: "Bundle parsing now recognizes review declarations, but no task-organization claim moved."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "codex/feat-repo-preference-ui"
+  at: "2026-10-30T17:38:54Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared the test_run_groups_api_replay.py diff, which only adds source and machine_result_role to an expected response, and searched the ADR's retry-credential rules; retry authority and credential binding do not change. Not re-read otherwise."
+  details: "The replay fixture's response shape changed without changing explicit-credential retry behavior."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/feat-repo-preference-ui"
+  at: "2026-10-30T17:38:55Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for the human-review client methods and routes, session-cookie handling and bridge forwarding paths; the new backend client methods do not alter the WorkOS session or auth bridge described here. Not re-read otherwise."
+  details: "The new client calls use existing authenticated transport; the WorkOS boundary is unchanged."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "codex/feat-repo-preference-ui"
+  at: "2026-10-30T17:38:56Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for human-review routes and machine_measure fields, and read the trial-metadata sentence; it still describes the task-name header, while the new measure projection does not change relay routing or endpoint selection. Not re-read otherwise."
+  details: "Trial read metadata gained a role projection; relay behavior did not change."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "codex/feat-repo-preference-ui"
+  at: "2026-10-30T17:39:32Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for machine_measure, execution_integrity, Task Runs, trial list/detail and role-label claims; the note makes none and its comparison rules are unchanged. Not re-read otherwise."
+  details: "The linked Task QA note documents trial measure roles, unrelated to comparison behavior."

@@ -38,6 +38,9 @@ const runGroups = table('runGroups').from('run_groups').columns({
   totalTaskCount: number().from('total_task_count').optional(), plannedTrialCount: number().from('planned_trial_count'),
   cancelRequestedAt: number().from('cancel_requested_at').optional(), createdAt: number().from('created_at'),
 }).primaryKey('groupId');
+const runGroupReviewEvents = table('runGroupReviewEvents').from('run_group_review_events').columns({
+  groupId: string().from('group_id'), revision: number(),
+}).primaryKey('groupId');
 const leaderboardPages = table('leaderboardPages').from('analyze_group_stats').columns({
   benchmarkId: string().from('benchmark_id'), groupId: string().from('group_id'), partitionId: string().from('partition_id'),
   pageId: string().from('page_id').optional(), groupPosition: number().from('group_position').optional(), isDefault: boolean().from('is_default'),
@@ -55,7 +58,7 @@ const trialDisplayRelations = relationships(trialDisplay, ({many}) => ({
   currentScrubOwner: many({sourceField: ['scrubOwnerId', 'scrubGeneration'], destField: ['userId', 'displayScrubGeneration'], destSchema: scrubOwners}),
 }));
 
-export const schema = createSchema({enableLegacyQueries: false, enableLegacyMutators: false, tables: [scrubOwners, tasks, taskDisplay, trials, trialDisplay, jobs, runGroups, leaderboardPages, analysisFiles, analyzeBoardParts],
+export const schema = createSchema({enableLegacyQueries: false, enableLegacyMutators: false, tables: [scrubOwners, tasks, taskDisplay, trials, trialDisplay, jobs, runGroups, runGroupReviewEvents, leaderboardPages, analysisFiles, analyzeBoardParts],
   relationships: [trialDisplayRelations]});
 export type Schema = typeof schema;
 export type SyncContext = {userId: string; allowedTasks?: string[]; allowedTrials?: string[]; allowedJobs?: string[]; allowedGroups?: string[]; allowedLeaderboardPages?: string[]; allowedAnalyses?: string[]; evidenceAnalyses?: string[]; allowedBoards?: string[]};

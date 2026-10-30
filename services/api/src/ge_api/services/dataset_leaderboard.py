@@ -39,6 +39,11 @@ from ge_api.services.agent_receipts import (
     replaces_its_ancestors,
 )
 from ge_api.services.evaluation_config import public_evaluation_configuration_digest
+from ge_api.services.machine_measure_roles import (
+    quality_mean,
+    task_score_clause,
+    trial_machine_role_expression,
+)
 from ge_api.services.retained_metrics import (
     RETAINED_METRIC_FIELDS,
     RETAINED_METRIC_LABELS,
@@ -194,6 +199,7 @@ class RoundScope:
     round_pool: sa.ColumnElement[str]
     #: The task a trial fills in its round, the version it ran, and whether that
     #: version is older than the one the scope's task pins.
+    role_group_id: sa.SQLColumnExpression[Any] | None = None
     slot_task_id: sa.SQLColumnExpression[Any] = Trial.task_id
     task_version: sa.SQLColumnExpression[Any] = sa.literal(0, sa.Integer)
     is_outdated: sa.SQLColumnExpression[Any] = sa.literal(0, sa.Integer)
@@ -656,6 +662,13 @@ def eligible_round_trials(
     ).cte("scoped_trials")
     root_agent_job = sa.orm.aliased(JobSubmission, name="root_agent_job")
     round_pool = scope.round_pool
+    measure_role = trial_machine_role_expression(
+        root_agent_job.job_id,
+        Trial.task_id,
+        Trial.task_digest,
+        root_trial_id=TrialOutcome.root_trial_id,
+        group_id=scope.role_group_id,
+    )
     sample_order = (
         TrialOutcome.order_started_at,
         TrialOutcome.root_agent_job_id,
@@ -675,6 +688,7 @@ def eligible_round_trials(
         scope.restrict_rounds(
             sa.select(
                 Trial.trial_id,
+                measure_role.label("machine_result_role"),
                 TrialOutcome.root_trial_id,
                 *(
                     [
@@ -747,6 +761,7 @@ def eligible_round_trials(
     statement = (
         sa.select(
             numbered.c.trial_id,
+            numbered.c.machine_result_role,
             numbered.c.root_trial_id,
             *([numbered.c.sample_rank] if rank_samples else []),
             numbered.c.config_digest,
@@ -793,7 +808,7 @@ def round_score_columns(eligible: sa.CTE) -> list[sa.ColumnElement[Any]]:
     """The aggregates every round row shares: mean score, completion time, covered
     tasks, and cost, runtime and attempts with how many trials reported each."""
     return [
-        sa.func.avg(eligible.c.reward).label("score"),
+        quality_mean(eligible).label("score"),
         sa.func.max(eligible.c.finished_at).label("completed_at"),
         sa.func.count().label("covered_tasks"),
         *retained_metric_columns(eligible),
@@ -856,7 +871,7 @@ async def dataset_leaderboard(
                 round_score_columns(eligible)
                 if section != "progress"
                 else [
-                    sa.func.avg(eligible.c.reward).label("score"),
+                    quality_mean(eligible).label("score"),
                     sa.func.max(eligible.c.finished_at).label("completed_at"),
                     sa.func.count().label("covered_tasks"),
                 ]
@@ -867,6 +882,12 @@ async def dataset_leaderboard(
                 else ()
             ),
             sa.func.sum(eligible.c.is_outdated).label("older_version_task_count"),
+            sa.func.count()
+            .filter(task_score_clause(eligible))
+            .label("task_score_count"),
+            sa.func.count()
+            .filter(~task_score_clause(eligible))
+            .label("integrity_count"),
         )
         .group_by(
             eligible.c.config_digest,
@@ -890,7 +911,7 @@ async def dataset_leaderboard(
     page = (
         sa.select(complete_rounds)
         .order_by(
-            complete_rounds.c.score.desc(),
+            complete_rounds.c.score.desc().nullslast(),
             complete_rounds.c.completed_at.desc(),
             complete_rounds.c.config_digest,
             complete_rounds.c.round_pool,
@@ -1177,7 +1198,7 @@ async def dataset_leaderboard(
         .outerjoin(progress_judges, matches(nearest, progress_judges))
         .outerjoin(progress_contributors, matches(nearest, progress_contributors))
         .order_by(
-            page.c.score.desc(),
+            page.c.score.desc().nullslast(),
             page.c.completed_at.desc(),
             page.c.config_digest,
             page.c.round_pool,
@@ -1198,7 +1219,11 @@ async def dataset_leaderboard(
                 configuration=configuration,
                 contributors=_contributors(row["contributors"]),
                 round_number=row["round_number"],
-                score=float(row["score"]),
+                score=float(row["score"]) if row["score"] is not None else None,
+                machine_measure_coverage={
+                    "task_score": int(row["task_score_count"]),
+                    "execution_integrity": int(row["integrity_count"]),
+                },
                 completed_at=row["completed_at"],
                 task_count=task_count,
                 retained_metrics=retained_metrics_from_row(row),

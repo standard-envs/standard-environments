@@ -1,3 +1,4 @@
+import { machineMeasureSchema } from "@/lib/machine-measure";
 import { z } from "zod";
 import { displayModelName } from "@/lib/self-hosted";
 
@@ -72,6 +73,7 @@ const executionSchema = z.object({
     model: z.string().nullable(),
     outcome: z.string(),
     reward: z.number().finite().nullable(),
+    machine_measure: machineMeasureSchema.nullable().optional(),
     /** The task's pass verdict beside the mean `reward` (TrialRead.solved); absent in older reports. */
     solved: z.boolean().nullable().optional(),
     trace_error: z.string().optional(),

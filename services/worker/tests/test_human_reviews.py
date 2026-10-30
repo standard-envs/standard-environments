@@ -1,0 +1,240 @@
+"""Optional review preparation follows completed jobs and repairs bounded cohorts."""
+
+import logging
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
+from functools import partial
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+from uuid import uuid4
+
+from sqlalchemy.ext.asyncio import async_sessionmaker
+
+from ge_api.db.tables import (
+    CustomBenchmark,
+    JobSubmission,
+    RunGroup,
+    RunGroupJob,
+    RunGroupTask,
+    Task,
+)
+from ge_api.db.tables.human_reviews import HumanReviewCollection
+from ge_api.services.human_review_bindings import review_binding
+from ge_core.ports.runner import RunStatus
+from ge_worker import human_reviews
+from ge_worker.schedules import housekeeping
+from ge_worker.service import JobService
+from ge_worker.settings import WorkerSettings
+
+OWNER = "dev-contributor"
+DIGEST = "sha256:" + "a" * 64
+METADATA = {
+    "metadata": {
+        "human_review": {
+            "version": 1,
+            "method": "n_way_preference",
+            "group_by": "task_version",
+            "candidates": "selected_trials",
+            "min_candidates": 2,
+            "reveal": "after_selection",
+            "artifact_root": "/logs/artifacts/revision",
+            "original": "before.html",
+            "revised": "after.html",
+            "changes": "changes.json",
+            "provenance": "evidence.json",
+            "completion": "done.json",
+            "completion_field": "state",
+            "completion_values": ["finished"],
+        }
+    }
+}
+
+
+async def _group(session, *, age=0, deployment="reviews", declared=True, states=()):
+    """Write inert group membership without launching a runner or fabricating output."""
+    key = uuid4().hex
+    task = Task(
+        org="review-worker",
+        name=key,
+        digest="sha256:" + key * 2,
+        contributor_id=OWNER,
+        title="Synthetic worker selection",
+        domain="testing",
+    )
+    benchmark = CustomBenchmark(
+        owner_id=OWNER,
+        name=key,
+        domain_keys=["software_computing"],
+        capability_keys=["coding_software_maintenance"],
+        taxonomy_version="v1",
+    )
+    session.add_all([task, benchmark])
+    await session.flush()
+    snapshot = review_binding(METADATA, task.digest).snapshot
+    created = datetime.now(UTC) - timedelta(minutes=age)
+    group = RunGroup(
+        group_id=uuid4(),
+        custom_benchmark_id=benchmark.benchmark_id,
+        dataset_manifest_digest=DIGEST,
+        task_set_digest=DIGEST,
+        request_digest=DIGEST,
+        idempotency_key=key,
+        submitted_by=OWNER,
+        n_attempts=1,
+        selected_task_count=1,
+        target_count=2,
+        planned_trial_count=2,
+        retry_max_retries=0,
+        retry_spend_ceiling_usd=0,
+        environment="docker",
+        created_at=created,
+    )
+    job = JobSubmission(
+        job_id=uuid4(),
+        kind="harbor_run",
+        status=RunStatus.SUCCEEDED,
+        deployment=deployment,
+        harbor_job_config={},
+    )
+    session.add_all([group, job])
+    await session.flush()
+    session.add(
+        RunGroupTask(
+            group_id=group.group_id,
+            ordinal=0,
+            task_id=task.task_id,
+            task_digest=task.digest,
+            archive_digest=DIGEST,
+            review_snapshot=snapshot if declared else None,
+        )
+    )
+    await session.flush()
+    session.add(
+        RunGroupJob(group_id=group.group_id, task_id=task.task_id, job_id=job.job_id)
+    )
+    for policy, state in states:
+        session.add(
+            HumanReviewCollection(
+                collection_id=uuid4(),
+                group_id=group.group_id,
+                task_id=task.task_id,
+                task_digest=task.digest,
+                contract_digest=snapshot["digest"],
+                contract_snapshot=snapshot["contract"],
+                membership_digest=DIGEST,
+                renderer_policy_version=policy,
+                state=state,
+                intended_count=2,
+                coverage=[],
+                updated_at=created,
+            )
+        )
+    await session.commit()
+    return group, task, job
+
+
+def _sessions(session):
+    """Share the fixture's rollback boundary across production-shaped sessions."""
+    return async_sessionmaker(
+        bind=session.bind,
+        expire_on_commit=False,
+        join_transaction_mode="create_savepoint",
+    )
+
+
+async def test_finish_event_prepares_only_the_finished_jobs_declared_group(
+    session, users, monkeypatch
+):
+    """A finish event cannot prepare unrelated jobs or undeclared task groups."""
+    selected = await _group(session)
+    await _group(session)
+    prepare = AsyncMock(return_value=SimpleNamespace(state="ready"))
+    monkeypatch.setattr(human_reviews, "prepare_human_review", prepare)
+    count = await human_reviews.prepare_reviews(
+        _sessions(session),
+        object(),
+        object(),
+        deployment="reviews",
+        job_id=selected[2].job_id,
+    )
+    assert count == 1
+    assert prepare.await_count == 1
+    args = prepare.await_args.args
+    assert args[1].user_id == OWNER
+    assert args[2:4] == (selected[0].group_id, selected[1].task_id)
+
+
+async def test_repair_is_bounded_oldest_first_and_uses_current_renderer(
+    session, users, monkeypatch
+):
+    """A ready obsolete policy is rebuilt; current ready and foreign rows stay out."""
+    policy = human_reviews.renderer_policy_version()
+    oldest = await _group(session, age=50, states=[("obsolete", "ready")])
+    waiting = await _group(session, age=40, states=[(policy, "waiting_for_artifacts")])
+    later = await _group(session, age=10)
+    await _group(session, age=100, declared=False)
+    await _group(session, age=100, deployment="another-worker")
+    await _group(
+        session, age=100, states=[(policy, "ready"), ("obsolete", "collecting_runs")]
+    )
+    prepare = AsyncMock(
+        side_effect=[RuntimeError("unavailable CAS"), SimpleNamespace(state="ready")]
+    )
+    monkeypatch.setattr(human_reviews, "prepare_human_review", prepare)
+    assert (
+        await human_reviews.prepare_reviews(
+            _sessions(session), object(), object(), deployment="reviews", limit=2
+        )
+        == 1
+    )
+    assert [call.args[2] for call in prepare.await_args_list] == [
+        oldest[0].group_id,
+        waiting[0].group_id,
+    ]
+    assert later[0].group_id not in [call.args[2] for call in prepare.await_args_list]
+
+
+async def test_finish_survives_review_selection_failure(monkeypatch, caplog):
+    """Unavailable optional review queries cannot turn a finished run into failure."""
+    job_id = uuid4()
+    session = AsyncMock()
+    session.get.return_value = SimpleNamespace(
+        workflow_run_id="finished-run", status=RunStatus.SUCCEEDED
+    )
+
+    @asynccontextmanager
+    async def owned(*_args):
+        """Yield an already terminal run to the real finish method."""
+        yield session
+
+    worker = SimpleNamespace(
+        _owned_session=owned,
+        _release_gateway_route=AsyncMock(),
+        _save_trial_metrics=AsyncMock(),
+        _sessionmaker=object(),
+        _services=SimpleNamespace(storage=object()),
+        _lane_output_storage=object(),
+        deployment="reviews",
+    )
+    worker.prepare_human_reviews = partial(JobService.prepare_human_reviews, worker)
+    prepare = AsyncMock(side_effect=RuntimeError("database unavailable"))
+    monkeypatch.setattr(human_reviews, "prepare_reviews", prepare)
+    with caplog.at_level(logging.WARNING):
+        await JobService.finish(worker, job_id, "finished-run")
+    assert session.commit.await_count == 2
+    worker._save_trial_metrics.assert_awaited_once_with(job_id)
+    prepare.assert_awaited_once()
+    assert "RuntimeError" in caplog.text
+    assert session.get.return_value.status is RunStatus.SUCCEEDED
+
+
+def test_one_batched_repair_schedule():
+    """The repair timer is one deployment sweep, independent of group cardinality."""
+    rows = [
+        row
+        for row in housekeeping(WorkerSettings(_env_file=None))
+        if row.method == "prepare_human_reviews"
+    ]
+    assert len(rows) == 1
+    assert rows[0].schedule_id == "human-review-repair"
+    assert rows[0].every == timedelta(minutes=1)

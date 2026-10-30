@@ -815,12 +815,16 @@ async def test_a_private_benchmark_trial_never_reaches_the_public_scope(
 
 async def test_the_community_scope_keeps_the_public_task_clause(session) -> None:
     """The community scope still joins public dataset tasks and pools into one round."""
-    sql = str(eligible_round_trials(community_scope(UUID(int=1))).compile())
+    sql = str(
+        eligible_round_trials(community_scope(UUID(int=1))).compile(
+            compile_kwargs={"literal_binds": True}
+        )
+    )
 
     assert "canonical_dataset_tasks" in sql
-    # Retry lineage reads slot executions; only private scopes pool by a group's pins.
-    for private_join in ("run_group_jobs", "run_group_tasks", "scored_group"):
-        assert private_join not in sql
+    # Public pooling stays communal; captured roles use a correlated source lookup.
+    assert "scored_group" not in sql
+    assert "measure_role_slot" in sql and "executed_task_digest" in sql
     assert "'community'" in sql
 
 

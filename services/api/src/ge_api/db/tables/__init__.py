@@ -69,6 +69,13 @@ from ge_api.db.tables.catalog import (
     RegistryComponent,
     TaskEnvironmentImage,
 )
+from ge_api.db.tables.human_reviews import (
+    HumanReviewCandidate,
+    HumanReviewCollection,
+    HumanReviewDecision,
+    HumanReviewPresentation,
+    HumanReviewSample,
+)
 from ge_api.db.tables.cli_job_imports import (
     CLI_TASK_RUN,
     CLI_TRIAL_ANALYSIS,
@@ -199,6 +206,7 @@ from ge_api.db.tables.run_groups import (
     RunGroupOperatorRetryReason,
     RunGroupOperatorRetryRequest,
     RunGroupPlacementDecision,
+    RunGroupReviewEvent,
     RunGroupSampleOrdinal,
     RunGroupTarget,
     RunGroupTask,

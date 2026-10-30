@@ -161,6 +161,7 @@ describe("fetchRuns", () => {
       submittedBy: "dev-contributor",
       trialIds: [TRIAL_ID],
       trialRewards: {},
+      trialMachineMeasures: {},
       trialSummaries: {},
       trialSummariesDeferred: false,
       reasoningEfforts: [],

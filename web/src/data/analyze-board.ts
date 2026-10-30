@@ -44,6 +44,8 @@ export const boardSchema = z.object({
   group: z.object({ id: z.string(), name: z.string(), partition_id: z.string(), revision: z.string().nullable(), default: z.boolean().optional(), kind: z.enum(["public", "custom"]).optional() }),
   configurations: z.array(configurationSchema),
   metrics: z.array(metricSchema),
+  machine_measure_coverage: z.record(z.string(), z.number()).optional(),
+  machine_measures: z.array(z.object({ config: z.string(), trial_id: z.string(), task_id: z.string(), task_digest: z.string().nullable(), grading_task_digest: z.string().nullable().optional(), executed_task_digest: z.string().nullable().optional(), root_trial_id: z.string(), source: z.literal("machine"), role: z.string(), value: num, solved: z.boolean().nullable(), status: z.string() })).optional(),
   // `task` is the `org/name` key every cell and statistic uses; `name` is what the page shows.
   tasks: z.array(z.object({ task: z.string(), org: z.string().nullable(), name: z.string(), case: z.string().nullable() })),
   cells: z.array(z.object({ config: z.string(), task: z.string(), key: z.string(), mean: z.number(), n: z.number(), lo: num, hi: num, sd: num })),

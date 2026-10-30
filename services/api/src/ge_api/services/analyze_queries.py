@@ -4,11 +4,12 @@ counts; the `BASE` queries share one set of binds, the others bind trial ids alo
 #: Counted trials' (config, task `org/name`, key, value) rows, then per-task cells:
 #: values from scored trials, `agent_failure` from agent failures too, void from none.
 BASE = """
-WITH m(config, trial_id, fclass) AS (
+WITH m(config, trial_id, fclass, machine_result_role) AS (
   SELECT * FROM unnest(
-    CAST(:configs AS text[]), CAST(:trials AS uuid[]), CAST(:fclasses AS text[]))),
+    CAST(:configs AS text[]), CAST(:trials AS uuid[]), CAST(:fclasses AS text[]),
+    CAST(:roles AS text[]))),
 o AS (
-  SELECT m.config, m.fclass, t.* FROM m
+  SELECT m.config, m.fclass, m.machine_result_role, t.* FROM m
     JOIN trial_outcomes t ON t.trial_id = m.trial_id),
 counted AS (
   SELECT * FROM o WHERE o.outcome_class <> 'void'
@@ -18,6 +19,7 @@ raw AS (
          o.score_reward AS value,
          o.trial_id
     FROM o WHERE o.outcome_class = 'scored' AND o.score_reward IS NOT NULL
+     AND o.machine_result_role = 'task_score'
   UNION ALL
   SELECT c.config, c.task_org || '/' || c.task_name, 'agent_failure',
          CASE WHEN c.outcome_class = 'failed' THEN 1 ELSE 0 END, c.trial_id
@@ -30,6 +32,8 @@ raw AS (
      AND x.trial_id = CASE WHEN x.metric_key = ANY(CAST(:run_keys AS text[]))
                            THEN c.root_trial_id ELSE c.trial_id END
    WHERE c.outcome_class = 'scored'
+     AND (c.machine_result_role = 'task_score'
+          OR x.metric_key = ANY(CAST(:run_keys AS text[])))
   UNION ALL
   -- Rewards may share a local criterion id, so another reward's names its dimension.
   SELECT c.config, c.task_org || '/' || c.task_name,
@@ -37,7 +41,8 @@ raw AS (
                           ELSE r.dimension || '/' END || r.criterion_id,
          r.score, c.trial_id
     FROM counted c JOIN trial_criterion_results r ON r.trial_id = c.trial_id
-   WHERE c.outcome_class = 'scored' AND r.kind = ANY(CAST(:judge_kinds AS text[]))
+   WHERE c.outcome_class = 'scored' AND c.machine_result_role = 'task_score'
+     AND r.kind = ANY(CAST(:judge_kinds AS text[]))
      AND r.status = 'scored'
      AND r.score IS NOT NULL),
 -- A grader's own key stays only when a run group has it on two or more tasks, or on
@@ -254,4 +259,20 @@ DESCRIPTIVE = (
     ("frontier", FRONTIER),
     ("metric_field", METRIC_FIELD),
     ("repeats", REPEATS),
+)
+
+
+#: Source-labelled raw technical measures, retained separately from quality statistics.
+MACHINE_MEASURES = (
+    BASE
+    + """
+SELECT o.config, o.trial_id::text AS trial_id, o.task_id::text AS task_id,
+       o.task_digest, o.task_digest AS grading_task_digest,
+       root.task_digest AS executed_task_digest,
+       o.root_trial_id::text AS root_trial_id, 'machine' AS source,
+       machine_result_role AS role, score_reward AS value, o.solved,
+       outcome_class AS status
+  FROM o LEFT JOIN trials root ON root.trial_id = o.root_trial_id
+ ORDER BY config, o.trial_id
+"""
 )

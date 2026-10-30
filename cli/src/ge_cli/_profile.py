@@ -18,6 +18,7 @@ from pathlib import Path
 
 from ge_core.harbor.scaffold import DEFAULT_VERIFIER_IMAGE, instruction_has_canary
 from ge_core.harbor.task_instruction import has_required_instruction
+from ge_core.human_review import resolve_human_review
 
 PROFILE_VERSION = "1"
 
@@ -47,9 +48,11 @@ def load_task_toml(task_dir: Path) -> dict:
     if not path.exists():
         raise FileNotFoundError(f"{path} not found -- is {task_dir} a task directory?")
     try:
-        return tomllib.loads(path.read_text(encoding="utf-8"))
+        config = tomllib.loads(path.read_text(encoding="utf-8"))
     except tomllib.TOMLDecodeError as exc:
         raise ValueError(f"{path} is not valid TOML: {exc}") from exc
+    resolve_human_review(config)
+    return config
 
 
 def profile_block(

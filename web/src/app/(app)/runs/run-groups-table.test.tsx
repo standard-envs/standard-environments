@@ -24,6 +24,11 @@ function analysisLaunchable() {
 
 // The names request has its own fetch-level test; here it answers from this map.
 vi.mock("@/data/person-names-client", () => ({ fetchPersonNames: vi.fn() }));
+// These groups have no captured review contract; the dedicated reader tests cover supported groups.
+vi.mock("@/data/human-reviews-client", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/data/human-reviews-client")>(),
+  fetchGroupHumanReviews: vi.fn(async (groupId: string) => ({ groupId, canReview: true, tasks: [] })),
+}));
 // The judge picker reads the vault and catalog and has its own tests; here it hands back one judge.
 vi.mock("@/components/trial-grading-retry-control", () => ({
   JudgePicker: ({ submitLabel, onSubmit }: { submitLabel: string; onSubmit: (judge: { env: Record<string, string>; judgeCredentialId?: string }) => void }) => (
@@ -153,6 +158,22 @@ it("renders partial evidence without treating provisional Harbor metrics as auth
   await waitFor(() =>
     expect(vi.mocked(fetch).mock.calls.at(-1)?.[0]).toContain("offset=50"),
   );
+});
+
+it("labels integrity groups by samples, models, and configured outputs", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue(
+      pageResponse(groupWire({
+        machine_measure_coverage: { execution_integrity: 24, task_score: 0 },
+      })),
+    ),
+  );
+  renderTable();
+
+  expect(await screen.findByText("4 samples × 2 models")).toBeInTheDocument();
+  expect(screen.getByText("24 configured outputs")).toBeInTheDocument();
+  expect(screen.queryByText("4 rounds · pass@4 enabled")).not.toBeInTheDocument();
 });
 
 it("shows a metadata line under a target for whatever the launch snapshot resolved (430)", async () => {

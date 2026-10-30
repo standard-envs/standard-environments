@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.leaderboard_serialization import public_configuration
 from ge_api.schemas import BenchmarkLeaderboardEvidence, BenchmarkLeaderboardRow
 from ge_api.services.leaderboard_usage import aggregate_usage
+from ge_api.services.machine_measure_roles import task_score_clause
 from ge_api.services.run_groups import canonical_run_group_digest
 
 
@@ -134,9 +135,16 @@ async def score_samples(
                 per_config.c.covered_tasks,
                 next_round.c.next_round_covered_tasks,
                 included.label("included"),
-                sa.func.avg(sa.case((included, indexed.c.reward)))
-                .over(partition_by=indexed.c.config_key)
-                .label("mean_score"),
+                sa.case(
+                    (
+                        sa.func.bool_and(task_score_clause(indexed)).over(
+                            partition_by=indexed.c.config_key
+                        ),
+                        sa.func.avg(sa.case((included, indexed.c.reward))).over(
+                            partition_by=indexed.c.config_key
+                        ),
+                    ),
+                ).label("mean_score"),
                 sa.func.count()
                 .filter(full_marks)
                 .over(partition_by=(indexed.c.config_key, indexed.c.task_key))
@@ -206,6 +214,10 @@ def leaderboard_row(
         counts[key] += count
         documents[key] = judge
     rounds = scored.rounds
+    measure_coverage = dict(
+        Counter(row.get("machine_result_role", "task_score") for row in scored.samples)
+    )
+    quality_population = not measure_coverage.get("execution_integrity")
     included = [row for row in scored.samples if row["included"]]
     return BenchmarkLeaderboardRow(
         configuration_id=configuration_id,
@@ -216,7 +228,8 @@ def leaderboard_row(
                 for key, count in sorted(counts.items())
             ],
         ),
-        mean_score=scored.mean_score,
+        mean_score=scored.mean_score if quality_population else None,
+        machine_measure_coverage=measure_coverage,
         completed_rounds=rounds,
         covered_tasks=scored.covered_tasks,
         task_count=len(task_keys),
@@ -228,7 +241,9 @@ def leaderboard_row(
                 for task in task_keys
             ],
             include_pass_at_1=include_pass_at_1,
-        ),
+        )
+        if quality_population
+        else {},
         evidence=[
             BenchmarkLeaderboardEvidence(
                 task_id=row["executed_task_id"],
@@ -245,6 +260,7 @@ def leaderboard_row(
                 group_id=round_group or UUID(row["round_pool"]),
                 round_number=row["sample_round"],
                 score=float(row["reward"]),
+                machine_result_role=row.get("machine_result_role", "task_score"),
                 included=row["included"],
                 completion_seconds=None,
             )

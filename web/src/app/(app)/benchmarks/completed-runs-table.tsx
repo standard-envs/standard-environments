@@ -323,8 +323,9 @@ export function CompletedRunsTable({
               retainedMetrics: evidence?.retained_metrics ?? null, costUsd: evidence?.cost_usd ?? null,
               inputTokens: evidence?.n_input_tokens, cachedTokens: evidence?.n_cache_tokens, outputTokens: evidence?.n_output_tokens,
             };
-            const run = grouped ? { ...first, skillOverlay: undefined, modelLoadSettings: undefined, modelParallelSlots: undefined, trialIds,
+            const run: Run = grouped ? { ...first, skillOverlay: undefined, modelLoadSettings: undefined, modelParallelSlots: undefined, trialIds,
               trialRewards: Object.assign({}, ...members.map((member) => member.trialRewards)),
+              trialMachineMeasures: Object.assign({}, ...members.map((member) => member.trialMachineMeasures)),
               reward: bestReward } : { ...first, reward: bestReward ?? first.reward };
             const expandable = count > 1 || expanded.has(groupKey);
             // Review: keep the trial projection beside the single shared column renderer.
@@ -334,7 +335,7 @@ export function CompletedRunsTable({
               const evidence = owner.trialSummaries?.[trialId] ?? details.summaries[trialId];
               const loaded = !owner.trialSummariesDeferred || trialId in details.summaries;
               return { trialId, detailsState: evidence ? "available" : loaded ? "unavailable" : "loading", run: {
-                ...owner, reward: evidence ? owner.trialRewards?.[trialId] ?? null : null,
+                ...owner, trialMachineMeasures: owner.trialMachineMeasures?.[trialId] ? { [trialId]: owner.trialMachineMeasures[trialId] } : {}, reward: evidence ? owner.trialRewards?.[trialId] ?? null : null,
                 startedAt: evidence?.started_at ?? null, finishedAt: evidence?.finished_at ?? null,
                 model: evidence?.model ?? null, agent: evidence ? `${evidence.agent}${evidence.agent_version ? ` ${evidence.agent_version}` : ""}` : null,
                 reasoningEfforts: evidence?.reasoning_efforts ?? [],
@@ -351,6 +352,8 @@ export function CompletedRunsTable({
               const date = child ? row.startedAt : row.startedAt ?? row.submittedAt;
               const runtime = elapsedLabel(row.startedAt, row.finishedAt);
               const queued = child ? null : elapsedLabel(row.submittedAt, row.startedAt);
+              const measures = Object.values(row.trialMachineMeasures ?? {});
+              const integrityCount = measures.filter((measure) => measure.role === "execution_integrity").length;
               return <tr key={trialId ?? "summary"} data-trial-row={child ? trialId : undefined}
                 className={`border-b border-border-soft align-top${child ? " bg-elev" : ""}`}>
                 <td className={`whitespace-nowrap py-2 pr-3 ${child ? "border-l-2 border-border pl-6" : "px-3"}`}>
@@ -392,7 +395,7 @@ export function CompletedRunsTable({
                   {runSkillOverlayLabel(row) ? <div>{runSkillOverlayLabel(row)}</div> : null}
                 </td>
                 <td className="px-3 py-2 text-muted">{child ? row.reasoningEfforts?.map((effort) => effortLabel(effort, row)).join(" + ") || "—" : runReasoningLabel(row)}</td>
-                <td className="px-3 py-2 text-ok">{row.reward?.toFixed(2) ?? "—"}{grades && grades > 1 ? <span className="text-muted"> · {grades} grades</span> : null}</td>
+                <td className="px-3 py-2 text-ok">{row.reward?.toFixed(2) ?? "—"}{integrityCount > 0 ? <span className="block text-muted">Execution integrity: {integrityCount}; machine task scores: {measures.length - integrityCount}</span> : null}{grades && grades > 1 ? <span className="text-muted"> · {grades} grades</span> : null}</td>
                 {child
                   ? ks.length > 0 ? <td className="px-3 py-2" colSpan={ks.length}>—</td> : null
                   : ks.map((k) => <td key={k} className="px-3 py-2" title="Solved runs (reward 1.0, or the dataset's pass measure) over every graded run of this configuration you may see.">

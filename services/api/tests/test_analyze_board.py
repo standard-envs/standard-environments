@@ -887,6 +887,7 @@ async def test_agent_failure_rate_leaves_platform_failures_out(session, users):
         "configs": ["c0"] * 3,
         "trials": [str(t.trial_id) for t in (scored, agent, platform)],
         "fclasses": [failure_class(r) if r else None for r in reasons],
+        "roles": ["task_score"] * 3,
         "run_keys": [m.key for m in STORED_METRICS if not m.graded],
         "primary": PREFERRED_REWARD_DIMENSION,
         "judge_kinds": sorted(JUDGE_KINDS),

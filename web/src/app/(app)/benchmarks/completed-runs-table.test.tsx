@@ -937,3 +937,13 @@ it("links a run's task to the one task page", () => {
   renderTable(<CompletedRunsTable ariaLabel="With task" runs={[run({ taskId: "task-1", taskName: "task-one" })]} showTask />);
   expect(screen.getByRole("link", { name: "task-one" })).toHaveAttribute("href", "/tasks/task-1");
 });
+
+it("keeps raw integrity rewards labelled separately from numeric task scores", () => {
+  renderTable(<CompletedRunsTable ariaLabel="Machine roles" runs={[run({
+    reward: 1, trialIds: ["technical"], trialRewards: { technical: 1 },
+    trialMachineMeasures: { technical: { source: "machine", role: "execution_integrity", label: "Execution integrity", value: 1, status: "scored", solved: true, quality_value: null, context_origin: "captured_group" } },
+  })]} />);
+  expect(screen.getByText("Execution integrity: 1; machine task scores: 0")).toBeVisible();
+  expect(screen.getByText("1.00")).toBeVisible();
+  expect(screen.queryByRole("columnheader", { name: /^pass@/ })).not.toBeInTheDocument();
+});

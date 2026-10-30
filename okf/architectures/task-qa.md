@@ -1185,3 +1185,11 @@ returns to task-only context; the picker height is capped to leave the transcrip
 ## Compute usage metering (2026-10-18)
 
 Each Task QA generation is one compute usage attempt (`task_qa:<session>:<generation>`), recorded with the plugin job's template shape before `:run` and closed from the execution's own times; Settings gains the owner-only Compute usage section beside People (`compute-usage-metering.md`).
+
+## Trial machine-measure labels (2026-10-30)
+
+Trial list and detail responses include a `machine_measure` projection. Legacy
+trials default to the `task_score` role; captured execution-integrity trials keep
+the raw machine value, carry the `Execution integrity` label and expose no
+`quality_value`. Task Runs and the verifier panel distinguish that technical
+measure from task quality.

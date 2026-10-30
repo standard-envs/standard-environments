@@ -1,3 +1,4 @@
+import { machineMeasureSchema } from "@/lib/machine-measure";
 import { retainedMetricsSchema } from "@/lib/retained-metrics";
 /**
  * The API seam.
@@ -247,6 +248,7 @@ export const trialWireSchema = z.object({
   // The summary score both reads send; null when nothing scored (TrialRead.reward).
   reward: z.number().nullable().optional().default(null),
   reward_dimension: z.string().nullable().optional().default(null),
+  machine_measure: machineMeasureSchema.nullable().optional(),
   // Whether the task's pass measure marks the trial solved (TrialRead.solved).
   solved: z.boolean().nullable().optional().default(null),
   // The LIST endpoint (`GET /trials?task_id=`) omits rewards entirely; only
@@ -668,7 +670,8 @@ export function requestErrorDetail(
     | "Skill2Env"
     | "Skill overlay"
     | "Repository"
-    | "Grading retry",
+    | "Grading retry"
+    | "Human review",
 ): string {
   if (!payload || typeof payload !== "object" || !("detail" in payload)) {
     return `${subject} request failed with HTTP ${status}`;

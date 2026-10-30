@@ -294,13 +294,14 @@ export async function projectRunObservability({ groupId, group, rows, records, k
       const failed = trial.attempt_outcome === "failed" || Boolean(trial.attempt_failure) || Boolean(trial.exception_type) || trial.rewards.some((r) => r.status === "errored") || (!scored && job.status === "failed");
       const seconds = trial.started_at && trial.finished_at ? (Date.parse(trial.finished_at) - Date.parse(trial.started_at)) / 1000 : null;
       // Quality is what the grader recorded, each scored dimension under its own name; nothing is derived.
-      const quality = Object.fromEntries(trial.rewards.filter((r) => r.status === "scored" && r.value != null && r.dimension !== "reward").map((r) => [`reward:${r.dimension}`, r.value]));
+      const quality = Object.fromEntries(trial.rewards.filter((r) => trial.machine_measure?.role !== "execution_integrity" && r.status === "scored" && r.value != null && r.dimension !== "reward").map((r) => [`reward:${r.dimension}`, r.value]));
       const payload = payloadDetail(trial.harbor_payload);
       const retained = trial.retained_metrics;
       return { ...base, execution_id: id, trial_id: id, task_id: trial.task_id ?? base.task_id, task_name: trial.task_name,
         harness: target?.harness ?? trial.agent_name, model: target?.modelName ?? trial.model_name,
         configuration: { ...base.configuration, ...Object.fromEntries(configurationFields.flatMap((key) => trial[key] != null ? [[key, trial[key]]] : [])) },
         started_at: trial.started_at, finished_at: trial.finished_at,
+        machine_measure: trial.machine_measure,
         outcome: failed ? "failed" : scored ? "scored" : "ungraded", reward: trial.reward ?? null, solved: trial.solved ?? null,
         criteria: trial.criterion_results.filter((c) => c.status === "scored").map((c) => ({ dimension: c.dimension, criterion_id: c.criterion_id, name: c.criterion_name ?? c.criterion_id, score: c.score, ...(c.description ? { description: c.description } : {}) })),
         rewards: Object.fromEntries(trial.rewards.map((r) => [r.dimension, r.value])),

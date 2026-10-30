@@ -221,3 +221,10 @@ def test_prepare_points_the_brief_at_per_source_files(tmp_path):
     assert (out / "raw" / "sources" / "b" / "SUMMARY.md").read_text() == "# Candidate analysis\n"
     assert (out / "raw" / "sources" / "a" / "recommendations.json").read_text() == ('{"schema": 1, "suggestions": []}')
     assert (out / "raw" / "comparison.json").is_file()
+
+
+def test_integrity_reward_is_raw_evidence_without_quality_delta():
+    """A captured technical one has no comparative mean, while legacy values remain numeric."""
+    technical = {**entry("writing", 1), "machine_measure": {"role": "execution_integrity", "value": 1}}
+    assert ra_compare.means([technical]) == {}
+    assert ra_compare.means([technical, entry("numeric", 0.4)])["numeric"]["mean"] == 0.4

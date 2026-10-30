@@ -110,6 +110,13 @@ def test_compile_rejects_invalid_source_toml() -> None:
         compile_task_toml("[task\n", [])
 
 
+def test_compile_rejects_invalid_recognized_human_review_metadata() -> None:
+    """Authoring cannot save a task with a malformed recognized review opt-out."""
+    source = SOURCE + "\n[metadata.ge]\nhuman_review_enabled = 1\n"
+    with pytest.raises(AuthoringCompileError, match="human_review_enabled"):
+        compile_task_toml(source, [])
+
+
 def test_authoring_path_policy() -> None:
     for path in (
         "instruction.md",

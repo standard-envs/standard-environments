@@ -6,7 +6,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -197,7 +197,7 @@ def _selection(
 ) -> dict[str, Any]:
     """The configurations and trials leaderboard rows count, under short keys: a
     complete row's included attempts, and every attempt of an incomplete one."""
-    configs, trials, trial_runs, complete, meta = [], [], [], [], []
+    configs, trials, trial_runs, complete, meta, roles = [], [], [], [], [], []
     runs: set[UUID] = set()
     digests: dict[str, str] = {}
     tasks: set[UUID] = set()
@@ -231,11 +231,13 @@ def _selection(
             if finished and not evidence.included:
                 continue
             configs.append(key)
+            roles.append(evidence.machine_result_role)
             trials.append(str(evidence.trial_id))
             trial_runs.append([str(evidence.group_id), str(evidence.job_id)])
             runs.add(evidence.group_id)
     return {
         "configs": configs,
+        "roles": roles,
         "trials": trials,
         "trial_runs": trial_runs,
         "runs": sorted(runs),
@@ -248,7 +250,7 @@ def _selection(
 
 async def _failed_attempts(
     session: AsyncSession, source: BoardSource, chosen: dict[str, Any]
-) -> list[tuple[str, str, list[str]]]:
+) -> list[tuple[str, str, list[str], str]]:
     """The errored attempts the run scores count, as (key, trial, [round pool, job]), of
     the counted configurations in the runs and task versions their samples come from."""
     if not chosen["digests"] or not chosen["runs"]:
@@ -260,7 +262,11 @@ async def _failed_attempts(
     # Errors only: a failed job's scored sibling, which it also left out, is none.
     query = (
         sa.select(
-            failed.c.config_digest, failed.c.trial_id, failed.c.round_pool, Trial.job_id
+            failed.c.config_digest,
+            failed.c.trial_id,
+            failed.c.round_pool,
+            Trial.job_id,
+            failed.c.machine_result_role,
         )
         .join(TrialOutcome, TrialOutcome.trial_id == failed.c.trial_id)
         .join(Trial, Trial.trial_id == failed.c.trial_id)
@@ -277,8 +283,8 @@ async def _failed_attempts(
         )
     rows = await session.execute(query)
     return [
-        (chosen["digests"][digest], str(trial), [pool, str(job)])
-        for digest, trial, pool, job in rows
+        (chosen["digests"][digest], str(trial), [pool, str(job)], role)
+        for digest, trial, pool, job, role in rows
     ]
 
 
@@ -306,8 +312,9 @@ async def _document(
     leaderboard rows count and their configurations' errored attempts."""
     chosen = _selection(items, incomplete)
     # The leaderboard samples only graded attempts; the outcome tables count failures.
-    for key, trial, pool in await _failed_attempts(session, source, chosen):
+    for key, trial, pool, role in await _failed_attempts(session, source, chosen):
         chosen["configs"].append(key)
+        chosen["roles"].append(role)
         chosen["trials"].append(trial)
         chosen["trial_runs"].append(pool)
     trials = chosen["trials"]
@@ -328,6 +335,7 @@ async def _document(
     }
     params = {
         "configs": chosen["configs"],
+        "roles": chosen["roles"],
         "trials": trials,
         "fclasses": [classes.get(t) for t in trials],
         "complete": chosen["complete"],
@@ -343,7 +351,10 @@ async def _document(
         "group": group,
         "configurations": chosen["meta"],
         "metrics": [_described(m) for m in STORED_METRICS],
+        "machine_measure_coverage": dict(Counter(chosen["roles"])),
     }
+    machine_rows = await session.execute(sa.text(q.MACHINE_MEASURES), params)
+    document["machine_measures"] = [dict(row._mapping) for row in machine_rows]
     for name, sql in q.DESCRIPTIVE:
         result = await session.execute(sa.text(sql), params)
         document[name] = [dict(row._mapping) for row in result]

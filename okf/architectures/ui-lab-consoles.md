@@ -589,3 +589,7 @@ Task and workspace reads expose `can_run` separately from visibility. The task p
 
 Web regression fixtures supply authorized trial detail before transcript and association reads, including run ownership for GE Analyze.
 Benchmark tests distinguish cached completed snapshots from paged incomplete progress; Task QA fixtures return the grouped evidence-choices contract.
+
+The shared Task Runs table uses the trial's `machine_measure.label` below its raw
+machine value. `Execution integrity` remains technical evidence and is not shown
+as a task-quality score.

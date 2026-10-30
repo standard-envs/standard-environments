@@ -104,6 +104,7 @@ def _terminal_worker(order, outcome_status):
         poll=AsyncMock(return_value=outcome),
         _retire_live_if_terminal=lambda job, result: None,
         _save_trial_metrics=AsyncMock(side_effect=lambda job_id: order.append("save")),
+        prepare_human_reviews=AsyncMock(),
     )
 
 

@@ -56,6 +56,7 @@ from ge_api.services.runs import (
     read_trial_summaries,
     run_read,
 )
+from ge_api.services.score_state import family_states
 from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
 
@@ -230,6 +231,7 @@ async def list_graded_runs_by_tasks_route(
         async with asyncio.timeout(_GRADED_RUN_BATCH_DEADLINE_SECONDS):
             # Queue before the first read so waiting requests hold no DB connection.
             async with principal_slot, _GRADED_RUN_BATCH_PROCESS_SLOTS:
+                states = await family_states(session, body.task_ids)
                 pages = await list_graded_runs_by_tasks(
                     session,
                     principal,
@@ -241,6 +243,7 @@ async def list_graded_runs_by_tasks_route(
                     session,
                     principal,
                     {task_id: pages[task_id][0] for task_id in body.task_ids},
+                    states=states,
                 )
     except TimeoutError as exc:
         raise HTTPException(

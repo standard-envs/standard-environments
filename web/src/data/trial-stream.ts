@@ -1,3 +1,4 @@
+import { machineMeasureSchema } from "@/lib/machine-measure";
 import { retainedMetricsSchema } from "@/lib/retained-metrics";
 import type { Credential } from "@/contracts";
 import type {
@@ -1438,6 +1439,7 @@ export async function fetchTrialVerifier(
   return {
     trialId,
     gradingType,
+    machineMeasure: z.object({ machine_measure: machineMeasureSchema.nullable().optional() }).safeParse(detailPayload).data?.machine_measure,
     reward,
     rewardDetails: mergeRewardDetails(
       details.details,
