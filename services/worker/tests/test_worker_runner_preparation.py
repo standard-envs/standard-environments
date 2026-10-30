@@ -526,8 +526,7 @@ def publication_visibility(preparation, preparation_clock, monkeypatch, request)
     digest = client.runner_image_result.return_value
 
     def set_reasons(after):
-        """Start the next scheduled look after clearing the shared probe verdict."""
-        getattr(service, "_runner_probe_verdicts", {}).clear()
+        """Script the probe answers the next look reads."""
         before = "runner_image_behind_contract: old"
         runner._probe_mock.side_effect = [before, after[0] if after else None]
 

@@ -1,4 +1,4 @@
-"""Queued exact-digest checks share probes without borrowing another image's proof."""
+"""A phase boundary probes its recovered exact image afresh before using it."""
 
 import asyncio
 
@@ -8,14 +8,11 @@ pytest_plugins = ["test_worker_runner_preparation"]
 
 
 async def test_running_recovered_image_awaits_a_fresh_probe(preparation):
-    """Running preparation waits for fresh metadata despite queued cached success."""
+    """Running preparation waits for a fresh registry read of its stored digest."""
     service, job, runner, client, session, _ = preparation
     digest = client.runner_image_result.return_value
     job.runner_image_digest = digest
     job.status = RunStatus.RUNNING
-    service._runner_probe_verdicts = {
-        (id(runner), digest): (asyncio.get_running_loop().time() + 1, [], digest)
-    }
     entered, release = asyncio.Event(), asyncio.Event()
 
     async def blocked(*, refresh):
@@ -38,4 +35,3 @@ async def test_running_recovered_image_awaits_a_fresh_probe(preparation):
     finally:
         release.set()
         await asyncio.gather(caller, return_exceptions=True)
-
