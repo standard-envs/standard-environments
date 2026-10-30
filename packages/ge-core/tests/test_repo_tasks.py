@@ -1,5 +1,5 @@
-"""Committed eval tasks found in a git tree and packed as the bundle store reads them,
-against tree bodies recorded from GitHub on 2026-10-10."""
+"""Committed eval tasks and their files found in a git tree, and the pointers that name
+stored files, against tree bodies recorded from GitHub on 2026-10-10."""
 
 from __future__ import annotations
 

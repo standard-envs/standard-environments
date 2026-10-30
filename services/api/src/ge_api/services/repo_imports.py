@@ -547,9 +547,10 @@ async def _keep_copy(
         key = (copied.stored.digest, copied.stored.size_bytes)
         await record_verdicts(session, rules, {key: copied.flagged})
     if copied.verified:
-        # Review note (PR 1288): blobs over the prompt cap are kept too; a prompt read
-        # of one serves the kept copy, where main streamed the same bytes from GitHub
-        # (`committed_blob`), so no read was refused before or is now.
+        # Review note (PR 1288): every verified blob is kept, a refused folder's too; an
+        # accepted folder keeps the same bytes as a version, and deleting the source
+        # drops the rows. A prompt read of a blob over the cap serves this copy where
+        # main streamed it from GitHub (`committed_blob`), so none is newly refused.
         await record_blob(session, source.source_id, entry.sha, copied.stored)
     else:
         # Imported as read, as before; never kept, so nothing reuses it.
