@@ -198,6 +198,13 @@ The runs table labels another user's linked trial as shared. An unlinked activit
 
 Runs-page headers omit internal SPEC badges, and run-group concurrency copy omits the subscription-setting parenthetical.
 
+Global Runs and public/custom benchmark Runs tabs share four-item scroll viewports for
+individual runs and in-progress benchmark, task and run lists. Each archive run includes
+its diagnostic row in its measured height; headers stay visible and page controls remain
+outside the viewport. Page and filter changes start at the top. Void/failed trial links in
+child-job and execution-lineage details use the same four-item limit, retaining every link.
+Main task/catalog lists and Analyze views keep their existing behavior.
+
 Harbor reports a job as succeeded when its pipeline ran. That is not the same
 as "the agent answered and the grader judged it". Ticket 166 introduced one
 classification, decided once at ingest and read everywhere else, so the run

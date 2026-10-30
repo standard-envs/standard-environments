@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 
+import { FourRowScroll } from "@/components/four-row-scroll";
 import { UnavailablePanel } from "@/components/unavailable-panel";
 import { Chip } from "@/components/ui/chip";
 import { useActiveRuns } from "@/data/runs-hooks";
@@ -79,6 +80,7 @@ export function groupRunsByBenchmark(
     .sort((a, b) => a.key.localeCompare(b.key));
 }
 
+/** Group active runs into independently scrollable benchmark, task, and run lists. */
 export function RunsActivity({
   devUserId,
   scope = {},
@@ -118,10 +120,13 @@ export function RunsActivity({
           Nothing is running right now.
         </p>
       ) : (
-        <div className="grid gap-2 px-3.5 pb-3">
+        <div className="px-3.5 pb-3">
+          <FourRowScroll label="In-progress benchmarks" rowSelector=":scope > div > [data-active-benchmark]">
+          <div className="grid gap-2">
           {groups.map((group) => (
             <div
               key={group.key}
+              data-active-benchmark
               className="surface-card overflow-hidden"
             >
               <header className="flex items-center gap-2 border-b border-border-soft bg-elev px-3 py-1.5">
@@ -133,20 +138,32 @@ export function RunsActivity({
                   {group.count} in flight
                 </span>
               </header>
+              <FourRowScroll label={`${group.key} tasks`} rowSelector=":scope > div > [data-active-task]">
+              {/* Review: FourRowScroll observes this wrapper's natural height as task rows change.
+                  Its capped viewport can keep the same height while the rows grow or shrink. */}
+              <div>
               {group.tasks.map((task) => (
-                <div key={task.key} className="border-b border-border-soft last:border-b-0">
+                <div key={task.key} data-active-task className="border-b border-border-soft last:border-b-0">
                   <div className="px-3 pt-2 font-mono text-[11.5px] text-muted">
                     {task.label}
                   </div>
-                  <ul className="px-3 pb-2">
+                  <div className="px-3 pb-2">
+                  <FourRowScroll label={`${task.label} active runs`} rowSelector=":scope > ul > li">
+                  <ul>
                     {task.runs.map((run) => (
                       <ActiveRunRow key={run.jobId} run={run} devUserId={devUserId} />
                     ))}
                   </ul>
+                  </FourRowScroll>
+                  </div>
                 </div>
               ))}
+              </div>
+              </FourRowScroll>
             </div>
           ))}
+          </div>
+          </FourRowScroll>
         </div>
       )}
     </section>

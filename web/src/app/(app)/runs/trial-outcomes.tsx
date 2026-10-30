@@ -1,5 +1,6 @@
 import Link from "next/link";
 
+import { FourRowScroll } from "@/components/four-row-scroll";
 import type { TrialOutcomeCounts, VoidTrial } from "@/data/run-groups-client";
 
 /** The non-empty outcome classes of a task or job, e.g. "3 scored · 2 void". */
@@ -15,7 +16,9 @@ export function outcomeSummary(counts: TrialOutcomeCounts | undefined): string {
 export function VoidTrialLinks({ trials }: { readonly trials: readonly VoidTrial[] }) {
   if (trials.length === 0) return null;
   return (
-    <ul aria-label="Void trials" className="mt-0.5 grid gap-0.5 text-[10.5px]">
+    <div className="mt-0.5">
+    <FourRowScroll label="Void trials" rowSelector=":scope > ul > li">
+    <ul aria-label="Void trials" className="grid gap-0.5 text-[10.5px]">
       {trials.map((trial) => (
         <li key={trial.trialId} className="flex flex-wrap gap-2">
           <Link href={`/trials/${trial.trialId}`} className="text-warn hover:underline">
@@ -30,5 +33,7 @@ export function VoidTrialLinks({ trials }: { readonly trials: readonly VoidTrial
         </li>
       ))}
     </ul>
+    </FourRowScroll>
+    </div>
   );
 }

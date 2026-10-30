@@ -4,8 +4,9 @@ import { retainedCostLabel } from "@/lib/retained-metrics";
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
+import { FourRowScroll } from "@/components/four-row-scroll";
 import { UnavailablePanel } from "@/components/unavailable-panel";
 import { Button } from "@/components/ui/button";
 import { Chip, type ChipProps } from "@/components/ui/chip";
@@ -82,6 +83,7 @@ const SORTABLE: readonly SortableColumn[] = [
   { key: "submitted_at", label: "Submitted" },
 ];
 
+/** List server-filtered runs with paging controls outside the four-run viewport. */
 export function RunsTable({
   devUserId,
   scope = {},
@@ -109,6 +111,7 @@ export function RunsTable({
   const [sort, setSort] = useState<RunSort>("submitted_at");
   const [order, setOrder] = useState<RunSortOrder>("desc");
   const [offset, setOffset] = useState(0);
+  const viewportRef = useRef<HTMLDivElement>(null);
 
   /** Every narrowing returns to the first page; see `BenchmarkDetail.filter`. */
   function narrow(apply: () => void) {
@@ -142,6 +145,10 @@ export function RunsTable({
   const agentRetry = useRetryAgentRun();
 
   const page = runs.data;
+  const viewportKey = JSON.stringify([scope, search, status, since, mineOnly, sort, order, offset, page?.offset]);
+  useEffect(() => {
+    if (viewportRef.current) viewportRef.current.scrollTop = 0;
+  }, [viewportKey]);
   const shown = page ? page.items.length : 0;
   const window =
     page && shown > 0 ? `${page.offset + 1}–${page.offset + shown}` : "0";
@@ -238,8 +245,9 @@ export function RunsTable({
         </p>
       ) : (
         <>
+          <FourRowScroll label={title} viewportRef={viewportRef} rowSelector="tr[data-run-row]" rowHeight={runRowHeight}>
           <table className="w-full border-collapse text-[12.5px]">
-            <thead>
+            <thead className="sticky top-0 z-10 bg-panel">
               <tr className="border-b border-border-soft text-left">
                 <SortHeader
                   column={SORTABLE[0]!}
@@ -289,6 +297,7 @@ export function RunsTable({
               ))}
             </tbody>
           </table>
+          </FourRowScroll>
 
           <nav
             aria-label="Run pages"
@@ -311,6 +320,15 @@ export function RunsTable({
       )}
     </section>
   );
+}
+
+/** Include each diagnostic row with the logical run it follows. */
+function runRowHeight(row: HTMLElement): number {
+  let height = row.getBoundingClientRect().height;
+  for (let next = row.nextElementSibling; next instanceof HTMLElement && !next.hasAttribute("data-run-row"); next = next.nextElementSibling) {
+    height += next.getBoundingClientRect().height;
+  }
+  return height;
 }
 
 function SortHeader({
@@ -382,6 +400,7 @@ function RunRow({
   return (
     <>
       <tr
+        data-run-row
         className={cn(
           "border-b border-border-soft",
           href ? "cursor-pointer hover:bg-elev" : null,

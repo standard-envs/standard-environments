@@ -1,0 +1,56 @@
+- note: "okf/architectures/run-submission.md"
+  by: "codex/long-result-lists"
+  at: "2026-10-30T10:57:25Z"
+  kind: reread
+  status: pass
+  method: "Read the run-group presentation paragraph against RunGroupsTable, BenchmarkRuns and FourRowScroll; other sections were not re-read."
+  details: "Benchmark run groups and retained Harbor aggregates now use measured four-row scroll regions; deep links lead the page and paging resets on both requested and returned offsets."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/long-result-lists"
+  at: "2026-10-30T10:57:26Z"
+  kind: reread
+  status: pass
+  method: "Read Result presentation and the void-trial paragraph against RunsSurface, RunsActivity, RunsTable and VoidTrialLinks; other sections were not re-read."
+  details: "Runs archive, nested live activity collections and void/failed trial links use measured four-item scroll viewports; diagnostic rows stay with their run and filters/paging reset scroll."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/long-result-lists"
+  at: "2026-10-30T10:57:26Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for run-submission, Runs, four and trial; these notes are named because run-submission changed its Runs presentation paragraph. Their bodies were not otherwise re-read."
+  details: "Runs-only scrolling changes no Task QA behavior, Temporal workflow or worker-loop behavior."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/long-result-lists"
+  at: "2026-10-30T10:57:26Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for run-submission, Runs, four and trial; these notes are named because run-submission changed its Runs presentation paragraph. Their bodies were not otherwise re-read."
+  details: "Runs-only scrolling changes no Task QA behavior, Temporal workflow or worker-loop behavior."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/long-result-lists"
+  at: "2026-10-30T10:57:26Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for run-submission, Runs, four and trial; these notes are named because run-submission changed its Runs presentation paragraph. Their bodies were not otherwise re-read."
+  details: "Runs-only scrolling changes no Task QA behavior, Temporal workflow or worker-loop behavior."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/long-result-lists"
+  at: "2026-10-30T11:16:48Z"
+  kind: reread
+  status: pass
+  method: "Read the scroll reset effect and pinned-group controls in RunGroupsTable against the Runs presentation paragraph; other sections were not re-read."
+  details: "Requested and returned page offsets reset the existing viewport in place, preserving pinned-group disclosure, lineage, judge and retry state; the collapsed-group regression failed before and passed after this fix."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/long-result-lists"
+  at: "2026-10-30T11:37:02Z"
+  kind: reread
+  status: pass
+  method: "Read RunGroupsTable held-row scope, settled response handling and loading branch against the presentation paragraph and delayed response tests; other sections were not re-read."
+  details: "Linked rows survive pending list/detail transitions in either completion order; retained fallback clears across viewer/source/group changes and settled refusal or source mismatch. Two timing regressions failed before the fix; eight timing/boundary cases and all 75 run-group tests pass."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/long-result-lists"
+  at: "2026-10-30T12:16:44Z"
+  kind: reread
+  status: pass
+  method: "Read the run-group viewport reset effect, source identity and cached-page regressions against the Runs presentation paragraph; other sections were not re-read."
+  details: "Viewer, benchmark source kind and source ID changes reset the existing viewport even when cached page offsets match. Three cached-page cases failed before the fix and passed after it; all 78 run-group tests pass."

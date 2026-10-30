@@ -5,7 +5,7 @@ import { retainedCostLabel } from "@/lib/retained-metrics";
 
 import Link from "next/link";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { useIdentity } from "@/lib/identity";
 import { AnalyzeControl } from "@/components/analyze-control";
@@ -83,8 +83,13 @@ export function RunGroupsTable({
   initialGroupId?: string;
 }) {
   const [offset, setOffset] = useState(0);
+  const viewportRef = useRef<HTMLDivElement>(null);
+  const scopeKey = sourceKey(source);
   const page = { limit: 50, offset } as const;
   const groups = useRunGroups(devUserId, source, page);
+  useEffect(() => {
+    if (viewportRef.current) viewportRef.current.scrollTop = 0;
+  }, [devUserId, scopeKey, offset, groups.data?.offset]);
   const pageItems = groups.data?.items ?? [];
   const pinnedGroupId =
     initialGroupId &&
@@ -94,12 +99,26 @@ export function RunGroupsTable({
   const pinnedGroup = useRunGroup(devUserId, pinnedGroupId);
   const pinnedGroupMatchesDataset =
     pinnedGroup.data !== undefined && groupBelongsTo(pinnedGroup.data, source);
-  const visibleItems =
-    pinnedGroup.data &&
-    pinnedGroupMatchesDataset &&
-    !pageItems.some((group) => group.groupId === pinnedGroup.data?.groupId)
-      ? [pinnedGroup.data, ...pageItems]
-      : pageItems;
+  const currentLinkedGroup =
+    pageItems.find((group) => group.groupId === initialGroupId) ??
+    (!pinnedGroup.error && pinnedGroupMatchesDataset ? pinnedGroup.data : undefined);
+  const linkedScope = JSON.stringify([devUserId, scopeKey, initialGroupId]);
+  const [heldLinkedGroup, setHeldLinkedGroup] = useState<{
+    scope: string;
+    group: RunGroup | undefined;
+  }>({ scope: linkedScope, group: currentLinkedGroup });
+  // Keep the authorized row mounted while its detail loads; settled responses replace or clear it.
+  const linkedGroup = currentLinkedGroup ?? (
+    heldLinkedGroup.scope === linkedScope && pinnedGroup.isPending
+      ? heldLinkedGroup.group
+      : undefined
+  );
+  if (heldLinkedGroup.scope !== linkedScope || heldLinkedGroup.group !== linkedGroup) {
+    setHeldLinkedGroup({ scope: linkedScope, group: linkedGroup });
+  }
+  const visibleItems = linkedGroup
+    ? [linkedGroup, ...pageItems.filter((group) => group.groupId !== linkedGroup.groupId)]
+    : pageItems;
   // One names request for the page's distinct owners; an account id is never printed.
   const owners = usePersonNames(visibleItems.map((group) => group.submittedBy));
   // Anyone who can see a group adds a judge to it (principal, 2026-10-23).
@@ -153,7 +172,7 @@ export function RunGroupsTable({
           {groups.error.message}
         </p>
       ) : null}
-      {groups.data === undefined && pinnedGroup.data === undefined && !groups.error ? (
+      {groups.data === undefined && visibleItems.length === 0 && !groups.error ? (
         <p className="p-4 font-mono text-[11.5px] text-faint">loading…</p>
       ) : visibleItems.length === 0 ? (
         groups.data ? (
@@ -163,8 +182,9 @@ export function RunGroupsTable({
         ) : null
       ) : (
         <>
+          <FourRowScroll label="Run groups" viewportRef={viewportRef}>
           <table className="w-full border-collapse text-[12.5px]">
-          <thead>
+          <thead className="sticky top-0 z-10 bg-panel">
             <tr className="border-b border-border-soft text-left">
               <th className="px-3.5 py-2">
                 <input
@@ -212,6 +232,7 @@ export function RunGroupsTable({
             ))}
           </tbody>
           </table>
+          </FourRowScroll>
           {groups.data && groups.data.total > groups.data.limit ? (
             <div className="flex items-center justify-end gap-2 px-3.5 py-2 font-mono text-[11px] text-faint">
               <span>
@@ -513,39 +534,49 @@ function GroupRow({
                   : "Harbor metrics not available"}
               </span>
             ) : (
-              group.harborAggregates.map((aggregate) => (
-                <div key={`${aggregate.jobId}:${aggregate.evalName}`}>
-                  <div
-                    className="flex flex-wrap gap-2 text-muted"
-                    aria-label={`Harbor aggregate for ${taskLabel(aggregate.taskId)}, eval ${aggregate.evalName}, job ${aggregate.jobId.slice(0, 8)}`}
-                  >
-                    <Link
-                      href={`/tasks/${aggregate.taskId}`}
-                      className="hover:underline"
+              <FourRowScroll
+                label={`Harbor metrics of group ${group.groupId.slice(0, 8)}`}
+                rowSelector="div[data-aggregate-row]"
+              >
+                <div className="grid gap-1.5">
+                  {group.harborAggregates.map((aggregate, aggregateIndex) => (
+                    <div
+                      key={`${aggregate.jobId}:${aggregate.evalName}`}
+                      data-aggregate-row={aggregateIndex}
                     >
-                      {taskLabel(aggregate.taskId)}
-                    </Link>
-                    <span>{aggregate.evalName}</span>
-                    <span>job {aggregate.jobId.slice(0, 8)}</span>
-                  </div>
-                  {aggregate.metrics.map((metrics, index) => (
-                    <div key={index} className="flex flex-wrap gap-2">
-                      {Object.entries(metrics).map(([dimension, value]) => (
-                        <span key={dimension}>{dimension} {value}</span>
+                      <div
+                        className="flex flex-wrap gap-2 text-muted"
+                        aria-label={`Harbor aggregate for ${taskLabel(aggregate.taskId)}, eval ${aggregate.evalName}, job ${aggregate.jobId.slice(0, 8)}`}
+                      >
+                        <Link
+                          href={`/tasks/${aggregate.taskId}`}
+                          className="hover:underline"
+                        >
+                          {taskLabel(aggregate.taskId)}
+                        </Link>
+                        <span>{aggregate.evalName}</span>
+                        <span>job {aggregate.jobId.slice(0, 8)}</span>
+                      </div>
+                      {aggregate.metrics.map((metrics, index) => (
+                        <div key={index} className="flex flex-wrap gap-2">
+                          {Object.entries(metrics).map(([dimension, value]) => (
+                            <span key={dimension}>{dimension} {value}</span>
+                          ))}
+                        </div>
                       ))}
+                      {Object.keys(aggregate.passAtK).length === 0 ? (
+                        <span>pass@k not available</span>
+                      ) : (
+                        <div className="flex flex-wrap gap-2">
+                          {Object.entries(aggregate.passAtK).map(([k, value]) => (
+                            <span key={k}>pass@{k} {value}</span>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   ))}
-                  {Object.keys(aggregate.passAtK).length === 0 ? (
-                    <span>pass@k not available</span>
-                  ) : (
-                    <div className="flex flex-wrap gap-2">
-                      {Object.entries(aggregate.passAtK).map(([k, value]) => (
-                        <span key={k}>pass@{k} {value}</span>
-                      ))}
-                    </div>
-                  )}
                 </div>
-              ))
+              </FourRowScroll>
             )}
             {group.comparisonFingerprint == null ? null : (
               <section className="mt-2 rounded border border-border-soft p-2">

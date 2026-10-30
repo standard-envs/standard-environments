@@ -1,0 +1,124 @@
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { beforeEach, expect, it, vi } from "vitest";
+
+import type { Run, RunPage } from "@/data/runs-client";
+import * as hooks from "@/data/runs-hooks";
+
+import { RunsActivity } from "./runs-activity";
+import { RunsTable } from "./runs-table";
+import { VoidTrialLinks } from "./trial-outcomes";
+
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
+vi.mock("@/components/run-delete", () => ({ RunDeleteMenu: () => null }));
+vi.mock("@/data/runs-hooks", () => ({
+  useRuns: vi.fn(), useActiveRuns: vi.fn(),
+  useCancelRun: () => ({ cancel: vi.fn(), pendingIds: new Set(), errors: new Map() }),
+  useRetryAgentRun: () => ({ retry: vi.fn(), pendingIds: new Set(), errors: new Map() }),
+}));
+
+/** A run with the nullable fields the list API returns in production. */
+function run(index: number, overrides: Partial<Run> = {}): Run {
+  return {
+    jobId: `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`,
+    taskId: `10000000-0000-4000-8000-${String(index).padStart(12, "0")}`,
+    taskName: `task-${index}`, taskVersion: null, org: "example", dataset: "example/bench-1",
+    agent: "codex", model: "gpt-5.4", status: "succeeded", cancelRequestedAt: null,
+    reward: 1, costUsd: 0.36, lastError: null, failureStage: null, failureReason: null,
+    failureRetryable: null, retryOfJobId: null, retryOfTrialId: null, replacedByJobId: null,
+    replacedByJobStatus: null, submittedAt: "2026-10-30T12:00:00Z", startedAt: null,
+    finishedAt: null, submittedBy: "viewer", trialIds: [`20000000-0000-4000-8000-${String(index).padStart(12, "0")}`],
+    ...overrides,
+  };
+}
+
+/** Keep every returned row and the server's pagination metadata. */
+function page(items: readonly Run[], offset = 0): RunPage {
+  return { items, total: items.length, limit: 50, offset };
+}
+
+beforeEach(() => {
+  vi.mocked(hooks.useRuns).mockReturnValue({ data: page([]), error: null } as ReturnType<typeof hooks.useRuns>);
+  vi.mocked(hooks.useActiveRuns).mockReturnValue({ data: page([]), error: null } as ReturnType<typeof hooks.useActiveRuns>);
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    const height = this.tagName === "THEAD" ? 30
+      : this.tagName === "TR" ? (this.hasAttribute("data-run-row") ? 40 : 25)
+        : this.hasAttribute("data-active-benchmark") ? 300
+          : this.hasAttribute("data-active-task") ? 170 : this.tagName === "LI" ? 32 : 0;
+    return { height } as DOMRect;
+  });
+  const computedStyle = window.getComputedStyle;
+  vi.spyOn(window, "getComputedStyle").mockImplementation((element) => {
+    const style = computedStyle(element);
+    Object.defineProperty(style, "rowGap", { value: element.classList.contains("gap-2") ? "8px" : element.classList.contains("gap-0.5") ? "2px" : "0px" });
+    return style;
+  });
+});
+
+/** Diagnostic table rows belong to their run, and controls stay outside the scrolling archive. */
+it.each([undefined, { dataset: "example/bench-1" }])("shows four complete archived runs for scope %j and retains the fifth", (scope) => {
+  const items = Array.from({ length: 50 }, (_, index) => run(index + 1, {
+    lastError: index === 0 || index === 3 ? `diagnostic ${index + 1}` : null,
+  }));
+  vi.mocked(hooks.useRuns).mockReturnValue({ data: { ...page(items), total: 100 }, error: null } as ReturnType<typeof hooks.useRuns>);
+  render(<RunsTable devUserId="viewer" scope={scope} />);
+
+  const viewport = screen.getByRole("region", { name: "runs" });
+  expect(viewport).toHaveStyle({ maxHeight: "240px" });
+  expect(viewport).toHaveClass("overflow-auto");
+  expect(viewport).toHaveAttribute("tabindex", "0");
+  viewport.focus();
+  expect(viewport).toHaveFocus();
+  expect(within(viewport).getAllByRole("row")).toHaveLength(53);
+  expect(within(viewport).getByText("diagnostic 4")).toBeInTheDocument();
+  expect(within(viewport).getByRole("link", { name: "example/task-5" })).toHaveAttribute("href", `/trials/${items[4]!.trialIds[0]}`);
+  expect(viewport.querySelector("thead")).toHaveClass("sticky", "top-0");
+  expect(viewport).not.toContainElement(screen.getByRole("navigation", { name: "Run pages" }));
+  viewport.scrollTop = 125;
+  fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+  expect(hooks.useRuns).toHaveBeenLastCalledWith("viewer", expect.objectContaining({ offset: 50, limit: 50, ...scope }));
+  expect(viewport.scrollTop).toBe(0);
+  viewport.scrollTop = 125;
+  fireEvent.change(screen.getByLabelText("Status"), { target: { value: "failed" } });
+  expect(hooks.useRuns).toHaveBeenLastCalledWith("viewer", expect.objectContaining({ offset: 0, status: "failed", ...scope }));
+  expect(viewport.scrollTop).toBe(0);
+});
+
+/** Each nested activity collection measures its own direct rows, retaining all later entries. */
+it("bounds benchmark cards, their tasks, and each task's active runs independently", () => {
+  const items = [
+    ...Array.from({ length: 5 }, (_, index) => run(index + 1, { taskName: "task-1", status: "running" })),
+    ...Array.from({ length: 4 }, (_, index) => run(index + 6, { taskName: `task-${index + 2}`, status: "running" })),
+    ...Array.from({ length: 4 }, (_, index) => run(index + 10, { dataset: `example/bench-${index + 2}`, status: "running" })),
+  ];
+  vi.mocked(hooks.useActiveRuns).mockReturnValue({ data: page(items), error: null } as ReturnType<typeof hooks.useActiveRuns>);
+  render(<RunsActivity devUserId="viewer" />);
+
+  const benchmarks = screen.getByRole("region", { name: "In-progress benchmarks" });
+  const tasks = within(benchmarks).getByRole("region", { name: "example/bench-1 tasks" });
+  const runs = within(tasks).getByRole("region", { name: "example/task-1 active runs" });
+  expect(benchmarks).toHaveStyle({ maxHeight: "1224px" });
+  expect(tasks).toHaveStyle({ maxHeight: "680px" });
+  expect(runs).toHaveStyle({ maxHeight: "128px" });
+  for (const viewport of [benchmarks, tasks, runs]) {
+    expect(viewport).toHaveAttribute("tabindex", "0");
+    expect(viewport).toHaveClass("overflow-auto");
+  }
+  expect(within(benchmarks).getByRole("heading", { name: "example/bench-5" })).toBeInTheDocument();
+  expect(within(tasks).getByText("example/task-5")).toBeInTheDocument();
+  expect(within(runs).getAllByRole("listitem")).toHaveLength(5);
+  expect(within(runs).getAllByRole("link").some((link) => link.getAttribute("href") === `/tasks/${items[4]!.taskId}?job=${items[4]!.jobId}`)).toBe(true);
+});
+
+/** Child-job and lineage diagnostics share the same four-trial viewport and trial destinations. */
+it("fits four void trials with their gaps and keeps later trial links", () => {
+  const trials = Array.from({ length: 6 }, (_, index) => ({
+    trialId: `3000000${index}-0000-4000-8000-000000000001`, exceptionType: "GraderError",
+    outcome: "void" as const, rerun: false, regrade: true, regraded: false,
+  }));
+  render(<VoidTrialLinks trials={trials} />);
+  const viewport = screen.getByRole("region", { name: "Void trials" });
+  expect(viewport).toHaveStyle({ maxHeight: "134px" });
+  expect(viewport).toHaveAttribute("tabindex", "0");
+  expect(within(viewport).getAllByRole("listitem")).toHaveLength(6);
+  expect(within(viewport).getByRole("link", { name: "void trial 30000004" })).toHaveAttribute("href", `/trials/${trials[4]!.trialId}`);
+});
