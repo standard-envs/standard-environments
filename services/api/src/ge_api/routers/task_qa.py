@@ -535,9 +535,12 @@ async def refinements(
     from ge_api.services.skill_refinement import owned_refinement
 
     records: list[dict[str, Any]] = []
+    checked: set[str] = set()
     for refinement_id in ids:
         try:
-            row = await authorized_refinement(db, principal, refinement_id)
+            row = await authorized_refinement(
+                db, principal, refinement_id, checked=checked
+            )
         except HTTPException as exc:
             if exc.status_code != 404:
                 raise
@@ -564,89 +567,6 @@ async def refinements(
             )
             continue
         records.append(await detailed_record(db, storage, principal, row))
-    return records
-
-
-@router.post("/sessions/{session_id}/refinements/refresh")
-async def refresh_refinements(
-    session_id: UUID,
-    principal: CurrentUser,
-    db: DbSession,
-    storage: Storage,
-    offset: int = Query(0, ge=0),
-    limit: int = Query(20, ge=1, le=50),
-    active_only: bool = False,
-) -> list[dict[str, Any]]:
-    """Collect completed candidates, committing each revision independently."""
-    from ge_api.db.tables.skill_refinements import SkillRefinement
-    from ge_api.services.skill_refinement import (
-        authorized_refinement,
-        collect_candidate,
-        refinement_page_ids,
-    )
-
-    await owned_session(db, principal, session_id)
-    page_ids = await refinement_page_ids(
-        db, principal, session_id, offset, limit, active_only
-    )
-    ids = list(
-        await db.scalars(
-            sa.select(SkillRefinement.refinement_id).where(
-                SkillRefinement.refinement_id.in_(page_ids),
-                SkillRefinement.candidate_overlay_id.is_(None),
-                SkillRefinement.analysis_id.is_not(None),
-                SkillRefinement.status.not_in(
-                    ["rejected", "invalid", "no_candidate", "failed", "cancelled"]
-                ),
-            )
-        )
-    )
-    from ge_api.services.skill_overlays import SkillOverlayNotFound
-    from ge_api.services.task_tree import TaskTreeError
-
-    unavailable: set[str] = set()
-    for refinement_id in ids:
-        try:
-            row = await authorized_refinement(db, principal, refinement_id, lock=True)
-        except HTTPException as exc:
-            if exc.status_code != 404:
-                raise
-            await db.rollback()
-            continue
-        try:
-            await collect_candidate(db, storage, principal, row)
-        except (TaskTreeError, OSError, SkillOverlayNotFound):
-            # CAS reads can recover; rollback partial collection and continue siblings.
-            unavailable.add(str(refinement_id))
-            await db.rollback()
-            continue
-        except (ValueError, HTTPException) as exc:
-            if isinstance(exc, HTTPException) and exc.status_code not in {
-                404,
-                409,
-                422,
-            }:
-                raise
-            row.status = "invalid"
-            row.feedback = [
-                *row.feedback,
-                {
-                    "outcome": str(
-                        exc.detail if isinstance(exc, HTTPException) else exc
-                    ),
-                    "decision": "validation_failed",
-                },
-            ]
-        await db.commit()
-    records = await refinements(
-        session_id, principal, db, storage, offset, limit, active_only
-    )
-    for record in records:
-        if record["refinement_id"] in unavailable:
-            record["artifact_unavailable"] = True
-            record["error"] = (
-                "Retained refinement artifacts are unavailable; retry refresh."
-            )
     return records
 
 

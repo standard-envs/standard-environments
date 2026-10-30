@@ -143,6 +143,10 @@ from ge_api.services.sandbox import (
     local_image_references,
     registry_image_map,
 )
+from ge_api.services.skill_refinement import (
+    collect_finished,
+    uncollected_refinements,
+)
 from ge_api.services.studio_control import StudioLoadJob
 from ge_api.services.task_runtime_backfill import backfill_task_runtime
 from ge_api.services.temporal_control import (
@@ -6163,6 +6167,20 @@ class JobService:
             await session.commit()
             return recovered
 
+    async def collect_refinements(self) -> None:
+        """Collect every ended refinement `finish` could not, as one batch; a row
+        that fails waits for the next pass and leaves the rest to run."""
+        async with self._sessionmaker() as session:
+            ids = await uncollected_refinements(session, self.deployment)
+        for refinement_id in ids:
+            try:
+                async with self._sessionmaker() as session:
+                    await collect_finished(
+                        session, self._services.storage, refinement_id
+                    )
+            except Exception:  # noqa: BLE001 -- the next pass retries this row
+                logger.exception("refinement %s collection failed", refinement_id)
+
     async def reconcile_remote_lanes(self) -> None:
         """Sweep each remote lane, then catch run ends whose event never came."""
         async with self._sessionmaker() as session:
@@ -6180,6 +6198,10 @@ class JobService:
                 await self.mark_cloud_run_looks()
             except Exception:  # noqa: BLE001 -- a sweep must never stop the tick
                 logger.exception("cloud run event reconcile failed")
+            try:
+                await self.collect_refinements()
+            except Exception:  # noqa: BLE001 -- a sweep must never stop the tick
+                logger.exception("refinement collection reconcile failed")
 
     def _local_runners(self) -> dict[str, LocalHarborRunner]:
         """The local runners this worker serves, by lane: the default lane's runner

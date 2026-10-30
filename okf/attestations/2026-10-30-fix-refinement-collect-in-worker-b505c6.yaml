@@ -1,0 +1,14 @@
+- note: "okf/architectures/task-qa.md"
+  by: "claude/fix-refinement-collect-in-worker"
+  at: "2026-10-30T19:28:15Z"
+  kind: reread
+  status: pass
+  method: "Read the refinement collection and list paragraphs against collect_finished, announce_refinement, authorized_refinement, plugin_run_finish, plugin_run_launch, collect_refinements and the GET /refinements route. Did not re-read the chat layout or packet sections, which this change does not touch."
+  details: "Collection moved to the worker with a batched reconcile, the browser timer and POST /refinements/refresh are gone, and each distinct context is authorized once per request."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/fix-refinement-collect-in-worker"
+  at: "2026-10-30T19:52:07Z"
+  kind: reread
+  status: pass
+  method: "Reread the proposal-card and GET /refinements paragraphs a review named, against readRevisions, the qaStream handler and collect_finished. Did not re-read the chat layout or packet sections."
+  details: "The two paragraphs still describing the five-second schedule now say no refinement read runs on a timer, and a report file that can never be read marks the revision invalid."

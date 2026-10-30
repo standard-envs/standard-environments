@@ -41,7 +41,7 @@ it("prepares selected files without implicitly launching a paid job", async () =
           ],
         },
       ];
-    if (path.split("?")[0].endsWith("/refresh")) return [];
+    if (path.includes("/refinements?")) return [];
     if (method === "POST") return preparedRevision(body);
     return [];
   });
@@ -50,7 +50,7 @@ it("prepares selected files without implicitly launching a paid job", async () =
   await screen.findByRole("option", { name: "Analysis" });
   expect(screen.getByRole("link", { name: "Settings → Plugins → Skill refinement" })).toHaveAttribute("href", "/settings?section=plugins");
   expect(qaRequest).toHaveBeenCalledWith(
-    "/sessions/session/refinements/refresh?offset=0&limit=20&active_only=false", "POST", undefined, expect.any(AbortSignal),
+    "/sessions/session/refinements?offset=0&limit=20&active_only=false", "GET", undefined, expect.any(AbortSignal),
   );
   await user.selectOptions(
     screen.getByLabelText("Skill"),
@@ -206,7 +206,7 @@ it("reuses the prepare request after response loss", async () => {
           paths: ["analyze-runs/SKILL.md"],
         },
       ];
-    if (path.split("?")[0].endsWith("/refresh")) return [];
+    if (path.includes("/refinements?")) return [];
     if (method === "POST") {
       requests.push(body as { request_id: string });
       if (requests.length === 1) throw new Error("Response lost");
@@ -237,7 +237,7 @@ it.each(["completed", "failed", "interrupted"])("starts a new preparation after 
   const requests: { request_id: string }[] = [];
   vi.mocked(qaRequest).mockImplementation(async (path, method, body) => {
     if (path.endsWith("refinement-targets")) return [{ key: "prompts", label: "Prompts", prompt_workspace: true, paths: ["review/SKILL.md"] }];
-    if (path.includes("/refinements/refresh")) return [];
+    if (path.includes("/refinements?")) return [];
     if (method === "POST" && path.endsWith("/refinements")) {
       requests.push(body as { request_id: string });
       if (requests.length === 1) throw new Error("Response lost");
@@ -268,7 +268,7 @@ it.each(["unapplied", "applied", "plugin"])("offers one revise action retaining 
     : { key: "plugin:run-analysis", label: "Analysis", plugin: "run-analysis", paths: [path] };
   vi.mocked(qaRequest).mockImplementation(async (path, method, body) => {
     if (path.endsWith("refinement-targets")) return [target];
-    if (path.split("?")[0].endsWith("/refresh")) return [{
+    if (path.includes("/refinements?")) return [{
       refinement_id: "candidate", objective: "Narrow the claims", status: "proposed", execution_status: "completed",
       target: { ...target, benchmark_id: promptWorkspace ? "benchmark" : undefined, request: promptWorkspace ? { prompt_workspace: true } : { plugin: "run-analysis" } },
       candidate: { rationale: "Review before applying" }, candidate_overlay_id: "overlay", diffs: [{ path, diff: "+candidate" }],
@@ -362,13 +362,13 @@ it("withholds adoption while retained review artifacts are unavailable", async (
     return [{ refinement_id: "broken", objective: "Retry retained artifacts", status: "proposed",
       execution_status: "ready", artifact_unavailable: true, candidate: {},
       feedback: [], experiment: null, evaluation: {}, target: {},
-      error: "Retained refinement artifacts are unavailable; retry refresh." }];
+      error: "Retained refinement artifacts are unavailable; reopen this to retry." }];
   });
   mount();
   await userEvent.click(screen.getByText("Refine a skill"));
   await screen.findByText("Retry retained artifacts");
   expect(screen.queryByPlaceholderText("Explain your decision, including quality and regressions.")).not.toBeInTheDocument();
-  expect(screen.getByRole("alert")).toHaveTextContent("retry refresh");
+  expect(screen.getByRole("alert")).toHaveTextContent("reopen this to retry");
 });
 
 
@@ -577,7 +577,7 @@ it("reconciles a narrowed file selection when Prompt targets refresh", async () 
   }];
   vi.mocked(qaRequest).mockImplementation(async (path, method, body) => {
     if (path.endsWith("refinement-targets")) return currentTargets;
-    if (path.split("?")[0].endsWith("/refresh")) return [];
+    if (path.includes("/refinements?")) return [];
     if (method === "POST" && path.endsWith("/refinements")) return preparedRevision(body);
     return [];
   });
@@ -650,7 +650,7 @@ it("shows progress while Revise with feedback reloads the skills", async () => {
         paths: ["review-security/SKILL.md"],
       }];
     }
-    if (path.split("?")[0].endsWith("/refresh")) return [{
+    if (path.includes("/refinements?")) return [{
       refinement_id: "historical", objective: "Check the evidence", target: {
         key: "benchmark:benchmark", paths: ["review-security/SKILL.md"],
         request: { prompt_workspace: true },
@@ -686,7 +686,7 @@ it("revises an inline proposal whatever history shows", async () => {
       execution_status: "ready", error: null, active_refinement_id: null, candidate: {},
       proposal_id: null, experiment: null, evaluation: {},
     };
-    if (path.includes("/refinements/refresh")) return [
+    if (path.includes("/refinements?")) return [
       { ...saved, refinement_id: "newer", status: "proposed", feedback: [] },
       { ...saved, refinement_id: "older", status: "rejected", feedback: [{ decision: "reject", reason: "Too broad" }] },
     ];
@@ -718,7 +718,7 @@ it("refuses to revise a historical Prompts refinement with disabled files", asyn
       key: "benchmark:benchmark", label: "Benchmark Prompts skills", prompt_workspace: true,
       paths: ["review-security/SKILL.md"],
     }];
-    if (path.split("?")[0].endsWith("/refresh")) return [{
+    if (path.includes("/refinements?")) return [{
       refinement_id: "historical", objective: "Check the evidence", target: {
         key: "benchmark:benchmark", paths: ["review-security/SKILL.md", "disabled/SKILL.md"],
         request: { prompt_workspace: true },
@@ -746,7 +746,7 @@ it("clears an ineligible revision parent after targets change while retaining th
   }];
   vi.mocked(qaRequest).mockImplementation(async (path, method, body) => {
     if (path.endsWith("refinement-targets")) return currentTargets;
-    if (path.split("?")[0].endsWith("/refresh")) return [{
+    if (path.includes("/refinements?")) return [{
       refinement_id: "historical", objective: "Check the evidence", target: {
         key: "benchmark:benchmark", paths: ["review-orchestrator/SKILL.md"],
         request: { prompt_workspace: true },

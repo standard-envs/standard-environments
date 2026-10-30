@@ -61,7 +61,8 @@ it("refreshes the shared first page when saved history opens", async () => {
   const revision = preparedRevision({ objective: "First saved proposal", editable_paths: [], prompt_workspace: true });
   let history = [revision];
   vi.mocked(qaRequest).mockImplementation(async (path) => path.endsWith("refinement-targets") ? [] : history);
-  const reads = () => vi.mocked(qaRequest).mock.calls.filter(([path]) => path.includes("/refinements/refresh")).length;
+  /** How many times the page has read the refinement list. */
+  const reads = () => vi.mocked(qaRequest).mock.calls.filter(([path]) => path.includes("/refinements?")).length;
   const user = userEvent.setup();
   const { client } = mount({ staleTime: 30_000, refetchOnWindowFocus: false });
   await screen.findByRole("heading", { name: revision.objective });
@@ -87,7 +88,7 @@ it("reconciles a prepared proposal after server history contains it", async () =
   vi.mocked(qaRequest).mockImplementation(async (path, _method, body) => {
     if (path.endsWith("refinement-targets")) return [{ key: "prompts", label: "Prompts", prompt_workspace: true,
       paths: ["review/SKILL.md"], default_paths: ["review/SKILL.md"] }];
-    if (path.split("?")[0].endsWith("/refresh")) return history;
+    if (path.includes("/refinements?")) return history;
     if (path.endsWith("/refinements")) return preparedRevision(body);
     return [];
   });
@@ -132,7 +133,7 @@ it("shows and retries restored proposal failures with collapsed controls", async
   expect(controls).not.toContainElement(alert);
   expect(alert).toHaveTextContent("Proposal service unavailable");
   await user.click(screen.getByText("Refine a skill"));
-  expect(vi.mocked(qaRequest).mock.calls.filter(([path]) => path.includes("/refinements/refresh"))).toHaveLength(1);
+  expect(vi.mocked(qaRequest).mock.calls.filter(([path]) => path.includes("/refinements?"))).toHaveLength(1);
   expect(screen.getAllByRole("alert")).toHaveLength(1);
 
   available = true;
