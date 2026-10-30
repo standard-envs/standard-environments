@@ -89,3 +89,10 @@
   status: pass
   method: "Re-read the transaction sentences of repo-imports.md and the TM-29 row against repo_imports.read_folder/index_folder/trust_folder and owner_trust.trust_task (admission_view reads the stored manifest and image-policy files under trust_folder's row lock; index_prepared_bundle reads nothing from the store; read_folder commits before every GitHub read, blob copy and the flagged_stored reads). Other paragraphs not re-read."
   details: "Narrowed the no-transaction claim: no folder holds a transaction or row lock across GitHub reads, blob copies or the credential check; the trust step reads the version's small stored manifest and image-policy files under its row lock, as the trust route does."
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "claude/fix-import-blob-reuse"
+  at: "2026-10-30T01:03:02Z"
+  kind: reread
+  status: pass
+  method: "Re-read the repo_blob_objects paragraph against repo_blobs.committed_blob (kept_blobs checked before the MAX_FILE_BYTES branch), repo_imports._keep_copy (record_blob for every verified blob, any size) and fetch_verified_blob's BlobTooLarge. Other paragraphs not re-read."
+  details: "The over-cap sentence now says an import keeps blobs of any size, so a blob past the 2 MiB prompt cap is served from its kept copy when an import made one and streamed from GitHub uncopied otherwise."
