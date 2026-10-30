@@ -391,6 +391,9 @@ def config_digest(
     checkout: Path,
 ) -> str:
     """Hash the build at its full budget so the time left never changes it."""
+    # Review note: an intent stored by the old clock-bound digest fails its retry once
+    # here, as it already did before (each retry had less time, so another digest).
+    # That window is one deploy; the next workflow run keys a new intent name.
     full = 4 * (config.timeout_seconds + config.queue_seconds + 60)
     template = build_config(request, config, pin, full, checkout=checkout)
     identity = {k: v for k, v in template.items() if k not in {"timeout", "queueTtl"}}
