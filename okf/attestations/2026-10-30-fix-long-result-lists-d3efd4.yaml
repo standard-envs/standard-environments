@@ -33,3 +33,10 @@
   status: unknown
   method: "Dependency-only: Searched for run-submission, Runs, four and trial; these notes are named because run-submission changed its Runs presentation paragraph. Their bodies were not otherwise re-read."
   details: "Runs-only scrolling changes no Task QA behavior, Temporal workflow or worker-loop behavior."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/long-result-lists"
+  at: "2026-10-30T11:16:48Z"
+  kind: reread
+  status: pass
+  method: "Read the scroll reset effect and pinned-group controls in RunGroupsTable against the Runs presentation paragraph; other sections were not re-read."
+  details: "Requested and returned page offsets reset the existing viewport in place, preserving pinned-group disclosure, lineage, judge and retry state; the collapsed-group regression failed before and passed after this fix."

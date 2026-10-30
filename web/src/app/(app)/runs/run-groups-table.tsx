@@ -5,7 +5,7 @@ import { retainedCostLabel } from "@/lib/retained-metrics";
 
 import Link from "next/link";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { useIdentity } from "@/lib/identity";
 import { AnalyzeControl } from "@/components/analyze-control";
@@ -83,8 +83,12 @@ export function RunGroupsTable({
   initialGroupId?: string;
 }) {
   const [offset, setOffset] = useState(0);
+  const viewportRef = useRef<HTMLDivElement>(null);
   const page = { limit: 50, offset } as const;
   const groups = useRunGroups(devUserId, source, page);
+  useEffect(() => {
+    if (viewportRef.current) viewportRef.current.scrollTop = 0;
+  }, [offset, groups.data?.offset]);
   const pageItems = groups.data?.items ?? [];
   const pinnedGroupId =
     initialGroupId &&
@@ -163,7 +167,7 @@ export function RunGroupsTable({
         ) : null
       ) : (
         <>
-          <FourRowScroll key={`${offset}:${groups.data?.offset}`} label="Run groups">
+          <FourRowScroll label="Run groups" viewportRef={viewportRef}>
           <table className="w-full border-collapse text-[12.5px]">
           <thead className="sticky top-0 z-10 bg-panel">
             <tr className="border-b border-border-soft text-left">

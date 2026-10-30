@@ -3004,7 +3004,8 @@ Expanded run-group controls preserve shared report reads while offering a new GE
 launch only to the group submitter or an authorized operator. Run-group tables in
 public/custom benchmark Runs tabs show four measured rows before scrolling, with
 sticky headers and paging controls outside the viewport. A deep-linked group appears first;
-new pages start at the top when their data arrives. Expanded Harbor metrics, child jobs and
+new pages start at the top when their data arrives, preserving pinned-group control state.
+Expanded Harbor metrics, child jobs and
 execution lineage each show four entries and scroll the rest through `FourRowScroll`,
 including wrapped text and row gaps. Every loaded entry and its links remain available.
 

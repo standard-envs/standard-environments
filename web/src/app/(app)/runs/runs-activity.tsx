@@ -139,6 +139,8 @@ export function RunsActivity({
                 </span>
               </header>
               <FourRowScroll label={`${group.key} tasks`} rowSelector=":scope > div > [data-active-task]">
+              {/* Review: FourRowScroll observes this wrapper's natural height as task rows change.
+                  Its capped viewport can keep the same height while the rows grow or shrink. */}
               <div>
               {group.tasks.map((task) => (
                 <div key={task.key} data-active-task className="border-b border-border-soft last:border-b-0">

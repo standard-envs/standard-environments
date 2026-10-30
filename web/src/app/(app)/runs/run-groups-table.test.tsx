@@ -2359,22 +2359,75 @@ it("scrolls run groups, leads with a deep link, and resets on page changes", asy
   groupsViewport.scrollTop = 120;
   fireEvent.click(screen.getByRole("button", { name: "Next" }));
   const loadingViewport = screen.getByRole("region", { name: "Run groups" });
+  expect(loadingViewport.scrollTop).toBe(0);
   loadingViewport.scrollTop = 180;
   await act(async () => {
     resolveNextPage(page([groupWire({ group_id: "83e9790c-66c5-489b-90de-09fe18ed07fa" })], 50));
   });
   await screen.findByRole("checkbox", { name: "Select run group 83e9790c" });
   const nextViewport = screen.getByRole("region", { name: "Run groups" });
-  expect(nextViewport).not.toBe(groupsViewport);
   expect(nextViewport.scrollTop).toBe(0);
 
   nextViewport.scrollTop = 100;
   fireEvent.click(screen.getByRole("button", { name: "Previous" }));
   await screen.findByText("1–50 of 51");
   const returnedViewport = screen.getByRole("region", { name: "Run groups" });
-  expect(returnedViewport).not.toBe(nextViewport);
   expect(returnedViewport.scrollTop).toBe(0);
   expect(screen.getByRole("button", { name: "Add a judge to 1 selected" })).toBeInTheDocument();
+});
+
+/** A deep-linked group's disclosure choice survives paging while the group stays pinned. */
+it("keeps a collapsed pinned group collapsed across run group pages", async () => {
+  const groups = Array.from({ length: 50 }, (_, index) => groupWire({
+    group_id: index === 0 ? GROUP_ID : `${String(index).padStart(8, "0")}-66c5-489b-90de-09fe18ed07fa`,
+  }));
+  const nextGroupId = "83e9790c-66c5-489b-90de-09fe18ed07fa";
+  /** Return the production response shape for one 50-item run-group page. */
+  const page = (items: typeof groups, offset: number) => new Response(
+    JSON.stringify({ items, total: 51, limit: 50, offset }),
+    { status: 200, headers: { "content-type": "application/json" } },
+  );
+  vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes("/lineage?")) {
+      return Promise.resolve(new Response(JSON.stringify({ items: [], total: 0, limit: 50, next_cursor: null }), {
+        status: 200, headers: { "content-type": "application/json" },
+      }));
+    }
+    if (url.endsWith("/retry-state")) {
+      return Promise.resolve(new Response(JSON.stringify({
+        can_run_again: false, active_count: 0, pending_count: 0, retryable_count: 0,
+        unavailable_count: 0, recoverable_count: 0, retryable_estimated_usd: "0",
+        regradable_count: 0, void_rerun_count: 0,
+      }), { status: 200, headers: { "content-type": "application/json" } }));
+    }
+    if (url.endsWith(GROUP_ID)) {
+      return Promise.resolve(new Response(JSON.stringify(groups[0]), {
+        status: 200, headers: { "content-type": "application/json" },
+      }));
+    }
+    return Promise.resolve(url.includes("offset=50")
+      ? page([groupWire({ group_id: nextGroupId })], 50)
+      : page(groups, 0));
+  }));
+  renderTable(undefined, GROUP_ID);
+
+  await screen.findByText("1–50 of 51");
+  const summary = screen.getByText(GROUP_ID.slice(0, 8));
+  expect(summary.closest("details")).toHaveAttribute("open");
+  fireEvent.click(summary);
+  await waitFor(() => expect(summary.closest("details")).not.toHaveAttribute("open"));
+
+  fireEvent.click(screen.getByRole("button", { name: "Next" }));
+  await screen.findByRole("checkbox", { name: "Select run group 83e9790c" });
+  expect(screen.getByText(GROUP_ID.slice(0, 8)).closest("details")).not.toHaveAttribute("open");
+  expect(within(screen.getByRole("region", { name: "Run groups" })).getAllByRole("checkbox", {
+    name: /^Select run group /,
+  })[0]).toHaveAccessibleName(`Select run group ${GROUP_ID.slice(0, 8)}`);
+
+  fireEvent.click(screen.getByRole("button", { name: "Previous" }));
+  await screen.findByText("1–50 of 51");
+  expect(screen.getByText(GROUP_ID.slice(0, 8)).closest("details")).not.toHaveAttribute("open");
 });
 
 /** A lineage page opens at its first execution, even one React Query serves from cache. */
