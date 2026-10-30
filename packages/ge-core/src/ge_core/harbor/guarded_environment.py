@@ -1,11 +1,16 @@
 """Validate authored Compose before any Docker lane starts its task environment."""
 
 import asyncio
+import os
 from pathlib import Path
 from typing import Any
 
 from harbor.environments.docker.docker import DockerEnvironment
 
+from ge_core.credential_channel import (
+    SERVICE_CHANNEL_PATH_ENV,
+    read_role_credential_channel,
+)
 from ge_core.harbor.compose_networks import (
     dedicated_verifier_phases,
     validate_compose_networks,
@@ -20,6 +25,12 @@ def task_environment_root(environment_dir: Path) -> tuple[Path, str]:
     return root, environment_dir.relative_to(root).as_posix()
 
 
+def service_channel_env() -> dict[str, str]:
+    """The run's service channel, from the owner-only file the supervisor names."""
+    path = os.environ.get(SERVICE_CHANNEL_PATH_ENV)
+    return dict(read_role_credential_channel(Path(path)).env) if path else {}
+
+
 class GuardedDockerEnvironment(DockerEnvironment):
     """Apply one authored-Compose guard across plain, pinned and source-built Docker."""
 
@@ -29,7 +40,15 @@ class GuardedDockerEnvironment(DockerEnvironment):
         """Restore Docker streaming after the pinned Harbor factory's translation."""
         if requested_docker_stream is not None:
             kwargs["stream"] = requested_docker_stream
+        self._service_env = service_channel_env()
         super().__init__(*args, **kwargs)
+
+    def _compose_env_vars(self, include_os_env: bool = True) -> dict[str, str]:
+        """Harbor's Compose variables plus the judge names a service may substitute.
+
+        These reach only a service whose `environment:` writes `${NAME}`; a command
+        run in `main` takes `_persistent_env`, which never holds them."""
+        return {**super()._compose_env_vars(include_os_env), **self._service_env}
 
     def _validate_task_compose(self) -> None:
         """Validate authored files using Harbor's resolved verifier definition."""

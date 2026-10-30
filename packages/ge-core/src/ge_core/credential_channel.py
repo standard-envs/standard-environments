@@ -10,9 +10,15 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-__all__ = ["RoleCredentialChannel", "read_role_credential_channel"]
+__all__ = [
+    "SERVICE_CHANNEL_PATH_ENV",
+    "RoleCredentialChannel",
+    "read_role_credential_channel",
+]
 
 _MAX_CHANNEL_BYTES = 1024 * 1024
+#: Names the owner-only file holding a run's service channel; the path is no secret.
+SERVICE_CHANNEL_PATH_ENV = "GE_SERVICE_CHANNEL"
 
 
 def _own_values(own: Any) -> bool:

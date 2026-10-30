@@ -80,7 +80,11 @@ from ge_core.harbor.local_image_staging import frozen_images, stage_local_images
 from ge_core.harbor.provider_liveness import docker_client_environment
 from ge_core.harbor.provider_support import gateway_channel_for
 from ge_core.harbor.sampling_kwargs import split_sampling_kwargs
-from ge_core.harbor.task_env import job_required_host_vars, verifier_fills
+from ge_core.harbor.task_env import (
+    SERVICE_CHANNEL_NAMES,
+    job_required_host_vars,
+    verifier_fills,
+)
 from ge_core.harbor_runtime import (
     abandon_launch_intent,
     abandon_owned_launch_intent,
@@ -133,6 +137,7 @@ _EVIDENCE_SUBDIR = LOCAL_EVIDENCE_SUBDIR
 _EVIDENCE_HANDOFF_FILE = LOCAL_HANDOFF_FILE
 _AGENT_CHANNEL_FILE = "agent-channel.json"
 _VERIFIER_CHANNEL_FILE = "verifier-channel.json"
+_SERVICE_CHANNEL_FILE = "service-channel.json"
 
 _RUNTIME_CONFIG_FILE = ".runtime-job.yaml"
 _RUNTIME_STATE_FILE = "runtime.json"
@@ -993,6 +998,13 @@ class LocalHarborRunner:
         )
 
     @staticmethod
+    def _service_channel(verifier: RoleCredentialChannel) -> RoleCredentialChannel:
+        """The judge slice of *verifier*, for the task's own Compose services."""
+        return RoleCredentialChannel(
+            env={k: v for k, v in verifier.env.items() if k in SERVICE_CHANNEL_NAMES}
+        )
+
+    @staticmethod
     def _compaction_values(
         spec: JobSpec, channel: GatewayChannel, gateway_model: str
     ) -> dict[str, dict[str, Any]]:
@@ -1368,6 +1380,9 @@ class LocalHarborRunner:
             verifier_channel = self._write_channel(
                 secrets_dir / _VERIFIER_CHANNEL_FILE, verifier_env
             )
+            service_channel = self._write_channel(
+                secrets_dir / _SERVICE_CHANNEL_FILE, self._service_channel(verifier_env)
+            )
         except BaseException:
             try:
                 self.discard_secrets(spec.job_id)
@@ -1446,6 +1461,8 @@ class LocalHarborRunner:
                 command.extend(("--agent-channel", str(agent_channel)))
             if verifier_channel is not None:
                 command.extend(("--verifier-channel", str(verifier_channel)))
+            if service_channel is not None:
+                command.extend(("--service-channel", str(service_channel)))
             with self._submission_gate:
                 if spec.job_id in self._rolled_back_submissions:
                     raise RuntimeError("submission was rolled back before launch")

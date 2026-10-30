@@ -1,0 +1,35 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/fix-rb-sim-service-channel"
+  at: "2026-10-30T17:23:49Z"
+  kind: reread
+  status: pass
+  method: "Read the new bullet and the new table row against local_runner._service_channel, task_env.SERVICE_CHANNEL_NAMES, harbor_process._harbor_env and guarded_environment._compose_env_vars. The rest of each note was not re-read."
+  details: "A task's Compose services receive the run's judge through a third channel, by compose interpolation only."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/fix-rb-sim-service-channel"
+  at: "2026-10-30T17:23:49Z"
+  kind: reread
+  status: pass
+  method: "Read the new bullet and the new table row against local_runner._service_channel, task_env.SERVICE_CHANNEL_NAMES, harbor_process._harbor_env and guarded_environment._compose_env_vars. The rest of each note was not re-read."
+  details: "A task's Compose services receive the run's judge through a third channel, by compose interpolation only."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/fix-rb-sim-service-channel"
+  at: "2026-10-30T17:23:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because local_runner.py and credential_channel.py gained a third channel. Searched each body for channel, agent-channel and verifier-channel; no claim about two channels moves. The notes were not re-read in full."
+  details: "No claim in these notes moves with the service channel."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/fix-rb-sim-service-channel"
+  at: "2026-10-30T17:23:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because local_runner.py and credential_channel.py gained a third channel. Searched each body for channel, agent-channel and verifier-channel; no claim about two channels moves. The notes were not re-read in full."
+  details: "No claim in these notes moves with the service channel."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/fix-rb-sim-service-channel"
+  at: "2026-10-30T17:23:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because local_runner.py and credential_channel.py gained a third channel. Searched each body for channel, agent-channel and verifier-channel; no claim about two channels moves. The notes were not re-read in full."
+  details: "No claim in these notes moves with the service channel."
