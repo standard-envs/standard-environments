@@ -2764,7 +2764,7 @@ async def test_a_generic_effort_option_replays_a_group_launched_with_the_alias(
     assert replay.json()["group_id"] == created.json()["group_id"]
 
 
-@pytest.mark.parametrize("group_count", [1, 3])
+@pytest.mark.parametrize("group_count", [1, 15])
 async def test_run_group_list_batches_target_reads(
     session, users, client, group_count
 ) -> None:

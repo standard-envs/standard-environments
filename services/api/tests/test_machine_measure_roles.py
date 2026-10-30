@@ -9,6 +9,7 @@ from test_custom_benchmark_rounds_api import (
     OWNER,
     _benchmark,
     _digest,
+    _replaced_slot,
     _slot_revision,
     _trial,
 )
@@ -30,6 +31,7 @@ from ge_api.services.machine_measure_roles import (
 )
 from ge_api.services.metric_registry import GRADER_PREFIXES, STORED_METRICS
 from ge_api.services.observability import indexed_snapshot, trial_set
+from ge_api.services.run_groups import _run_group_reads
 from ge_api.services.run_totals import _configuration_totals
 from ge_api.testing import as_user, drain_score_queue
 from ge_core.harbor.reward_errors import JUDGE_KINDS
@@ -73,6 +75,44 @@ async def _bind(session, group, task, *, digest=None):
     }
     member.machine_result_role = "execution_integrity"
     await session.flush()
+
+
+@pytest.mark.parametrize("draft", [False, True])
+@pytest.mark.parametrize("matching_bytes", [False, True])
+async def test_group_roles_include_selected_tasks_without_executions(
+    session, users, draft, matching_bytes
+):
+    """Selected tasks retain frozen roles before launch without adding children."""
+    benchmark, tasks = await _benchmark(session, 3)
+    group = await _launch(session, benchmark, tasks, tasks)
+    digest = (
+        await _slot_revision(session, group, tasks[0]) if draft else tasks[0].digest
+    )
+    await _bind(
+        session,
+        group,
+        tasks[0],
+        digest=digest if matching_bytes else _digest("unbound-output"),
+    )
+    await session.execute(
+        sa.update(RunGroupTask)
+        .where(
+            RunGroupTask.group_id == group.group_id,
+            RunGroupTask.task_id == tasks[1].task_id,
+        )
+        .values(machine_result_role="execution_integrity")
+    )
+    await _replaced_slot(session, group, tasks[1])
+
+    [row] = await _run_group_reads(session, (group,))
+
+    assert row.machine_measure_coverage == {
+        "execution_integrity": 1 + int(matching_bytes),
+        "task_score": 2 - int(matching_bytes),
+    }
+    assert [child.task_id for child in row.children] == [tasks[1].task_id]
+    assert row.children[0].draft_revision_sequence is None
+    assert row.children[0].status.value == "succeeded"
 
 
 async def test_mixed_roles_keep_raw_evidence_and_exclude_integrity_quality(

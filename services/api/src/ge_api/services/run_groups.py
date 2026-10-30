@@ -1839,27 +1839,6 @@ async def _run_group_reads(
         return []
     group_ids = tuple(group.group_id for group in groups)
     task_roles: dict[UUID, dict[UUID, str]] = {key: {} for key in group_ids}
-    for group_id, task_id, role in await session.execute(
-        sa.select(
-            RunGroupTask.group_id,
-            RunGroupTask.task_id,
-            captured_machine_role(
-                RunGroupTask,
-                sa.func.coalesce(
-                    RunGroupTaskRevision.revision_digest, RunGroupTask.task_digest
-                ),
-            ),
-        )
-        .outerjoin(
-            RunGroupTaskRevision,
-            sa.and_(
-                RunGroupTaskRevision.group_id == RunGroupTask.group_id,
-                RunGroupTaskRevision.task_id == RunGroupTask.task_id,
-            ),
-        )
-        .where(RunGroupTask.group_id.in_(group_ids))
-    ):
-        task_roles[group_id][task_id] = role
     # Execution FKs pin each job to its slot's task version, including migrated rows.
     # External cross-version regrades are not registered here or in slot history.
     lineage_jobs = (
@@ -2052,8 +2031,14 @@ async def _run_group_reads(
     )
     children = await session.execute(
         sa.select(
-            current_jobs.c.group_id,
-            current_jobs.c.task_id,
+            RunGroupTask.group_id,
+            RunGroupTask.task_id,
+            captured_machine_role(
+                RunGroupTask,
+                sa.func.coalesce(
+                    RunGroupTaskRevision.revision_digest, RunGroupTask.task_digest
+                ),
+            ),
             Task.org,
             Task.name,
             Task.version,
@@ -2067,33 +2052,35 @@ async def _run_group_reads(
             JobSubmission.external_ref,
             JobSubmission.wait_reason,
         )
-        .join(JobSubmission, JobSubmission.job_id == current_jobs.c.job_id)
-        .join(Task, Task.task_id == current_jobs.c.task_id)
+        .select_from(RunGroupTask)
+        .outerjoin(
+            current_jobs,
+            sa.and_(
+                current_jobs.c.group_id == RunGroupTask.group_id,
+                current_jobs.c.task_id == RunGroupTask.task_id,
+            ),
+        )
+        .outerjoin(JobSubmission, JobSubmission.job_id == current_jobs.c.job_id)
+        .join(Task, Task.task_id == RunGroupTask.task_id)
         .outerjoin(
             RunGroupTaskRevision,
             sa.and_(
-                RunGroupTaskRevision.group_id == current_jobs.c.group_id,
-                RunGroupTaskRevision.task_id == current_jobs.c.task_id,
+                RunGroupTaskRevision.group_id == RunGroupTask.group_id,
+                RunGroupTaskRevision.task_id == RunGroupTask.task_id,
             ),
         )
         .outerjoin(
             DraftRevision, DraftRevision.revision_id == RunGroupTaskRevision.revision_id
         )
-        .join(
+        .outerjoin(
             representative_jobs,
             sa.and_(
                 representative_jobs.c.group_id == current_jobs.c.group_id,
                 representative_jobs.c.task_id == current_jobs.c.task_id,
             ),
         )
-        .join(
-            RunGroupTask,
-            sa.and_(
-                RunGroupTask.group_id == current_jobs.c.group_id,
-                RunGroupTask.task_id == current_jobs.c.task_id,
-            ),
-        )
-        .order_by(current_jobs.c.group_id, RunGroupTask.ordinal, current_jobs.c.job_id)
+        .where(RunGroupTask.group_id.in_(group_ids))
+        .order_by(RunGroupTask.group_id, RunGroupTask.ordinal, current_jobs.c.job_id)
     )
     trial_summaries = (
         sa.select(
@@ -2222,6 +2209,7 @@ async def _run_group_reads(
     for (
         group_id,
         task_id,
+        role,
         task_org,
         task_name,
         task_version,
@@ -2235,6 +2223,9 @@ async def _run_group_reads(
         external_ref,
         wait_reason,
     ) in children:
+        task_roles[group_id][task_id] = role
+        if current_job_id is None or representative_job_id is None:
+            continue
         task_labels[(group_id, task_id)] = (
             f"{task_org}/{task_name}",
             task_version,

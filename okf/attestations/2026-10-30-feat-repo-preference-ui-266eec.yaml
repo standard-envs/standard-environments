@@ -257,3 +257,17 @@
   status: pass
   method: "Read the human-review additions in each note against the feature diff from new main c9e441d12. Checked migration parent7c3d9e2a1b58/runtimec4, worker finish hook and the single batched repair row, native authorization, role projections and passive artifact policy; retained main event-driven text. Historical note bodies and unrelated main infrastructure were not reverified."
   details: "Integrate current main event-driven lifecycle and migration ancestry while retaining human preference behavior and fair bounded repair."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/feat-repo-preference-ui"
+  at: "2026-10-30T19:00:17Z"
+  kind: reread
+  status: pass
+  method: "Read _run_group_reads and the new selected-task role cases against the run-group paragraphs: frozen exact-byte roles now share the existing children batch, including unlaunched tasks, while child rows remain unchanged. Read Beast latest029 fresh-PostgreSQL budget red10>9 for1/15 and green6case output; the rest of these notes was not reread."
+  details: "Preserve selected-task role coverage without adding a run-group list round trip."
+- note: "okf/architectures/repository-human-review.md"
+  by: "codex/feat-repo-preference-ui"
+  at: "2026-10-30T19:00:17Z"
+  kind: reread
+  status: pass
+  method: "Read _run_group_reads and the new selected-task role cases against the run-group paragraphs: frozen exact-byte roles now share the existing children batch, including unlaunched tasks, while child rows remain unchanged. Read Beast latest029 fresh-PostgreSQL budget red10>9 for1/15 and green6case output; the rest of these notes was not reread."
+  details: "Preserve selected-task role coverage without adding a run-group list round trip."
