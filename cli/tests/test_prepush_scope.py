@@ -558,6 +558,7 @@ def test_a_support_module_reader_selects_what_it_reaches(
     reader = tmp_path / "services/worker/tests" / reader_name
     reader.parent.mkdir(parents=True)
     reader.write_text('SCRIPT = ROOT / "scripts" / "build_image.py"\n')
+    (reader.parent / "test_worker.py").write_text("def test_worker(): pass\n")
     assert gate.touched_surfaces(["scripts/build_image.py"]) == (
         ["cli/tests/test_temp_folder_guard.py", selected],
         False,
@@ -891,3 +892,69 @@ def test_a_first_recording_says_it_has_nothing_to_compare_with(
     assert gate.red_tests_note() == (
         "main at aaaaaaaaa fails 1 tests; no earlier list to compare"
     )
+
+
+def test_a_file_no_test_ran_selects_the_tests_importing_it_by_module(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A module of models or constants has no body to run: its readers are the tests
+    importing it and the recorded readers of the source files importing it."""
+    _mapped_repo(tmp_path, monkeypatch)
+    commit = _commit(
+        tmp_path,
+        {
+            "services/api/src/ge_api/rows.py": "LIMIT = 1\n",
+            "services/api/tests/row_helpers.py": "from ge_api.rows import LIMIT\n",
+            "services/api/tests/test_rows.py": "from ge_api.rows import LIMIT\n",
+            "services/api/tests/test_helped.py": "from row_helpers import LIMIT\n",
+            "services/api/tests/test_other.py": "from ge_api.visibility import count\n",
+            "services/api/src/ge_api/router.py": "from ge_api.rows import LIMIT\n",
+            "services/api/tests/test_router.py": "def test_router(): pass\n",
+        },
+    )
+    recorded = gate.CoverageMap(
+        commit,
+        "2026-10-29T14:00:00+00:00",
+        {"services/api/src/ge_api/router.py": ("services/api/tests/test_router.py",)},
+    )
+    monkeypatch.setattr(gate, "coverage_map", lambda: recorded)
+    roots, _, _ = gate.touched_surfaces(["services/api/src/ge_api/rows.py"])
+    assert sorted(roots) == [
+        "services/api/tests/test_helped.py",
+        "services/api/tests/test_router.py",
+        "services/api/tests/test_rows.py",
+    ]
+
+
+@pytest.mark.parametrize(
+    "conftest",
+    ["services/api/tests/gone/conftest.py", "services/api/tests/data/conftest.py"],
+)
+def test_a_conftest_folder_pytest_cannot_run_keeps_the_test_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, conftest: str
+) -> None:
+    """A gone folder exits 4, one with no tests exits 5, and either blocks a push."""
+    monkeypatch.chdir(tmp_path)
+    root = tmp_path / "services/api/tests"
+    (root / "data").mkdir(parents=True)
+    (root / "data/conftest.py").write_text("X = 1\n")
+    (root / "test_a.py").write_text("def test_a(): pass\n")
+    assert gate.tests_reaching(conftest) == ["services/api/tests"]
+
+
+def test_a_package_init_is_named_by_its_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Tests import `fixtures`; `__init__` matches any class's `def __init__`."""
+    monkeypatch.chdir(tmp_path)
+    files = {
+        "cli/tests/fixtures/__init__.py": "X = 1\n",
+        "cli/tests/test_uses.py": "from fixtures import X\n",
+        "cli/tests/test_class.py": "class A:\n    def __init__(self): pass\n",
+    }
+    for name, text in files.items():
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text(text)
+    assert gate.tests_reaching("cli/tests/fixtures/__init__.py") == [
+        "cli/tests/test_uses.py"
+    ]

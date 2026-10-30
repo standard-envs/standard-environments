@@ -591,13 +591,22 @@ def tests_reaching(path: str) -> list[str]:
     return helper_readers(path) or [python_test_root(path)]
 
 
+def _runnable_folder(folder: Path) -> list[str]:
+    """*folder* as a pytest target, or nothing when it is gone or holds no tests."""
+    return [str(folder)] if root_has_runnable_tests(str(folder)) else []
+
+
 def helper_readers(path: str) -> list[str]:
     """A conftest's directory, else the test files naming *path* (a helper by module,
     data by file name), through other helpers; none when nothing names it."""
     root = python_test_root(path)
-    if Path(path).name == "conftest.py":
-        return [str(Path(path).parent)]
-    needles = [Path(path).stem if path.endswith(".py") else Path(path).name]
+    target = Path(path)
+    if target.name == "conftest.py":
+        return _runnable_folder(target.parent)
+    if target.name == "__init__.py":
+        needles = [target.parent.name]
+    else:
+        needles = [target.stem if path.endswith(".py") else target.name]
     seen: set[str] = set()
     found: list[str] = []
     while needles:
@@ -611,7 +620,7 @@ def helper_readers(path: str) -> list[str]:
             if name == path or not named.search(_read(".", name)):
                 continue
             if candidate.name == "conftest.py":
-                found.append(str(candidate.parent))
+                found.extend(_runnable_folder(candidate.parent))
             elif python_test_role(name) == "runnable":
                 found.append(name)
             else:
@@ -624,6 +633,54 @@ def recorded_readers(path: str) -> list[str]:
     current = coverage_map()
     files = current.files.get(path, ()) if current is not None else ()
     return [test for test in files if Path(test).is_file()]
+
+
+@functools.cache
+def _test_module_imports(tree: str) -> tuple[tuple[str, frozenset[str]], ...]:
+    """Each test file and helper, conftests aside, with the dotted names it imports."""
+    return tuple(
+        (test, frozenset(_imported(text, "")))
+        for test, text in _suite_texts(tree)
+        if Path(test).name != "conftest.py"
+    )
+
+
+@functools.cache
+def _module_importers(tree: str) -> dict[str, tuple[str, ...]]:
+    """Each dotted name with the first-party source files importing it."""
+    modules = _module_files(tree)
+    package = {
+        path: name for name, paths in modules.items() for path in paths if "." in name
+    }
+    importers: dict[str, list[str]] = {}
+    for path in package:
+        for name in _imported(_read(tree, path), _package(package, path)):
+            importers.setdefault(name, []).append(path)
+    return {name: tuple(paths) for name, paths in importers.items()}
+
+
+def _readers_by_import(path: str, current: CoverageMap) -> list[str]:
+    """Tests importing *path*'s module, directly or through a helper, and the recorded
+    readers of the source files importing it."""
+    tree = str(Path.cwd())
+    names = {name for name, paths in _module_files(tree).items() if path in paths}
+    found = [
+        reached
+        for test, imported in _test_module_imports(tree)
+        if names & imported
+        for reached in (
+            [test] if python_test_role(test) == "runnable" else helper_readers(test)
+        )
+    ]
+    importers = _module_importers(tree)
+    sources = {source for name in names for source in importers.get(name, ())}
+    found.extend(
+        test
+        for source in sorted(sources)
+        for test in current.files.get(source, ())
+        if Path(test).is_file()
+    )
+    return list(dict.fromkeys(found))
 
 
 def mapped_readers(path: str) -> list[str] | None:
@@ -640,6 +697,9 @@ def mapped_readers(path: str) -> list[str] | None:
     # Review (this PR): the principal chose this over the owning-suite fallback, which
     # ran on most pushes and made a small PR run thousands of tests.
     readers = [test for test in current.files.get(path, ()) if Path(test).is_file()]
+    # A module of models or constants has no body for coverage to credit, so its
+    # readers come through imports; 131 of 787 source files had no other (2026-10-30).
+    readers = readers or _readers_by_import(path, current)
     roots = {python_test_root(test) for test in readers} | {python_surface(path)}
     newer = [test for test in changed if python_test_root(test) in roots]
     return list(dict.fromkeys([*readers, *newer]))
@@ -794,7 +854,7 @@ def coverage_map_note(paths: list[str]) -> str | None:
         return "no coverage map recorded; source files select their owning suites"
     note = f"coverage map {current.commit[:9]} recorded {current.recorded}"
     if unmapped := [path for path in sources if path not in current.files]:
-        note += f"; no recorded test ran {unmapped!r}, so only tests naming them run"
+        note += f"; no recorded test ran {unmapped!r}, so tests naming them run"
     return note
 
 

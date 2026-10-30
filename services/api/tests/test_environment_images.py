@@ -12,7 +12,6 @@ would invert an answer if implemented the obvious way.
 
 from __future__ import annotations
 
-import shutil
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 
@@ -32,10 +31,6 @@ from ge_api.services.images import (
 )
 from ge_api.services.ingest import ImageCache
 from ge_core.models.catalog import ImageDigestSource, ImageOrigin
-
-requires_docker = pytest.mark.skipif(
-    shutil.which("docker") is None, reason="docker is not installed"
-)
 
 
 @pytest.mark.parametrize(
@@ -103,7 +98,7 @@ async def test_a_missing_image_resolves_to_an_error_not_an_exception() -> None:
     assert resolved.is_portable is False
 
 
-@requires_docker
+@pytest.mark.docker
 async def test_an_unpushed_local_build_is_not_reported_as_portable() -> None:
     """The finding that shaped this module, pinned against real docker.
 
