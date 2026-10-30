@@ -2350,7 +2350,10 @@ Local development selects the production publisher through
 `GE_RUNNER_PUBLICATION__TEMPORAL`, independently of local evaluation workflows.
 See [local publisher configuration](../../infra/runner-builder/README.md#local-development-uses-the-production-publisher).
 Its ID contains the repository hash, provider, requested toolchain contract and signing-authority fingerprint; a code-only commit shares that ID. The job stores the exact workflow run in typed
-`runner_image_*` columns, so restarts keep waiting for the same run. Cancelling a
+`runner_image_*` columns, so restarts keep waiting for the same run. Since 2026-10-30 that
+holds for a RUNNING phase boundary only: a queued job reads its deployment's shared verdict
+in `preparation_builds` and waits for the build's awaiter to wake it, with no timer
+(`temporal-orchestration.md`, Admission and launch). Cancelling a
 job does not cancel the shared build. Builds retry at most three times, with
 five-minute backoff and a 45-minute overall limit; an unlaunched job fails when
 preparation cannot finish. Running jobs check preparation before a status call

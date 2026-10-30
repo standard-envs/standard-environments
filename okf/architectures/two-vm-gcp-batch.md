@@ -755,6 +755,22 @@ When no reservation preceded the wait, cleanup preserves the intentional quota-s
 
 New handles use schema 5 so older workers refuse both preparation holds and the resumed VM-slot marker. Current readers upgrade schemas 1 through 4 while retaining phase state and recorded CAS location. Phase-capacity inspection, slot claim and slot restoration refuse newer handle schemas before rewriting any state.
 
+## State changes arrive as events (2026-10-30)
+
+With `GE_GCPBATCH__EVENTS_TOPIC` set, `client._build` gives every Batch job a
+`JOB_STATE_CHANGED` notification on that topic (`ge-batch-events`,
+`infra/gcpbatch/batch_events.tf`); unset, jobs end only through the reconcile. A recorded
+probe (`.notes/plans/probes/2026-10-30-event-sources/`) showed Batch sends QUEUED to SCHEDULED
+and the terminal state, but no RUNNING message, and nothing while a job waits on quota. So
+the handle carries what the worker cannot learn from a message: `RunHandle.next_look_at`
+(`GcpBatchRunner._next_look`) is the earliest of the quota-hold ceiling or placement budget
+and the SCHEDULED placement timeout, None once RUNNING or held for preparation, and the
+worker stores it as the row's `due_at`. `RunHandle.placement_held` marks a phase holding no
+Batch job for capacity. `PhaseRecord.events_seen` counts the status events `_merge_view` has
+read, and `batch_views()` with `batch_look(external_ref, views, settled)` reports a job whose
+listing shows events its handle has not seen, which the batch status sweep and the reconcile
+use to wake its row (`temporal-orchestration.md`, Schedules).
+
 ## Skill2Env client sharing
 
 `GcpBatchRunner.client_channels()` delegates to the existing `_c()` method so purpose-specific Skill2Env phase runners can use the estate's client bundle. The registered owner still controls lazy acquisition, transport recovery and closure. This accessor supplies neither phase admission nor hosted acceptance; ordinary agent/grader placement and credential scoping retain their existing paths.
