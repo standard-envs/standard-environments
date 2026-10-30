@@ -1,0 +1,35 @@
+- note: "okf/architectures/run-submission.md"
+  by: "codex/long-result-lists"
+  at: "2026-10-30T10:57:25Z"
+  kind: reread
+  status: pass
+  method: "Read the run-group presentation paragraph against RunGroupsTable, BenchmarkRuns and FourRowScroll; other sections were not re-read."
+  details: "Benchmark run groups and retained Harbor aggregates now use measured four-row scroll regions; deep links lead the page and paging resets on both requested and returned offsets."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/long-result-lists"
+  at: "2026-10-30T10:57:26Z"
+  kind: reread
+  status: pass
+  method: "Read Result presentation and the void-trial paragraph against RunsSurface, RunsActivity, RunsTable and VoidTrialLinks; other sections were not re-read."
+  details: "Runs archive, nested live activity collections and void/failed trial links use measured four-item scroll viewports; diagnostic rows stay with their run and filters/paging reset scroll."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/long-result-lists"
+  at: "2026-10-30T10:57:26Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for run-submission, Runs, four and trial; these notes are named because run-submission changed its Runs presentation paragraph. Their bodies were not otherwise re-read."
+  details: "Runs-only scrolling changes no Task QA behavior, Temporal workflow or worker-loop behavior."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/long-result-lists"
+  at: "2026-10-30T10:57:26Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for run-submission, Runs, four and trial; these notes are named because run-submission changed its Runs presentation paragraph. Their bodies were not otherwise re-read."
+  details: "Runs-only scrolling changes no Task QA behavior, Temporal workflow or worker-loop behavior."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/long-result-lists"
+  at: "2026-10-30T10:57:26Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for run-submission, Runs, four and trial; these notes are named because run-submission changed its Runs presentation paragraph. Their bodies were not otherwise re-read."
+  details: "Runs-only scrolling changes no Task QA behavior, Temporal workflow or worker-loop behavior."

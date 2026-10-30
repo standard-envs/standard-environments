@@ -3001,8 +3001,12 @@ those readers can observe its cached page without adding network reads or pollin
 ## In-app plugin runs (2026-10-11)
 
 Expanded run-group controls preserve shared report reads while offering a new GE Analyze
-launch only to the group submitter or an authorized operator. An expanded group's job list and
-its execution lineage each show four rows and scroll the rest (`FourRowScroll`).
+launch only to the group submitter or an authorized operator. Run-group tables in
+public/custom benchmark Runs tabs show four measured rows before scrolling, with
+sticky headers and paging controls outside the viewport. A deep-linked group appears first;
+new pages start at the top when their data arrives. Expanded Harbor metrics, child jobs and
+execution lineage each show four entries and scroll the rest through `FourRowScroll`,
+including wrapped text and row gaps. Every loaded entry and its links remain available.
 
 Task QA's `trace-to-skill` plugin uses a `refinement` target whose inputs are owned
 by its conversation. Generated revisions stay inactive until a fixed-arm evaluation

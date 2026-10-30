@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import * as analysesApi from "@/data/analyses-client";
@@ -2215,6 +2215,166 @@ it("keeps a group's jobs and its execution lineage in four-row scroll viewports"
   expect(within(jobs).getByRole("link", { name: "acme/add-cache" })).toBeInTheDocument();
   const lineage = await screen.findByRole("region", { name: `Execution lineage of group ${GROUP_ID.slice(0, 8)}` });
   expect(await within(lineage).findByText("current · pending")).toBeInTheDocument();
+});
+
+/** Long Harbor metric lists retain every task link and measure four rows with their gaps. */
+it("keeps a group's Harbor metrics in a measured four-row scroll viewport", async () => {
+  const sourceGroup = groupWire();
+  const terminalChildren = sourceGroup.children.map((child) => ({
+    ...child,
+    status: "succeeded",
+  }));
+  const group = groupWire({
+    children: terminalChildren,
+    progress: {
+      ...sourceGroup.progress,
+      queued_count: 0,
+      running_count: 0,
+      terminal_count: 3,
+      succeeded_count: 3,
+    },
+    harbor_aggregates: Array.from({ length: 6 }, (_, index) => {
+      const child = terminalChildren[index % terminalChildren.length];
+      return {
+        task_id: child.task_id,
+        job_id: child.job_id,
+        eval_name: `grok-build__benchmark-${index + 1}`,
+        metrics: [{ reward: 0.3 + index / 100 }],
+        pass_at_k: { "1": 0.625 },
+      };
+    }),
+  });
+  const rowHeights = [31, 42, 53, 64, 75, 86];
+  const observations: { target: Element; callback: ResizeObserverCallback }[] = [];
+
+  vi.stubGlobal("ResizeObserver", class {
+    /** Retain the layout callback for the wrapped-row update. */
+    constructor(private readonly callback: ResizeObserverCallback) {}
+    /** Record the element whose resize would trigger a measurement. */
+    observe(target: Element) { observations.push({ target, callback: this.callback }); }
+    /** No native observer exists in this layout fixture. */
+    disconnect() {}
+  });
+  const nativeGetComputedStyle = window.getComputedStyle.bind(window);
+  vi.stubGlobal("getComputedStyle", (element: Element) => {
+    if (element.classList.contains("grid") && element.classList.contains("gap-1.5")) {
+      return { rowGap: "6px" } as CSSStyleDeclaration;
+    }
+    return nativeGetComputedStyle(element);
+  });
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    const index = this.getAttribute("data-aggregate-row");
+    return { height: index === null ? 0 : rowHeights[Number(index)] } as DOMRect;
+  });
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(pageResponse(group)));
+  renderTable();
+
+  fireEvent.click(await screen.findByText("63e9790c"));
+
+  const metrics = await screen.findByRole("region", {
+    name: `Harbor metrics of group ${GROUP_ID.slice(0, 8)}`,
+  });
+  const aggregateRows = metrics.querySelectorAll("div[data-aggregate-row]");
+  const links = within(metrics).getAllByRole("link");
+  expect(aggregateRows).toHaveLength(6);
+  expect(within(metrics).getByText("grok-build__benchmark-6")).toBeInTheDocument();
+  expect(links).toHaveLength(6);
+  expect(metrics).toHaveProperty("tabIndex", 0);
+  expect(links[5]).toHaveProperty("tabIndex", 0);
+  links[5].focus();
+  expect(document.activeElement).toBe(links[5]);
+  expect(metrics).toHaveStyle({ maxHeight: "208px" });
+
+  const aggregateList = metrics.querySelector(":scope > div")!;
+  const observer = observations.find(({ target }) => target === aggregateList)!;
+  rowHeights[0] = 48;
+  act(() => observer.callback([], {} as ResizeObserver));
+  expect(metrics).toHaveStyle({ maxHeight: "225px" });
+});
+
+/** The linked group leads the scrollable page and expanded details keep their measured height. */
+it("scrolls run groups, leads with a deep link, and resets on page changes", async () => {
+  const groupIds = Array.from({ length: 50 }, (_, index) =>
+    `${String(index + 1).padStart(8, "0")}-66c5-489b-90de-09fe18ed07fa`,
+  );
+  const groups = groupIds.map((group_id) => groupWire({ group_id }));
+  const linkedGroupId = groupIds[5];
+  /** Return the list endpoint's page shape for its requested offset. */
+  const page = (items: typeof groups, offset: number) => new Response(
+    JSON.stringify({ items, total: 51, limit: 50, offset }),
+    { status: 200, headers: { "content-type": "application/json" } },
+  );
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    if (this.tagName === "THEAD") return { height: 30 } as DOMRect;
+    if (this.tagName === "TR" && this.parentElement?.tagName === "TBODY") {
+      const index = Array.from(this.parentElement.children).indexOf(this);
+      return { height: this.querySelector("details[open]") ? 500 : 40 + index * 10 } as DOMRect;
+    }
+    return { height: 0 } as DOMRect;
+  });
+  let resolveNextPage!: (response: Response) => void;
+  const nextPage = new Promise<Response>((resolve) => { resolveNextPage = resolve; });
+  vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes("/lineage?")) {
+      return Promise.resolve(new Response(JSON.stringify({ items: [], total: 0, limit: 50, next_cursor: null }), {
+        status: 200, headers: { "content-type": "application/json" },
+      }));
+    }
+    if (url.endsWith("/retry-state")) {
+      return Promise.resolve(new Response(JSON.stringify({
+        can_run_again: false,
+        active_count: 0,
+        pending_count: 0,
+        retryable_count: 0,
+        unavailable_count: 0,
+        recoverable_count: 0,
+        retryable_estimated_usd: "0",
+        regradable_count: 0,
+        void_rerun_count: 0,
+      }), { status: 200, headers: { "content-type": "application/json" } }));
+    }
+    if (url.endsWith(linkedGroupId)) {
+      return Promise.resolve(new Response(JSON.stringify(groups[5]), {
+        status: 200, headers: { "content-type": "application/json" },
+      }));
+    }
+    return url.includes("offset=50") ? nextPage : Promise.resolve(page(groups, 0));
+  }));
+  renderTable(undefined, linkedGroupId);
+
+  const groupsViewport = await screen.findByRole("region", { name: "Run groups" });
+  const groupCheckboxes = within(groupsViewport).getAllByRole("checkbox", {
+    name: /^Select run group /,
+  });
+  expect(groupCheckboxes).toHaveLength(50);
+  expect(groupCheckboxes[0]).toHaveAccessibleName(`Select run group ${linkedGroupId.slice(0, 8)}`);
+  expect(groupsViewport).toHaveStyle({ maxHeight: "710px" });
+  expect(groupsViewport.querySelector("thead")).toHaveClass("sticky", "top-0", "bg-panel");
+  expect(groupsViewport).not.toContainElement(screen.getByRole("button", { name: "Next" }));
+  expect(groupsViewport).toHaveProperty("tabIndex", 0);
+  fireEvent.click(groupCheckboxes[0]);
+  expect(screen.getByRole("button", { name: "Add a judge to 1 selected" })).toBeInTheDocument();
+
+  groupsViewport.scrollTop = 120;
+  fireEvent.click(screen.getByRole("button", { name: "Next" }));
+  const loadingViewport = screen.getByRole("region", { name: "Run groups" });
+  loadingViewport.scrollTop = 180;
+  await act(async () => {
+    resolveNextPage(page([groupWire({ group_id: "83e9790c-66c5-489b-90de-09fe18ed07fa" })], 50));
+  });
+  await screen.findByRole("checkbox", { name: "Select run group 83e9790c" });
+  const nextViewport = screen.getByRole("region", { name: "Run groups" });
+  expect(nextViewport).not.toBe(groupsViewport);
+  expect(nextViewport.scrollTop).toBe(0);
+
+  nextViewport.scrollTop = 100;
+  fireEvent.click(screen.getByRole("button", { name: "Previous" }));
+  await screen.findByText("1–50 of 51");
+  const returnedViewport = screen.getByRole("region", { name: "Run groups" });
+  expect(returnedViewport).not.toBe(nextViewport);
+  expect(returnedViewport.scrollTop).toBe(0);
+  expect(screen.getByRole("button", { name: "Add a judge to 1 selected" })).toBeInTheDocument();
 });
 
 /** A lineage page opens at its first execution, even one React Query serves from cache. */
