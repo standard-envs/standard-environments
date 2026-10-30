@@ -3352,6 +3352,7 @@ trial/run projections and quality aggregates follow the original output's captur
 through regrades; captured group context takes precedence over standalone defaults.
 Migration `c4e8b2169a03` adds the captured review context, personal decisions,
 prepared displays, preparation/read reservations and group review event row after
-runtime-index head `d4a7c19e6b52`. Review reservations commit before storage I/O;
+lazy-board mark revision `6e1b9d4a7c25`, which follows runtime-index head
+`d4a7c19e6b52`. Review reservations commit before storage I/O;
 document requests release their session and reauthorize the frozen binding after
 the bounded worker read.

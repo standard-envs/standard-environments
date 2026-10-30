@@ -251,8 +251,7 @@ def _selection(
 async def _failed_attempts(
     session: AsyncSession, source: BoardSource, chosen: dict[str, Any]
 ) -> list[tuple[str, str, list[str], str]]:
-    """The errored attempts the run scores count, as (key, trial, [round pool, job]), of
-    the counted configurations in the runs and task versions their samples come from."""
+    """Return counted errored attempts with configuration, trial, run/job and role."""
     if not chosen["digests"] or not chosen["runs"]:
         return []
     failed = eligible_round_trials(

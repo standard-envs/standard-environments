@@ -102,6 +102,11 @@ Prepared displays are immutable shared-CAS objects named by sample rows, with ra
 scrubbed and displayed hashes. No raw run files are copied into a new bucket or
 rewritten. Authorized purge makes covered evidence unavailable on future reads.
 
+The review migration `c4e8b2169a03` follows main's lazy-board mark migration
+`6e1b9d4a7c25`, retaining a single Alembic head. Lazy board rebuilding stores the
+same raw role coverage and excludes execution integrity from quality aggregates;
+it does not change the frozen human-review inputs or decisions.
+
 The public service facade delegates access checks, preparation, personal decisions
 and read/export operations to separate modules. Before artifact I/O, preparation
 coalesces local callers and takes a database-wide admission reservation. Preparation
