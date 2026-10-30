@@ -260,7 +260,7 @@ grading exception from `retry_policy` to `verifier_not_scored`, and any other ex
 shows Harbor's own words under the label. Like any `last_error`, that text is public
 wherever the run row is (`run_read`), though it can name the operator's checkout paths or a
 command's output: the principal ruled on 2026-10-27 that a public run's error is meant to be
-read. Trial pages still blank attempt messages for non-owners (`trial_read`). Only a failure with no recorded exception keeps
+read. Trial pages and the trial stream still blank attempt messages for non-owners on every lane (`trial_read`, `_attempt_failure` in `trial_stream.py`): a reader through a share sees the code and phase. Only a failure with no recorded exception keeps
 `grader_transport` ("its connection failed"). Before 2026-10-27 every grader failure got it;
 migration `98edd63ee752` relabelled the 57 such jobs from their trials. The rule is the
 same on every lane and for grading retries and fresh runs alike.
@@ -383,6 +383,16 @@ Rules that keep it honest:
   `verifier/test-stdout.txt` for diagnosis only, and the attestation carries the
   judge's own refusal line (for example a provider refusing the judge model for
   a ChatGPT-plan Codex credential) instead of the generic "batch grader did not score".
+  A regrade-only job (no agent phase of its own) never reaches `batch_attested`.
+  When its grader phase checks out it is stamped `batch_regrade_agent_elsewhere`,
+  which counts like `verifier_isolation_unproven` and stores the per-criterion
+  results of each trial that finished grading, while agent model calls stay
+  untrusted; a trial that raised or whose verifier result holds no rewards reads no sidecars, and
+  its stdout is read for diagnosis the same way. A failed grader phase stays
+  `batch_phase_not_succeeded`. `verifier-details-backfill` stores the criteria of scored regrades
+  ingested under the older stamp. Any grader's `[<grader>] NOT SCORED` or `HARD FAIL` line counts, and the
+  detail adds the exception that ends a traceback, or the last line when none
+  names a refusal, so the failure no longer reads only Harbor's `RewardFileNotFoundError`.
 - **Every failure detail is scrubbed** before it is persisted or shown.
 - **The job follows its trials.** A Harbor-succeeded job whose every retained
   trial has an attempt failure or a Harbor exception is demoted to `failed`.

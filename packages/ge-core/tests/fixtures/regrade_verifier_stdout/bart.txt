@@ -1,0 +1,18 @@
+Traceback (most recent call last):
+  File "/opt/metrollm/grade_full_composite.py", line 122, in <module>
+    main()
+    ~~~~^^
+  File "/opt/metrollm/grade_full_composite.py", line 115, in main
+    judge = load_semantic_judge()
+  File "/opt/metrollm/grade_full_composite.py", line 51, in load_semantic_judge
+    judge = factory()
+  File "/opt/metrollm/rewardkit_semantic_judge.py", line 197, in create_semantic_judge
+    return RewardKitSemanticJudge()
+  File "/opt/metrollm/rewardkit_semantic_judge.py", line 144, in __init__
+    self.auth_source = auth_verifier()
+                       ~~~~~~~~~~~~~^^
+  File "/opt/metrollm/rewardkit_semantic_judge.py", line 61, in verify_subscription_auth
+    raise SemanticJudgeConfigurationError(
+        "API-key authentication is disabled; remove: " + ", ".join(forbidden)
+    )
+rewardkit_semantic_judge.SemanticJudgeConfigurationError: API-key authentication is disabled; remove: ANTHROPIC_API_KEY

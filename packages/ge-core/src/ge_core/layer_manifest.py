@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import posixpath
 import re
 import stat
 from collections.abc import Callable, Mapping, Sequence
@@ -19,6 +20,8 @@ if TYPE_CHECKING:
 
 VERSION = 3
 LEGACY_VERSION = 2
+#: Written only for a tree holding a file link, so link-free digests do not move.
+LINK_VERSION = 4
 CONTENT_TYPE = "application/vnd.ge.layer-manifest+json"
 #: A run folder's own record of the paths `put_run_tree` left out of its tree.
 UNSHIPPED_PATHS = "unshipped-paths.json"
@@ -35,11 +38,14 @@ class LayerManifestError(ValueError):
 
 @dataclass(frozen=True, slots=True)
 class LayerEntry:
+    """One file or directory of a layered tree; `link` is a file link's text."""
+
     path: str
     digest: str | None = None
     size: int | None = None
     directory: bool = False
     mode: int | None = None
+    link: str | None = None
 
 
 def selected_entries(
@@ -110,16 +116,31 @@ def _link_target(root: Path, path: Path) -> Path:
     return target
 
 
-def _symlink_entry(root: Path, path: Path, relative: str) -> LayerEntry:
-    """An entry digesting an in-tree link's text; `_link_target` sets the rules."""
-    _link_target(root, path)
-    text = os.fsencode(os.readlink(path))
+def _link_fingerprint(relative: str, text: bytes) -> LayerEntry:
+    """A link as a tree fingerprint records it: by its text, never its target."""
     return LayerEntry(
         path=relative,
         digest=digest_bytes(_SYMLINK_DIGEST_PREFIX + text),
         size=len(text),
         mode=REGULAR_MODE,
     )
+
+
+def _symlink_entry(root: Path, path: Path, relative: str) -> LayerEntry:
+    """An entry digesting an in-tree link's text; `_link_target` sets the rules."""
+    _link_target(root, path)
+    return _link_fingerprint(relative, os.fsencode(os.readlink(path)))
+
+
+def fingerprint_entries(entries: Sequence[LayerEntry]) -> list[LayerEntry]:
+    """Shipped entries as a rehash of their materialised tree sees them, so a digest
+    of either shape agrees: each link by its text, as `tree_entries` records it."""
+    return [
+        entry
+        if entry.link is None
+        else _link_fingerprint(entry.path, os.fsencode(entry.link))
+        for entry in entries
+    ]
 
 
 @dataclass(frozen=True, slots=True)
@@ -129,6 +150,7 @@ class LayeredSource:
 
     paths: list[tuple[str, Path | None]]
     left_out: list[str]
+    links: dict[str, str]
 
 
 def _linked_file(root: Path, path: Path) -> Path | None:
@@ -158,6 +180,7 @@ def layered_source(source: Path, *, resolve_links: bool = False) -> LayeredSourc
     *resolve_links* a link to a file in its `_link_scope` ships as it, the rest out."""
     paths: list[tuple[str, Path | None]] = []
     left_out: list[str] = []
+    links: dict[str, str] = {}
     for path in sorted(source.rglob("*"), key=lambda item: item.as_posix()):
         relative = path.relative_to(source).as_posix()
         if not path.is_symlink() and path.is_dir():
@@ -171,9 +194,19 @@ def layered_source(source: Path, *, resolve_links: bool = False) -> LayeredSourc
             and (target := _linked_file(_link_scope(source, path), path)) is not None
         ):
             paths.append((relative, target))
+            # A link stays one only where its text lands on its target: crossing a
+            # directory link, which no tree keeps, would dangle once materialised.
+            # Review (Codex, PR 1299): a link to a link ships as bytes too, the right
+            # content and what every link did before v4; only a tracked chain notices.
+            text = os.readlink(path)
+            landing = posixpath.normpath(
+                posixpath.join(posixpath.dirname(relative), text)
+            )
+            if landing == target.relative_to(source).as_posix():
+                links[relative] = text
         else:
             left_out.append(relative)
-    return LayeredSource(paths, left_out)
+    return LayeredSource(paths, left_out, links)
 
 
 def tree_entries(
@@ -276,6 +309,20 @@ def _path(raw: object) -> str:
     return raw
 
 
+def _link_text(raw: object, path: str) -> str:
+    """A file link's text: relative and landing inside the tree from *path*."""
+    # Review (Codex, PR 1299): a link is not matched to its target's entry here. Every
+    # writer takes it from `_link_target`, which proved it lands on a regular file of
+    # the tree, and `_encode` still refuses one that leaves. A stored link therefore
+    # names a real entry, and a reader is never handed a path outside the tree.
+    if not isinstance(raw, str) or not raw or "\0" in raw or raw.startswith("/"):
+        raise LayerManifestError(f"layer link must be relative text: {path!r}")
+    landing = posixpath.normpath(posixpath.join(posixpath.dirname(path), raw))
+    if landing == ".." or landing.startswith("../") or landing == ".":
+        raise LayerManifestError(f"layer link leaves the tree: {path!r}")
+    return raw
+
+
 def _mode(raw: object) -> int:
     if not isinstance(raw, int) or isinstance(raw, bool) or raw not in _MODE_TO_TEXT:
         raise LayerManifestError("file mode must be portable 0644 or 0755")
@@ -296,9 +343,8 @@ def _encode(entries: Sequence[LayerEntry], *, version: int) -> bytes:
             raise LayerManifestError(f"directory follows a nested file: {path!r}")
         seen.add(path)
         if entry.directory:
-            if any(
-                value is not None for value in (entry.digest, entry.size, entry.mode)
-            ):
+            metadata = (entry.digest, entry.size, entry.mode, entry.link)
+            if any(value is not None for value in metadata):
                 raise LayerManifestError("directory entries cannot carry file metadata")
             payload.append({"dir": True, "path": path})
             continue
@@ -316,8 +362,12 @@ def _encode(entries: Sequence[LayerEntry], *, version: int) -> bytes:
             "path": path,
             "size": entry.size,
         }
-        if version == VERSION:
+        if version >= VERSION:
             item["mode"] = _MODE_TO_TEXT[_mode(entry.mode or REGULAR_MODE)]
+        if entry.link is not None:
+            if version < LINK_VERSION:
+                raise LayerManifestError(f"layer link needs version 4: {path!r}")
+            item["link"] = _link_text(entry.link, path)
         payload.append(item)
     return json.dumps(
         {"entries": payload, "version": version},
@@ -327,10 +377,13 @@ def _encode(entries: Sequence[LayerEntry], *, version: int) -> bytes:
 
 
 def encode_layer_manifest(entries: Sequence[LayerEntry]) -> bytes:
-    return _encode(entries, version=VERSION)
+    """The canonical manifest; version 4 only when an entry is a file link."""
+    linked = any(entry.link is not None for entry in entries)
+    return _encode(entries, version=LINK_VERSION if linked else VERSION)
 
 
 def decode_layer_manifest(data: bytes) -> tuple[LayerEntry, ...]:
+    """The validated entries of a canonical manifest; anything else is refused."""
     try:
         raw = json.loads(data)
     except (json.JSONDecodeError, UnicodeDecodeError) as exc:
@@ -338,7 +391,7 @@ def decode_layer_manifest(data: bytes) -> tuple[LayerEntry, ...]:
     if not isinstance(raw, Mapping) or set(raw) != {"entries", "version"}:
         raise LayerManifestError("layer manifest has unexpected fields")
     version = raw["version"]
-    if version not in {LEGACY_VERSION, VERSION}:
+    if version not in {LEGACY_VERSION, VERSION, LINK_VERSION}:
         raise LayerManifestError(f"unsupported layer manifest version {version!r}")
     if not isinstance(raw["entries"], list):
         raise LayerManifestError("layer manifest entries must be a list")
@@ -349,9 +402,10 @@ def decode_layer_manifest(data: bytes) -> tuple[LayerEntry, ...]:
             raise LayerManifestError("layer entry must be an object")
         directory = item.get("dir") is True
         allowed = {"dir", "path"} if directory else {"digest", "path", "size"}
-        if not directory and version == VERSION:
+        if not directory and version >= VERSION:
             allowed.add("mode")
-        if set(item) != allowed:
+        optional = {"link"} if not directory and version == LINK_VERSION else set()
+        if set(item) - optional != allowed:
             raise LayerManifestError("layer entry has unexpected fields")
         mode = None
         if not directory:
@@ -372,6 +426,7 @@ def decode_layer_manifest(data: bytes) -> tuple[LayerEntry, ...]:
                 size=None if directory else item.get("size"),
                 directory=directory,
                 mode=mode,
+                link=item.get("link"),
             )
         )
     if _encode(entries, version=version) != data:

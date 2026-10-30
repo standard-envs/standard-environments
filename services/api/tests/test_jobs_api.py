@@ -19,6 +19,7 @@ import asyncio
 import builtins
 import dataclasses
 import json
+import os
 import shutil
 import tarfile
 from copy import deepcopy
@@ -53,6 +54,7 @@ from ge_api.deps import get_api_config, get_harness_registry
 from ge_api.services.authoring import create_or_resume_new_draft
 from ge_api.services.bundles import ingest_bundle
 from ge_api.services.credentials import register_credential
+from ge_api.services.dataset_images import record_registry_image
 from ge_api.services.endpoints import SelfHostedAliasFacts
 from ge_api.services.gate import GATE_KIND
 from ge_api.services.jobs import (
@@ -2790,6 +2792,10 @@ async def test_agent_retry_of_a_job_that_died_while_held_keeps_the_hold(
     assert created.status_code == 202, created.text
     source = await session.get(JobSubmission, created.json()["job_id"])
     assert source is not None
+    # As production holds it: the task names an image still unpublished, unfrozen.
+    task.runtime_image_references = ["unpublished-env:1"]
+    await session.refresh(source, ["sandbox_images"])
+    source.sandbox_images.clear()
     source.wait_reason = "image_publish"
     source.status = RunStatus.FAILED
     source.failure_stage = "agent"
@@ -2809,6 +2815,82 @@ async def test_agent_retry_of_a_job_that_died_while_held_keeps_the_hold(
     workflow_id = f"dataset-images/plain/{task.org}"
     assert replacement.wait_reason == "image_publish"
     assert replacement.last_error == f"waiting for image publish {workflow_id}"
+
+
+async def test_a_non_admin_retry_starts_no_image_publish(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    """Codex security, PR 1298: only an admin's submit may start a publish, so a
+    non-admin's retry of a source that was never held takes no publish hold."""
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    created = await client.post(
+        "/jobs",
+        json={"task_id": str(task.task_id), "agents": ["nop"]},
+        headers=as_user("dev-contributor"),
+    )
+    assert created.status_code == 202, created.text
+    source = await session.get(JobSubmission, created.json()["job_id"])
+    assert source is not None
+    task.runtime_image_references = ["unpublished-env:1"]
+    await session.refresh(source, ["sandbox_images"])
+    source.sandbox_images.clear()
+    source.status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "runner_transport"
+    source.failure_retryable = True
+    source.finished_at = datetime.now(UTC)
+    await session.flush()
+
+    response = await client.post(
+        f"/jobs/{source.job_id}/retry-agent", headers=as_user("dev-contributor")
+    )
+
+    assert response.status_code == 202, response.text
+    replacement = await session.get(JobSubmission, response.json()["job_id"])
+    assert replacement is not None
+    assert replacement.wait_reason is None
+
+
+async def test_agent_retry_refuses_a_newly_mapped_image_the_registry_lost(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    """Codex, PR 1298: a replacement maps refs its source never froze, and those need
+    the same probe as the copied ones. Red before: only the source's rows were read."""
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    created = await client.post(
+        "/jobs",
+        json={"task_id": str(task.task_id), "agents": ["nop"]},
+        headers=as_user("dev-contributor"),
+    )
+    assert created.status_code == 202, created.text
+    source = await session.get(JobSubmission, created.json()["job_id"])
+    assert source is not None
+    source.status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "runner_transport"
+    source.failure_retryable = True
+    source.finished_at = datetime.now(UTC)
+    repository = "us-east1-docker.pkg.dev/p/ge/collector"
+    digest = "sha256:" + "e" * 64
+    await record_registry_image(session, "collector:1", f"{repository}:1", digest)
+    task.runtime_image_references = [*task.runtime_image_references, "collector:1"]
+    await session.flush()
+    gone = f"{repository}@{digest}"
+
+    async def liveness(refs: set[str]) -> set[str]:
+        return refs & {gone}
+
+    previous = getattr(api_app.state, "image_liveness", None)
+    api_app.state.image_liveness = liveness
+    try:
+        response = await client.post(
+            f"/jobs/{source.job_id}/retry-agent", headers=as_user("dev-contributor")
+        )
+    finally:
+        api_app.state.image_liveness = previous
+
+    assert response.status_code == 409, response.text
+    assert "collector:1" in response.text
 
 
 async def test_agent_retry_refuses_a_copied_image_the_registry_lost(
@@ -3620,8 +3702,9 @@ async def test_agent_retry_excludes_non_harbor_job_kinds(
 
 
 async def _failed_grading_source(
-    client, api_app, session, task, tmp_path, *, suffix: str
+    client, api_app, session, task, tmp_path, *, suffix: str, prepare=None
 ):
+    """A failed job with a retained trial; *prepare* edits it before it ships."""
     _with_meter(api_app, tmp_path, max_job_usd=None)
     created = await client.post(
         "/jobs",
@@ -3643,6 +3726,8 @@ async def _failed_grading_source(
     (trial_dir / "artifacts" / "manifest.json").write_text("[]")
     (trial_dir / "config.json").write_text("{}")
     (trial_dir / "result.json").write_text("{}")
+    if prepare is not None:
+        prepare(trial_dir)
     # The worker ships the finished folder (457); a regrade reads only that tree.
     await ship_local_run(session, source, api_app.state.services.storage)
     session.add(Job(job_id=source.job_id, harbor_payload={}, n_total_trials=1))
@@ -4065,6 +4150,40 @@ async def test_grading_retry_keeps_the_trial_version_when_it_is_regradable(
     retry = await session.get(JobSubmission, response.json()["job_id"])
     assert retry is not None
     assert retry.task_id == task.task_id
+
+
+async def test_a_same_version_grading_retry_takes_its_images_from_the_shared_helper(
+    client, api_app, session, users, task, tmp_path, monkeypatch
+) -> None:
+    """A grading retry recomputes its images and hold like every other replacement,
+    so a list frozen by an older image index never reaches the regrade."""
+    _, trial, _ = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="shared-images"
+    )
+    collector = "reg/apex-swe-collector@sha256:" + "c" * 64
+    held = {"wait_reason": "image_publish", "last_error": "waiting for image publish"}
+
+    async def recomputed(_session, source, **_kwargs):
+        """The shared helper's answer: one recomputed image and a publish hold."""
+        assert source.job_id is not None
+        return [
+            JobSandboxImage(
+                reference="apex-swe-collector:0.1.0", registry_reference=collector
+            )
+        ], held
+
+    monkeypatch.setattr("ge_api.services.jobs.replacement_images", recomputed)
+    response = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading",
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 202, response.text
+    retry = await session.get(JobSubmission, response.json()["job_id"])
+    assert retry is not None
+    await session.refresh(retry, ["sandbox_images"])
+    assert [row.registry_reference for row in retry.sandbox_images] == [collector]
+    assert retry.wait_reason == "image_publish"
 
 
 async def test_another_version_is_admitted_on_the_lane_like_a_fresh_run(
@@ -6559,6 +6678,39 @@ async def test_a_local_trial_regrades_on_gcpbatch_from_its_shipped_tree(
     assert replacement.harbor_job_config["source_jobs"] == [
         {"action": "regrade", "type": "cas", "path": ref, "trial": trial.trial_name}
     ]
+
+
+async def test_a_shipped_trial_with_a_file_link_digests_as_the_worker_rehashes_it(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    """Review of rb-d: admission reads the shipped entries and the worker rehashes the
+    rebuilt folder; a link must read the same to both, or the regrade is refused."""
+
+    def link_a_file(trial_dir: Path) -> None:
+        """Leave a relative file link in the trial's artifacts."""
+        (trial_dir / "artifacts" / "bin").mkdir()
+        (trial_dir / "artifacts" / "bin" / "tool").write_text("#!/bin/sh\n")
+        (trial_dir / "artifacts" / "tool").symlink_to("bin/tool")
+
+    _, trial, trial_dir = await _failed_grading_source(
+        client,
+        api_app,
+        session,
+        task,
+        tmp_path,
+        suffix="file-link",
+        prepare=link_a_file,
+    )
+
+    response = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading",
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 202, response.text
+    replacement = await session.get(JobSubmission, response.json()["job_id"])
+    assert replacement is not None
+    assert replacement.source_evidence_digest == bounded_tree_digest(trial_dir)
 
 
 async def test_a_local_trial_missing_from_its_shipped_tree_is_refused_on_gcpbatch(
@@ -9186,8 +9338,8 @@ async def test_a_credentialed_judge_regrades_a_hosted_run_without_its_gateway(
 async def test_a_workspace_holding_a_link_ships_and_its_regrade_rebuilds_it(
     client, api_app, session, users, task, tmp_path, link, target
 ) -> None:
-    """An in-tree file link ships as its target's bytes and any other link is left
-    out, so the run keeps its tree and the rebuilt trial re-hashes to its digest."""
+    """An in-tree file link ships as a link and any other link is left out, so the
+    run keeps its tree and the rebuilt trial re-hashes to its digest."""
     source, trial, job_dir = await _shipped_grading_source(
         client, api_app, session, task, tmp_path, suffix="workspace-link"
     )
@@ -9218,10 +9370,11 @@ async def test_a_workspace_holding_a_link_ships_and_its_regrade_rebuilds_it(
 
     path = retry.harbor_job_config["source_jobs"][0]["path"]
     rebuilt = (Path(path) / trial.trial_name).resolve() / "artifacts" / link
-    assert not rebuilt.is_symlink()
     if target.startswith("/"):
+        assert not rebuilt.is_symlink()
         assert not rebuilt.exists()
     else:
+        assert os.readlink(rebuilt) == target
         assert rebuilt.read_text() == "#!/bin/sh\n"
 
 

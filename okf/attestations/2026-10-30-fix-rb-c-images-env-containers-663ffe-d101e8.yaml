@@ -1,0 +1,7 @@
+- note: "okf/runbooks/dataset-image-readiness.md"
+  by: "claude/rb-c-images-env-containers"
+  at: "2026-10-30T18:29:10Z"
+  kind: reread
+  status: pass
+  method: "Read the replacement images paragraph against jobs.replacement_images, jobs.retry_grading_job's may_publish and run_group_retries._trial_regrade_job and its caller, where the presser's is_admin is passed and the owner stays the principal."
+  details: "A group Regrade now counts the admin who pressed it when deciding whether a publish may start."

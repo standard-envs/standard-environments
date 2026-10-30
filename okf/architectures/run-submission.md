@@ -417,6 +417,7 @@ covers:
   # coverage rule as a missing update in the same diff. It matches nothing now.
   - "packages/ge-core/src/ge_core/adapters/s3_storage.py"
   - "services/api/src/ge_api/services/sandbox.py"
+  - "services/api/src/ge_api/services/image_bindings.py"
   - "services/api/src/ge_api/services/sandbox_image_admission.py"
   - "packages/ge-core/src/ge_core/models/sandbox_images.py"
   - "services/api/src/ge_api/services/run_group_lanes.py"
@@ -594,6 +595,15 @@ which runs the same `LocalHarborRunner`) now fill those names in `_credential_ch
   `REWARDKIT_JUDGE`) is set to the empty string under the task's own key, through the
   channel's explicit `blank` list. Undeclared names are never emptied. Harbor skips
   a task key the job-level `verifier.env` already holds, so its preflight passes.
+- A task's own Compose services get the run's judge through a third channel. Its
+  names are `SERVICE_CHANNEL_NAMES` (the fill names, the selector and the gateway base
+  URLs), taken from the verifier channel. The owner-only file stays in place while
+  Harbor runs, and only its path enters Harbor's environment (`GE_SERVICE_CHANNEL`).
+  `GuardedDockerEnvironment` adds the values to `docker compose`'s own environment,
+  so Compose substitutes one wherever the task's file writes `${NAME}`: `environment:`,
+  `command` and `build.args`, in any service, `main` included. Harbor's process
+  environment, `[environment.env]` and the commands Harbor runs in `main` do not hold
+  them unless the task's own file puts one in `main`, which nothing refuses.
 - A saved task secret (`TASK_SECRETS`, first row Hugging Face to `HF_TOKEN`) is
   resolved at launch. The worker reads each task's `task.toml`, asks
   `resolve_task_secrets` for the registry variables it requires, and fills
@@ -881,7 +891,11 @@ do not become retryable. This adds no credential substitution or budget authorit
   replays the same steps. Another version is admitted on the source's lane exactly
   as a fresh run of it would be (the trials route passes `resolve_sandbox` to
   `retry_grading_job` as `admit_version`), so its own images and approved bases
-  apply. A run-group slot's regrade and a benchmark round's regrade name the
+  apply. A retry, same-version regrade or run-group replacement does not copy the source's
+  images: it keeps every digest the source froze that the registry honours, whether or not
+  the stored index names it, and resolves the rest through the version's own bindings
+  (`jobs.replacement_images`, 2026-10-30), so a later inspector fix reaches it. A regrade against another version or lane takes its admission's images.
+  A run-group slot's regrade and a benchmark round's regrade name the
   trial's own `task_id`, because a slot is one round's version. A round plans a
   multi-step trial as a regrade when every step's agent recorded a result
   (`round_completion._regradable` reads `step_results`, `agent_outputs_recorded`),
@@ -903,8 +917,9 @@ do not become retryable. This adds no credential substitution or budget authorit
   worker-local regrade reads only the tree the run shipped to the bucket
   (`LOCAL_SHIP_PHASE`), never a folder on any host's disk: submit takes the trial's
   digest from the shipped tree's manifest under the same entry, byte and manifest
-  bounds the worker's rehash applies (`_shipped_trial_digest`), and the worker
-  re-hashes the rebuilt folder against it before running. A run whose ship never
+  bounds the worker's rehash applies (`_shipped_trial_digest`), reading each link by
+  its text as the rehash does (`fingerprint_entries`), and the worker re-hashes the
+  rebuilt folder against it before running. A run whose ship never
   landed (a workspace holding a link, which the bucket's layered store refuses, or
   a failed upload) is refused as "retained agent outputs are unavailable" until
   `docker-output-backfill` ships it; a digest the worker retained does not stand in
@@ -969,11 +984,15 @@ do not become retryable. This adds no credential substitution or budget authorit
   bytes. Links are walked inside the trial, never by the host path, so an absolute
   link, one climbing above the trial, a loop or a link to a directory still refuses
   as invalid outputs; a link-free tree keeps its digest
-  (2026-10-10). Remote sources read a CAS tree, whose manifest has no link entry.
+  (2026-10-10). Remote sources read a CAS tree, whose manifest carries a link entry only for a run folder shipped by `put_run_tree`.
   Since 2026-10-28 every lane ships its run folder through `layer_manifest.put_run_tree`:
-  a link to a file inside its own trial is stored as that file's bytes (Harbor's
-  single-step replay copies it the same way), as is a link outside any trial to a file in
-  the folder; any other link (absolute, leaving its
+  a link to a file inside its own trial whose text lands on that file is stored as the
+  file's bytes plus a `link` entry field holding the link text (manifest version 4, written only when a tree has a
+  link; version 3 trees keep their digests and still read), as is a link outside any
+  trial to a file in the folder, and both storage adapters recreate it as a link on
+  materialisation, so a regrade's patch derivation sees the symlink the repo tracks
+  (preactjs__preact-3567's `node_modules/.bin/karma`); trees stored before this hold
+  those links as plain files; any other link (absolute, leaving its
   trial for the run's own files or another trial, dangling, or naming a directory) and
   any socket or fifo is left out and named in the folder's
   `unshipped-paths.json`. Before, one such link stopped the whole tree shipping and lost

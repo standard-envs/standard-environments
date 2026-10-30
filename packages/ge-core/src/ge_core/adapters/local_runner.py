@@ -53,7 +53,7 @@ import yaml
 from harbor.environments.docker.utils import default_docker_platform
 from harbor.models.trial.config import EnvironmentConfig as HarborEnvironmentConfig
 
-from ge_core.credential_channel import RoleCredentialChannel
+from ge_core.credential_channel import SERVICE_CHANNEL_PATH_ENV, RoleCredentialChannel
 from ge_core.gcp_batch.egress import sidecar_local_name
 from ge_core.harbor.compaction import CompactionSetting
 from ge_core.harbor.continuation import (
@@ -80,7 +80,11 @@ from ge_core.harbor.local_image_staging import frozen_images, stage_local_images
 from ge_core.harbor.provider_liveness import docker_client_environment
 from ge_core.harbor.provider_support import gateway_channel_for
 from ge_core.harbor.sampling_kwargs import split_sampling_kwargs
-from ge_core.harbor.task_env import job_required_host_vars, verifier_fills
+from ge_core.harbor.task_env import (
+    SERVICE_CHANNEL_NAMES,
+    job_required_host_vars,
+    verifier_fills,
+)
 from ge_core.harbor_runtime import (
     abandon_launch_intent,
     abandon_owned_launch_intent,
@@ -133,6 +137,7 @@ _EVIDENCE_SUBDIR = LOCAL_EVIDENCE_SUBDIR
 _EVIDENCE_HANDOFF_FILE = LOCAL_HANDOFF_FILE
 _AGENT_CHANNEL_FILE = "agent-channel.json"
 _VERIFIER_CHANNEL_FILE = "verifier-channel.json"
+_SERVICE_CHANNEL_FILE = "service-channel.json"
 
 _RUNTIME_CONFIG_FILE = ".runtime-job.yaml"
 _RUNTIME_STATE_FILE = "runtime.json"
@@ -995,6 +1000,16 @@ class LocalHarborRunner:
         )
 
     @staticmethod
+    def _service_channel(verifier: RoleCredentialChannel) -> RoleCredentialChannel:
+        """The judge slice of *verifier*, for the task's own Compose services."""
+        # Review (PR 1303): filtered by name, so a task writing `OPENAI_API_KEY =
+        # "${HF_TOKEN}"` sends that token to its own service. Its author chose that and
+        # its verifier holds the same value, so no boundary is crossed.
+        return RoleCredentialChannel(
+            env={k: v for k, v in verifier.env.items() if k in SERVICE_CHANNEL_NAMES}
+        )
+
+    @staticmethod
     def _compaction_values(
         spec: JobSpec, channel: GatewayChannel, gateway_model: str
     ) -> dict[str, dict[str, Any]]:
@@ -1154,9 +1169,9 @@ class LocalHarborRunner:
     def _write_channel(path: Path, channel: RoleCredentialChannel) -> Path | None:
         """Stage one owner-only role contract for the launch supervisor.
 
-        The supervisor reads and unlinks this before Harbor starts. Values and
-        deletion names do not enter argv, ambient environment, ``job.yaml``,
-        or the log.
+        The supervisor reads and unlinks a role channel before Harbor starts, and
+        the service channel when Harbor exits. Values and deletion names do not
+        enter argv, ambient environment, ``job.yaml``, or the log.
         """
         if not channel:
             return None
@@ -1332,6 +1347,7 @@ class LocalHarborRunner:
             )
 
     def _submit_sync(self, spec: JobSpec) -> RunHandle:
+        """Start this job's launch supervisor and return its run handle."""
         # Freeze the executable and bootstrap environment before reading any
         # contributor-controlled job fields. Neither resolution input comes
         # from `spec`, and later ambient PATH changes cannot alter this runner.
@@ -1369,6 +1385,9 @@ class LocalHarborRunner:
             )
             verifier_channel = self._write_channel(
                 secrets_dir / _VERIFIER_CHANNEL_FILE, verifier_env
+            )
+            service_channel = self._write_channel(
+                secrets_dir / _SERVICE_CHANNEL_FILE, self._service_channel(verifier_env)
             )
         except BaseException:
             try:
@@ -1448,13 +1467,19 @@ class LocalHarborRunner:
                 command.extend(("--agent-channel", str(agent_channel)))
             if verifier_channel is not None:
                 command.extend(("--verifier-channel", str(verifier_channel)))
+            if service_channel is not None:
+                command.extend(("--service-channel", str(service_channel)))
+            child_env = self._child_env(spec, job_dir, plugin_root=plugin_root)
+            if service_channel is not None:
+                # Harbor inherits this; it holds the path, never a value.
+                child_env[SERVICE_CHANNEL_PATH_ENV] = str(service_channel)
             with self._submission_gate:
                 if spec.job_id in self._rolled_back_submissions:
                     raise RuntimeError("submission was rolled back before launch")
                 process = subprocess.Popen(
                     command,
                     cwd=job_dir,
-                    env=self._child_env(spec, job_dir, plugin_root=plugin_root),
+                    env=child_env,
                     # Own session: the job outlives the API process that started it.
                     start_new_session=True,
                     stdin=subprocess.DEVNULL,

@@ -30,6 +30,7 @@ from ge_api.db.tables import (
 from ge_api.services.bundles import ingest_bundle
 from ge_api.services.run_group_retries import _operator_retry_request_digest
 from ge_api.services.run_groups import canonical_run_group_digest
+from ge_api.services.task_runtime import RUNTIME_INDEX_REVISION
 from ge_api.testing import as_user, local_trial_dir, ship_local_run, write_bundle
 from ge_core.harbor.pin import running_harbor_commit
 from ge_core.harbor.regrade_policy import HARBOR_COMMIT_KEY
@@ -204,6 +205,37 @@ async def test_an_admin_regrades_another_users_group_for_its_owner(
         JobSubmission, UUID(response.json()["replacement_job_ids"][0])
     )
     assert regrade.submitted_by == USER
+
+
+async def test_an_admins_regrade_may_start_the_publish_its_owner_could_not(
+    client, session, users, tmp_path, stored_bundle, bundle_storage
+) -> None:
+    """Review, PR 1298: a Regrade acts for the owner, but starting a publish is the
+    presser's authority, as on a rerun; this job launched without its image."""
+    group_id, tasks, jobs = await _group(
+        client, session, count=1, key="regrade-publish", archive=stored_bundle
+    )
+    _fail(jobs[0], stage="grader", reason="grader_transport")
+    await _keep_trial(session, jobs[0], tasks[0], tmp_path, bundle_storage)
+    tasks[0].runtime_image_references = ["never-published:1"]
+    tasks[0].runtime_index_revision = RUNTIME_INDEX_REVISION
+    await session.flush()
+
+    response = await client.post(
+        f"/run-groups/{group_id}/retry",
+        json={
+            "idempotency_key": "regrade-publish-1",
+            "max_replacements": 8,
+            "action": "regrade",
+        },
+        headers=as_user("dev-admin"),
+    )
+
+    assert response.status_code == 202, response.text
+    job_id = response.json()["replacement_job_ids"][0]
+    replacement = await session.get(JobSubmission, UUID(job_id))
+    assert replacement is not None
+    assert replacement.wait_reason == "image_publish"
 
 
 async def test_regrade_of_a_run_that_kept_only_its_output_ref_builds_the_cas_regrade(

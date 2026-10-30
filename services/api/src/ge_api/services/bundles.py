@@ -65,7 +65,7 @@ from ge_api.gate_diagnostics import (
     MISSING_REQUIRED_FILE_MESSAGES,
 )
 from ge_api.services.orgs import org_refusal
-from ge_api.services.task_runtime import inspect_task_runtime
+from ge_api.services.task_runtime import RUNTIME_INDEX_REVISION, inspect_task_runtime
 from ge_api.services.task_taxonomy import (
     ExtractedTaxonomy,
     TaxonomyCandidate,
@@ -320,6 +320,7 @@ class BundleMetadata:
     runtime_has_explicit_steps: bool = False
     runtime_image_policy: str | None = None
     runtime_image_references: list[str] = field(default_factory=list)
+    runtime_index_revision: int = RUNTIME_INDEX_REVISION
 
     # --- gate inputs, answered from the bundle alone ----------------------
     canary_present: bool = False
@@ -676,6 +677,7 @@ async def index_prepared_bundle(
         existing.runtime_has_explicit_steps = metadata.runtime_has_explicit_steps
         existing.runtime_image_references = metadata.runtime_image_references
         existing.runtime_image_policy = metadata.runtime_image_policy
+        existing.runtime_index_revision = metadata.runtime_index_revision
         gate = await session.get(ValidityGateResult, existing.task_id)
         if gate is None:  # pragma: no cover -- ingest always writes one
             gate = await _write_gate(session, existing, metadata)
@@ -747,6 +749,7 @@ async def index_prepared_bundle(
         runtime_has_explicit_steps=metadata.runtime_has_explicit_steps,
         runtime_image_references=metadata.runtime_image_references,
         runtime_image_policy=metadata.runtime_image_policy,
+        runtime_index_revision=metadata.runtime_index_revision,
         forked_from_digest=forked_from_digest,
         **({} if provenance is None else {"provenance": provenance}),
         # An import writes its provenance's state; a fork is a copy, not an import.

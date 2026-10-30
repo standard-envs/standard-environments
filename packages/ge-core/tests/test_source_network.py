@@ -6,7 +6,7 @@ from uuid import uuid4
 
 import pytest
 
-from ge_core.harbor.host_companions import BUILD_PLATFORM_HOSTS
+from ge_core.harbor.host_companions import BUILD_PLATFORM_HOSTS, with_companions
 from ge_core.harbor.image_build import (
     BUILDKIT_IMAGE,
     TaskImageBuildError,
@@ -157,9 +157,9 @@ async def test_run_steps_get_their_own_port_and_hosts(tmp_path):
         "build-approved": [
             "registry-1.docker.io",
             "example.com",
-            *BUILD_PLATFORM_HOSTS,
+            *with_companions(BUILD_PLATFORM_HOSTS),
         ],
-        "run-approved": ["example.com", *BUILD_PLATFORM_HOSTS],
+        "run-approved": ["example.com", *with_companions(BUILD_PLATFORM_HOSTS)],
     }
     rules = (network.policy_root / "build-client.nft").read_text()
     output, forward = rules.split("chain forward")
@@ -789,7 +789,9 @@ async def test_rustup_companion_reaches_both_build_and_run_proxies(tmp_path):
         assert bypass["matchers"] == [
             "sh.rustup.rs",
             "static.rust-lang.org",
-            *BUILD_PLATFORM_HOSTS,
+            "index.crates.io",
+            "static.crates.io",
+            *with_companions(BUILD_PLATFORM_HOSTS),
         ]
     assert policy.allowed_hosts == ("sh.rustup.rs",)
 
@@ -821,7 +823,7 @@ async def test_pytorch_companion_reaches_both_build_and_run_proxies(tmp_path):
         assert bypass["matchers"] == [
             "download.pytorch.org",
             "download-r2.pytorch.org",
-            *BUILD_PLATFORM_HOSTS,
+            *with_companions(BUILD_PLATFORM_HOSTS),
         ]
     assert policy.allowed_hosts == ("download.pytorch.org",)
 

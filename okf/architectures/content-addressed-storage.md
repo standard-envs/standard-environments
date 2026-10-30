@@ -80,13 +80,16 @@ The receipt every write returns, a Pydantic model:
 
 ### Layer manifests (`packages/ge-core/src/ge_core/layer_manifest.py`)
 A directory stored by `put_dir_layered` is one manifest object plus one blob per file. The manifest is canonical JSON, `{"entries": [...], "version": 3}`, with content type `application/vnd.ge.layer-manifest+json`:
-- `LayerEntry`: a frozen dataclass with `path`, `digest`, `size`, `directory` and `mode`; a directory entry carries only `path` and `dir`.
+- `LayerEntry`: a frozen dataclass with `path`, `digest`, `size`, `directory`, `mode` and `link`; a directory entry carries only `path` and `dir`.
 - `mode` is `0644` or `0755`; version 2 manifests decode as `0644`.
 - Links: `put_dir_layered` refuses a link or special file unless `resolve_links=True`
   (run trees, through `put_run_tree`), which stores a link to a file inside its own
-  trial (`jobs/<job>/<trial>`) as that file's entry and leaves every other link, socket
-  and fifo out (`layer_manifest.layered_source`); no manifest carries a link entry
-  (2026-10-28).
+  trial (`jobs/<job>/<trial>`) as that file's entry, adding the link text as `link`
+  (manifest version 4, written only when an entry has one; version 3 still reads and a
+  link-free tree keeps its digest), and leaves every other link, socket and fifo out
+  (`layer_manifest.layered_source`). Both adapters' `materialise_dir` recreate a `link`
+  entry with `os.symlink`; `link` must be relative text landing inside the tree
+  (2026-10-30).
 - `encode_layer_manifest` and `decode_layer_manifest` round-trip, and decode refuses any manifest that is not byte-for-byte canonical (`LayerManifestError`).
 - `tree_resources` records the file count, logical bytes and largest file for one tree.
 

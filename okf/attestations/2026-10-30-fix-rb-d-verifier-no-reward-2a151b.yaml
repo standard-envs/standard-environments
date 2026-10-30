@@ -1,0 +1,150 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/rb-d-verifier-no-reward"
+  at: "2026-10-30T15:04:57Z"
+  kind: reread
+  status: pass
+  method: "Read the changed bullet against classify_grader_attestation, _verifier_detail and the results.py stdout reader. The rest of the note was not re-read."
+  details: "Regrade-only jobs (batch_phase_not_succeeded) have their stdout read for diagnosis; any grader's NOT SCORED or HARD FAIL line counts; the detail adds the traceback's final exception or the last line."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/fix-rb-d-verifier-no-reward"
+  at: "2026-10-30T16:08:32Z"
+  kind: reread
+  status: pass
+  method: "Read the regrade sentences against batch_evidence._job_reason and inspect_batch_runs, attempt_outcome.classify_grader_attestation, results.sidecars_allowed and verifier_details_backfill. The rest of each note was not re-read."
+  details: "Regrades whose grader phase checks out are stamped batch_regrade_agent_elsewhere, count, and store per-criterion results; agent model calls stay untrusted; verifier-details-backfill covers past regrades."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/fix-rb-d-verifier-no-reward"
+  at: "2026-10-30T16:08:32Z"
+  kind: reread
+  status: pass
+  method: "Read the regrade sentences against batch_evidence._job_reason and inspect_batch_runs, attempt_outcome.classify_grader_attestation, results.sidecars_allowed and verifier_details_backfill. The rest of each note was not re-read."
+  details: "Regrades whose grader phase checks out are stamped batch_regrade_agent_elsewhere, count, and store per-criterion results; agent model calls stay untrusted; verifier-details-backfill covers past regrades."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/fix-rb-d-verifier-no-reward"
+  at: "2026-10-30T16:08:32Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because evidence.py and test_jobs_api.py changed. Searched security-threat-model.md for sidecars, aggregate-only, batch_attested and regrade and found no claim about regrade evidence; local-workos-setup.md covers none of this. Neither note was re-read in full."
+  details: "No claim in these notes moves with this change."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/fix-rb-d-verifier-no-reward"
+  at: "2026-10-30T16:08:32Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because evidence.py and test_jobs_api.py changed. Searched security-threat-model.md for sidecars, aggregate-only, batch_attested and regrade and found no claim about regrade evidence; local-workos-setup.md covers none of this. Neither note was re-read in full."
+  details: "No claim in these notes moves with this change."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/fix-rb-d-verifier-no-reward"
+  at: "2026-10-30T16:09:22Z"
+  kind: reread
+  status: pass
+  method: "Read the shipped-digest and run-folder-link sentences against jobs._shipped_trial_digest, layer_manifest.fingerprint_entries and layered_source. The rest of the note was not re-read."
+  details: "Admission reads each shipped link by its text, as the worker's rehash does; a link stays a link only where its text lands on its target."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/fix-rb-d-verifier-no-reward"
+  at: "2026-10-30T16:09:23Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because jobs.py changed. Searched the body for bounded_tree_digest, _shipped_trial_digest, symlink and regrade evidence; nothing there describes how a shipped link is digested. The note was not re-read."
+  details: "No claim in this note moves with this change."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/fix-rb-d-verifier-no-reward"
+  at: "2026-10-30T16:09:57Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md changed. Searched each body for _shipped_trial_digest, fingerprint, symlink, manifest version and put_run_tree; none states how a shipped link is digested. The notes were not re-read in full."
+  details: "No claim in these notes moves with this change."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/fix-rb-d-verifier-no-reward"
+  at: "2026-10-30T16:09:57Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md changed. Searched each body for _shipped_trial_digest, fingerprint, symlink, manifest version and put_run_tree; none states how a shipped link is digested. The notes were not re-read in full."
+  details: "No claim in these notes moves with this change."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/fix-rb-d-verifier-no-reward"
+  at: "2026-10-30T16:09:57Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md changed. Searched each body for _shipped_trial_digest, fingerprint, symlink, manifest version and put_run_tree; none states how a shipped link is digested. The notes were not re-read in full."
+  details: "No claim in these notes moves with this change."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/fix-rb-d-verifier-no-reward"
+  at: "2026-10-30T16:34:47Z"
+  kind: reread
+  status: pass
+  method: "Read the regrade sentences against batch_evidence._finished_grade and inspect_batch_runs, results.py's stdout branch and attempt_outcome.classify_grader_attestation. The rest of each note was not re-read."
+  details: "Only a trial that finished grading keeps its criteria; an unfinished regrade trial names its failure from stdout; an ordinary failed phase is never relabelled from it."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/fix-rb-d-verifier-no-reward"
+  at: "2026-10-30T16:34:47Z"
+  kind: reread
+  status: pass
+  method: "Read the regrade sentences against batch_evidence._finished_grade and inspect_batch_runs, results.py's stdout branch and attempt_outcome.classify_grader_attestation. The rest of each note was not re-read."
+  details: "Only a trial that finished grading keeps its criteria; an unfinished regrade trial names its failure from stdout; an ordinary failed phase is never relabelled from it."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/fix-rb-d-verifier-no-reward"
+  at: "2026-10-30T16:34:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because test_jobs_api.py changed. Searched for regrade and evidence; the note covers WorkOS setup only and was not re-read."
+  details: "No claim in this note moves with this change."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/fix-rb-d-verifier-no-reward"
+  at: "2026-10-30T16:51:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because jobs.py gained a review note with no behaviour change and test_reward_details.py moved to the regrade stamp. Searched each body for _shipped_trial_digest size bounds and verifier_stdout; no claim moves. The notes were not re-read in full."
+  details: "No claim in these notes moves with this change."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/fix-rb-d-verifier-no-reward"
+  at: "2026-10-30T16:51:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because jobs.py gained a review note with no behaviour change and test_reward_details.py moved to the regrade stamp. Searched each body for _shipped_trial_digest size bounds and verifier_stdout; no claim moves. The notes were not re-read in full."
+  details: "No claim in these notes moves with this change."
+- note: "okf/schemas/ctrf-test-results.md"
+  by: "claude/fix-rb-d-verifier-no-reward"
+  at: "2026-10-30T16:51:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because jobs.py gained a review note with no behaviour change and test_reward_details.py moved to the regrade stamp. Searched each body for _shipped_trial_digest size bounds and verifier_stdout; no claim moves. The notes were not re-read in full."
+  details: "No claim in these notes moves with this change."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/fix-rb-d-verifier-no-reward"
+  at: "2026-10-30T17:10:23Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because results.py gained a review note with no behaviour change. Searched each body for classify_grader_attestation and scored regrades; no claim moves. The notes were not re-read in full."
+  details: "A comment-only change; no claim in these notes moves."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/fix-rb-d-verifier-no-reward"
+  at: "2026-10-30T17:10:23Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because results.py gained a review note with no behaviour change. Searched each body for classify_grader_attestation and scored regrades; no claim moves. The notes were not re-read in full."
+  details: "A comment-only change; no claim in these notes moves."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/fix-rb-d-verifier-no-reward"
+  at: "2026-10-30T17:47:15Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Round 3: holds_rewards folds the rule that a verifier result counts only with rewards into evidence.py, used by batch_evidence._finished_grade, classify_verifier_phase and results.py. Searched both notes for finished grade, verifier_result, batch_grader_incomplete, scored, holds_rewards and evidence.py; neither states the old dict-only check. The notes were not otherwise re-read."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/fix-rb-d-verifier-no-reward"
+  at: "2026-10-30T17:47:15Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Round 3: holds_rewards folds the rule that a verifier result counts only with rewards into evidence.py, used by batch_evidence._finished_grade, classify_verifier_phase and results.py. Searched both notes for finished grade, verifier_result, batch_grader_incomplete, scored, holds_rewards and evidence.py; neither states the old dict-only check. The notes were not otherwise re-read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/fix-rb-d-verifier-no-reward"
+  at: "2026-10-30T17:48:06Z"
+  kind: reread
+  status: pass
+  method: "Round 3: read the regrade-only paragraph against holds_rewards in evidence.py, batch_evidence._finished_grade, classify_verifier_phase and the scored field in results.py; the paragraph now says rewards rather than a verifier result. The rest of the note was not re-read."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/fix-rb-d-verifier-no-reward"
+  at: "2026-10-30T17:48:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Round 3: results.py's scored field now uses holds_rewards. Searched the note for scored, verifier_result and results.py; its hits are the scored_agent_timeout ingest line and the wrapper notes, none of which states the old truthiness check. The note was not otherwise re-read."

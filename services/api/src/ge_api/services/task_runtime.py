@@ -49,6 +49,11 @@ class ComposeDockerfile:
     unset_args: frozenset[str] = frozenset()
 
 
+#: Bumped when image-reference inspection learns a new source; the worker's runtime
+#: sweep re-inspects any task indexed under an older value.
+RUNTIME_INDEX_REVISION = 1
+
+
 def registry_digest_reference(reference: str) -> bool:
     """Whether a reference names a registry image by digest."""
     head = reference.split("/", 1)[0]

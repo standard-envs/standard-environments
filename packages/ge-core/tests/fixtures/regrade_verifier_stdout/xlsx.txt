@@ -1,0 +1,41 @@
+[verifier] evidence directory:
+/octo/evidence
+/octo/evidence/workspace-manifest.tsv
+/octo/evidence/collect-meta.json
+/octo/evidence/agent-logs.tar
+/octo/evidence/changed
+/octo/evidence/changed/sales_complete.xlsx
+[render] {"has_session": true, "transcript_source": "trajectory.json", "assistant_turns": 5, "tool_calls": 4, "tool_results": 4, "raw_log_bytes": 0, "files_added": 1, "files_modified": 0, "files_deleted": 0, "manifest_present": true}
+{
+  "has_session": true,
+  "transcript_source": "trajectory.json",
+  "assistant_turns": 5,
+  "tool_calls": 4,
+  "tool_results": 4,
+  "raw_log_bytes": 0,
+  "files_added": 1,
+  "files_modified": 0,
+  "files_deleted": 0,
+  "manifest_present": true
+}
+[verifier] grading
+rewardkit /harbor/rewardkit/rewardkit judge=claude-code model=claude-haiku-5-5 auth=ANTHROPIC_API_KEY
+Traceback (most recent call last):
+  File "/usr/local/bin/rewardkit", line 10, in <module>
+    sys.exit(main())
+             ~~~~^^
+  File "/harbor/rewardkit/rewardkit/__main__.py", line 143, in main
+    result = run(
+        args.tests_dirs[0],
+    ...<2 lines>...
+        **run_kwargs,
+    )
+  File "/harbor/rewardkit/rewardkit/runner.py", line 752, in run
+    _check_shared_workspace(rewards)
+    ~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^
+  File "/harbor/rewardkit/rewardkit/runner.py", line 732, in _check_shared_workspace
+    raise ValueError(
+    ...<3 lines>...
+    )
+ValueError: Agent judges ['rubric_01/rubric', 'rubric_02/rubric'] can write to the workspace while other agent runs use it. Set `isolated = true` on them, or pass --yolo (yolo=True) to run anyway.
+[verifier] NOT SCORED: rewardkit exited 1

@@ -211,6 +211,7 @@ from ge_core.harbor.evidence import (
     EvidenceAuthority,
     EvidenceReason,
     FilesystemEvidence,
+    holds_rewards,
     inspect_completed_runs,
     reconcile_completed_runs,
     strip_reserved_fields,
@@ -330,6 +331,7 @@ _INVALID_EVIDENCE_REASONS = frozenset(
         "batch_source_trial_mismatch",
         "batch_task_digest_mismatch",
         "batch_grader_incomplete",
+        "batch_regrade_agent_elsewhere",
         "platform_job_identity_mismatch",
         "output_identity_mismatch",
         "child_exit_unproven",
@@ -374,7 +376,7 @@ def _reads_verifier_files(
     # (`_declares_unsupported_topology`); this is the same answer for a run that
     # never reaches that branch because no lane writes attestation state.
     return evidence.sidecars_allowed or (
-        evidence.reason in UNPROVEN_EVIDENCE_REASONS
+        evidence.reason == "verifier_isolation_unproven"
         and trial.get("verifier_environment_mode") == "shared"
     )
 
@@ -635,7 +637,10 @@ def _read_trial_results(
                     collect_agent_model_call_evidence(model_call_trial)
                 )
             verifier_stdout = collect_verifier_stdout(result_path.parent)
-        elif evidence.reason == "batch_grader_incomplete":
+        elif evidence.reason in (
+            "batch_grader_incomplete",
+            "batch_regrade_agent_elsewhere",
+        ):
             # Diagnosis only: names why the judge did not score; never a score.
             verifier_stdout = collect_verifier_stdout(result_path.parent)
         if verifier_files or (agent_record is not None and agent_trial is not None):
@@ -1714,6 +1719,10 @@ async def ingest_trial_result(
             verifier_stdout=(
                 scrub(evidence.verifier_stdout) if evidence.verifier_stdout else None
             ),
+            # Review (custom, PR 1299): no regrade raises with rewards (0 of 324
+            # rows, 2026-10-30), and a score the grader wrote counts as for any
+            # finished run, so an exception does not unscore it here.
+            scored=holds_rewards(scrubbed_trial.get("verifier_result")),
         )
     )
     if attempt_failure is not None and attempt_failure.message:
@@ -2445,7 +2454,8 @@ async def ingest_trial_result(
     # what makes the END-hashed sidecars believable. Keep this guard at ingestion
     # as well as the filesystem reader so a typed internal candidate cannot
     # accidentally carry sidecars across the authority boundary.
-    # An unproven Docker-lane trial carries them only when its reader read them.
+    # An unproven trial (the Docker lane, or a regrade whose agent ran in its source
+    # job) carries them only when its reader read them.
     sidecars_allowed = evidence.authority in (
         "host_attested",
         "batch_attested",

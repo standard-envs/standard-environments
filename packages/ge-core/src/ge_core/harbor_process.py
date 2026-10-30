@@ -9,7 +9,9 @@ argument-size limit. This wrapper keeps argv to owner-only file *paths*, reads
 and unlinks the short-lived channel files, then gives Harbor an in-memory YAML
 config through an inherited pipe. Harbor's own persisted ``config.json``
 applies its sensitive environment serializer, so it records placeholders
-rather than values.
+rather than values. The service channel alone stays on disk for the run, because
+each Docker environment reads it as Harbor builds one, and it is unlinked when
+Harbor exits.
 
 The worker OS account remains a trust boundary: another process running as
 that same account can inspect this process's memory or race to read an
@@ -35,7 +37,9 @@ from uuid import UUID
 
 import yaml
 
-from ge_core.credential_channel import RoleCredentialChannel
+from ge_core.credential_channel import (
+    RoleCredentialChannel,
+)
 from ge_core.harbor_runtime import (
     claim_launch_intent,
     write_child_exit_proof,
@@ -174,11 +178,13 @@ def _terminate_process_group(process: subprocess.Popen[bytes]) -> None:
 
 
 def main() -> int:
+    """Launch Harbor from the channels, supervise it, and record its exit code."""
     parser = argparse.ArgumentParser()
     parser.add_argument("--harbor-bin", type=Path, required=True)
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--agent-channel", type=Path)
     parser.add_argument("--verifier-channel", type=Path)
+    parser.add_argument("--service-channel", type=Path)
     parser.add_argument("--runtime-config", type=Path, required=True)
     parser.add_argument("--ephemeral", action="store_true")
     parser.add_argument("--runtime-state", type=Path)
@@ -388,6 +394,8 @@ def main() -> int:
             args.agent_channel.unlink(missing_ok=True)
         if args.verifier_channel is not None:
             args.verifier_channel.unlink(missing_ok=True)
+        if args.service_channel is not None:
+            args.service_channel.unlink(missing_ok=True)
 
     if launch_failure_type is not None:
         with args.log.open("ab") as log:

@@ -19,7 +19,10 @@ COMPANIONS: Mapping[str, tuple[str, ...]] = MappingProxyType(
     {
         "astral.sh": ("releases.astral.sh",),
         "download.pytorch.org": ("download-r2.pytorch.org",),
-        "sh.rustup.rs": ("static.rust-lang.org",),
+        # cargo's registry: 105 x CONNECT 403 on index.crates.io in job 83ae9856.
+        "sh.rustup.rs": ("static.rust-lang.org", "index.crates.io", "static.crates.io"),
+        # node-gyp headers when a native module has no prebuilt: 403 in job 422cf04d.
+        "deb.nodesource.com": ("nodejs.org",),
     }
 )
 #: Reached by source builds whatever the task lists, never by agent setup: 403 in job
@@ -42,8 +45,8 @@ def with_companions(hosts: Iterable[str]) -> tuple[str, ...]:
 
 
 def with_platform_hosts(hosts: Iterable[str]) -> tuple[str, ...]:
-    """*hosts* with their companions, then the hosts every source build may reach."""
-    return tuple(dict.fromkeys([*with_companions(hosts), *BUILD_PLATFORM_HOSTS]))
+    """*hosts*, then the hosts every source build may reach, all with companions."""
+    return with_companions([*hosts, *BUILD_PLATFORM_HOSTS])
 
 
 def without_companions(hosts: Iterable[str]) -> list[str]:

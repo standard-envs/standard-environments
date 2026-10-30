@@ -1,0 +1,14 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/rb-d-verifier-no-reward"
+  at: "2026-10-30T15:27:30Z"
+  kind: reread
+  status: pass
+  method: "Read the changed run-tree link paragraph and the Layer manifests link bullet against layer_manifest.py (LINK_VERSION, _link_text, layered_source links) and both adapters' put_dir_layered and materialise_dir; test_run_tree_round_trips_a_file_link and test_layer_manifest.py fail before and pass after. The rest of each note was not re-read."
+  details: "A file link in a run tree ships as the target's bytes plus a link field (manifest v4 only when a link exists) and both adapters materialise it as a symlink."
+- note: "okf/architectures/content-addressed-storage.md"
+  by: "claude/rb-d-verifier-no-reward"
+  at: "2026-10-30T15:27:30Z"
+  kind: reread
+  status: pass
+  method: "Read the changed run-tree link paragraph and the Layer manifests link bullet against layer_manifest.py (LINK_VERSION, _link_text, layered_source links) and both adapters' put_dir_layered and materialise_dir; test_run_tree_round_trips_a_file_link and test_layer_manifest.py fail before and pass after. The rest of each note was not re-read."
+  details: "A file link in a run tree ships as the target's bytes plus a link field (manifest v4 only when a link exists) and both adapters materialise it as a symlink."
