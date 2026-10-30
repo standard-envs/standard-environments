@@ -913,3 +913,60 @@ async def test_a_second_cancel_still_leaves_only_once_the_store_has_finished() -
         assert finished.is_set()
     finally:
         release.set()
+
+
+async def test_a_body_whose_close_fails_still_ends_the_store(monkeypatch) -> None:
+    """Review (Codex, PR 1288): a body whose close raises still hands the store its end
+    and waits for it, so the store's thread never blocks for good."""
+    made: list[queue.Queue] = []
+
+    class Recorded(bundle_stream._QueueReader):
+        """The stream's reader, keeping its queue for the test's cleanup."""
+
+        def __init__(self, chunks: queue.Queue) -> None:
+            """Note *chunks*."""
+            super().__init__(chunks)
+            made.append(chunks)
+
+    class Body:
+        """One chunk, then a close that fails, as a dropped connection's can."""
+
+        def __init__(self) -> None:
+            """Start before the chunk."""
+            self.sent = False
+
+        def __aiter__(self) -> Body:
+            """This body is its own iterator."""
+            return self
+
+        async def __anext__(self) -> bytes:
+            """The chunk, then the end."""
+            if self.sent:
+                raise StopAsyncIteration
+            self.sent = True
+            return b"abc"
+
+        async def aclose(self) -> None:
+            """Fail to close."""
+            raise RuntimeError("close failed")
+
+    monkeypatch.setattr(bundle_stream, "_QueueReader", Recorded)
+    finished = threading.Event()
+
+    def blocking(reader: io.BufferedReader) -> bytes:
+        """Read to the end."""
+        data = reader.read()
+        finished.set()
+        return data
+
+    async def store(reader: io.BufferedReader) -> bytes:
+        """The upload, on a thread a cancel cannot stop."""
+        return await asyncio.to_thread(blocking, reader)
+
+    try:
+        with pytest.raises(RuntimeError, match="close failed"):
+            await bundle_stream.stream_into(store, Body())
+        assert finished.is_set()
+    finally:
+        if not finished.is_set():
+            made[0].put(bundle_stream._END, timeout=5)

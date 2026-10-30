@@ -525,21 +525,24 @@ async def stream_into[T](
         return await consumer
 
     try:
-        async for chunk in body:
-            if consumer.done():
-                break
-            if chunk:
-                await put(chunk)
+        try:
+            async for chunk in body:
+                if consumer.done():
+                    break
+                if chunk:
+                    await put(chunk)
+        finally:
+            # The reader's end is on its way however the body is left, before its close.
+            ending = asyncio.ensure_future(finish())
+            if (close := getattr(body, "aclose", None)) is not None:
+                await close()
     except BaseException:
-        # The store runs on a thread no cancel stops, so it gets its end and finishes
-        # before a refusal or any number of cancels leaves this call.
+        # The store runs on a thread no cancel stops, so it finishes before a refusal,
+        # a failed close or any number of cancels leaves this call.
         with suppress(BaseException):
-            await joined(asyncio.ensure_future(finish()))
+            await joined(ending)
         raise
-    finally:
-        if (close := getattr(body, "aclose", None)) is not None:
-            await close()
-    return await joined(asyncio.ensure_future(finish()))
+    return await joined(ending)
 
 
 async def staged_upload(

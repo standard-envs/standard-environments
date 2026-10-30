@@ -915,9 +915,10 @@ async def prefetch_blobs(
     kept = await kept_blobs(session, source.source_id, needed)
     await session.commit()
     missing = {sha: named for sha, named in needed.items() if sha not in kept}
-    # Review note (PR 1288): a root task.toml past its size limit is still scanned here
-    # before the bundle check refuses it; none of production's 880 imported folders had
-    # one (2026-10-29), so that scan is left rather than adding a second refusal path.
+    # Review note (PR 1288): a folder refused later, by its root task.toml's size or by
+    # limits its pointers push it past, is still copied and scanned here; none of
+    # production's 880 imported folders was refused either way (2026-10-29), so neither
+    # gets a refusal ahead of the copy.
     scanned = {
         sha
         for sha, named in missing.items()
