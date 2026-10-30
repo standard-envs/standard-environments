@@ -124,3 +124,15 @@
   status: unknown
   method: "Dependency-only: named because results.py gained a review note with no behaviour change. Searched each body for classify_grader_attestation and scored regrades; no claim moves. The notes were not re-read in full."
   details: "A comment-only change; no claim in these notes moves."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/fix-rb-d-verifier-no-reward"
+  at: "2026-10-30T17:47:15Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Round 3: holds_rewards folds the rule that a verifier result counts only with rewards into evidence.py, used by batch_evidence._finished_grade, classify_verifier_phase and results.py. Searched both notes for finished grade, verifier_result, batch_grader_incomplete, scored, holds_rewards and evidence.py; neither states the old dict-only check. The notes were not otherwise re-read."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/fix-rb-d-verifier-no-reward"
+  at: "2026-10-30T17:47:15Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Round 3: holds_rewards folds the rule that a verifier result counts only with rewards into evidence.py, used by batch_evidence._finished_grade, classify_verifier_phase and results.py. Searched both notes for finished grade, verifier_result, batch_grader_incomplete, scored, holds_rewards and evidence.py; neither states the old dict-only check. The notes were not otherwise re-read."

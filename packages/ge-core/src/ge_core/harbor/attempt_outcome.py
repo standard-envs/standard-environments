@@ -15,7 +15,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal, NamedTuple, cast
 
-from ge_core.harbor.evidence import strip_reserved_fields
+from ge_core.harbor.evidence import holds_rewards, strip_reserved_fields
 from ge_core.harbor.reward_dimensions import collect_reward_dimensions
 from ge_core.harbor.reward_errors import (
     InvalidRewardErrors,
@@ -473,10 +473,9 @@ def classify_verifier_phase(
             )
     if not verifier_stdout or not _NOT_SCORED_LINE.search(verifier_stdout):
         return None
-    # An empty result object scored nothing either (Codex, PR 815).
     verifier = trial_result.get("verifier_result")
     if verifier is not None and (
-        not isinstance(verifier, Mapping) or verifier.get("rewards")
+        not isinstance(verifier, Mapping) or holds_rewards(verifier)
     ):
         return None
     return _not_scored_failure(verifier_stdout)

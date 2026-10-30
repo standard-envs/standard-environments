@@ -156,6 +156,11 @@ _MAX_RESERVED_FIELD_DEPTH = 128
 _PRIVATE_STATE_FILES = ("hmac.key", "run-binding.json")
 
 
+def holds_rewards(verifier_result: object) -> bool:
+    """Whether a verifier result scored anything; an empty one did not (PR 815)."""
+    return isinstance(verifier_result, Mapping) and bool(verifier_result.get("rewards"))
+
+
 def strip_reserved_fields(value: object) -> object:
     """Recursively remove platform-reserved keys from untrusted JSON values.
 

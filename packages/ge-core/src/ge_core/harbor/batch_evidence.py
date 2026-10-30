@@ -19,6 +19,7 @@ from ge_core.harbor.evidence import (
     LOCAL_JOBS_SUBDIR,
     EvidenceInvalidReason,
     FilesystemEvidence,
+    holds_rewards,
 )
 from ge_core.harbor.regrade_policy import artifact_manifests
 from ge_core.layer_manifest import (
@@ -330,12 +331,12 @@ def _job_reason(handle: GcpBatchHandle, job_dir: TaskPath) -> _Reason | None:
 
 
 def _finished_grade(result: dict[str, Any] | None) -> bool:
-    """Whether a grader trial's record holds a grade: it raised nothing and has a
-    verifier result; the tree may be honest and still be incomplete."""
+    """Whether a grader trial's record holds a grade: it raised nothing and has
+    rewards; the tree may be honest and still be incomplete."""
     return (
         result is not None
         and not result.get("exception_info")
-        and isinstance(result.get("verifier_result"), dict)
+        and holds_rewards(result.get("verifier_result"))
     )
 
 

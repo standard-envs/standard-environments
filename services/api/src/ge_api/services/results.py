@@ -211,6 +211,7 @@ from ge_core.harbor.evidence import (
     EvidenceAuthority,
     EvidenceReason,
     FilesystemEvidence,
+    holds_rewards,
     inspect_completed_runs,
     reconcile_completed_runs,
     strip_reserved_fields,
@@ -1721,7 +1722,7 @@ async def ingest_trial_result(
             # Review (custom, PR 1299): no regrade raises with rewards (0 of 324
             # rows, 2026-10-30), and a score the grader wrote counts as for any
             # finished run, so an exception does not unscore it here.
-            scored=bool(scrubbed_trial.get("verifier_result")),
+            scored=holds_rewards(scrubbed_trial.get("verifier_result")),
         )
     )
     if attempt_failure is not None and attempt_failure.message:

@@ -1311,6 +1311,34 @@ async def test_a_regrade_only_job_fails_with_the_graders_own_reason(
     assert "API-key authentication is disabled" in failure["message"]
 
 
+@pytest.mark.parametrize("verifier_result", [{}, {"rewards": None}, {"rewards": {}}])
+async def test_a_regrade_with_an_empty_result_is_not_scored(
+    session, users, verifier_result
+) -> None:
+    """Review, PR 1299: an empty result scored nothing, as in the verifier phase."""
+    from ge_api.services.results import _TrialEvidence
+
+    trial_id = uuid4()
+    result = _trial_result(trial_id, usage=1200, rewards={})
+    result["verifier_result"] = verifier_result
+
+    await ingest_trial_result(
+        session,
+        result,
+        submitted_by="dev-admin",
+        _evidence=_TrialEvidence(
+            reason="batch_regrade_agent_elsewhere",
+            authority="invalid",
+            verifier_stdout="Traceback (most recent call last):\nrewardkit exited 1\n",
+        ),
+    )
+    await session.commit()
+
+    trial = await session.get(Trial, trial_id)
+    assert trial is not None
+    assert trial.harbor_payload[ATTEMPT_FAILURE_KEY]["phase"] == "verifier"
+
+
 async def test_a_normally_scored_batch_trial_is_unaffected_by_the_attestation(
     session, users
 ) -> None:

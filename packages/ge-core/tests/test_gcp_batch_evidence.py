@@ -665,3 +665,12 @@ def test_a_two_phase_jobs_agent_tree_is_not_its_result(tmp_path: Path) -> None:
         trial_ids=[tree.agent_trial_id],
     )[tree.agent_trial_id]
     assert evidence == FilesystemEvidence("invalid", "batch_handle_missing", False)
+
+
+@pytest.mark.parametrize("verifier_result", [{}, {"rewards": None}, {"rewards": {}}])
+def test_a_regrade_with_an_empty_result_did_not_finish(verifier_result) -> None:
+    """Review, PR 1299: an empty result is no grade, so no criterion rows follow it."""
+    from ge_core.harbor.batch_evidence import _finished_grade
+
+    assert not _finished_grade({"verifier_result": verifier_result})
+    assert _finished_grade({"verifier_result": {"rewards": {"reward": 0.0}}})

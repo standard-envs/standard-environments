@@ -108,3 +108,9 @@ def test_an_in_tree_link_stays_a_link(tmp_path: Path) -> None:
     layered = layered_source(tmp_path, resolve_links=True)
 
     assert layered.links == {"node_modules/.bin/karma": "../karma/bin/karma"}
+
+
+def test_a_directory_entry_may_not_carry_a_link() -> None:
+    """Review, PR 1299: the encoder dropped a directory's link text in silence."""
+    with pytest.raises(LayerManifestError, match="file metadata"):
+        encode_layer_manifest([LayerEntry(path="d", directory=True, link="target")])

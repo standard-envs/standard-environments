@@ -311,6 +311,10 @@ def _path(raw: object) -> str:
 
 def _link_text(raw: object, path: str) -> str:
     """A file link's text: relative and landing inside the tree from *path*."""
+    # Review (Codex, PR 1299): a link is not matched to its target's entry here. Every
+    # writer takes it from `_link_target`, which proved it lands on a regular file of
+    # the tree, and `_encode` still refuses one that leaves. A stored link therefore
+    # names a real entry, and a reader is never handed a path outside the tree.
     if not isinstance(raw, str) or not raw or "\0" in raw or raw.startswith("/"):
         raise LayerManifestError(f"layer link must be relative text: {path!r}")
     landing = posixpath.normpath(posixpath.join(posixpath.dirname(path), raw))
@@ -339,9 +343,8 @@ def _encode(entries: Sequence[LayerEntry], *, version: int) -> bytes:
             raise LayerManifestError(f"directory follows a nested file: {path!r}")
         seen.add(path)
         if entry.directory:
-            if any(
-                value is not None for value in (entry.digest, entry.size, entry.mode)
-            ):
+            metadata = (entry.digest, entry.size, entry.mode, entry.link)
+            if any(value is not None for value in metadata):
                 raise LayerManifestError("directory entries cannot carry file metadata")
             payload.append({"dir": True, "path": path})
             continue
