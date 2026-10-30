@@ -1,0 +1,14 @@
+- note: "okf/architectures/task-qa.md"
+  by: "claude/fix-task-qa-stream-events"
+  at: "2026-10-30T21:12:52Z"
+  kind: reread
+  status: pass
+  method: "Read the opening-conversation paragraph on SSE rechecks against frames(), append_event, TaskQaWakes and the listener's channels table. Did not re-read the chat layout, packet or refinement sections."
+  details: "The stream paragraph now says a delivery rests on a check at most a second old, idle streams recheck every 60 seconds, a committed event wakes streams through pg_notify on ge_task_qa_events, and one per-process timer wakes every open stream each 15 seconds."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "claude/fix-task-qa-stream-events"
+  at: "2026-10-30T21:12:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for stream, SSE, 15 seconds, heartbeat, every second and LISTEN and found none. Did not read the rest of the note."
+  details: "Named by the impact check only because it depends on task-qa.md; this change does not touch comparisons."
