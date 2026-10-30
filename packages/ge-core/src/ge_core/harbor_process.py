@@ -9,7 +9,8 @@ argument-size limit. This wrapper keeps argv to owner-only file *paths*, reads
 and unlinks the short-lived channel files, then gives Harbor an in-memory YAML
 config through an inherited pipe. Harbor's own persisted ``config.json``
 applies its sensitive environment serializer, so it records placeholders
-rather than values.
+rather than values. The service channel alone stays on disk for the run, because
+Compose reads it on every call, and it is unlinked when Harbor exits.
 
 The worker OS account remains a trust boundary: another process running as
 that same account can inspect this process's memory or race to read an
