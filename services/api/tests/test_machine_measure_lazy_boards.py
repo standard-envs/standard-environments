@@ -18,7 +18,7 @@ from ge_api.services.leaderboard_groups import LEGACY_GROUP_ID
 from ge_api.testing import as_user, drain_score_queue, worker_sessions
 
 
-def _assert_measures(document, tasks, expected):
+def _assert_measures(document, tasks, expected, expected_outcomes):
     """Check raw roles, quality-only rewards, retained usage and execution outcomes."""
     raw = {row["trial_id"]: row for row in document["machine_measures"]}
     assert set(raw) == set(expected)
@@ -51,10 +51,7 @@ def _assert_measures(document, tasks, expected):
         f"{tasks[1].org}/{tasks[1].name}": 1500.0,
     }
     outcomes = {row["outcome_class"]: row["trials"] for row in document["outcomes"]}
-    assert outcomes == {
-        status: sum(row["status"] == status for row in raw.values())
-        for status in {row["status"] for row in raw.values()}
-    }
+    assert outcomes == expected_outcomes
 
 
 def _assert_page(page, expected):
@@ -112,7 +109,11 @@ async def test_private_mixed_roles_survive_lazy_stored_rebuild(
     )
     await drain_score_queue(session)
     [before] = await _boards(session, benchmark)
-    _, failed = await _trial(session, group, tasks[0], reward=None, failed=True)
+    failed_job, failed = await _trial(
+        session, group, tasks[0], reward=None, failed=True
+    )
+    assert failed_job.status.value == "failed"
+    assert failed.exception_type == "RuntimeError"
     current = original
     if regrade:
         job, current = await _trial(
@@ -183,12 +184,12 @@ async def test_private_mixed_roles_survive_lazy_stored_rebuild(
         str(failed.trial_id): (
             "execution_integrity",
             None,
-            "failed",
+            "void",
             failed.task_digest,
             failed.task_digest,
         ),
     }
-    _assert_measures(after.document, tasks, expected)
+    _assert_measures(after.document, tasks, expected, {"scored": 2, "void": 1})
     await _assert_rest_parts(
         client,
         session,
@@ -280,6 +281,7 @@ async def test_public_regrade_keeps_output_roles_through_lazy_board_rebuild(
                 numeric.task_digest,
             ),
         },
+        {"scored": 2},
     )
     await _assert_rest_parts(client, session, path, public_group, after)
     page = await client.get(
