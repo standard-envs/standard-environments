@@ -59,7 +59,7 @@ An empty manifest means "no application test surface changed" and the push passe
 
 ![Terminal dry-run of the real classifier for six scenarios, including jobs.py plus runs-client.ts](/media/contribution-loop/gate-dryrun-terminal.png)
 
-*The classifier's own decisions. For `routers/jobs.py` plus `web/src/data/runs-client.ts`, the gate runs: contracts `contracts-okf contracts-temp contracts-openapi contracts-schema`; static `lint-py type-py lint-web`; **all** of `services/api/tests` (328 entries) with `pytest -n auto --dist loadfile`; **all** of Vitest (213 files). Commands after `RUN:` were printed, not executed.*
+*The classifier's own decisions. For `routers/jobs.py` plus `web/src/data/runs-client.ts`, the gate runs: contracts `contracts-okf contracts-temp contracts-openapi contracts-schema`; static `lint-py type-py lint-web`; **all** of `services/api/tests` (328 entries) with `pytest -n auto --dist loadfile`; **all** of Vitest (213 files). Commands after `RUN:` were printed, not executed.* *This run predates the coverage map: the gate now runs only the test files the map recorded running `jobs.py`, with `--dist worksteal`, and runs a whole suite only when no map is recorded.*
 
 | Your change | What runs |
 | --- | --- |
