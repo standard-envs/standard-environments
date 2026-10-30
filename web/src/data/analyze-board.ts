@@ -169,7 +169,7 @@ export function assembleBoard(parts: readonly Omit<BoardPart, "digest">[]): Reco
 /** A board and judge pairing assembled from their replicated parts, with the viewer's regrade
     counts from the status read, checked as the REST read is. */
 export function boardFromParts(status: BoardStatus, board: readonly BoardPart[], judge: readonly BoardPart[] | null): BoardRead | undefined {
-  if (!isBuilt(board)) return undefined;
+  if (status.building || !isBuilt(board)) return undefined;
   const document = assembleBoard(board);
   return responseSchema.parse({
     ...status,

@@ -9,6 +9,7 @@ from uuid import UUID
 from temporalio import activity
 
 from ge_api.services.analyze_rebuild import rebuild_owner
+from ge_worker.activity_heartbeat import heartbeating
 from ge_worker.workflows.analyze_rebuild import AnalyzeRebuildInput
 
 
@@ -23,7 +24,10 @@ class AnalyzeRebuildActivities:
     @activity.defn(name="analyze_rebuild_pass")
     async def rebuild(self, request: AnalyzeRebuildInput) -> bool:
         """Rebuild the owner's marked boards; True when a mark arrived meanwhile."""
-        return await rebuild_owner(self.sessions, request.kind, UUID(request.owner_id))
+        async with heartbeating():
+            return await rebuild_owner(
+                self.sessions, request.kind, UUID(request.owner_id)
+            )
 
     def all(self) -> list[Callable[..., Any]]:
         """Every activity this class registers."""

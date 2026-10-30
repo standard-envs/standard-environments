@@ -1596,7 +1596,7 @@ async def zero_readable_boards(
 
 
 #: A board row checked for its viewer, its judge row, and the tasks its flags cover.
-Checked = tuple[StoredBoard, StoredBoard | None, sa.Select[Any]]
+Checked = tuple[StoredBoard, StoredBoard | None, sa.Select[Any], bool]
 
 
 async def read_group_stats(
@@ -1638,6 +1638,32 @@ async def read_group_status(
     )
 
 
+async def _partition_rows(
+    session: AsyncSession,
+    table: Any,
+    owned: sa.ColumnElement[bool],
+    group_id: UUID,
+    partition_id: str | None,
+) -> tuple[list[Any], bool]:
+    """A group's rows for `partition_id` (all when None), and True when it is not stored
+    yet: the rows are then the group's marked ones, which the page waits on."""
+    query = (
+        sa.select(table)
+        .where(owned, table.group_id == group_id)
+        .order_by(table.partition_id)
+    )
+    named = query.where(table.partition_id == partition_id) if partition_id else query
+    rows = list(await session.scalars(named))
+    if rows:
+        return rows, False
+    rows = list(await session.scalars(query)) if partition_id else []
+    marks = await marks_of(session, [r.board_id for r in rows])
+    rows = [r for r in rows if r.board_id in marks]
+    if not rows:
+        raise AnalyzeStatsUnavailable("no statistics stored for this group yet")
+    return rows, True
+
+
 async def _checked_group(
     session: AsyncSession,
     principal: Principal,
@@ -1650,15 +1676,13 @@ async def _checked_group(
     listed = await benchmark_owner(benchmark).definitions(session)
     if group_id not in {g.group_id for g in saved_groups(listed)}:
         raise AnalyzeStatsUnavailable("no statistics stored for this group yet")
-    query = sa.select(AnalyzeGroupStats).where(
+    rows, pending = await _partition_rows(
+        session,
+        AnalyzeGroupStats,
         AnalyzeGroupStats.benchmark_id == benchmark.benchmark_id,
-        AnalyzeGroupStats.group_id == group_id,
+        group_id,
+        partition_id,
     )
-    if partition_id:
-        query = query.where(AnalyzeGroupStats.partition_id == partition_id)
-    rows = list(await session.scalars(query.order_by(AnalyzeGroupStats.partition_id)))
-    if not rows:
-        raise AnalyzeStatsUnavailable("no statistics stored for this group yet")
     groups = await read_groups(session, [r.board_id for r in rows])
     stored = next(
         (r for r in rows if groups.get(r.board_id, {}).get("default")), rows[0]
@@ -1689,7 +1713,7 @@ async def _checked_group(
     compared = sa.select(Task.task_id).where(
         sa.tuple_(Task.org, Task.name).in_(families)
     )
-    return stored, judge, compared
+    return stored, judge, compared, pending
 
 
 async def read_dataset_stats(
@@ -1755,15 +1779,14 @@ async def _checked_dataset(
     group = await readable_group(session, dataset_id, principal, group_id)
     if group is None:
         raise AnalyzeStatsUnavailable("no such leaderboard group")
-    query = sa.select(AnalyzeDatasetStats).where(
+    rows, pending = await _partition_rows(
+        session,
+        AnalyzeDatasetStats,
         AnalyzeDatasetStats.dataset_id == dataset_id,
-        AnalyzeDatasetStats.group_id == group_id,
+        group_id,
+        partition_id,
     )
-    if partition_id:
-        query = query.where(AnalyzeDatasetStats.partition_id == partition_id)
-    stored = await session.scalar(query.order_by(AnalyzeDatasetStats.partition_id))
-    if stored is None:
-        raise AnalyzeStatsUnavailable("no statistics stored for this group yet")
+    stored = rows[0]
     judge = await session.get(AnalyzeDatasetJudgeStats, dataset_id)
     # A public board stores no run, and a custom board's runs are its creator's, the
     # one reader its group has, so the trial-set check is the whole rule.
@@ -1777,7 +1800,7 @@ async def _checked_dataset(
     compared = sa.select(Task.task_id).where(
         sa.tuple_(Task.org, Task.name).in_(families)
     )
-    return stored, judge, compared
+    return stored, judge, compared, pending
 
 
 async def _status(
@@ -1786,6 +1809,7 @@ async def _status(
     stored: StoredBoard,
     judge: StoredBoard | None,
     compared: sa.Select[Any],
+    pending: bool,
 ) -> dict[str, Any]:
     """A checked board's ids, when it was calculated, the score flags over its covered
     trials' tasks and `compared`, and this viewer's regrade counts."""
@@ -1808,8 +1832,10 @@ async def _status(
         "computed_at": stored.computed_at.isoformat(),
         "scores_updating": updating or marked,
         "scores_stale": stale,
-        # A placeholder holds only its mark: the page waits for the parts it will get.
-        "building": stored.board_id not in await built_boards(session, boards),
+        # A placeholder holds only its mark, and a pending partition is not this board:
+        # either way the page waits for the parts it will get.
+        "building": pending
+        or stored.board_id not in await built_boards(session, boards),
         # Per viewer, so the count reveals no grade from a job this viewer cannot read.
         "regrades": await _regrades(session, principal, stored.trial_ids),
     }
@@ -1821,10 +1847,11 @@ async def _served(
     stored: StoredBoard,
     judge: StoredBoard | None,
     compared: sa.Select[Any],
+    pending: bool,
 ) -> dict[str, Any]:
     """A checked board as its viewer reads it, assembled from its parts: the status,
     hidden tasks aliased, and this viewer's regrade counts in its statistics."""
-    status = await _status(session, principal, stored, judge, compared)
+    status = await _status(session, principal, stored, judge, compared, pending)
     if status["building"]:
         raise AnalyzeStatsUnavailable("this board is being built")
     covered = [*stored.trial_ids, *(judge.trial_ids if judge else ())]

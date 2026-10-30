@@ -27,7 +27,7 @@ from ge_api.services.analyze_rebuild import REBUILD_KEY
 from ge_api.testing import drain_score_queue
 from ge_core.harbor.reward_errors import JUDGE_KINDS
 from ge_core.models.task import TaskVisibility
-from ge_core.ports.identity import Role
+from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunStatus
 
 
@@ -394,3 +394,21 @@ async def test_two_commits_share_a_new_groups_placeholder(isolated_engine):
         await asyncio.sleep(0.3)
         await first.commit()
         assert await racing == board
+
+
+async def test_a_partition_no_rebuild_stored_yet_reads_as_building(session, users):
+    """A page names its group's partition before the rebuild stores it: the read waits
+    on the group's marked row, since a refusal would strand the page until a reload."""
+    benchmark, stored = await _board(session)
+    principal = Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
+    read = analyze_stats.read_group_status
+    with pytest.raises(analyze_stats.AnalyzeStatsUnavailable):
+        await read(session, principal, benchmark, stored.group_id, "v2")
+    await analyze_parts.mark_boards(
+        session, [stored.board_id], analyze_parts.DEFINITION
+    )
+    status = await read(session, principal, benchmark, stored.group_id, "v2")
+    assert status["board_id"] == str(stored.board_id)
+    assert status["building"] is True
+    named = await read(session, principal, benchmark, stored.group_id, None)
+    assert named["building"] is False

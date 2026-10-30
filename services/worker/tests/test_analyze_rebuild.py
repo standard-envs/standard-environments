@@ -6,14 +6,16 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import timedelta
 from uuid import uuid4
 
 from temporalio import activity
 from temporalio.client import Client
 from temporalio.common import WorkflowIDConflictPolicy
-from temporalio.testing import WorkflowEnvironment
+from temporalio.testing import ActivityEnvironment, WorkflowEnvironment
 from temporalio.worker import Worker
 
+from ge_worker import analyze_rebuild
 from ge_worker.workflows.analyze_rebuild import (
     PASSES_PER_EXECUTION,
     AnalyzeBoardRebuildWorkflow,
@@ -30,6 +32,7 @@ class Passes:
         """Answer each pass from *answers*, then False."""
         self.answers = list(answers)
         self.calls: list[AnalyzeRebuildInput] = []
+        self.heartbeat_timeouts: list[timedelta | None] = []
         self.gate = asyncio.Event()
         self.gate.set()
 
@@ -37,6 +40,7 @@ class Passes:
     async def run(self, request: AnalyzeRebuildInput) -> bool:
         """Record the pass, wait for the gate, and answer the next scripted value."""
         self.calls.append(request)
+        self.heartbeat_timeouts.append(activity.info().heartbeat_timeout)
         await self.gate.wait()
         return self.answers.pop(0) if self.answers else False
 
@@ -105,3 +109,31 @@ async def test_a_run_that_keeps_finding_marks_continues_as_new() -> None:
         handle = await _start(client, str(uuid4()))
         await handle.result(follow_runs=True)
     assert len(passes.calls) == PASSES_PER_EXECUTION + 2
+
+
+async def test_a_pass_lost_with_its_worker_times_out_on_its_heartbeat() -> None:
+    """A deploy kills a pass mid-run: its heartbeat timeout frees the owner's rebuild,
+    where the start-to-close timeout would hold every later ask for 30 minutes."""
+    passes = Passes([])
+    async with _running(passes) as client:
+        await (await _start(client, str(uuid4()))).result()
+    assert passes.heartbeat_timeouts == [timedelta(seconds=120)]
+
+
+async def test_a_pass_heartbeats_while_it_rebuilds(monkeypatch) -> None:
+    """The real activity beats while the owner's boards rebuild."""
+
+    async def rebuilt(*_args) -> bool:
+        """Yield once, so the beat runs, and find no new mark."""
+        await asyncio.sleep(0)
+        return False
+
+    monkeypatch.setattr(analyze_rebuild, "rebuild_owner", rebuilt)
+    beats: list[tuple] = []
+    environment = ActivityEnvironment()
+    environment.on_heartbeat = lambda *details: beats.append(details)
+    await environment.run(
+        analyze_rebuild.AnalyzeRebuildActivities(None).rebuild,
+        AnalyzeRebuildInput("benchmark", str(uuid4())),
+    )
+    assert beats

@@ -18,6 +18,7 @@ class AnalyzeRebuildInput:
 
     kind: str
     owner_id: str
+    heartbeat_seconds: float = 120.0
 
 
 @workflow.defn(name="AnalyzeBoardRebuildWorkflow")
@@ -33,6 +34,7 @@ class AnalyzeBoardRebuildWorkflow:
                 "analyze_rebuild_pass",
                 request,
                 start_to_close_timeout=timedelta(minutes=30),
+                heartbeat_timeout=timedelta(seconds=request.heartbeat_seconds),
                 retry_policy=RetryPolicy(maximum_attempts=3),
                 result_type=bool,
             )

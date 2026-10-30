@@ -36,3 +36,8 @@ it("reads a parts list holding only a mark as no board", () => {
   const status = { board_id: "b", judge_board_id: null, computed_at: "", scores_updating: false, scores_stale: false, regrades: { regraded: 0, graded: 0 }, replicated: true };
   expect(boardFromParts(status as never, [{ part: BOARD_MARK, digest: "1", content: { why: "data" } }], null)).toBeUndefined();
 });
+
+it("draws no parts while the status says the board is building: they may be another partition's", () => {
+  const status = { board_id: "b", judge_board_id: null, computed_at: "", scores_updating: true, scores_stale: false, regrades: { regraded: 0, graded: 0 }, replicated: true, building: true };
+  expect(boardFromParts(status as never, [{ part: '["board"]', digest: "1", content: { cells: [] } }], null)).toBeUndefined();
+});

@@ -42,6 +42,7 @@ from ge_core.plugins.skill2env.contracts import (
     GenerationOptions,
     SkillSource,
 )
+from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunStatus
 
 FINISHED = datetime(2026, 9, 20, tzinfo=UTC)
@@ -639,3 +640,24 @@ async def test_a_new_kind_of_board_is_one_registry_row(session, monkeypatch):
     assert ("third", owner) in owners and marked == [board]
     await rebuild_owner(_sessions(session), "third", owner)
     assert rebuilt == [owner]
+
+
+async def test_a_dataset_partition_no_rebuild_stored_yet_reads_as_building(
+    session, users
+):
+    """As a custom group's: a named partition waits on the group's marked row."""
+    dataset, members, _ = await _dataset(session)
+    group = await _group(session, dataset, members)
+    await _round(session, members)
+    await drain_score_queue(session)
+    stored = await _board(session, dataset, group)
+    principal = Principal(user_id=READER, role=Role.CONTRIBUTOR)
+    read = analyze_stats.read_dataset_status
+    with pytest.raises(analyze_stats.AnalyzeStatsUnavailable):
+        await read(session, principal, dataset, group, "v2")
+    await analyze_parts.mark_boards(
+        session, [stored.board_id], analyze_parts.DEFINITION
+    )
+    status = await read(session, principal, dataset, group, "v2")
+    assert status["board_id"] == str(stored.board_id)
+    assert status["building"] is True
