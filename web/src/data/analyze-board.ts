@@ -84,14 +84,16 @@ export const judgeSchema = z.object({
 });
 
 /** A stored board's live state without its document: the ids its parts carry, the score flags and
-    the viewer's regrade counts, polled while scores update. */
+    the viewer's regrade counts, read again when the replica shows a part or the mark change. */
 const statusSchema = z.object({
   board_id: z.string(), judge_board_id: z.string().nullable(), computed_at: z.string(),
   scores_updating: z.boolean(), scores_stale: z.boolean(), regrades: z.object({ regraded: z.number(), graded: z.number() }),
   // Whether Zero serves this viewer the board and its pairing; otherwise the page reads REST at once.
   replicated: z.boolean(),
+  // A group saved or published whose first board is not built yet: only its mark is stored.
+  building: z.boolean().default(false),
 });
-const responseSchema = statusSchema.omit({ regrades: true, replicated: true }).extend({ board: boardSchema, judge: judgeSchema.nullable() });
+const responseSchema = statusSchema.omit({ regrades: true, replicated: true, building: true }).extend({ board: boardSchema, judge: judgeSchema.nullable() });
 
 export type Board = z.infer<typeof boardSchema>;
 export type BoardJudge = z.infer<typeof judgeSchema>;
@@ -128,6 +130,15 @@ export async function fetchAnalyzeBoardStatus(source: BoardSource, signal: Abort
 /** One stored part of a board, as Zero replicates `analyze_board_parts`. */
 export type BoardPart = { part: string; digest: string; content: unknown };
 
+/** The reserved part that marks a board stale (the API's `analyze_parts.MARK`); it is no part of the document. */
+export const BOARD_MARK = '["stale"]';
+/** Whether a board's replicated parts include its stale mark. */
+export const isMarked = (parts: readonly Pick<BoardPart, "part">[]): boolean => parts.some((p) => p.part === BOARD_MARK);
+/** The parts that make up a board's document, the mark left out. */
+export const documentParts = <T extends Pick<BoardPart, "part">>(parts: readonly T[]): T[] => parts.filter((p) => p.part !== BOARD_MARK);
+/** Whether the parts hold a built document: a group just saved holds only its mark until its first rebuild. */
+export const isBuilt = (parts: readonly Pick<BoardPart, "part">[]): boolean => parts.some((p) => p.part === '["board"]');
+
 /** The pair rows a stored task correlation matrix holds (its tasks and row-major values), or
     stored rows as they are. */
 function pairRows(stored: unknown): unknown {
@@ -142,7 +153,7 @@ export function assembleBoard(parts: readonly Omit<BoardPart, "digest">[]): Reco
   const document: Record<string, unknown> = {};
   const runs = new Map<string, [string, unknown[]][]>();
   const stats: Record<string, unknown> = {};
-  for (const { part, content } of parts) {
+  for (const { part, content } of documentParts(parts)) {
     const [section, ...keys] = JSON.parse(part) as string[];
     if (section === "board") Object.assign(document, content);
     else if (section === "stats") stats[keys[0]] = pairRows(content);
@@ -157,7 +168,8 @@ export function assembleBoard(parts: readonly Omit<BoardPart, "digest">[]): Reco
 
 /** A board and judge pairing assembled from their replicated parts, with the viewer's regrade
     counts from the status read, checked as the REST read is. */
-export function boardFromParts(status: BoardStatus, board: readonly BoardPart[], judge: readonly BoardPart[] | null): BoardRead {
+export function boardFromParts(status: BoardStatus, board: readonly BoardPart[], judge: readonly BoardPart[] | null): BoardRead | undefined {
+  if (status.building || !isBuilt(board)) return undefined;
   const document = assembleBoard(board);
   return responseSchema.parse({
     ...status,

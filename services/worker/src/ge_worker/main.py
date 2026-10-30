@@ -32,6 +32,7 @@ from ge_api.db.session import (
     set_dispatcher_waker,
 )
 from ge_api.plugin_inputs import run_reads
+from ge_api.services.analyze_rebuild import set_rebuild_starter
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.repo_sources import github_app_config
 from ge_api.services.run_outputs import REMOTE_PHASE_LANES
@@ -51,6 +52,7 @@ from ge_worker.activities import (
     fail_fast,
     fail_fast_causes,
 )
+from ge_worker.analyze_rebuild import AnalyzeRebuildActivities
 from ge_worker.batch_events import build_event_consumer
 from ge_worker.control_lease import (
     ControlLease,
@@ -74,6 +76,7 @@ from ge_worker.settings import WorkerSettings, get_worker_settings
 from ge_worker.task_qa import TaskQaActivities
 from ge_worker.verifier_parity import assert_verifier_parity
 from ge_worker.watchdog import LoopWatchdog
+from ge_worker.workflows.analyze_rebuild import AnalyzeBoardRebuildWorkflow
 from ge_worker.workflows.dispatcher import JobDispatcherWorkflow
 from ge_worker.workflows.housekeeping import HousekeepingWorkflow
 from ge_worker.workflows.job_workflow import JobWorkflow
@@ -142,6 +145,9 @@ async def serve(settings: WorkerSettings) -> None:
         set_dispatcher_waker(
             TemporalDatasetWorkflowClient(temporal, client=client).wake_dispatcher
         )
+        set_rebuild_starter(
+            TemporalDatasetWorkflowClient(temporal, client=client).start_analyze_rebuild
+        )
         activities = JobActivities(
             service,
             client,
@@ -171,6 +177,7 @@ async def serve(settings: WorkerSettings) -> None:
             sessionmaker,
             services.settings.deployment,
         )
+        analyze_rebuild = AnalyzeRebuildActivities(sessionmaker)
         task_qa = TaskQaActivities(
             plugin_deps,
             client,
@@ -187,7 +194,7 @@ async def serve(settings: WorkerSettings) -> None:
                 activities,
                 settings,
                 imports.all(),
-                [*plugin_runs.all(), *task_qa.all()],
+                [*plugin_runs.all(), *task_qa.all(), *analyze_rebuild.all()],
             )
             for scope, queue in queues.items()
         ]
@@ -436,6 +443,7 @@ def _worker(
             task_queue=queue,
             workflows=[
                 JobDispatcherWorkflow,
+                AnalyzeBoardRebuildWorkflow,
                 HousekeepingWorkflow,
                 PreparationAwaiterWorkflow,
                 RepoImportWorkflow,

@@ -20,6 +20,13 @@ covers:
   - "services/api/migrations/versions/20261028_dataset_group_boards.py"
   - "services/api/migrations/versions/20261028_analyze_board_parts.py"
   - "services/api/src/ge_api/services/analyze_parts.py"
+  - "services/api/src/ge_api/services/analyze_rebuild.py"
+  - "services/api/src/ge_api/services/score_projection.py"
+  - "services/api/migrations/versions/20261030_stored_flag_follows_mark.py"
+  - "services/worker/src/ge_worker/workflows/analyze_rebuild.py"
+  - "services/worker/src/ge_worker/analyze_rebuild.py"
+  - "services/worker/tests/test_analyze_rebuild.py"
+  - "services/api/tests/test_analyze_board_marks.py"
   - "web/src/data/analyze-board.test.ts"
   - "services/api/src/ge_api/services/dataset_groups.py"
   - "services/api/tests/test_dataset_groups.py"
@@ -43,68 +50,58 @@ when the viewer is served there, and the assembled document over REST otherwise.
 browser calculates nothing and runs nothing in a container. GE Analyze (the agent
 report) is separate and unchanged.
 
-## When a board is calculated
+## When a board is marked and when it is calculated
+
+A change never rebuilds a board in its own commit and takes no `analyze:` lock. It marks
+the boards it feeds stale, and a rebuild runs later, once per board owner, started by a
+reader (see "Marks and the lazy rebuild"). The writers:
 
 - **A run is scored.** `score_projection.drain` projects each queued task family, then
-  calls `refresh_boards` for the families its rows can reach: a board reads only trials,
-  so `_reaches_a_board` skips a row whose job holds none, and a launch, a retry or a cancel
-  before any trial landed recalculates no board. A family-wide row, a job that is gone or
-  purged, and a job holding a trial always refresh. `project_queued` defers boards
-  until every family is done, then refreshes once per benchmark in its own transaction,
-  each refresh reading only its own benchmark row. It deletes the families' queue rows
-  only after those refreshes, so a pass a worker shutdown stops in between leaves them
-  for the next start-up pass.
-- **A group is saved.** The group save route calls `refresh_saved_groups` before its
-  commit for the groups whose saved definition changed, so the saved group and its
-  board land together and unchanged groups keep theirs. A save that only removes a
-  group still runs it: that deletes the group's board and re-pairs the judge.
-- **A benchmark's members or leaderboard settings change.** Its legacy group, saved or
-  untouched, compares the member list and the tasks the settings select, so each public
-  member edit (`create_custom_benchmark`, `append_forks`, `append_owned_tasks`,
-  `set_member_order`, `replace_owned_tasks`) and the settings route call
-  `refresh_member_boards` once, on the final member list, before their commit. Any other
-  group names its own tasks, so it is recalculated only when a member version it names,
-  or any version of a family it compares, is dropped or added. `set_member_order`,
-  `replace_owned_tasks` and `append_owned_tasks` pass the versions `_rewrite_members`
-  dropped and `_append_owned` added, each with its `(org, name)` family, since the
-  leaderboard resolves a saved group's task ids to families: a group saved naming
-  version 1 compares the family whichever version is the member. A dropped family nobody
-  ran leaves the leaderboard refusing that group, and the refresh removes its stored
-  board; adding a version of it back makes the group available, and the refresh stores
-  one. Moving a member to another version of its task (`repoint_members`) changes no
-  board, since a private leaderboard counts every version as one. Deleting a member's
-  task version (`task_deletion.remove_version`) calls `refresh_member_boards` with that
-  version and its family, read before the row goes, for each benchmark that listed it or
-  whose launch pinned it (read before `_shrink_run_groups` drops that pin), after its
-  runs went in their own commit, so the legacy board stops counting it and a
-  saved group naming it or comparing its family loses its board.
-- **A trace is read.** Saving a trial's `trial_metric_projections` row fires the same
-  queue trigger, so turns, tool calls and the tool mix reach the board when the worker
-  reads a run's traces after it finishes, or re-reads them for a new extractor version.
-- **A case key is filled.** The tasks queue trigger watches `case_key`, so
-  `ge-ingest task-runtime-backfill` queues each family it fills and the judge is
-  re-paired.
-- **A refresh fails.** `refresh_boards` (scoring) and `refresh_saved_groups` (a group
-  save) run in a savepoint; on an error the scores or the save stay and the families are
-  queued again in `score_refresh_queue` (`queue_board_retry`), marked with the error. A
-  save that only removed a group queues every remaining group's families, so the retry
-  still re-pairs the judge. The failure branch itself deletes the removed groups' rows and
-  renumbers `group_position` (`_renumber_groups`, the rule `_refresh_judge` also runs), as
-  the rolled-back savepoint took that with it. On the web, the board and the groups
-  summary reload when the stored row updates, or, for a viewer with no stored row, when the
-  REST page answers again after its first answer (`groupChangedAt`). Scoring and the start-up pass
-  refresh each benchmark in its own savepoint (`refresh_families`): one that fails
-  queues only the families it holds, and the other benchmarks keep their new boards. A
-  retry row names no job, so it re-projects its whole family (about 0.2 s each). It
-  carries `xact_id = 0`, no transaction's id, so the failing request's own commit leaves
-  it queued; the start-up pass or the next change to the family retries it.
+  marks its boards (`mark_family_boards`) unless the change cannot reach one. A board reads
+  only trials, so a queue row marks when it is family-wide (a task's visibility or state),
+  its job is gone or purged, or its job holds a trial (`_holds_a_trial`); a launch, an
+  agent retry or a cancel before any trial landed holds none and marks nothing. No stored
+  row is compared: a corrected judge score, which no stored outcome holds, marks like any
+  other, and a job with a trial but no real change costs one mark. A
+  family-wide row or a gone or purged job also asks for the rebuild right after the commit
+  (`_removes`), so nobody reads a removed trial on a stale board. `project_queued` (the
+  worker's start-up pass) projects every queued family and marks.
+- **A group is saved.** The group save route marks the groups whose saved definition
+  changed (`why = definition`) and keeps their boards, so lagging readers still find them;
+  a group with no board gets a placeholder row (no document, only its mark) so the page has
+  a `board_id` to subscribe to. A save that only removes or reorders groups deletes the
+  removed groups' rows and renumbers `group_position` itself (`_renumber_groups`), under
+  the lock the save already holds, and marks the judge pairing.
+- **A benchmark's members or leaderboard settings change.** Its legacy group compares the
+  member list and the tasks the settings select, so each public member edit
+  (`create_custom_benchmark`, `append_forks`, `append_owned_tasks`, `set_member_order`,
+  `replace_owned_tasks`) and the settings route call `mark_member_boards` once, on the
+  final member list. Any other group names its own tasks, so it is marked only when a member
+  version it names, or any version of a family it compares, is dropped or added. Moving a
+  member to another version of its task (`repoint_members`) changes no board. Deleting a
+  member's task version (`task_deletion.remove_version`) marks the same boards, read before
+  the row goes, and asks for their rebuild after the commit.
+- **A trace is read; a case key is filled.** Both fire the same queue trigger, so they mark
+  like a score change when the projection finds a changed input.
+- **A dataset is published; a dataset group is saved or removed.** `mark_dataset_boards`
+  marks the dataset's boards and asks for the rebuild after the commit.
+- **A trial enters or leaves the public pool.** The queue's triggers watch a task's
+  `visibility` and `state`, a trial's `owner_only` and `skill2env_task_origins`; the job of
+  an `owner_only` trial holds a trial, so the flip marks. A search with `rg` found no
+  post-creation writer of `trials.owner_only` or `RunGroup.owner_only` (not exhaustive).
+- **A rebuild fails.** `rebuild_benchmark` and `rebuild_dataset` commit each board apart;
+  a board that fails keeps its mark (and the other boards clear theirs), so the next read
+  or permission pass asks again. A mark clears only if its digest is the one the rebuild
+  saw, so a mark set during the rebuild survives and runs one more pass. A pass reads marks
+  before definitions, so a mark it saw has its group in the list it builds.
 
-`refresh_benchmark` reads the group's leaderboard as the benchmark owner and selects the
-trials it counts (`_selection`). Under the group's advisory lock it reads the
+`rebuild_benchmark` builds each marked group with `_refresh_group`, which reads the group's
+leaderboard as the benchmark owner and selects the trials it counts (`_selection`). Under
+the group's advisory lock (taken only in the rebuild) it reads the
 benchmark's saved groups (its `leaderboard_groups` rows, through `group_owners`) and
 leaderboard settings again and rebuilds the group as saved, so a refresh that loaded the benchmark before a group or settings save does not
-store the old definition. Deleting a task version needs no refresh of its own: both
-delete paths remove its runs first in their own commit, which rebuilds the boards while
+store the old definition. Deleting a task version needs no rebuild of its own: both
+delete paths remove its runs first in their own commit, which marks the boards while
 the version's memberships still find them. The SQL in `analyze_queries.py` builds the descriptive
 tables, and `analyze_statistics.group_statistics` the inferential ones. A
 configuration's `value` for a metric follows the registry row's `config_aggregate`:
@@ -146,11 +143,13 @@ On a version the group lists models for (`harness_models`), it counts only those
 and the rest show as the "Model not allowed" exclusion (`okf/datasets/custom-benchmarks.md`).
 The pool has no run of its own, so each attempt's run group on the board is the dataset id
 (`leaderboard_row(round_group=)`), a group has one partition (`""`), and the document stores
-no run per trial. `refresh_dataset` holds a per-dataset advisory lock, reads the groups after
-it, deletes the boards of groups no longer saved, recalculates the groups named or comparing
-a changed family (`task_families` in the saved definition), and stores each board in
-`analyze_dataset_stats` keyed by dataset, group and partition, with the publication's version
-as `revision`. A group the scorer finds unavailable keeps no board. The judge pairing in
+no run per trial. `mark_dataset_boards` marks the groups a save or publish changed, under a
+per-dataset advisory lock, and `mark_family_boards` marks the groups comparing a changed family
+(`task_families` in the saved definition). `rebuild_dataset` takes that lock for each board in
+its own commit and reads the group and publication after it, since a save holding the lock has
+committed by then. It deletes the boards of groups no longer saved, re-pairs the judge, and stores each
+board in `analyze_dataset_stats` keyed by dataset, group and partition, with the publication's
+version as `revision`. A group the scorer finds unavailable keeps no board. The judge pairing in
 `analyze_dataset_judge_stats` reads the public groups' boards only, so a creator's runs never
 reach the pairing every reader sees. A dataset no longer published keeps no board, and both
 tables cascade from the publication. The same `_document` builds both kinds. A `BoardSource`
@@ -162,15 +161,13 @@ of board is one row.
 
 A dataset group's board is calculated again when:
 
-- **A run is scored.** `refresh_families` refreshes, in each dataset with a member in the
-  projected families, the groups comparing one, after the custom benchmarks, each dataset
-  in its own savepoint; a failure queues only that dataset's families.
-- **A group is saved or removed.** The group routes call `refresh_dataset_boards` for that
-  group after the read deadline and before the commit, in a savepoint; a delete drops its
-  board and re-pairs the judge, and a failure keeps the save and queues the members'
-  families.
-- **A dataset is published.** `PostgresDatasetPublisher` calls `refresh_dataset_boards`
-  before it returns, in the same savepoint and retry.
+- **A run is scored.** `mark_family_boards` marks, in each dataset with a member in a
+  changed family, the groups comparing one.
+- **A group is saved or removed.** The group routes mark that group (a delete drops its
+  board and marks the judge pairing) and ask for the rebuild after the commit; a failed
+  rebuild does not fail the save.
+- **A dataset is published.** `PostgresDatasetPublisher` marks the dataset's boards
+  and asks for the rebuild after its commit.
 - **A trial enters or leaves the public pool.** The score queue's triggers also watch a
   task's `visibility` and `state`, a trial's `owner_only`, and `skill2env_task_origins`
   (`security_approved_at`, on update and delete), so publishing or retracting a task,
@@ -206,9 +203,9 @@ read never loads them. A deferred constraint trigger on `score_refresh_queue` (`
 `refresh_stored_page_flags()`) keeps the two flags equal to `scores_state` in the
 transaction that changes the queue. A refresh updates each partition's row in place,
 keeping its `board_id`, and deletes the rows of partitions that vanished; a save whose
-refresh fails drops its edited groups' rows (`_drop_partitions`). A row stored
+rebuild fails keeps the old board and its mark for the next ask. A row stored
 before pages or orders has neither until its next refresh, and the worker's start-up pass
-(`project_queued`) refreshes every benchmark holding one with no `page_orders`, once
+(`project_queued`) marks every benchmark holding a built one with no `page_orders`, once
 (`backfill_stored_pages`). `GET /custom-benchmarks/{id}/leaderboard` reads `page` for a saved group
 (`stored_leaderboard_page`, `custom-benchmarks.md`), `GET .../leaderboard/groups/summary`
 reads `group_summary`, and Zero publishes the row's page columns (`zero-display-sync.md`);
@@ -337,18 +334,26 @@ custom group's flags do.
 Both reads assemble the document from its parts. `GET .../analyze/status` (custom
 benchmark or dataset, same parameters and the same read rule) returns the board's and
 the pairing's ids (`board_id`, `judge_board_id`), `computed_at`, the two flags, the
-viewer's `regrades` and `replicated`: whether Zero serves this viewer the board and its
-pairing (see "Delivery through Zero").
+viewer's `regrades`, `replicated` (whether Zero serves this viewer the board and its
+pairing, see "Delivery through Zero") and `building` (the board is only a placeholder, or
+the read named a partition no row holds yet while the group has a marked row: a saved
+group's page names its partition before the rebuild stores it, so the read answers on that
+row and the page waits for its parts, drawing none of them). `scores_updating` is true while the score queue
+holds a change for a task the group compares or the board carries a mark. The stored
+`analyze_group_stats.scores_updating` follows the mark too (`stored_page_mark_flag_*`
+triggers, migration `6e1b9d4a7c25`): it flips when a mark is inserted or deleted, never on
+a bump of its digest, so the published `leaderboardPages` row says updating to every viewer
+Zero serves the page, and the page shows the flag it receives.
 
 The page reads the status once per group, partition, calculation time and the shown page's
 `scores_updating`/`scores_stale` flags (a queued or failed refresh flips only the flags), again when
 Metrics reopens more than 30 s later (the app's usual query staleness), on Refresh or a
-group save, and polls only the status every 10 s while `scores_updating` is true. When
+group save; it sets no timer while a board updates. When
 `replicated` is true and a Zero client is mounted, it subscribes to the board's and the
 pairing's parts (`useZeroBoardParts`) and assembles them (`assembleBoard` in
 `web/src/data/analyze-board.ts`, which needs no copy of the split list), adding the
-status's `regrades`. A part the server rewrites redraws the open page. Any rewritten part
-also makes the page read the status again (a refresh can rewrite only the task list),
+status's `regrades`. A part the server rewrites redraws the open page. Any rewritten part,
+and the mark appearing or clearing (not its time), also makes the page read the status again (a refresh can rewrite only the task list),
 because only the status carries the calculation time, the flags, the regrades and the
 judge pairing's id, and Export keys its trial read by that time; a dataset board has no
 score source version to prompt it. Otherwise, after a
@@ -356,8 +361,37 @@ revocation, or when the replica has not delivered in 3 s, it reads the board ove
 again only when the status's `computed_at` moves. A first "complete" with no rows only
 means the board has not replicated yet (seen on a cold start), so the page keeps
 waiting. A later read that is refused (401, 403 or 404, as when the viewer signed out or
-lost access) replaces the board drawn with the refusal and stops the polling; any other
+lost access) replaces the board drawn with the refusal; any other
 failed read keeps the board and says the refresh failed.
+
+## Marks and the lazy rebuild
+
+A mark is a reserved part, `["stale"]`, of the board's own `analyze_board_parts` rows. Its
+digest is the time it was set and its value says why: `data` (a score or member change) or
+`definition` (the group's own definition changed). It is excluded from the split and
+assembled document, from the store's delete of vanished parts and from `read_documents`,
+and a delete trigger removes it with its board. Zero already publishes the table, so the
+open page sees the mark appear and clear.
+
+A REST read (`/analyze`, `/analyze/status`, the stored leaderboard page and its groups
+summary) that sees a mark, once the viewer's read rule has passed, and the Zero permission
+pass (`/sync/authorize`) for each marked board it allows, start one rebuild for the board's
+owner (`start_marked`, `request_rebuilds`) and answer at once with what is stored. The start
+is `AnalyzeBoardRebuildWorkflow` on the control queue, id `analyze-rebuild-{kind}-{owner}`
+with `USE_EXISTING`, so any number of asks share one run and a mark set during a pass runs
+one more. The pass heartbeats, so a worker killed mid-pass frees the owner's run on its
+heartbeat timeout instead of holding every later ask for the 30-minute limit. A start that fails is logged and never fails the read; the mark stays for the
+next ask. The permission pass still writes nothing to Postgres and takes no writer lock; it
+may start that idempotent workflow.
+
+Rules this sets for users: opening Analyze or a leaderboard after a change shows the last
+stored board labelled updating until the rebuild lands (custom benchmark and dataset
+lanes alike). A board marked `definition` is not served as a stored leaderboard page (the
+page would show the old selection), so the leaderboard reads the live computation
+(`serves_stored_page`), while Analyze keeps showing the old board labelled updating. A
+group with no document yet, or a partition its rebuild has not stored, shows as building
+where it answered 404. A replica-served leaderboard shows updating while its board is marked and redraws when the
+rebuild lands.
 
 ## Delivery through Zero
 

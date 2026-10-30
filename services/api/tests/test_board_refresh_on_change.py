@@ -95,7 +95,7 @@ async def test_cancelling_a_job_with_no_trials_refreshes_no_board(
 
 
 async def test_a_new_scored_trial_refreshes_its_board(session, users, monkeypatch):
-    """A real score change still recalculates the board in the commit."""
+    """A real score change still reaches its board through the rebuild."""
     _, tasks, group = await _scored(session)
     await drain_score_queue(session)
     calls = _count_group_builds(monkeypatch)
@@ -126,10 +126,10 @@ async def test_a_purged_run_refreshes_its_board(session, users, monkeypatch):
 
 
 async def test_a_deleted_run_refreshes_its_board(session, users, monkeypatch):
-    """Deleting a run takes its stored rows with it, so no comparison can see the
-    removal; a queue row whose job is gone counts as a change."""
+    """A queue row whose job is gone counts as a change; the trial stays, as its job
+    foreign key is SET NULL."""
     _, tasks, group = await _scored(session)
-    job, trial = await _trial(session, group, tasks[0], model="model-z", reward=0.1)
+    job, _ = await _trial(session, group, tasks[0], model="model-z", reward=0.1)
     await drain_score_queue(session)
     calls = _count_group_builds(monkeypatch)
     session.add(
@@ -137,7 +137,6 @@ async def test_a_deleted_run_refreshes_its_board(session, users, monkeypatch):
             task_org=tasks[0].org, task_name=tasks[0].name, job_id=job.job_id
         )
     )
-    await session.execute(sa.delete(Trial).where(Trial.trial_id == trial.trial_id))
     await session.execute(
         sa.delete(RunGroupJob).where(RunGroupJob.job_id == job.job_id)
     )

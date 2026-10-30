@@ -25,6 +25,7 @@ from ge_api.db.tables import (
     AnalyzeDatasetJudgeStats,
     AnalyzeDatasetStats,
     JobSubmission,
+    LeaderboardGroup,
     ScoreRefreshQueue,
     Skill2EnvGeneration,
     Skill2EnvSource,
@@ -34,7 +35,7 @@ from ge_api.db.tables import (
 )
 from ge_api.services import analyze_parts, analyze_stats
 from ge_api.services.group_owners import dataset_owner
-from ge_api.testing import as_user, drain_score_queue
+from ge_api.testing import as_user, drain_score_queue, worker_sessions
 from ge_core.models.task import TaskVisibility
 from ge_core.models.trial import RewardStatus
 from ge_core.plugins.skill2env.contracts import (
@@ -42,6 +43,7 @@ from ge_core.plugins.skill2env.contracts import (
     GenerationOptions,
     SkillSource,
 )
+from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunStatus
 
 FINISHED = datetime(2026, 9, 20, tzinfo=UTC)
@@ -330,15 +332,17 @@ async def test_purging_a_counted_job_drops_its_trials_from_the_board(session, us
     assert (await _board(session, dataset, group)).trial_ids == [second]
 
 
-async def test_a_failed_dataset_refresh_keeps_the_board_and_queues_a_retry(
+async def test_a_failed_dataset_rebuild_keeps_the_board_and_its_mark(
     session, users, monkeypatch
 ):
-    """The previous board stays served, and the families are queued again, marked."""
+    """The previous board stays served, and the board stays marked for the next ask."""
+    from ge_api.services.analyze_parts import marks_of
+
     dataset, members, families = await _dataset(session)
     group = await _group(session, dataset, members)
     await _round(session, members)
     await drain_score_queue(session)
-    before = (await _board(session, dataset, group)).trial_ids
+    before = await _board(session, dataset, group)
 
     async def broken(*args, **kwargs):
         """Fail as a database or statistics error would."""
@@ -347,10 +351,10 @@ async def test_a_failed_dataset_refresh_keeps_the_board_and_queues_a_retry(
     monkeypatch.setattr(analyze_stats, "score_saved_group", broken)
     await _round(session, members, start=10)
     await drain_score_queue(session)
-    assert (await _board(session, dataset, group)).trial_ids == before
-    queued = list(await session.scalars(sa.select(ScoreRefreshQueue)))
-    assert {(q.task_org, q.task_name) for q in queued} == families
-    assert all(q.failed_at and "analyze board" in q.last_error for q in queued)
+    held = await _board(session, dataset, group)
+    assert held.trial_ids == before.trial_ids
+    assert set(await marks_of(session, [held.board_id])) == {held.board_id}
+    assert list(await session.scalars(sa.select(ScoreRefreshQueue))) == []
 
 
 async def test_a_signed_in_viewer_reads_a_public_groups_board_naming_no_run(
@@ -599,27 +603,154 @@ async def test_only_public_groups_boards_pair_for_the_judge(
 
 
 async def test_a_new_kind_of_board_is_one_registry_row(session, monkeypatch):
-    """Refreshing families reaches every kind of board `BOARD_OWNERS` lists, so a third
-    kind needs no edit to the refresh or the start-up pass."""
+    """Marking and rebuilding reach every kind of board `BOARD_OWNERS` lists, so a
+    third kind needs no edit to the mark, the rebuild or the start-up pass."""
     from test_score_projection import _sessions
 
-    owner, calls = uuid4(), []
+    from ge_api.services.analyze_rebuild import rebuild_owner
+
+    owner, board, marked, rebuilt = uuid4(), uuid4(), [], []
 
     async def holdings(session, families, board_owner_id=None):
         """This kind's one owner holds every family."""
         return {owner: set(families)} if board_owner_id in (None, owner) else {}
 
-    async def refresh(session, board_owner_id, families):
-        """Record the refresh instead of storing a board."""
-        calls.append((board_owner_id, families))
+    async def affected(session, board_owner_id, families):
+        """This kind's one board."""
+        return [board]
+
+    async def rebuild(sessions, board_owner_id):
+        """Record the rebuild instead of storing a board."""
+        rebuilt.append(board_owner_id)
+        return False
+
+    async def record(session, boards, why="data"):
+        """Record the mark instead of storing it."""
+        marked.extend(boards)
 
     monkeypatch.setattr(
         analyze_stats,
         "BOARD_OWNERS",
-        (*analyze_stats.BOARD_OWNERS, analyze_stats.BoardOwner(holdings, refresh)),
+        (
+            *analyze_stats.BOARD_OWNERS,
+            analyze_stats.BoardOwner(
+                "third", holdings, affected, rebuild, (), "owner_id"
+            ),
+        ),
     )
-    await analyze_stats.refresh_families(session, {("org", "name")})
-    assert calls == [(owner, {("org", "name")})]
-    assert owner in await analyze_stats.board_owners_for(
-        _sessions(session), {("org", "name")}
+    monkeypatch.setattr(analyze_stats, "mark_boards", record)
+    owners = await analyze_stats.mark_family_boards(session, {("org", "name")})
+    assert ("third", owner) in owners and marked == [board]
+    await rebuild_owner(_sessions(session), "third", owner)
+    assert rebuilt == [owner]
+
+
+async def test_a_dataset_partition_no_rebuild_stored_yet_reads_as_building(
+    session, users
+):
+    """As a custom group's: a named partition waits on the group's marked row."""
+    dataset, members, _ = await _dataset(session)
+    group = await _group(session, dataset, members)
+    await _round(session, members)
+    await drain_score_queue(session)
+    stored = await _board(session, dataset, group)
+    principal = Principal(user_id=READER, role=Role.CONTRIBUTOR)
+    read = analyze_stats.read_dataset_status
+    with pytest.raises(analyze_stats.AnalyzeStatsUnavailable):
+        await read(session, principal, dataset, group, "v2")
+    await analyze_parts.mark_boards(
+        session, [stored.board_id], analyze_parts.DEFINITION
     )
+    status = await read(session, principal, dataset, group, "v2")
+    assert status["board_id"] == str(stored.board_id)
+    assert status["building"] is True
+
+
+def _once(monkeypatch, name, change):
+    """Run *change* the first time `analyze_stats.<name>` is called, then call through,
+    as a save that commits just before that step of a rebuild."""
+    real, pending = getattr(analyze_stats, name), [change]
+
+    async def wrapped(*args, **kwargs):
+        """Commit the save once, then run the real step."""
+        if pending:
+            await pending.pop()()
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(analyze_stats, name, wrapped)
+
+
+async def test_a_dataset_rebuild_builds_the_edit_it_waited_for(
+    session, users, monkeypatch
+):
+    """A save holding the dataset lock commits before the step gets it, so the step
+    builds what that save stored, and clearing its mark is then true."""
+    dataset, members, _ = await _dataset(session)
+    group = await _group(session, dataset, members)
+    await _round(session, members)
+    await drain_score_queue(session)
+    before = await _board(session, dataset, group)
+    assert before.trial_ids
+    await analyze_parts.mark_boards(session, [before.board_id])
+
+    async def edit_group():
+        """Narrow the group to a harness version with no trial, as a save does."""
+        row = await session.scalar(
+            sa.select(LeaderboardGroup).where(LeaderboardGroup.group_id == group)
+        )
+        row.definition = {**row.definition, "harness_versions": {"codex": ["9.9.9"]}}
+        await session.flush()
+
+    _once(monkeypatch, "_lock_dataset", edit_group)
+    await analyze_stats.rebuild_dataset(worker_sessions(session), dataset)
+    after = await _board(session, dataset, group)
+    assert after is None or not after.trial_ids
+
+
+async def test_a_dataset_rebuild_keeps_a_group_saved_while_it_waited(
+    session, users, monkeypatch
+):
+    """The judge step drops boards of unsaved groups, so a stale list would delete the
+    placeholder of a group saved after the rebuild began."""
+    dataset, members, _ = await _dataset(session)
+    group = await _group(session, dataset, members)
+    await _round(session, members)
+    await drain_score_queue(session)
+    stored = await _board(session, dataset, group)
+    await analyze_parts.mark_boards(session, [stored.board_id])
+    added: list = []
+
+    async def save_group():
+        """Save a new group with its placeholder and mark, as a group save does."""
+        added.append(await _group(session, dataset, members))
+        await analyze_stats.mark_dataset_boards(session, dataset, {added[0]})
+        await session.flush()
+
+    _once(monkeypatch, "_lock_dataset", save_group)
+    await analyze_stats.rebuild_dataset(worker_sessions(session), dataset)
+    assert await session.get(AnalyzeDatasetStats, (dataset, added[0], ""))
+
+
+async def test_a_rebuild_builds_a_group_saved_before_it_read_the_marks(
+    session, users, monkeypatch
+):
+    """Marks are read before definitions: a mark the pass sees has its group in the
+    list, or the pass would end with that group unbuilt and still marked."""
+    dataset, members, _ = await _dataset(session)
+    await _group(session, dataset, members)
+    await _round(session, members)
+    await drain_score_queue(session)
+    added: list = []
+
+    async def save_group():
+        """Save a new group with its placeholder and mark, as a group save does."""
+        added.append(await _group(session, dataset, members))
+        await analyze_stats.mark_dataset_boards(session, dataset, {added[0]})
+        await session.flush()
+
+    _once(monkeypatch, "_owner_marks", save_group)
+    await analyze_stats.rebuild_dataset(worker_sessions(session), dataset)
+    row = await session.get(AnalyzeDatasetStats, (dataset, added[0], ""))
+    assert row is not None
+    assert await analyze_parts.marks_of(session, [row.board_id]) == {}
+    assert await analyze_parts.built_boards(session, [row.board_id]) == {row.board_id}

@@ -49,10 +49,10 @@ from ge_api.schemas import (
 )
 from ge_api.services.analyze_stats import (
     AnalyzeStatsUnavailable,
+    mark_member_boards,
+    mark_saved_groups,
     read_group_stats,
     read_group_status,
-    refresh_member_boards,
-    refresh_saved_groups,
 )
 from ge_api.services.benchmark_deletion import (
     delete_benchmark,
@@ -721,7 +721,7 @@ async def update_leaderboard_settings(
             response = leaderboard_response(result)
         # After leaving the admission slot, as a group save does: the settings pick what
         # an untouched benchmark's board counts.
-        await refresh_member_boards(session, benchmark)
+        await mark_member_boards(session, benchmark)
         await session.commit()
         return response
     except (
@@ -871,7 +871,7 @@ async def comparison_group_operation(
         # Review finding (PR 1174, skip when nothing changed) does not hold: a save that
         # only removes a group leaves `changed` empty, and this call still deletes that
         # group's board and re-pairs the judge.
-        await refresh_saved_groups(session, benchmark, changed)
+        await mark_saved_groups(session, benchmark, changed)
         await session.commit()
         return response
     except (
