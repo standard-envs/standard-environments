@@ -440,13 +440,16 @@ async def remote_build(
     submission_attempted = False
     try:
         intent = await _call(client.load_intent(name), {"invocation": invocation})
-        if intent is not None and intent.data["config_digest"] != digest:
-            raise RunnerPublicationConfigurationError(
-                "runner build intent has different trusted configuration"
+        # A stored intent for another configuration is superseded; the budget slot
+        # still fences any build of it that is not yet terminal.
+        stale = intent is not None and intent.data["config_digest"] != digest
+        if (
+            intent is None
+            or stale
+            or (
+                intent.data.get("terminal") not in {None, "SUCCESS"}
+                and info.attempt > intent.data["activity_attempt"]
             )
-        if intent is None or (
-            intent.data.get("terminal") not in {None, "SUCCESS"}
-            and info.attempt > intent.data["activity_attempt"]
         ):
             sequence = 1 if intent is None else intent.data["sequence"] + 1
             permit = f"{invocation}/{sequence}"

@@ -222,6 +222,28 @@ async def test_lost_submit_ack_rejoins_one_accepted_build(
     assert any(value.get("build_id") == "1" for value in context[1])
 
 
+async def test_changed_config_digest_supersedes_stored_intent(
+    context, archive_stub, image_request, tmp_path, monkeypatch
+):
+    """A retry whose trusted configuration moved starts the next sequence."""
+    service = ManagedService(lost_ack=True)
+    with pytest.raises(RuntimeError, match="lost submission"):
+        await module.remote_build(
+            image_request, tmp_path, {}, no_command, client=service
+        )
+    stale = service.intent.data["config_digest"]
+    context[0].attempt = 2
+    moved = HarborPin("git", None, "https://private.invalid/moved", "c" * 40)
+    monkeypatch.setattr(module, "harbor_pin", lambda _: moved)
+    result = await module.remote_build(
+        image_request, tmp_path, {}, no_command, client=service
+    )
+    assert result == image_request.repository + "@sha256:" + "d" * 64
+    assert service.intent.data["sequence"] == 2
+    assert service.intent.data["config_digest"] != stale
+    assert len(service.builds) == 2
+
+
 @pytest.mark.parametrize("exit_code", [1, 42, 255])
 async def test_failed_probe_is_retryable(
     context, archive_stub, image_request, tmp_path, exit_code
