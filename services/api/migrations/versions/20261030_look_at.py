@@ -22,6 +22,25 @@ JOB_PHASE_COLUMNS = (
     "wait_reason",
 )
 
+#: Each workflow table's own trigger: its key, and the columns its workflow acts on.
+ROW_TRIGGERS = (
+    ("analyses", "analysis_id", ("status",)),
+    ("task_qa_sessions", "session_id", ("status", "generation")),
+)
+
+#: A source analysis that changes status wakes the comparisons that list it.
+MARK_COMPARISONS = """
+CREATE OR REPLACE FUNCTION mark_comparisons_look_at() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+ UPDATE analyses SET look_at = now()
+ WHERE analysis_id IN (
+  SELECT analysis_id FROM analysis_sources WHERE source_analysis_id = NEW.analysis_id
+ );
+ RETURN NULL;
+END $$
+"""
+
 MARK_LOOK_AT = """
 CREATE OR REPLACE FUNCTION mark_look_at() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
@@ -36,7 +55,8 @@ END $$
 
 
 def upgrade() -> None:
-    """Add the look and due columns with their due-row indexes, and the job trigger."""
+    """Add the look and due columns with their due-row indexes, and each table's
+    trigger."""
     for table in TABLES:
         op.add_column(
             table, sa.Column("look_at", sa.DateTime(timezone=True), nullable=True)
@@ -76,15 +96,32 @@ def upgrade() -> None:
         f"ON job_submissions FOR EACH ROW WHEN (({old}) IS DISTINCT FROM ({new})) "
         "EXECUTE FUNCTION mark_look_at('job_id')"
     )
+    for table, key, watched in ROW_TRIGGERS:
+        columns = ", ".join(watched)
+        old = ", ".join(f"OLD.{c}" for c in watched)
+        new = ", ".join(f"NEW.{c}" for c in watched)
+        op.execute(
+            f"CREATE TRIGGER {table}_look_at BEFORE UPDATE OF {columns} ON {table} "
+            f"FOR EACH ROW WHEN (({old}) IS DISTINCT FROM ({new})) "
+            f"EXECUTE FUNCTION mark_look_at('{key}')"
+        )
+    op.execute(MARK_COMPARISONS)
+    op.execute(
+        "CREATE TRIGGER analyses_sources_look_at AFTER UPDATE OF status ON analyses "
+        "FOR EACH ROW WHEN (OLD.status IS DISTINCT FROM NEW.status) "
+        "EXECUTE FUNCTION mark_comparisons_look_at()"
+    )
 
 
 def downgrade() -> None:
     """Drop the trigger, its function, the indexes and the columns."""
+    op.execute("DROP TRIGGER analyses_sources_look_at ON analyses")
+    op.execute("DROP FUNCTION mark_comparisons_look_at()")
+    for table, _key, _watched in ROW_TRIGGERS:
+        op.execute(f"DROP TRIGGER {table}_look_at ON {table}")
     op.execute("DROP TRIGGER job_submissions_look_at ON job_submissions")
     op.execute("DROP FUNCTION mark_look_at()")
-    op.drop_index(
-        "ix_job_submissions_placement_held_at", table_name="job_submissions"
-    )
+    op.drop_index("ix_job_submissions_placement_held_at", table_name="job_submissions")
     op.drop_column("job_submissions", "placement_held_at")
     for table in OWNER_DUE_TABLES:
         op.drop_index(f"ix_{table}_due_at", table_name=table)
