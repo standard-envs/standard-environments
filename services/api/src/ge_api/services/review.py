@@ -610,10 +610,9 @@ async def mint_task_from_revision(
     )
     session.add(task)
     await session.flush()
-    # A fork saved before it had labels still has its parent's to fall back on.
-    for source in (base_task, fork_parent):
-        if source and await inherit_task_taxonomy(session, source.task_id, task):
-            break
+    source = base_task or fork_parent
+    if source is not None:
+        await inherit_task_taxonomy(session, source.task_id, task)
     if base_task is not None:
         base_task.superseded_by_task_id = task.task_id
     return task, metadata

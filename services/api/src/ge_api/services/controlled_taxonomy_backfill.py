@@ -1287,6 +1287,8 @@ async def backfill_fork_taxonomy(
         )
     ).all()
     skipped: list[UUID] = []
+    # One pass stands: new forks inherit when made, so only an old fork of an unlabelled
+    # fork could miss, and it reports as skipped and is labelled by a re-run.
     for fork, parent_id in rows:
         if parent_id is None or not (
             await inherit_task_taxonomy(session, parent_id, fork)

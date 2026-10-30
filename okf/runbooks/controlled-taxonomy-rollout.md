@@ -457,7 +457,8 @@ uv run ge-ingest fork-taxonomy-backfill --as-user dev-admin --apply
 
 It runs in one transaction and prints `applied`, `selected` and `skipped`, plus one
 `skipped_task_id` for each fork whose parent has no valid labels. A second `--apply`
-selects only forks still unlabelled.
+selects only forks still unlabelled, which also labels a fork whose parent was itself
+an unlabelled fork on the first pass.
 
 ## Completion proof
 

@@ -685,8 +685,8 @@ optional `run_readiness` into `CorpusTask.runReadiness`, left off when the API s
 
 The classifier runs only on tasks a publication holds, so a task derived from one
 copies its labels. `inherit_task_taxonomy` (`services/controlled_taxonomy.py`) runs on
-a one-step fork, a private save or approval of a draft (from the base, else the fork
-draft's parent), and a pushed next version of the pusher's own task.
+a one-step fork, a private save or approval of a draft (from its base, or from the
+parent on a fork draft's first save), and a pushed next version of the pusher's own task.
 
 It reads the labels in force through the source's assignments, because the source's
 newest run may be a failed correction. It writes one accepted run for the new task

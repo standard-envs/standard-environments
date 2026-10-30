@@ -379,7 +379,7 @@ owner's benchmarks sorted by id whatever the query plan. The save locks the task
 key-share check a launch's job row or a membership row makes never waits on it. A revision under review is sealed from a private save, since its
 approval mints it. The reverse holds too: a revision already saved as a version is
 refused for review (409), since its approval could not mint it again. The mint resolves the bundle's declared domain and category
-through the taxonomy registry, as ingest does, so the version stores labels. The mint then copies the base's controlled taxonomy over them, or a fork draft's parent's when the base has none, so a saved or approved edit keeps its row's labels even though its bytes changed. It inherits the base's image bindings for the references
+through the taxonomy registry, as ingest does, so the version stores labels. The mint then copies the controlled taxonomy of its base over them, or of the parent on a fork draft's first save, so a saved or approved edit keeps its row's labels even though its bytes changed. It inherits the base's image bindings for the references
 it still uses; a fork draft's save inherits its parent's the same way, as a one-step fork does. The draft's base moves to the new version, so the
 same draft saves again as the one after. A fork draft's lineage cannot change, so its next
 save answers 409 and the next version is edited from the saved task's own draft. Each live benchmark holding the old version that the saver owns or may edit
