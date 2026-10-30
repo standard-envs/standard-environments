@@ -967,6 +967,7 @@ async def label_task(
     classifier_version: str | None = None,
     fallback_reason: str | None = None,
     secondary_confidence: float = 0.94,
+    taxonomy_version: str | None = None,
 ) -> Any:
     """Give `task` the accepted run, assignments and scalars a publish writes for it;
     returns the run."""
@@ -978,7 +979,7 @@ async def label_task(
     run = TaskTaxonomyClassificationRun(
         task_id=task.task_id,
         evidence_digest="sha256:" + "3" * 64,
-        taxonomy_version=TAXONOMY_REGISTRY.version,
+        taxonomy_version=taxonomy_version or TAXONOMY_REGISTRY.version,
         classifier_version=classifier_version or TAXONOMY_CLASSIFIER_VERSION,
         provider="openrouter",
         requested_model="typesafe/jev-1.13",

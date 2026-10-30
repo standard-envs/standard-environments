@@ -8,6 +8,7 @@ import sqlalchemy as sa
 
 from ge_api.db.tables import (
     CustomBenchmarkTask,
+    OrgMember,
     Submission,
     Task,
     TaskTaxonomyTerm,
@@ -516,6 +517,32 @@ async def test_a_pushed_version_keeps_the_pushers_labels(
         await ingest_bundle(session, bundle_storage, pusher, root, layered=True)
     ).task
     await follow_pushed_version(session, pusher, second)
+
+    assert second.version == 2
+    assert await task_labels(session, second.task_id) == await task_labels(
+        session, first.task_id
+    )
+
+
+async def test_a_push_by_another_org_member_keeps_the_labels(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    """A member's push moves no benchmark but still supersedes a labelled version."""
+    owner = Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
+    member = Principal(user_id="dev-reviewer", role=Role.CONTRIBUTOR)
+    root = write_bundle(tmp_path / "shared", name="acme/widget")
+    first = (
+        await ingest_bundle(session, bundle_storage, owner, root, layered=True)
+    ).task
+    await label_task(session, first)
+    session.add(OrgMember(org="acme", user_id=member.user_id, added_by=OWNER))
+    await session.flush()
+
+    (root / "instruction.md").write_text("A member's version.\n")
+    second = (
+        await ingest_bundle(session, bundle_storage, member, root, layered=True)
+    ).task
+    await follow_pushed_version(session, member, second)
 
     assert second.version == 2
     assert await task_labels(session, second.task_id) == await task_labels(

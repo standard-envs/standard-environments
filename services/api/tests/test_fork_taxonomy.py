@@ -3,10 +3,15 @@
 from __future__ import annotations
 
 from pathlib import Path
+from uuid import UUID
 
 import sqlalchemy as sa
 
-from ge_api.db.tables import Task, TaskTaxonomyClassificationRun
+from ge_api.db.tables import (
+    Task,
+    TaskTaxonomyClassificationRun,
+    TaskTaxonomyRegistryTerm,
+)
 from ge_api.services.bundles import ingest_bundle
 from ge_api.services.controlled_taxonomy_backfill import backfill_fork_taxonomy
 from ge_api.services.controlled_taxonomy_status import controlled_taxonomy_status
@@ -152,6 +157,35 @@ async def test_a_fork_of_an_unlabelled_parent_keeps_what_its_bundle_says(
     assert fork.domain == parent.domain
 
 
+async def test_labels_under_an_older_registry_are_not_inherited(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    """Terms from a retired registry version may no longer exist in today's."""
+    session.add_all(
+        TaskTaxonomyRegistryTerm(
+            taxonomy_version="v0",
+            axis=axis,
+            term_key=key,
+            label=key,
+            definition="retired",
+            sort_order=0,
+        )
+        for axis, key in (
+            ("domain", "finance_accounting"),
+            ("capability", "data_analysis_modeling"),
+            ("capability", "analysis_reasoning"),
+        )
+    )
+    await session.flush()
+    parent = await _parent(session, bundle_storage, tmp_path)
+    await label_task(session, parent, taxonomy_version="v0")
+
+    fork = await _fork(session, bundle_storage, parent)
+
+    assert await task_labels(session, fork.task_id) == set()
+    assert await _runs(session, fork) == []
+
+
 async def test_labels_that_no_longer_validate_never_block_a_fork(
     session, users, bundle_storage, tmp_path: Path
 ) -> None:
@@ -263,12 +297,19 @@ async def test_a_rerun_labels_a_fork_visited_before_its_unlabelled_parent(
 ) -> None:
     """Rows are read once in id order, so a child before its parent waits a pass."""
     root = await _parent(session, bundle_storage, tmp_path)
-    middle = await _fork(session, bundle_storage, root, name="middle")
-    for attempt in range(64):
-        child = await _fork(session, bundle_storage, middle, name=f"child-{attempt}")
-        if child.task_id < middle.task_id:
-            break
-    assert child.task_id < middle.task_id
+    middle = await _fork(session, bundle_storage, root)
+    child = Task(
+        task_id=UUID(int=1),
+        org=middle.org,
+        name="child-fork",
+        version=1,
+        digest="sha256:" + "6" * 64,
+        contributor_id=middle.contributor_id,
+        title="Child",
+        forked_from_digest=middle.digest,
+    )
+    session.add(child)
+    await session.flush()
     await label_task(session, root)
 
     first = await backfill_fork_taxonomy(session, apply=True)

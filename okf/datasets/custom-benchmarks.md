@@ -389,7 +389,7 @@ A push of the owner's next version (`ge push`: an upload session's
 `POST /uploads/{id}/finalize`, or `POST /bundles` for a packed bundle) is followed
 the same way (`private_versions.follow_pushed_version`, which the save shares): after
 indexing, in the same transaction and so under ingest's identity lock, once the old version
-is superseded, whatever that version's visibility. The pushed version also copies the old version's taxonomy labels. Only those two push routes call it: repository
+is superseded, whatever that version's visibility. The pushed version copies the old version's taxonomy labels whoever pushed it, even when no benchmark moves. Only those two push routes call it: repository
 imports and dataset publication index without following, and an import replaces its own
 benchmark whole. A version superseded by another org member's push moves nothing: only the
 pusher's benchmarks are repointed, and they hold only the pusher's own tasks. Like a save,

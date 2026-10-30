@@ -59,8 +59,8 @@ async def _follow(
 async def follow_pushed_version(
     session: AsyncSession, principal: Principal, pushed: Task
 ) -> None:
-    """A push's new version, followed as a saved one is when the version it superseded
-    is the pusher's own; call it in ingest's transaction, under its identity lock."""
+    """A pushed version keeps the labels of the one it superseded, and is followed as a
+    saved one is when that is the pusher's own; call it under ingest's identity lock."""
     if pushed.version <= 1:
         return
     previous = await session.scalar(
@@ -71,9 +71,11 @@ async def follow_pushed_version(
             Task.superseded_by_task_id == pushed.task_id,
         )
     )
-    if previous is not None and previous.contributor_id == principal.user_id:
+    if previous is None:
+        return
+    await inherit_task_taxonomy(session, previous.task_id, pushed)
+    if previous.contributor_id == principal.user_id:
         await _follow(session, principal, previous, pushed)
-        await inherit_task_taxonomy(session, previous.task_id, pushed)
 
 
 async def save_private_version(
