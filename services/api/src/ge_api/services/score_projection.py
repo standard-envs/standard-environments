@@ -633,6 +633,10 @@ async def _removes(session: AsyncSession, rows: Sequence[Any]) -> bool:
 async def _holds_a_trial(session: AsyncSession, rows: Sequence[Any]) -> bool:
     """Whether a queued job holds a trial, all a board reads; a launch, or a retry or
     cancel before any trial landed, holds none."""
+    # Review (PR 1306), a job whose last trial was deleted marks nothing: no code
+    # deletes a trial. Owned-run deletion and purge keep the row and set `purged_at`,
+    # which `_removes` reads, and the job foreign key is SET NULL, so a trial outlives
+    # its job.
     ids = uuid_array({row.job_id for row in rows})
     return bool(
         await session.scalar(sa.select(sa.exists().where(Trial.job_id == sa.any_(ids))))

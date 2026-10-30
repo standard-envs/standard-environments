@@ -505,10 +505,10 @@ async def _append_members(
 async def _mark_member_boards(
     session: AsyncSession, benchmark: CustomBenchmark, changed: Iterable[UUID] = ()
 ) -> None:
-    """Recalculate the stored boards that compare the member list, after it changed."""
+    """Mark the stored boards that compare the member list, after it changed."""
     # Review finding (PR 1174, the import cycle lets leaderboard code break member
-    # writes) does not hold: `mark_saved_groups` runs in a savepoint and queues a
-    # failed refresh, so the write still commits. Local: the leaderboard imports this.
+    # writes) does not hold: `mark_saved_groups` only writes marks and rebuilds nothing
+    # in this commit. Local: the leaderboard imports this.
     from ge_api.services.analyze_stats import mark_member_boards
 
     ids = list(changed)
