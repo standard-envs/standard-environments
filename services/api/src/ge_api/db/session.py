@@ -159,6 +159,27 @@ async def _wake(waker: Callable[[], Awaitable[None]]) -> None:
         logger.warning("job dispatcher wake failed: %s: %s", type(exc).__name__, exc)
 
 
+@event.listens_for(Session, "after_commit")
+def _start_rebuilds_after_commit(session: Session) -> None:
+    """Start the board rebuilds this transaction asked for, once it has committed."""
+    from ge_api.services.analyze_rebuild import REBUILD_KEY, start_rebuilds
+
+    # A released savepoint also fires after_commit: its owners wait for the outermost.
+    if session.get_nested_transaction() is not None:
+        return
+    owners = session.info.pop(REBUILD_KEY, None)
+    if owners:
+        start_rebuilds(owners)
+
+
+@event.listens_for(Session, "after_rollback")
+def _forget_rebuilds(session: Session) -> None:
+    """A rolled-back transaction marked nothing, so it starts nothing."""
+    from ge_api.services.analyze_rebuild import REBUILD_KEY
+
+    session.info.pop(REBUILD_KEY, None)
+
+
 #: Where a pooled connection keeps its server backend's pid and start time.
 _BACKEND_KEY = "ge_backend"
 _ends: set[asyncio.Task[None]] = set()

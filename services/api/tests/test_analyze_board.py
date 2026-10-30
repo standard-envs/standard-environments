@@ -242,31 +242,29 @@ async def test_a_viewer_without_the_benchmark_and_a_group_without_a_board_are_re
     assert "no statistics" in missing.json()["detail"]
 
 
-async def test_a_failed_board_refresh_keeps_scores_and_queues_the_families(
-    session, users, monkeypatch
-):
-    """Scores still commit when the board fails; the families are queued again,
-    marked, and the next drain stores the board and clears them."""
-    benchmark, tasks, _ = await _scored(session)
+async def test_a_failed_rebuild_keeps_scores_and_its_mark(session, users, monkeypatch):
+    """Scores commit whatever the board does; a rebuild that fails leaves the board
+    marked, and the next rebuild stores it and clears the mark."""
+    benchmark, _, _ = await _scored(session)
 
     async def broken(*args, **kwargs):
         """Fail as a database or statistics error would."""
         raise RuntimeError("statistics failed")
 
-    real = analyze_stats.refresh_families
-    monkeypatch.setattr(analyze_stats, "refresh_families", broken)
+    real = analyze_stats._refresh_group
+    monkeypatch.setattr(analyze_stats, "_refresh_group", broken)
     await drain_score_queue(session)
-    assert await _boards(session, benchmark) == []
     assert await session.scalar(sa.select(sa.func.count()).select_from(TrialOutcome))
-    queued = list(await session.scalars(sa.select(ScoreRefreshQueue)))
-    assert {(q.task_org, q.task_name) for q in queued} == {
-        (t.org, t.name) for t in tasks
-    }
-    assert all(q.failed_at and "analyze board" in q.last_error for q in queued)
-    monkeypatch.setattr(analyze_stats, "refresh_families", real)
-    await drain_score_queue(session)
-    assert len(await _boards(session, benchmark)) == 1
     assert list(await session.scalars(sa.select(ScoreRefreshQueue))) == []
+    [placeholder] = await _boards(session, benchmark)
+    assert placeholder.document == {}
+    marks = await analyze_parts.marks_of(session, [placeholder.board_id])
+    assert set(marks) == {placeholder.board_id}
+    monkeypatch.setattr(analyze_stats, "_refresh_group", real)
+    await drain_score_queue(session)
+    [board] = await _boards(session, benchmark)
+    assert board.board_id == placeholder.board_id and board.document
+    assert await analyze_parts.marks_of(session, [board.board_id]) == {}
 
 
 async def _listing(session, task, benchmark_id=None):
@@ -294,8 +292,8 @@ async def _listing(session, task, benchmark_id=None):
 
 
 def _failing_for(benchmark):
-    """`refresh_benchmark`, failing for `benchmark` alone as its own bad data would."""
-    real = analyze_stats.refresh_benchmark
+    """`_refresh_group`, failing for `benchmark` alone as its own bad data would."""
+    real = analyze_stats._refresh_group
 
     async def refresh(session, target, *args, **kwargs):
         """Refresh `target`, or fail when it is `benchmark`."""
@@ -307,44 +305,53 @@ def _failing_for(benchmark):
 
 
 @pytest.mark.parametrize("bound", [1, 2**128 - 1], ids=["fails-first", "fails-last"])
-async def test_one_benchmarks_failed_board_keeps_the_others_and_queues_its_families(
+async def test_one_benchmarks_failed_rebuild_keeps_the_others_and_its_own_mark(
     session, users, monkeypatch, bound
 ):
-    """Benchmarks sharing a family refresh apart: one that fails, sorted first or last,
-    keeps the other's board and queues again only the families it holds."""
+    """Benchmarks sharing a family rebuild apart: one that fails, sorted first or last,
+    leaves the other's board built and stays marked itself."""
     benchmark, tasks, _ = await _scored(session)
     other = await _listing(session, tasks[0], UUID(int=bound))
-    monkeypatch.setattr(analyze_stats, "refresh_benchmark", _failing_for(other))
+    monkeypatch.setattr(analyze_stats, "_refresh_group", _failing_for(other))
     await drain_score_queue(session)
-    assert len(await _boards(session, benchmark)) == 1
-    queued = await session.execute(
-        sa.select(ScoreRefreshQueue.task_org, ScoreRefreshQueue.task_name)
-    )
-    assert set(queued) == {(tasks[0].org, tasks[0].name)}
+    [built] = await _boards(session, benchmark)
+    assert built.document
+    assert await analyze_parts.marks_of(session, [built.board_id]) == {}
+    [failed] = await _boards(session, other)
+    assert failed.document == {}
+    assert set(await analyze_parts.marks_of(session, [failed.board_id])) == {
+        failed.board_id
+    }
 
 
-async def test_the_start_up_pass_queues_again_only_a_failed_benchmarks_families(
+async def test_the_start_up_pass_marks_every_benchmark_holding_its_families(
     session, users, monkeypatch
 ):
-    """A benchmark whose board fails in the start-up pass queues again only the
-    families it holds, not every family the pass projected."""
+    """The start-up pass projects and marks; it builds no board."""
     from test_score_projection import _sessions
 
     from ge_api.services.score_projection import project_queued
 
-    _, tasks, _ = await _scored(session)
+    benchmark, tasks, _ = await _scored(session)
     await drain_score_queue(session)
     other = await _listing(session, tasks[0])
     session.add_all(
         ScoreRefreshQueue(task_org=t.org, task_name=t.name, xact_id=0) for t in tasks
     )
     await session.flush()
-    monkeypatch.setattr(analyze_stats, "refresh_benchmark", _failing_for(other))
+
+    async def never(*_args, **_kwargs):
+        """A rebuild the pass must not make."""
+        raise AssertionError("the start-up pass rebuilt a board")
+
+    monkeypatch.setattr(analyze_stats, "_refresh_group", never)
     await project_queued(_sessions(session))
-    queued = await session.execute(
-        sa.select(ScoreRefreshQueue.task_org, ScoreRefreshQueue.task_name)
-    )
-    assert set(queued) == {(tasks[0].org, tasks[0].name)}
+    for target in (benchmark, other):
+        [board] = await _boards(session, target)
+        assert set(await analyze_parts.marks_of(session, [board.board_id])) == {
+            board.board_id
+        }
+    assert list(await session.scalars(sa.select(ScoreRefreshQueue))) == []
 
 
 async def test_filling_a_case_key_queues_the_tasks_family(session, users):

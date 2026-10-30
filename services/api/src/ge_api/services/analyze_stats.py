@@ -42,7 +42,16 @@ from ge_api.schemas import (
     LeaderboardComparisonGroup,
 )
 from ge_api.services import analyze_queries as q
-from ge_api.services.analyze_parts import read_documents, read_groups, store_parts
+from ge_api.services.analyze_parts import (
+    DATA,
+    built_boards,
+    clear_mark,
+    mark_boards,
+    marks_of,
+    read_documents,
+    read_groups,
+    store_parts,
+)
 from ge_api.services.analyze_statistics import (
     TrialValue,
     clean,
@@ -431,6 +440,9 @@ async def _refresh_group(
             )
         )
     }
+    unbuilt = {row.board_id for row in kept.values()} - await built_boards(
+        session, [row.board_id for row in kept.values()]
+    )
     # A save holding this lock may have changed the groups or the legacy group's
     # settings since `benchmark` was read, so both are read again here.
     stored = (
@@ -514,7 +526,14 @@ async def _refresh_group(
         if group.legacy:
             tasks |= set(await _listed_task_ids(session, benchmark))
         run_ids = _page_runs(benchmark, group, runs)
-        stored_row = kept.pop(partition, None) or AnalyzeGroupStats(
+        stored_row = kept.pop(partition, None)
+        blank = kept.get("")
+        # A placeholder keeps its `board_id` for the group's first partition, so a page
+        # already subscribed to it receives the board.
+        if stored_row is None and blank is not None and blank.board_id in unbuilt:
+            stored_row = kept.pop("")
+            stored_row.partition_id = partition
+        stored_row = stored_row or AnalyzeGroupStats(
             benchmark_id=benchmark.benchmark_id,
             group_id=group.group_id,
             partition_id=partition,
@@ -904,6 +923,39 @@ async def _refresh_dataset_group(
     await _store_board(session, row, trials, runs, document)
 
 
+async def _lock_dataset(session: AsyncSession, dataset_id: UUID) -> None:
+    """Take the dataset's board lock, so two rebuilds or a save take turns."""
+    await session.execute(
+        sa.select(
+            sa.func.pg_advisory_xact_lock(
+                sa.func.hashtext(f"analyze-dataset:{dataset_id}")
+            )
+        )
+    )
+
+
+async def _drop_unsaved_dataset_boards(
+    session: AsyncSession,
+    dataset_id: UUID,
+    groups: Sequence[LeaderboardGroup],
+    unpublished: bool,
+) -> None:
+    """Delete the boards of groups no longer saved, and the judge row of a dataset
+    that is no longer published."""
+    await session.execute(
+        sa.delete(AnalyzeDatasetStats).where(
+            AnalyzeDatasetStats.dataset_id == dataset_id,
+            AnalyzeDatasetStats.group_id.not_in([g.group_id for g in groups]),
+        )
+    )
+    if unpublished:
+        await session.execute(
+            sa.delete(AnalyzeDatasetJudgeStats).where(
+                AnalyzeDatasetJudgeStats.dataset_id == dataset_id
+            )
+        )
+
+
 async def refresh_dataset(
     session: AsyncSession,
     dataset_id: UUID,
@@ -912,31 +964,12 @@ async def refresh_dataset(
 ) -> None:
     """Recalculate a dataset's groups comparing one of `families` or in `group_ids` (all
     when both are None), drop removed groups' boards and re-pair the public judge."""
-    # Review (2026-10-27), rebuilding inside the scoring commit: on a production copy
-    # the largest public board takes 5.5 s, and the largest custom one 6 s on this path
-    # since #1175. Moving both out of the commit needs a background refresh loop.
-    await session.execute(
-        sa.select(
-            sa.func.pg_advisory_xact_lock(
-                sa.func.hashtext(f"analyze-dataset:{dataset_id}")
-            )
-        )
-    )
+    await _lock_dataset(session, dataset_id)
     publication = await session.get(CanonicalDatasetPublication, dataset_id)
     # Read after the lock: a save waiting on it has committed its groups by now.
     groups = [] if publication is None else await _dataset_groups(session, dataset_id)
-    await session.execute(
-        sa.delete(AnalyzeDatasetStats).where(
-            AnalyzeDatasetStats.dataset_id == dataset_id,
-            AnalyzeDatasetStats.group_id.not_in([g.group_id for g in groups]),
-        )
-    )
+    await _drop_unsaved_dataset_boards(session, dataset_id, groups, publication is None)
     if publication is None:
-        await session.execute(
-            sa.delete(AnalyzeDatasetJudgeStats).where(
-                AnalyzeDatasetJudgeStats.dataset_id == dataset_id
-            )
-        )
         return
     for group in groups:
         if group_ids is not None and group.group_id not in group_ids:
@@ -946,6 +979,13 @@ async def refresh_dataset(
                 session, dataset_id, group, publication.version
             )
     await session.flush()
+    await _pair_dataset_judge(session, dataset_id, groups)
+
+
+async def _pair_dataset_judge(
+    session: AsyncSession, dataset_id: UUID, groups: Sequence[LeaderboardGroup]
+) -> None:
+    """Pair a dataset's public group boards' graders into its judge row."""
     # Only public groups pair: a custom board is its creator's, and pairing it would
     # show its creator's runs to every reader of the public judge.
     public = [g.group_id for g in groups if g.kind == "public"]
@@ -1123,72 +1163,309 @@ async def refresh_member_boards(
         await refresh_saved_groups(session, benchmark, groups)
 
 
+async def _owner_marks(
+    session: AsyncSession, boards: sa.Select[Any]
+) -> tuple[list[Any], dict[UUID, tuple[str, str]]]:
+    """The (group, board) rows *boards* selects and the marks those boards carry."""
+    rows = list((await session.execute(boards)).all())
+    return rows, await marks_of(session, [row.board_id for row in rows])
+
+
+async def _remarked(
+    session: AsyncSession, boards: sa.Select[Any], seen: Mapping[UUID, tuple[str, str]]
+) -> bool:
+    """Whether a board of this owner carries a mark newer than the digest *seen*."""
+    rows, marks = await _owner_marks(session, boards)
+    return any(
+        marks[row.board_id][0] != seen.get(row.board_id, (None,))[0]
+        for row in rows
+        if row.board_id in marks
+    )
+
+
+async def rebuild_benchmark(
+    sessions: async_sessionmaker[AsyncSession], benchmark_id: UUID
+) -> bool:
+    """Rebuild a custom benchmark's marked group boards and every saved group with no
+    board, each in its own commit, then its judge pairing; a board clears its mark only
+    if the digest it saw is still there, and a failed one keeps its mark. Returns
+    whether a mark arrived during the rebuild, so the caller runs one more."""
+    groups = sa.select(AnalyzeGroupStats.group_id, AnalyzeGroupStats.board_id).where(
+        AnalyzeGroupStats.benchmark_id == benchmark_id
+    )
+    judges = sa.select(
+        AnalyzeJudgeStats.benchmark_id, AnalyzeJudgeStats.board_id
+    ).where(AnalyzeJudgeStats.benchmark_id == benchmark_id)
+    async with sessions() as session:
+        benchmark = await session.get(CustomBenchmark, benchmark_id)
+        if benchmark is None:
+            return False
+        saved = saved_groups(await benchmark_owner(benchmark).definitions(session))
+        rows, marks = await _owner_marks(session, groups)
+        judge_rows, judge_marks = await _owner_marks(session, judges)
+    seen = {**marks, **judge_marks}
+    held: dict[UUID, list[UUID]] = {}
+    for row in rows:
+        held.setdefault(row.group_id, []).append(row.board_id)
+    for group in sorted(saved, key=lambda g: g.group_id):
+        boards = held.get(group.group_id, [])
+        if boards and not any(b in marks for b in boards):
+            continue
+        try:
+            async with sessions() as session, session.begin():
+                current = await session.get(CustomBenchmark, benchmark_id)
+                owner = (
+                    None
+                    if current is None
+                    else await DatabasePrincipalRepository.read_principal(
+                        session, current.owner_id
+                    )
+                )
+                if current is None or owner is None:
+                    return False
+                await _refresh_group(session, current, owner, group)
+                for board in boards:
+                    if board in marks:
+                        await clear_mark(session, board, marks[board][0])
+        except Exception as exc:
+            logger.warning(
+                "analyze board rebuild failed benchmark=%s group=%s type=%s error=%s",
+                benchmark_id,
+                group.group_id,
+                type(exc).__name__,
+                exc,
+            )
+    if marks or judge_marks or not judge_rows:
+        try:
+            async with sessions() as session, session.begin():
+                current = await session.get(CustomBenchmark, benchmark_id)
+                if current is not None:
+                    await _refresh_judge(session, current)
+                    for row in judge_rows:
+                        if row.board_id in judge_marks:
+                            await clear_mark(
+                                session, row.board_id, judge_marks[row.board_id][0]
+                            )
+        except Exception as exc:
+            logger.warning(
+                "analyze judge rebuild failed benchmark=%s type=%s error=%s",
+                benchmark_id,
+                type(exc).__name__,
+                exc,
+            )
+    async with sessions() as session:
+        return await _remarked(session, groups, seen) or await _remarked(
+            session, judges, seen
+        )
+
+
+async def rebuild_dataset(
+    sessions: async_sessionmaker[AsyncSession], dataset_id: UUID
+) -> bool:
+    """Rebuild a public dataset's marked group boards and every saved group with no
+    board, each in its own commit, then drop unsaved groups' boards and re-pair the
+    judge; as `rebuild_benchmark` does for a custom benchmark."""
+    groups = sa.select(
+        AnalyzeDatasetStats.group_id, AnalyzeDatasetStats.board_id
+    ).where(AnalyzeDatasetStats.dataset_id == dataset_id)
+    judges = sa.select(
+        AnalyzeDatasetJudgeStats.dataset_id, AnalyzeDatasetJudgeStats.board_id
+    ).where(AnalyzeDatasetJudgeStats.dataset_id == dataset_id)
+    async with sessions() as session:
+        publication = await session.get(CanonicalDatasetPublication, dataset_id)
+        saved = (
+            [] if publication is None else await _dataset_groups(session, dataset_id)
+        )
+        version = publication.version if publication is not None else ""
+        rows, marks = await _owner_marks(session, groups)
+        judge_rows, judge_marks = await _owner_marks(session, judges)
+    seen = {**marks, **judge_marks}
+    held: dict[UUID, list[UUID]] = {}
+    for row in rows:
+        held.setdefault(row.group_id, []).append(row.board_id)
+    for group in saved:
+        boards = held.get(group.group_id, [])
+        if boards and not any(b in marks for b in boards):
+            continue
+        try:
+            async with sessions() as session, session.begin():
+                await _lock_dataset(session, dataset_id)
+                await _refresh_dataset_group(session, dataset_id, group, version)
+                for board in boards:
+                    if board in marks:
+                        await clear_mark(session, board, marks[board][0])
+        except Exception as exc:
+            logger.warning(
+                "analyze board rebuild failed dataset=%s group=%s type=%s error=%s",
+                dataset_id,
+                group.group_id,
+                type(exc).__name__,
+                exc,
+            )
+    if marks or judge_marks or not judge_rows or publication is None:
+        try:
+            async with sessions() as session, session.begin():
+                await _lock_dataset(session, dataset_id)
+                await _drop_unsaved_dataset_boards(
+                    session, dataset_id, saved, publication is None
+                )
+                if publication is not None:
+                    await _pair_dataset_judge(session, dataset_id, saved)
+                    for row in judge_rows:
+                        if row.board_id in judge_marks:
+                            await clear_mark(
+                                session, row.board_id, judge_marks[row.board_id][0]
+                            )
+        except Exception as exc:
+            logger.warning(
+                "analyze judge rebuild failed dataset=%s type=%s error=%s",
+                dataset_id,
+                type(exc).__name__,
+                exc,
+            )
+    async with sessions() as session:
+        return await _remarked(session, groups, seen) or await _remarked(
+            session, judges, seen
+        )
+
+
 @dataclass(frozen=True, slots=True)
 class BoardOwner:
     """One kind of stored board: the owners holding a task family (custom benchmarks or
-    public datasets) with the families each holds, and how one owner recalculates."""
+    public datasets) with the families each holds, and the boards a change to some
+    families makes stale."""
 
+    kind: str
     holdings: Callable[
         [AsyncSession, Iterable[Family], UUID | None],
         Awaitable[dict[UUID, set[Family]]],
     ]
-    refresh: Callable[[AsyncSession, UUID, set[Family]], Awaitable[None]]
+    affected: Callable[[AsyncSession, UUID, set[Family]], Awaitable[list[UUID]]]
+    #: Rebuild the owner's marked boards, each in its own commit; True when a mark
+    #: arrived meanwhile.
+    rebuild: Callable[[async_sessionmaker[AsyncSession], UUID], Awaitable[bool]]
 
 
-async def _refresh_benchmark_boards(
+async def _benchmark_boards(
     session: AsyncSession, benchmark_id: UUID, families: set[Family]
-) -> None:
-    """Recalculate a custom benchmark's groups holding one of these families."""
+) -> list[UUID]:
+    """The stored boards of a custom benchmark's groups comparing one of these families
+    (every partition of each), and its judge pairing when any group is one."""
     benchmark = await session.get(CustomBenchmark, benchmark_id)
-    if benchmark is not None:
-        await refresh_benchmark(session, benchmark, families)
+    if benchmark is None:
+        return []
+    stored = await benchmark_owner(benchmark).definitions(session)
+    groups = []
+    for group in saved_groups(stored):
+        compared = await _group_families(session, stored, group)
+        if compared is None or compared & families:
+            groups.append(group.group_id)
+    if not groups:
+        return []
+    # A group nobody has built yet gets a placeholder, so there is a board to mark.
+    built = set(
+        await session.scalars(
+            sa.select(AnalyzeGroupStats.group_id).where(
+                AnalyzeGroupStats.benchmark_id == benchmark_id,
+                AnalyzeGroupStats.group_id.in_(groups),
+            )
+        )
+    )
+    session.add_all(
+        AnalyzeGroupStats(
+            benchmark_id=benchmark_id,
+            group_id=group_id,
+            partition_id="",
+            trial_ids=[],
+            run_group_ids=[],
+        )
+        for group_id in groups
+        if group_id not in built
+    )
+    await session.flush()
+    return [
+        *await session.scalars(
+            sa.select(AnalyzeGroupStats.board_id).where(
+                AnalyzeGroupStats.benchmark_id == benchmark_id,
+                AnalyzeGroupStats.group_id.in_(groups),
+            )
+        ),
+        *await session.scalars(
+            sa.select(AnalyzeJudgeStats.board_id).where(
+                AnalyzeJudgeStats.benchmark_id == benchmark_id
+            )
+        ),
+    ]
 
 
-async def _refresh_dataset_board(
+async def _dataset_boards(
     session: AsyncSession, dataset_id: UUID, families: set[Family]
-) -> None:
-    """Recalculate a public dataset's groups comparing one of these families."""
-    await refresh_dataset(session, dataset_id, families)
+) -> list[UUID]:
+    """The stored boards of a public dataset's groups comparing one of these families,
+    and the dataset's judge pairing when any group is one."""
+    groups = [
+        g.group_id
+        for g in await _dataset_groups(session, dataset_id)
+        if _compared_families(g) & families
+    ]
+    if not groups or await session.get(CanonicalDatasetPublication, dataset_id) is None:
+        return []
+    built = set(
+        await session.scalars(
+            sa.select(AnalyzeDatasetStats.group_id).where(
+                AnalyzeDatasetStats.dataset_id == dataset_id,
+                AnalyzeDatasetStats.group_id.in_(groups),
+            )
+        )
+    )
+    session.add_all(
+        AnalyzeDatasetStats(
+            dataset_id=dataset_id,
+            group_id=group_id,
+            partition_id="",
+            trial_ids=[],
+            run_group_ids=[],
+        )
+        for group_id in groups
+        if group_id not in built
+    )
+    await session.flush()
+    return [
+        *await session.scalars(
+            sa.select(AnalyzeDatasetStats.board_id).where(
+                AnalyzeDatasetStats.dataset_id == dataset_id,
+                AnalyzeDatasetStats.group_id.in_(groups),
+            )
+        ),
+        *await session.scalars(
+            sa.select(AnalyzeDatasetJudgeStats.board_id).where(
+                AnalyzeDatasetJudgeStats.dataset_id == dataset_id
+            )
+        ),
+    ]
 
 
-#: Every kind of stored board, refreshed in this order; a new kind is one row here.
+#: Every kind of stored board; a new kind is one row here.
 BOARD_OWNERS = (
-    BoardOwner(_holdings, _refresh_benchmark_boards),
-    BoardOwner(_dataset_holdings, _refresh_dataset_board),
+    BoardOwner("benchmark", _holdings, _benchmark_boards, rebuild_benchmark),
+    BoardOwner("dataset", _dataset_holdings, _dataset_boards, rebuild_dataset),
 )
 
 
-async def refresh_families(
-    session: AsyncSession,
-    families: Iterable[Family],
-    *,
-    board_owner_id: UUID | None = None,
-) -> None:
-    """Recalculate every stored board holding one of these families (only the named
-    owner's), each owner in a savepoint: one that fails queues only its families."""
+async def mark_family_boards(
+    session: AsyncSession, families: Iterable[Family], why: str = DATA
+) -> list[tuple[str, UUID]]:
+    """Mark stale every stored board holding one of these families; returns the
+    (kind, owner) of each owner whose boards were marked. Nothing is rebuilt."""
     changed = set(families)
+    owners: list[tuple[str, UUID]] = []
     for kind in BOARD_OWNERS:
-        held_by = await kind.holdings(session, changed, board_owner_id)
-        for board_owner, held in held_by.items():
-            try:
-                async with session.begin_nested():
-                    await kind.refresh(session, board_owner, changed)
-            except Exception as exc:
-                await queue_board_retry(session, held, exc)
-
-
-async def board_owners_for(
-    sessions: async_sessionmaker[AsyncSession], families: Iterable[Family]
-) -> list[UUID]:
-    """Every board owner these families feed, of every kind, so a batch commits each
-    one's boards apart."""
-    changed = set(families)
-    async with sessions() as session:
-        return [
-            board_owner
-            for kind in BOARD_OWNERS
-            for board_owner in await kind.holdings(session, changed, None)
-        ]
+        for owner_id in await kind.holdings(session, changed, None):
+            boards = await kind.affected(session, owner_id, changed)
+            if boards:
+                await mark_boards(session, boards, why)
+                owners.append((kind.kind, owner_id))
+    return owners
 
 
 def _relabel(value: Any, names: dict[str, str]) -> Any:

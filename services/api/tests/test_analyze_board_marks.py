@@ -1,12 +1,28 @@
 """A board is marked stale by a reserved part of its own parts; the mark is no part of
 the document, a rebuild never erases one set during it, and it dies with its board."""
 
+from datetime import timedelta
+from uuid import uuid4
+
+import pytest
 import sqlalchemy as sa
 from test_analyze_board import _boards, _scored
+from test_custom_benchmark_rounds_api import FINISHED, OWNER, _trial
 
-from ge_api.db.tables import AnalyzeBoardPart, AnalyzeGroupStats
-from ge_api.services import analyze_parts
+from ge_api.db.tables import (
+    AnalyzeBoardPart,
+    AnalyzeGroupStats,
+    JobSubmission,
+    ScoreRefreshQueue,
+    Task,
+    Trial,
+    TrialReward,
+)
+from ge_api.services import analyze_parts, analyze_stats
+from ge_api.services.analyze_rebuild import REBUILD_KEY
 from ge_api.testing import drain_score_queue
+from ge_core.models.task import TaskVisibility
+from ge_core.ports.runner import RunStatus
 
 
 async def _board(session):
@@ -88,3 +104,203 @@ async def test_deleting_a_board_row_deletes_its_mark(session, users):
         )
     )
     assert await analyze_parts.marks_of(session, [stored.board_id]) == {}
+
+
+def _count_group_builds(monkeypatch) -> list[int]:
+    """A counter of `_refresh_group` calls, which only a rebuild makes."""
+    calls: list[int] = []
+    real = analyze_stats._refresh_group
+
+    async def counted(*args, **kwargs):
+        """Count, then build."""
+        calls.append(1)
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(analyze_stats, "_refresh_group", counted)
+    return calls
+
+
+async def _held_analyze_locks(session) -> set[int]:
+    """The advisory lock keys this test's transaction holds, as `hashtext` made them."""
+    rows = await session.execute(
+        sa.text(
+            "SELECT classid::bigint, objid::bigint FROM pg_locks"
+            " WHERE locktype = 'advisory' AND pid = pg_backend_pid()"
+        )
+    )
+    return {
+        int.from_bytes(
+            ((high << 32) | low).to_bytes(8, "big", signed=False), "big", signed=True
+        )
+        for high, low in rows
+    }
+
+
+async def _trialless_job(session, task, status):
+    """A harbor job of the task's family with no trial, as a cancelled launch leaves."""
+    job = JobSubmission(
+        job_id=uuid4(),
+        kind="harbor_run",
+        submitted_by=OWNER,
+        task_id=task.task_id,
+        status=status,
+        harbor_job_config={},
+        estimated_usd=None,
+    )
+    session.add(job)
+    await session.flush()
+    return job
+
+
+async def _marked(session, benchmark) -> dict:
+    """The marks on the benchmark's stored boards, by board id."""
+    boards = await _boards(session, benchmark)
+    return await analyze_parts.marks_of(session, [b.board_id for b in boards])
+
+
+async def test_a_job_with_no_trials_marks_no_board(session, users, monkeypatch):
+    """The incident: 258 cancelled jobs with no trial each rebuilt the whole board."""
+    benchmark, tasks, _ = await _scored(session)
+    await drain_score_queue(session)
+    calls = _count_group_builds(monkeypatch)
+    job = await _trialless_job(session, tasks[0], RunStatus.PENDING)
+    job.status = RunStatus.CANCELLED
+    await session.flush()
+    await drain_score_queue(session, rebuild=False)
+    assert await _marked(session, benchmark) == {}
+    assert calls == []
+    assert (
+        await session.scalar(sa.select(sa.func.count(ScoreRefreshQueue.queue_id)))
+    ) == 0
+
+
+async def test_job_end_commits_take_no_analyze_lock_and_rebuild_nothing(
+    session, users, monkeypatch
+):
+    """N scored changes mark one board and build nothing; one rebuild covers all."""
+    benchmark, tasks, group = await _scored(session)
+    await drain_score_queue(session, rebuild=False)
+    [board] = await _boards(session, benchmark)
+    calls = _count_group_builds(monkeypatch)
+    key = await session.scalar(
+        sa.text("SELECT hashtext(:k)::bigint"),
+        {"k": f"analyze:{benchmark.benchmark_id}/{board.group_id}"},
+    )
+    for index in range(4):
+        await _trial(
+            session,
+            group,
+            tasks[0],
+            model=f"model-{index}",
+            reward=0.5,
+            finished_at=FINISHED + timedelta(hours=index),
+        )
+        await drain_score_queue(session, rebuild=False)
+    assert calls == []
+    assert key not in await _held_analyze_locks(session)
+    assert set(await _marked(session, benchmark)) == {board.board_id}
+    await drain_score_queue(session)
+    assert calls == [1]
+    assert key in await _held_analyze_locks(session)
+    assert await _marked(session, benchmark) == {}
+
+
+@pytest.mark.parametrize(
+    ("change", "marked"),
+    [
+        ("reward", True),
+        ("cost", True),
+        ("eligibility", True),
+        ("task_visibility", True),
+        ("untracked_column", False),
+    ],
+)
+async def test_the_board_inputs_are_compared_or_marked_by_their_writer(
+    session, users, change, marked
+):
+    """Each input a test can change reaches a mark, or none when no board reads it."""
+    benchmark, tasks, group = await _scored(session)
+    await drain_score_queue(session)
+    job, trial = await _trial(session, group, tasks[1], reward=0.3, cost=0.1)
+    await drain_score_queue(session)
+    assert await _marked(session, benchmark) == {}
+    if change == "reward":
+        await session.execute(
+            sa.update(TrialReward)
+            .where(TrialReward.trial_id == trial.trial_id)
+            .values(value=0.9)
+        )
+    elif change == "cost":
+        await session.execute(
+            sa.update(Trial)
+            .where(Trial.trial_id == trial.trial_id)
+            .values(cost_usd=0.7)
+        )
+    elif change == "eligibility":
+        await session.execute(
+            sa.update(JobSubmission)
+            .where(JobSubmission.job_id == job.job_id)
+            .values(purged_at=sa.func.now())
+        )
+    elif change == "task_visibility":
+        await session.execute(
+            sa.update(Task)
+            .where(Task.task_id == tasks[1].task_id)
+            .values(visibility=TaskVisibility.PRIVATE)
+        )
+    else:
+        await session.execute(
+            sa.update(JobSubmission)
+            .where(JobSubmission.job_id == job.job_id)
+            .values(output_dir="runs/moved")
+        )
+    queued = await session.scalar(sa.select(sa.func.count(ScoreRefreshQueue.queue_id)))
+    assert queued, "the change must reach the queue for this test to mean anything"
+    await drain_score_queue(session, rebuild=False)
+    assert bool(await _marked(session, benchmark)) is marked
+
+
+async def test_a_purged_run_marks_its_board_and_asks_for_a_rebuild(session, users):
+    """A queue row of a purged job is a removal: mark, and start once it commits."""
+    benchmark, tasks, group = await _scored(session)
+    await drain_score_queue(session)
+    job, _ = await _trial(session, group, tasks[0], model="model-z", reward=0.1)
+    await drain_score_queue(session)
+    session.sync_session.info.pop(REBUILD_KEY, None)
+    await session.execute(
+        sa.update(JobSubmission)
+        .where(JobSubmission.job_id == job.job_id)
+        .values(purged_at=sa.func.now())
+    )
+    await drain_score_queue(session, rebuild=False)
+    assert await _marked(session, benchmark)
+    assert session.sync_session.info[REBUILD_KEY] == {
+        ("benchmark", benchmark.benchmark_id)
+    }
+
+
+async def test_a_task_visibility_change_asks_for_a_rebuild(session, users):
+    """A task-row change has no job, so it marks and starts at once."""
+    benchmark, tasks, _ = await _scored(session)
+    await drain_score_queue(session)
+    session.sync_session.info.pop(REBUILD_KEY, None)
+    await session.execute(
+        sa.update(Task)
+        .where(Task.task_id == tasks[0].task_id)
+        .values(visibility=TaskVisibility.PRIVATE)
+    )
+    await drain_score_queue(session, rebuild=False)
+    assert ("benchmark", benchmark.benchmark_id) in session.sync_session.info[
+        REBUILD_KEY
+    ]
+
+
+async def test_a_scored_change_marks_without_asking_for_a_rebuild(session, users):
+    """A job end is lazy: it marks, and the next reader or permission pass starts."""
+    benchmark, tasks, group = await _scored(session)
+    await drain_score_queue(session)
+    session.sync_session.info.pop(REBUILD_KEY, None)
+    await _trial(session, group, tasks[0], model="model-q", reward=0.4)
+    await drain_score_queue(session, rebuild=False)
+    assert await _marked(session, benchmark)
+    assert REBUILD_KEY not in session.sync_session.info

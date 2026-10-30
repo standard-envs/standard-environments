@@ -792,13 +792,27 @@ def status_read_first(statements: Sequence[str]) -> bool:
     return status < scores
 
 
-async def drain_score_queue(session: AsyncSession) -> None:
-    """Project every queued change and clear the queue, as a commit does, for tests
-    whose session never commits."""
+def worker_sessions(session: AsyncSession) -> async_sessionmaker[AsyncSession]:
+    """Worker-style sessions sharing a test session's rolled-back connection."""
+    return async_sessionmaker(
+        bind=session.bind,
+        expire_on_commit=False,
+        autoflush=False,
+        join_transaction_mode="create_savepoint",
+    )
+
+
+async def drain_score_queue(session: AsyncSession, *, rebuild: bool = True) -> None:
+    """Project every queued change as a commit does, then rebuild the boards it marked
+    as the lazy rebuild would; for tests whose session never commits."""
+    from ge_api.services.analyze_rebuild import rebuild_all_marked
     from ge_api.services.score_projection import QUEUE_COLUMNS, drain
 
     queued = (await session.execute(sa.select(*QUEUE_COLUMNS))).all()
     await drain(session, queued)
+    if rebuild:
+        await session.flush()
+        await rebuild_all_marked(worker_sessions(session))
 
 
 @pytest.fixture
