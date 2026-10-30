@@ -304,6 +304,7 @@ from ge_worker.studio_admission import (
     studio_admission_for_tick,
 )
 from ge_worker.usage_allocate import allocate_usage
+from ge_worker.workflows.payloads import JobLook
 
 #: Prefix of a `last_error` written by a failed status poll; cleared on recovery.
 STATUS_CHECK_ERROR = "status check failed: "
@@ -332,6 +333,8 @@ _SHIP_DEADLINE_SECONDS = 600.0
 #: At most one bundle cache sweep per this many seconds; each walks the whole cache.
 _BUNDLE_SWEEP_SECONDS = 60.0
 _OWNER_INACTIVE_ERROR = "owner inactive: the submitting account is suspended"
+#: Marks a transaction as the owning workflow's, so `mark_look_at` sets no look.
+_MARK_LOOK_OWNER = sa.text("SELECT set_config('ge.look_owner', :owner, true)")
 #: Deletes per sweep pass: the registry lock it holds blocks every launch capture.
 SECRET_GC_BATCH = 500
 
@@ -4204,13 +4207,22 @@ class JobService:
                     f"job {job_id} is not owned by workflow run {run_id}"
                 )
 
+        def mark_owner(_: Session, __: object, connection: sa.Connection) -> None:
+            """Name this job as the transaction's owner, so its writes set no look."""
+            connection.execute(_MARK_LOOK_OWNER, {"owner": str(job_id)})
+
         hooks = (
+            ("after_begin", mark_owner),
             ("after_flush", note_flush),
             ("do_orm_execute", note_dml),
             ("before_commit", fence),
         )
         for name, hook in hooks:
             sa.event.listen(sync, name, hook)
+        if sync.in_transaction():
+            # On the connection, not the session, so the fence counts no write.
+            connection = await session.connection()
+            await connection.execute(_MARK_LOOK_OWNER, {"owner": str(job_id)})
         try:
             yield session
         finally:
@@ -5164,6 +5176,27 @@ class JobService:
                     await self._check_runner_image(session, row)
                 if row.status is RunStatus.PENDING and row.wait_reason is None:
                     row.wait_reason = "capacity"
+                # Nothing is due while it queues: only a claim, or a change, moves it.
+                row.due_at = None
+            await session.commit()
+
+    async def look_later(self, look: JobLook) -> None:
+        """Write the owner's next due time before a timerless wait: the row's
+        `available_at`, a delay from now, or none."""
+        due: Any = None
+        if look.until_available:
+            due = JobSubmission.available_at
+        elif look.after_seconds is not None:
+            due = sa.func.now() + timedelta(seconds=look.after_seconds)
+        async with self._owned_session(UUID(look.job_id), look.run_id) as session:
+            await session.execute(
+                sa.update(JobSubmission)
+                .where(
+                    JobSubmission.job_id == UUID(look.job_id),
+                    JobSubmission.workflow_run_id == look.run_id,
+                )
+                .values(due_at=due)
+            )
             await session.commit()
 
     async def prepare(self, job_id: UUID, run_id: str) -> float | None:
@@ -5244,8 +5277,22 @@ class JobService:
                 store.requeue_interrupted_launch(job)
             await session.commit()
 
-    async def poll_once(self, job_id: UUID, run_id: str) -> bool:
-        """One status look at a launched runtime; True while it is still running."""
+    async def poll_once(self, job_id: UUID, run_id: str, *, arm: bool = False) -> bool:
+        """One status look at a launched runtime; True while it is still running.
+        With *arm*, a running row's next due time is written for a timerless wait."""
+        running = await self._poll_once(job_id, run_id)
+        if running and arm:
+            await self.look_later(
+                JobLook(
+                    job_id=str(job_id),
+                    run_id=run_id,
+                    after_seconds=self.poll_interval_seconds,
+                )
+            )
+        return running
+
+    async def _poll_once(self, job_id: UUID, run_id: str) -> bool:
+        """The status look itself, in the owner's fenced session."""
         async with self._owned_session(job_id, run_id) as session:
             row = await session.get(JobSubmission, job_id, populate_existing=True)
             if (

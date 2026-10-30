@@ -10,7 +10,7 @@ from temporalio.common import RetryPolicy
 from temporalio.exceptions import ActivityError
 
 with workflow.unsafe.imports_passed_through():
-    from ge_worker.workflows.payloads import JobInput, JobState, JobStep, Phase
+    from ge_worker.workflows.payloads import JobInput, JobLook, JobState, JobStep, Phase
 
 #: Idempotent steps retry through worker faults; the row decides what they do.
 _STEP_RETRY = RetryPolicy(
@@ -25,8 +25,10 @@ _SHORT = timedelta(minutes=10)
 #: heartbeat, not its timeout, is what notices a dead worker.
 #: Batch's 14-day run ceiling plus its 2-day queue wait (cloud.google.com/batch/quotas).
 _LONG = timedelta(days=16)
-#: A lost `wake` costs at most this long.
+#: A lost `wake` costs at most this long (histories from before timerless waits).
 _WAKE_FALLBACK = timedelta(seconds=60)
+#: Waits hold no timer: a due time is the row's `due_at`, and the dispatcher wakes it.
+TIMERLESS_WAITS = "timerless-waits-v1"
 
 
 @workflow.defn(name="JobWorkflow")
@@ -56,13 +58,25 @@ class JobWorkflow:
             retry_policy=retry,
         )
 
-    async def _pause(self, delay: timedelta) -> None:
-        """Sleep until `delay` passes or a `wake` arrives, whichever is first; a
-        wake since the last `job_state` read ends it at once."""
+    async def _legacy_pause(self, delay: timedelta) -> None:
+        """Replay only: the timed wait of histories from before `TIMERLESS_WAITS`."""
         if delay <= timedelta(0):
             return
         with contextlib.suppress(TimeoutError):
             await workflow.wait_condition(lambda: self._woken, timeout=delay)
+
+    async def _wait(self, look: JobLook | None) -> None:
+        """Arm the row's next due time, then wait for a `wake` with no timer; a wake
+        since the last `job_state` read ends it at once."""
+        if look is not None:
+            await workflow.execute_activity(
+                "job_look_later",
+                look,
+                start_to_close_timeout=_SHORT,
+                heartbeat_timeout=self._heartbeat,
+                retry_policy=_STEP_RETRY,
+            )
+        await workflow.wait_condition(lambda: self._woken)
 
     @workflow.run
     async def run(self, request: JobInput) -> str:
@@ -83,6 +97,7 @@ class JobWorkflow:
         if not bound:
             # Another chain owns the row; this one must not act on it.
             return "stale"
+        timerless = workflow.patched(TIMERLESS_WAITS)
         while True:
             if workflow.info().is_continue_as_new_suggested():
                 workflow.continue_as_new(
@@ -108,7 +123,10 @@ class JobWorkflow:
                 await self._step("job_finish", step)
                 return phase.value
             if phase is Phase.WAIT and state.not_before is not None:
-                await self._pause(state.not_before - workflow.now())
+                if timerless:
+                    await self._wait(self._look(step, until_available=True))
+                else:
+                    await self._legacy_pause(state.not_before - workflow.now())
             elif phase is Phase.PREPARE:
                 if workflow.patched("runner-preparation-single-look-v1"):
                     delay: float | None = await workflow.execute_activity(
@@ -118,13 +136,19 @@ class JobWorkflow:
                         heartbeat_timeout=self._heartbeat,
                         retry_policy=_STEP_RETRY,
                     )
-                    if delay is not None:
-                        await self._pause(timedelta(seconds=delay))
+                    if delay is not None and timerless:
+                        await self._wait(self._look(step, after=delay))
+                    elif delay is not None:
+                        await self._legacy_pause(timedelta(seconds=delay))
                 else:
                     await self._step("job_prepare", step, long=True)
             elif phase is Phase.ADMIT:
+                # `job_mark_waiting` clears the row's due time: only a claim moves it.
                 await self._step("job_mark_waiting", step)
-                await self._pause(_WAKE_FALLBACK)
+                if timerless:
+                    await self._wait(None)
+                else:
+                    await self._legacy_pause(_WAKE_FALLBACK)
             elif phase is Phase.LAUNCH and last is Phase.ADMIT:
                 # Only a reservation this run just saw admitted is launched;
                 # anything else is recovered, never relaunched blind.
@@ -134,6 +158,18 @@ class JobWorkflow:
                     workflow.logger.warning("launch failed; recovering %s", step.job_id)
             elif phase is Phase.LAUNCH:
                 await self._step("job_recover_launch", step)
+            elif phase is Phase.POLL and timerless:
+                running: bool = await workflow.execute_activity(
+                    "job_poll_once",
+                    step,
+                    start_to_close_timeout=_SHORT,
+                    heartbeat_timeout=self._heartbeat,
+                    retry_policy=_STEP_RETRY,
+                    result_type=bool,
+                )
+                if running:
+                    # `job_poll_once` armed its own next due time, if it has one.
+                    await self._wait(None)
             elif phase is Phase.POLL:
                 await self._step("job_poll", step, long=True)
             elif phase is Phase.TERMINALIZE:
@@ -149,11 +185,27 @@ class JobWorkflow:
                     retry_policy=_STEP_RETRY,
                     result_type=JobState,
                 )
-                if after.phase is phase:
+                if after.phase is phase and timerless:
                     # The step left the row where it was (runtime unproven,
-                    # cleanup incomplete): try again after a pause.
-                    await self._pause(retry_pause)
+                    # cleanup incomplete): try again when the retry falls due.
+                    await self._wait(
+                        self._look(step, after=retry_pause.total_seconds())
+                    )
+                elif after.phase is phase:
+                    await self._legacy_pause(retry_pause)
             last = phase
 
+    @staticmethod
+    def _look(
+        step: JobStep, *, after: float | None = None, until_available: bool = False
+    ) -> JobLook:
+        """The due time a timerless wait arms on the row."""
+        return JobLook(
+            job_id=step.job_id,
+            run_id=step.run_id,
+            after_seconds=after,
+            until_available=until_available,
+        )
 
-__all__ = ["JobWorkflow"]
+
+__all__ = ["TIMERLESS_WAITS", "JobWorkflow"]

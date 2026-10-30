@@ -6,6 +6,7 @@ import asyncio
 import functools
 import logging
 from collections.abc import Awaitable, Callable, Sequence
+from datetime import datetime
 from typing import Any, cast
 from uuid import UUID
 
@@ -25,7 +26,7 @@ from ge_worker.activity_heartbeat import heartbeating
 from ge_worker.schema_gate import WorkerFailFast
 from ge_worker.service import JobService
 from ge_worker.store import StaleRun
-from ge_worker.workflows.payloads import JobInput, JobState, JobStep
+from ge_worker.workflows.payloads import JobInput, JobLook, JobState, JobStep
 
 logger = logging.getLogger(__name__)
 
@@ -84,6 +85,17 @@ def boundary[**P, T](fn: Callable[P, Awaitable[T]]) -> Callable[P, Awaitable[T]]
             ) from None
 
     return wrapper
+
+
+def _cleared(
+    column: sa.orm.InstrumentedAttribute[datetime | None],
+    seen: datetime | None,
+    seen_at: datetime,
+) -> sa.ColumnElement[Any] | sa.orm.InstrumentedAttribute[datetime | None]:
+    """NULL when the wake delivered *seen* (it was due and is unchanged), else as is."""
+    if seen is None or seen > seen_at:
+        return column
+    return sa.case((column.is_not_distinct_from(seen), sa.null()), else_=column)
 
 
 class JobActivities:
@@ -147,6 +159,19 @@ class JobActivities:
         interval = self._service.poll_interval_seconds
         while await self._service.poll_once(UUID(step.job_id), step.run_id):
             await asyncio.sleep(interval)
+
+    @activity.defn(name="job_poll_once")
+    @boundary
+    async def poll_once(self, step: JobStep) -> bool:
+        """One status look at a launched runtime; True while it is still running,
+        with the row's next due time armed."""
+        return await self._service.poll_once(UUID(step.job_id), step.run_id, arm=True)
+
+    @activity.defn(name="job_look_later")
+    @boundary
+    async def look_later(self, look: JobLook) -> None:
+        """Arm the row's next look before a timerless wait."""
+        await self._service.look_later(look)
 
     @activity.defn(name="job_terminalize")
     @boundary
@@ -233,20 +258,115 @@ class JobActivities:
     async def admit(self) -> int:
         return await self._wake(await self._service.admit())
 
+    @activity.defn(name="dispatch_wake_due")
+    @boundary
+    async def wake_due(self) -> float | None:
+        """Wake every owned row whose look or due time has come; seconds until the next
+        future one, so a row whose wake keeps failing never shortens the sleep."""
+        due = sa.or_(
+            JobSubmission.look_at <= sa.func.now(),
+            JobSubmission.due_at <= sa.func.now(),
+        )
+        async with self._service.sessionmaker() as session:
+            rows = (
+                await session.execute(
+                    self._looks()
+                    .where(due)
+                    .order_by(JobSubmission.job_id)
+                    .limit(_PASS_LIMIT)
+                )
+            ).all()
+        await self._wake_rows(rows)
+        async with self._service.sessionmaker() as session:
+            future = sa.union_all(
+                sa.select(JobSubmission.look_at.label("at")).where(
+                    *self._owned(), JobSubmission.look_at > sa.func.now()
+                ),
+                sa.select(JobSubmission.due_at.label("at")).where(
+                    *self._owned(), JobSubmission.due_at > sa.func.now()
+                ),
+            ).subquery()
+            wait = await session.scalar(
+                sa.select(
+                    sa.func.extract("epoch", sa.func.min(future.c.at) - sa.func.now())
+                )
+            )
+        return None if wait is None else float(wait)
+
+    def _owned(self) -> tuple[sa.ColumnElement[bool], ...]:
+        """This deployment's active rows that a workflow owns."""
+        return (
+            JobSubmission.deployment == self._service.deployment,
+            JobSubmission.workflow_run_id.is_not(None),
+            JobSubmission.status.in_(_ACTIVE),
+        )
+
+    def _looks(self) -> sa.Select[tuple[UUID, Any, Any, Any]]:
+        """Each owned row's look and due time, beside the database clock."""
+        return sa.select(
+            JobSubmission.job_id,
+            JobSubmission.look_at,
+            JobSubmission.due_at,
+            sa.func.now(),
+        ).where(*self._owned())
+
     async def _wake(self, job_ids: list[UUID]) -> int:
-        async def wake(job_id: UUID) -> bool:
+        """Wake rows this pass just changed, clearing the look their change set."""
+        if not job_ids:
+            return 0
+        async with self._service.sessionmaker() as session:
+            rows = (
+                await session.execute(
+                    self._looks().where(JobSubmission.job_id.in_(job_ids))
+                )
+            ).all()
+        return await self._wake_rows(rows)
+
+    async def _wake_rows(
+        self, rows: Sequence[sa.Row[tuple[UUID, Any, Any, Any]]]
+    ) -> int:
+        """Signal each row's workflow, then clear each delivered look or due time unless
+        a newer one landed meanwhile; how many workflows were woken."""
+        delivered, woken = await self._signal([(row[0], row) for row in rows])
+        if delivered:
+            async with self._service.sessionmaker() as session:
+                for _, (job_id, look, due, seen_at) in delivered:
+                    await session.execute(
+                        sa.update(JobSubmission)
+                        .where(JobSubmission.job_id == job_id)
+                        .values(
+                            look_at=_cleared(JobSubmission.look_at, look, seen_at),
+                            due_at=_cleared(JobSubmission.due_at, due, seen_at),
+                        )
+                    )
+                await session.commit()
+        return woken
+
+    async def _signal(
+        self, rows: Sequence[tuple[UUID, Any]]
+    ) -> tuple[list[tuple[UUID, Any]], int]:
+        """`wake` each row's workflow: the rows delivered (woken, or no workflow to
+        tell), and how many were woken."""
+        delivered: list[tuple[UUID, Any]] = []
+
+        async def wake(row: tuple[UUID, Any]) -> bool:
+            job_id = row[0]
             try:
                 await self._client.get_workflow_handle(job_workflow_id(job_id)).signal(
                     "wake"
                 )
             except RPCError as exc:
-                # The 60s fallback in the workflow, or the orphan reconciler, covers it.
                 if exc.status is not RPCStatusCode.NOT_FOUND:
+                    # The look stays set, so the next pass wakes the row again.
                     logger.warning("wake job-%s failed: %s", job_id, scrub(exc.message))
+                    return False
+                # No workflow to tell: the orphan reconciler starts one to read the row.
+                delivered.append(row)
                 return False
+            delivered.append(row)
             return True
 
-        return await _fan_out(job_ids, wake)
+        return delivered, await _fan_out(rows, wake)
 
     # -- scheduled housekeeping -------------------------------------------------
 
@@ -326,12 +446,15 @@ class JobActivities:
             self.launch,
             self.recover_launch,
             self.poll,
+            self.poll_once,
+            self.look_later,
             self.terminalize,
             self.cancel,
             self.finish,
             self.start_workflows,
             self.deliver_cancellations,
             self.admit,
+            self.wake_due,
             self.housekeeping,
         ]
 

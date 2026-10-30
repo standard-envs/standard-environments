@@ -49,10 +49,21 @@ class JobStep:
 
 
 @dataclass(frozen=True)
+class JobLook:
+    """The owner's next due time for its row: its `available_at`, a delay, or none."""
+
+    job_id: str
+    run_id: str
+    after_seconds: float | None = None
+    #: Due at the row's own `available_at` (a backoff), read when the look is armed.
+    until_available: bool = False
+
+
+@dataclass(frozen=True)
 class DispatcherInput:
     #: Fallback pass interval when no `wake` arrives.
     pass_seconds: float = 30.0
     heartbeat_seconds: float = 120.0
 
 
-__all__ = ["DispatcherInput", "JobInput", "JobState", "JobStep", "Phase"]
+__all__ = ["DispatcherInput", "JobInput", "JobLook", "JobState", "JobStep", "Phase"]
