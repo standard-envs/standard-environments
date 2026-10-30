@@ -820,6 +820,10 @@ def touched_surfaces(paths: list[str]) -> tuple[list[str], bool, list[str]]:
             # `contracts-temp`, which runs it, for every infra path.
             python_roots.extend(_suites_naming(path))
             python_roots.extend(_folder_readers(path))
+        elif path.startswith("ramp-up/public/media/"):
+            # The tour's capture scripts run by hand with no suite of their own, so
+            # `lint` covers them; a test naming one still runs.
+            python_roots.extend(_suites_naming(path))
         elif "/tests/" in path and path.startswith(PYTHON_TEST_ROOTS):
             python_roots.extend(tests_reaching(path))
         elif root := python_surface(path):

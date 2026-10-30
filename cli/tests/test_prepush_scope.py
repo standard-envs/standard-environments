@@ -670,6 +670,15 @@ def test_unrelated_shared_file_does_not_select_storage_guard() -> None:
     assert "packages/ge-core/tests/test_storage_removal_guard.py" not in roots
 
 
+def test_a_guide_media_script_is_no_longer_unmapped_code() -> None:
+    """The tour's capture scripts run by hand, so `lint` owns them; only that folder."""
+    script = "ramp-up/public/media/job-lifecycle/trace_workflow.py"
+    assert gate.touched_surfaces([script])[2] == []
+    assert gate.touched_surfaces(["ramp-up/src/page.tsx"])[2] == [
+        "ramp-up/src/page.tsx"
+    ]
+
+
 @pytest.mark.parametrize("path", ["Dockerfile.py", ".env.js"])
 def test_generic_guard_does_not_replace_unmapped_code_fallback(path: str) -> None:
     """A filename guard supplements rather than classifies unknown executable code."""
