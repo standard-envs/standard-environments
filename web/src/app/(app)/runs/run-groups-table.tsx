@@ -98,9 +98,23 @@ export function RunGroupsTable({
   const pinnedGroup = useRunGroup(devUserId, pinnedGroupId);
   const pinnedGroupMatchesDataset =
     pinnedGroup.data !== undefined && groupBelongsTo(pinnedGroup.data, source);
-  const linkedGroup =
+  const currentLinkedGroup =
     pageItems.find((group) => group.groupId === initialGroupId) ??
-    (pinnedGroup.data && pinnedGroupMatchesDataset ? pinnedGroup.data : undefined);
+    (!pinnedGroup.error && pinnedGroupMatchesDataset ? pinnedGroup.data : undefined);
+  const linkedScope = JSON.stringify([devUserId, sourceKey(source), initialGroupId]);
+  const [heldLinkedGroup, setHeldLinkedGroup] = useState<{
+    scope: string;
+    group: RunGroup | undefined;
+  }>({ scope: linkedScope, group: currentLinkedGroup });
+  // Keep the authorized row mounted while its detail loads; settled responses replace or clear it.
+  const linkedGroup = currentLinkedGroup ?? (
+    heldLinkedGroup.scope === linkedScope && pinnedGroup.isPending
+      ? heldLinkedGroup.group
+      : undefined
+  );
+  if (heldLinkedGroup.scope !== linkedScope || heldLinkedGroup.group !== linkedGroup) {
+    setHeldLinkedGroup({ scope: linkedScope, group: linkedGroup });
+  }
   const visibleItems = linkedGroup
     ? [linkedGroup, ...pageItems.filter((group) => group.groupId !== linkedGroup.groupId)]
     : pageItems;
@@ -157,7 +171,7 @@ export function RunGroupsTable({
           {groups.error.message}
         </p>
       ) : null}
-      {groups.data === undefined && pinnedGroup.data === undefined && !groups.error ? (
+      {groups.data === undefined && visibleItems.length === 0 && !groups.error ? (
         <p className="p-4 font-mono text-[11.5px] text-faint">loading…</p>
       ) : visibleItems.length === 0 ? (
         groups.data ? (

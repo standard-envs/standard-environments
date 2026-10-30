@@ -3005,6 +3005,8 @@ launch only to the group submitter or an authorized operator. Run-group tables i
 public/custom benchmark Runs tabs show four measured rows before scrolling, with
 sticky headers and paging controls outside the viewport. A deep-linked group appears first;
 new pages start at the top when their data arrives, preserving pinned-group control state.
+The last linked row stays mounted while its detail is pending, scoped to the same viewer,
+benchmark and group; a settled detail refusal or source mismatch clears that fallback.
 Expanded Harbor metrics, child jobs and
 execution lineage each show four entries and scroll the rest through `FourRowScroll`,
 including wrapped text and row gaps. Every loaded entry and its links remain available.

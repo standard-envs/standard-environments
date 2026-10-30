@@ -40,3 +40,10 @@
   status: pass
   method: "Read the scroll reset effect and pinned-group controls in RunGroupsTable against the Runs presentation paragraph; other sections were not re-read."
   details: "Requested and returned page offsets reset the existing viewport in place, preserving pinned-group disclosure, lineage, judge and retry state; the collapsed-group regression failed before and passed after this fix."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/long-result-lists"
+  at: "2026-10-30T11:37:02Z"
+  kind: reread
+  status: pass
+  method: "Read RunGroupsTable held-row scope, settled response handling and loading branch against the presentation paragraph and delayed response tests; other sections were not re-read."
+  details: "Linked rows survive pending list/detail transitions in either completion order; retained fallback clears across viewer/source/group changes and settled refusal or source mismatch. Two timing regressions failed before the fix; eight timing/boundary cases and all 75 run-group tests pass."

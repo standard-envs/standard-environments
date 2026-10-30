@@ -2430,6 +2430,126 @@ it("keeps a collapsed pinned group collapsed across run group pages", async () =
   expect(screen.getByText(GROUP_ID.slice(0, 8)).closest("details")).not.toHaveAttribute("open");
 });
 
+/** Hold the next list and detail requests after a linked group arrives in a full first page. */
+async function renderDelayedPinnedPage() {
+  const groups = Array.from({ length: 50 }, (_, index) => groupWire({
+    group_id: index === 0 ? GROUP_ID : `${String(index).padStart(8, "0")}-66c5-489b-90de-09fe18ed07fa`,
+  }));
+  /** Return the production response shape for one 50-item run-group page. */
+  const page = (items: typeof groups, offset: number) => new Response(
+    JSON.stringify({ items, total: 51, limit: 50, offset }),
+    { status: 200, headers: { "content-type": "application/json" } },
+  );
+  let resolveNextPage!: (response: Response) => void;
+  let resolveDetail!: (response: Response) => void;
+  const nextPage = new Promise<Response>((resolve) => { resolveNextPage = resolve; });
+  const detail = new Promise<Response>((resolve) => { resolveDetail = resolve; });
+  let detailRequests = 0;
+  vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes("/lineage?")) {
+      return Promise.resolve(new Response(JSON.stringify({ items: [], total: 0, limit: 50, next_cursor: null }), {
+        status: 200, headers: { "content-type": "application/json" },
+      }));
+    }
+    if (url.endsWith("/retry-state")) {
+      return Promise.resolve(new Response(JSON.stringify({
+        can_run_again: false, active_count: 0, pending_count: 0, retryable_count: 0,
+        unavailable_count: 0, recoverable_count: 0, retryable_estimated_usd: "0",
+        regradable_count: 0, void_rerun_count: 0,
+      }), { status: 200, headers: { "content-type": "application/json" } }));
+    }
+    if (url.endsWith(`/run-groups/${GROUP_ID}`)) {
+      detailRequests += 1;
+      return detailRequests === 2 ? detail : new Promise<Response>(() => {});
+    }
+    if (!url.includes("/run-groups?")) return new Promise<Response>(() => {});
+    return url.includes("offset=50") ? nextPage.then((response) => response.clone()) : Promise.resolve(page(groups, 0));
+  }));
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const rendered = render(
+    <QueryClientProvider client={queryClient}>
+      <RunGroupsTable devUserId="dev-contributor" source={datasetSource(DATASET_ID)} initialGroupId={GROUP_ID} />
+    </QueryClientProvider>,
+  );
+  await screen.findByText("1–50 of 51");
+  const summary = screen.getByText(GROUP_ID.slice(0, 8));
+  fireEvent.click(summary);
+  await waitFor(() => expect(summary.closest("details")).not.toHaveAttribute("open"));
+  const viewport = screen.getByRole("region", { name: "Run groups" });
+  fireEvent.click(screen.getByRole("button", { name: "Next" }));
+  await waitFor(() => expect(detailRequests).toBe(2));
+  return { ...rendered, queryClient, viewport, summary, resolveNextPage, resolveDetail,
+    nextPageResponse: page([groupWire({ group_id: "83e9790c-66c5-489b-90de-09fe18ed07fa" })], 50) };
+}
+
+/** Slow list and detail requests keep the linked disclosure mounted in either completion order. */
+it.each(["detail", "list"])("keeps a collapsed linked group while both requests wait and %s resolves first", async (first) => {
+  const pending = await renderDelayedPinnedPage();
+  expect(screen.getByRole("region", { name: "Run groups" })).toBe(pending.viewport);
+  expect(screen.getByText(GROUP_ID.slice(0, 8))).toBe(pending.summary);
+  expect(pending.summary.closest("details")).not.toHaveAttribute("open");
+  const detailResponse = new Response(JSON.stringify(groupWire({ environment: "awsbatch" })), {
+    status: 200, headers: { "content-type": "application/json" },
+  });
+  await act(async () => {
+    if (first === "detail") pending.resolveDetail(detailResponse);
+    else pending.resolveNextPage(pending.nextPageResponse);
+  });
+  if (first === "detail") await screen.findByText("awsbatch");
+  else await screen.findByText("51–51 of 51");
+  expect(screen.getByText(GROUP_ID.slice(0, 8))).toBe(pending.summary);
+  expect(pending.summary.closest("details")).not.toHaveAttribute("open");
+  await act(async () => {
+    if (first === "detail") pending.resolveNextPage(pending.nextPageResponse);
+    else pending.resolveDetail(detailResponse);
+  });
+  await screen.findByText("awsbatch");
+  await screen.findByText("51–51 of 51");
+  expect(screen.getByText(GROUP_ID.slice(0, 8))).toBe(pending.summary);
+  expect(pending.summary.closest("details")).not.toHaveAttribute("open");
+  expect(within(pending.viewport).getAllByRole("checkbox", { name: /^Select run group / })[0])
+    .toHaveAccessibleName(`Select run group ${GROUP_ID.slice(0, 8)}`);
+});
+
+/** An authoritative rejection removes a previously authorized pin while the list is still pending. */
+it.each([404, 403, 200])("drops the held linked group after a %s detail rejection", async (status) => {
+  const pending = await renderDelayedPinnedPage();
+  await act(async () => pending.resolveDetail(new Response(JSON.stringify(status === 200
+    ? groupWire({ dataset_id: "4ca16ac3-0000-4000-8000-000000000001" })
+    : { detail: status === 403 ? "Forbidden" : "Run group not found" }), {
+    status, headers: { "content-type": "application/json" },
+  })));
+  await screen.findByRole("alert");
+  expect(screen.queryByText(GROUP_ID.slice(0, 8))).not.toBeInTheDocument();
+  await act(async () => pending.resolveNextPage(pending.nextPageResponse));
+  await screen.findByText("51–51 of 51");
+  expect(screen.queryByText(GROUP_ID.slice(0, 8))).not.toBeInTheDocument();
+});
+
+/** Held linked data belongs only to the viewer, benchmark source, and linked group that authorized it. */
+it.each(["viewer", "source", "group"])("drops the held linked group when its %s scope changes", async (scope) => {
+  const pending = await renderDelayedPinnedPage();
+  pending.rerender(
+    <QueryClientProvider client={pending.queryClient}>
+      <RunGroupsTable
+        devUserId={scope === "viewer" ? "dev-admin" : "dev-contributor"}
+        source={scope === "source" ? customBenchmarkSource(DATASET_ID) : datasetSource(DATASET_ID)}
+        initialGroupId={scope === "group" ? "73e9790c-66c5-489b-90de-09fe18ed07fa" : GROUP_ID}
+      />
+    </QueryClientProvider>,
+  );
+  expect(screen.queryByText(GROUP_ID.slice(0, 8))).not.toBeInTheDocument();
+  await act(async () => {
+    pending.resolveDetail(new Response(JSON.stringify(groupWire()), {
+      status: 200, headers: { "content-type": "application/json" },
+    }));
+    pending.resolveNextPage(pending.nextPageResponse);
+  });
+  await screen.findByText("51–51 of 51");
+  expect(screen.queryByText(GROUP_ID.slice(0, 8))).not.toBeInTheDocument();
+});
+
 /** A lineage page opens at its first execution, even one React Query serves from cache. */
 it("opens each lineage page at its top", async () => {
   /** One current lineage execution for `job`, the only field the two pages differ in. */
