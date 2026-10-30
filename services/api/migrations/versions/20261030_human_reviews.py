@@ -363,6 +363,19 @@ def upgrade() -> None:
         "human_review_preparations",
         ["principal_id"],
     )
+    op.create_table(
+        "human_review_read_reservations",
+        sa.Column("token", sa.Uuid(), nullable=False),
+        sa.Column("principal_id", sa.Text(), nullable=False),
+        sa.Column("backend_pid", sa.Integer(), nullable=False),
+        sa.Column("backend_started_at", sa.DateTime(timezone=True), nullable=False),
+        sa.PrimaryKeyConstraint("token"),
+    )
+    op.create_index(
+        "ix_human_review_read_reservations_principal_id",
+        "human_review_read_reservations",
+        ["principal_id"],
+    )
     _install_triggers()
 
 
@@ -486,6 +499,7 @@ def downgrade() -> None:
     ):
         op.execute(f"DROP TRIGGER {trigger} ON {table}")
     for name in (
+        "human_review_read_reservations",
         "human_review_preparations",
         "human_review_decisions",
         "human_review_candidates",

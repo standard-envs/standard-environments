@@ -36,6 +36,9 @@ The shared ge-core resolver validates recognized repository and task declaration
 Whole task descriptors override repository defaults; missing declarations preserve
 legacy behavior. The role of a machine result is independent from human preference.
 Settings import reads committed data and executes no repository command.
+Bundle validation receives the captured repository defaults, so a task can explicitly
+enable human review without repeating its descriptor. Standalone bundles still need
+a complete task-owned descriptor when they explicitly enable review.
 
 Import stores the raw manifest digest and normalized defaults before any Prompts
 cache read. Each imported folder stores its effective review snapshot. Launch binds
@@ -90,6 +93,8 @@ or decision. View is read-only. Authorization intersects group, task and every s
 and is rechecked after artifact I/O. Final locks serialize with grant downgrade,
 revocation and purge. Unlinking a source leaves copied review history intact;
 explicitly authorized parent group deletion cascades its review history.
+Archived benchmarks and benchmarks being deleted report read-only capability in
+both group and task projections, including for owners and Edit recipients.
 Deleting one reviewed task membership cascades only that task's collections and
 decisions, so removing a task from a multi-task group leaves its siblings deletable.
 
@@ -99,14 +104,26 @@ rewritten. Authorized purge makes covered evidence unavailable on future reads.
 
 The public service facade delegates access checks, preparation, personal decisions
 and read/export operations to separate modules. Before artifact I/O, preparation
-coalesces local callers and takes a database-wide admission reservation: at most four
-active cohorts overall, one per principal and 128 MiB of retained input per cohort.
+coalesces local callers and takes a database-wide admission reservation. Preparation
+and document/evidence reads share a limit of four active operations overall and one
+per principal; a preparation also has a 128 MiB retained-input budget per cohort.
 The dedicated reservation connection is committed and idle during I/O; no transaction
 lock spans a storage read. Reservations survive task/group deletion until the work
 drains. Admission reclaims disconnected backend owners, retaining uncertain/redacted
 backend identities rather than releasing live ownership. Cancellation drains executor
 work before closing its retained-storage reference. Missing required entries are
 detected from retained metadata before bulk document reads.
+Every resource-limit failure aborts initial preparation or a policy rebuild, leaving
+the stored membership unchanged rather than freezing the successful subset.
+
+Document and evidence requests capture the caller's candidate binding and close the
+request session before CAS I/O. A separate committed read reservation retains its
+backend ownership through worker decoding and cancellation. After reading, a fresh
+transaction rechecks the exact binding, current policy, reveal requirement and all
+collection evidence grants before returning the document. A busy read fails explicitly
+before CAS access. Read reservations have no parent foreign key, so deleting a review
+cannot release the budget while its executor still runs. JSON decoding runs in the
+storage worker; this avoids direct event-loop decoding but makes no throughput claim.
 
 Job finish triggers preparation after its execution transaction. One existing
 housekeeping schedule repairs pending work in bounded batches, ordered by each

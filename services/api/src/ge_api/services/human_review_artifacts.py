@@ -8,6 +8,7 @@ import binascii
 import hashlib
 import html
 import json
+import math
 import re
 from difflib import unified_diff
 from functools import lru_cache
@@ -209,13 +210,19 @@ def _json(payload: bytes, label: str) -> Any:
             result[key] = value
         return result
 
+    def constant(value: str) -> Any:
+        """Reject JavaScript numeric constants outside the JSON grammar."""
+        raise ValueError(f"non-finite JSON constant: {value}")
+
     try:
-        value = json.loads(payload, object_pairs_hook=pairs)
+        value = json.loads(payload, object_pairs_hook=pairs, parse_constant=constant)
     except (ValueError, RecursionError, UnicodeDecodeError) as exc:
         raise ReviewArtifactError("invalid_json", f"{label} is not valid JSON") from exc
     stack = [(value, 0)]
     while stack:
         item, depth = stack.pop()
+        if isinstance(item, float) and not math.isfinite(item):
+            raise ReviewArtifactError("invalid_json", f"{label} has non-finite numbers")
         if depth > MAX_JSON_DEPTH:
             raise ReviewArtifactError(
                 "resource_limit", f"{label} exceeds JSON nesting limit"

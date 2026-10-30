@@ -1,63 +1,105 @@
-"""Database-wide preparation reservations without transactions during artifact I/O."""
+"""Shared retained-review reservations without transactions during artifact I/O."""
 
+import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from typing import Any
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession
 
-from ge_api.db.tables.human_reviews import HumanReviewPreparation
+from ge_api.db.tables.human_reviews import (
+    HumanReviewPreparation,
+    HumanReviewReadReservation,
+)
 
 MAX_ACTIVE_PREPARATIONS = 4
 MAX_PRINCIPAL_PREPARATIONS = 1
 _ADMISSION_LOCK = 615733231
+_TABLES = (HumanReviewPreparation, HumanReviewReadReservation)
 
 
-def orphaned_preparations() -> sa.sql.elements.TextClause:
-    """Retain a live PID when its start time is hidden from the current DB role."""
+def _orphaned_reservations(
+    table: type[HumanReviewPreparation] | type[HumanReviewReadReservation],
+) -> sa.sql.elements.TextClause:
+    """Retain live owners even when the current role cannot see backend start times."""
+    name = table.__tablename__
     return sa.text(
         "NOT EXISTS (SELECT 1 FROM pg_stat_activity AS a "
-        "WHERE a.pid = human_review_preparations.backend_pid "
+        f"WHERE a.pid = {name}.backend_pid "
         "AND (a.backend_start IS NULL OR "
-        "a.backend_start = human_review_preparations.backend_started_at))"
+        f"a.backend_start = {name}.backend_started_at))"
     )
 
 
+def orphaned_preparations() -> sa.sql.elements.TextClause:
+    """Preserve the preparation-specific predicate for existing operational callers."""
+    return _orphaned_reservations(HumanReviewPreparation)
+
+
+async def complete_owned_work[T](task: asyncio.Task[T]) -> T:
+    """Drain owned work before cancellation can release its resource reservation."""
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+        while not task.done():
+            try:
+                await asyncio.shield(task)
+            except asyncio.CancelledError:
+                continue
+            except Exception:
+                break
+        if task.done() and not task.cancelled():
+            task.exception()
+        raise
+
+
 @asynccontextmanager
-async def preparation_reservation(
+async def review_reservation(
     session: AsyncSession,
     principal_id: str,
-    group_id: UUID,
-    task_id: UUID,
-    policy_version: str,
+    table: type[HumanReviewPreparation] | type[HumanReviewReadReservation],
+    values: dict[str, Any],
+    *,
+    max_active: int,
+    max_principal: int,
 ) -> AsyncIterator[bool]:
-    """Reserve a live backend; reclaim disconnected owners on admission."""
+    """Count both resource kinds and retain their committed live backend ownership."""
     bind = session.bind
     assert isinstance(bind, (AsyncEngine, AsyncConnection))
     engine = bind if isinstance(bind, AsyncEngine) else bind.engine
     token = uuid4()
-    table = HumanReviewPreparation
+    admitted = False
     async with engine.connect() as connection:
-        async with connection.begin():
-            await connection.execute(
-                sa.select(sa.func.pg_advisory_xact_lock(_ADMISSION_LOCK))
-            )
-            await connection.execute(sa.delete(table).where(orphaned_preparations()))
-            active, principal_active = (
+
+        async def acquire() -> None:
+            """Reap, count and claim atomically, then release every transaction lock."""
+            nonlocal admitted
+            async with connection.begin():
                 await connection.execute(
-                    sa.select(
-                        sa.func.count(),
-                        sa.func.count().filter(table.principal_id == principal_id),
-                    ).select_from(table)
+                    sa.select(sa.func.pg_advisory_xact_lock(_ADMISSION_LOCK))
                 )
-            ).one()
-            admitted = False
-            if (
-                active < MAX_ACTIVE_PREPARATIONS
-                and principal_active < MAX_PRINCIPAL_PREPARATIONS
-            ):
+                for resource in _TABLES:
+                    await connection.execute(
+                        sa.delete(resource).where(_orphaned_reservations(resource))
+                    )
+                active_rows = sa.union_all(
+                    *(sa.select(resource.principal_id) for resource in _TABLES)
+                ).subquery()
+                active, principal_active = (
+                    await connection.execute(
+                        sa.select(
+                            sa.func.count(),
+                            sa.func.count().filter(
+                                active_rows.c.principal_id == principal_id
+                            ),
+                        ).select_from(active_rows)
+                    )
+                ).one()
+                if active >= max_active or principal_active >= max_principal:
+                    return
                 backend = (
                     await connection.execute(
                         sa.text(
@@ -69,9 +111,7 @@ async def preparation_reservation(
                 claimed = await connection.scalar(
                     insert(table)
                     .values(
-                        group_id=group_id,
-                        task_id=task_id,
-                        policy_version=policy_version,
+                        **values,
                         principal_id=principal_id,
                         token=token,
                         backend_pid=backend.pid,
@@ -81,11 +121,37 @@ async def preparation_reservation(
                     .returning(table.token)
                 )
                 admitted = claimed == token
-        try:
-            yield admitted
-        finally:
+
+        async def release() -> None:
+            """Remove only this executor's ownership after retained I/O ends."""
             if admitted:
                 async with connection.begin():
                     await connection.execute(
                         sa.delete(table).where(table.token == token)
                     )
+
+        try:
+            await complete_owned_work(asyncio.create_task(acquire()))
+            yield admitted
+        finally:
+            await complete_owned_work(asyncio.create_task(release()))
+
+
+@asynccontextmanager
+async def preparation_reservation(
+    session: AsyncSession,
+    principal_id: str,
+    group_id: UUID,
+    task_id: UUID,
+    policy_version: str,
+) -> AsyncIterator[bool]:
+    """Preserve cohort uniqueness while sharing principal and global read budgets."""
+    async with review_reservation(
+        session,
+        principal_id,
+        HumanReviewPreparation,
+        {"group_id": group_id, "task_id": task_id, "policy_version": policy_version},
+        max_active=MAX_ACTIVE_PREPARATIONS,
+        max_principal=MAX_PRINCIPAL_PREPARATIONS,
+    ) as admitted:
+        yield admitted

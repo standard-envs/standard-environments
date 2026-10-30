@@ -100,6 +100,11 @@ Not yet: a webhook or pipeline-digest trigger (stage 3b), and running a reposito
 
 ## Captured human-review context
 
+Task bundle validation uses the import's captured review settings. A task that
+explicitly enables human review can inherit those defaults without copying them
+into task metadata. Direct bundle uploads have no repository context and still
+require a task-owned descriptor for explicit enablement.
+
 Recognized `ge.toml` review defaults and the raw manifest digest are captured when
 an import starts, independently of the lazy Prompts cache. Each folder resolves its
 complete task override or inherited defaults. Unchanged task bytes can be reused

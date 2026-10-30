@@ -74,6 +74,7 @@ from ge_core.github_app import (
     GithubRepositoryUnavailable,
     TreeEntry,
 )
+from ge_core.human_review import ReviewSettings
 from ge_core.layer_manifest import (
     LayerEntry,
     decode_layer_manifest,
@@ -439,6 +440,7 @@ class _Source:
     github_user_id: int
     commit_sha: str
     gate_evidence: str
+    review_settings: ReviewSettings | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -470,6 +472,9 @@ async def _running_source(session: AsyncSession, import_id: UUID) -> _Source | N
         github_user_id=source.github_user_id,
         commit_sha=imported.commit_sha,
         gate_evidence=imported.gate_evidence,
+        review_settings=ReviewSettings.model_validate(imported.review_settings)
+        if imported.review_settings is not None
+        else None,
     )
 
 
@@ -761,7 +766,10 @@ async def read_folder(
         # reads the owner's own repository, so an archive a task holds is not one.
         await check_upload_secrets(storage, streamed, archives=False)
         prepared = await prepare_stored_bundle(
-            storage, streamed.manifest.digest, unpacked_bytes=streamed.unpacked_bytes
+            storage,
+            streamed.manifest.digest,
+            unpacked_bytes=streamed.unpacked_bytes,
+            review=source.review_settings,
         )
         gate = await _gate_document(github, token, source, listing.evidence)
     except httpx.HTTPStatusError as exc:

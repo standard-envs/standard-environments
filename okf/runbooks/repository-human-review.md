@@ -64,6 +64,9 @@ repository defaults belong to the captured import. Native publication preserves
 task-owned declarations when it creates the next immutable task version. An opt-out together
 with a task descriptor is rejected. Unknown recognized fields and unsafe paths
 fail validation rather than silently changing the review.
+An imported task can set `human_review_enabled = true` and inherit its captured
+repository defaults. A standalone task that explicitly enables review needs its own
+complete descriptor.
 
 The task writes the declared complete original, revision, explanations, provenance
 and completion file under its collected Harbor artifact directory. The viewer
@@ -90,11 +93,15 @@ separate. Each review needs at least two eligible configurations; failed or miss
 outputs appear as coverage, without a quality zero. The current bound is 32
 configurations per review, with an explicit error above it. Duplicate configurations
 and incompatible task/input versions cannot become separate candidates.
-Preparation admits up to four cohorts overall and one per principal, with a shared
-128 MiB retained-input cap per cohort. A busy request reuses in-flight work or leaves
+Preparation and document reads share a limit of four active operations overall and
+one per principal, with a shared 128 MiB retained-input cap per preparation cohort.
+A busy preparation reuses in-flight work or leaves
 the current state available; resource limits refuse preparation without dropping
 candidates from a saved comparison. Required-file preflight avoids repeated bulk
 reads when a declared output has not arrived.
+Busy document reads return an explicit capacity conflict before loading the artifact.
+Each read releases its request transaction before storage access and rechecks current
+permissions before returning its result.
 
 A displayed presentation freezes its member outputs, ordering, hashes and policy.
 Refresh, retries, late artifacts and repository edits cannot replace its candidates.
@@ -135,6 +142,8 @@ results through the same protocol; no application feature is needed for each scr
 
 The owner and current benchmark Edit recipients can record their own decisions;
 View recipients inspect execution evidence without creating a personal review.
+Archived benchmarks and benchmarks being deleted expose read-only controls for all
+reviewers, including the owner and Edit recipients.
 Each save includes its `presentation_id`, expected revision and idempotency key.
 Every document, save, reveal and export checks current access to the group and its
 covered evidence. Concurrent edits require reloading the saved revision. A network

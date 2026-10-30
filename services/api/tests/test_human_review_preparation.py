@@ -362,3 +362,139 @@ async def test_preparation_reservation_survives_its_group_deletion(
             session, OWNER, uuid4(), uuid4(), "next"
         ) as second:
             assert not second
+
+
+@pytest.mark.parametrize(
+    "failure,state,reason",
+    [
+        (None, "waiting_for_artifacts", "waiting_for_artifacts"),
+        ("missing_artifacts", "waiting_for_artifacts", "missing_artifacts"),
+        ("invalid_provenance", "insufficient_eligible_outputs", "invalid_provenance"),
+    ],
+)
+async def test_slot_preparation_aggregates_mixed_coverage_before_freezing(
+    client, session, users, monkeypatch, bundle_storage, api_app, failure, state, reason
+):
+    """A rejected first slot preserves ordered coverage and the later eligible slot."""
+    from ge_api.services.human_review_artifacts import ReviewArtifactError
+
+    _, group_id, task_id, rows = await _cohort(
+        client, session, users, monkeypatch, bundle_storage, api_app
+    )
+    calls = []
+
+    async def prepare(_session, _principal, trial_id, _descriptor, **_options):
+        """Keep one unavailable result beside a complete retained candidate."""
+        calls.append(trial_id)
+        if len(calls) == 1:
+            if failure is not None:
+                raise ReviewArtifactError(failure, "synthetic retained evidence")
+            return None
+        return _prepared(str(trial_id))
+
+    monkeypatch.setattr(
+        "ge_api.services.human_review_artifacts.prepare_trial_review_artifacts", prepare
+    )
+    path = f"/run-groups/{group_id}/human-review/{task_id}/prepare"
+    response = await client.post(path, headers=as_user(OWNER))
+    assert response.status_code == 200, response.text
+    assert response.json()["state"] == state
+    assert response.json()["eligible_count"] == 1
+    collection = await session.scalar(sa.select(HumanReviewCollection))
+    ordered_rows = sorted(rows, key=lambda row: row[0].target_ordinal)
+    assert collection.coverage == [
+        {
+            "slot_id": str(ordered_rows[0][0].slot_id),
+            "state": "unavailable",
+            "reason": reason,
+        },
+        {"slot_id": str(ordered_rows[1][0].slot_id), "state": "eligible"},
+    ]
+    assert len(calls) == 2 and calls[0] != calls[1]
+    assert not list(await session.scalars(sa.select(HumanReviewSample)))
+
+
+@pytest.mark.parametrize("failure", ["baseline", "cohort_resource_limit", "policy"])
+async def test_slot_preparation_rejects_incompatible_cohort_without_freezing(
+    client, session, users, monkeypatch, bundle_storage, api_app, failure
+):
+    """Baseline, policy and resource conflicts cannot freeze partial membership."""
+    from ge_api.services.human_review_artifacts import ReviewArtifactError
+
+    _, group_id, task_id, _ = await _cohort(
+        client, session, users, monkeypatch, bundle_storage, api_app
+    )
+    calls = 0
+
+    async def prepare(*_args, **_kwargs):
+        """Expose one incompatible result at the earliest relevant slot."""
+        nonlocal calls
+        calls += 1
+        if failure == "cohort_resource_limit":
+            raise ReviewArtifactError(failure, "synthetic cohort budget exhausted")
+        if failure == "policy":
+            return _prepared().model_copy(update={"policy_version": "obsolete"})
+        return _prepared().model_copy(update={"baseline_sha256": str(calls) * 64})
+
+    monkeypatch.setattr(
+        "ge_api.services.human_review_artifacts.prepare_trial_review_artifacts", prepare
+    )
+    response = await client.post(
+        f"/run-groups/{group_id}/human-review/{task_id}/prepare",
+        headers=as_user(OWNER),
+    )
+    assert response.status_code == 409, response.text
+    assert calls == (2 if failure == "baseline" else 1)
+    assert not list(await session.scalars(sa.select(HumanReviewCollection)))
+    assert not list(await session.scalars(sa.select(HumanReviewSample)))
+
+
+@pytest.mark.parametrize("first_unavailable", [False, True])
+async def test_slot_configuration_deduplication_precedes_later_artifact_work(
+    client, session, users, monkeypatch, bundle_storage, api_app, first_unavailable
+):
+    """Secret-bearing launch entries cannot form duplicate review candidates."""
+    from copy import deepcopy
+
+    from ge_api.db.tables import JobSubmission, Trial
+    from ge_api.services.human_review_artifacts import ReviewArtifactError
+
+    _, group_id, task_id, rows = await _cohort(
+        client, session, users, monkeypatch, bundle_storage, api_app
+    )
+    trials = list(await session.scalars(sa.select(Trial)))
+    job = await session.get(JobSubmission, rows[0][1].job_id)
+    config = deepcopy(job.harbor_job_config)
+    for slot, _current, target in rows:
+        trial = next(trial for trial in trials if trial.agent_name == target.harness)
+        target.harness, target.model_name, target.harness_version = "codex", None, None
+        native = {
+            "name": "codex",
+            "kwargs": {"api_key": f"synthetic-{slot.target_ordinal}"},
+        }
+        config["agents"][slot.target_ordinal] = native
+        trial.agent_name = "codex"
+        trial.harbor_payload = {**trial.harbor_payload, "config": {"agent": native}}
+    job.harbor_job_config = config
+    await session.commit()
+    calls = 0
+
+    async def prepare(*_args, **_kwargs):
+        """Keep failed candidate configurations in the cohort deduplication set."""
+        nonlocal calls
+        calls += 1
+        if first_unavailable:
+            raise ReviewArtifactError("missing_artifacts", "synthetic publication wait")
+        return _prepared()
+
+    monkeypatch.setattr(
+        "ge_api.services.human_review_artifacts.prepare_trial_review_artifacts", prepare
+    )
+    response = await client.post(
+        f"/run-groups/{group_id}/human-review/{task_id}/prepare",
+        headers=as_user(OWNER),
+    )
+    assert response.status_code == 409, response.text
+    assert "duplicate target configurations" in response.text
+    assert calls == 1
+    assert not list(await session.scalars(sa.select(HumanReviewSample)))

@@ -204,6 +204,45 @@ def test_provenance_is_verified_against_full_raw_bytes(tmp_path, mutation):
         review.prepare_review_artifacts(source, descriptor())
 
 
+@pytest.mark.parametrize("number", ["NaN", "Infinity", "-Infinity", "1e999", "-1e999"])
+@pytest.mark.parametrize(
+    "record",
+    ["edits.json", "proof.json", "finished.json", "result.json", "manifest.json"],
+)
+def test_nonfinite_json_is_rejected_before_prepared_evidence(tmp_path, number, record):
+    """Every authoritative JSON record rejects nested non-finite values before CAS."""
+    trial = tmp_path / "trial"
+    output = bundle(
+        trial,
+        extras={"edits.json": ('{"nested":[{"value":' + number + "}]}").encode()}
+        if record == "edits.json"
+        else None,
+    )
+    source = resolved(trial)
+    if record != "edits.json":
+        target = (
+            trial / "result.json"
+            if record == "result.json"
+            else trial / "artifacts/manifest.json"
+            if record == "manifest.json"
+            else output / record
+        )
+        value = json.loads(target.read_bytes())
+        member = value[0] if isinstance(value, list) else value
+        member["nonfinite"] = {"nested": [0]}
+        target.write_text(
+            json.dumps(value).replace('"nested": [0]', '"nested": [' + number + "]")
+        )
+        if record == "finished.json":
+            provenance_path = output / "proof.json"
+            provenance = json.loads(provenance_path.read_bytes())
+            provenance["output_sha256"][record] = digest(target.read_bytes())
+            provenance_path.write_text(json.dumps(provenance))
+    with pytest.raises(review.ReviewArtifactError) as error:
+        review.prepare_review_artifacts(source, descriptor())
+    assert error.value.code == "invalid_json"
+
+
 def test_scrubbed_and_sanitized_hashes_bind_actual_display(tmp_path):
     """Secret scrubbing precedes rendering while provenance checks still use
     original bytes."""

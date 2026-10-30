@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID, uuid4
@@ -12,13 +13,19 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
     Job,
+    JobSubmission,
     RunGroup,
+    RunGroupTarget,
     RunGroupTask,
     Trial,
 )
 from ge_api.db.tables.human_reviews import (
     HumanReviewCollection,
     HumanReviewSample,
+)
+from ge_api.db.tables.run_groups import (
+    RunGroupAttemptCurrentExecution,
+    RunGroupAttemptSlot,
 )
 from ge_api.human_review_schemas import (
     HumanReviewRead,
@@ -38,14 +45,128 @@ from ge_api.services.human_review_access import (
     _settled,
     renderer_policy_version,
 )
+from ge_api.services.human_review_artifacts import (
+    PreparedReviewArtifacts,
+    ReviewArtifactError,
+)
 from ge_api.services.human_review_reads import read_human_review
 from ge_api.services.runs import config_agent_entries
 from ge_api.services.visibility import trial_visible_to
-from ge_core.human_review import EffectiveHumanReview
+from ge_core.human_review import EffectiveHumanReview, ReviewDescriptor
 from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
 from ge_core.ports.storage import ObjectStorage
 from ge_core.scrubber import scrub, scrub_structure
+
+
+@dataclass(frozen=True)
+class _UnavailableSlot:
+    """Carry a single public coverage reason without changing cohort state."""
+
+    reason: str
+
+
+@dataclass(frozen=True)
+class _SlotCandidate:
+    """Keep authorized execution identity and its scrubbed configuration together."""
+
+    trial_id: UUID
+    configuration: dict[str, Any]
+    configuration_digest: str
+
+
+async def _match_slot(
+    session: AsyncSession,
+    principal: Principal,
+    slot: RunGroupAttemptSlot,
+    current: RunGroupAttemptCurrentExecution,
+    job: JobSubmission,
+    target: RunGroupTarget,
+    trials: list[Trial],
+    receipt_count: int,
+    executed_digest: str,
+) -> _SlotCandidate | _UnavailableSlot:
+    """Resolve one native target coordinate and authorize its exact task evidence."""
+    from ge_api.services.run_group_retries import _agent_indices
+
+    entries = config_agent_entries(job.harbor_job_config)
+    target_index = slot.target_ordinal if current.attempt_number == 0 else 0
+    job_trials = [trial for trial in trials if trial.job_id == job.job_id]
+    matches = [
+        trial
+        for trial in job_trials
+        if _agent_indices(
+            (trial.harbor_payload.get("config") or {}).get("agent"), entries
+        )
+        == [target_index]
+    ]
+    if job.purged_at is not None or job.status == RunStatus.CANCELLED:
+        return _UnavailableSlot("purged" if job.purged_at is not None else "cancelled")
+    if not matches:
+        if receipt_count > 0 and len(job_trials) == receipt_count:
+            return _UnavailableSlot("invalid_execution_mapping")
+        return _UnavailableSlot(
+            "waiting_for_artifacts"
+            if job.status == RunStatus.SUCCEEDED
+            else "execution_failed"
+        )
+    if len(matches) != 1 or matches[0].task_digest != executed_digest:
+        raise HumanReviewConflict(
+            "slot evidence does not identify one exact executed task version"
+        )
+    trial = matches[0]
+    if not await session.scalar(
+        sa.select(
+            sa.exists().where(
+                Trial.trial_id == trial.trial_id, trial_visible_to(principal)
+            )
+        )
+    ):
+        raise HumanReviewNotFound("review evidence is unavailable")
+    config = {
+        "harness": target.harness,
+        "harness_version": target.harness_version,
+        "model_name": target.model_name,
+        "model_provider": trial.model_provider,
+        "resolved_model_name": trial.resolved_model_name,
+        "evaluation_config": trial.evaluation_config,
+        "evaluation_config_digest": trial.evaluation_config_digest,
+        "launch_agent": scrub_structure(entries[target_index], scrub),
+    }
+    return _SlotCandidate(trial.trial_id, config, _digest(config))
+
+
+async def _prepare_slot(
+    session: AsyncSession,
+    principal: Principal,
+    candidate: _SlotCandidate,
+    descriptor: ReviewDescriptor,
+    storage: ObjectStorage,
+    **artifact_options: Any,
+) -> PreparedReviewArtifacts | _UnavailableSlot:
+    """Prepare one candidate without owning cohort deduplication or baseline checks."""
+    from ge_api.services.human_review_artifacts import prepare_trial_review_artifacts
+
+    try:
+        prepared = await prepare_trial_review_artifacts(
+            session,
+            principal,
+            candidate.trial_id,
+            descriptor,
+            storage=storage,
+            **artifact_options,
+        )
+    except ReviewArtifactError as exc:
+        if exc.code in {"resource_limit", "cohort_resource_limit"}:
+            raise HumanReviewConflict(str(exc)) from exc
+        return _UnavailableSlot(exc.code)
+    if prepared is None:
+        return _UnavailableSlot("waiting_for_artifacts")
+    if not _matches_display_policy(prepared.policy_version, prepared.scrub_version):
+        raise HumanReviewConflict(
+            "renderer policy changed during preparation; prepare again"
+        )
+    return prepared
 
 
 async def _prepare_human_review(
@@ -57,11 +178,6 @@ async def _prepare_human_review(
     **artifact_options: Any,
 ) -> HumanReviewRead:
     """Prepare CAS displays outside locks, then freeze the complete compatible set."""
-    from ge_api.services.human_review_artifacts import (
-        ReviewArtifactError,
-        prepare_trial_review_artifacts,
-    )
-
     group, _ = await _authorize(session, principal, group_id, task_id, write=True)
     existing = await _collection(session, group_id, task_id)
     if existing is not None and existing.state == "ready":
@@ -106,91 +222,41 @@ async def _prepare_human_review(
         )
     }
     for slot, current, _execution, job, target in rows:
-        from ge_api.services.run_group_retries import _agent_indices
-
-        entries = config_agent_entries(job.harbor_job_config)
-        target_index = slot.target_ordinal if current.attempt_number == 0 else 0
-        job_trials = [trial for trial in trials if trial.job_id == job.job_id]
-        matches = [
-            trial
-            for trial in job_trials
-            if _agent_indices(
-                (trial.harbor_payload.get("config") or {}).get("agent"), entries
-            )
-            == [target_index]
-        ]
+        candidate = await _match_slot(
+            session,
+            principal,
+            slot,
+            current,
+            job,
+            target,
+            trials,
+            receipt_counts.get(job.job_id, 0),
+            executed_digest,
+        )
         entry: dict[str, Any] = {"slot_id": str(slot.slot_id), "state": "unavailable"}
         coverage.append(entry)
-        if job.purged_at is not None or job.status == RunStatus.CANCELLED:
-            entry["reason"] = "purged" if job.purged_at is not None else "cancelled"
+        if isinstance(candidate, _UnavailableSlot):
+            entry["reason"] = candidate.reason
+            waiting = waiting or candidate.reason in _WAITING_ARTIFACT_CODES
             continue
-        if not matches:
-            complete_inventory = (
-                receipt_counts.get(job.job_id, 0) > 0
-                and len(job_trials) == receipt_counts[job.job_id]
-            )
-            if complete_inventory:
-                entry["reason"] = "invalid_execution_mapping"
-            else:
-                entry["reason"] = (
-                    "waiting_for_artifacts"
-                    if job.status == RunStatus.SUCCEEDED
-                    else "execution_failed"
-                )
-                waiting = waiting or job.status == RunStatus.SUCCEEDED
-            continue
-        if len(matches) != 1 or matches[0].task_digest != executed_digest:
-            raise HumanReviewConflict(
-                "slot evidence does not identify one exact executed task version"
-            )
-        trial = matches[0]
-        if not await session.scalar(
-            sa.select(
-                sa.exists().where(
-                    Trial.trial_id == trial.trial_id, trial_visible_to(principal)
-                )
-            )
-        ):
-            raise HumanReviewNotFound("review evidence is unavailable")
-        config = {
-            "harness": target.harness,
-            "harness_version": target.harness_version,
-            "model_name": target.model_name,
-            "model_provider": trial.model_provider,
-            "resolved_model_name": trial.resolved_model_name,
-            "evaluation_config": trial.evaluation_config,
-            "evaluation_config_digest": trial.evaluation_config_digest,
-            "launch_agent": scrub_structure(entries[target_index], scrub),
-        }
-        config_digest = _digest(config)
-        if config_digest in configurations:
+        if candidate.configuration_digest in configurations:
             raise HumanReviewConflict(
                 "duplicate target configurations cannot form an N-way review"
             )
-        configurations.add(config_digest)
-        try:
-            prepared = await prepare_trial_review_artifacts(
-                session,
-                principal,
-                trial.trial_id,
-                contract.descriptor,
-                storage=storage,
-                **artifact_options,
-            )
-        except ReviewArtifactError as exc:
-            if exc.code == "cohort_resource_limit":
-                raise HumanReviewConflict(str(exc)) from exc
-            entry["reason"] = exc.code
-            waiting = waiting or exc.code in _WAITING_ARTIFACT_CODES
+        configurations.add(candidate.configuration_digest)
+        result = await _prepare_slot(
+            session,
+            principal,
+            candidate,
+            contract.descriptor,
+            storage,
+            **artifact_options,
+        )
+        if isinstance(result, _UnavailableSlot):
+            entry["reason"] = result.reason
+            waiting = waiting or result.reason in _WAITING_ARTIFACT_CODES
             continue
-        if prepared is None:
-            entry["reason"] = "waiting_for_artifacts"
-            waiting = True
-            continue
-        if not _matches_display_policy(prepared.policy_version, prepared.scrub_version):
-            raise HumanReviewConflict(
-                "renderer policy changed during preparation; prepare again"
-            )
+        prepared = result
         if baseline is not None and baseline != prepared.baseline_sha256:
             raise HumanReviewConflict(
                 "candidate original documents do not have the same bytes"
@@ -209,11 +275,11 @@ async def _prepare_human_review(
             dict(
                 sample_id=uuid4(),
                 slot_id=slot.slot_id,
-                trial_id=trial.trial_id,
+                trial_id=candidate.trial_id,
                 job_id=job.job_id,
                 attempt_number=current.attempt_number,
-                configuration=config,
-                configuration_digest=config_digest,
+                configuration=candidate.configuration,
+                configuration_digest=candidate.configuration_digest,
                 prepared_digest=stored.digest,
                 prepared_size=stored.size_bytes,
                 evidence=evidence,
@@ -241,10 +307,7 @@ async def _prepare_policy_version(
     **artifact_options: Any,
 ) -> HumanReviewRead:
     """Prepare a new display version from the prior frozen execution membership."""
-    from ge_api.services.human_review_artifacts import (
-        ReviewArtifactError,
-        prepare_trial_review_artifacts,
-    )
+    from ge_api.services.human_review_artifacts import prepare_trial_review_artifacts
 
     samples = await _samples(session, source.collection_id)
     await _samples_allowed(session, principal, samples)
@@ -274,7 +337,7 @@ async def _prepare_policy_version(
                 **artifact_options,
             )
         except ReviewArtifactError as exc:
-            if exc.code == "cohort_resource_limit":
+            if exc.code in {"resource_limit", "cohort_resource_limit"}:
                 raise HumanReviewConflict(str(exc)) from exc
             entry.update(state="unavailable", reason=exc.code)
             waiting = waiting or exc.code in _WAITING_ARTIFACT_CODES

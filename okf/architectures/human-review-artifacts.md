@@ -38,6 +38,8 @@ also checked. Authored source/task labels remain claims, with an explicit notice
 renderer v1 has no descriptor binding them to immutable task source files. Host execution
 identity remains authoritative. Completion must match the descriptor's exact top-level
 field and accepted marker values. Missing evidence is distinct from invalid completion.
+Authored JSON rejects non-finite constants and overflowing numbers at every depth,
+so preparation cannot retain values that strict HTTP JSON serialization would reject.
 
 Source hashes bind full retained raw bytes before scrubbing. Scrubbed hashes bind bytes
 after the shared credential scrubber; rendered hashes bind the exact final srcdoc or
@@ -87,7 +89,8 @@ landing results, resolving their final `author` and `r1-revise` boundaries respe
 Those oracle outputs establish artifact mapping, not a genuine model comparison.
 One admitted collection has a shared 128 MiB retained-input budget across candidates,
 including failed reads. Exhaustion refuses the preparation rather than freezing a
-subset as if the remaining candidates were invalid. Admission and coalescing are
+subset as if the remaining candidates were invalid. The same refusal applies to any
+per-file, source, display or parser limit, including policy rebuilds. Admission and coalescing are
 described in [repository human review](repository-human-review.md).
 Browser sandbox/network acceptance, remote lane publication and complete authorized CLI
 import acceptance remain required before public activation.

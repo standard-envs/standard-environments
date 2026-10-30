@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
 
@@ -159,39 +160,57 @@ def _identity(sample: HumanReviewSample) -> dict[str, Any]:
 
 
 async def _prepared_payload(
-    storage: ObjectStorage, sample: HumanReviewSample
+    storage: ObjectStorage, sample: HumanReviewSample | _DocumentReference
 ) -> dict[str, Any]:
     """Read and verify the complete immutable CAS object outside authorization locks."""
 
-    def read() -> bytes:
-        """Let the storage reader verify its exact size and digest at EOF."""
+    def read() -> dict[str, Any]:
+        """Verify and decode complete bytes in the worker that owns the CAS reader."""
         with storage.open_reader(
             sample.prepared_digest, expected_size=sample.prepared_size
         ) as reader:
-            return reader.read()
+            payload = reader.read()
+        return json.loads(payload)
 
     try:
-        return json.loads(await asyncio.to_thread(read))
+        return await asyncio.to_thread(read)
     except FileNotFoundError as exc:
         raise HumanReviewNotFound("prepared review evidence is unavailable") from exc
 
 
-async def read_human_review_document(
+@dataclass(frozen=True)
+class _DocumentReference:
+    """Capture the immutable personal binding and verified CAS address across I/O."""
+
+    sample_id: UUID
+    collection_id: UUID
+    presentation_id: UUID
+    trial_id: UUID
+    job_id: UUID
+    slot_id: UUID
+    attempt_number: int
+    configuration_digest: str
+    membership_digest: str
+    prepared_digest: str
+    prepared_size: int
+    renderer_policy_version: str
+
+
+async def _document_reference(
     session: AsyncSession,
     principal: Principal,
     group_id: UUID,
     task_id: UUID,
     candidate_id: UUID,
     document: str,
-    storage: ObjectStorage,
-) -> dict[str, Any]:
-    """Serve sandbox srcdoc through an opaque authenticated JSON handle."""
-    if document not in {"original", "revised", "redline", "evidence"}:
-        raise HumanReviewNotFound("no review document")
-    await _authorize(session, principal, group_id, task_id)
+    *,
+    lock: bool = False,
+) -> _DocumentReference:
+    """Resolve the caller's candidate and require every collection evidence grant."""
+    await _authorize(session, principal, group_id, task_id, lock=lock)
     record = (
         await session.execute(
-            sa.select(HumanReviewSample, HumanReviewCollection)
+            sa.select(HumanReviewSample, HumanReviewCollection, HumanReviewPresentation)
             .join(
                 HumanReviewCandidate,
                 HumanReviewCandidate.sample_id == HumanReviewSample.sample_id,
@@ -212,36 +231,78 @@ async def read_human_review_document(
                 HumanReviewCollection.task_id == task_id,
                 HumanReviewPresentation.reviewer_id == principal.user_id,
             )
+            .execution_options(populate_existing=True)
         )
     ).first()
-    sample, collection = record if record is not None else (None, None)
-    if sample is None:
+    if record is None:
         raise HumanReviewNotFound("no review document")
-    assert collection is not None
-    samples = await _samples(session, collection.collection_id)
-    await _samples_allowed(session, principal, samples)
+    sample, collection, presentation = record
+    await _samples_allowed(
+        session, principal, await _samples(session, collection.collection_id), lock=lock
+    )
     if collection.renderer_policy_version != renderer_policy_version():
         raise HumanReviewConflict(
             "this saved display uses an older renderer policy; open the current review"
         )
-    payload = await _prepared_payload(storage, sample)
+    if document == "evidence" and presentation.revealed_at is None:
+        raise HumanReviewConflict("record a decision before revealing explanations")
+    return _DocumentReference(
+        sample_id=sample.sample_id,
+        collection_id=collection.collection_id,
+        presentation_id=presentation.presentation_id,
+        trial_id=sample.trial_id,
+        job_id=sample.job_id,
+        slot_id=sample.slot_id,
+        attempt_number=sample.attempt_number,
+        configuration_digest=sample.configuration_digest,
+        membership_digest=collection.membership_digest,
+        prepared_digest=sample.prepared_digest,
+        prepared_size=sample.prepared_size,
+        renderer_policy_version=collection.renderer_policy_version,
+    )
+
+
+async def read_human_review_document(
+    session: AsyncSession,
+    principal: Principal,
+    group_id: UUID,
+    task_id: UUID,
+    candidate_id: UUID,
+    document: str,
+    storage: ObjectStorage,
+) -> dict[str, Any]:
+    """Load admitted documents without a request transaction, then recheck access."""
+    from ge_api.services.human_review_read_admission import (
+        complete_owned_work,
+        read_reservation,
+    )
+
+    if document not in {"original", "revised", "redline", "evidence"}:
+        raise HumanReviewNotFound("no review document")
+    reference = await _document_reference(
+        session, principal, group_id, task_id, candidate_id, document
+    )
+    await session.close()
+    async with read_reservation(session, principal.user_id) as admitted:
+        if not admitted:
+            raise HumanReviewConflict(
+                "review document read capacity is occupied; retry"
+            )
+        payload = await complete_owned_work(
+            asyncio.create_task(_prepared_payload(storage, reference))
+        )
     if not _matches_display_policy(
         payload.get("policy_version"), payload.get("scrub_version")
     ):
         raise HumanReviewConflict(
             "cached display policy is obsolete; prepare the current review"
         )
-    await _authorize(session, principal, group_id, task_id, lock=True)
-    await _samples_allowed(session, principal, samples, lock=True)
+    current = await _document_reference(
+        session, principal, group_id, task_id, candidate_id, document, lock=True
+    )
+    if current != reference:
+        raise HumanReviewConflict("review document binding changed during read")
     if document == "evidence":
-        presentation = await session.scalar(
-            sa.select(HumanReviewPresentation).where(
-                HumanReviewPresentation.collection_id == collection.collection_id,
-                HumanReviewPresentation.reviewer_id == principal.user_id,
-            )
-        )
-        if presentation is None or presentation.revealed_at is None:
-            raise HumanReviewConflict("record a decision before revealing explanations")
         return {key: payload[key] for key in ("changes", "provenance", "completion")}
     return {"srcdoc": payload["documents"][document]}
 

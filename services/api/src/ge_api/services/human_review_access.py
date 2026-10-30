@@ -135,11 +135,13 @@ async def _authorize(
                 sa.select(benchmark_grant(principal, benchmark.benchmark_id, edit=True))
             )
         )
-        if write and (
+        if (
             benchmark.archived_at is not None
             or benchmark.deletion_started_at is not None
         ):
-            raise HumanReviewReadOnly("this benchmark is read-only")
+            can_write = False
+            if write:
+                raise HumanReviewReadOnly("this benchmark is read-only")
     task_query = (
         sa.select(Task)
         .join(RunGroupTask, RunGroupTask.task_id == Task.task_id)

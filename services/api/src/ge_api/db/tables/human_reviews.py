@@ -197,3 +197,19 @@ class HumanReviewPreparation(Base):
     backend_started_at: Mapped[datetime] = mapped_column(
         sa.DateTime(timezone=True), nullable=False
     )
+
+
+class HumanReviewReadReservation(Base):
+    """One logical document read owned by a live backend independently of its group."""
+
+    __tablename__ = "human_review_read_reservations"
+    __table_args__ = (
+        sa.Index("ix_human_review_read_reservations_principal_id", "principal_id"),
+    )
+
+    token: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
+    principal_id: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    backend_pid: Mapped[int] = mapped_column(sa.Integer, nullable=False)
+    backend_started_at: Mapped[datetime] = mapped_column(
+        sa.DateTime(timezone=True), nullable=False
+    )

@@ -89,6 +89,80 @@ def test_bundle_ingest_refuses_bad_recognized_review_metadata(tmp_path) -> None:
         parse_bundle(tmp_path)
 
 
+@pytest.mark.parametrize("enabled", ["true", '"true"', "1"])
+def test_standalone_bundle_rejects_descriptorless_enablement(tmp_path, enabled) -> None:
+    """Repository defaults cannot relax standalone validation or recognized types."""
+    write_bundle(tmp_path)
+    with (tmp_path / "task.toml").open("a") as target:
+        target.write(f"\n[metadata.ge]\nhuman_review_enabled = {enabled}\n")
+    with pytest.raises(BundleError, match="invalid human review declaration"):
+        parse_bundle(tmp_path)
+
+
+@pytest.mark.parametrize("enabled", ["true", '"true"', "1"])
+async def test_repository_explicit_enablement_validates_captured_defaults(
+    client, session, users, repo, enabled
+) -> None:
+    """Imports resolve strict enablement without persisting inherited defaults."""
+    for folder in repo.folders.values():
+        task_toml = folder / "task.toml"
+        source = task_toml.read_text()
+        assert source.count("[metadata.ge]\n") == 1
+        task_toml.write_text(
+            source.replace(
+                "[metadata.ge]\n",
+                f"[metadata.ge]\nhuman_review_enabled = {enabled}\n",
+                1,
+            )
+        )
+    lines = [
+        "\n[review]",
+        "version = 1",
+        'renderer = "html_revision"',
+        'machine_result_role = "execution_integrity"',
+        "[review.defaults]",
+        *(f"{key} = {json.dumps(value)}" for key, value in DESCRIPTOR.items()),
+    ]
+    repo.install(
+        {
+            f"GET {repository_fixtures.REPO}/contents/ge.toml": (
+                200,
+                repository_fixtures._manifest_at(
+                    "evals/tasks", "\n".join(lines).encode()
+                ),
+            )
+        }
+    )
+    source_id = await repository_fixtures._source(client)
+    response = await repository_fixtures._import(client, source_id)
+    assert response.status_code == 202, response.text
+    [imported] = await repository_fixtures._imports(client, source_id)
+    if enabled != "true":
+        assert imported["human_review_task_count"] == 0
+        assert all(row["state"] == "failed" for row in imported["tasks"])
+        assert all(
+            "invalid human review declaration" in row["reason"]
+            and "human_review_enabled" in row["reason"]
+            for row in imported["tasks"]
+        ), imported
+        return
+    assert imported["human_review_task_count"] == 2, imported
+    rows = list(
+        await session.scalars(
+            sa.select(RepoImportTask).where(
+                RepoImportTask.import_id == imported["import_id"]
+            )
+        )
+    )
+    for row in rows:
+        assert row.review_snapshot["contract"]["origin"] == "repository"
+        assert row.machine_result_role == "execution_integrity"
+        task = await session.get(Task, row.task_id)
+        assert task.review_metadata == {
+            "metadata": {"ge": {"human_review_enabled": True}}
+        }
+
+
 async def test_manifest_only_reimport_reuses_tasks_and_freezes_each_contract(
     client, session, users, repo, monkeypatch
 ) -> None:

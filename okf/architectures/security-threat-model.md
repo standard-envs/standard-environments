@@ -529,8 +529,11 @@ not evidence that the threat is controlled.
   navigation and remote loads are removed. Document, history and export reads
   recheck group and covered-trial access. A renderer-policy update blocks old
   documents while keeping their saved categorical decisions and history.
-  Preparation coalesces callers before bulk reads, admits at most four cohorts
-  overall and one per principal, and bounds retained input to 128 MiB per cohort.
+  Preparation coalesces callers before bulk reads. Preparation and document reads
+  share at most four active operations overall and one per principal; preparation
+  bounds retained input to 128 MiB per cohort. Document reads close the request
+  transaction before CAS access, decode in the storage worker and reauthorize
+  the exact personal binding and every collection evidence grant afterward.
   Backend-owned reservations survive task deletion and cancelled executor work
   drains before retained storage closes. Live review grants intersect frozen task
   and current sample evidence access, including benchmark-member removal and purge.

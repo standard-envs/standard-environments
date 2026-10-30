@@ -106,6 +106,18 @@ def test_task_only_descriptor_uses_supported_renderer_and_existing_role() -> Non
     assert effective.machine_result_role_origin == "default"
 
 
+def test_explicit_enablement_uses_repository_defaults_without_mutating_task() -> None:
+    """An explicit enablement inherits the captured repository descriptor and role."""
+    config = task(ge={"human_review_enabled": True})
+    before = deepcopy(config)
+    repo = settings(machine_result_role="execution_integrity")
+    effective = resolve_human_review(config, repo)
+    assert effective is not None and effective.origin == "repository"
+    assert effective.descriptor == repo.defaults
+    assert effective.machine_result_role == "execution_integrity"
+    assert config == before
+
+
 def test_opt_out_is_explicit_and_conflicting_task_descriptor_is_invalid() -> None:
     """Opt-out disables inheritance while retaining explicit machine result meaning."""
     repo = settings(machine_result_role="execution_integrity")

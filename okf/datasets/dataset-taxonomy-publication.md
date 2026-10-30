@@ -749,3 +749,11 @@ Trial API projections also carry a machine-measure role. A captured
 `execution_integrity` result remains raw evidence and is excluded from leaderboard
 quality scores; leaderboard responses expose per-role coverage, and the affected
 score is null.
+
+OpenAPI contract version `0.2.0`, also reported by `/health`, introduces this
+breaking change to the community leaderboard's required `score` field: it accepts
+a number or null. Clients generated for `0.1.0` must regenerate from the current
+OpenAPI document and handle null before consuming integrity or mixed-role rounds;
+null means no comparable quality score, and `machine_measure_coverage` retains
+the role counts. The first-party web parser accepts null. The version identifies
+the contract; it does not negotiate an older response shape.

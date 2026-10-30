@@ -346,6 +346,31 @@ def test_digest_of_a_trial_carries_its_exception_grader_lines_and_a_transcript_o
     assert passed["grader_stdout_tail"] and passed["hints"] == [] and "exception" not in passed
 
 
+def test_execution_integrity_measure_stays_raw_in_facts_and_brief(api, out, capsys):
+    """A captured integrity reward keeps its role in the facts and helper brief."""
+    measure = {
+        "source": "machine",
+        "role": "execution_integrity",
+        "label": "Execution integrity",
+        "value": 1.0,
+        "status": "scored",
+        "solved": None,
+        "quality_value": None,
+        "context_origin": "captured_task",
+    }
+    api.world[f"/trials/{TRIAL_PASSED_ONCE}"]["machine_measure"] = measure
+
+    index = fetch(out, EARLY)
+    printed = plan(out, capsys)
+
+    (execution,) = facts(out, index, TASK_PASSED_ONCE)["executions"]
+    assert execution["reward"] == 1.0 and execution["passed"] is None
+    assert execution["machine_measure"] == measure
+    briefs = [Path(path).read_text() for path in printed["briefs"]]
+    brief = next(text for text in briefs if execution["execution_id"] in text)
+    assert "scored, reward 1.0, execution integrity; no numeric quality" in brief
+
+
 def test_brief_names_every_section_the_registry_and_the_evidence_rule_and_no_analyst_model(api, out, capsys):
     """Brief names every section the registry and the evidence rule and no analyst model."""
     fetch(out, EARLY, RERUN)
