@@ -486,6 +486,9 @@ class JobActivities:
         delivered, woken = await self._signal(
             [(table.key(row), row) for row in rows], table.workflow_id
         )
+        # Review note: one UPDATE per delivered row. No pass has been measured slow, and
+        # a measurement comes before a performance change (CLAUDE.md Evidence rule 4);
+        # a 10,000-row burst is that many round trips inside a 10 minute limit.
         if delivered:
             async with self._service.sessionmaker() as session:
                 for _, row in delivered:

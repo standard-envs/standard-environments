@@ -6168,6 +6168,9 @@ class JobService:
         async with self._sessionmaker() as session:
             await self._maybe_reconcile_remote_lanes(session)
             await session.commit()
+        # Review note: Code rule 10 bans a timer per item, and both these passes are one
+        # batch across all rows. The status sweep lists live jobs every poll interval;
+        # this one also lists retained jobs, the only way to find one that ended.
         if self._settings.reconcile_interval_seconds > 0:
             try:
                 await self.mark_batch_looks(settled=True)

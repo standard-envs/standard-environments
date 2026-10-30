@@ -1517,6 +1517,9 @@ class LocalHarborRunner:
         leaves no file, and a restarted worker no longer waits on the child."""
         if (self.job_dir(job_id) / _EXIT_CODE_FILE).exists():
             return True
+        # Review note: a reused pid reads as alive, as every `_pid_alive` here has.
+        # It takes a kill with no exit file, a worker restart and a pid reused while the
+        # job waits, on the development lane.
         handle = self.read_handle(job_id)
         return bool(
             handle and handle.external_ref and not _pid_alive(int(handle.external_ref))

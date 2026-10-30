@@ -23,7 +23,6 @@ from temporalio.service import RPCError
 from ge_api.analysis_targets import AnalysisStatus, AnalysisTarget
 from ge_api.db.tables import (
     Analysis,
-    AnalysisSource,
     DeletedAnalysisRun,
     UserCredential,
 )
@@ -626,18 +625,6 @@ class PluginRunActivities:
                     state=seen.state,
                     message=seen.message,
                     result=result,
-                )
-                # Comparisons waiting on this source look again.
-                await session.execute(
-                    sa.update(Analysis)
-                    .where(
-                        Analysis.analysis_id.in_(
-                            sa.select(AnalysisSource.analysis_id).where(
-                                AnalysisSource.source_analysis_id == UUID(analysis_id)
-                            )
-                        )
-                    )
-                    .values(look_at=sa.func.now())
                 )
             completed = True
         finally:
