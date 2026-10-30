@@ -2493,7 +2493,10 @@ async def test_taxonomy_backfill_cli_refuses_non_admin_before_opening_catalog(
 async def test_fork_taxonomy_backfill_cli_refuses_non_admin_before_opening_state(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """A non-admin operator exits 2 with no session opened."""
+
     def forbidden(*args: object, **kwargs: object) -> object:
+        """Fail the test if the command reaches the database."""
         pytest.fail("unauthorized fork backfill opened state")
 
     monkeypatch.setattr(cli, "session_scope", forbidden)
@@ -2511,17 +2514,21 @@ async def test_fork_taxonomy_backfill_cli_writes_only_with_apply(
     flags: list[str],
     applied: bool,
 ) -> None:
+    """`--apply` alone turns writing on, and every skipped fork is printed by id."""
     skipped = uuid4()
 
     @asynccontextmanager
     async def scope():
+        """Stand in for the session scope; the backfill itself is faked below."""
         yield object()
 
     async def ensure_user(session, user_id):
+        """Report an admin operator."""
         del session, user_id
         return type("User", (), {"is_admin": True})()
 
     async def backfill(session, *, apply):
+        """Echo the `apply` the command passed, with one fork skipped."""
         del session
         return ForkTaxonomyBackfillReport(apply, 2, (skipped,))
 

@@ -142,6 +142,7 @@ async def test_a_fork_copies_the_answer_in_force_not_the_newest_attempt(
 async def test_a_fork_of_an_unlabelled_parent_keeps_what_its_bundle_says(
     session, users, bundle_storage, tmp_path: Path
 ) -> None:
+    """With nothing to inherit, the fork adds no run and keeps its bundle's scalars."""
     parent = await _parent(session, bundle_storage, tmp_path)
 
     fork = await _fork(session, bundle_storage, parent)
@@ -210,6 +211,7 @@ async def _legacy_fork(session, storage, tmp_path: Path, name: str, **label) -> 
 async def test_the_backfill_dry_run_reports_without_writing(
     session, users, bundle_storage, tmp_path: Path
 ) -> None:
+    """Without `apply` the fork counts as selected and gains no labels or run."""
     fork = await _legacy_fork(session, bundle_storage, tmp_path, "dry")
 
     report = await backfill_fork_taxonomy(session, apply=False)
@@ -246,6 +248,7 @@ async def test_the_backfill_labels_existing_forks_once(
 async def test_the_backfill_counts_a_fork_it_cannot_label(
     session, users, bundle_storage, tmp_path: Path
 ) -> None:
+    """A fork whose parent has no labels is reported as skipped, never dropped."""
     parent = await _parent(session, bundle_storage, tmp_path)
     fork = await _fork(session, bundle_storage, parent)
 
@@ -253,6 +256,30 @@ async def test_the_backfill_counts_a_fork_it_cannot_label(
 
     assert (report.selected, report.skipped) == (1, (fork.task_id,))
     assert await task_labels(session, fork.task_id) == set()
+
+
+async def test_a_rerun_labels_a_fork_visited_before_its_unlabelled_parent(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    """Rows are read once in id order, so a child before its parent waits a pass."""
+    root = await _parent(session, bundle_storage, tmp_path)
+    middle = await _fork(session, bundle_storage, root, name="middle")
+    for attempt in range(64):
+        child = await _fork(session, bundle_storage, middle, name=f"child-{attempt}")
+        if child.task_id < middle.task_id:
+            break
+    assert child.task_id < middle.task_id
+    await label_task(session, root)
+
+    first = await backfill_fork_taxonomy(session, apply=True)
+    assert child.task_id in first.skipped
+    assert await task_labels(session, child.task_id) == set()
+
+    second = await backfill_fork_taxonomy(session, apply=True)
+    assert child.task_id not in second.skipped
+    assert await task_labels(session, child.task_id) == await task_labels(
+        session, root.task_id
+    )
 
 
 async def test_the_backfill_reads_only_the_current_registry(
