@@ -1000,6 +1000,9 @@ class LocalHarborRunner:
     @staticmethod
     def _service_channel(verifier: RoleCredentialChannel) -> RoleCredentialChannel:
         """The judge slice of *verifier*, for the task's own Compose services."""
+        # Review (PR 1303): filtered by name, so a task writing `OPENAI_API_KEY =
+        # "${HF_TOKEN}"` sends that token to its own service. Its author chose that and
+        # its verifier holds the same value, so no boundary is crossed.
         return RoleCredentialChannel(
             env={k: v for k, v in verifier.env.items() if k in SERVICE_CHANNEL_NAMES}
         )
