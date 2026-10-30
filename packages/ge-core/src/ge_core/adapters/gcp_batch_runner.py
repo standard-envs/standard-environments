@@ -2800,7 +2800,7 @@ class GcpBatchRunner:
         # disk (checked 2026-10-29).
         machine = None
         # A run group's shared type is the family to size from, never shrunk below.
-        base = str(kwargs.get("machine_type") or s.machine_type)
+        base = _cpu_machine_type(kwargs) or s.machine_type
         named = _job_named_machine_type(kwargs)
         if not named and (declared.cpus or declared.memory_mib):
             sized = sized_like(base, declared.cpus, declared.memory_mib)
@@ -2860,8 +2860,7 @@ class GcpBatchRunner:
     def _shapes(self, kwargs: dict[str, Any]) -> tuple[str, bool, dict[str, list[str]]]:
         """A new handle's CPU type, whether the job named it, and each GPU phase's
         shapes; a GPU group's decided shape is never a CPU phase's type."""
-        raw = kwargs.get("machine_type")
-        requested = str(raw) if raw and gpu_of(str(raw)) is None else None
+        requested = _cpu_machine_type(kwargs)
         try:
             shapes = {
                 phase.value: found
@@ -3736,6 +3735,12 @@ class _SizedSiblingObserver:
     async def current_placement(self) -> SettledPlacement | None:
         """Where the group sits, in this sibling's size."""
         return self._fitted(await self._inner.current_placement())
+
+
+def _cpu_machine_type(kwargs: dict[str, Any]) -> str | None:
+    """The CPU machine type *kwargs* carry; a GPU shape is never a CPU phase's type."""
+    raw = kwargs.get("machine_type")
+    return str(raw) if raw and gpu_of(str(raw)) is None else None
 
 
 def _job_named_machine_type(kwargs: dict[str, Any]) -> bool:

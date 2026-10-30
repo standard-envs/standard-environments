@@ -190,6 +190,26 @@ async def test_a_run_groups_shared_machine_type_still_resizes_a_bigger_task(
     assert request.machine_type == "n2-standard-8"
 
 
+async def test_a_group_decided_on_a_gpu_shape_still_sizes_its_cpu_siblings(
+    tmp_path, monkeypatch
+):
+    """07ab3de9: js-wt09 seeded the group on a T4 shape, and every 8-CPU sibling then
+    sized from that string, matched no family and kept the default."""
+    gpu = "n1-standard-4+nvidia-tesla-t4:1"
+    h, _ = await _launched(
+        tmp_path,
+        monkeypatch,
+        REMOTION,
+        machine_type=gpu,
+        placement_machine_type=gpu,
+        placement_candidate_index=0,
+    )
+    [request] = h.batch.requests
+    assert (
+        request.machine_type == "e2-standard-8"
+    )  # the harness family; the GPU string has none
+
+
 class _GroupAt:
     """`PlacementDecisionObserver`'s contract for a group seeded on *machine_type*:
     a start on any other shape is answered with the group's decision."""
