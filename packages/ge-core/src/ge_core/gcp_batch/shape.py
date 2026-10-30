@@ -138,10 +138,25 @@ def declared_task(task_toml: bytes | str | Mapping[str, Any]) -> DeclaredTask:
             max(number(e.get(key) or legacy_mb(e, key)) for e in (env, *verifier_envs))
         )
 
-    verifier = table("verifier")
+    def mode(verifier: Mapping[str, Any]) -> str | None:
+        """Harbor's `_resolve_mode`: the explicit mode, else separate when it has an
+        environment, else None (inherit)."""
+        if (explicit := verifier.get("environment_mode")) is not None:
+            return str(explicit)
+        return "separate" if isinstance(verifier.get("environment"), Mapping) else None
+
+    root_verifier = table("verifier")
+
+    def builds(step: Mapping[str, Any] | None) -> bool:
+        """Whether one verify pass runs separate in an environment it must build."""
+        own = table("verifier", root=step) if step is not None else {}
+        if (mode(own) or mode(root_verifier) or "shared") != "separate":
+            return False
+        found = (own.get("environment"), root_verifier.get("environment"), env)
+        return not next(e for e in found if isinstance(e, Mapping)).get("docker_image")
+
     return DeclaredTask(
-        builds_verifier=verifier.get("environment_mode") == "separate"
-        and not table("environment", root=verifier).get("docker_image"),
+        builds_verifier=any(builds(st) for st in steps) if steps else builds(None),
         cpus=largest("cpus"),
         memory_mib=largest("memory_mb"),
         storage_mib=largest("storage_mb"),

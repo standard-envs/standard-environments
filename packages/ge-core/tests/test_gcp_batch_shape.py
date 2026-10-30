@@ -603,6 +603,29 @@ def test_a_built_verifier_phase_gets_four_times_its_image_bytes():
     assert boot_disk_gb(task, images, default=50, cap=500) == 82
 
 
+def test_a_verifier_environment_without_a_mode_is_built_like_harbor_infers():
+    """Harbor treats a declared [verifier.environment] with no mode as separate."""
+    task = declared_task(DIFFUSIONDPO.replace(b'environment_mode = "separate"\n', b""))
+    assert task.builds_verifier
+
+
+def test_a_step_with_its_own_separate_verifier_is_built():
+    """A [[steps]] verifier that sets its own environment builds on the grader VM."""
+    task = declared_task(
+        b"""
+[environment]
+docker_image = "env:1"
+[[steps]]
+name = "one"
+[steps.verifier]
+environment_mode = "separate"
+[steps.verifier.environment]
+build_timeout_sec = 300.0
+"""
+    )
+    assert task.builds_verifier
+
+
 def test_a_prebuilt_verifier_keeps_twice_its_image_bytes():
     """A verifier that is only pulled adds no build output to the disk."""
     task = declared_task(
