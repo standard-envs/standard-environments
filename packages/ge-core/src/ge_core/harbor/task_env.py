@@ -18,9 +18,11 @@ from ge_core.models.credential import (
     PROVIDER_CREDENTIAL_ENV_NAMES,
 )
 from ge_core.models.job_env import JOB_ENV_SELECTOR_NAMES
+from ge_core.ports.gateway_route import GATEWAY_PROTOCOL_DEFINITIONS
 
 __all__ = [
     "JUDGE_FILL_NAMES",
+    "SERVICE_CHANNEL_NAMES",
     "RequiredVar",
     "job_required_host_vars",
     "required_host_vars",
@@ -37,6 +39,13 @@ JUDGE_FILL_NAMES: frozenset[str] = (
     | PROVIDER_CREDENTIAL_ENV_NAMES
     | {file.path_env for file in AGENT_CREDENTIAL_FILES}
 ) - {JUDGE_SELECTOR}
+
+#: What a task's own Compose services may receive: the run's judge and its route.
+SERVICE_CHANNEL_NAMES: frozenset[str] = (
+    JUDGE_FILL_NAMES
+    | {JUDGE_SELECTOR}
+    | {channel.base_url_env for channel in GATEWAY_PROTOCOL_DEFINITIONS.values()}
+)
 
 
 @dataclass(frozen=True)

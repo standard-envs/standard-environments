@@ -594,6 +594,15 @@ which runs the same `LocalHarborRunner`) now fill those names in `_credential_ch
   `REWARDKIT_JUDGE`) is set to the empty string under the task's own key, through the
   channel's explicit `blank` list. Undeclared names are never emptied. Harbor skips
   a task key the job-level `verifier.env` already holds, so its preflight passes.
+- A task's own Compose services get the run's judge through a third channel. Its
+  names are `SERVICE_CHANNEL_NAMES` (the fill names, the selector and the gateway base
+  URLs), taken from the verifier channel. The owner-only file stays in place while
+  Harbor runs, and only its path enters Harbor's environment (`GE_SERVICE_CHANNEL`).
+  `GuardedDockerEnvironment` adds the values to `docker compose`'s own environment,
+  so Compose substitutes one wherever the task's file writes `${NAME}`: `environment:`,
+  `command` and `build.args`, in any service, `main` included. Harbor's process
+  environment, `[environment.env]` and the commands Harbor runs in `main` do not hold
+  them unless the task's own file puts one in `main`, which nothing refuses.
 - A saved task secret (`TASK_SECRETS`, first row Hugging Face to `HF_TOKEN`) is
   resolved at launch. The worker reads each task's `task.toml`, asks
   `resolve_task_secrets` for the registry variables it requires, and fills

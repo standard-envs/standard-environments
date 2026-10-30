@@ -1057,6 +1057,7 @@ def test_r24a_supervisor_argv_surface_is_frozen_and_selector_free() -> None:
         "--config",
         "--agent-channel",
         "--verifier-channel",
+        "--service-channel",
         "--runtime-config",
         "--ephemeral",
         "--runtime-state",
