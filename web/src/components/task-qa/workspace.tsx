@@ -170,9 +170,9 @@ export function TaskQaWorkspace({
       });
       if (fromAnalyze && benchmarkId) forgetQaAnalyzeSelection(identity.userId, benchmarkId);
       // The picker lists the new row at once; the refetch below replaces this page.
-      client.setQueryData<typeof history.data>(historyKey, (data) => data && {
+      client.setQueryData<typeof history.data>(historyKey, (data) => data ? {
         ...data, pages: data.pages.map((page, index) => index ? page : { ...page, items: [row, ...page.items] }),
-      });
+      } : { pages: [{ items: [row], next_offset: null }], pageParams: [0] });
       select(row.session_id);
       setPrecreate(null);
       setContextNotice(notice);

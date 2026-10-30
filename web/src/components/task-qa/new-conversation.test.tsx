@@ -68,6 +68,28 @@ it("opens a new conversation from New and selects it before history refreshes", 
   expect(picker).toHaveValue("fresh");
 });
 
+/** A conversation started before history arrives still has its row in the picker. */
+it("lists a conversation created before history loaded", async () => {
+  serveBenchmark(async () => { throw new Error("no handoff"); });
+  let release!: () => void;
+  const loaded = new Promise<void>((done) => { release = done; });
+  const served = vi.mocked(qa.qaRequest).getMockImplementation()!;
+  vi.mocked(qa.qaRequest).mockImplementation(async (path, ...args) => {
+    if (path.startsWith("/sessions?")) await loaded;
+    return served(path, ...args);
+  });
+  const user = userEvent.setup();
+  mount("benchmark");
+  await user.click(screen.getByRole("button", { name: "Task QA" }));
+  await user.click(await screen.findByRole("button", { name: "New" }));
+  try {
+    await waitFor(() => expect(created()).toHaveLength(1));
+    const picker = screen.getByRole("combobox", { name: "Conversation history" });
+    await waitFor(() => expect(picker).toHaveValue("fresh"));
+    expect(within(picker).getByRole("option", { name: "New conversation" })).toBeInTheDocument();
+  } finally { release(); }
+});
+
 it("keeps New enabled for a refused handoff and offers to start without it", async () => {
   await analyzePreview();
   serveBenchmark(async () => { throw new Error(REFUSAL); });

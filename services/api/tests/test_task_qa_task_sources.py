@@ -1,5 +1,6 @@
 """Task QA reads the exact selected execution's immutable task bytes."""
 
+import asyncio
 import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -526,6 +527,34 @@ async def test_jobs_sharing_a_manifest_stage_it_once(arms, bundle_storage, monke
     assert [row["grader_files"] for row in index] == [index[0]["grader_files"]] * 2
     paths = [entry.path for entry in entries]
     assert len(paths) == len(set(paths))
+
+
+async def test_distinct_manifests_are_read_together(arms, bundle_storage, monkeypatch):
+    """A selection's manifests overlap, so preparation pays no serial read per task."""
+    tools, task, *_ = arms
+    source = {"task_id": str(task.task_id), "revision_id": None, "task_digest": None}
+    sources = [
+        {**source, "job_id": str(uuid4()), "manifest_digest": f"sha256:{digit * 64}"}
+        for digit in "ab"
+    ]
+    monkeypatch.setattr(
+        skill_refinement, "task_sources", AsyncMock(return_value=sources)
+    )
+    reading = set()
+    both = asyncio.Event()
+
+    async def grader_files(_storage, manifest):
+        reading.add(manifest)
+        if len(reading) == len(sources):
+            both.set()
+        await asyncio.wait_for(both.wait(), timeout=1)
+        return []
+
+    monkeypatch.setattr(skill_refinement, "_grader_files", grader_files)
+
+    _, index = await _grader_packet(tools, bundle_storage)
+
+    assert len(index) == len(sources)
 
 
 async def test_a_manifest_missing_from_storage_is_recorded_and_does_not_refuse(

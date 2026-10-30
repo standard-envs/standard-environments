@@ -17,6 +17,7 @@ from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.analysis_targets import AnalysisStatus
+from ge_api.async_tasks import gather_without_cancelling
 from ge_api.db.tables import Analysis, CustomBenchmark, RepoBenchmark, SkillOverlay
 from ge_api.db.tables.skill_refinements import SkillActivation, SkillRefinement
 from ge_api.db.tables.task_qa import TaskQaProposal, TaskQaSession, TaskQaTurn
@@ -602,6 +603,9 @@ async def _collect_refinement_evidence(
         if context.get("trial_ids") is not None
         else None,
     )
+    # Review (PR 1301), declined: the owner asked for grader logic here, and the packet
+    # already gives this runner task-authored text (test-stdout, trajectories), so
+    # graders add no new trust boundary. `solution/` stays out.
     entries.extend(await _task_grader_entries(db, storage, principal, context))
     baseline = await load_skill_overlay(db, principal, row.base_overlay_id)
     baseline_entries = await read_manifest(storage, baseline.manifest_digest)
@@ -712,12 +716,18 @@ async def _task_grader_entries(
     entries: list[LayerEntry] = []
     folders: dict[str | None, str | None] = {}
     index: list[dict[str, Any]] = []
-    for source in await task_sources(db, principal, context):
+    sources = await task_sources(db, principal, context)
+    manifests = list(dict.fromkeys(source["manifest_digest"] for source in sources))
+    reads = await gather_without_cancelling(
+        [_grader_files(storage, manifest) for manifest in manifests]
+    )
+    for manifest, found in zip(manifests, reads, strict=True):
+        if isinstance(found, BaseException):
+            raise found
+        folders[manifest] = _grader_folder(manifest) if found is not None else None
+        entries.extend(found or ())
+    for source in sources:
         manifest = source["manifest_digest"]
-        if manifest not in folders:
-            found = await _grader_files(storage, manifest)
-            folders[manifest] = _grader_folder(manifest) if found is not None else None
-            entries.extend(found or ())
         folder = folders[manifest]
         index.append(
             {
@@ -1303,6 +1313,8 @@ async def analysis_trace_entries(
     prefix = run_files(analysis.analysis_id) + "traces/"
     entries: list[LayerEntry] = []
     try:
+        # Review (PR 1301): pairing needs the whole list, and it stays small; 40 recent
+        # plugin runs kept at most 34 trace files.
         names = [name async for name in store.names(prefix)]
         for name in _without_paired_natives(names, prefix):
             relative = name.removeprefix(prefix)
