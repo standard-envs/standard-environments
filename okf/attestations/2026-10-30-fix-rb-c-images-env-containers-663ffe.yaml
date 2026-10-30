@@ -1,0 +1,70 @@
+- note: "okf/architectures/task-qa.md"
+  by: "claude/rb-c-images-env-containers"
+  at: "2026-10-30T14:55:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for runtime_image_references, runtime_index, pending_publish_hold, replacement_images, sandbox_images, registry_image_bindings and honours_digest_pin (0 hits); did not read the rest."
+  details: "Named only because governed sources changed (replacement images, runtime index stamp)."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/rb-c-images-env-containers"
+  at: "2026-10-30T14:55:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for runtime_image_references, runtime_index, pending_publish_hold, replacement_images, sandbox_images, registry_image_bindings and honours_digest_pin (0 hits); did not read the rest."
+  details: "Named only because governed sources changed (replacement images, runtime index stamp)."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/rb-c-images-env-containers"
+  at: "2026-10-30T14:55:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for runtime_image_references, runtime_index, pending_publish_hold, replacement_images, sandbox_images, registry_image_bindings and honours_digest_pin (0 hits); did not read the rest."
+  details: "Named only because governed sources changed (replacement images, runtime index stamp)."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/rb-c-images-env-containers"
+  at: "2026-10-30T14:55:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for runtime_image_references, runtime_index, pending_publish_hold, replacement_images, sandbox_images, registry_image_bindings and honours_digest_pin (0 hits); did not read the rest."
+  details: "Named only because governed sources changed (replacement images, runtime index stamp)."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/rb-c-images-env-containers"
+  at: "2026-10-30T14:55:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for runtime_image_references, runtime_index, pending_publish_hold, replacement_images, sandbox_images, registry_image_bindings and honours_digest_pin (0 hits); did not read the rest."
+  details: "Named only because governed sources changed (replacement images, runtime index stamp)."
+- note: "okf/architectures/task-orgs.md"
+  by: "claude/rb-c-images-env-containers"
+  at: "2026-10-30T14:55:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for runtime_image_references, runtime_index, pending_publish_hold, replacement_images, sandbox_images, registry_image_bindings and honours_digest_pin (0 hits); did not read the rest."
+  details: "Named only because governed sources changed (replacement images, runtime index stamp)."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/rb-c-images-env-containers"
+  at: "2026-10-30T14:55:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for runtime_image_references, runtime_index, pending_publish_hold, replacement_images, sandbox_images, registry_image_bindings and honours_digest_pin (0 hits); did not read the rest."
+  details: "Named only because governed sources changed (replacement images, runtime index stamp)."
+- note: "okf/runbooks/dataset-image-readiness.md"
+  by: "claude/rb-c-images-env-containers"
+  at: "2026-10-30T14:55:51Z"
+  kind: reread
+  status: pass
+  method: "Read the added paragraphs against jobs.replacement_images, sandbox.honours_digest_pin, registry_image_bindings, RUNTIME_INDEX_REVISION in the backfill, and COMPANIONS; the rest of each note was not re-read."
+  details: "Replacements recompute images; pins must be honoured; index revision stamp; cargo and node-gyp companion hosts."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/rb-c-images-env-containers"
+  at: "2026-10-30T14:55:51Z"
+  kind: reread
+  status: pass
+  method: "Read the added paragraphs against jobs.replacement_images, sandbox.honours_digest_pin, registry_image_bindings, RUNTIME_INDEX_REVISION in the backfill, and COMPANIONS; the rest of each note was not re-read."
+  details: "Replacements recompute images; pins must be honoured; index revision stamp; cargo and node-gyp companion hosts."
+- note: "okf/architectures/source-build-network.md"
+  by: "claude/rb-c-images-env-containers"
+  at: "2026-10-30T14:55:51Z"
+  kind: reread
+  status: pass
+  method: "Read the added paragraphs against jobs.replacement_images, sandbox.honours_digest_pin, registry_image_bindings, RUNTIME_INDEX_REVISION in the backfill, and COMPANIONS; the rest of each note was not re-read."
+  details: "Replacements recompute images; pins must be honoured; index revision stamp; cargo and node-gyp companion hosts."
