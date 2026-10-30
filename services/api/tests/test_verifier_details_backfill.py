@@ -82,6 +82,7 @@ async def _stored_trial(
     reason: str | None = None,
     config: dict | None = None,
 ) -> Trial:
+    """A stored trial; *reason* and *config* shape it as a regrade's ingest wrote it."""
     job_id = uuid4()
     session.add(
         JobSubmission(

@@ -68,3 +68,24 @@
   status: unknown
   method: "Dependency-only: named because run-submission.md changed. Searched each body for _shipped_trial_digest, fingerprint, symlink, manifest version and put_run_tree; none states how a shipped link is digested. The notes were not re-read in full."
   details: "No claim in these notes moves with this change."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/fix-rb-d-verifier-no-reward"
+  at: "2026-10-30T16:34:47Z"
+  kind: reread
+  status: pass
+  method: "Read the regrade sentences against batch_evidence._finished_grade and inspect_batch_runs, results.py's stdout branch and attempt_outcome.classify_grader_attestation. The rest of each note was not re-read."
+  details: "Only a trial that finished grading keeps its criteria; an unfinished regrade trial names its failure from stdout; an ordinary failed phase is never relabelled from it."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/fix-rb-d-verifier-no-reward"
+  at: "2026-10-30T16:34:47Z"
+  kind: reread
+  status: pass
+  method: "Read the regrade sentences against batch_evidence._finished_grade and inspect_batch_runs, results.py's stdout branch and attempt_outcome.classify_grader_attestation. The rest of each note was not re-read."
+  details: "Only a trial that finished grading keeps its criteria; an unfinished regrade trial names its failure from stdout; an ordinary failed phase is never relabelled from it."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/fix-rb-d-verifier-no-reward"
+  at: "2026-10-30T16:34:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because test_jobs_api.py changed. Searched for regrade and evidence; the note covers WorkOS setup only and was not re-read."
+  details: "No claim in this note moves with this change."

@@ -329,6 +329,16 @@ def _job_reason(handle: GcpBatchHandle, job_dir: TaskPath) -> _Reason | None:
     return "batch_regrade_agent_elsewhere" if regrade else None
 
 
+def _finished_grade(result: dict[str, Any] | None) -> bool:
+    """Whether a grader trial's record holds a grade: it raised nothing and has a
+    verifier result; the tree may be honest and still be incomplete."""
+    return (
+        result is not None
+        and not result.get("exception_info")
+        and isinstance(result.get("verifier_result"), dict)
+    )
+
+
 def _graded_in_place_reason(trial: TaskPath) -> _Reason | None:
     """Why a trial graded in place is not attested: only a missing record. Like a
     local trial, its own record carries agent errors, which attempt_outcome scores."""
@@ -343,14 +353,7 @@ def _trial_reason[P: TaskPath](
     expected_task_digests: frozenset[str] | None = None,
 ) -> _Reason | None:
     """Why *grader_trial* regrades none of *agent_trials*, or None when it does."""
-    result = _read_json(grader_trial / "result.json")
-    if (
-        result is None
-        or result.get("exception_info")
-        or not isinstance(result.get("verifier_result"), dict)
-    ):
-        # A grader trial that raised, or never produced a verifier result, has
-        # no reward to attest; the tree may be honest and still be incomplete.
+    if not _finished_grade(_read_json(grader_trial / "result.json")):
         return "batch_grader_incomplete"
     lock = _read_json(grader_trial / "lock.json")
     if lock is None:
@@ -468,10 +471,12 @@ def inspect_batch_runs(
             )
             continue
         if regrade:
-            # Nothing here can vouch for the source job's agent phase; the grader's
-            # files are this job's own, so they are read and the reason says so.
+            # Nothing here can vouch for the source job's agent phase, but a finished
+            # grade is this job's own, so its files are read and the reason says so.
             classified[trial_id] = FilesystemEvidence(
-                "invalid", "batch_regrade_agent_elsewhere", True
+                "invalid",
+                "batch_regrade_agent_elsewhere",
+                _finished_grade(_read_json(trial_dir / "result.json")),
             )
             continue
         reason = (

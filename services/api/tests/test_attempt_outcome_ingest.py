@@ -1276,9 +1276,8 @@ async def test_a_batch_grader_refused_a_judge_model_names_it_and_is_not_retryabl
 async def test_a_regrade_only_job_fails_with_the_graders_own_reason(
     session, users
 ) -> None:
-    """Job 8228b53f (2026-10-30): a regrade-only job is stamped `invalid` /
-    `batch_phase_not_succeeded`; the grader's stdout, not Harbor's
-    RewardFileNotFoundError, must reach the attempt failure."""
+    """Job 8228b53f (2026-10-30): the grader's stdout, not Harbor's
+    RewardFileNotFoundError, reaches the attempt failure of an unscored regrade."""
     from pathlib import Path
 
     from ge_api.services.results import _TrialEvidence
@@ -1297,7 +1296,7 @@ async def test_a_regrade_only_job_fails_with_the_graders_own_reason(
         result,
         submitted_by="dev-admin",
         _evidence=_TrialEvidence(
-            reason="batch_phase_not_succeeded",
+            reason="batch_regrade_agent_elsewhere",
             authority="invalid",
             verifier_stdout=stdout,
         ),

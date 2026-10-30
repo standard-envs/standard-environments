@@ -501,10 +501,9 @@ def _not_scored_failure(verifier_stdout: str) -> AttemptFailure:
 def classify_grader_attestation(
     reason: str | None, *, verifier_stdout: str | None = None, scored: bool = False
 ) -> AttemptFailure | None:
-    """A Batch grader attested incomplete never scored: the attempt failed in
-    the verifier phase. Its retained stdout, when readable, names why. A regrade-only
-    job is never attested, so an unscored one is read the same way."""
-    if reason in ("batch_phase_not_succeeded", "batch_regrade_agent_elsewhere"):
+    """A grader attested incomplete, or an unscored regrade, failed in the verifier
+    phase; its retained stdout, when readable, names why."""
+    if reason == "batch_regrade_agent_elsewhere":
         if not scored and verifier_stdout and verifier_stdout.strip():
             return _not_scored_failure(verifier_stdout)
         return None

@@ -1270,7 +1270,7 @@ def test_a_regrade_failure_carries_the_graders_own_reason(
 
     stdout = (_REGRADE_STDOUT / f"{name}.txt").read_text()
     failure = classify_grader_attestation(
-        "batch_phase_not_succeeded", verifier_stdout=stdout
+        "batch_regrade_agent_elsewhere", verifier_stdout=stdout
     )
 
     assert failure is not None
@@ -1280,13 +1280,24 @@ def test_a_regrade_failure_carries_the_graders_own_reason(
 
 
 def test_a_regrade_with_no_stdout_names_nothing() -> None:
+    """A regrade that printed nothing has no reason to report; Harbor's error stands."""
     from ge_core.harbor.attempt_outcome import classify_grader_attestation
 
-    assert classify_grader_attestation("batch_phase_not_succeeded") is None
-    assert (
-        classify_grader_attestation("batch_phase_not_succeeded", verifier_stdout=" \n")
-        is None
+    reason = "batch_regrade_agent_elsewhere"
+    assert classify_grader_attestation(reason) is None
+    assert classify_grader_attestation(reason, verifier_stdout=" \n") is None
+
+
+def test_a_failed_phase_outside_a_regrade_names_nothing_from_stdout() -> None:
+    """Codex, PR 1299: only a regrade's stdout names a failure; an ordinary failed phase
+    is not relabelled from whatever partial output it left."""
+    from ge_core.harbor.attempt_outcome import classify_grader_attestation
+
+    failure = classify_grader_attestation(
+        "batch_phase_not_succeeded", verifier_stdout="partial output\n"
     )
+
+    assert failure is None
 
 
 def test_a_scored_regrade_is_no_failure_whatever_its_stdout_says() -> None:

@@ -42,9 +42,7 @@ def test_a_version_three_manifest_still_reads() -> None:
         sort_keys=True,
     ).encode()
 
-    assert decode_layer_manifest(raw) == (
-        _file("a").__class__("a", DIGEST, 3, False, 0o755),
-    )
+    assert decode_layer_manifest(raw) == (_file("a"),)
 
 
 def test_a_file_link_round_trips_as_version_four() -> None:

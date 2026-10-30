@@ -257,6 +257,10 @@ def retained_evidence_validator(
         # rule is that a finished run with results is valid, attested or not, and
         # legacy rows carry no digest. The tree is read by the digest its row names,
         # and protected projections are excluded by the caller.
+        # Review (Codex, PR 1299): `regrade` is a scored regrade, and each row stamped
+        # before its own reason existed is a succeeded job's (241 of 241, 2026-10-30;
+        # the 69 failed ones are unscored). The score from this tree already counts, so
+        # its criteria claim no more than the row does.
         stored_attests = regrade or authority in ATTESTED_AUTHORITIES
         return lambda: stored_attests
 

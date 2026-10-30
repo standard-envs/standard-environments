@@ -3623,6 +3623,7 @@ async def test_agent_retry_excludes_non_harbor_job_kinds(
 async def _failed_grading_source(
     client, api_app, session, task, tmp_path, *, suffix: str, prepare=None
 ):
+    """A failed job with a retained trial; *prepare* edits it before it ships."""
     _with_meter(api_app, tmp_path, max_job_usd=None)
     created = await client.post(
         "/jobs",
@@ -6571,6 +6572,7 @@ async def test_a_shipped_trial_with_a_file_link_digests_as_the_worker_rehashes_i
     rebuilt folder; a link must read the same to both, or the regrade is refused."""
 
     def link_a_file(trial_dir: Path) -> None:
+        """Leave a relative file link in the trial's artifacts."""
         (trial_dir / "artifacts" / "bin").mkdir()
         (trial_dir / "artifacts" / "bin" / "tool").write_text("#!/bin/sh\n")
         (trial_dir / "artifacts" / "tool").symlink_to("bin/tool")

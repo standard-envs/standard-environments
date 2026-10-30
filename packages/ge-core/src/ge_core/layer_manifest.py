@@ -196,6 +196,8 @@ def layered_source(source: Path, *, resolve_links: bool = False) -> LayeredSourc
             paths.append((relative, target))
             # A link stays one only where its text lands on its target: crossing a
             # directory link, which no tree keeps, would dangle once materialised.
+            # Review (Codex, PR 1299): a link to a link ships as bytes too, the right
+            # content and what every link did before v4; only a tracked chain notices.
             text = os.readlink(path)
             landing = posixpath.normpath(
                 posixpath.join(posixpath.dirname(relative), text)

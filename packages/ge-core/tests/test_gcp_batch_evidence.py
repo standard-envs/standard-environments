@@ -379,10 +379,14 @@ def test_the_local_chain_never_sees_a_batch_tree(tmp_path: Path) -> None:
     assert local.authority == "legacy_unverified"
 
 
-def _regrade_only(tmp_path: Path) -> Tree:
+def _regrade_only(tmp_path: Path, trial_result: dict | None = None) -> Tree:
     """A regrade-only job as `_submit_grading_only` writes it (job 6337fb22): the agent
     record holds only the source digest, and no agent phase ran under this job."""
     tree = Tree(tmp_path)
+    if trial_result is not None:
+        trial = tree.grader_out / f"trial-{tree.grader_trial_id.hex[:8]}"
+        record = {"id": str(tree.grader_trial_id), **trial_result}
+        (trial / "result.json").write_text(json.dumps(record))
     tree.write_handle(
         regrade_source_job_id=uuid4(),
         agent=PhaseRecord(output_digest="sha256:" + "9" * 64),
@@ -395,6 +399,22 @@ def test_a_regrade_only_job_carries_its_grader_evidence(tmp_path: Path) -> None:
     """The grader phase proves out, so its per-criterion sidecars are readable."""
     assert _regrade_only(tmp_path).inspect() == FilesystemEvidence(
         "invalid", "batch_regrade_agent_elsewhere", True
+    )
+
+
+def test_a_regrade_trial_that_never_graded_reads_no_sidecars(tmp_path: Path) -> None:
+    """Codex, PR 1299: the phase succeeds while a trial raises (job 8228b53f), and that
+    trial's partial files are not a grade."""
+    tree = _regrade_only(
+        tmp_path,
+        {
+            "exception_info": {"exception_type": "RewardFileNotFoundError"},
+            "verifier_result": None,
+        },
+    )
+
+    assert tree.inspect() == FilesystemEvidence(
+        "invalid", "batch_regrade_agent_elsewhere", False
     )
 
 
