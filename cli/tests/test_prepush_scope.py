@@ -848,7 +848,7 @@ def test_a_helper_no_test_imports_adds_no_tests(
 def test_a_reader_of_another_infra_file_is_not_a_folder_reader(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`ROOT / "infra" / "x" / "y.py"` reads one file; `ROOT / "infra"` reads the tree."""
+    """`ROOT / "infra" / "x" / "y.py"` reads a file; `ROOT / "infra"` reads the tree."""
     monkeypatch.chdir(tmp_path)
     files = {
         "cli/tests/test_sibling.py": 'FILE = ROOT / "infra" / "litellm" / "x.py"\n',
