@@ -5,3 +5,10 @@
   status: pass
   method: "Read the Credential Scoping item against local_runner._credential_channels, _service_channel and guarded_environment._compose_env_vars, and the docker compose config result on beast showing substitution into command, build.args and environment."
   details: "The note no longer says only environment: receives a judge name, and names main as a holder when the task's own file writes one there."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/rb-sim-service-channel"
+  at: "2026-10-30T18:39:17Z"
+  kind: reread
+  status: pass
+  method: "Read the phase-scoped credentials row against guarded_environment._compose_env_vars and the docker compose config result on beast; searched this PR's diff and the OKF notes for the remaining environment-only wording and found this row alone."
+  details: "The row no longer says a service receives only the names in its environment: block."
