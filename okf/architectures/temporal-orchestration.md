@@ -434,10 +434,18 @@ housekeeping Schedule no row names, so a sweep the settings turn off stops.
 The batch status sweep wakes what changes with no event, in this order: plugin runs and Task QA
 sessions whose people or credential lost access (`mark_revoked_runs`, which repeats each poll's
 own check), running local rows whose supervisor wrote its exit code or died without one
-(`mark_exited_supervisors`), live Batch jobs whose listing shows status events their handle has
-not seen, and the oldest placement-held row of each run group (`held_heads`; a head that places
-wakes the next one). Access and local exits come first so a Batch outage cannot delay them. The
-sweep lists only live Batch states, and lists nothing when no Batch row is running.
+(`mark_exited_supervisors`), open plugin and Task QA workflows whose row a delete removed
+(`wake_deleted_rows`, one visibility listing of this deployment's control queue, since an analysis
+delete leaves a tombstone but a benchmark delete cascades its Task QA rows away), live Batch jobs
+whose listing shows status events their handle has not seen, and the oldest placement-held row of
+each run group (`held_heads`; a head that places wakes the next one). The first three come before
+Batch so an outage there cannot delay them. The sweep lists only live Batch states, and lists
+nothing when no Batch row is running.
+
+A plugin run or Task QA generation only waits while its row is live: `queued`, or `starting` and
+`running`. Events and the Cloud Run reconcile match only those rows, so a poll that finds a row
+past them, or gone, cancels the execution and ends the wait, and `finish` raises until Cloud Run
+reports the stop, retried by Temporal.
 
 A local supervisor's exit normally skips the sweep: the waiter thread `LocalHarborRunner` starts at
 launch sets `look_at` and signals the workflow at once (`watch_supervisors`, which reads the default

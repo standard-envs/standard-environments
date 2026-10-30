@@ -183,6 +183,7 @@ async def test_the_sweep_stops_lost_access_before_it_calls_batch() -> None:
         return len(ids)
 
     activities.wake = wake
+    activities.wake_deleted_rows = AsyncMock(return_value=0)
     with pytest.raises(ConnectionError):
         await activities.sweep_batch_status()
     assert calls == [([run], PLUGIN_RUNS), ([conversation], TASK_QA), ([local], JOBS)]
@@ -526,8 +527,10 @@ async def test_stop_racing_with_launch_cancels_the_returned_execution(
 
 async def test_stop_after_launch_is_cancelled_by_poll(sessions, store, tmp_path):
     """Stop fences a starting container even after its execution was persisted."""
+    from ge_core.adapters.cloud_run_jobs import ExecutionState
+
     session_id = await seed_conversation(sessions, store)
-    jobs, secrets = FakeJobs(), FakeSecrets()
+    jobs, secrets = FakeJobs(ExecutionState.RUNNING), FakeSecrets()
     activities = TaskQaActivities(
         _deps(sessions, store, tmp_path, jobs, secrets),
         None,
@@ -540,8 +543,9 @@ async def test_stop_after_launch_is_cancelled_by_poll(sessions, store, tmp_path)
     async with sessions() as db, db.begin():
         row = await db.get(TaskQaSession, session_id)
         row.status, row.token_hash = "idle", None
-    await activities.poll(str(session_id), 1, execution)
+    seen = await activities.poll(str(session_id), 1, execution)
     assert jobs.cancelled == [execution]
+    assert seen.state is ExecutionState.CANCELLED
     assert await activities.launch(str(session_id), 1) == ""
     assert len(jobs.runs) == 1
 

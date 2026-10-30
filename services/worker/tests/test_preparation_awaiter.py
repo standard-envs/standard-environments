@@ -480,8 +480,10 @@ async def test_each_dispatcher_pass_starts_awaiters_with_use_existing(lane) -> N
     )  # type: ignore[arg-type]
     await activities.start_awaiters()
     await activities.start_awaiters()
+    # Deployments on one namespace each wait on their own row, from their own queue.
+    assert DEPLOYMENT in starts[0][0]
     expected = (
-        awaiter_workflow_id(lane.request.workflow_id),
+        awaiter_workflow_id(DEPLOYMENT, lane.request.workflow_id),
         WorkflowIDConflictPolicy.USE_EXISTING,
     )
     assert starts == [expected, expected]
@@ -528,7 +530,7 @@ async def test_the_awaiter_restarts_once_after_its_backoff_then_settles() -> Non
                 AwaiterInput(
                     workflow_id="runner-image/v2/x", kind="runner_image", run_id="run-1"
                 ),
-                id=awaiter_workflow_id("runner-image/v2/x"),
+                id=awaiter_workflow_id(DEPLOYMENT, "runner-image/v2/x"),
                 task_queue=queue,
             )
     assert result == "ready"

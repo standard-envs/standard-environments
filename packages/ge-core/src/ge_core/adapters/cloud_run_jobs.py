@@ -62,6 +62,14 @@ class CloudRunJobError(RuntimeError):
     """The API refused a call, named by its status and message."""
 
 
+class ExecutionListing(Protocol):
+    """What a reconcile reads of Cloud Run."""
+
+    async def executions(self, wanted: Collection[str]) -> dict[str, ExecutionView]:
+        """The *wanted* executions the job still lists."""
+        ...
+
+
 class _Session(Protocol):
     """The part of `google.auth.transport.requests.AuthorizedSession` this uses."""
 

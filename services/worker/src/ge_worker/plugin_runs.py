@@ -49,6 +49,7 @@ from ge_api.services.deleted_analysis_trees import remember_deleted_analysis_tre
 from ge_api.services.plugin_results import file_plugin_result
 from ge_api.services.plugin_runs import parties_active, queued_run_refusal
 from ge_core.adapters.cloud_run_jobs import (
+    ExecutionListing,
     ExecutionState,
     ExecutionView,
     LaunchRecorder,
@@ -106,8 +107,8 @@ def plugin_run_workflow_id(analysis_id: UUID | str) -> str:
     return f"plugin-run/{analysis_id}"
 
 
-class _Jobs(Protocol):
-    """The part of `CloudRunJobs` a run uses."""
+class _Jobs(ExecutionListing, Protocol):
+    """The part of `CloudRunJobs` a run and the reconcile use."""
 
     async def run(
         self, env: dict[str, str], *, timeout_seconds: int, record: LaunchRecorder
@@ -531,8 +532,9 @@ class PluginRunActivities:
         if view is None:
             return Seen(state=ExecutionState.FAILED, message="the execution is gone")
         if stop and view.state is ExecutionState.RUNNING:
+            # No event reaches a row past `queued`: `finish` waits out the stop.
             await deps.jobs.cancel(execution)
-            return Seen(state=ExecutionState.RUNNING)
+            return Seen(state=ExecutionState.CANCELLED)
         return Seen(state=view.state, message=view.message)
 
     @activity.defn(name="plugin_run_finish")

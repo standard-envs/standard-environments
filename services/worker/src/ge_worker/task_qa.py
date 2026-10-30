@@ -225,6 +225,9 @@ class TaskQaActivities:
         if stop:
             await self.deps.jobs.cancel(execution)
         view = await self.deps.jobs.get(execution)
+        if stop and view is not None and view.state is ExecutionState.RUNNING:
+            # No event reaches a row past `running`: `finish` waits out the stop.
+            return Seen(state=ExecutionState.CANCELLED, message=view.message)
         return Seen(
             state=view.state if view else ExecutionState.FAILED,
             message=view.message if view else "Conversation runtime is gone",

@@ -345,7 +345,8 @@ async def test_a_launch_after_a_cancel_starts_nothing(
 async def test_a_poll_stops_an_execution_its_launcher_cancelled(
     sessions, store, tmp_path
 ) -> None:
-    """Cancel marks the row; the next look cancels the running execution."""
+    """Cancel marks the row; the look cancels the execution and ends the wait, since no
+    event reaches a row past `queued` and `finish` waits out the stop."""
     analysis_id = await _seed(sessions, store, status=AnalysisStatus.CANCELLED)
     jobs = FakeJobs(ExecutionState.RUNNING)
     activities = PluginRunActivities(
@@ -354,7 +355,7 @@ async def test_a_poll_stops_an_execution_its_launcher_cancelled(
 
     seen = await activities.poll(str(analysis_id), EXECUTION)
 
-    assert seen.state is ExecutionState.RUNNING
+    assert seen.state is ExecutionState.CANCELLED
     assert jobs.cancelled == [EXECUTION]
 
 
@@ -383,7 +384,7 @@ async def test_a_poll_stops_an_execution_whose_analysis_was_filed(
 
     seen = await activities.poll(str(analysis_id), EXECUTION)
 
-    assert seen.state is ExecutionState.RUNNING
+    assert seen.state is ExecutionState.CANCELLED
     assert jobs.cancelled == [EXECUTION]
 
 

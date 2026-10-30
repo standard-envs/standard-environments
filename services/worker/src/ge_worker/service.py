@@ -161,7 +161,7 @@ from ge_api.services.trial_policy import completed_graded_run
 from ge_api.settings import get_api_settings, resolved_catalog_keys
 from ge_core.adapters.billing_export import BillingExport
 from ge_core.adapters.cheaperinference_catalog import cheaperinference_price_is_fresh
-from ge_core.adapters.cloud_run_jobs import ExecutionState
+from ge_core.adapters.cloud_run_jobs import ExecutionListing, ExecutionState
 from ge_core.adapters.factory import Services
 from ge_core.adapters.gcp_batch_runner import GcpBatchRunner
 from ge_core.adapters.litellm_proxy import (
@@ -656,7 +656,7 @@ class JobService:
 
     #: The plugin-run Cloud Run job, set by `main` when one is configured; the
     #: reconcile lists its executions (`mark_cloud_run_looks`).
-    cloud_run_jobs: Any = None
+    cloud_run_jobs: ExecutionListing | None = None
 
     def __init__(
         self,

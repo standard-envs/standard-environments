@@ -24,9 +24,9 @@ _SHORT = timedelta(minutes=10)
 RESTART_BACKOFF = timedelta(minutes=2)
 
 
-def awaiter_workflow_id(workflow_id: str) -> str:
-    """The one awaiter a build has, whoever starts it."""
-    return f"await-{workflow_id}"
+def awaiter_workflow_id(deployment: str, workflow_id: str) -> str:
+    """The one awaiter a deployment has per build, since each waits on its own row."""
+    return f"await-{deployment}-{workflow_id}"
 
 
 @workflow.defn(name="PreparationAwaiterWorkflow")

@@ -340,7 +340,7 @@ class JobActivities:
                         run_id=run_id,
                         heartbeat_seconds=self._service.heartbeat_seconds,
                     ),
-                    id=awaiter_workflow_id(workflow_id),
+                    id=awaiter_workflow_id(self._service.deployment, workflow_id),
                     task_queue=self._temporal.control_task_queue,
                     id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
                 )
@@ -572,16 +572,49 @@ class JobActivities:
         return True
 
     async def sweep_batch_status(self) -> int:
-        """Wake what changes with no event: runs that lost access and local supervisors
-        no worker waits on (first, so a Batch outage cannot hold them back), Batch
-        status events, each group's held head."""
+        """Wake what changes with no event: lost access, unwatched local exits, deleted
+        rows (first, so a Batch outage cannot delay them), Batch events, held heads."""
         runs, conversations = await self._service.mark_revoked_runs()
         woken = await self.wake(runs, PLUGIN_RUNS)
         woken += await self.wake(conversations, TASK_QA)
         woken += await self._wake(await self._service.mark_exited_supervisors())
+        woken += await self.wake_deleted_rows()
         due = await self._service.mark_batch_looks(settled=False)
         heads = await self._service.held_heads()
         return woken + await self._wake(list(dict.fromkeys(due + heads)))
+
+    async def wake_deleted_rows(self) -> int:
+        """Wake open plugin and Task QA workflows whose row a delete removed, which
+        sends no event and may leave no tombstone; each poll then stops its run."""
+        query = (
+            f"TaskQueue = '{self._temporal.control_task_queue}'"
+            " AND ExecutionStatus = 'Running'"
+            " AND WorkflowType IN ('PluginRunWorkflow', 'TaskQaWorkflow')"
+        )
+        try:
+            listed = [run.id async for run in self._client.list_workflows(query)]
+        except RPCError as exc:
+            logger.warning("listing open runs failed: %s", scrub(exc.message))
+            return 0
+        if not listed:
+            return 0
+        # Both ids carry the row's key second: `plugin-run/<id>`, `task-qa/<id>/<n>`.
+        keys = {workflow_id: UUID(workflow_id.split("/")[1]) for workflow_id in listed}
+        ids = list(keys.values())
+        async with self._service.sessionmaker() as session:
+            kept = set(
+                await session.scalars(
+                    sa.select(Analysis.analysis_id)
+                    .where(Analysis.analysis_id.in_(ids))
+                    .union_all(
+                        sa.select(TaskQaSession.session_id).where(
+                            TaskQaSession.session_id.in_(ids)
+                        )
+                    )
+                )
+            )
+        gone = [(run, None) for run, key in keys.items() if key not in kept]
+        return (await self._signal(gone, str))[1]
 
     @activity.defn(name="housekeeping")
     @boundary

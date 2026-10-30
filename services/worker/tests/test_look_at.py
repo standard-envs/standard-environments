@@ -3,6 +3,9 @@ dispatcher pass wakes due rows and clears only the look it delivered."""
 
 from __future__ import annotations
 
+import asyncio
+import shutil
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -12,13 +15,22 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 from temporalio.service import RPCError, RPCStatusCode
+from temporalio.testing import WorkflowEnvironment
+from temporalio.worker import Worker
+from test_plugin_run_workflow import FakeRun
 
-from ge_api.db.tables import JobSubmission
+from ge_api.db.tables import JobSubmission, User
+from ge_api.db.tables.task_qa import TaskQaSession
 from ge_api.services.jobs import request_job_cancellation
+from ge_core.adapters.cloud_run_jobs import ExecutionState
+from ge_core.ports.identity import Role
 from ge_core.ports.runner import RunStatus
 from ge_worker.activities import JobActivities
+from ge_worker.plugin_runs import plugin_run_workflow_id
+from ge_worker.workflows.plugin_run import PluginRunWorkflow
 
 DEPLOYMENT = "look-test"
+CONTROL_QUEUE = "ge-control-test"
 
 
 async def _row(
@@ -99,6 +111,14 @@ class _Client:
         self.signals: list[str] = []
         self.failures: dict[str, int] = {}
         self.during: dict[str, Any] = {}
+        self.listed: list[str] = []
+        self.queries: list[str] = []
+
+    async def list_workflows(self, query: str) -> AsyncIterator[SimpleNamespace]:
+        """The scripted open workflows, as visibility returns them."""
+        self.queries.append(query)
+        for workflow_id in self.listed:
+            yield SimpleNamespace(id=workflow_id)
 
     def get_workflow_handle(self, workflow_id: str) -> _Handle:
         """A handle that reports back to this client."""
@@ -116,7 +136,8 @@ class _Client:
 def _activities(sessions: async_sessionmaker, client: _Client) -> JobActivities:
     """`JobActivities` over *sessions* and the fake *client*."""
     service = SimpleNamespace(sessionmaker=sessions, deployment=DEPLOYMENT)
-    return JobActivities(service, client, None, host_queue=None)  # type: ignore[arg-type]
+    temporal = SimpleNamespace(control_task_queue=CONTROL_QUEUE)
+    return JobActivities(service, client, temporal, host_queue=None)  # type: ignore[arg-type]
 
 
 @pytest.fixture
@@ -314,3 +335,69 @@ async def test_the_owner_arms_its_backoff_at_available_at(sessions) -> None:
         JobLook(job_id=str(job_id), run_id="run-1", until_available=True)
     )
     assert await _due(sessions, job_id) == later
+
+
+async def test_an_open_workflow_whose_row_was_deleted_is_woken(sessions) -> None:
+    """A delete sends no event, and a cascade leaves no tombstone: the sweep finds the
+    open workflow with no row, and leaves a workflow whose row stands."""
+    async with sessions() as session, session.begin():
+        session.add(User(user_id="qa-owner", role=Role.CONTRIBUTOR, is_active=True))
+        await session.flush()
+        kept = TaskQaSession(owner_id="qa-owner", plugin_version="1", model="m")
+        session.add(kept)
+    run, conversation = uuid4(), uuid4()
+    client = _Client()
+    client.listed = [
+        f"task-qa/{kept.session_id}/1",
+        f"plugin-run/{run}",
+        f"task-qa/{conversation}/2",
+    ]
+
+    assert await _activities(sessions, client).wake_deleted_rows() == 2
+    assert client.signals == [f"plugin-run/{run}", f"task-qa/{conversation}/2"]
+    assert f"TaskQueue = '{CONTROL_QUEUE}'" in client.queries[0]
+
+
+async def test_a_sweep_with_no_open_workflow_reads_no_row(sessions) -> None:
+    """Nothing open costs one list call and no database read."""
+    assert await _activities(sessions, _Client()).wake_deleted_rows() == 0
+
+
+async def test_the_deleted_row_sweep_ends_a_wait_on_a_real_server(sessions) -> None:
+    """The visibility query runs on a real dev server, and its wake ends the wait."""
+    temporal_bin = shutil.which("temporal")
+    if temporal_bin is None:
+        pytest.skip("the temporal CLI (mise.toml) is not installed")
+    analysis_id = str(uuid4())
+    fake = FakeRun(states=(ExecutionState.RUNNING, ExecutionState.CANCELLED))
+    env = await WorkflowEnvironment.start_local(
+        dev_server_existing_path=temporal_bin, ui=False
+    )
+    async with env:
+        activities = JobActivities(
+            SimpleNamespace(sessionmaker=sessions, deployment=DEPLOYMENT),  # type: ignore[arg-type]
+            env.client,
+            SimpleNamespace(control_task_queue=CONTROL_QUEUE),  # type: ignore[arg-type]
+            host_queue=None,
+        )
+        async with Worker(
+            env.client,
+            task_queue=CONTROL_QUEUE,
+            workflows=[PluginRunWorkflow],
+            activities=[fake.stage, fake.launch, fake.poll, fake.finish],
+        ):
+            handle = await env.client.start_workflow(
+                PluginRunWorkflow.run,
+                analysis_id,
+                id=plugin_run_workflow_id(analysis_id),
+                task_queue=CONTROL_QUEUE,
+            )
+            deadline = asyncio.get_running_loop().time() + 30
+            woken = 0
+            while not woken and asyncio.get_running_loop().time() < deadline:
+                if any(name == "poll" for name, _ in fake.calls):
+                    woken = await activities.wake_deleted_rows()
+                await asyncio.sleep(0.1)
+            assert woken == 1
+            await asyncio.wait_for(handle.result(), 30)
+    assert [name for name, _ in fake.calls][-2:] == ["poll", "finish"]
