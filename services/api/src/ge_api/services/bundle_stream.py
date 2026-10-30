@@ -33,6 +33,7 @@ from ge_core.layer_manifest import (
 )
 from ge_core.ports.storage import ObjectStorage, StoredObject
 from ge_core.storage_stream import SMALL_OBJECT_BYTES, CorruptObject, read_exactly
+from ge_core.thread_work import joined
 
 #: A member path's longest length, Linux's PATH_MAX; its parents cost its square.
 MAX_MEMBER_PATH_BYTES = 4096
@@ -518,29 +519,27 @@ async def stream_into[T](
                     return
                 await asyncio.sleep(0.005)
 
+    async def finish() -> T:
+        """Hand the reader its end, then the store's result."""
+        await put(_END)
+        return await consumer
+
     try:
         async for chunk in body:
             if consumer.done():
                 break
             if chunk:
                 await put(chunk)
-        await put(_END)
     except BaseException:
-        # The reader must end before a refusal or cancel leaves this call.
-        await put(_END)
+        # The store runs on a thread no cancel stops, so it gets its end and finishes
+        # before a refusal or any number of cancels leaves this call.
         with suppress(BaseException):
-            await consumer
+            await joined(asyncio.ensure_future(finish()))
         raise
     finally:
         if (close := getattr(body, "aclose", None)) is not None:
             await close()
-    try:
-        return await asyncio.shield(consumer)
-    except asyncio.CancelledError:
-        # The store runs on a thread a cancel cannot stop, so it ends before this does.
-        with suppress(BaseException):
-            await consumer
-        raise
+    return await joined(asyncio.ensure_future(finish()))
 
 
 async def staged_upload(
