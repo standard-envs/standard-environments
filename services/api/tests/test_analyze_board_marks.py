@@ -1,13 +1,15 @@
 """A board is marked stale by a reserved part of its own parts; the mark is no part of
 the document, a rebuild never erases one set during it, and it dies with its board."""
 
+import asyncio
 from datetime import timedelta
 from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from test_analyze_board import _boards, _scored
-from test_custom_benchmark_rounds_api import FINISHED, OWNER, _trial
+from test_custom_benchmark_rounds_api import FINISHED, OWNER, _benchmark, _trial
 
 from ge_api.db.tables import (
     AnalyzeBoardPart,
@@ -18,12 +20,14 @@ from ge_api.db.tables import (
     Trial,
     TrialCriterionResult,
     TrialReward,
+    User,
 )
 from ge_api.services import analyze_parts, analyze_stats
 from ge_api.services.analyze_rebuild import REBUILD_KEY
 from ge_api.testing import drain_score_queue
 from ge_core.harbor.reward_errors import JUDGE_KINDS
 from ge_core.models.task import TaskVisibility
+from ge_core.ports.identity import Role
 from ge_core.ports.runner import RunStatus
 
 
@@ -368,3 +372,25 @@ async def test_the_stored_updating_flag_follows_the_mark_and_not_its_bumps(
     await analyze_parts.clear_mark(session, stored.board_id, seen[0])
     await session.execute(sa.text("SET CONSTRAINTS ALL IMMEDIATE"))
     assert await _flag(session, stored.board_id) is False
+
+
+async def test_two_commits_share_a_new_groups_placeholder(isolated_engine):
+    """Two first job ends of one group race to add its placeholder; neither fails, so
+    neither loses its projection."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as seed:
+        seed.add(User(user_id=OWNER, role=Role.CONTRIBUTOR, display_name="Owner"))
+        await seed.flush()
+        benchmark, _ = await _benchmark(seed, 1)
+        await seed.commit()
+    group = uuid4()
+    async with factory() as first, factory() as second:
+        board = await analyze_stats._group_boards(
+            first, benchmark.benchmark_id, [group]
+        )
+        racing = asyncio.create_task(
+            analyze_stats._group_boards(second, benchmark.benchmark_id, [group])
+        )
+        await asyncio.sleep(0.3)
+        await first.commit()
+        assert await racing == board

@@ -14,6 +14,7 @@ from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.base import uuid_array
@@ -1320,38 +1321,40 @@ async def _benchmark_boards(
     ]
 
 
-async def _group_boards(
-    session: AsyncSession, benchmark_id: UUID, groups: Sequence[UUID]
+async def _held_boards(
+    session: AsyncSession,
+    table: Any,
+    column: str,
+    owner_id: UUID,
+    groups: Sequence[UUID],
 ) -> list[UUID]:
     """The boards of these groups, every partition; a group with none gets a placeholder
     (a row holding only a mark), so there is always a board to mark and subscribe to."""
-    built = set(
-        await session.scalars(
-            sa.select(AnalyzeGroupStats.group_id).where(
-                AnalyzeGroupStats.benchmark_id == benchmark_id,
-                AnalyzeGroupStats.group_id.in_(groups),
-            )
-        )
-    )
-    session.add_all(
-        AnalyzeGroupStats(
-            benchmark_id=benchmark_id,
-            group_id=group_id,
-            partition_id="",
-            trial_ids=[],
-            run_group_ids=[],
-        )
+    owned = (getattr(table, column) == owner_id, table.group_id.in_(groups))
+    built = set(await session.scalars(sa.select(table.group_id).where(*owned)))
+    missing = [
+        {
+            column: owner_id,
+            "group_id": group_id,
+            "partition_id": "",
+            "trial_ids": [],
+            "run_group_ids": [],
+        }
         for group_id in groups
         if group_id not in built
-    )
-    await session.flush()
-    return list(
-        await session.scalars(
-            sa.select(AnalyzeGroupStats.board_id).where(
-                AnalyzeGroupStats.benchmark_id == benchmark_id,
-                AnalyzeGroupStats.group_id.in_(groups),
-            )
-        )
+    ]
+    if missing:
+        # Two first job ends of one group race here: the later takes the earlier's row.
+        await session.execute(insert(table.__table__).on_conflict_do_nothing(), missing)
+    return list(await session.scalars(sa.select(table.board_id).where(*owned)))
+
+
+async def _group_boards(
+    session: AsyncSession, benchmark_id: UUID, groups: Sequence[UUID]
+) -> list[UUID]:
+    """The boards of these custom benchmark groups, as `_held_boards`."""
+    return await _held_boards(
+        session, AnalyzeGroupStats, "benchmark_id", benchmark_id, groups
     )
 
 
@@ -1380,34 +1383,9 @@ async def _dataset_boards(
 async def _dataset_group_boards(
     session: AsyncSession, dataset_id: UUID, groups: Sequence[UUID]
 ) -> list[UUID]:
-    """The boards of these dataset groups; a group with none gets a placeholder."""
-    built = set(
-        await session.scalars(
-            sa.select(AnalyzeDatasetStats.group_id).where(
-                AnalyzeDatasetStats.dataset_id == dataset_id,
-                AnalyzeDatasetStats.group_id.in_(groups),
-            )
-        )
-    )
-    session.add_all(
-        AnalyzeDatasetStats(
-            dataset_id=dataset_id,
-            group_id=group_id,
-            partition_id="",
-            trial_ids=[],
-            run_group_ids=[],
-        )
-        for group_id in groups
-        if group_id not in built
-    )
-    await session.flush()
-    return list(
-        await session.scalars(
-            sa.select(AnalyzeDatasetStats.board_id).where(
-                AnalyzeDatasetStats.dataset_id == dataset_id,
-                AnalyzeDatasetStats.group_id.in_(groups),
-            )
-        )
+    """The boards of these dataset groups, as `_held_boards`."""
+    return await _held_boards(
+        session, AnalyzeDatasetStats, "dataset_id", dataset_id, groups
     )
 
 

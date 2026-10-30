@@ -117,7 +117,7 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
   // so a job end that only bumps it refetches nothing, and its clearing does.
   const boardId = ids?.board_id;
   const marked = Array.isArray(parts) && isMarked(parts);
-  const digest = Array.isArray(parts) && parts.length
+  const digest = Array.isArray(parts)
     ? `${marked}:${documentParts(parts).map((p) => `${p.part}=${p.digest}`).sort().join("|")}` : undefined;
   const seen = useRef<{ boardId: string; digest: string }>(undefined);
   const refetchStatus = status.refetch;
@@ -163,7 +163,8 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
     m, lineup, T: theme, tau, colorOf: (id) => { const i = m.ids.indexOf(id); return i < 0 ? null : PALETTE[i % PALETTE.length]; },
   } : null), [m, lineup, theme, tau]);
 
-  if (ids?.building && !live) {
+  // A rebuild that finds nothing to store removes the placeholder, and the status read then refuses.
+  if (ids?.building && !live && !status.error) {
     return <p role="status">{replica && ids.replicated ? "Building this board…" : "Building this board; reload in a moment to see it."}</p>;
   }
   if (read.isPending) return <p role="status">Loading stored statistics…</p>;
