@@ -1904,12 +1904,7 @@ async def retry_grading_job(
     # Harbor matches a recorded trial to the task by name and steps, never digest,
     # so any version of the same task can grade it; ingest files it under that one.
     config["tasks"] = [{"path": task_reference(task.archive_digest or "")}]
-    sandbox_images = [
-        JobSandboxImage(
-            reference=row.reference, registry_reference=row.registry_reference
-        )
-        for row in grading.sandbox_images
-    ]
+    sandbox_images, hold = await replacement_images(session, grading)
     sandbox = {
         "sandbox_project_id": grading.sandbox_project_id,
         "sandbox_region": grading.sandbox_region,
@@ -1926,7 +1921,7 @@ async def retry_grading_job(
         selection = {"provider": lane} if switched else source_lane_selection(grading)
         admitted = await admit_version(task, selection)
         columns = sandbox_columns(admitted)
-        sandbox_images = columns["sandbox_images"]
+        sandbox_images, hold = columns["sandbox_images"], {}
         if switched:
             sandbox = {key: columns[key] for key in sandbox}
         config.pop("environment", None)
@@ -2108,6 +2103,7 @@ async def retry_grading_job(
         credentials=credentials,
         env=env_rows,
         sandbox_images=sandbox_images,
+        **hold,
     )
     session.add(replacement)
     await session.flush()

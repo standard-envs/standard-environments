@@ -4067,6 +4067,40 @@ async def test_grading_retry_keeps_the_trial_version_when_it_is_regradable(
     assert retry.task_id == task.task_id
 
 
+async def test_a_same_version_grading_retry_takes_its_images_from_the_shared_helper(
+    client, api_app, session, users, task, tmp_path, monkeypatch
+) -> None:
+    """A grading retry recomputes its images and hold like every other replacement,
+    so a list frozen by an older image index never reaches the regrade."""
+    _, trial, _ = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="shared-images"
+    )
+    collector = "reg/apex-swe-collector@sha256:" + "c" * 64
+    held = {"wait_reason": "image_publish", "last_error": "waiting for image publish"}
+
+    async def recomputed(_session, source):
+        """The shared helper's answer: one recomputed image and a publish hold."""
+        assert source.job_id is not None
+        return [
+            JobSandboxImage(
+                reference="apex-swe-collector:0.1.0", registry_reference=collector
+            )
+        ], held
+
+    monkeypatch.setattr("ge_api.services.jobs.replacement_images", recomputed)
+    response = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading",
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 202, response.text
+    retry = await session.get(JobSubmission, response.json()["job_id"])
+    assert retry is not None
+    await session.refresh(retry, ["sandbox_images"])
+    assert [row.registry_reference for row in retry.sandbox_images] == [collector]
+    assert retry.wait_reason == "image_publish"
+
+
 async def test_another_version_is_admitted_on_the_lane_like_a_fresh_run(
     client, api_app, session, users, task, bundle_storage, tmp_path, monkeypatch
 ) -> None:
