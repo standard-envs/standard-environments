@@ -208,6 +208,16 @@ verifier retains its own network policy. These changes do not change the Harbor
 pin, wheel manifests or installed-commit proof rules.
 
 
+## 2026-10-30 pin move for regrade links
+
+The pin moved from `38590588` to `319558c5`, the head of `patched/v0.24.0` after harbor-patches
+PRs 62 and 63 merged. `regrade-keeps-links`: a single-step regrade now copies recorded links as
+links, where it copied them as regular files, so a directory artifact with `node_modules/.bin`
+links reaches the verifier intact. Upstream `dd881575` turns recorded links into files instead,
+so an update onto that release must keep this patch's behavior. PR 62 moved the cybergym adapter
+to Harbor's allowlist. It landed as a squash with no `Patch:`, `Why:` or `Proof:` trailers, so
+`scripts/harbor_update.py` refuses `ba2e8078` until the next update rewords it.
+
 ## 2026-10-30 pin move for agent files, nvm and shared judges
 
 The pin moved from `d8986f94` to `38590588`, the head of `patched/v0.24.0` after harbor-patches
