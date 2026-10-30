@@ -978,21 +978,19 @@ async def test_a_manifest_naming_no_tree_cas_is_refused(tmp_path: Path) -> None:
         )
 
 
-async def test_a_phase_records_docker_disk_use_after_staging_and_at_the_end(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Six grader jobs filled 50-56 GB; the next miss must arrive with its numbers."""
+async def _run_disk_phase(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, used: list):
+    """One agent phase whose boot disk reads *used* GiB in turn, of 56 GiB."""
     from collections import namedtuple
 
     usage = namedtuple("usage", "total used free")
-    used = iter([12, 40])
+    readings = iter(used)
     monkeypatch.setattr(
         "ge_core.gcp_batch.runner.shutil.disk_usage",
-        lambda _path: usage(56 * 1024**3, next(used) * 1024**3, 0),
+        lambda _path: usage(56 * 1024**3, next(readings) * 1024**3, 0),
     )
     harbor = _fake_harbor(tmp_path)
     named, trees, task_cas, manifest = await _stage(tmp_path, phase=BatchPhase.AGENT)
-    done = await run_phase(
+    await run_phase(
         job_id=manifest.job_id,
         phase=BatchPhase.AGENT,
         named=named,
@@ -1003,5 +1001,32 @@ async def test_a_phase_records_docker_disk_use_after_staging_and_at_the_end(
         poll_seconds=0.05,
         stage=lambda _images: None,
     )
-    assert done.disk_total_gib == 56
-    assert done.disk_used_gib == {"staged": 12, "finished": 40}
+    return named, manifest
+
+
+async def test_a_phase_ships_its_disk_use_from_before_image_cleanup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Six grader jobs filled 50-56 GB; Codex on #1295: a reading taken after the build
+    cleanup misses the peak, so one is taken before it too, and ships in the job dir."""
+    await _run_disk_phase(tmp_path, monkeypatch, [12, 52, 40])
+    [written] = (tmp_path / "work").rglob("disk.json")
+    assert json.loads(written.read_text()) == {
+        "used_gib": {"staged": 12, "before_cleanup": 52, "finished": 40},
+        "total_gib": 56,
+    }
+
+
+async def test_a_phase_done_json_stays_readable_by_the_previous_worker(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review of #1295: the deployed `PhaseDone` forbids unknown keys, so a done.json
+    with a field it lacks strands the phase on a worker without the deploy."""
+    deployed = {
+        "schema_version", "job_id", "phase", "status", "harbor_exit_code", "error",
+        "output_digest", "started_at", "finished_at", "runner_image", "image_digests",
+        "harbor_commit",
+    }  # fmt: skip
+    named, manifest = await _run_disk_phase(tmp_path, monkeypatch, [12, 52, 40])
+    written = await named.read(done_object(manifest.job_id, BatchPhase.AGENT))
+    assert set(json.loads(written)) <= deployed

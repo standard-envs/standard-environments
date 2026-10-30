@@ -151,10 +151,6 @@ class PhaseDone(BaseModel):
     #: The Harbor commit the VM ran, for ingest to stamp on the trials it graded; only
     #: a VM a new worker launched writes it, since a VM runs its worker's ge-core.
     harbor_commit: str | None = None
-    #: Boot-disk GiB used after staging and at the end, and its size: the data a
-    #: full-disk failure is sized from (`shape.BOOT_DISK_BUILT_VERIFIER_FACTOR`).
-    disk_used_gib: dict[str, int] = Field(default_factory=dict)
-    disk_total_gib: int | None = None
 
 
 def manifest_object(job_id: UUID, phase: BatchPhase) -> str:

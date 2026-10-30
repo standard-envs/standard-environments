@@ -3683,6 +3683,9 @@ class _SizedSiblingObserver:
         settled = answer if isinstance(answer, SettledPlacement) else None
         if settled is None or settled.machine_type is None:
             return answer
+        if gpu_of(settled.machine_type) != gpu_of(self._derived):
+            # Another kind of shape (GPU and CPU) never fits: follow the candidate only.
+            return settled._replace(machine_type=None)
         fitted = _fit_to(settled.machine_type, self._derived)
         return settled._replace(machine_type=fitted or settled.machine_type)
 

@@ -387,6 +387,7 @@ async def run_phase(
                 live_task.cancel()
             # Only the role-credential material goes; the evidence state dir is
             # part of the receipt and must ship (`discard_secrets` would GC it).
+            disk_used["before_cleanup"] = _disk_gib(work)[0]
             try:
                 await cleanup_image_builds(
                     work / "runner" / ".image-builds" / str(job_id)
@@ -405,6 +406,10 @@ async def run_phase(
         )
     digests = collect_image_digests(job_dir, staged_images)
     disk_used["finished"], disk_total = _disk_gib(work)
+    # In the shipped tree, not done.json: a worker's `PhaseDone` refuses unknown keys.
+    (job_dir / "disk.json").write_text(
+        json.dumps({"used_gib": disk_used, "total_gib": disk_total}), encoding="utf-8"
+    )
     stored = await put_run_tree(tree_cas, job_dir)
     code = _read_exit_code(job_dir / "exit_code")
     done = PhaseDone(
@@ -427,8 +432,6 @@ async def run_phase(
         runner_image=runner_image,
         image_digests=digests,
         harbor_commit=running_harbor_commit(),
-        disk_used_gib=disk_used,
-        disk_total_gib=disk_total,
     )
     await named.write(done_object(job_id, phase), done.model_dump_json().encode())
     return done

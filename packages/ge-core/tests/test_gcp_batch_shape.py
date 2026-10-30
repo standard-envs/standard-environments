@@ -263,6 +263,40 @@ async def test_a_resized_sibling_keeps_its_size_when_its_group_answers(
     assert [r.machine_type for r in h.batch.requests] == ["n2-standard-8"]
 
 
+async def test_a_cpu_sibling_of_a_gpu_decided_group_keeps_its_cpu_type(
+    tmp_path, monkeypatch
+):
+    """Codex on #1295: with 07ab3de9's observer attached, the T4 decision was fitted to
+    the 8-CPU sibling as itself (4 vCPUs hold 4), so it chased a shape it cannot run."""
+    from ge_core.gcp_batch.testing import Harness
+
+    async def fake_read(_storage, _digest, _patterns):
+        """REMOTION as every digest's task.toml."""
+        return {"task.toml": REMOTION}
+
+    monkeypatch.setattr(
+        "ge_core.adapters.gcp_batch_runner.read_bundle_files", fake_read
+    )
+    gpu = "n1-standard-4+nvidia-tesla-t4:1"
+    h = Harness(tmp_path)
+    spec = h.spec(
+        machine_type=gpu, placement_machine_type=gpu, placement_candidate_index=0
+    )
+    await h.launch(spec, _GroupAt(gpu))
+    assert [r.machine_type for r in h.batch.requests] == ["e2-standard-8"]
+
+
+async def test_a_gpu_sibling_follows_a_cpu_group_only_to_its_place() -> None:
+    """The mirror: a CPU decision is never a GPU sibling's shape, so only the group's
+    candidate reaches it and the sibling keeps its own GPU type."""
+    from ge_core.adapters.gcp_batch_runner import _SizedSiblingObserver
+
+    sibling = _SizedSiblingObserver(
+        _GroupAt("n2-standard-8"), "n1-standard-8+nvidia-tesla-t4:1"
+    )
+    assert await sibling.current_placement() == SettledPlacement(0, None, None)
+
+
 async def test_a_run_groups_shared_machine_type_is_never_shrunk(tmp_path, monkeypatch):
     """A 2-CPU sibling keeps the group's n2-standard-4: sizing only ever goes up."""
     small = REMOTION.replace(b"cpus = 8", b"cpus = 2")

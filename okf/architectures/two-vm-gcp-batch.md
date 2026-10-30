@@ -133,11 +133,14 @@ The Two-VM GCP Batch Execution Architecture provides cryptographic isolation, an
    Since 2026-10-29 `ge_core/gcp_batch/shape.py` derives, from each task's `task.toml` and the
    registry bytes of its images, the boot disk (twice the compressed image bytes, four times when the
    task's separate verifier environment is built on the grader VM, + declared
-   storage + 20 GB, at least the default, refused above the estate cap; every phase's `done.json`
-   records the disk's used GiB after staging and at the end, and its size), the machine type (the
+   storage + 20 GB, at least the default, refused above the estate cap; every phase ships a
+   `disk.json` in its job dir with the disk's used GiB after staging, before the image-build cleanup
+   and at the end, and its size, kept out of `done.json` because a worker's `PhaseDone` refuses
+   unknown keys), the machine type (the
    smallest type in the family holding the declared CPUs and memory, never smaller than the
    starting type; a `machine_type` the launch names wins, and a derived type's fallbacks resize
-   within their family), and each phase's `maxRunDuration` (build + agent or verifier timeout, times Harbor's
+   within their family, and a group decision of the other kind, GPU against CPU, reaches a resized
+   sibling as its candidate only, so the sibling keeps its own type), and each phase's `maxRunDuration` (build + agent or verifier timeout, times Harbor's
    multipliers, + 1,800 s of measured overhead; never below the 4 h `max_run_seconds`, refused
    above Batch's 14-day ceiling, 7 for FLEX_START and A3). The limit rides
    `GcpBatchHandle.run_seconds`. A run group's sibling starts from the type the group's shared

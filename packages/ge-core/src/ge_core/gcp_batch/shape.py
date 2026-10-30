@@ -153,6 +153,9 @@ def declared_task(task_toml: bytes | str | Mapping[str, Any]) -> DeclaredTask:
         if (mode(own) or mode(root_verifier) or "shared") != "separate":
             return False
         found = (own.get("environment"), root_verifier.get("environment"), env)
+        # Review note: an empty verifier table counts as built. Harbor builds it when
+        # tests/ has a Dockerfile, which task.toml cannot show, so the larger disk is
+        # the safe side (2 of b0407d05's 258 tasks, 0 at step level; 2026-10-30).
         return not next(e for e in found if isinstance(e, Mapping)).get("docker_image")
 
     return DeclaredTask(
