@@ -355,6 +355,7 @@ async def test_workflow_always_retires_generation(monkeypatch):
     ]:
         execute = AsyncMock(side_effect=results)
         monkeypatch.setattr(task_qa.workflow, "execute_activity", execute)
+        monkeypatch.setattr(task_qa.workflow, "patched", lambda _patch: True)
         await task_qa.TaskQaWorkflow().run("session", 1)
         assert execute.call_args.args == ("task_qa_finish",)
         assert execute.call_args.kwargs["args"] == ["session", 1, execution, error]
@@ -533,3 +534,115 @@ async def test_a_cancelled_generation_closes_only_once_its_execution_stopped(
     await activities.finish(str(session_id), 1, execution, "workflow cancelled")
     assert (await close()).ended_at == stopped
     assert f"ge-task-qa-{session_id}-1" in secrets.deleted
+
+
+class _FakeQa:
+    """The workflow's three activities, with the states each poll sees in order."""
+
+    def __init__(self, *states) -> None:  # noqa: ANN002
+        """The states each poll sees, in order."""
+        from temporalio import activity
+
+        self.states, self.calls = list(states), []
+
+        @activity.defn(name="task_qa_launch")
+        async def launch(session_id: str, generation: int) -> str:
+            """The started execution."""
+            self.calls.append("launch")
+            return "execution"
+
+        @activity.defn(name="task_qa_poll")
+        async def poll(session_id: str, generation: int, execution: str):  # noqa: ANN202
+            """The next state."""
+            from ge_worker.plugin_runs import Seen
+
+            self.calls.append("poll")
+            return Seen(state=self.states.pop(0), message="exit 1")
+
+        @activity.defn(name="task_qa_finish")
+        async def finish(
+            session_id: str, generation: int, execution: str, error: str
+        ) -> None:
+            """Record how the generation is retired."""
+            self.calls.append(f"finish:{error}")
+
+        self.activities = [launch, poll, finish]
+
+
+async def test_task_qa_follows_its_execution_on_wakes_with_no_timer() -> None:
+    """R8, R15: with the execution running the workflow holds no timer; each `wake`
+    (the execution-ended event) buys one look, and the generation is retired."""
+    import asyncio
+    from datetime import timedelta
+
+    from temporalio.testing import WorkflowEnvironment
+    from temporalio.worker import Worker
+
+    from ge_core.adapters.cloud_run_jobs import ExecutionState
+    from ge_worker.workflows.task_qa import TaskQaWorkflow
+
+    fake = _FakeQa(
+        ExecutionState.RUNNING, ExecutionState.RUNNING, ExecutionState.SUCCEEDED
+    )
+    async with await WorkflowEnvironment.start_time_skipping() as env:
+        queue = f"task-qa-test-{uuid4()}"
+        async with Worker(
+            env.client,
+            task_queue=queue,
+            workflows=[TaskQaWorkflow],
+            activities=fake.activities,
+        ):
+            handle = await env.client.start_workflow(
+                TaskQaWorkflow.run,
+                args=["session", 2],
+                id=f"task-qa/{uuid4()}/2",
+                task_queue=queue,
+            )
+            while fake.calls.count("poll") < 1:
+                await asyncio.sleep(0.02)
+            await env.sleep(timedelta(hours=3))
+            assert fake.calls.count("poll") == 1
+            await handle.signal("wake")
+            while fake.calls.count("poll") < 2:
+                await asyncio.sleep(0.02)
+            await env.sleep(timedelta(hours=3))
+            assert fake.calls.count("poll") == 2
+            await handle.signal("wake")
+            await handle.result()
+            events = (await handle.fetch_history()).events
+
+    assert fake.calls == ["launch", "poll", "poll", "poll", "finish:"]
+    assert not any(e.HasField("timer_started_event_attributes") for e in events)
+
+
+async def test_task_qa_reports_a_failed_execution_after_one_wake() -> None:
+    """A wake after the execution failed ends the workflow with its message."""
+    import asyncio
+
+    from temporalio.testing import WorkflowEnvironment
+    from temporalio.worker import Worker
+
+    from ge_core.adapters.cloud_run_jobs import ExecutionState
+    from ge_worker.workflows.task_qa import TaskQaWorkflow
+
+    fake = _FakeQa(ExecutionState.RUNNING, ExecutionState.FAILED)
+    async with await WorkflowEnvironment.start_time_skipping() as env:
+        queue = f"task-qa-test-{uuid4()}"
+        async with Worker(
+            env.client,
+            task_queue=queue,
+            workflows=[TaskQaWorkflow],
+            activities=fake.activities,
+        ):
+            handle = await env.client.start_workflow(
+                TaskQaWorkflow.run,
+                args=["session", 2],
+                id=f"task-qa/{uuid4()}/2",
+                task_queue=queue,
+            )
+            while fake.calls.count("poll") < 1:
+                await asyncio.sleep(0.02)
+            await handle.signal("wake")
+            await handle.result()
+
+    assert fake.calls[-1] == "finish:exit 1"
