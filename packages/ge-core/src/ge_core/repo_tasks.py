@@ -20,8 +20,6 @@ TASK_FILE = "task.toml"
 POINTER_SUFFIX = ".cas.toml"
 #: Git's modes for a regular and an executable file; links and submodules are skipped.
 REGULAR_MODES = {"100644": 0o644, "100755": 0o755}
-#: Stored files one folder's credential check reads at once.
-FILES_IN_FLIGHT = 8
 #: GitHub reads one process holds open across every folder and import; GitHub allows 100
 #: concurrent requests, so two imports of eight folders stay under it.
 GITHUB_READS_IN_FLIGHT = 64

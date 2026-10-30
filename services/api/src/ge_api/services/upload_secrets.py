@@ -17,7 +17,6 @@ from ge_api.services.bundle_stream import StreamedBundle, UploadRefused
 from ge_core.config import get_settings
 from ge_core.layer_manifest import LayerEntry
 from ge_core.ports.storage import ObjectStorage
-from ge_core.repo_tasks import FILES_IN_FLIGHT
 from ge_core.secret_scan import (
     ARCHIVE_SUFFIXES,
     AllowWorkSpent,
@@ -39,6 +38,9 @@ from ge_core.storage_stream import STREAM_CHUNK_BYTES, run_blocking
 class SecretsRefused(UploadRefused):
     """The upload holds what looks like a credential and no `allow` glob covers it."""
 
+
+#: Stored files one credential check reads at once.
+FILES_IN_FLIGHT = 8
 
 #: The server decodes no archive a task holds: each is one finding, which `X!*` allows.
 NESTED_NOT_SCANNED = (

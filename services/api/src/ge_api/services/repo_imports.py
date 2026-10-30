@@ -805,6 +805,9 @@ async def index_folder(
         # Dev-header deployments default new versions to public; imports are My tasks.
         await set_visibility(session, result.task, principal, TaskVisibility.PRIVATE)
     task_id = result.task.task_id
+    # Review note (PR 1288): trust is its own transaction, so a supersede or a failed
+    # trust step can leave this version unlinked from its failed folder: the owner's
+    # private row, which their next import of the folder finds by digest and links.
     await session.commit()
     return task_id
 
