@@ -41,7 +41,8 @@ local run), **quota** (read from Google) or **estimate** (derived, never run).
 - **1,000 VMs:** all of the above, about three job worker processes on their own machines, and a
   load test that sizes Temporal and Cloud SQL. That is 24 times the largest run, so everything
   past 41 VMs is extrapolated.
-- **Cost at 1,000:** about $200 an hour of compute. Model usage is on customers' own credentials.
+- **Cost:** about 8 cents of compute a job, whatever the concurrency. 1,000 VMs busy for an hour
+  is about $220 and finishes about 2,800 jobs. Model usage is on customers' own credentials.
 
 ## Formula
 
@@ -133,6 +134,21 @@ up to the activity cap.
 6. Load test at 200, 500 and 1,000 VMs, reading Temporal and Cloud SQL CPU, to fill in `T` and the
    database's ceiling.
 
+## Sizing for any target
+
+The measured parts grow in a straight line with the target N:
+
+| N | CPU quota, `4N + 6` | Job worker processes, `N / 374` | Connections, `100 × processes + 80` | Jobs an hour, `2.8N` | Compute an hour, `$0.22N` |
+|---:|---:|---:|---:|---:|---:|
+| 100 | 406 | 1 | 180 | 282 | $22 |
+| 500 | 2,006 | 2 | 280 | 1,408 | $110 |
+| 1,000 | 4,006 | 3 | 380 | 2,817 | $220 |
+| 5,000 | 20,006 | 14 | 1,480 | 14,085 | $1,100 |
+
+Connections pass Cloud SQL's 400 at four processes, about 1,100 VMs, and regional quotas bind at
+2,909 VMs. Temporal, Cloud SQL's tier and Google's stock are not in this table: none has been
+measured, and each moves in steps rather than a line. The load test finds those steps.
+
 ## Job activity cap
 
 `GE_WORKER_MAX_CONCURRENT_ACTIVITIES` is 100 in production (secret version 21, 2026-10-30), where
@@ -153,10 +169,18 @@ connection while it waits. Cloud SQL latency will differ from these local runs.
 
 ## Cost
 
-- **Compute:** `C × $0.1942` an hour for on-demand `n2-standard-4`, the 2026-10-04 list price in
-  [sandbox pricing](../research/sandbox-pricing-2026-10.md). At 1,000 VMs that is $194 an hour,
-  about $4,660 a day if the fleet stays full, plus about $7 an hour of disk. Spot lists at $0.1165,
-  or $117 an hour, and a preempted trial reruns. Today's fleet is all on demand.
+- **Compute:** billed run compute was $296.51 for 4,521 jobs from 2026-08-31 to 2026-10-29, about
+  7 cents a job. The last 14 days came to $161.90 before credits for 741 VM-hours, or $0.22 a
+  VM-hour. That sits above the $0.1942 list price in
+  [sandbox pricing](../research/sandbox-pricing-2026-10.md) because most VMs run in Virginia, which
+  bills $0.2187. The costliest day was $29.14, and the costliest run group $18.40 for 240 jobs.
+- **What concurrency changes:** how fast work finishes, not what it costs. VMs exist only during
+  a run, so 2,800 jobs cost about $220 at 1,000 VMs in one hour or at 25 VMs in 40 hours.
+- **Cheaper machines:** at list price Spot saves 40%, `e2-standard-4` saves 31%, and both save 59%.
+  A preempted Spot trial reruns, and today's fleet is all on demand.
+- **Charging:** `compute_markups` holds a multiplier of 2.0 from 2026-08-01, and nothing is charged yet.
+- **Always on:** networking, Cloud SQL, Artifact Registry, Cloud Storage and the control-plane VMs
+  came to $318 over the last 14 days, about $23 a day before credits, with or without runs.
 - **Model usage:** 2,690 of the 2,731 trials in the last 14 days (98.5%) ran on customers' own
   credentials, so the bill and the rate limits are theirs. At list price that usage came to
   $4,440 over 728 VM-hours, about $6 a VM-hour, or $6,100 an hour at 1,000 VMs if the platform
