@@ -590,7 +590,7 @@ async def test_a_lock_conflict_is_retried_in_the_same_commit(
         calls.append(args)
         if len(calls) == 1:
             raise DBAPIError("SELECT 1", {}, Deadlock("deadlock detected"))
-        return await working(*args, **kwargs)
+        await working(*args, **kwargs)
 
     monkeypatch.setattr(score_projection, "project_changes", flaky)
     await _commit(session)
