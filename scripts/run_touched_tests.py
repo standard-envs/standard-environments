@@ -637,6 +637,8 @@ def mapped_readers(path: str) -> list[str] | None:
         return None
     # Whatever changed in the file, its readers run, as testmon does: a test that only
     # reads a constant at import is missed here and reported after the merge instead.
+    # Review (this PR): the principal chose this over the owning-suite fallback, which
+    # ran on most pushes and made a small PR run thousands of tests.
     readers = [test for test in current.files.get(path, ()) if Path(test).is_file()]
     roots = {python_test_root(test) for test in readers} | {python_surface(path)}
     newer = [test for test in changed if python_test_root(test) in roots]
@@ -806,7 +808,9 @@ def red_tests_note() -> str | None:
     if not failures or not failures["failed"]:
         return None
     note = f"main at {failures['commit'][:9]} fails {len(failures['failed'])} tests"
-    if failures["previous"] and failures["new"]:
+    if not failures["previous"]:
+        note += "; no earlier list to compare"
+    elif failures["new"]:
         note += f"; {len(failures['new'])} newly red since "
         note += f"{failures['previous'][:9]}: {', '.join(failures['new'])}"
     return note

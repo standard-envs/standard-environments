@@ -879,3 +879,15 @@ def test_an_image_definition_runs_the_scanner_of_every_node_pin(
     assert (
         "cli/tests/test_aikido_dependency_floors.py" in gate.touched_surfaces([path])[0]
     )
+
+
+def test_a_first_recording_says_it_has_nothing_to_compare_with(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With no earlier list, "none new" is unknown, so the note says that."""
+    destination = tmp_path / coverage_map.MAP_NAME
+    monkeypatch.setattr(gate, "map_path", lambda: destination)
+    coverage_map.write_failures(destination, "a" * 40, ["t.py::old"])
+    assert gate.red_tests_note() == (
+        "main at aaaaaaaaa fails 1 tests; no earlier list to compare"
+    )
