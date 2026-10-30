@@ -31,26 +31,29 @@ async def backfill_fork_taxonomy(
 ) -> ForkTaxonomyBackfillReport:
     """Label forks and versions pushed over them, made before inheritance, with no model
     call; without `apply` it only reports, and a re-run skips what is labelled."""
-    parent, previous = aliased(Task), aliased(Task)
+    parent, previous, pushed = aliased(Task), aliased(Task), aliased(Task)
+    lineage = (
+        sa.select(Task.task_id, Task.superseded_by_task_id)
+        .where(Task.forked_from_digest.is_not(None))
+        .cte("fork_lineage", recursive=True)
+    )
+    lineage = lineage.union(
+        sa.select(pushed.task_id, pushed.superseded_by_task_id).where(
+            pushed.task_id == lineage.c.superseded_by_task_id
+        )
+    )
     rows = (
         await session.execute(
             sa.select(Task, sa.func.coalesce(previous.task_id, parent.task_id))
             .outerjoin(parent, parent.digest == Task.forked_from_digest)
             .outerjoin(previous, previous.superseded_by_task_id == Task.task_id)
-            .where(
-                sa.or_(
-                    Task.forked_from_digest.is_not(None),
-                    previous.forked_from_digest.is_not(None),
-                    assigned_task(previous.task_id),
-                ),
-                ~assigned_task(),
-            )
+            .where(Task.task_id.in_(sa.select(lineage.c.task_id)), ~assigned_task())
             .order_by(Task.task_id)
         )
     ).all()
     skipped: list[UUID] = []
-    # One pass and per-row reads stand: this is a one-off over a few hundred rows. Each
-    # run labels one more step of a chain; repeat until `selected` equals `skipped`.
+    # One pass and per-row reads stand: this is a one-off over a few hundred rows. A
+    # task read before its source is skipped; repeat until `selected` equals `skipped`.
     for task, source_id in rows:
         if source_id is None or not (
             await inherit_task_taxonomy(session, source_id, task)

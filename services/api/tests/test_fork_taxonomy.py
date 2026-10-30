@@ -337,6 +337,31 @@ async def test_the_backfill_prefers_the_version_a_task_replaced(
     assert run.classifier_version == OLDER_CLASSIFIER
 
 
+async def test_the_backfill_leaves_a_family_with_no_fork_alone(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    """A labelled predecessor alone is no fork lineage, so nothing here is selected."""
+    first = await _parent(session, bundle_storage, tmp_path)
+    await label_task(session, first)
+    second = Task(
+        org=first.org,
+        name=first.name,
+        version=2,
+        digest="sha256:" + "b" * 64,
+        contributor_id=first.contributor_id,
+        title="Second",
+    )
+    session.add(second)
+    await session.flush()
+    first.superseded_by_task_id = second.task_id
+    await session.flush()
+
+    report = await backfill_fork_taxonomy(session, apply=True)
+
+    assert report.selected == 0
+    assert await task_labels(session, second.task_id) == set()
+
+
 async def test_repeated_backfills_reach_the_end_of_a_push_chain(
     session, users, bundle_storage, tmp_path: Path
 ) -> None:
