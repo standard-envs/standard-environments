@@ -1874,6 +1874,8 @@ A captured review contract can label a machine measure `execution_integrity`.
 Its numeric reward and execution outcome remain raw technical evidence; they do
 not become a writing-quality pass or enter quality averages. Human favorites,
 ties, none and skips are saved categories, and pending review is not a zero.
+Per-configuration best grade and best-trial selection use only `task_score`
+outputs; execution counts and raw machine measures still include integrity trials.
 Trial/run/group, public/private leaderboard, Analyze, exports and the repository's
 run-analysis plugin preserve the source and declared role. Role binding follows
 exact captured root-output bytes, including verifier-only regrades; a newer

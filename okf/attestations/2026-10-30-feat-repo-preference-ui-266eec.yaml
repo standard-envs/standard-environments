@@ -194,3 +194,10 @@
   status: unknown
   method: "Dependency-only: Searched the body for machine_measure, execution_integrity, Task Runs, trial list/detail and role-label claims; the note makes none and its comparison rules are unchanged. Not re-read otherwise."
   details: "The linked Task QA note documents trial measure roles, unrelated to comparison behavior."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/feat-repo-preference-ui"
+  at: "2026-10-30T17:47:46Z"
+  kind: reread
+  status: pass
+  method: "Read the Human preference and machine measure roles section against run_totals._configuration_totals: both max display_reward and ordered best-trial aggregates now filter the same captured task_score role as quality counts; inspected mixed-role and integrity-only regression results in .review/best-grade-before.log and best-grade-after.log. The rest of the historical note was not reread."
+  details: "Exclude execution integrity from best-grade totals while retaining raw measures and execution counts."

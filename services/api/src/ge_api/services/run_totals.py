@@ -90,7 +90,7 @@ async def _configuration_totals(
             TrialOutcome.display_reward.desc().nullslast(),
             sa.cast(TrialOutcome.trial_id, sa.Text),
         )
-    )[1]
+    ).filter(quality)[1]
     rows = await session.execute(
         sa.select(
             TrialOutcome.task_id,
@@ -99,7 +99,7 @@ async def _configuration_totals(
             sa.func.count(),
             sa.func.count(TrialOutcome.score_reward).filter(quality),
             sa.func.count().filter(sa.and_(quality, TrialOutcome.solved.is_(True))),
-            sa.func.max(TrialOutcome.display_reward),
+            sa.func.max(TrialOutcome.display_reward).filter(quality),
             best,
         )
         .join(Trial, Trial.trial_id == TrialOutcome.trial_id)

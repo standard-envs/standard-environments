@@ -165,6 +165,41 @@ async def test_mixed_roles_keep_raw_evidence_and_exclude_integrity_quality(
     }
 
 
+@pytest.mark.parametrize("with_quality", [False, True])
+async def test_configuration_best_grade_excludes_integrity(
+    session, users, with_quality
+):
+    """Only quality can supply a best grade; integrity still counts as execution."""
+    benchmark, tasks = await _benchmark(session, 1)
+    task = tasks[0]
+    integrity_group = await _launch(session, benchmark, tasks, tasks)
+    await _bind(session, integrity_group, task)
+    _, integrity = await _trial(session, integrity_group, task, reward=1.0)
+    quality = None
+    if with_quality:
+        quality_group = await _launch(session, benchmark, tasks, tasks)
+        _, quality = await _trial(session, quality_group, task, reward=0.4)
+    await drain_score_queue(session)
+
+    totals = await _configuration_totals(
+        session,
+        Principal(user_id=OWNER, role=Role.CONTRIBUTOR),
+        [task.task_id],
+        [(task.org, task.name)],
+    )
+
+    [total] = totals.values()
+    assert total.best_reward == (0.4 if with_quality else None)
+    assert total.best_trial_id == (quality.trial_id if quality else None)
+    assert total.trial_count == (2 if with_quality else 1)
+    assert total.graded_count == int(with_quality)
+    assert total.success_count == 0
+    assert total.pass_at_k == ({"1": 0.0} if with_quality else {})
+    outcome = await session.get(TrialOutcome, integrity.trial_id)
+    assert outcome.display_reward == 1.0 and outcome.score_reward == 1.0
+    assert outcome.solved is True
+
+
 async def test_role_requires_exact_captured_bytes_and_follows_root_job(session, users):
     """Unbound history and changed bytes retain legacy machine semantics."""
     benchmark, tasks = await _benchmark(session, 1)
