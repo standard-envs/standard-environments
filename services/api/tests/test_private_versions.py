@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
+from uuid import UUID
 
 import sqlalchemy as sa
 from taxonomy_support import label_task, task_labels
+from test_human_reviews import DESCRIPTOR
 
 from ge_api.db.tables import (
     CustomBenchmarkTask,
@@ -14,8 +17,10 @@ from ge_api.db.tables import (
     Task,
     TaskTaxonomyTerm,
 )
-from ge_api.services.bundles import ingest_bundle
+from ge_api.services.bundles import ingest_bundle, parse_bundle
+from ge_api.services.human_review_bindings import launch_review_bindings
 from ge_api.services.private_versions import follow_pushed_version
+from ge_api.services.task_runtime import RUNTIME_INDEX_REVISION
 from ge_api.testing import as_user, write_bundle
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskVisibility
@@ -225,6 +230,59 @@ async def test_a_new_task_draft_saves_as_its_first_private_version(
     again = await _save(client, edited.json())
     assert again.status_code == 201, again.text
     assert again.json()["version"] == 2
+
+
+async def test_private_save_retains_task_owned_review_declarations(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    """A native revision keeps its own review contract and machine role when saved."""
+    created = await client.post(
+        "/drafts",
+        json={"org": OWNER, "name": "review-declarations"},
+        headers=as_user(OWNER),
+    )
+    assert created.status_code in (200, 201), created.text
+    draft = created.json()
+    opened = await client.get(
+        f"/drafts/{draft['draft_id']}/files/task.toml", headers=as_user(OWNER)
+    )
+    assert opened.status_code == 200, opened.text
+    declaration = [
+        "\n[metadata.ge]",
+        'machine_result_role = "execution_integrity"',
+        "[metadata.human_review]",
+        *(f"{key} = {json.dumps(value)}" for key, value in DESCRIPTOR.items()),
+    ]
+    written = await _write(
+        client, draft, "task.toml", opened.json()["content"] + "\n".join(declaration)
+    )
+    assert written.status_code == 200, written.text
+    revision = written.json()
+    root = tmp_path / "saved-revision"
+    await bundle_storage.materialise_dir(revision["current"]["manifest_digest"], root)
+    metadata = parse_bundle(root)
+    assert metadata.review_metadata == {
+        "metadata": {
+            "human_review": DESCRIPTOR,
+            "ge": {"machine_result_role": "execution_integrity"},
+        }
+    }
+
+    saved = await _save(client, revision)
+    assert saved.status_code == 201, saved.text
+    task = await session.get(Task, saved.json()["task_id"])
+    assert task is not None
+    assert task.source_draft_revision_id == UUID(revision["current"]["revision_id"])
+    assert task.runtime_index_revision == metadata.runtime_index_revision
+    assert task.runtime_index_revision == RUNTIME_INDEX_REVISION
+    assert task.review_metadata == metadata.review_metadata
+    bound = (await launch_review_bindings(session, None, [task]))[task.task_id]
+    assert bound.machine_result_role == "execution_integrity"
+    assert bound.snapshot is not None
+    assert bound.snapshot["executed_task_digest"] == task.digest
+    assert bound.snapshot["contract"]["descriptor"] == DESCRIPTOR
+    assert bound.snapshot["contract"]["origin"] == "task"
+    assert bound.snapshot["contract"]["machine_result_role_origin"] == "task"
 
 
 async def test_a_new_task_draft_refused_by_its_org_is_told_why(

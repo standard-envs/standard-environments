@@ -58,7 +58,10 @@ when a machine measure intentionally scores task quality.
 A complete `[metadata.human_review]` in `task.toml` overrides the entire defaults
 object. The same task descriptor works for direct uploads and CLI-authored tasks.
 `[metadata.ge] machine_result_role` overrides the repository role, and
-`human_review_enabled = false` explicitly opts a task out. An opt-out together
+`human_review_enabled = false` explicitly opts a task out. Direct uploads and
+standalone published revisions carry their machine-result role in task metadata;
+repository defaults belong to the captured import. Native publication preserves
+task-owned declarations when it creates the next immutable task version. An opt-out together
 with a task descriptor is rejected. Unknown recognized fields and unsafe paths
 fail validation rather than silently changing the review.
 

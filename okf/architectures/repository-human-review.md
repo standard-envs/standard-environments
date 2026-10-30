@@ -41,6 +41,8 @@ the current import while benchmark membership is locked, and copies that context
 `RunGroupTask`; a draft uses its executed digest. Task-owned metadata is indexed
 from immutable bundle bytes for direct-upload and canonical-source parity. Legacy
 unparsed folders are reread once rather than inheriting an invented old context.
+Native revision publication copies the parsed task-owned review metadata alongside
+its runtime index, so standalone launch resolves the declarations from that revision.
 
 One refinement iteration is one group, with one execution per target and task.
 The preference path refuses repeated attempts; unrelated benchmarks retain repeat

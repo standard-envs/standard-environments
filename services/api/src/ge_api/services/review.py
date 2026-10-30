@@ -596,6 +596,7 @@ async def mint_task_from_revision(
         category=taxonomy.category,
         difficulty=metadata.difficulty,
         case_key=metadata.case_key,
+        review_metadata=metadata.review_metadata,
         tags=metadata.tags,
         profile_version=metadata.profile_version,
         task_format_version=metadata.task_format_version,

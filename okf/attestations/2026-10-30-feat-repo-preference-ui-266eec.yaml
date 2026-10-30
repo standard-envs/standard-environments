@@ -271,3 +271,17 @@
   status: pass
   method: "Read _run_group_reads and the new selected-task role cases against the run-group paragraphs: frozen exact-byte roles now share the existing children batch, including unlaunched tasks, while child rows remain unchanged. Read Beast latest029 fresh-PostgreSQL budget red10>9 for1/15 and green6case output; the rest of these notes was not reread."
   details: "Preserve selected-task role coverage without adding a run-group list round trip."
+- note: "okf/runbooks/repository-human-review.md"
+  by: "codex/feat-repo-preference-ui"
+  at: "2026-10-30T19:19:10Z"
+  kind: reread
+  status: pass
+  method: "Read mint_task_from_revision metadata assignment against bundle ingest create/refresh and launch_review_bindings fallback; read the actual private-save regression red/green output on fresh PostgreSQL. Exact task descriptor, explicit integrity role and current runtime index persist through native publication; repository-default inheritance is unchanged. Other note sections were not reread."
+  details: "Preserve task-owned review declarations when publishing an edited immutable task version."
+- note: "okf/architectures/repository-human-review.md"
+  by: "codex/feat-repo-preference-ui"
+  at: "2026-10-30T19:19:10Z"
+  kind: reread
+  status: pass
+  method: "Read mint_task_from_revision metadata assignment against bundle ingest create/refresh and launch_review_bindings fallback; read the actual private-save regression red/green output on fresh PostgreSQL. Exact task descriptor, explicit integrity role and current runtime index persist through native publication; repository-default inheritance is unchanged. Other note sections were not reread."
+  details: "Preserve task-owned review declarations when publishing an edited immutable task version."
