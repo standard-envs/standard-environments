@@ -132,7 +132,7 @@ it("selects an unrunnable task only after explicit Apply", async () => {
   const user = userEvent.setup();
   mount();
   await user.click(screen.getByRole("button", { name: "Task QA" }));
-  await screen.findByText(/Evidence ·/);
+  await screen.findByText("Evidence");
   await user.click(screen.getByLabelText("Broken runtime task"));
   expect(
     vi.mocked(qa.qaRequest).mock.calls.filter(([, method]) => method === "PUT"),
@@ -302,7 +302,7 @@ it("returns to earlier task runs to revise selections across more than fifty run
   const user = userEvent.setup();
   mount();
   await user.click(screen.getByRole("button", { name: "Task QA" }));
-  await screen.findByText(/^Evidence ·/);
+  await screen.findByText("Evidence");
   await user.click(await screen.findByRole("checkbox", { name: /run-0000/ }));
   await user.click(screen.getByRole("button", { name: "More task runs" }));
   await user.click(await screen.findByRole("checkbox", { name: /run-0050/ }));
@@ -448,7 +448,7 @@ it("blocks duplicate evidence saves and sending until the saved revision is load
   const user = userEvent.setup();
   mount();
   await user.click(screen.getByRole("button", { name: "Task QA" }));
-  await screen.findByText(/^Evidence ·/);
+  await screen.findByText("Evidence");
   await user.type(screen.getByRole("textbox", { name: "Message Task QA" }), "Compare these tasks");
   await user.dblClick(screen.getByRole("button", { name: "Apply selection" }));
   expect(screen.getByRole("button", { name: /Saving selection/ })).toBeDisabled();
@@ -478,11 +478,11 @@ it("refreshes evidence after a rejected save so Apply does not stay stuck on an 
   const user = userEvent.setup();
   mount();
   await user.click(screen.getByRole("button", { name: "Task QA" }));
-  await screen.findByText(/^Evidence ·/);
+  await screen.findByText("Evidence");
   await user.click(screen.getByRole("button", { name: "Apply selection" }));
   await screen.findByRole("alert");
   await waitFor(() => expect(queryClient.getQueryData<qa.QaSession>(["task-qa", "admin", "session"])?.context_revision).toBe(2));
-  await screen.findByText(/^Evidence ·/);
+  await screen.findByText("Evidence");
   await user.click(screen.getByRole("button", { name: "Apply selection" }));
   await waitFor(() => expect(qa.qaRequest).toHaveBeenCalledWith(
     "/sessions/session/context", "PUT", { expected_revision: 2, context },
@@ -503,7 +503,7 @@ it("refreshes a stale evidence revision when sending is rejected", async () => {
   const user = userEvent.setup();
   mount();
   await user.click(screen.getByRole("button", { name: "Task QA" }));
-  await screen.findByText(/^Evidence ·/);
+  await screen.findByText("Evidence");
   await user.type(screen.getByRole("textbox", { name: "Message Task QA" }), "Compare these tasks");
   await user.click(screen.getByRole("button", { name: "Send" }));
   await screen.findByRole("alert");
@@ -539,7 +539,7 @@ it("applies streamed evidence revisions before a history refresh completes", asy
   const user = userEvent.setup();
   mount();
   await user.click(screen.getByRole("button", { name: "Task QA" }));
-  await screen.findByText(/^Evidence ·/);
+  await screen.findByText("Evidence");
   const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
   let finish!: (value: qa.QaSession) => void;
   const history = new Promise<qa.QaSession>((resolve) => { finish = resolve; });
@@ -631,7 +631,7 @@ it("persists narrowed group evidence through the chat Apply request", async () =
   const user = userEvent.setup();
   mount("benchmark");
   await user.click(screen.getByRole("button", { name: "Task QA" }));
-  await screen.findByText(/^Evidence ·/);
+  await screen.findByText("Evidence");
   await user.selectOptions(await screen.findByLabelText("Evidence group"), "comparison");
   await user.click(screen.getByText("Models (2/2)"));
   await user.click(screen.getByLabelText("Evidence model model-b"));
@@ -691,7 +691,7 @@ it("explains a send that races the evidence-save render", async () => {
   const user = userEvent.setup();
   mount();
   await user.click(screen.getByRole("button", { name: "Task QA" }));
-  await screen.findByText(/^Evidence ·/);
+  await screen.findByText("Evidence");
   const input = screen.getByRole("textbox", { name: "Message Task QA" });
   await user.type(input, "Keep this question during Apply");
   try {
@@ -802,7 +802,7 @@ it("preserves an existing conversation until Update from Analyze explicitly appl
   const user = userEvent.setup();
   mount("benchmark");
   await user.click(screen.getByRole("button", { name: "Task QA" }));
-  await screen.findByText(/^Evidence ·/);
+  await screen.findByText("Evidence");
   await screen.findByRole("button", { name: "Update from Analyze" });
   expect(vi.mocked(qa.qaRequest).mock.calls.some(([, method]) => method === "PUT")).toBe(false);
   expect(row.context).toEqual(context);
@@ -845,7 +845,7 @@ it("treats server-reordered Analyze selector keys as the same retained selection
   const user = userEvent.setup();
   mount("benchmark");
   await user.click(screen.getByRole("button", { name: "Task QA" }));
-  await screen.findByText(/^Evidence ·/);
+  await screen.findByText("Evidence");
   await waitFor(() => expect(queryClient.getQueryCache().findAll({ queryKey: ["task-qa-analyze-context"] })[0]?.state.status).toBe("success"));
   expect(screen.getByText(/Baseline · gpt-6-luna · high/)).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Update from Analyze" })).not.toBeInTheDocument();

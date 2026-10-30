@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Fragment, useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from "react";
+import { Fragment, useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import { createPortal } from "react-dom";
 import {
   fetchCustomBenchmarks,
@@ -337,7 +337,7 @@ export function Refinement({
     return current
       ? <div ref={review} role="region" aria-label="Current proposal" tabIndex={-1}
         className="rounded focus-visible:outline-2 focus-visible:outline-accent">{card}</div>
-      : <div role="region" aria-label="Earlier proposal">{card}</div>;
+      : <EarlierProposal revision={revision}>{card}</EarlierProposal>;
   };
   const loadError = currentRevisions.error ? <div role="alert" className="space-y-2 p-3 text-sm text-err">
     <p>Could not load the current proposal: {currentRevisions.error.message}</p>
@@ -528,6 +528,16 @@ export function Refinement({
     </details>
     )}
   </>;
+}
+
+/** An older revision, collapsed so the transcript stays readable; its card mounts when opened. */
+function EarlierProposal({ revision, children }: { revision: Revision; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  return <details role="region" aria-label="Earlier proposal" className="rounded border border-border-soft p-3 text-sm"
+    onToggle={(event) => setOpen(event.currentTarget.open)}>
+    <summary className="cursor-pointer">Earlier proposal · {revision.objective} · {revision.status}</summary>
+    {open ? <div className="pt-3">{children}</div> : null}
+  </details>;
 }
 
 /** Keep one revision’s evidence, evaluation selection and decision state together. */

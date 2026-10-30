@@ -1,6 +1,8 @@
 """Task QA reads the exact selected execution's immutable task bytes."""
 
+import json
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 from urllib.parse import urlparse
 from uuid import uuid4
 
@@ -21,6 +23,8 @@ from ge_api.db.tables import (
     TaskDraft,
 )
 from ge_api.db.tables.task_qa import TaskQaSession, TaskQaTurn
+from ge_api.services import skill_refinement
+from ge_api.services.skill_refinement import _task_grader_entries
 from ge_api.services.task_qa import authorize_context, digest
 from ge_api.services.task_qa_tools import QaTools
 from ge_api.testing import as_user
@@ -41,6 +45,14 @@ async def arms(request, client, session, users, bundle_storage, tmp_path, api_ap
     step = root / "steps" / "review"
     step.mkdir(parents=True)
     (step / "instruction.md").write_text("Executed review step.\n")
+    # The draft changed its grader too, and ships an answer the refiner never sees.
+    (root / "tests" / "run.sh").write_text("#!/bin/sh\nexit 1\n")
+    (step / "tests").mkdir()
+    (step / "tests" / "check.py").write_text("assert True\n")
+    (step / "solution").mkdir()
+    (step / "solution" / "solve.sh").write_text("#!/bin/sh\n")
+    (root / "solution").mkdir()
+    (root / "solution" / "solve.sh").write_text("#!/bin/sh\n")
     stored = await bundle_storage.put_dir_layered(root)
     draft_id, revision_id = uuid4(), uuid4()
     draft = TaskDraft(
@@ -442,3 +454,107 @@ async def test_citation_keeps_executed_revision_after_draft_advances(
         url.rsplit("/", 1)[0] + "/missing", headers=as_user(RUNNER)
     )
     assert missing.status_code == 404
+
+
+async def _grader_packet(tools, storage):  # noqa: ANN001, ANN202
+    """The grader entries for *tools*' selection, and their decoded index."""
+    entries = await _task_grader_entries(
+        tools.db, storage, tools.principal, tools.turn.context
+    )
+    stored = next(entry for entry in entries if entry.path == "task-graders/index.json")
+    return entries, json.loads(await storage.get_bytes(stored.digest))
+
+
+async def test_each_execution_stages_the_grader_of_the_revision_it_ran(
+    arms, bundle_storage
+):
+    """A draft run's tests reach the refiner from its own manifest, no solution."""
+    tools, _, baseline, edited, revision = arms
+
+    entries, index = await _grader_packet(tools, bundle_storage)
+
+    folders = {row["job_id"]: row["grader_files"] for row in index}
+    draft = folders[str(edited.job_id)]
+    assert draft.endswith(revision.manifest_digest.removeprefix("sha256:"))
+    assert folders[str(baseline.job_id)] != draft
+    staged = {
+        entry.path.removeprefix(f"{draft}/"): entry
+        for entry in entries
+        if entry.path.startswith(f"{draft}/")
+    }
+    assert set(staged) == {"task.toml", "tests/run.sh", "steps/review/tests/check.py"}
+    grader = await bundle_storage.get_bytes(staged["tests/run.sh"].digest)
+    assert grader == b"#!/bin/sh\nexit 1\n"
+
+
+async def test_a_changed_source_identity_still_refuses_the_refinement(
+    arms, bundle_storage
+):
+    """Revisions are append-only, so drift shows as a frozen identity that no longer
+    matches what the job resolves to; that remains the existing 409."""
+    tools, *_ = arms
+    context = tools.turn.context
+    frozen = [
+        {**source, "task_digest": digest(b"selected earlier")}
+        for source in context["task_sources"]
+    ]
+
+    with pytest.raises(HTTPException) as refused:
+        await _task_grader_entries(
+            tools.db,
+            bundle_storage,
+            tools.principal,
+            {**context, "task_sources": frozen},
+        )
+    assert refused.value.status_code == 409
+
+
+async def test_jobs_sharing_a_manifest_stage_it_once(arms, bundle_storage, monkeypatch):
+    """Many attempts at one task add one folder, and each stays traceable to it."""
+    tools, task, *_ = arms
+    source = {"task_id": str(task.task_id), "revision_id": None, "task_digest": None}
+    sources = [
+        {**source, "job_id": str(uuid4()), "manifest_digest": task.archive_digest}
+        for _ in range(2)
+    ]
+    monkeypatch.setattr(
+        skill_refinement, "task_sources", AsyncMock(return_value=sources)
+    )
+
+    entries, index = await _grader_packet(tools, bundle_storage)
+
+    assert [row["grader_files"] for row in index] == [index[0]["grader_files"]] * 2
+    paths = [entry.path for entry in entries]
+    assert len(paths) == len(set(paths))
+
+
+async def test_a_manifest_missing_from_storage_is_recorded_and_does_not_refuse(
+    arms, bundle_storage, monkeypatch
+):
+    """The run's evidence still informs the proposal; the gap is stated, not hidden."""
+    tools, task, *_ = arms
+    sources = [
+        {
+            "task_id": str(task.task_id),
+            "job_id": str(uuid4()),
+            "revision_id": None,
+            "task_digest": None,
+            "manifest_digest": digest(b"never stored"),
+        },
+        {
+            "task_id": str(task.task_id),
+            "job_id": None,
+            "revision_id": None,
+            "task_digest": None,
+            "manifest_digest": None,
+        },
+    ]
+    monkeypatch.setattr(
+        skill_refinement, "task_sources", AsyncMock(return_value=sources)
+    )
+
+    entries, index = await _grader_packet(tools, bundle_storage)
+
+    assert [entry.path for entry in entries] == ["task-graders/index.json"]
+    assert [row["grader_files"] for row in index] == [None, None]
+    assert all(row["unavailable"] for row in index)

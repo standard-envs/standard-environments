@@ -62,6 +62,7 @@ from ge_api.services.trial_artifacts import (
 from ge_api.settings import ApiSettings
 from ge_core.adapters.factory import Services, build_object_storage
 from ge_core.layer_manifest import LayerEntry
+from ge_core.native_projection_registry import live_profile_for
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.storage import ObjectStorage
 from ge_core.run_plugins import (
@@ -73,6 +74,8 @@ from ge_core.run_plugins import (
 RESPONSES_FILE = "responses.json"
 #: A trial's files stream into the CAS this many at a time (each read once to size it).
 STAGE_CONCURRENCY = 16
+#: An agent folder's ATIF copy of the run.
+ATIF_FILE = "trajectory.json"
 #: Lineage rows read per call while recording a run group's whole lineage.
 _LINEAGE_PAGE = 500
 #: Tree entries read per call while recording a task's tree, the route's maximum.
@@ -297,7 +300,12 @@ async def record_inputs(
         trial_ids += [str(trial_id) for trial_id in (job or {}).get("trial_ids", [])]
     entries: list[LayerEntry] = []
     for trial_id in dict.fromkeys(trial_ids):
-        entries += await _stage_trial(recorder, UUID(trial_id), found.omit_suffixes)
+        entries += await _stage_trial(
+            recorder,
+            UUID(trial_id),
+            found.omit_suffixes,
+            omit_natives=found.inputs.omit_native_logs,
+        )
     if seen is not None:
         seen.update(recorder.responses)
     body = json.dumps(recorder.responses, sort_keys=True).encode()
@@ -307,10 +315,15 @@ async def record_inputs(
 
 
 async def _stage_trial(
-    recorder: _Recorder, trial_id: UUID, omit_suffixes: tuple[str, ...]
+    recorder: _Recorder,
+    trial_id: UUID,
+    omit_suffixes: tuple[str, ...],
+    *,
+    omit_natives: bool = False,
 ) -> list[LayerEntry]:
     """Record a trial's run-folder listing and stage each file the plugin would
-    download, scrubbed as the download route serves it, under files/<trial_id>/."""
+    download, scrubbed as the download route serves it, under files/<trial_id>/;
+    *omit_natives* leaves out each native record its agent folder's ATIF replaces."""
     reads = recorder.reads
     resolved = await resolve_trial_artifacts(
         recorder.session,
@@ -334,6 +347,10 @@ async def _stage_trial(
             for row in listing["files"]
             if row["downloadable"] and not _omitted(row["path"], omit_suffixes)
         ]
+        if omit_natives:
+            natives = _paired_natives(paths, resolved.agent_name)
+            listing["omitted_natives"] = sorted(natives)
+            paths = [path for path in paths if path not in natives]
         pool = asyncio.Semaphore(STAGE_CONCURRENCY)
         failed = asyncio.Event()
 
@@ -394,6 +411,22 @@ def _whole_listing(resolved: ResolvedTrialArtifacts) -> dict[str, Any]:
         cut = cut or page.truncated
     # A directory past the cap stays cut; replay then names it a `listing_cut`.
     return {"files": files, "truncated": cut, "directories": []}
+
+
+def _paired_natives(paths: list[str], agent_name: str) -> set[str]:
+    """*paths* the harness's registry row names under an agent folder holding an ATIF;
+    such a folder may sit under a trial or a step, so it is found by its shape."""
+    profile = live_profile_for(agent_name)
+    if profile is None:
+        return set()
+    folders = [
+        path.removesuffix(ATIF_FILE)
+        for path in paths
+        if path == f"agent/{ATIF_FILE}" or path.endswith(f"/agent/{ATIF_FILE}")
+    ]
+    named = {folder + native for folder in folders for native in profile.native_files}
+    trees = tuple(name for name in named if name.endswith("/"))
+    return {path for path in paths if path in named or path.startswith(trees)}
 
 
 def _omitted(path: str, omit_suffixes: tuple[str, ...]) -> bool:

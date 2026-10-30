@@ -62,6 +62,12 @@ def test_the_shipped_run_analysis_manifest_loads() -> None:
     assert ".tar.gz" in found.omit_suffixes
 
 
+def test_only_the_refiner_trades_native_logs_for_their_atif() -> None:
+    """The field is opt-in: run-analysis reads native logs and keeps every file."""
+    assert plugin("trace-to-skill", REPO_PLUGINS).inputs.omit_native_logs is True
+    assert plugin("run-analysis", REPO_PLUGINS).inputs.omit_native_logs is False
+
+
 def test_a_second_plugin_is_a_folder_and_a_manifest(tmp_path: Path) -> None:
     """R2: the loader lists every manifest under the root, with no code naming them."""
     _write_plugin(tmp_path, "alpha")

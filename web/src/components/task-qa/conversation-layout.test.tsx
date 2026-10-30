@@ -374,6 +374,20 @@ it("says Connecting before the first stream opens and Reconnecting only after it
   expect(screen.getByText("Reconnecting…")).toBeInTheDocument();
 });
 
+/** A slow history read shows progress instead of an empty sheet of paper. */
+it("says the conversation is loading until its history arrives", async () => {
+  let finish!: () => void;
+  const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
+  vi.mocked(qa.qaRequest).mockImplementation(async (path, ...args) => {
+    if (path === "/sessions/session") await new Promise<void>((resolve) => { finish = resolve; });
+    return previous(path, ...args);
+  });
+  mount();
+  expect(await screen.findByText("Loading conversation…")).toBeInTheDocument();
+  act(() => finish());
+  await waitFor(() => expect(screen.queryByText("Loading conversation…")).not.toBeInTheDocument());
+});
+
 /** Revision cards sit between the turns they followed, and each turn keeps its own sources. */
 it("renders proposals inline in time order with each turn's sources collapsed under it", async () => {
   row = { ...row, turns: [savedTurn("t1", "2026-10-30T14:00:00Z"), savedTurn("t2", "2026-10-30T14:10:00Z")] };

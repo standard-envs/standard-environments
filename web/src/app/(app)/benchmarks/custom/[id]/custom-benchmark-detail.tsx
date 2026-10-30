@@ -224,6 +224,7 @@ function CustomBenchmarkDetailView({
     <ZeroLeaderboardPageProvider input={comparisonInput} value={liveComparison} enabled={comparisonEnabled}>
     <div className={view === "qa" ? "flex h-full min-h-0 flex-col overflow-hidden [&>.workspace-header]:shrink-0" : "h-full overflow-y-auto"}>
       <WorkspaceHeader
+        compact={view === "qa"}
         eyebrow={
           <Link href="/tasks" className="hover:text-text">
             my benchmark / detail

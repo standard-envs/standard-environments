@@ -87,6 +87,8 @@ class InputSpec(_Strict):
 
     folder: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{0,62}$")
     omit_suffixes_from: str
+    #: Stage `trajectory.json` in place of the native records it pairs with.
+    omit_native_logs: bool = False
 
 
 class InputIntegritySpec(_Strict):

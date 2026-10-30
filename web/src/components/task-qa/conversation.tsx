@@ -532,6 +532,7 @@ export function Conversation({
           {row?.prompt_selection_error ? <p role="alert" className="p-3 text-sm text-err">Could not load current prompt selection: {row.prompt_selection_error} <button onClick={() => void query.refetch()}>Retry prompt selection</button></p> : null}
         <ThreadPrimitive.Viewport className={`${styles.transcript} min-h-0 flex-1 overflow-y-auto`}>
           <div className={`${styles.column} space-y-5 px-4 py-6`}>
+          {query.isPending ? <p role="status" className="text-sm text-muted">Loading conversation…</p> : null}
           <ThreadPrimitive.Empty>
             <div className="space-y-3 text-sm text-muted">
               <p>Ask a question, or select evidence for a grounded review.</p>
@@ -573,21 +574,22 @@ export function Conversation({
           <div ref={setReviewContainer} />
           </div>
         </ThreadPrimitive.Viewport>
-        <footer className="shrink-0 px-4 pb-4 pt-2">
+        <footer className="shrink-0 px-4 pb-3 pt-1">
           <div className={`${styles.column} space-y-2`}>
           {error || row?.error ? (
             <p role="alert" className="text-sm text-err">
               {error ?? row?.error}
             </p>
           ) : null}
-          <ComposerPrimitive.Root className={`${styles.composer} rounded-2xl border border-border p-3 focus-within:border-accent focus-within:ring-2 focus-within:ring-focus focus-within:ring-offset-1`}>
+          <ComposerPrimitive.Root className={`${styles.composer} rounded-2xl border border-border p-2 focus-within:border-accent focus-within:ring-2 focus-within:ring-focus focus-within:ring-offset-1`}>
             <ComposerPrimitive.Input
               ref={composerInput}
               aria-label="Message Task QA"
               placeholder={mode === "refine" ? "Describe what the selected skills should improve…" : "Ask about the selected tasks and runs…"}
-              className={`${styles.composerInput} min-h-12 max-h-48 w-full resize-none overflow-y-auto bg-transparent p-1 text-sm caret-accent outline-none placeholder:text-faint`}
+              rows={1}
+              className={`${styles.composerInput} min-h-8 max-h-48 w-full resize-none overflow-y-auto bg-transparent p-1 text-sm caret-accent outline-none placeholder:text-faint`}
             />
-            <div className="flex flex-wrap items-end gap-2 pt-2">
+            <div className="flex flex-wrap items-end gap-2 pt-1">
               <select aria-label="Message action" value={mode} disabled={active || sending || savingContext || preparing}
                 className="min-w-0 rounded-full border border-border-soft bg-panel px-3 py-1 text-xs"
                 onChange={(event) => {

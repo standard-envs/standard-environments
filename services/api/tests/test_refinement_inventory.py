@@ -29,6 +29,7 @@ async def test_large_inventory_preserves_last_source_without_eager_reads(
         objective="Improve evidence discipline",
         target={"paths": ["SKILL.md"]},
         feedback=[],
+        context={},
     )
     entries = [
         LayerEntry(f"files/trial-{index}/trajectory.json", evidence_blob.digest, 19)
@@ -96,6 +97,7 @@ async def _inventory_packet(bundle_storage, evidence: bytes, *, missing: bool = 
         objective="Read evidence",
         target={"paths": ["SKILL.md"]},
         feedback=[],
+        context={},
     )
     packet_digest, _ = await service._store_refinement_packet(
         bundle_storage,
@@ -220,3 +222,90 @@ async def test_trace_measured_metadata_refuses_before_cas_upload(
     uploads.assert_not_awaited()
     assert stream.closed
     assert closed == [True]
+
+
+def _trace_reads(bundle_storage, monkeypatch, retained, *, bucket="cas"):
+    """Reads over a fake named store holding *retained*, relative to `traces/`."""
+    import io
+    from types import SimpleNamespace
+
+    from ge_core.gcp_batch import objects
+
+    class Store:
+        """Serve each retained name's own bytes, as the run's trace folder would."""
+
+        def __init__(self, *args, **kwargs):
+            """Accept the production constructor."""
+
+        async def names(self, prefix):
+            """List the run's retained traces."""
+            for name in retained:
+                yield prefix + name
+
+        def open_read(self, name):
+            """Return a seekable reader over the object."""
+            return io.BytesIO(name.encode())
+
+        async def close(self):
+            """No cloud client exists in this test."""
+
+    monkeypatch.setattr(objects, "GcsNamedObjectStore", Store)
+    return SimpleNamespace(
+        services=SimpleNamespace(
+            storage=bundle_storage,
+            settings=SimpleNamespace(
+                storage=SimpleNamespace(
+                    bucket=bucket, project="test" if bucket else None
+                )
+            ),
+        )
+    )
+
+
+async def test_an_analysis_without_retained_traces_stages_nothing(
+    bundle_storage, monkeypatch
+):
+    """A report-only analysis still informs a refinement; no trace is not a refusal."""
+    from ge_api.db.tables import Analysis
+
+    reads = _trace_reads(bundle_storage, monkeypatch, [])
+    assert (
+        await service.analysis_trace_entries(reads, Analysis(analysis_id=uuid4())) == []
+    )
+
+
+async def test_unconfigured_trace_storage_stages_nothing(bundle_storage, monkeypatch):
+    """Without named-object storage the report files alone carry the analysis."""
+    from ge_api.db.tables import Analysis
+
+    reads = _trace_reads(bundle_storage, monkeypatch, ["home/a.jsonl"], bucket=None)
+    assert (
+        await service.analysis_trace_entries(reads, Analysis(analysis_id=uuid4())) == []
+    )
+
+
+async def test_an_atif_copy_replaces_its_native_session_and_nothing_else(
+    bundle_storage, monkeypatch
+):
+    """Pairing is by file name: only a native with a retained trajectory is left out."""
+    from ge_api.db.tables import Analysis
+
+    retained = [
+        "cli/out.txt",
+        "home/sessions/paired.jsonl",
+        "home/sessions/paired.jsonl.trajectory.json",
+        "home/sessions/failed.jsonl",
+        "home/sessions/failed.jsonl.atif-status.json",
+        "home/sessions/unpaired.jsonl",
+    ]
+    analysis = Analysis(analysis_id=uuid4())
+    entries = await service.analysis_trace_entries(
+        _trace_reads(bundle_storage, monkeypatch, retained), analysis
+    )
+    assert [entry.path.split("/", 2)[2] for entry in entries] == [
+        "cli/out.txt",
+        "home/sessions/paired.jsonl.trajectory.json",
+        "home/sessions/failed.jsonl",
+        "home/sessions/failed.jsonl.atif-status.json",
+        "home/sessions/unpaired.jsonl",
+    ]

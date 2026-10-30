@@ -38,6 +38,7 @@ from ge_api.services.skill_refinement_targets import (
 from ge_api.services.task_qa import (
     ACTIVE_TURNS,
     authorize_context,
+    task_sources,
     validate_execution_capacity,
 )
 from ge_api.services.task_tree import (
@@ -50,6 +51,7 @@ from ge_api.services.upload_secrets import check_written_files
 from ge_api.workspace_errors import WORKSPACE_FAILURES, workspace_error
 from ge_core.bundle import skill_reference_parts
 from ge_core.github_app import GithubApp
+from ge_core.harbor.verifier_details import is_grader_path
 from ge_core.layer_manifest import LayerEntry, encode_layer_manifest
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
@@ -397,12 +399,6 @@ async def create_refinement(
         raise HTTPException(
             422, "Use the original execution evidence, not another refinement report"
         )
-    if any(not analysis.agent for analysis in source_analyses):
-        raise HTTPException(
-            422,
-            "Select plugin analyses with retained execution traces; "
-            "uploaded reports have no analyst execution",
-        )
     prompt_baseline = None
     # target_options refuses missing GitHub for repository benchmarks; the baseline
     # helper refuses absent benchmark/eligible paths, so no Prompts row stores None.
@@ -606,6 +602,7 @@ async def _collect_refinement_evidence(
         if context.get("trial_ids") is not None
         else None,
     )
+    entries.extend(await _task_grader_entries(db, storage, principal, context))
     baseline = await load_skill_overlay(db, principal, row.base_overlay_id)
     baseline_entries = await read_manifest(storage, baseline.manifest_digest)
     analyses = []
@@ -704,6 +701,63 @@ async def _collect_refinement_evidence(
     return entries, baseline, baseline_entries
 
 
+async def _task_grader_entries(
+    db: AsyncSession,
+    storage: ObjectStorage,
+    principal: Principal,
+    context: dict[str, Any],
+) -> list[LayerEntry]:
+    """Stage what scored each selected execution, once per executed manifest, by CAS
+    reference, with an index from each job to its task, revision and manifest."""
+    entries: list[LayerEntry] = []
+    folders: dict[str | None, str | None] = {}
+    index: list[dict[str, Any]] = []
+    for source in await task_sources(db, principal, context):
+        manifest = source["manifest_digest"]
+        if manifest not in folders:
+            found = await _grader_files(storage, manifest)
+            folders[manifest] = _grader_folder(manifest) if found is not None else None
+            entries.extend(found or ())
+        folder = folders[manifest]
+        index.append(
+            {
+                "job_id": source["job_id"],
+                "task_id": source["task_id"],
+                "revision_id": source["revision_id"],
+                "manifest_digest": manifest,
+                "grader_files": folder,
+                "unavailable": folder is None,
+            }
+        )
+    body = json.dumps(index, sort_keys=True).encode()
+    stored = await storage.put_bytes(body)
+    entries.append(LayerEntry("task-graders/index.json", stored.digest, len(body)))
+    return entries
+
+
+def _grader_folder(manifest: str) -> str:
+    """Where one executed manifest's grader files sit in the inputs folder."""
+    return f"task-graders/{manifest.removeprefix('sha256:')}"
+
+
+async def _grader_files(
+    storage: ObjectStorage, manifest: str | None
+) -> list[LayerEntry] | None:
+    """*manifest*'s grader files under its folder, or None when it cannot be read."""
+    if manifest is None:
+        return None
+    try:
+        files = await read_manifest(storage, manifest)
+    except TaskTreeError:
+        return None
+    folder = _grader_folder(manifest)
+    return [
+        replace(entry, path=f"{folder}/{entry.path}")
+        for entry in files
+        if not entry.directory and is_grader_path(entry.path)
+    ]
+
+
 async def _store_refinement_packet(
     storage: ObjectStorage,
     row: SkillRefinement,
@@ -742,6 +796,8 @@ def _evidence_source(entry: LayerEntry) -> Source:
         kind = "analyst_execution"
     elif entry.path.startswith("executed-skills/"):
         kind = "executed_skill"
+    elif entry.path.startswith("task-graders/"):
+        kind = "task_grader"
     elif entry.path.startswith(("reports/", "execution-receipts/")):
         kind = "analysis_report"
     else:
@@ -1233,18 +1289,22 @@ async def publish_override(
 async def analysis_trace_entries(
     reads: Any, analysis: Analysis, *, max_source_bytes: int = MAX_PACKET_BYTES
 ) -> list[LayerEntry]:
-    """Retain the analyst's own native and ATIF evidence separately from its report."""
+    """Stage the analyst's retained traces, ATIF in place of each paired native.
+
+    A report stands without them: none retained, or no trace storage, stages nothing.
+    """
     from ge_core.gcp_batch.objects import GcsNamedObjectStore
     from ge_core.plugin_exec import run_files
 
     config = reads.services.settings.storage
     if not config.bucket or not config.project:
-        raise ValueError("Analyst trace storage is unavailable for this refinement")
+        return []
     store = GcsNamedObjectStore(config.bucket, project=config.project)
     prefix = run_files(analysis.analysis_id) + "traces/"
     entries: list[LayerEntry] = []
     try:
-        async for name in store.names(prefix):
+        names = [name async for name in store.names(prefix)]
+        for name in _without_paired_natives(names, prefix):
             relative = name.removeprefix(prefix)
             if not relative or ".." in PurePosixPath(relative).parts:
                 raise ValueError("Invalid analyst trace path")
@@ -1269,12 +1329,18 @@ async def analysis_trace_entries(
             entries.append(entry)
     finally:
         await store.close()
-    if not entries:
-        raise ValueError(
-            "Selected analysis has no retained execution traces; "
-            "rerun it before refining its skill"
-        )
     return entries
+
+
+def _without_paired_natives(names: list[str], prefix: str) -> list[str]:
+    """Drop each `home/<x>` whose `home/<x>.trajectory.json` was retained beside it."""
+    present = set(names)
+    return [
+        name
+        for name in names
+        if not name.startswith(prefix + "home/")
+        or f"{name}.trajectory.json" not in present
+    ]
 
 
 async def detailed_record(

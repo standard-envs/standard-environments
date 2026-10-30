@@ -209,7 +209,7 @@ export function TaskQaWorkspace({
             width: expanded ? "min(1100px, 100vw)" : `min(${width}px, 100vw)`,
           }}
         >
-          <header className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border-soft p-3">
+          <header className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border-soft px-3 py-2">
             <strong className="mr-auto text-sm">
               Task QA <span className="font-normal text-muted">· private</span>
             </strong>
@@ -311,7 +311,7 @@ export function TaskQaWorkspace({
               headerSlot={headerSlot}
             />
           ) : (
-            <div className="space-y-4 p-6 text-sm">
+            <div className="mx-auto w-full max-w-3xl space-y-4 p-6 text-sm">
               <h2 className="font-semibold">
                 Understand a task. Test a better prompt.
               </h2>

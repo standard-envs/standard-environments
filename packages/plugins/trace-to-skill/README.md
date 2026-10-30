@@ -58,6 +58,11 @@ not supported.
 
 [Live acceptance](ACCEPTANCE.md) records the exercised workflow and remaining gates.
 
+Version `0.3.0` adds each selected execution's grader files under `task-graders/`, never
+its `solution/`. ATIF replaces paired native logs for benchmark trials and analysts alike,
+and a selected analysis with no retained traces no longer refuses a refinement. Queued
+`0.2.1` executions and private overrides targeting it cannot run as this revision.
+
 Version `0.2.1` reads frozen QA discussion alongside the existing objective and evidence.
 Human corrections remain requirements; prior assistant suggestions remain hypotheses.
 

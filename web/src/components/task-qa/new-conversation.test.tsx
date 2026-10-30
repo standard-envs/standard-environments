@@ -131,7 +131,7 @@ it("shows handoff errors only in conversations that came from Analyze", async ()
   const user = userEvent.setup();
   mount("benchmark");
   await user.click(screen.getByRole("button", { name: "Task QA" }));
-  await screen.findByText(/^Evidence ·/);
+  await screen.findByText("Evidence");
   await waitFor(() => expect(vi.mocked(qa.qaRequest).mock.calls.some(([path]) => path.endsWith("/analyze-context"))).toBe(true));
   expect(screen.queryByText(REFUSAL)).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Retry Analyze selection" })).not.toBeInTheDocument();

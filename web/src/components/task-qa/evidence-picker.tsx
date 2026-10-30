@@ -128,11 +128,7 @@ export function EvidencePicker({
   // React writes `open` only when the prop changes; native summary toggles survive rerenders.
   return (
     <details open={initiallyOpen} className="border-b border-border-soft p-4 text-sm">
-      <summary>
-        Evidence · {row.context.group_ids.length + row.context.job_ids.length}{" "}
-        runs · {row.context.task_ids.length} tasks ·{" "}
-        {row.context.analysis_ids.length} reports
-      </summary>
+      <summary>Evidence</summary>
       <fieldset disabled={disabled} className="space-y-3 py-3">
         <p className="text-xs text-muted">
           Runs, tasks and reports are attached evidence. Changes stay here until
