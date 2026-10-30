@@ -134,6 +134,7 @@ describe("index, topics and feed", () => {
     assert.equal(count(html, 'href="/blog/published-post/"'), 1);
     assert.doesNotMatch(html, /<a\b[^>]*href="\/blog\/rss\.xml"/);
     const { document } = parseHTML(html);
+    assert.ok(document.querySelector('link[rel="alternate"][type="application/rss+xml"][href="/blog/rss.xml"]'), "the feed remains discoverable");
     const artwork = document.querySelector(".lead img.landscape");
     assert.equal(artwork?.getAttribute("alt"), "");
     assert.notEqual(artwork?.getAttribute("loading"), "lazy");
@@ -249,12 +250,14 @@ describe("article and lab note pages", () => {
     assert.doesNotMatch(html, /class="toc"/);
   });
 
-  test("every post ends with the contact, workflow and sign-in links", () => {
+  /** Checks post actions and the absence of a visible RSS link. */
+  function checkPostActions() {
     const html = readBuilt(site.out, "blog/three-sections/index.html");
     const end = html.slice(html.indexOf('class="endBlock"'));
     for (const href of ["/contact/", "/#how", "https://dev.general-environments.ai/auth/sign-in"]) assert.ok(end.includes(`href="${href}"`), href);
     assert.doesNotMatch(html, /<a\b[^>]*href="\/blog\/rss\.xml"/);
-  });
+  }
+  test("every post ends with the contact, workflow and sign-in links", checkPostActions);
 
   test("a post in a series links its previous and next parts", () => {
     const series = buildSite("pages-series", "series");
