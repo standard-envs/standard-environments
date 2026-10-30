@@ -388,9 +388,25 @@ describe("the first article", () => {
     const page = readBuilt(site.out, "blog/drafts/evaluation-refinement-loops/index.html");
     const folds = [...page.matchAll(/<details class="postAside postAsideFold"[^>]*>\s*<summary class="postAsideTitle"[^>]*>([^<]+)<\/summary>([\s\S]*?)<\/details>/g)];
     assert.deepEqual(folds.map((fold) => fold[1]), ["TL;DR", "Terms used here"]);
-    assert.ok(folds[0].index < page.indexOf("Most companies are bringing AI"));
+    const intro = page.indexOf("General Environments (GE) is the application");
+    assert.ok(intro > folds[0].index, "the introduction follows the TL;DR");
     assert.match(folds[0][2], /<strong>Price does not predict quality\.<\/strong>/);
     assert.match(folds[1][2], /<strong>Task:<\/strong>/);
+  });
+
+  test("the first context study highlights the harness tools baseline", () => {
+    const page = readBuilt(site.out, "blog/drafts/evaluation-refinement-loops/index.html");
+    const { document } = parseHTML(page);
+    const chart = document.querySelector('[aria-label="Study 1: known issues found"]');
+    const highlighted = [...chart.querySelectorAll(".barRow[data-highlight] .rowLabel")];
+    assert.deepEqual(highlighted.map((label) => label.textContent), ["Harness tools only"]);
+  });
+
+  test("the second context study uses a short zero tick on its interval axis", () => {
+    const page = readBuilt(site.out, "blog/drafts/evaluation-refinement-loops/index.html");
+    const { document } = parseHTML(page);
+    const chart = document.querySelector('[aria-label="Study 2: F1 change against harness tools only, 95% interval"]');
+    assert.deepEqual([...chart.querySelectorAll(".tick")].map((tick) => tick.textContent), ["−0.2", "−0.1", "0", "+0.1", "+0.2"]);
   });
 
   test("the math appendix is linked from the reading guide and Part 2, and its anchors resolve", () => {

@@ -49,6 +49,7 @@ ogImage: /blog/og/<slug>.png   # optional share image under public/
 - Charts: put the CSV in the article folder, import it with `?raw`, and wrap one or more
   `Chart` components in a `Figure` with a caption and source (see the first article).
   `kind` is `bars`, `intervals` or `scatter`; keep a chart to three series.
+  If a chart highlights a CSV row by label, keep the MDX highlight predicate in sync with that label.
 
 ## Share images and syndication
 
