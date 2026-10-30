@@ -104,6 +104,7 @@ System blueprints, component topologies, and runtime data flows:
 - [UI Lab and Workbench Console Architecture](architectures/ui-lab-consoles.md)
 - [Dataset Loading Pipeline Architecture](architectures/dataset-loading-pipeline.md)
 - [Platform Gateway Architecture](architectures/platform-gateway.md)
+- [Capacity Model](architectures/capacity-model.md)
 - [GCP Control Plane Architecture](architectures/gcp-control-plane.md)
 - [AWS EC2 Lane](architectures/aws-ec2-lane.md) — retired 2026-10-05 (tombstone).
 - [Lane Contract](architectures/lane-contract.md) — what an execution lane must do; read before designing one.
