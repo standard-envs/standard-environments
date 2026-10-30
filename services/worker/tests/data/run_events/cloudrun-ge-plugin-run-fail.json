@@ -1,0 +1,140 @@
+{
+  "insertId": "k0r1rsd9x8i",
+  "labels": {
+    "run.googleapis.com/execution_name": "ge-plugin-run-m9b6t"
+  },
+  "logName": "projects/general-envs-poc-20260824/logs/cloudaudit.googleapis.com%2Fsystem_event",
+  "protoPayload": {
+    "@type": "type.googleapis.com/google.cloud.audit.AuditLog",
+    "methodName": "/Jobs.RunJob",
+    "resourceName": "namespaces/general-envs-poc-20260824/executions/ge-plugin-run-m9b6t",
+    "response": {
+      "@type": "type.googleapis.com/google.cloud.run.v1.Execution",
+      "apiVersion": "run.googleapis.com/v1",
+      "kind": "Execution",
+      "metadata": {
+        "annotations": {
+          "run.googleapis.com/client-name": "gcloud",
+          "run.googleapis.com/client-version": "589.0.0",
+          "run.googleapis.com/creator": "ge-batch-worker@general-envs-poc-20260824.iam.gserviceaccount.com",
+          "run.googleapis.com/execution-environment": "gen2",
+          "run.googleapis.com/lastModifier": "ge-batch-worker@general-envs-poc-20260824.iam.gserviceaccount.com",
+          "run.googleapis.com/launch-stage": "BETA",
+          "run.googleapis.com/operation-id": "f7015139-06f1-4bc4-8ad9-455aa1b77c35"
+        },
+        "creationTimestamp": "2026-10-15T16:49:53.576755Z",
+        "generation": 1,
+        "labels": {
+          "client.knative.dev/nonce": "ted_fof_yuy",
+          "cloud.googleapis.com/location": "us-east1",
+          "run.googleapis.com/job": "ge-plugin-run",
+          "run.googleapis.com/jobGeneration": "76",
+          "run.googleapis.com/jobResourceVersion": "1792082868498765",
+          "run.googleapis.com/jobUid": "b6397dd6-458d-4701-973d-ddc52789de3e"
+        },
+        "name": "ge-plugin-run-m9b6t",
+        "namespace": "453345977606",
+        "ownerReferences": [
+          {
+            "apiVersion": "serving.knative.dev/v1",
+            "blockOwnerDeletion": true,
+            "controller": true,
+            "kind": "Job",
+            "name": "ge-plugin-run",
+            "uid": "b6397dd6-458d-4701-973d-ddc52789de3e"
+          }
+        ],
+        "resourceVersion": "AAZd4+LTp7Y",
+        "selfLink": "/apis/run.googleapis.com/v1/namespaces/453345977606/executions/ge-plugin-run-m9b6t",
+        "uid": "c82bab8c-09f3-413e-bd3f-cc0e9b456006"
+      },
+      "spec": {
+        "parallelism": 1,
+        "taskCount": 1,
+        "template": {
+          "spec": {
+            "containers": [
+              {
+                "env": [
+                  {
+                    "name": "GE_PLUGIN_SESSION_ORDER",
+                    "value": "<redacted>"
+                  }
+                ],
+                "image": "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/plugin-run@sha256:d35b5799128b486f6f2b83313b8c78df5b409925cc5fcc7563e91709c762823d",
+                "resources": {
+                  "limits": {
+                    "cpu": "2",
+                    "memory": "8Gi"
+                  }
+                },
+                "sandboxLauncher": true
+              }
+            ],
+            "maxRetries": 0,
+            "serviceAccountName": "ge-dev-plugin-run@general-envs-poc-20260824.iam.gserviceaccount.com",
+            "timeoutSeconds": "7200"
+          }
+        }
+      },
+      "status": {
+        "completionTime": "2026-10-15T16:53:20.762464Z",
+        "conditions": [
+          {
+            "lastTransitionTime": "2026-10-15T16:53:20.762464Z",
+            "message": "Task ge-plugin-run-m9b6t-task0 failed with exit code: 1 and message: The container exited with an error.",
+            "reason": "NonZeroExitCode",
+            "status": "False",
+            "type": "Completed"
+          },
+          {
+            "lastTransitionTime": "2026-10-15T16:50:24.268839Z",
+            "message": "Provisioned imported containers.",
+            "status": "True",
+            "type": "ResourcesAvailable"
+          },
+          {
+            "lastTransitionTime": "2026-10-15T16:50:34.298215Z",
+            "message": "Started deployed execution in 10.02s.",
+            "status": "True",
+            "type": "Started"
+          },
+          {
+            "lastTransitionTime": "2026-10-15T16:50:24.159627Z",
+            "message": "Imported container image in 30.58s.",
+            "status": "True",
+            "type": "ContainerReady"
+          },
+          {
+            "lastTransitionTime": "2026-10-15T16:53:24.745142Z",
+            "message": "System will retry after 00:00 from lastTransitionTime for attempt 0.",
+            "reason": "ImmediateRetry",
+            "severity": "Info",
+            "status": "True",
+            "type": "Retry"
+          }
+        ],
+        "failedCount": 1,
+        "logUri": "https://console.cloud.google.com/logs/viewer?project=general-envs-poc-20260824&advancedFilter=resource.type%3D%22cloud_run_job%22%0Aresource.labels.job_name%3D%22ge-plugin-run%22%0Aresource.labels.location%3D%22us-east1%22%0Alabels.%22run.googleapis.com/execution_name%22%3D%22ge-plugin-run-m9b6t%22",
+        "observedGeneration": 1,
+        "startTime": "2026-10-15T16:50:26.326588Z"
+      }
+    },
+    "serviceName": "run.googleapis.com",
+    "status": {
+      "code": 10,
+      "message": "Execution ge-plugin-run-m9b6t has failed to complete, 0/1 tasks were a success."
+    }
+  },
+  "receiveTimestamp": "2026-10-15T16:53:25.581549131Z",
+  "resource": {
+    "labels": {
+      "job_name": "ge-plugin-run",
+      "location": "us-east1",
+      "project_id": "general-envs-poc-20260824"
+    },
+    "type": "cloud_run_job"
+  },
+  "severity": "ERROR",
+  "timestamp": "2026-10-15T16:53:24.760117Z"
+}

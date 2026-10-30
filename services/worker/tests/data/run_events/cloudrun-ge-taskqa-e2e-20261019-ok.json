@@ -1,0 +1,138 @@
+{
+  "insertId": "-vwd8c5dswfy",
+  "labels": {
+    "run.googleapis.com/execution_name": "ge-taskqa-e2e-20261019-2xcb9"
+  },
+  "logName": "projects/general-envs-poc-20260824/logs/cloudaudit.googleapis.com%2Fsystem_event",
+  "protoPayload": {
+    "@type": "type.googleapis.com/google.cloud.audit.AuditLog",
+    "methodName": "/Jobs.RunJob",
+    "resourceName": "namespaces/general-envs-poc-20260824/executions/ge-taskqa-e2e-20261019-2xcb9",
+    "response": {
+      "@type": "type.googleapis.com/google.cloud.run.v1.Execution",
+      "apiVersion": "run.googleapis.com/v1",
+      "kind": "Execution",
+      "metadata": {
+        "annotations": {
+          "run.googleapis.com/client-name": "gcloud",
+          "run.googleapis.com/client-version": "581.0.0",
+          "run.googleapis.com/creator": "<redacted>",
+          "run.googleapis.com/execution-environment": "gen2",
+          "run.googleapis.com/lastModifier": "<redacted>",
+          "run.googleapis.com/launch-stage": "BETA",
+          "run.googleapis.com/operation-id": "12d23280-a704-4807-a48a-5d4b4e4992d7"
+        },
+        "creationTimestamp": "2026-10-20T22:25:39.477751Z",
+        "generation": 1,
+        "labels": {
+          "client.knative.dev/nonce": "zoc_xus_wim",
+          "cloud.googleapis.com/location": "us-east1",
+          "run.googleapis.com/job": "ge-taskqa-e2e-20261019",
+          "run.googleapis.com/jobGeneration": "1",
+          "run.googleapis.com/jobResourceVersion": "1792534450722058",
+          "run.googleapis.com/jobUid": "476f87e9-292e-4885-a443-d741bfd71466"
+        },
+        "name": "ge-taskqa-e2e-20261019-2xcb9",
+        "namespace": "453345977606",
+        "ownerReferences": [
+          {
+            "apiVersion": "serving.knative.dev/v1",
+            "blockOwnerDeletion": true,
+            "controller": true,
+            "kind": "Job",
+            "name": "ge-taskqa-e2e-20261019",
+            "uid": "476f87e9-292e-4885-a443-d741bfd71466"
+          }
+        ],
+        "resourceVersion": "AAZeTTY8y44",
+        "selfLink": "/apis/run.googleapis.com/v1/namespaces/453345977606/executions/ge-taskqa-e2e-20261019-2xcb9",
+        "uid": "4d404db6-9616-40a4-84bb-a47e5ef6aeba"
+      },
+      "spec": {
+        "parallelism": 1,
+        "taskCount": 1,
+        "template": {
+          "spec": {
+            "containers": [
+              {
+                "env": [
+                  {
+                    "name": "GE_PLUGIN_ORDER",
+                    "value": "<redacted>"
+                  }
+                ],
+                "image": "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/plugin-run@sha256:aace02e32e78293ce23d7d11383203753c49f367a9d23e4bb025905add85495b",
+                "resources": {
+                  "limits": {
+                    "cpu": "2",
+                    "memory": "8Gi"
+                  }
+                },
+                "sandboxLauncher": true
+              }
+            ],
+            "maxRetries": 0,
+            "serviceAccountName": "ge-dev-plugin-run@general-envs-poc-20260824.iam.gserviceaccount.com",
+            "timeoutSeconds": "3300"
+          }
+        }
+      },
+      "status": {
+        "completionTime": "2026-10-20T22:32:55.592347Z",
+        "conditions": [
+          {
+            "lastTransitionTime": "2026-10-20T22:32:55.592347Z",
+            "message": "Execution completed successfully in 7m13.66s.",
+            "status": "True",
+            "type": "Completed"
+          },
+          {
+            "lastTransitionTime": "2026-10-20T22:25:40.353910Z",
+            "message": "Provisioned imported containers.",
+            "status": "True",
+            "type": "ResourcesAvailable"
+          },
+          {
+            "lastTransitionTime": "2026-10-20T22:26:04.354819Z",
+            "message": "Started deployed execution in 24s.",
+            "status": "True",
+            "type": "Started"
+          },
+          {
+            "lastTransitionTime": "2026-10-20T22:25:40.241367Z",
+            "message": "Imported container image.",
+            "status": "True",
+            "type": "ContainerReady"
+          },
+          {
+            "lastTransitionTime": "2026-10-20T22:32:55.710606Z",
+            "message": "System will retry after 00:00 from lastTransitionTime for attempt 0.",
+            "reason": "ImmediateRetry",
+            "severity": "Info",
+            "status": "True",
+            "type": "Retry"
+          }
+        ],
+        "logUri": "https://console.cloud.google.com/logs/viewer?project=general-envs-poc-20260824&advancedFilter=resource.type%3D%22cloud_run_job%22%0Aresource.labels.job_name%3D%22ge-taskqa-e2e-20261019%22%0Aresource.labels.location%3D%22us-east1%22%0Alabels.%22run.googleapis.com/execution_name%22%3D%22ge-taskqa-e2e-20261019-2xcb9%22",
+        "observedGeneration": 1,
+        "startTime": "2026-10-20T22:25:41.927192Z",
+        "succeededCount": 1
+      }
+    },
+    "serviceName": "run.googleapis.com",
+    "status": {
+      "message": "Execution ge-taskqa-e2e-20261019-2xcb9 has completed successfully."
+    }
+  },
+  "receiveTimestamp": "2026-10-20T22:32:56.128843746Z",
+  "resource": {
+    "labels": {
+      "job_name": "ge-taskqa-e2e-20261019",
+      "location": "us-east1",
+      "project_id": "general-envs-poc-20260824"
+    },
+    "type": "cloud_run_job"
+  },
+  "severity": "INFO",
+  "timestamp": "2026-10-20T22:32:55.735689Z"
+}

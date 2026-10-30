@@ -21,7 +21,12 @@ from temporalio.exceptions import ApplicationError, CancelledError
 from temporalio.service import RPCError
 
 from ge_api.analysis_targets import AnalysisStatus, AnalysisTarget
-from ge_api.db.tables import Analysis, DeletedAnalysisRun, UserCredential
+from ge_api.db.tables import (
+    Analysis,
+    AnalysisSource,
+    DeletedAnalysisRun,
+    UserCredential,
+)
 from ge_api.plugin_inputs import (
     RunReads,
     bind_recorded_round,
@@ -279,9 +284,10 @@ class PluginRunActivities:
             )
 
     @activity.defn(name="plugin_run_stage")
-    async def stage(self, analysis_id: str) -> str:
+    async def stage(self, analysis_id: str, deadline: str | None = None) -> str:
         """Record the target's inputs and publish the skill with them; "" when the
-        analysis is no longer queued."""
+        analysis is no longer queued. A comparison still waiting on its sources
+        records *deadline* as its look, unless an earlier one is already set."""
         async with heartbeating():
             deps = self._ready()
             async with deps.sessions() as session, session.begin():
@@ -313,6 +319,19 @@ class PluginRunActivities:
                             "retry that source and create a new comparison"
                         )
                     if any(s.status == AnalysisStatus.QUEUED for s in sources):
+                        if deadline is not None:
+                            # In this row-locked transaction: a source that ends after
+                            # the read above sets its look only once this commits.
+                            due = datetime.fromisoformat(deadline)
+                            await session.execute(
+                                sa.update(Analysis)
+                                .where(Analysis.analysis_id == UUID(analysis_id))
+                                .values(
+                                    look_at=sa.func.least(
+                                        sa.func.coalesce(Analysis.look_at, due), due
+                                    )
+                                )
+                            )
                         return STAGE_WAIT
             # No transaction is held while the inputs are read and uploaded.
             skill, recorded = await stage_plugin_run(
@@ -605,6 +624,18 @@ class PluginRunActivities:
                     state=seen.state,
                     message=seen.message,
                     result=result,
+                )
+                # Comparisons waiting on this source look again.
+                await session.execute(
+                    sa.update(Analysis)
+                    .where(
+                        Analysis.analysis_id.in_(
+                            sa.select(AnalysisSource.analysis_id).where(
+                                AnalysisSource.source_analysis_id == UUID(analysis_id)
+                            )
+                        )
+                    )
+                    .values(look_at=sa.func.now())
                 )
             completed = True
         finally:

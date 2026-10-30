@@ -51,6 +51,7 @@ from ge_worker.activities import (
     fail_fast,
     fail_fast_causes,
 )
+from ge_worker.batch_events import build_event_consumer
 from ge_worker.control_lease import (
     ControlLease,
     ControlLeaseHeld,
@@ -161,6 +162,8 @@ async def serve(settings: WorkerSettings) -> None:
             run_reads(services, get_api_settings()),
             sessionmaker,
         )
+        # The reconcile lists this job's executions to catch an end no event reported.
+        service.cloud_run_jobs = plugin_deps.jobs if plugin_deps is not None else None
         plugin_runs = PluginRunActivities(
             plugin_deps,
             client,
@@ -248,6 +251,18 @@ async def serve(settings: WorkerSettings) -> None:
                 if "control" in queues
                 else None
             )
+            # Provider events set a row's look and wake its workflow; with no
+            # subscription configured the provider reconcile finds every change.
+            events = (
+                await build_event_consumer(
+                    settings, services.settings, sessionmaker, activities.wake
+                )
+                if "control" in queues
+                else None
+            )
+            provider_events = (
+                asyncio.create_task(events.run(stop)) if events is not None else None
+            )
             # One pass per start: score changes an older release or a migration left
             # queued, and failed projections a new release may now project.
             score_leftovers = (
@@ -307,6 +322,7 @@ async def serve(settings: WorkerSettings) -> None:
                     ("score projection of queued changes", score_leftovers),
                     ("trace metrics refresh", trace_refresh),
                     ("runner image preparation", runner_images),
+                    ("provider events", provider_events),
                 ):
                     if pass_task is None:
                         continue
