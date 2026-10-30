@@ -1135,10 +1135,8 @@ async def _remarked(
 async def rebuild_benchmark(
     sessions: async_sessionmaker[AsyncSession], benchmark_id: UUID
 ) -> bool:
-    """Rebuild a custom benchmark's marked group boards and every saved group with no
-    board, each in its own commit, then its judge pairing; a board clears its mark only
-    if the digest it saw is still there, and a failed one keeps its mark. Returns
-    whether a mark arrived during the rebuild, so the caller runs one more."""
+    """Rebuild a custom benchmark's marked or missing group boards, each in its own
+    commit, then its judge pairing; True when a mark arrived meanwhile."""
     groups = sa.select(AnalyzeGroupStats.group_id, AnalyzeGroupStats.board_id).where(
         AnalyzeGroupStats.benchmark_id == benchmark_id
     )
@@ -1211,9 +1209,8 @@ async def rebuild_benchmark(
 async def rebuild_dataset(
     sessions: async_sessionmaker[AsyncSession], dataset_id: UUID
 ) -> bool:
-    """Rebuild a public dataset's marked group boards and every saved group with no
-    board, each in its own commit, then drop unsaved groups' boards and re-pair the
-    judge; as `rebuild_benchmark` does for a custom benchmark."""
+    """As `rebuild_benchmark` for a public dataset: its marked or missing group boards,
+    each in its own commit, then drop unsaved groups' boards and re-pair the judge."""
     groups = sa.select(
         AnalyzeDatasetStats.group_id, AnalyzeDatasetStats.board_id
     ).where(AnalyzeDatasetStats.dataset_id == dataset_id)
@@ -1280,9 +1277,8 @@ async def rebuild_dataset(
 
 @dataclass(frozen=True, slots=True)
 class BoardOwner:
-    """One kind of stored board: the owners holding a task family (custom benchmarks or
-    public datasets) with the families each holds, and the boards a change to some
-    families makes stale."""
+    """One kind of stored board (custom benchmarks or public datasets): who holds a task
+    family, and the boards a change to some families makes stale."""
 
     kind: str
     holdings: Callable[
@@ -1689,8 +1685,7 @@ async def _checked_group(
     )
     # Review finding (PR 1174, two reads can pair an older board with a newer judge) is
     # an edge case: both rows are complete, the checks below cover exactly the two
-    # served, and the page draws them apart; the next read, polled while scores
-    # update, agrees.
+    # served, and the page draws them apart; the next read agrees.
     judge = await session.get(AnalyzeJudgeStats, benchmark.benchmark_id)
     # The trial-set rule and the leaderboard's run rule (a run with one private job is
     # owner-only), shared with the stored leaderboard page.

@@ -2558,9 +2558,8 @@ async def test_the_permission_pass_starts_each_marked_owner_once_and_writes_noth
 async def test_a_definition_marked_group_reads_live_and_the_status_says_updating(
     client, session, users, starts
 ):
-    """A group whose definition changed keeps its old board for Analyze, labelled
-    updating, while the stored leaderboard page is not served (it would be the old
-    selection)."""
+    """A changed group keeps its old board for Analyze, labelled updating; the stored
+    leaderboard page is not served, as it would be the old selection."""
     benchmark, _, _ = await _scored(session)
     await drain_score_queue(session)
     session.info["score_projector"] = False

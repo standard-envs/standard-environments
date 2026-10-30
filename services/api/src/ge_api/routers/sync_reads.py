@@ -32,9 +32,8 @@ async def authorize(
     services: CoreServices,
     session: DbSession,
 ) -> dict:
-    """Re-resolve the current identity and answer which of the asked resources and
-    stored pages it may read now; nothing is written to Postgres or locked, and a marked
-    board on a screen asks for its owner's rebuild."""
+    """Answer which asked resources and stored pages the current identity may read now,
+    writing and locking nothing; a marked board on a screen asks for its rebuild."""
     subject = token_subject(request.headers.get("authorization", ""), settings)
     principal = await services.identity.principal_for(subject)
     if principal is None:

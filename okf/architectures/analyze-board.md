@@ -62,7 +62,7 @@ reader (see "Marks and the lazy rebuild"). The writers:
   its job is gone or purged, or its job holds a trial (`_holds_a_trial`); a launch, an
   agent retry or a cancel before any trial landed holds none and marks nothing. No stored
   row is compared: a corrected judge score, which no stored outcome holds, marks like any
-  other, and a job with a trial but no real change costs one mark, which is cheap. A
+  other, and a job with a trial but no real change costs one mark. A
   family-wide row or a gone or purged job also asks for the rebuild right after the commit
   (`_removes`), so nobody reads a removed trial on a stale board. `project_queued` (the
   worker's start-up pass) projects every queued family and marks.
@@ -161,8 +161,8 @@ A dataset group's board is calculated again when:
 - **A run is scored.** `mark_family_boards` marks, in each dataset with a member in a
   changed family, the groups comparing one.
 - **A group is saved or removed.** The group routes mark that group (a delete drops its
-  board and marks the judge pairing) and ask for the rebuild after the commit; the save
-  keeps whatever the rebuild does.
+  board and marks the judge pairing) and ask for the rebuild after the commit; a failed
+  rebuild does not fail the save.
 - **A dataset is published.** `PostgresDatasetPublisher` marks the dataset's boards
   and asks for the rebuild after its commit.
 - **A trial enters or leaves the public pool.** The score queue's triggers also watch a
@@ -200,9 +200,9 @@ read never loads them. A deferred constraint trigger on `score_refresh_queue` (`
 `refresh_stored_page_flags()`) keeps the two flags equal to `scores_state` in the
 transaction that changes the queue. A refresh updates each partition's row in place,
 keeping its `board_id`, and deletes the rows of partitions that vanished; a save whose
-refresh fails drops its edited groups' rows (`_drop_partitions`). A row stored
+rebuild fails keeps the old board and its mark for the next ask. A row stored
 before pages or orders has neither until its next refresh, and the worker's start-up pass
-(`project_queued`) refreshes every benchmark holding one with no `page_orders`, once
+(`project_queued`) marks every benchmark holding a built one with no `page_orders`, once
 (`backfill_stored_pages`). `GET /custom-benchmarks/{id}/leaderboard` reads `page` for a saved group
 (`stored_leaderboard_page`, `custom-benchmarks.md`), `GET .../leaderboard/groups/summary`
 reads `group_summary`, and Zero publishes the row's page columns (`zero-display-sync.md`);
@@ -332,8 +332,10 @@ Both reads assemble the document from its parts. `GET .../analyze/status` (custo
 benchmark or dataset, same parameters and the same read rule) returns the board's and
 the pairing's ids (`board_id`, `judge_board_id`), `computed_at`, the two flags, the
 viewer's `regrades`, `replicated` (whether Zero serves this viewer the board and its
-pairing, see "Delivery through Zero") and `building` (the group's board is only a
-placeholder: no document is stored yet). `scores_updating` is true while the score queue
+pairing, see "Delivery through Zero") and `building` (the board is only a placeholder, or
+the read named a partition no row holds yet while the group has a marked row: a saved
+group's page names its partition before the rebuild stores it, so the read answers on that
+row and the page waits for its parts, drawing none of them). `scores_updating` is true while the score queue
 holds a change for a task the group compares or the board carries a mark. The stored
 `analyze_group_stats.scores_updating` follows the mark too (`stored_page_mark_flag_*`
 triggers, migration `6e1b9d4a7c25`): it flips when a mark is inserted or deleted, never on
@@ -374,7 +376,8 @@ pass (`/sync/authorize`) for each marked board it allows, start one rebuild for 
 owner (`start_marked`, `request_rebuilds`) and answer at once with what is stored. The start
 is `AnalyzeBoardRebuildWorkflow` on the control queue, id `analyze-rebuild-{kind}-{owner}`
 with `USE_EXISTING`, so any number of asks share one run and a mark set during a pass runs
-one more. A start that fails is logged and never fails the read; the mark stays for the
+one more. The pass heartbeats, so a worker killed mid-pass frees the owner's run on its
+heartbeat timeout instead of holding every later ask for the 30-minute limit. A start that fails is logged and never fails the read; the mark stays for the
 next ask. The permission pass still writes nothing to Postgres and takes no writer lock; it
 may start that idempotent workflow.
 
@@ -383,8 +386,8 @@ stored board labelled updating until the rebuild lands (custom benchmark and dat
 lanes alike). A board marked `definition` is not served as a stored leaderboard page (the
 page would show the old selection), so the leaderboard reads the live computation
 (`serves_stored_page`), while Analyze keeps showing the old board labelled updating. A
-group with no document yet shows as building on its first open where it answered 404. A
-replica-served leaderboard shows updating while its board is marked and redraws when the
+group with no document yet, or a partition its rebuild has not stored, shows as building
+where it answered 404. A replica-served leaderboard shows updating while its board is marked and redraws when the
 rebuild lands.
 
 ## Delivery through Zero
