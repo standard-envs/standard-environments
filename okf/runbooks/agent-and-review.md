@@ -61,7 +61,7 @@ The rules are in `CLAUDE.md`:
    admin-confirmed per-run purge, is never deleted, moved or lifecycled without the
    principal's yes; a change to where run files live updates the
    map in [run submission](../architectures/run-submission.md) (`CLAUDE.md` Storage rules).
-7. The control plane only launches and polls a lane: Harbor runs on a machine the lane
+7. The control plane only launches and watches a lane: Harbor runs on a machine the lane
    starts, which ships each phase's files to GCS (`CLAUDE.md` Production rule 2; the
    [lane contract](../architectures/lane-contract.md) says what a new lane must do).
 8. Dependencies are exactly pinned and normally at least 14 days old; a principal-approved Aikido security fix may use an exact version or fixed release cutoff with recorded advisories.

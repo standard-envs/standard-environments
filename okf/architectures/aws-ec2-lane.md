@@ -113,6 +113,6 @@ What stays:
   check and round completion all ask it, on every deployment.
 
 A replacement lane follows the [lane contract](lane-contract.md): the control plane
-launches and polls, a machine the lane starts runs Harbor, and each phase ships its files to
+launches and watches, a machine the lane starts runs Harbor, and each phase ships its files to
 GCS, as [two-VM GCP Batch](two-vm-gcp-batch.md) does. The unbuilt runner-on-the-VM design
 for EC2 is in the principal's notes (`2026-10-03-ec2-runner-model-plan.md`).
