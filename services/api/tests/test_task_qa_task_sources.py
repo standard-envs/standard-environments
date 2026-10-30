@@ -544,6 +544,7 @@ async def test_distinct_manifests_are_read_together(arms, bundle_storage, monkey
     both = asyncio.Event()
 
     async def grader_files(_storage, manifest):
+        """Hold each read until every manifest is being read at once."""
         reading.add(manifest)
         if len(reading) == len(sources):
             both.set()

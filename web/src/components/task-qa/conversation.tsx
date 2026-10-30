@@ -88,6 +88,7 @@ function ConversationExports({ sessionId, artifacts }: { sessionId: string; arti
   /** Close the menu on a press outside it. */
   useEffect(() => {
     if (!open) return;
+    /** Close the menu unless the press landed inside it. */
     const pressed = (event: Event) => {
       if (!menu.current?.contains(event.target as Node)) menu.current?.removeAttribute("open");
     };

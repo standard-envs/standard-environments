@@ -25,6 +25,7 @@ it.each(["latest", "older"])("polls the first page once per interval while defau
     { ...revision, refinement_id: "latest", objective: "Latest complete proposal", status: "proposed", execution_status: "ready" }, revision,
   ];
   vi.mocked(qaRequest).mockImplementation(async (path) => path.endsWith("refinement-targets") ? [] : entries);
+  /** How many times the page has refreshed the first history page. */
   const reads = () => vi.mocked(qaRequest).mock.calls.filter(([path]) => path.includes("/refinements/refresh?offset=0&limit=20&active_only=false")).length;
   const { client } = mount();
   try {
@@ -52,6 +53,7 @@ it("polls an older inline revision's execution while the panel is closed", async
   const revision = { ...preparedRevision({ objective: "Older launch", editable_paths: ["review/SKILL.md"], prompt_workspace: true }), status: "queued", execution_status: "running" };
   const entries = [{ ...revision, refinement_id: "latest", objective: "Latest complete proposal", status: "proposed", execution_status: "ready" }, revision];
   vi.mocked(qaRequest).mockImplementation(async (path) => path.endsWith("refinement-targets") ? [] : entries);
+  /** How many times the page has refreshed the first history page. */
   const reads = () => vi.mocked(qaRequest).mock.calls.filter(([path]) => path.includes("/refinements/refresh?offset=0&limit=20&active_only=false")).length;
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
@@ -130,6 +132,7 @@ it("keeps refreshing an inline revision while history shows a filter", async () 
   const revision = { ...preparedRevision({ objective: "Running launch", editable_paths: ["review/SKILL.md"], prompt_workspace: true }), status: "proposed", execution_status: "running" };
   const entries = [{ ...revision, refinement_id: "latest", objective: "Latest complete proposal", execution_status: "ready" }, { ...revision, refinement_id: "older" }];
   vi.mocked(qaRequest).mockImplementation(async (path) => path.endsWith("refinement-targets") || path.includes("active_only=true") ? [] : entries);
+  /** How many times the page has refreshed the first history page. */
   const reads = () => vi.mocked(qaRequest).mock.calls.filter(([path]) => path.includes("/refinements/refresh?offset=0&limit=20&active_only=false")).length;
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(

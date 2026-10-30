@@ -407,6 +407,7 @@ it("says the conversation is loading until its history arrives", async () => {
 /** Revision cards sit between the turns they followed, and each turn keeps its own sources. */
 it("renders proposals inline in time order with each turn's sources collapsed under it", async () => {
   row = { ...row, turns: [savedTurn("t1", "2026-10-30T14:00:00Z"), savedTurn("t2", "2026-10-30T14:10:00Z")] };
+  /** A prepared revision as the refinement list returns it. */
   const revision = (id: string, objective: string, created_at: string) => ({ refinement_id: id, objective, status: "prepared",
     target: { key: "prompts", benchmark_id: "benchmark", request: { prompt_workspace: true }, paths: ["review/SKILL.md"] },
     candidate: {}, feedback: [], proposal_id: null, execution_status: null, error: null,
