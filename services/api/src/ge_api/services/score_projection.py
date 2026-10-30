@@ -615,6 +615,25 @@ async def project_changes(
         await project_family(session, org, name, scope)
 
 
+async def _reaches_a_board(session: AsyncSession, rows: Sequence[Any]) -> bool:
+    """Whether queue rows can change a board, which reads only trials: a family-wide
+    row, a job gone or purged, or a job with a trial; a launch or retry holds none."""
+    jobs = {row.job_id for row in rows}
+    if None in jobs:
+        return True
+    ids = uuid_array(jobs)
+    alive = await session.scalars(
+        sa.select(JobSubmission.job_id).where(
+            JobSubmission.job_id == sa.any_(ids), JobSubmission.purged_at.is_(None)
+        )
+    )
+    if len(set(alive)) < len(jobs):
+        return True
+    return bool(
+        await session.scalar(sa.select(sa.exists().where(Trial.job_id == sa.any_(ids))))
+    )
+
+
 async def project_pending(session: AsyncSession) -> None:
     """Project the changes this transaction queued, with any earlier rows left for the
     same families; a failure marks its rows instead of failing the caller's commit."""
@@ -700,10 +719,8 @@ async def _dequeue(session: AsyncSession, ids: Sequence[int]) -> None:
 async def drain(
     session: AsyncSession, queued: Sequence[Any], *, boards: bool = True
 ) -> int:
-    """Project *queued* queue rows per family and delete them, retrying lock conflicts,
-    then recalculate their Analyze boards; a caller batching boards keeps the rows to
-    delete once they commit. A family that fails keeps its rows, marked; returns how
-    many failed."""
+    """Project *queued* rows per family, refresh the boards they can reach and delete
+    them (a caller batching boards deletes them itself); returns how many failed."""
     failed = 0
     projected: set[tuple[str, str]] = set()
     by_family: dict[tuple[str, str], list[Any]] = {}
@@ -718,10 +735,12 @@ async def drain(
                     await project_changes(
                         session, [(org, name, row.job_id) for row in rows]
                     )
+                    reaches = await _reaches_a_board(session, rows)
                     if boards:
                         await _dequeue(session, ids)
                 error = None
-                projected.add((org, name))
+                if reaches:
+                    projected.add((org, name))
                 break
             except DBAPIError as exc:
                 error = exc
