@@ -14,7 +14,6 @@ import importlib.util
 import json
 import logging
 import re
-import shutil
 import subprocess
 import sys
 from contextlib import contextmanager
@@ -344,29 +343,7 @@ def test_the_dockerfile_names_no_rewardkit_version() -> None:
 # --- against the real image --------------------------------------------------
 
 
-def _image_present(reference: str) -> bool:
-    if shutil.which("docker") is None:
-        return False
-    return (
-        subprocess.run(
-            ["docker", "image", "inspect", reference],
-            capture_output=True,
-        ).returncode
-        == 0
-    )
-
-
-requires_parity_image = pytest.mark.skipif(
-    not _image_present(PARITY_IMAGE),
-    reason=(
-        f"{PARITY_IMAGE} is not on this machine; build it with "
-        "`uv run python scripts/build_verifier_image.py`"
-    ),
-)
-
-
 @pytest.mark.docker
-@requires_parity_image
 async def test_the_built_image_labels_agree_with_the_host_registry() -> None:
     manifest = await assert_verifier_parity(PARITY_IMAGE)
     assert manifest is not None
@@ -375,7 +352,6 @@ async def test_the_built_image_labels_agree_with_the_host_registry() -> None:
 
 
 @pytest.mark.docker
-@requires_parity_image
 def test_the_built_image_registry_agrees_with_its_own_label() -> None:
     """The measurement a label cannot make about itself.
 
@@ -407,7 +383,6 @@ def test_the_built_image_registry_agrees_with_its_own_label() -> None:
 
 
 @pytest.mark.docker
-@requires_parity_image
 def test_the_built_image_has_agy_on_path_and_the_reference_fix() -> None:
     """Registration is not the same as being able to run.
 
@@ -439,7 +414,6 @@ def test_the_built_image_has_agy_on_path_and_the_reference_fix() -> None:
 
 
 @pytest.mark.docker
-@requires_parity_image
 def test_the_built_image_names_a_failed_claude_judges_reason() -> None:
     """The image's own RewardKit reads the reason from a failed Claude CLI's envelope;
     0.4.0 printed the envelope's first 200 characters, which never reached it."""
@@ -480,7 +454,6 @@ def test_the_built_image_names_a_failed_claude_judges_reason() -> None:
 
 
 @pytest.mark.docker
-@requires_parity_image
 def test_the_built_image_installs_the_litellm_uv_lock_resolves() -> None:
     """Review (PR 885): the Dockerfile text holding the pin does not prove the image
     installed it; the image's own provenance file must name the locked version."""

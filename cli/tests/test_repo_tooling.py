@@ -531,16 +531,16 @@ def test_full_python_suite_excludes_machine_local_markers() -> None:
     (
         (
             "test-api",
-            "services/api/tests -q -n auto --dist loadfile "
+            "services/api/tests -q -n auto --dist worksteal "
             '-m "not docker and not apex and not gcs"',
         ),
         (
             "test-worker",
-            'services/worker/tests -q -n auto --dist loadfile -m "not docker"',
+            'services/worker/tests -q -n auto --dist worksteal -m "not docker"',
         ),
         (
             "test-orchestrator",
-            'services/orchestrator/tests -q -n auto --dist loadfile -m "not docker"',
+            'services/orchestrator/tests -q -n auto --dist worksteal -m "not docker"',
         ),
     ),
 )
@@ -872,7 +872,7 @@ def test_pre_push_runs_exact_mixed_python_test_files(tmp_path: Path):
         "uv <run> <python> <scripts/suite_lock.py> <--> <uv> <run> <pytest> "
         "<-c> <pyproject.toml> "
         "<cli/tests/test_commands.py> <packages/ge-core/tests/test_models.py> "
-        "<services/api/tests/test_tasks_api.py> <-q> <-n> <auto> <--dist> <loadfile>",
+        "<services/api/tests/test_tasks_api.py> <-q> <-n> <auto> <--dist> <worksteal>",
     ]
     assert "running 3 touched Python test files" in output
     assert "contracts check-py" not in output
@@ -892,7 +892,7 @@ def test_pre_push_runs_each_python_test_surface_by_exact_path(
     calls, output = _hook_make_calls_for_change(tmp_path, path, capture_all=True)
 
     assert calls[-1].endswith(
-        f"<pytest> <-c> <pyproject.toml> <{path}> <-q> <-n> <auto> <--dist> <loadfile>"
+        f"<pytest> <-c> <pyproject.toml> <{path}> <-q> <-n> <auto> <--dist> <worksteal>"
     )
     assert "running 1 touched Python test files" in output
 
@@ -956,7 +956,7 @@ def test_pre_push_runs_the_destination_of_a_renamed_test_file(tmp_path: Path):
 
     assert calls[-1].endswith(
         "<pytest> <-c> <pyproject.toml> <cli/tests/test_new.py> <-q> "
-        "<-n> <auto> <--dist> <loadfile>"
+        "<-n> <auto> <--dist> <worksteal>"
     )
 
 
@@ -1007,7 +1007,7 @@ def test_pre_push_mixed_production_and_tests_runs_the_union(tmp_path: Path):
     )
     assert calls[-1].endswith(
         "<pytest> <-c> <pyproject.toml> <services/api/tests> "
-        "<packages/ge-core/tests/test_models.py> <-q> <-n> <auto> <--dist> <loadfile>"
+        "<packages/ge-core/tests/test_models.py> <-q> <-n> <auto> <--dist> <worksteal>"
     )
     assert "services/worker/tests" not in output
 
@@ -1031,7 +1031,8 @@ def test_pre_push_runs_python_support_files_at_the_owning_test_root(
     )
 
     assert calls[-1].endswith(
-        f"<pytest> <-c> <pyproject.toml> <{owner}> <-q> <-n> <auto> <--dist> <loadfile>"
+        f"<pytest> <-c> <pyproject.toml> <{owner}> <-q> <-n> <auto> "
+        "<--dist> <worksteal>"
     )
     assert f"<{path}>" not in calls[-1]
     assert "contracts check-py" not in output
@@ -1066,7 +1067,7 @@ def test_pre_push_runs_non_current_ref_tests_from_the_pushed_tree(tmp_path: Path
     )
 
     assert calls[-1].endswith(
-        f"<pytest> <-c> <pyproject.toml> <{path}> <-q> <-n> <auto> <--dist> <loadfile>"
+        f"<pytest> <-c> <pyproject.toml> <{path}> <-q> <-n> <auto> <--dist> <worksteal>"
     )
     assert "contracts check-py" not in output
 
@@ -1108,7 +1109,7 @@ def test_pre_push_preserves_literal_control_characters_in_test_path_argv(
     calls, output = _hook_make_calls_for_change(tmp_path, path, capture_all=True)
 
     assert calls[-1].endswith(
-        f"<pytest> <-c> <pyproject.toml> <{path}> <-q> <-n> <auto> <--dist> <loadfile>"
+        f"<pytest> <-c> <pyproject.toml> <{path}> <-q> <-n> <auto> <--dist> <worksteal>"
     )
     assert "contracts check-py" not in output
 
@@ -1177,19 +1178,33 @@ def test_pre_push_runs_only_the_owning_python_surface(
     assert calls == [
         f"make <contracts-okf> <contracts-temp>{contract} <lint-py> <type-py>",
         "uv <run> <python> <scripts/suite_lock.py> <--> <uv> <run> <pytest> "
-        f"<-c> <pyproject.toml> <{root}> <-q> <-n> <auto> <--dist> <loadfile>",
+        f"<-c> <pyproject.toml> <{root}> <-q> <-n> <auto> <--dist> <worksteal>",
     ]
 
 
 @pytest.mark.parametrize(
     "path", ("infra/gcpbatch/main.tf", "infra/litellm/config.yaml")
 )
-def test_pre_push_runs_the_suites_that_read_infrastructure(tmp_path: Path, path: str):
-    """ge-core tests enforce bucket and proxy invariants on these files, and the
-    dependency-policy test reads infra/*."""
-    calls, _output = _hook_make_calls_for_change(tmp_path, path, capture_all=True)
+def test_pre_push_runs_the_tests_that_read_infrastructure(tmp_path: Path, path: str):
+    """A ge-core test enforcing an invariant on the file and the dependency-policy
+    test reading all of infra/ run; neither suite runs whole."""
+    readers = {
+        "packages/ge-core/tests/test_invariant.py": f'FILE = "{path}"\n',
+        "cli/tests/test_dependency_policy.py": 'TREE = ROOT / "infra"\n',
+        "packages/ge-core/tests/test_unrelated.py": "VALUE = 1\n",
+    }
+    calls, _output = _hook_make_calls_for_change(
+        tmp_path,
+        path,
+        capture_all=True,
+        extra_base_paths=tuple(readers),
+        base_file_text=readers,
+    )
 
-    assert "<packages/ge-core/tests> <cli/tests>" in calls[-1]
+    assert "<packages/ge-core/tests/test_invariant.py>" in calls[-1]
+    assert "<cli/tests/test_dependency_policy.py>" in calls[-1]
+    assert "test_unrelated.py" not in calls[-1]
+    assert "<packages/ge-core/tests>" not in calls[-1]
 
 
 @pytest.mark.parametrize("path", ("docs/new-plan.md", "docs/spike/probe.py"))
@@ -1232,7 +1247,7 @@ def test_pre_push_combines_python_roots_and_deduplicates_contained_tests(
     assert len(calls) == 2
     assert calls[-1].endswith(
         "<pyproject.toml> <services/api/tests> <services/worker/tests> <-q> "
-        "<-n> <auto> <--dist> <loadfile>"
+        "<-n> <auto> <--dist> <worksteal>"
     )
 
 
@@ -1295,7 +1310,7 @@ def test_pre_push_shared_tooling_selects_cli_and_both_static_surfaces(
         expected += " <lint-py> <type-py>"
     assert calls[0] == expected
     assert calls[-1].endswith(
-        "<pyproject.toml> <cli/tests> <-q> <-n> <auto> <--dist> <loadfile>"
+        "<pyproject.toml> <cli/tests> <-q> <-n> <auto> <--dist> <worksteal>"
     )
 
 
