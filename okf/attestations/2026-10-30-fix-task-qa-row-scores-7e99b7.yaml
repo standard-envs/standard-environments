@@ -1,0 +1,14 @@
+- note: "okf/architectures/task-qa.md"
+  by: "claude/fix-task-qa-row-scores"
+  at: "2026-10-30T23:56:17Z"
+  kind: reread
+  status: pass
+  method: "Read the Analyze handoff paragraph against analyze_context, retain_analyze_snapshot and freeze_analyze_context, and read score_samples for how the board averages included samples. Did not re-read the chat layout, stream or refinement sections."
+  details: "Frozen rows and narrowed runs now state mean_score and scored_attempts from the samples the board averages; a chat frozen earlier keeps its snapshot until its evidence selection changes."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "claude/fix-task-qa-row-scores"
+  at: "2026-10-30T23:56:18Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for Analyze, analyze_snapshot, mean_score and snapshot and found none. Did not read the rest of the note."
+  details: "Named by the impact check only because it depends on task-qa.md; this change does not touch comparisons."

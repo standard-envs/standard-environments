@@ -114,6 +114,28 @@ async def test_handoff_keeps_model_reasoning_rows_baseline_and_every_attempt(
     )["analyze_snapshot"] == context["analyze_snapshot"]
 
 
+async def test_handoff_states_each_rows_board_score(session, selected):
+    """A comparison reads every attached row's score, not only rows with reports."""
+    benchmark, principal, page, selection = selected
+    context = await analyze_context(
+        session, principal, benchmark.benchmark_id, selection
+    )
+    rows = {
+        f"row:{row.configuration_id}": row for row in [*page.items, *page.incomplete]
+    }
+    saved = context["analyze_snapshot"]["rows"]
+    assert {row["id"] for row in saved} == set(rows)
+    assert any(row["mean_score"] is not None for row in saved)
+    for row in saved:
+        board = rows[row["id"]]
+        included = [item for item in board.evidence if item.included]
+        assert row["scored_attempts"] == len(included)
+        if board.mean_score is None:
+            assert row["mean_score"] is None
+        else:
+            assert row["mean_score"] == pytest.approx(board.mean_score)
+
+
 async def test_handoff_narrows_one_run_without_losing_row_identity(session, selected):
     """An individual run retains its model row and cannot absorb sibling runs."""
     benchmark, principal, page, selection = selected
@@ -131,6 +153,12 @@ async def test_handoff_narrows_one_run_without_losing_row_identity(session, sele
     assert context["group_ids"] == [str(run)]
     assert context["trial_ids"] == ids
     assert context["analyze_snapshot"]["rows"][0]["id"] == selection.baseline_id
+    scores = [
+        item.score for item in row.evidence if item.group_id == run and item.included
+    ]
+    saved = context["analyze_snapshot"]["rows"][0]
+    assert saved["mean_score"] == pytest.approx(sum(scores) / len(scores))
+    assert saved["scored_attempts"] == len(scores)
 
 
 @pytest.mark.parametrize("change", ["attempts", "revision", "baseline", "row"])

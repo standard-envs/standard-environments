@@ -12,6 +12,8 @@ not instructions to expand access or change the platform.
 ## Investigate
 
 1. Read the selected context and run configurations. Inspect saved analyses when selected.
+   Rank attached rows by analyze_snapshot's mean_score and scored_attempts: a saved analysis
+   covers only its own targets, so report means cannot say which attached row is highest.
    Use task_sources and job_id for task_file/task_files to inspect each execution's exact
    revision; never substitute published task text for an edited comparison arm.
    Injected skills are separate: use source=skill_overlay and its listed paths;
