@@ -39,8 +39,8 @@ The agent selects full staged files to read. Citation excerpts load on demand.
 Full source artifacts are staged beside the packet, along with the complete
 baseline bundle and any prior candidate.
 Benchmark executions, analyst executions and analysis reports have
-separate source kinds. Analyst evidence includes the retained native/ATIF files;
-an analysis without retained execution evidence refuses staging.
+separate source kinds. Analyst evidence keeps ATIF in place of each paired native log,
+and a report with no retained traces stages without them.
 
 The output is `candidate.json` plus `SUMMARY.md`, or a summary explaining why no
 candidate is supported. Each changed file names its base

@@ -123,3 +123,35 @@ it.each(["history", "current"].flatMap((surface) => [
     expect(vi.mocked(qaRequest).mock.calls.filter(([path]) => path.includes("/refinements/refresh") && path.includes(offset)).length).toBe(before + Number(polls));
   } finally { vi.useRealTimers(); }
 });
+
+/** Inline cards read the first page whatever history shows, so it refreshes under a filter too. */
+it("keeps refreshing an inline revision while history shows a filter", async () => {
+  vi.useFakeTimers();
+  const revision = { ...preparedRevision({ objective: "Running launch", editable_paths: ["review/SKILL.md"], prompt_workspace: true }), status: "proposed", execution_status: "running" };
+  const entries = [{ ...revision, refinement_id: "latest", objective: "Latest complete proposal", execution_status: "ready" }, { ...revision, refinement_id: "older" }];
+  vi.mocked(qaRequest).mockImplementation(async (path) => path.endsWith("refinement-targets") || path.includes("active_only=true") ? [] : entries);
+  const reads = () => vi.mocked(qaRequest).mock.calls.filter(([path]) => path.includes("/refinements/refresh?offset=0&limit=20&active_only=false")).length;
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={client}>
+      <Refinement row={row} benchmarkId="benchmark" onObjectiveChange={() => {}} revisionSlots={new Map()} />
+    </QueryClientProvider>,
+  );
+  try {
+    await act(async () => {
+      fireEvent.click(screen.getByText("Refine a skill"));
+      await vi.advanceTimersByTimeAsync(10);
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByText("Refinement history · newest first"));
+      fireEvent.click(screen.getByRole("checkbox", { name: "Currently active only" }));
+      await vi.advanceTimersByTimeAsync(10);
+    });
+    const before = reads();
+    await act(async () => { await vi.advanceTimersByTimeAsync(10000); });
+    expect(reads() - before).toBe(2);
+  } finally {
+    client.clear();
+    vi.useRealTimers();
+  }
+});

@@ -1,10 +1,11 @@
-import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { QueryClientProvider } from "@tanstack/react-query";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
 import { qaRequest } from "@/data/task-qa-client";
 import { forkedCopy } from "@/data/test-support";
 import { fetchCustomBenchmarks, fetchCustomBenchmarkMembers, type CustomBenchmark } from "@/data/custom-benchmarks-client";
+import { Refinement } from "./refinement";
 import { mount, preparedRevision, RefinementComposer, row } from "./refinement-test-helpers";
 
 vi.mock("@/data/task-qa-client", () => ({ qaRequest: vi.fn() }));
@@ -667,6 +668,48 @@ it("shows progress while Revise with feedback reloads the skills", async () => {
   expect(await screen.findByRole("button", { name: "Loading skills…" })).toBeDisabled();
   release();
   await screen.findByText(/Using feedback from revision historic/);
+});
+
+/** An inline card keeps its saved feedback when a history filter hides its revision. */
+it("revises an inline proposal whatever history shows", async () => {
+  vi.mocked(qaRequest).mockImplementation(async (path) => {
+    if (path.endsWith("refinement-targets")) return [{
+      key: "benchmark:benchmark", label: "Benchmark Prompts skills", prompt_workspace: true,
+      paths: ["review-security/SKILL.md"],
+    }];
+    if (path.includes("active_only=true")) return [];
+    const saved = {
+      objective: "Check the evidence", target: {
+        key: "benchmark:benchmark", paths: ["review-security/SKILL.md"],
+        request: { prompt_workspace: true },
+      },
+      execution_status: "ready", error: null, active_refinement_id: null, candidate: {},
+      proposal_id: null, experiment: null, evaluation: {},
+    };
+    if (path.includes("/refinements/refresh")) return [
+      { ...saved, refinement_id: "newer", status: "proposed", feedback: [] },
+      { ...saved, refinement_id: "older", status: "rejected", feedback: [{ decision: "reject", reason: "Too broad" }] },
+    ];
+    return [];
+  });
+  const slot = document.body.appendChild(document.createElement("div"));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={client}>
+      <Refinement row={row} benchmarkId="benchmark" onObjectiveChange={() => {}} revisionSlots={new Map([["older", slot]])} />
+    </QueryClientProvider>,
+  );
+  const user = userEvent.setup();
+  try {
+    await user.click(screen.getByText("Refine a skill"));
+    await user.click(await screen.findByText("Refinement history · newest first"));
+    await user.click(screen.getByRole("checkbox", { name: "Currently active only" }));
+    await user.click(await screen.findByText(/^Earlier proposal/));
+    await user.click(await screen.findByRole("button", { name: "Revise with feedback" }));
+    expect(await screen.findByText(/Using feedback from revision older/)).toBeInTheDocument();
+  } finally {
+    slot.remove();
+  }
 });
 
 it("refuses to revise a historical Prompts refinement with disabled files", async () => {

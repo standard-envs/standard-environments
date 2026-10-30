@@ -51,6 +51,7 @@ def test_refinement_execution_display_preserves_lifecycle(
         feedback=[],
         analysis_id=analysis.analysis_id if analysis else None,
         base_overlay_id=uuid4(),
+        created_at=datetime.now(UTC),
     )
     record = refinement_record(row, analysis)
     assert record["execution_status"] == expected
