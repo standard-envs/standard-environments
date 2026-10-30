@@ -481,6 +481,34 @@ async def test_lifespan_closes_the_secret_store(monkeypatch, tmp_path) -> None:
     assert ClosingVault.closed
 
 
+async def test_lifespan_listens_for_task_qa_events(monkeypatch) -> None:
+    """Unwired streams still work on the shared timer, so only this catches it."""
+    from ge_api.services.task_qa_wakes import TASK_QA_EVENT_CHANNEL, task_qa_wakes
+
+    seen: dict[str, Any] = {}
+
+    class Listener:
+        def __init__(self, *_args, **kwargs) -> None:
+            seen.update(kwargs)
+
+        async def start(self) -> None:
+            return None
+
+        async def close(self) -> None:
+            return None
+
+    async def dispose_engine() -> None:
+        return None
+
+    monkeypatch.setattr(main_module, "TaskShareAuthorizationListener", Listener)
+    monkeypatch.setattr(main_module, "dispose_engine", dispose_engine)
+
+    async with lifespan(create_app(ApiSettings())):
+        pass
+
+    assert seen["channels"] == {TASK_QA_EVENT_CHANNEL: task_qa_wakes.receive}
+
+
 @pytest.mark.parametrize("api_key", [None, "startup-workos-key"])
 async def test_lifespan_wires_workos_recovery_into_oidc_authentication(
     monkeypatch, tmp_path, api_key

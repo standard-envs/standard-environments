@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import json
 from collections.abc import AsyncIterator
 from time import monotonic
@@ -43,8 +42,14 @@ from ge_api.services.task_qa import (
     submit_message,
     validate_execution_capacity,
 )
+from ge_api.services.task_qa_wakes import task_qa_wakes
 from ge_api.task_qa_schemas import QaContextUpdate, QaCreate, QaFeedback, QaMessage
 from ge_api.workspace_errors import WORKSPACE_FAILURES, workspace_error
+
+# A delivery rests on a check at most this old, so a burst costs one check a second.
+DELIVERY_REAUTHORIZE_SECONDS = 1
+# An idle stream delivers nothing; this only closes it for a viewer who lost access.
+IDLE_REAUTHORIZE_SECONDS = 60
 
 
 class QaRoute(APIRoute):
@@ -460,42 +465,50 @@ async def stream(
         await session_for(db, principal, session_id)
 
     async def frames() -> AsyncIterator[str]:
-        """Reauthorize the viewer on every batch and resume from the last sequence."""
+        """Reauthorize the viewer on every batch and resume from the last sequence;
+        between batches wait for a wake, cleared first so a mid-read notice survives."""
         nonlocal cursor
         last_authorized = monotonic()
-        while not await request.is_disconnected():
-            async with factory() as db:
-                rows = list(
-                    await db.scalars(
-                        sa.select(TaskQaEvent)
-                        .where(
-                            TaskQaEvent.session_id == session_id,
-                            TaskQaEvent.sequence > cursor,
+        with task_qa_wakes.subscribe(session_id) as wake:
+            while not await request.is_disconnected():
+                wake.clear()
+                async with factory() as db:
+                    rows = list(
+                        await db.scalars(
+                            sa.select(TaskQaEvent)
+                            .where(
+                                TaskQaEvent.session_id == session_id,
+                                TaskQaEvent.sequence > cursor,
+                            )
+                            .order_by(TaskQaEvent.sequence)
+                            .limit(200)
                         )
-                        .order_by(TaskQaEvent.sequence)
-                        .limit(200)
                     )
-                )
-                if rows or monotonic() - last_authorized >= 15:
-                    current = await DatabasePrincipalRepository.read_principal(
-                        db, principal.user_id
+                    limit = (
+                        DELIVERY_REAUTHORIZE_SECONDS
+                        if rows
+                        else IDLE_REAUTHORIZE_SECONDS
                     )
-                    if current is None:
-                        yield "event: unavailable\ndata: {}\n\n"
-                        return
-                    try:
-                        await session_for(db, current, session_id)
-                    except HTTPException:
-                        yield "event: unavailable\ndata: {}\n\n"
-                        return
-                    last_authorized = monotonic()
-            for event in rows:
-                cursor = event.sequence
-                payload = json.dumps(jsonable_encoder(_event(event)))
-                yield f"id: {cursor}\ndata: {payload}\n\n"
-            if not rows:
-                yield ": heartbeat\n\n"
-                await asyncio.sleep(1)
+                    if monotonic() - last_authorized >= limit:
+                        current = await DatabasePrincipalRepository.read_principal(
+                            db, principal.user_id
+                        )
+                        if current is None:
+                            yield "event: unavailable\ndata: {}\n\n"
+                            return
+                        try:
+                            await session_for(db, current, session_id)
+                        except HTTPException:
+                            yield "event: unavailable\ndata: {}\n\n"
+                            return
+                        last_authorized = monotonic()
+                for event in rows:
+                    cursor = event.sequence
+                    payload = json.dumps(jsonable_encoder(_event(event)))
+                    yield f"id: {cursor}\ndata: {payload}\n\n"
+                if not rows:
+                    yield ": heartbeat\n\n"
+                    await wake.wait()
 
     return StreamingResponse(
         frames(),

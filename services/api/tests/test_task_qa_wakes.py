@@ -1,0 +1,224 @@
+"""An open Task QA stream wakes on its conversation's events, not on its own timer."""
+
+import asyncio
+from contextlib import asynccontextmanager
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+from uuid import UUID, uuid4
+
+import pytest
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import async_sessionmaker
+from test_task_qa_api import ADMIN
+from test_task_qa_api import qa as qa  # noqa: F401
+
+from ge_api.db.tables import User
+from ge_api.db.tables.task_qa import TaskQaEvent, TaskQaSession
+from ge_api.routers import task_qa_sessions as router
+from ge_api.services import task_qa_wakes as wakes_module
+from ge_api.services.identity import DatabasePrincipalRepository
+from ge_api.services.task_qa import append_event
+from ge_api.services.task_qa_wakes import (
+    TASK_QA_EVENT_CHANNEL,
+    TaskQaWakes,
+    task_qa_wakes,
+)
+from ge_api.services.task_share_invalidation import TaskShareAuthorizationListener
+from ge_api.services.trial_stream_auth_cache import TrialStreamAuthorizationCache
+from ge_core.ports.identity import Role
+
+
+def _notify(wakes: TaskQaWakes, payload: object) -> None:
+    """Deliver a notification the way the asyncpg listener calls it."""
+    wakes.receive(None, 0, TASK_QA_EVENT_CHANNEL, str(payload))
+
+
+@pytest.mark.parametrize("commit", [True, False])
+async def test_only_a_committed_event_wakes_its_stream(isolated_engine, commit):
+    """`append_event` notifies inside its transaction, so a rollback wakes nothing."""
+    wakes = TaskQaWakes()
+    listener = TaskShareAuthorizationListener(
+        isolated_engine.url.render_as_string(hide_password=False),
+        TrialStreamAuthorizationCache(),
+        channels={TASK_QA_EVENT_CHANNEL: wakes.receive},
+    )
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as db:
+        db.add(User(user_id="owner", role=Role.CONTRIBUTOR, display_name="Owner"))
+        await db.flush()
+        row = TaskQaSession(owner_id="owner", plugin_version="1", model="m")
+        db.add(row)
+        await db.commit()
+    await listener.start()
+    try:
+        with (
+            wakes.subscribe(row.session_id) as wake,
+            wakes.subscribe(uuid4()) as other,
+        ):
+            async with factory() as db:
+                current = await db.get(TaskQaSession, row.session_id)
+                await append_event(db, current, "text", {"text": "hello"})
+                assert not wake.is_set()
+                await (db.commit() if commit else db.rollback())
+            if commit:
+                await asyncio.wait_for(wake.wait(), timeout=1)
+            else:
+                with pytest.raises(TimeoutError):
+                    await asyncio.wait_for(wake.wait(), timeout=0.1)
+            assert not other.is_set()
+    finally:
+        await listener.close()
+
+
+async def test_a_notification_wakes_only_its_own_conversation():
+    """Two tabs on one conversation both wake; another conversation does not."""
+    wakes = TaskQaWakes()
+    session_id = uuid4()
+    with (
+        wakes.subscribe(session_id) as first,
+        wakes.subscribe(session_id) as second,
+        wakes.subscribe(uuid4()) as other,
+    ):
+        _notify(wakes, session_id)
+        assert first.is_set() and second.is_set()
+        assert not other.is_set()
+
+
+async def test_a_malformed_notification_wakes_nothing():
+    """The channel carries a conversation ID; anything else is logged and dropped."""
+    wakes = TaskQaWakes()
+    with wakes.subscribe(uuid4()) as wake:
+        _notify(wakes, "not-a-uuid")
+        assert not wake.is_set()
+
+
+async def test_one_timer_wakes_every_stream_and_stops_with_the_last(monkeypatch):
+    """Many open streams share one timer, and no stream means no timer."""
+    monkeypatch.setattr(wakes_module, "WAKE_ALL_SECONDS", 0)
+    wakes = TaskQaWakes()
+    with wakes.subscribe(uuid4()) as first:
+        timer = wakes._timer
+        with wakes.subscribe(uuid4()) as second:
+            assert wakes._timer is timer
+            await asyncio.wait_for(
+                asyncio.gather(first.wait(), second.wait()), timeout=1
+            )
+    await asyncio.sleep(0)
+    assert wakes._timer is None
+    assert timer.cancelled()
+
+
+@pytest.fixture
+async def body(session, qa):  # noqa: F811
+    """An open stream on an empty conversation, its frames read one at a time."""
+    row, _ = qa
+    session_id = UUID(row["session_id"])
+    await session.execute(
+        sa.delete(TaskQaEvent).where(TaskQaEvent.session_id == session_id)
+    )
+    await session.flush()
+
+    @asynccontextmanager
+    async def factory():
+        """Share the isolated fixture transaction with the stream generator."""
+        yield session
+
+    request = SimpleNamespace(
+        app=SimpleNamespace(state=SimpleNamespace(sessionmaker=factory)),
+        is_disconnected=AsyncMock(return_value=False),
+    )
+    principal = await DatabasePrincipalRepository.read_principal(session, ADMIN)
+    response = await router.stream(
+        session_id, request, principal, after=0, last_event_id=None
+    )
+    yield SimpleNamespace(
+        frames=response.body_iterator, session_id=session_id, request=request
+    )
+    await response.body_iterator.aclose()
+
+
+async def _add_event(session, session_id: UUID, sequence: int = 1) -> None:
+    """Write an event directly, as if its notification were lost."""
+    session.add(
+        TaskQaEvent(
+            session_id=session_id,
+            sequence=sequence,
+            event_id=uuid4(),
+            kind="text",
+            payload={"text": "new evidence"},
+        )
+    )
+    await session.flush()
+
+
+async def test_an_idle_stream_waits_for_a_wake_instead_of_polling(session, body):
+    """After its heartbeat a stream holds no query open until something wakes it."""
+    assert await anext(body.frames) == ": heartbeat\n\n"
+    pending = asyncio.ensure_future(anext(body.frames))
+    await asyncio.sleep(0.05)
+    assert not pending.done()
+
+    await _add_event(session, body.session_id)
+    _notify(task_qa_wakes, body.session_id)
+
+    frame = await asyncio.wait_for(pending, timeout=1)
+    assert frame.startswith("id: 1\n") and "new evidence" in frame
+
+
+async def test_the_shared_timer_delivers_an_event_whose_notice_was_lost(session, body):
+    """A half-open listener raises nothing, so the batched wake reads anyway."""
+    assert await anext(body.frames) == ": heartbeat\n\n"
+    pending = asyncio.ensure_future(anext(body.frames))
+    await asyncio.sleep(0)
+
+    await _add_event(session, body.session_id)
+    task_qa_wakes.wake_all()
+
+    frame = await asyncio.wait_for(pending, timeout=1)
+    assert "new evidence" in frame
+
+
+async def test_a_burst_shares_one_access_check_a_second(session, body, monkeypatch):
+    """Events arrive at once, but a burst costs one check a second, not one an event."""
+    authorize = AsyncMock(wraps=router.session_for)
+    monkeypatch.setattr(router, "session_for", authorize)
+    clock = [0.0]
+    monkeypatch.setattr(router, "monotonic", lambda: clock[0])
+    assert await anext(body.frames) == ": heartbeat\n\n"
+
+    delivered = []
+    for sequence, seconds in enumerate((5.0, 5.5, 6.5), start=1):
+        clock[0] = seconds
+        await _add_event(session, body.session_id, sequence)
+        _notify(task_qa_wakes, body.session_id)
+        delivered.append(await asyncio.wait_for(anext(body.frames), timeout=1))
+        delivered.append(authorize.await_count)
+        assert await anext(body.frames) == ": heartbeat\n\n"
+
+    assert [frame.split("\n")[0] for frame in delivered[0::2]] == [
+        "id: 1",
+        "id: 2",
+        "id: 3",
+    ]
+    assert delivered[1::2] == [1, 1, 2]
+
+
+async def test_a_notice_landing_during_the_read_is_not_lost(session, body):
+    """The wake clears before the read, so a notice mid-read wakes the next pass."""
+    disconnect_check = body.request.is_disconnected
+    original_scalars = session.scalars
+
+    async def read_then_notify(*args, **kwargs):
+        """Land a notice after the read saw nothing, before the stream waits."""
+        rows = await original_scalars(*args, **kwargs)
+        _notify(task_qa_wakes, body.session_id)
+        return rows
+
+    session.scalars = read_then_notify
+    try:
+        assert await anext(body.frames) == ": heartbeat\n\n"
+    finally:
+        session.scalars = original_scalars
+
+    assert await asyncio.wait_for(anext(body.frames), timeout=1) == ": heartbeat\n\n"
+    assert disconnect_check.await_count == 2

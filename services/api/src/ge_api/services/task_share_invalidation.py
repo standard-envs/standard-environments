@@ -5,7 +5,9 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from collections.abc import Callable, Mapping
 from contextlib import suppress
+from typing import Any
 from uuid import UUID
 
 import asyncpg
@@ -66,7 +68,8 @@ async def _publish_invalidation(session: AsyncSession, message: dict[str, str]) 
 
 
 class TaskShareAuthorizationListener:
-    """Own one replica's dedicated PostgreSQL LISTEN connection."""
+    """Own one replica's dedicated PostgreSQL LISTEN connection; `channels` adds
+    other subjects to it, so the next one is a row, not another connection."""
 
     def __init__(
         self,
@@ -75,11 +78,16 @@ class TaskShareAuthorizationListener:
         *,
         cloud_sql_instance: str = "",
         cloud_sql_impersonate: str = "",
+        channels: Mapping[str, Callable[[Any, int, str, str], None]] | None = None,
     ) -> None:
         self._database_url = database_url
         self._cloud_sql_instance = cloud_sql_instance
         self._cloud_sql_impersonate = cloud_sql_impersonate
         self._cache = cache
+        self._channels = {
+            TASK_SHARE_INVALIDATION_CHANNEL: self._receive,
+            **(channels or {}),
+        }
         self._connection: asyncpg.Connection | None = None
         self._connection_lock = asyncio.Lock()
         self._connection_terminated_event = asyncio.Event()
@@ -113,9 +121,8 @@ class TaskShareAuthorizationListener:
                         "application_name": TASK_SHARE_INVALIDATION_APPLICATION
                     },
                 )
-                await connection.add_listener(
-                    TASK_SHARE_INVALIDATION_CHANNEL, self._receive
-                )
+                for channel, callback in self._channels.items():
+                    await connection.add_listener(channel, callback)
                 self._connection = connection
                 connection.add_termination_listener(self._connection_terminated)
                 if connection.is_closed():
@@ -203,7 +210,6 @@ class TaskShareAuthorizationListener:
             if connection is None or connection.is_closed():
                 return
             connection.remove_termination_listener(self._connection_terminated)
-            await connection.remove_listener(
-                TASK_SHARE_INVALIDATION_CHANNEL, self._receive
-            )
+            for channel, callback in self._channels.items():
+                await connection.remove_listener(channel, callback)
             await connection.close()

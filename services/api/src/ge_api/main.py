@@ -114,6 +114,7 @@ from ge_api.services.model_catalogs import (
 )
 from ge_api.services.run_outputs import LaneOutputUnavailable
 from ge_api.services.runner_handles import PostgresHandleStore
+from ge_api.services.task_qa_wakes import TASK_QA_EVENT_CHANNEL, task_qa_wakes
 from ge_api.services.task_share_invalidation import TaskShareAuthorizationListener
 from ge_api.services.task_storage import TaskStorageUnreachable
 from ge_api.services.temporal_control import (
@@ -256,6 +257,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             cache,
             cloud_sql_instance=api_settings.cloud_sql_instance,
             cloud_sql_impersonate=api_settings.cloud_sql_impersonate,
+            channels={TASK_QA_EVENT_CHANNEL: task_qa_wakes.receive},
         )
         app.state.trial_stream_authorization_cache = cache
         app.state.trial_stream_authorization_listener = listener
