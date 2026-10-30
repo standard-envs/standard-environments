@@ -47,7 +47,7 @@ it("refreshes mounted Task QA selections after a successful Prompts view save", 
     const controls = screen.getByRole("complementary", { name: "Task QA controls" });
     await waitFor(() => expect(within(controls).getByLabelText(SKILL)).toBeChecked());
     expect(within(controls).getByText("Prompt proposal access (1 files)")).toBeInTheDocument();
-    expect(screen.getByText("Saved sources for future messages · 1 files allow prompt proposals")).toBeInTheDocument();
+    expect(screen.getByText("1 files allow prompt proposals")).toBeInTheDocument();
     const workspace = render(<QueryClientProvider client={queryClient}>
       <PromptsWorkspace benchmarkId="benchmark" devUserId="admin" onLaunched={vi.fn()} />
     </QueryClientProvider>);
@@ -58,7 +58,7 @@ it("refreshes mounted Task QA selections after a successful Prompts view save", 
     await waitFor(() => expect(fixture.savedOpen("benchmark")).toEqual([]));
     await waitFor(() => expect(within(controls).getByLabelText(SKILL)).not.toBeChecked());
     expect(within(controls).getByText("Prompt proposal access (0 files)")).toBeInTheDocument();
-    expect(screen.getByText("Saved sources for future messages · 0 files allow prompt proposals")).toBeInTheDocument();
+    expect(screen.getByText("0 files allow prompt proposals")).toBeInTheDocument();
   } finally {
     vi.unstubAllGlobals();
   }
@@ -331,8 +331,11 @@ it.each([
   const user = userEvent.setup();
   mount();
   await user.click(screen.getByRole("button", { name: "Task QA" }));
+  await user.click(await screen.findByText("Export", { selector: "summary" }));
   expect(await screen.findByRole("link", { name: `NATIVE trace 1 (${label})` }))
     .toHaveAttribute("href", expect.stringContaining("/artifacts/0"));
+  expect(screen.getByRole("link", { name: "Export conversation and evidence" }))
+    .toHaveAttribute("href", expect.stringContaining("/task-qa/sessions/session/export"));
 });
 
 /** Mode changes reuse the visible composer and do not submit a chat turn. */

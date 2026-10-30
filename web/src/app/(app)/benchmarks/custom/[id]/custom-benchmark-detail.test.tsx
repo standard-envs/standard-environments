@@ -1031,6 +1031,7 @@ it.each(["delayed", "failed"])("waits for %s benchmark members before starting T
     if (path.startsWith("/sessions?") && method === "GET") return { items: [] };
     if (path === "/sessions" && method === "POST") session = { ...session, context: (body as { context: taskQaApi.QaContext }).context };
     if (path.endsWith("/prompts") || path.includes("/refinements/refresh") || path.endsWith("/refinement-targets")) return [];
+    if (path.endsWith("/evidence-choices")) return { groups: [], executions: [] };
     return session;
   });
   vi.spyOn(taskQaApi, "qaStream").mockImplementation((_id, _cursor, _event, connected) => { connected(true); return vi.fn(); });
@@ -1114,7 +1115,7 @@ it.each(["runs", "prompts"] as const)("loads Task QA evidence lazily from a %s d
   await waitFor(() => expect(start).toBeEnabled());
   await user.click(start);
   await user.click(await screen.findByRole("button", { name: "Hide selectors" }));
-  await user.click(screen.getByRole("button", { name: "Edit selection" }));
+  await user.click(screen.getByRole("button", { name: "Show selection" }));
   const selectors = screen.getByRole("complementary", { name: "Task QA controls" });
   await user.click(within(selectors).getByText("Tasks (1 selected)"));
   await user.click(await within(selectors).findByRole("checkbox", { name: "Task 1" }));
@@ -1126,8 +1127,8 @@ it.each(["runs", "prompts"] as const)("loads Task QA evidence lazily from a %s d
   await user.click(within(selectors).getByRole("button", { name: "Apply selection" }));
   await within(summary).findByText("0 runs · 1 task · 0 reports");
   await user.click(screen.getByRole("button", { name: "Hide selectors" }));
-  expect(within(summary).getByText("0 runs · 1 task · 0 reports")).toBeVisible();
-  await user.click(screen.getByRole("button", { name: "Edit selection" }));
+  expect(within(screen.getByRole("region", { name: "Attached evidence" })).getByText("0 runs · 1 task · 0 reports")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Show selection" }));
   await user.click(within(selectors).getByText("Prompt proposal access (0 files)"));
   expect(await within(selectors).findByRole("checkbox", { name: "instruction.md" })).toBeVisible();
   localStorage.clear();

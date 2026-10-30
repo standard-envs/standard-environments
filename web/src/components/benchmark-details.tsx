@@ -12,26 +12,39 @@ function subscribeStorage(onChange: () => void) {
   return () => window.removeEventListener("storage", onChange);
 }
 
+/** A saved band height in pixels, "auto" for natural height, or null for the view's default. */
+type BandHeight = number | "auto" | null;
+
 /** Keep benchmark setup reachable while giving the active workspace more room. */
-export function BenchmarkDetails({ storageKey, workspaceRef, children }: {
+export function BenchmarkDetails({ storageKey, defaultCollapsed = false, workspaceRef, children }: {
   storageKey: string;
+  /** Start collapsed until the user opens or resizes the band in this view. */
+  defaultCollapsed?: boolean;
   workspaceRef?: RefObject<HTMLDivElement | null>;
   children: ReactNode;
 }) {
   const detailsId = useId();
   const panel = useRef<HTMLDivElement>(null);
   const drag = useRef<{ pointerId: number; startY: number; height: number } | null>(null);
-  const savedHeight = useSyncExternalStore(subscribeStorage, () => {
+  const savedHeight = useSyncExternalStore(subscribeStorage, (): BandHeight => {
     try {
       const saved = localStorage.getItem(storageKey);
+      if (saved === "auto") return "auto";
       const value = saved === null ? null : Number(saved);
       return value !== null && Number.isFinite(value) ? Math.max(0, Math.min(MAX_HEIGHT, value)) : null;
     } catch {
       return null;
     }
   }, () => null);
-  const [draftHeight, setHeight] = useState<number | null | undefined>(undefined);
-  const height = draftHeight === undefined ? savedHeight : draftHeight;
+  const [draftHeight, setHeight] = useState<BandHeight | undefined>(undefined);
+  // Each view keeps its own preference, so an unsaved draft does not follow a view switch.
+  const [draftKey, setDraftKey] = useState(storageKey);
+  if (draftKey !== storageKey) {
+    setDraftKey(storageKey);
+    setHeight(undefined);
+  }
+  const chosen = draftHeight === undefined ? savedHeight : draftHeight;
+  const height = chosen ?? (defaultCollapsed ? 0 : "auto");
   const [measured, setMeasured] = useState(0);
   const [maximum, setMaximum] = useState(MAX_HEIGHT);
   const collapsed = height === 0;
@@ -66,9 +79,9 @@ export function BenchmarkDetails({ storageKey, workspaceRef, children }: {
     return () => observer.disconnect();
   }, []);
 
-  /** Store only a numeric layout preference; blocked storage does not disable resizing. */
-  function resize(next: number | null) {
-    const value = next === null ? null : Math.max(0, Math.min(maximum, next));
+  /** Store only a layout preference; blocked storage does not disable resizing. */
+  function resize(next: BandHeight) {
+    const value = typeof next === "number" ? Math.max(0, Math.min(maximum, next)) : next;
     setHeight(value);
     try {
       if (value === null) localStorage.removeItem(storageKey);
@@ -84,7 +97,7 @@ export function BenchmarkDetails({ storageKey, workspaceRef, children }: {
         ref={panel}
         id={detailsId}
         className="shrink-0 overflow-y-auto"
-        style={{ height: height === null ? undefined : Math.min(height, maximum), maxHeight: maximum }}
+        style={{ height: height === "auto" ? undefined : Math.min(height, maximum), maxHeight: maximum }}
         inert={collapsed}
         aria-hidden={collapsed || undefined}
       >
@@ -132,10 +145,10 @@ export function BenchmarkDetails({ storageKey, workspaceRef, children }: {
         >
           <GripHorizontal size={16} aria-hidden="true" />
         </div>
-        <Button type="button" variant="ghost" size="sm" onClick={() => resize(collapsed ? null : 0)}>
+        <Button type="button" variant="ghost" size="sm" onClick={() => resize(collapsed ? (defaultCollapsed ? "auto" : null) : 0)}>
           {collapsed ? "Show details" : "Expand workspace"}
         </Button>
-        <Button type="button" variant="ghost" size="sm" disabled={height === null} onClick={() => resize(null)}>
+        <Button type="button" variant="ghost" size="sm" disabled={chosen === null} onClick={() => resize(null)}>
           Reset layout
         </Button>
       </div>

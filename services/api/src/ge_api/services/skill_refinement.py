@@ -925,6 +925,7 @@ def refinement_record(
         if row.candidate_overlay_id
         else None,
         "feedback": row.feedback,
+        "created_at": row.created_at.isoformat(),
     }
 
 

@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Fragment, useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
+import { Fragment, useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from "react";
 import { createPortal } from "react-dom";
 import {
   fetchCustomBenchmarks,
@@ -16,6 +16,7 @@ import { fetchPluginSettings } from "@/data/plugin-settings-client";
 import { FourRowScroll } from "@/components/four-row-scroll";
 import { Experiment } from "./experiment";
 import { PromptsDraftReview } from "./prompts-draft-review";
+import type { RevisionAnchor } from "./timeline";
 
 type Target = {
   key: string;
@@ -63,6 +64,7 @@ type Revision = {
   experiment?: (QaExperiment & { benchmark_id: string }) | null;
   evaluation?: { group_ids?: string[]; benchmark_id?: string };
   discussion?: { turn_ids: string[]; omitted_turns: number; omitted_bytes: number };
+  created_at?: string;
 };
 
 export type RefinementHandle = { prepare: (objective: string) => Promise<boolean> };
@@ -97,6 +99,8 @@ export function Refinement({
   onObjectiveChange,
   onAvailabilityChange,
   reviewContainer,
+  revisionSlots,
+  onRevisionsChange,
   onPrepareError,
 }: {
   row: QaSession;
@@ -106,6 +110,9 @@ export function Refinement({
   onObjectiveChange: (objective: string) => void;
   onAvailabilityChange?: (available: boolean) => void;
   reviewContainer?: HTMLDivElement | null;
+  /** Transcript places for recent revisions; given, each card renders where it was prepared. */
+  revisionSlots?: ReadonlyMap<string, HTMLElement>;
+  onRevisionsChange?: (revisions: RevisionAnchor[]) => void;
   onPrepareError?: (error: string) => void;
 }) {
   const client = useQueryClient();
@@ -172,13 +179,27 @@ export function Refinement({
     : currentRevisions.data?.[0]) ?? prepared;
   const preparedId = prepared?.refinement_id;
   const historyError = revisions.error === currentRevisions.error ? null : revisions.error;
+  const inline = revisionSlots !== undefined;
+  // The first history page, plus a just-prepared revision the next refresh has not returned yet.
+  const inlineRevisions = useMemo(() => {
+    const saved = currentRevisions.data ?? [];
+    return prepared && !saved.some((item) => item.refinement_id === prepared.refinement_id) ? [prepared, ...saved] : saved;
+  }, [currentRevisions.data, prepared]);
+  useEffect(() => {
+    onRevisionsChange?.(inlineRevisions.map(({ refinement_id, created_at }) => ({ refinement_id, created_at })));
+  }, [inlineRevisions, onRevisionsChange]);
+  const preparedSlot = preparedId ? revisionSlots?.get(preparedId) : undefined;
+  /** Whether the transcript already shows revision *id*. */
+  const shownInChat = (id: string) => inline
+    ? inlineRevisions.some((item) => item.refinement_id === id)
+    : id === currentRevision?.refinement_id;
 
   /** Put the newly prepared proposal in the chat's visible reading and keyboard path. */
   useEffect(() => {
-    if (!preparedId || !reviewContainer) return;
+    if (!preparedId || !(reviewContainer || preparedSlot)) return;
     review.current?.scrollIntoView?.({ block: "start" });
     review.current?.focus();
-  }, [preparedId, reviewContainer]);
+  }, [preparedId, reviewContainer, preparedSlot]);
   const settings = useQuery({
     queryKey: ["refinement-settings", row.session_id],
     enabled: open,
@@ -306,9 +327,32 @@ export function Refinement({
       onRevise={() => revise(currentRevision)} /> : null}
   </div> : null;
 
+  /** One revision's card in the transcript; the newest is the current proposal. */
+  const inlineCard = (revision: Revision) => {
+    const current = revision.refinement_id === currentRevision?.refinement_id;
+    const card = <RevisionCard revision={revision} base={base} benchmarkId={benchmarkId}
+      onUpdate={current ? rememberRevision : undefined}
+      onRefresh={async () => { await currentRevisions.refetch(); }}
+      onRevise={() => revise(revision)} />;
+    return current
+      ? <div ref={review} role="region" aria-label="Current proposal" tabIndex={-1}
+        className="rounded focus-visible:outline-2 focus-visible:outline-accent">{card}</div>
+      : <div role="region" aria-label="Earlier proposal">{card}</div>;
+  };
+  const loadError = currentRevisions.error ? <div role="alert" className="space-y-2 p-3 text-sm text-err">
+    <p>Could not load the current proposal: {currentRevisions.error.message}</p>
+    <button className="button-secondary" disabled={currentRevisions.isFetching}
+      onClick={() => void currentRevisions.refetch()}>Retry current proposal</button>
+  </div> : null;
+
   return <>
-    {reviewContainer && currentCard ? createPortal(currentCard, reviewContainer) : null}
-    {currentCard && !reviewContainer ? currentCard : null}
+    {inline ? inlineRevisions.map((revision) => {
+      const slot = revisionSlots.get(revision.refinement_id);
+      return slot ? createPortal(inlineCard(revision), slot, revision.refinement_id) : null;
+    }) : null}
+    {inline && loadError && reviewContainer ? createPortal(loadError, reviewContainer) : null}
+    {!inline && reviewContainer && currentCard ? createPortal(currentCard, reviewContainer) : null}
+    {!inline && currentCard && !reviewContainer ? currentCard : null}
     {(
     <details
       hidden={active === false}
@@ -319,15 +363,12 @@ export function Refinement({
       <summary className="cursor-pointer font-semibold">Refine a skill</summary>
       {open ? (
         <div className="mt-3 space-y-3">
-          <p>
-            Use the attached runs and reports to propose a focused skill
-            revision. {benchmarkId
-              ? "Review its evidence and diff, then apply changes to Prompts drafts to test them before opening a pull request."
-              : "Review its evidence and diff, compare both revisions on evaluation tasks, then choose whether to activate it privately."}
+          <p className="text-xs text-muted">
+            Discuss changes using Refine skills, then Prepare proposal. Each proposal appears in the conversation, and
+            launching or {benchmarkId ? "applying it to Prompts drafts" : "activating it"} needs your review.
           </p>
           {target?.prompt_workspace ? (
-            <div className="space-y-1"><p className="font-medium">Skills from Prompts · {folders.length} enabled</p>
-              <p className="text-xs text-muted">New refinements start from your latest saved Prompts draft.</p></div>
+            <p className="font-medium">Skills from Prompts · {folders.length} enabled</p>
           ) : (
           <label className="block">
             Skill
@@ -353,11 +394,6 @@ export function Refinement({
             </select>
           </label>
           )}
-          <p className="text-xs text-muted">
-            {benchmarkId
-              ? "All skills enabled in Prompts are available. Files checked in Prompts start selected for editing here; adjust them below. Unchecked support files remain in the skill bundle."
-              : "Select a registered plugin to refine its editable skill files."}
-          </p>
           {targets.data?.length === 0 && benchmarkId ? (
             <p>No editable skills are enabled. Select skill folders with Pick prompts in this benchmark’s Prompts screen.</p>
           ) : null}
@@ -416,17 +452,11 @@ export function Refinement({
           {selectedParentId ? (
             <p>Using feedback from revision {selectedParentId.slice(0, 8)}. <button onClick={() => setParentId(null)}>Use current draft without older feedback</button></p>
           ) : null}
-          <p className="text-xs text-muted">Discuss the improvement with Task QA using Refine skills, then choose Prepare proposal. Launching and applying a proposal each require your review.</p>
-          <p>
-            {configured?.model
-              ? `Refinement runs with ${configured.agent} · ${configured.model}`
-              : "Configure Skill refinement before launching."}
-          </p>
           <p className="text-xs">
-            <a href="/settings?section=plugins" className="underline">
-              Settings → Plugins → Skill refinement
-            </a>{" "}
-            controls the harness, model and credential used when you launch.
+            {configured?.model
+              ? `Refinement runs with ${configured.agent} · ${configured.model}. `
+              : "Configure Skill refinement before launching. "}
+            <a href="/settings?section=plugins" className="underline">Settings → Plugins → Skill refinement</a>
           </p>
           {targets.error ? (
             <div role="alert" className="text-err">
@@ -468,9 +498,6 @@ export function Refinement({
               Older revisions
             </button>
           </div>
-          <p className="text-xs text-muted">
-            Currently active revisions are the versions you chose for future private runs. This filter does not refer to skills enabled in Prompts.
-          </p>
           {revisions.data?.length ? <label className="block">Saved revision
             <select aria-label="Saved revision" value={effectiveHistoryId}
               className="block w-full rounded border border-border-soft bg-panel p-2"
@@ -480,8 +507,9 @@ export function Refinement({
               </option>)}
             </select>
           </label> : <p className="text-xs text-muted">No saved revisions in this history.</p>}
-          {effectiveHistoryId === currentRevision?.refinement_id ? <p className="text-xs text-muted">Current proposal is shown in the conversation.</p> : null}
-          {revisions.data?.filter((revision) => revision.refinement_id === effectiveHistoryId && revision.refinement_id !== currentRevision?.refinement_id).map((revision) => (
+          {effectiveHistoryId && shownInChat(effectiveHistoryId) ? <p className="text-xs text-muted">Shown in the conversation.{inline ? <>{" "}
+            <button onClick={() => revisionSlots.get(effectiveHistoryId)?.scrollIntoView?.({ block: "start" })}>Go to proposal</button></> : null}</p> : null}
+          {revisions.data?.filter((revision) => revision.refinement_id === effectiveHistoryId && !shownInChat(revision.refinement_id)).map((revision) => (
             <RevisionCard
               key={revision.refinement_id}
               revision={revision}

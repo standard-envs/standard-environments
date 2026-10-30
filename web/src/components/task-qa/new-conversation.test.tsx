@@ -26,6 +26,7 @@ function serveBenchmark(preview: () => Promise<qa.QaContext>) {
     if (path.endsWith("/analyze-context")) return preview();
     if (path.startsWith("/sessions?")) return { items: [opened], next_offset: null };
     if (path.endsWith("/evidence-choices")) return inventory;
+    if (path.endsWith("/refinement-targets")) return [];
     if (path === "/sessions" && method === "POST") {
       row = { ...opened, session_id: "fresh", title: "Task QA", turns: [], context: (body as { context: qa.QaContext }).context };
       return row;
@@ -103,6 +104,24 @@ it("consumes the handoff once a conversation is created from it", async () => {
   await user.click(screen.getByRole("button", { name: "New" }));
   await waitFor(() => expect(created()).toHaveLength(2));
   expect(created()[1]).not.toHaveProperty("analyze_selection");
+});
+
+it("keeps the composer mode and a hidden rail when switching conversations", async () => {
+  serveBenchmark(async () => { throw new Error("no handoff"); });
+  const served = vi.mocked(qa.qaRequest).getMockImplementation()!;
+  vi.mocked(qa.qaRequest).mockImplementation(async (path, ...args) => path.startsWith("/sessions?")
+    ? { items: [row, { ...row, session_id: "other", title: "Other question" }], next_offset: null }
+    : served(path, ...args));
+  const user = userEvent.setup();
+  mount("benchmark");
+  await user.click(screen.getByRole("button", { name: "Task QA" }));
+  await user.selectOptions(await screen.findByLabelText("Message action"), "refine");
+  await user.click(screen.getByRole("button", { name: "Hide selectors" }));
+  await user.selectOptions(screen.getByRole("combobox", { name: "Conversation history" }), "other");
+  await waitFor(() => expect(vi.mocked(qa.qaRequest).mock.calls.some(([path]) => path === "/sessions/other")).toBe(true));
+  expect(await screen.findByLabelText("Message action")).toHaveValue("refine");
+  expect(screen.getByRole("button", { name: "Show selection" })).toBeInTheDocument();
+  expect(screen.queryByRole("complementary", { name: "Task QA controls" })).not.toBeInTheDocument();
 });
 
 it("shows handoff errors only in conversations that came from Analyze", async () => {

@@ -6,7 +6,7 @@ import { qaRequest, qaContextRequest, type QaContext, type QaSession } from "@/d
 import { fetchLeaderboardGroupsSummary } from "@/data/custom-benchmark-leaderboard";
 import { forgetQaAnalyzeSelection, useQaAnalyzeSelection } from "@/data/task-qa-analyze";
 import { useIdentity } from "@/lib/identity";
-import { Conversation } from "./conversation";
+import { Conversation, useConversationLayout } from "./conversation";
 import { conversationOptions } from "./conversation-title";
 import type { TaskQaProps } from "./types";
 import { AnalyzeSelection } from "./analyze-selection";
@@ -77,6 +77,9 @@ export function TaskQaWorkspace({
   const [contextNotice, setContextNotice] = useState("");
   const [creating, setCreating] = useState(false);
   const [precreate, setPrecreate] = useState<{ context: QaContext; choices: EvidenceChoices; initialTaskIds: string[] } | null>(null);
+  // Composer mode and rail state survive switching conversations, which remounts each one.
+  const layout = useConversationLayout();
+  const [headerSlot, setHeaderSlot] = useState<HTMLDivElement | null>(null);
   const analyze = useQaAnalyzeSelection(identity.userId, benchmarkId, open);
   const navigation = useLeaderboardGroupSelection(identity.userId, benchmarkId ?? "", open && Boolean(benchmarkId));
   const membersUnavailable = Boolean(benchmarkId && !analyze.selected && !taskIds.length && (availableTasksPending || availableTasksError));
@@ -271,6 +274,7 @@ export function TaskQaWorkspace({
             >
               New
             </button>
+            <div ref={setHeaderSlot} className="contents" />
           </header>
           {error || history.error ? (
             <p role="alert" className="p-3 text-sm text-err">
@@ -303,6 +307,8 @@ export function TaskQaWorkspace({
               taskIds={taskIds}
               availableTasks={availableTasks}
               analyze={analyze}
+              layout={layout}
+              headerSlot={headerSlot}
             />
           ) : (
             <div className="space-y-4 p-6 text-sm">

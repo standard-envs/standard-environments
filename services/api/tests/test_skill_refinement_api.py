@@ -106,6 +106,9 @@ async def test_prepare_is_private_idempotent_and_does_not_launch(
     again = await client.post(base, headers=as_user(ADMIN), json=body)
     assert again.json()["refinement_id"] == row["refinement_id"]
     assert again.json()["analysis_id"] is None
+    # The chat places each revision among its turns by this timestamp.
+    stored = await session.get(SkillRefinement, UUID(row["refinement_id"]))
+    assert again.json()["created_at"] == stored.created_at.isoformat()
     conflict = await client.post(
         base, headers=as_user(ADMIN), json={**body, "objective": "different"}
     )

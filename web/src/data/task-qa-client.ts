@@ -56,9 +56,13 @@ export interface QaTurn {
   usage: Record<string, unknown>;
   evidence: Record<string, unknown>[];
   feedback: "positive" | "negative" | null;
+  /** Server time the turn was saved; absent on a turn still being sent. */
+  created_at?: string;
 }
 export interface QaProposal {
   proposal_id: string;
+  /** The turn whose answer prepared these prompt edits. */
+  turn_id?: string | null;
   rationale: string;
   status: string;
   changes: { path: string; diff: string; digest: string }[];

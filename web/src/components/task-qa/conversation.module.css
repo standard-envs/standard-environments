@@ -100,7 +100,7 @@
 }
 
 .selectors :global(.button-secondary),
-.evidenceSummary :global(.button-secondary) { background: var(--elev2); box-shadow: none; }
+.conversationBar :global(.button-secondary) { background: var(--elev2); box-shadow: none; }
 .selectors :global(.grid) { grid-template-columns: minmax(0, 1fr); }
 .selectors label, .selectors p { overflow-wrap: anywhere; }
 
@@ -114,24 +114,51 @@
   min-height: 0;
 }
 
-.evidenceSummary {
-  display: flex;
-  flex-shrink: 0;
-  align-items: center;
-  gap: 12px;
-  padding: 12px 16px;
-  border-bottom: 1px solid var(--border);
-  font-size: 13px;
+/* One reading column for the transcript and composer, as in a chat app. */
+.column {
+  width: 100%;
+  max-width: 48rem;
+  margin-inline: auto;
 }
 
-.evidenceSummary p { overflow-wrap: anywhere; }
-.evidenceSummary button { flex-shrink: 0; }
+.conversationBar {
+  display: flex;
+  flex: 1 1 18rem;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  min-width: 0;
+}
+
+.exports { position: relative; flex-shrink: 0; }
+.exports > summary { list-style: none; cursor: pointer; }
+.exports > summary::-webkit-details-marker { display: none; }
+
+.exportMenu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 4px);
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  min-width: 16rem;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel);
+  box-shadow: 0 8px 20px oklch(0 0 0 / 0.15);
+}
+
+.exportMenu a { padding: 6px 8px; border-radius: 6px; color: var(--text); font-size: 13px; }
+.exportMenu a:hover, .exportMenu a:focus-visible { background: var(--elev2); outline: none; }
 .chatPaper.chatPaper { box-shadow: none; }
 .transcript { overscroll-behavior-y: contain; scrollbar-color: var(--border) var(--panel); }
 .userMessage { width: fit-content; background: var(--elev); }
 .assistantMessage, .userMessage { border: 0; box-shadow: none; }
-.composerFooter { border-top: 1px solid var(--border-soft); }
+.sources { margin-top: 8px; font-size: 12px; color: var(--muted); }
+.sources summary { cursor: pointer; width: fit-content; }
 .composer { background: var(--elev); }
+.composerInput { color: var(--text); }
 .workspace[data-compact="true"] .selectors {
   position: absolute;
   inset: 0 0 auto;
