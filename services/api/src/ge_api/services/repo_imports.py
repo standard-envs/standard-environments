@@ -558,6 +558,9 @@ async def _keep_copy(
             entry.sha,
             source.full_name,
         )
+    # Review note (Codex security, PR 1288): one commit per GitHub blob read, so commits
+    # never outpace those reads (`GITHUB_READS_IN_FLIGHT` per worker, under GitHub's
+    # limits, about 900 a minute here); a prefetch its time limit stops keeps each copy.
     await session.commit()
 
 
