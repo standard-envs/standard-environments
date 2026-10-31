@@ -1,5 +1,5 @@
-"""A plugin run's inputs for `ra_fetch.py --recorded`: the read routes' responses as the
-launcher, and each served run file named for the job (`plugin_exec.stage_run_files`)."""
+"""Inputs for `ra_fetch.py --recorded`: the read routes' responses as the launcher, less
+a trial's retry choices, and each served run file (`plugin_exec.stage_run_files`)."""
 
 from __future__ import annotations
 
