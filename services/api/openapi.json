@@ -14608,11 +14608,13 @@
             "title": "Reasoning Effort"
           },
           "task_version_from": {
+            "maximum": 2147483647.0,
             "minimum": 1.0,
             "title": "Task Version From",
             "type": "integer"
           },
           "task_version_to": {
+            "maximum": 2147483647.0,
             "minimum": 1.0,
             "title": "Task Version To",
             "type": "integer"

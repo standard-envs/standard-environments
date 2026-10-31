@@ -45,8 +45,8 @@ class LeaderboardModelGroupDefinition(ModelIdentity):
 
     group_id: UUID
     name: str = Field(min_length=1, max_length=200)
-    task_version_from: int = Field(ge=1)
-    task_version_to: int = Field(ge=1)
+    task_version_from: int = Field(ge=1, le=2_147_483_647)
+    task_version_to: int = Field(ge=1, le=2_147_483_647)
     harness_versions: dict[
         Annotated[str, StringConstraints(min_length=1, max_length=200)],
         Annotated[

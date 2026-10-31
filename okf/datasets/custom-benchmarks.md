@@ -892,6 +892,10 @@ versions; new versions outside the saved boundaries remain excluded. Each group 
 once, including groups with no eligible attempts. Only complete balanced rounds receive
 a rank, mean score and pass@k; partial coverage remains unranked. Details retains each
 attempt's executed version, original configuration and retry/regrade evidence.
+Model-group task-version bounds range from 1 through 2,147,483,647, matching the
+database version type; larger bounds return 422 before scoring or persistence.
+The dedicated response decoder requires each group's UUID and name in both ranked
+and incomplete rows; Standard's row schema carries no model-group identity fields.
 Empty groups carry no judge history; the Model groups decoder accepts that empty
 history while Standard and community score rows keep their required-judge validation.
 

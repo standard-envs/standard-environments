@@ -89,6 +89,28 @@ function emptyPage() {
   return { ...pageFields, items: [placeholder], incomplete: [placeholder] };
 }
 
+/** Remove one model-group identity field from a production row. */
+function withoutModelGroupField(field: "model_group_id" | "model_group_name") {
+  const row: Record<string, unknown> = { ...placeholder };
+  delete row[field];
+  return row;
+}
+
+/** Reject one malformed row in either collection through every owner transport. */
+async function rejectsInvalidModelGroupRow(row: unknown) {
+  for (const owner of owners) {
+    for (const operation of ["page", "preview"] as const) {
+      for (const collection of ["items", "incomplete"] as const) {
+        serve({ ...emptyPage(), [collection]: [row] });
+        const request = operation === "page"
+          ? fetchModelGroupPage(owner.owner, "empty", owner.audience, 0, [])
+          : previewModelGroups(owner.owner, "empty", owner.audience, settings);
+        await expect(request).rejects.toThrow();
+      }
+    }
+  }
+}
+
 /** Keep actual fetch serialization and response parsing in the exercised path. */
 function serve(body: unknown) {
   const fetchMock = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(/** Return a fresh successful API response. */ async () => new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } }));
@@ -122,8 +144,24 @@ it("preserves a populated model row's existing configuration transform", /** Com
   const body = { ...pageFields, items: [row], incomplete: [] };
   serve(body);
   const result = await fetchModelGroupPage("custom", "empty", "custom", 0, []);
-  expect(result).toEqual(pageSchema.parse(body));
+  const expected = pageSchema.parse(body);
+  expect(result).toEqual({
+    ...expected,
+    items: [{ ...expected.items[0], model_group_id: placeholder.model_group_id, model_group_name: placeholder.model_group_name }],
+  });
   expect(result.items[0].configuration).toMatchObject({ modelParameters: { temperature: 0.7 }, modelLoadSettings: { args: ["--local"] }, judges: [{ backend: "task_default", model: "task_default", effort: "provider_default", modelQuantization: null, trialCount: 3 }] });
+});
+
+it("rejects model rows missing their stable group id", /** Require identity in both collections across custom, public and personal transports. */ async () => {
+  await rejectsInvalidModelGroupRow(withoutModelGroupField("model_group_id"));
+});
+
+it("rejects model rows missing their group name", /** Require identity in both collections across custom, public and personal transports. */ async () => {
+  await rejectsInvalidModelGroupRow(withoutModelGroupField("model_group_name"));
+});
+
+it("rejects model rows with a malformed group id", /** Enforce the API's UUID identity contract on both collections and every owner transport. */ async () => {
+  await rejectsInvalidModelGroupRow({ ...placeholder, model_group_id: "not-a-uuid" });
 });
 
 it("keeps Standard and community pages strict about missing judges", /** Reject the placeholder on both existing leaderboard transports. */ async () => {
@@ -132,4 +170,9 @@ it("keeps Standard and community pages strict about missing judges", /** Reject 
   expect(pageSchema.safeParse(emptyPage()).success).toBe(false);
   await expect(fetchBenchmarkLeaderboard("empty", { revision: null, offset: 0 })).rejects.toThrow();
   await expect(GROUP_OWNERS.dataset.page("empty", { revision: null, offset: 0, groupId: "group" })).rejects.toThrow();
+
+  const standardRow: Record<string, unknown> = { ...placeholder, configuration: roundWire().configuration };
+  delete standardRow.model_group_id;
+  delete standardRow.model_group_name;
+  expect(pageSchema.safeParse({ ...emptyPage(), items: [standardRow], incomplete: [] }).success).toBe(true);
 });

@@ -5,7 +5,6 @@ import { leaderboardConfigurationFromWire, leaderboardConfigurationWireSchema } 
 
 export const rowSchema = z.object({
   configuration_id: z.string(),
-  model_group_id: z.string().optional(), model_group_name: z.string().optional(),
   configuration: leaderboardConfigurationWireSchema.transform(leaderboardConfigurationFromWire),
   rank: z.number().nullable(),
   mean_score: z.number().nullable(),

@@ -9,8 +9,10 @@ const modelGroupConfigurationSchema = leaderboardConfigurationWireSchema.extend(
   judges: z.array(leaderboardConfigurationWireSchema.shape.judges.element),
 });
 const modelGroupRowSchema = rowSchema.extend({
+  model_group_id: z.string().uuid(), model_group_name: z.string(),
   configuration: modelGroupConfigurationSchema.transform(leaderboardConfigurationFromWire),
 });
+export type ModelGroupLeaderboardRow = z.infer<typeof modelGroupRowSchema>;
 const modelGroupPageSchema = pageSchema.extend({
   items: z.array(modelGroupRowSchema), incomplete: z.array(modelGroupRowSchema),
 });

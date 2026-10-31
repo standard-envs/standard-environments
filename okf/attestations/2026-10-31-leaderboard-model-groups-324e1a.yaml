@@ -187,3 +187,17 @@
   status: pass
   method: "Read Model groups empty-row behavior against _model_rows/public_configuration, the dedicated model-page wire schema, shared model conversion in runs-client/dataset-client, and the real empty-catalog browser preview/save/reload. Existing Standard/community wire judge minimum remains one; unrelated sections were not reread."
   details: "Accept absent judge history for model groups without attempts while preserving Standard validation and populated model transforms."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/leaderboard-model-groups"
+  at: "2026-10-31T20:20:08Z"
+  kind: reread
+  status: pass
+  method: "Read the changed Model groups input/response paragraphs against the integer-bound schema, dedicated required UUID/name parser and Standard row/view types; checked the real membership trigger path and final focused regressions. Unrelated note sections were not reread."
+  details: "Bound task versions to the SQL integer range, require model-only response identity while preserving Standard schema, and verify canonical membership invalidation for both dataset audiences."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/leaderboard-model-groups"
+  at: "2026-10-31T20:20:08Z"
+  kind: reread
+  status: pass
+  method: "Read the changed Model groups input/response paragraphs against the integer-bound schema, dedicated required UUID/name parser and Standard row/view types; checked the real membership trigger path and final focused regressions. Unrelated note sections were not reread."
+  details: "Bound task versions to the SQL integer range, require model-only response identity while preserving Standard schema, and verify canonical membership invalidation for both dataset audiences."

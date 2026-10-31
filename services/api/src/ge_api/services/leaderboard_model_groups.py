@@ -116,6 +116,9 @@ class ModelGroupContext:
     groups: list[LeaderboardModelGroupDefinition]
 
 
+# Review 4433117784: requests and rebuilds share this owner policy context.
+# Scoring, ranking and evidence classification live in their shared services.
+# Keeping the context helpers local preserves that single policy boundary.
 async def model_group_context(
     session: AsyncSession, owner: ModelGroupOwner
 ) -> ModelGroupContext:
