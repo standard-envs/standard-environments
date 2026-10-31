@@ -45055,7 +45055,7 @@
     },
     "/sync/authorize": {
       "post": {
-        "description": "Re-resolve the current identity and answer which of the asked resources and\nstored pages it may read now; nothing is written to Postgres or locked, and a marked\nboard on a screen asks for its owner's rebuild.",
+        "description": "Answer which asked resources and stored pages the current identity may read now,\nwriting and locking nothing; a marked board on a screen asks for its rebuild.",
         "operationId": "authorize",
         "requestBody": {
           "content": {
@@ -49622,6 +49622,7 @@
     },
     "/trials/{trial_id}/retry-grading": {
       "post": {
+        "description": "Retry a trial's grading; a picked version with an unpublished image holds\nthe regrade on that publish instead of refusing it.",
         "operationId": "retryTrialGrading",
         "parameters": [
           {
