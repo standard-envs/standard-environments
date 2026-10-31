@@ -373,11 +373,12 @@ entrypoint reads settings from the environment, not `--concurrency` or
 uv run python -m ge_worker.main
 ```
 
-It serves the task queues in `GE_WORKER_SERVES` (default all five: `ge-runs.<deployment>`,
+It serves the task queues in `GE_WORKER_SERVES` (default all six: `ge-runs.<deployment>`,
 `ge-runs-local-<id>` named by `<runner_work_dir>/.host-queue-id`, `ge-runs-control.<deployment>`,
-`ge-repo-imports.<deployment>`, `ge-scores.<deployment>`; the hosted VM's `worker` serves
-`["shared","control","imports"]`, so it makes no marker and no work dir, and its `score-worker` serves
-`["scores"]` and builds no runner services). Each scope is its own Temporal worker with its own activity slots: repository imports run
+`ge-repo-imports.<deployment>`, `ge-scores.<deployment>`, `ge-finish.<deployment>`; the hosted VM's
+`worker` serves `["shared","control","imports"]`, so it makes no marker and no work dir, its
+`score-worker` serves `["scores"]` and builds no runner services, and its `finish-worker` serves
+`["finish"]`, which runs only `job_terminalize`). Each scope is its own Temporal worker with its own activity slots: repository imports run
 on the `imports` worker, capped at `GE_WORKER_MAX_CONCURRENT_IMPORTS` (default 100, raised as imports grow),
 so they never take the control worker's slots (TM-29). Settings refuse an import queue that equals the run, control, host or dataset queue, before and after the deployment suffix. The control worker still registers the import
 workflow, so an import started there before the split finishes. All of it runs on `GE_TEMPORAL__ENDPOINT` and
@@ -1301,6 +1302,8 @@ registry turns these into `tool_errors`, `tool_error_rate`, `truncated_turns`,
 ## Stall watchdog (2026-10-18)
 
 `run()` in `ge_worker/main.py` wraps the worker in `ge_worker/watchdog.py`'s `LoopWatchdog`. A loop task stamps the time every tenth of `activity_heartbeat_seconds` (120 s by default), and a daemon thread checks the stamp. When the loop has been silent longer than that, the point at which Temporal already counts this process's activities lost, the thread logs CRITICAL `worker stalled: event loop silent for Ns`, writes every thread's stack to stderr with `faulthandler`, and exits 70. Compose's `restart: unless-stopped` starts a fresh worker, and the CRITICAL line reaches the production alert (`okf/runbooks/main-vm.md`, Alerts). The watchdog acts only on a silence that long: Temporal's `TMPRL1101` workflow deadlock (an activation not done within 2 s) arrives as an ERROR line instead, and the next section covers its usual cause. An exception escaping `main()` other than the fail-fast and restart faults is logged at CRITICAL as `worker crashed` before the process exits.
+
+`run()` also starts `ge_core.process_logging.start_cpu_line`, a daemon thread that logs the process's CPU share each minute for the dashboard's CPU by process chart ([dashboard](main-vm.md#dashboard)). Being a thread, it keeps reporting while the loop is stalled.
 
 ## Workflow sandbox (2026-10-19)
 

@@ -49,10 +49,13 @@ class JobWorkflow:
         *,
         long: bool = False,
         retry: RetryPolicy = _STEP_RETRY,
+        task_queue: str | None = None,
     ) -> None:
+        """Run one activity, on `task_queue` when set, else on this workflow's queue."""
         await workflow.execute_activity(
             name,
             step,
+            task_queue=task_queue,
             start_to_close_timeout=_LONG if long else _SHORT,
             heartbeat_timeout=self._heartbeat,
             retry_policy=retry,
@@ -80,6 +83,7 @@ class JobWorkflow:
 
     @workflow.run
     async def run(self, request: JobInput) -> str:
+        """Walk one job through its phases until its row is finished."""
         step = JobStep(
             job_id=request.job_id, run_id=workflow.info().first_execution_run_id
         )
@@ -183,7 +187,7 @@ class JobWorkflow:
             elif phase is Phase.POLL:
                 await self._step("job_poll", step, long=True)
             elif phase is Phase.TERMINALIZE:
-                await self._step("job_terminalize", step)
+                await self._step("job_terminalize", step, task_queue=state.finish_queue)
             elif phase is Phase.CANCEL:
                 await self._step("job_cancel", step)
             if phase in (Phase.LAUNCH, Phase.TERMINALIZE, Phase.CANCEL):

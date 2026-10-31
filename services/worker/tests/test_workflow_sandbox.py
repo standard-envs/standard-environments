@@ -33,6 +33,24 @@ def test_every_worker_runs_its_workflows_in_the_shared_sandbox(
     assert built[0]["workflow_runner"] is WORKFLOW_RUNNER
 
 
+def test_the_finish_worker_runs_only_the_steps_that_walk_a_run_tree(
+    monkeypatch,
+) -> None:
+    """No workflow shares its process, so a large tree stalls no workflow task."""
+    built: list[dict] = []
+    monkeypatch.setattr(
+        worker_main, "Worker", lambda client, **kwargs: built.append(kwargs)
+    )
+    activities = JobActivities(object(), object(), TemporalSettings(), host_queue=None)  # type: ignore[arg-type]
+
+    worker_main._worker(object(), "finish", "q", activities, WorkerSettings())  # type: ignore[arg-type]
+
+    assert "workflows" not in built[0]
+    assert {worker_main.activity_name(fn) for fn in built[0]["activities"]} == {
+        "job_terminalize"
+    }
+
+
 def test_the_score_worker_runs_its_workflow_in_the_shared_sandbox(monkeypatch) -> None:
     """The score queue's Worker gets the same runner as every other queue's."""
     built: list[dict] = []

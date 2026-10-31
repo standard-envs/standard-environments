@@ -440,7 +440,38 @@ run "no_production_alerting_without_the_main_vm" {
       && length(google_monitoring_alert_policy.critical_lines) == 0
       && length(google_monitoring_uptime_check_config.public) == 0
       && length(google_monitoring_alert_policy.uptime) == 0
+      && length(google_logging_metric.process_cpu) == 0
+      && length(google_logging_metric.workflow_stalls) == 0
+      && length(google_monitoring_dashboard.control_plane) == 0
     )
     error_message = "Alerting exists only with the main VM."
+  }
+}
+
+run "the_dashboard_sends_what_monitoring_keeps" {
+  command = plan
+
+  assert {
+    condition = alltrue([
+      for tile in jsondecode(google_monitoring_dashboard.control_plane["ge-dev-main"].dashboard_json).mosaicLayout.tiles :
+      lookup(tile, "xPos", 1) != 0
+      && lookup(tile, "yPos", 1) != 0
+      && tile.widget.xyChart.dataSets[0].targetAxis == "Y1"
+    ])
+    error_message = "Monitoring drops a zero position and adds the axis, so sending otherwise shows a diff on every plan."
+  }
+}
+
+run "the_dashboard_reads_the_lines_the_code_writes" {
+  command = plan
+
+  assert {
+    condition = (
+      strcontains(google_logging_metric.process_cpu["ge-dev-main"].filter, "process_cpu percent=")
+      && strcontains(google_logging_metric.process_cpu["ge-dev-main"].filter, "finish-worker")
+      && strcontains(google_logging_metric.workflow_stalls["ge-dev-main"].filter, "Workflow task exceeded")
+      && length(google_monitoring_dashboard.control_plane) == 1
+    )
+    error_message = "The dashboard's metrics read the worker logs, the finish worker included."
   }
 }

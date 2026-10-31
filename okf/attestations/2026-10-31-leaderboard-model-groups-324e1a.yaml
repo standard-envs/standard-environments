@@ -271,3 +271,10 @@
   status: pass
   method: "Read Model groups, refresh and metadata paragraphs against the extracted refresh service, shared named leaderboard APIs, changed-root benchmark metadata boundary, retired-editor close guard, live sync authorization and pinned Zero needs-auth contract. Read the transaction-local exact-owner wake bridge and native score-queue separation, with rollback/connection reuse guards and repeated deletion measurements. Read the corresponding red/green, equivalence and lifecycle test evidence; unrelated note sections were not reread."
   details: "Document reader-specific score refresh through shared metadata, stable helper ownership, retired save protection and existing operator reauthorization rather than global invalidation."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/leaderboard-model-groups"
+  at: "2026-10-31T22:20:56Z"
+  kind: reread
+  status: pass
+  method: "Read the migration-lineage paragraph against resolved runtime head f34c1d9e7a62, its new e41c7d2a9b03 parent and upstream repo-import allow migration; read narrow head-contract red/green, real upgrade/downgrade preservation and schema-drift outputs. Other note sections were not reread."
+  details: "Keep one Alembic head by placing the unshipped Model groups migration after the upstream repository-import migration."

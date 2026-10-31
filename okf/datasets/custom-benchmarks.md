@@ -616,8 +616,10 @@ Show details restores them, and Reset layout clears the height saved for this us
 benchmark. Task QA fills the remaining height, with room reserved for its composer.
 
 Both fork lists, a custom benchmark's members and the Forks table on `/tasks`, have a Benchmark
-column: the name of the published benchmark a fork's lineage leads to. `task_reads` derives it on
-each read as `source_benchmark`, and `GET /tasks/{id}` attaches the same. `attach_source_benchmark`
+column: the published benchmark a fork's lineage leads to. The column shows the part of its
+`org/name` after the slash, since one org can publish many benchmarks, and `benchmarkColumn` is the
+only place that cuts it. `task_reads` derives the full name on each read as `source_benchmark`,
+and `GET /tasks/{id}` attaches the same. `attach_source_benchmark`
 sends one recursive query per page, and none for a page with no fork. The query walks `forked_from_digest` past forks of forks to the
 nearest publication, and takes the newest when a task sits in several. Nothing is stored, so forks
 made before the column needed no backfill. A non-fork member, a fork with no published ancestor,
@@ -932,7 +934,7 @@ Shared setups and ordered groups survive deletion of their preparer. Only person
 dataset setups follow their creator's lifetime; deleting a parent still removes its setup.
 Public preparation uses community evidence without an account; benchmark preparation
 falls back to the actual parent owner and fails closed if no live preparer is available.
-Migration `f34c1d9e7a62` follows the fork-lineage migration `b3e8f17a4d26`, keeping one head.
+Migration `f34c1d9e7a62` follows the repository-import migration `e41c7d2a9b03`, keeping one head.
 Model-group navigation, sorting and caches are separate from Standard and Analyze.
 An unavailable saved model-group task scope returns 409 while its benchmark still
 exists; the editor can select visible tasks without purging Standard's cached results.

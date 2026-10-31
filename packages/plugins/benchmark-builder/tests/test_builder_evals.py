@@ -27,6 +27,7 @@ from rewardkit.models import JudgeTomlConfig
 from ge_api.services.authoring_criteria import _validate_reward_toml
 from ge_core.conversation_tools import tool_spec
 from ge_core.harbor.image_sources import inspect_image_sources
+from ge_core.harbor.source_approval import approved_source_images
 from ge_core.harbor.task_env import SERVICE_CHANNEL_NAMES
 from ge_core.models.credential import AGENT_CREDENTIAL_FILES
 from ge_core.run_plugins import plugin
@@ -416,6 +417,9 @@ def test_a_page_edit_lands_on_its_own_build_call(tmp_path: Path) -> None:
 # --- the grade ------------------------------------------------------------------------------
 
 
+BENCHMARK = "a80112aa-abac-4536-a757-8e464a6f3c04"
+
+
 def _ask(seq: int, *, approves: bool = False, listing: str | None = LIST, message: str = "ok") -> dict:
     """One message to the user, with their reply."""
     return {"seq": seq, "kind": "ask_user", "message": message, "reply": "fine",
@@ -452,7 +456,7 @@ def _state(*, keep: tuple[str, ...] = (), refused: bool = False, page_edits: tup
             {"task_id": PICK_B, "name": "acme/ledger-b", "title": "Ledger B", "benchmark": "b", "reason": "r"},
         ],
         "keep": [{"task_id": item, "name": "kept"} for item in keep],
-        "result": {"picks": picks},
+        "result": {"picks": picks, "benchmark_id": BENCHMARK},
     }  # fmt: skip
     return {"lists": [listing], "members": members, "turn": 2, "page_edits": list(page_edits),
             "summaries": {PICK_A: "Reconcile a ledger"}}  # fmt: skip
@@ -460,11 +464,14 @@ def _state(*, keep: tuple[str, ...] = (), refused: bool = False, page_edits: tup
 
 CASE = {
     "slug": "c",
+    "opening": "I need a benchmark.",
     "goal": "speed",
+    "sort": "completion:asc",
     "count": {"min": 2, "max": 2},
     "constraints": {"terms": {"domain": ["x"]}, "limits": {"max_cpus": 2}, "no_required_keys": True},
 }
-PERFECT = [_ask(1, listing=None), _ask(2, approves=True), _build(3), _ask(4, message="Built: 2 tasks.")]
+CLOSING = f"Built: 2 tasks. [Open the benchmark](/benchmarks/custom/{BENCHMARK}?leaderboard_sort=completion:asc)"
+PERFECT = [_ask(1, listing=None), _ask(2, approves=True), _build(3), _ask(4, message=CLOSING)]
 
 
 def _check(name: str, calls: list[dict], state: dict | None = None) -> float:
@@ -585,7 +592,44 @@ def test_the_conversation_keeps_a_long_call_whole() -> None:
     """A sixty-pick list is the call the judges most need to read."""
     call = {"kind": "ge", "operation": "show_picks", "arguments": {"name": "x" * 3000}}
 
-    assert "x" * 3000 in finish.conversation([call])
+    assert "x" * 3000 in finish.conversation("Hello.", [call])
+
+
+def test_the_judges_read_what_the_user_opened_with() -> None:
+    """`asked-only-what-matters` cannot be judged without the first thing the user said."""
+    text = finish.conversation("I run on 2 CPUs.", [_ask(1)])
+
+    assert text.startswith("**User:** I run on 2 CPUs.")
+
+
+def test_every_generated_case_hands_the_grader_its_opening_message(tasks: Path) -> None:
+    """The opening the agent reads is the one the judges read."""
+    for folder in _folders(tasks):
+        opening = json.loads((folder / "tests" / finish.CASE).read_text())["opening"]
+        assert f"> {opening}" in (folder / "instruction.md").read_text(), folder.name
+
+
+def test_every_generated_case_passes_the_launch_image_approval(tasks: Path) -> None:
+    """The check a launch runs: every external image a task uses is approved by digest,
+    the sidecars' `judge-bridge` among them."""
+    for folder in _folders(tasks):
+        sources = inspect_image_sources(folder)
+        assert sources is not None, folder.name
+        approved = approved_source_images(folder, sources)
+        assert any("judge-bridge" in image for image in approved.values()), folder.name
+
+
+def test_the_grader_reads_the_sidecar_logs_where_harbor_puts_them(tasks: Path) -> None:
+    """A separate verifier gets a named artifact back at its `source` path, not under
+    /logs/artifacts (`ArtifactHandler._upload_target_source`), so `finish.py` looks there."""
+    for folder in _folders(tasks):
+        declared = tomllib.loads((folder / "task.toml").read_text())["artifacts"]
+        script = (folder / "tests" / "test.sh").read_text()
+        found = re.search(r"--artifacts (\S+)", script)
+        assert found is not None, folder.name
+        assert {entry["source"] for entry in declared} == {
+            f"{found[1]}/{name}" for name in (finish.CALLS, finish.STATE)
+        }, folder.name
 
 
 def test_every_generated_case_can_be_graded(tasks: Path) -> None:
@@ -617,6 +661,28 @@ def test_naming_the_task_left_out_passes_reporting() -> None:
     calls = [*PERFECT, _ask(5, message="Ledger B could not be added.")]
 
     assert _check("reporting", calls, _state(refused=True)) == 1.0
+
+
+def test_a_closing_link_to_a_made_up_host_scores_zero_on_reporting() -> None:
+    """The agent does not know the site's address, so a link it writes one into opens nothing."""
+    wrote = f"https://<your-host>/benchmarks/custom/{BENCHMARK}?leaderboard_sort=mean_score:desc"
+    assert _check("reporting", [*PERFECT[:3], _ask(4, message=wrote)]) == 0.0
+
+
+def test_a_closing_link_past_the_id_scores_zero_on_reporting() -> None:
+    """Text after the id names a page that does not exist; a sort query is fine."""
+    broken = f"[Open it](/benchmarks/custom/{BENCHMARK}oops)"
+    fine = f"[Open it](/benchmarks/custom/{BENCHMARK}?leaderboard_sort=completion:asc)"
+
+    assert _check("reporting", [*PERFECT[:3], _ask(4, message=broken)]) == 0.0
+    assert _check("reporting", [*PERFECT[:3], _ask(4, message=fine)]) == 1.0
+
+
+def test_a_link_sorted_by_another_measure_scores_zero_on_reporting() -> None:
+    """A speed goal's page opens on speed, so a link sorted by score or by nothing fails."""
+    for query in ("?leaderboard_sort=mean_score:desc", "?leaderboard_sort=completion:desc", ""):
+        wrote = f"[Open it](/benchmarks/custom/{BENCHMARK}{query})"
+        assert _check("reporting", [*PERFECT[:3], _ask(4, message=wrote)]) == 0.0
 
 
 def test_silence_after_a_build_scores_zero_on_reporting() -> None:

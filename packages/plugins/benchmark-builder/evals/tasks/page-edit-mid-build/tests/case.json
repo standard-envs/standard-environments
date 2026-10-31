@@ -1,9 +1,11 @@
 {
  "slug": "page-edit-mid-build",
  "goal": "page_edit",
+ "sort": null,
  "count": {
   "min": 60,
   "max": 61
  },
- "constraints": {}
+ "constraints": {},
+ "opening": "I need a big general benchmark, 60 tasks across whatever fields make sense, for a quarterly model review."
 }

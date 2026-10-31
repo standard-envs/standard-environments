@@ -10,6 +10,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 from typing import Literal, cast
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
@@ -41,6 +42,11 @@ _PLUGINS_RELATIVE = Path("packages") / "plugins"
 
 #: The analysis targets a plugin may accept (`ge_api.analysis_targets.AnalysisTarget`).
 TargetKind = Literal["round", "run_group", "jobs", "comparison", "refinement"]
+
+
+def plugin_run_workflow_id(analysis_id: UUID | str) -> str:
+    """The one workflow that runs an analysis's plugin."""
+    return f"plugin-run/{analysis_id}"
 
 
 def plugins_root() -> Path | None:

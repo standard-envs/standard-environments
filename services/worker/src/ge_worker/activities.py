@@ -233,8 +233,8 @@ class JobActivities:
     @activity.defn(name="job_poll_once")
     @boundary
     async def poll_once(self, step: JobStep) -> bool:
-        """One status look at a launched runtime; True while it is still running,
-        with the row's next due time armed and any row it released woken."""
+        """One status look; True while running, next due time armed, released rows
+        woken. False hands a finished run to `job_terminalize`, on its own queue."""
         woken: list[UUID] = []
         running = await self._service.poll_once(
             UUID(step.job_id), step.run_id, arm=True, woken=woken
@@ -398,6 +398,7 @@ class JobActivities:
                         JobSubmission.workflow_run_id.is_not(None),
                         JobSubmission.cancel_requested_at.is_not(None),
                         JobSubmission.cancellation_started_at.is_(None),
+                        JobSubmission.terminal_status.is_(None),
                         JobSubmission.status.in_(_ACTIVE),
                     )
                     .limit(_PASS_LIMIT)

@@ -22,6 +22,8 @@ from ge_core.plugins.registry import task_creation_plugins
 
 
 class WorkerSettings(BaseSettings):
+    """Worker process settings, read from `GE_WORKER_*` variables and `.env`."""
+
     model_config = SettingsConfigDict(
         env_prefix="GE_WORKER_",
         env_file=".env",
@@ -52,13 +54,16 @@ class WorkerSettings(BaseSettings):
 
     # Review: `scores` stays in the default: a laptop's lone worker drains what its
     # API queues. Production's `worker` names its queues in compose, without this one.
-    #: Task queues this process serves (`main`); one process may serve all five.
-    serves: list[Literal["shared", "host", "control", "imports", "scores"]] = [
+    #: Task queues this process serves (`main`); one process may serve all six.
+    serves: list[
+        Literal["shared", "host", "control", "imports", "scores", "finish"]
+    ] = [
         "shared",
         "host",
         "control",
         "imports",
         "scores",
+        "finish",
     ]
     #: How often a launched job's runtime status is read by its poll activity.
     poll_interval_seconds: float = Field(default=10.0, gt=0)

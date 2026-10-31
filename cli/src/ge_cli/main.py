@@ -680,7 +680,8 @@ def _push_one(
     structure = _profile.check_structure(task_dir)
     if not all(finding.ok for finding in structure):
         raise _push.PushRefused(
-            "; ".join(f.detail for f in structure if not f.ok) or "invalid structure"
+            "; ".join(f"{f.name}: {f.detail}" for f in structure if not f.ok)
+            or "invalid structure"
         )
     profile = _profile.check_profile(task_dir)
     canary = _profile.check_canary(task_dir)

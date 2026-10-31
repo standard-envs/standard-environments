@@ -76,6 +76,21 @@ def test_an_invalid_manifest_says_what_is_wrong(raw: bytes, reason: str) -> None
         parse_manifest(raw)
 
 
+def test_a_scan_table_names_the_paths_an_owner_checked() -> None:
+    """Absent, it allows nothing; the globs are the ones `ge push --allow` takes."""
+    assert parse_manifest(VALID).scan.allow == []
+    path = "environment/world/snapshot/catalog.sqlite"
+    raw = VALID + f'\n[scan]\nallow = ["{path}"]\n'.encode()
+    assert parse_manifest(raw).scan.allow == [path]
+
+
+def test_a_scan_allow_list_keeps_the_limits_a_push_is_held_to() -> None:
+    """The server refuses a push past these, so a manifest is refused the same way."""
+    globs = ", ".join(['"a"'] * 65)
+    with pytest.raises(ManifestInvalid, match="allow globs"):
+        parse_manifest(VALID + f"\n[scan]\nallow = [{globs}]\n".encode())
+
+
 def test_a_prompts_table_names_skill_folders_and_other_prompt_files() -> None:
     """`[prompts]` lists folders of skills and other prompt paths or globs; absent, both
     are empty and the workspace shows each task's instruction alone."""

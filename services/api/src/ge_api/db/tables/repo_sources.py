@@ -118,6 +118,10 @@ class RepoImport(Base):
     gate_evidence: Mapped[str] = mapped_column(
         sa.Text, nullable=False, default=DEFAULT_GATE_EVIDENCE
     )
+    #: The `[scan] allow` globs in `ge.toml` at that commit.
+    allow_globs: Mapped[list[str]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default="[]"
+    )
     state: Mapped[str] = mapped_column(
         sa.Text, nullable=False, default="running", server_default="running"
     )

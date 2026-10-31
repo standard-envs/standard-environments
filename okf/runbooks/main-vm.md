@@ -609,7 +609,8 @@ retained native/ATIF artifacts; green image builds do not prove callback reachab
   code, Google or GitHub and arrives as a contributor.
 - A gcpbatch trial launched from the hosted UI is graded; the docker lane shows the
   allowlist reason.
-- Cloud Logging shows entries labelled `api`, `web`, `worker`, `score-worker` and `identity-sync`.
+- Cloud Logging shows entries labelled `api`, `web`, `worker`, `score-worker`, `finish-worker` and
+  `identity-sync`.
 - The API's startup log has no `capability off:` line, and an admin's
   `GET /health/capabilities` lists nothing `off` (below).
 
@@ -683,10 +684,10 @@ Unix-socket URL requires that socket on this host.
 ## Host state: none (2026-10-05)
 
 No control-plane container binds a host data path. `compose.yaml` gives `api`, `worker`,
-`score-worker` and `identity-sync` one `tmpfs` at `/run/ge` (512 MiB cap, mode 0700, uid 65532) and sets
+`score-worker`, `finish-worker` and `identity-sync` one `tmpfs` at `/run/ge` (512 MiB cap, mode 0700, uid 65532) and sets
 `GE_DATA_DIR=/run/ge` in the same file, so every data-dir path points there and a file a
 process writes is in memory and is gone with the container. The secret does not carry
-`GE_DATA_DIR`; a value left in it is overridden by the compose file. Each of the four
+`GE_DATA_DIR`; a value left in it is overridden by the compose file. Each of the five
 runs with a read-only root filesystem, so a write anywhere else fails instead of landing
 in the container layer on the boot disk, and `TMPDIR=/run/ge` sends a library's temp
 files (an upload's spool, for one) to the same folder. The static guard
@@ -700,7 +701,9 @@ The worker serves the shared, control and import queues (`GE_WORKER_SERVES`, set
 compose file's worker service, not the secret), never a host queue, so it makes no host-queue
 marker and no lock file; the database lease refuses a second control worker. The
 `score-worker` container serves only the score queue, so a retry's rescoring has its own
-process (`okf/runbooks/worker-loop.md`). All of it arrives with the
+process (`okf/runbooks/worker-loop.md`). The `finish-worker` container serves only the finish
+queue, so walking a large run tree stalls no workflow task. While it is down, finished jobs
+wait as running on that queue and nothing is lost. All of it arrives with the
 compose file: after an apply puts it in the VM's metadata, the boot
 script rerun recreates the containers with the folder and the setting at once.
 
@@ -832,6 +835,12 @@ Every alert in `infra/control-plane/dev` emails the "GE dev alerts" channel, who
 - **GE site down** and **GE API not ready**: uptime checks every 60 s on `https://dev.general-environments.ai/health` (the web) and `/health/api` (the web asking the API's `/health/ready`), alerting after two minutes of failure in two or more regions. When both fail, the tunnel or web is down. When only `/health/api` fails, the API, its database or its object storage is down or hung: the probe gives up after 8 s, under the check's 10 s timeout, answers 503, and the web log names which.
 - **ge-dev-pg memory above 90%** (2026-10-28): Cloud SQL's `memory/utilization` above 90% for 10 minutes. It replaced the 300-connection alert, which could not fire before memory ran out near 200 backends. See [Memory](#memory).
 - **ge-dev-pg sessions waiting on locks** (2026-10-28): 10 or more client sessions waiting on a lock for 10 minutes, from Cloud SQL's `backends_in_wait` metric. See [Lock pile-ups](#lock-pile-ups).
+
+### Dashboard
+
+`google_monitoring_dashboard.control_plane` in `infra/control-plane/dev/dashboard.tf` is the "GE control plane" page in Cloud Monitoring, under Dashboards. It charts main VM CPU and memory, CPU by process, workflow stalls, job failures by reason, the uptime checks, and Cloud SQL CPU, memory and connections. A new chart is one row in `local.dashboard_charts`.
+
+CPU by process reads the `process_cpu percent=` line that `ge_core.process_logging.start_cpu_line` writes once a minute in the API and every worker process, where 100 is one full core. `identity-sync` is a shell loop and writes none. Workflow stalls counts Temporal's `Workflow task exceeded` and `workflow didn't yield` lines. The chart rounds up to the top of a 10-point band, so a process at 3% reads about 10 and one at 21% about 30: it separates a pinned process from a quiet one, and the log line holds the exact share.
 
 ### Memory
 

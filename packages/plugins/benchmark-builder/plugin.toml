@@ -1,6 +1,6 @@
 name = "benchmark-builder"
 title = "Benchmark builder"
-version = "0.1.0"
+version = "0.1.1"
 description = "Interview a user about what they want to measure, pick tasks from the public catalog, and build a private custom benchmark."
 conversational = true
 agent_timeout_sec = 3600

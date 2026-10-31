@@ -44,7 +44,7 @@ from ge_api.temporal_client import WORKFLOW_RUNNER, connect_temporal
 from ge_core.adapters.factory import build_services
 from ge_core.config import TemporalSettings, get_settings
 from ge_core.lanes import host_task_queue
-from ge_core.process_logging import configure_process_logging
+from ge_core.process_logging import configure_process_logging, start_cpu_line
 from ge_core.runner_code import CodeBundleUnavailable, process_wheels
 from ge_core.runner_contract import worker_runner_contract_digest
 from ge_worker.activities import (
@@ -99,9 +99,11 @@ async def run() -> None:
     # Temporal already counts this process's activities lost after the same silence.
     watchdog = LoopWatchdog(settings.activity_heartbeat_seconds)
     watchdog.start()
+    cpu_line = start_cpu_line()
     try:
         await serve(settings)
     finally:
+        cpu_line.set()
         watchdog.stop()
 
 
@@ -441,6 +443,7 @@ def served_queues(
         "control": lambda: temporal.control_task_queue,
         "imports": lambda: temporal.import_task_queue,
         "scores": lambda: temporal.score_task_queue,
+        "finish": lambda: temporal.finish_task_queue,
     }
     return {scope: names[scope]() for scope in settings.serves}
 
@@ -448,6 +451,12 @@ def served_queues(
 def locked_queues(queues: Mapping[str, str]) -> list[str]:
     """Queues that take a file lock: the host queue, whose trees are on this disk."""
     return [queue for scope, queue in queues.items() if scope == "host"]
+
+
+#: The one step that only walks a run's tree. `job_cancel` stays on the job queue: it
+#: stops a paid VM, which must not wait on this worker. The job queue keeps both.
+#: Review note: a set, not one handler: the next heavy step is one name added here.
+FINISH_ACTIVITIES = frozenset({"job_terminalize"})
 
 
 def split_activities(
@@ -484,6 +493,18 @@ def _worker(
             workflow_runner=WORKFLOW_RUNNER,
             activities=list(imports),
             max_concurrent_activities=settings.max_concurrent_imports,
+            graceful_shutdown_timeout=grace,
+        )
+    if scope == "finish":
+        # No workflow: the Python lock these steps hold must stall none.
+        # Review note: no cap here. A job end holds one connection, now in this process
+        # and not the worker; on 2026-10-31, 83 of 400 were in use and the 7-day peak
+        # was 41 ends a minute, so nothing measured needs one.
+        return Worker(
+            client,
+            task_queue=queue,
+            activities=[fn for fn in job if activity_name(fn) in FINISH_ACTIVITIES],
+            max_concurrent_activities=settings.max_concurrent_activities,
             graceful_shutdown_timeout=grace,
         )
     if scope == "control":

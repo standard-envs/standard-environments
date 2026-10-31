@@ -273,6 +273,7 @@ class TemporalSettings(BaseModel):
                 "control_task_queue": f"{self.control_task_queue}.{deployment}",
                 "import_task_queue": f"{self.import_task_queue}.{deployment}",
                 "score_task_queue": f"{self.score_task_queue}.{deployment}",
+                "finish_task_queue": f"{self.finish_task_queue}.{deployment}",
                 "dispatcher_workflow_id": f"{self.dispatcher_workflow_id}.{deployment}",
                 "score_drain_workflow_id": (
                     f"{self.score_drain_workflow_id}.{deployment}"
@@ -289,6 +290,8 @@ class TemporalSettings(BaseModel):
     import_task_queue: str = "ge-repo-imports"
     #: The score drain, apart from the control queue so rescoring never starves it.
     score_task_queue: str = "ge-scores"
+    #: Steps that walk a run's tree, apart from the workflows that tree would stall.
+    finish_task_queue: str = "ge-finish"
     #: Host-lane jobs' queue on this host; unset derives one kept in the work dir.
     local_task_queue: str | None = None
     dispatcher_workflow_id: str = "job-dispatcher"
@@ -322,12 +325,20 @@ class TemporalSettings(BaseModel):
             "control_task_queue",
             "local_task_queue",
         )
+        # Review note: `for_deployment` validates again, so this also compares scoped
+        # names: `local_task_queue="ge-finish.prod"` is refused for deployment `prod`.
         for queue, others in (
             ("import_task_queue", shared),
             ("score_task_queue", (*shared, "import_task_queue")),
+            ("finish_task_queue", (*shared, "import_task_queue", "score_task_queue")),
             (
                 "runner_image_task_queue",
-                (*shared, "import_task_queue", "score_task_queue"),
+                (
+                    *shared,
+                    "import_task_queue",
+                    "score_task_queue",
+                    "finish_task_queue",
+                ),
             ),
         ):
             for name in others:

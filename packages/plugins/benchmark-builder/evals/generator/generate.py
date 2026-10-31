@@ -294,6 +294,7 @@ allowed_hosts = {list_(sh["agent"]["build_hosts"])}
 
 [metadata.ge.source_images]
 {RUN_ANALYSIS._source_images(sh)}
+"{b["world"]["judge_bridge"]}" = "{b["world"]["judge_bridge"]}"
 
 [agent]
 timeout_sec = {found.manifest.agent_timeout_sec}.0
@@ -348,7 +349,7 @@ export LITELLM_LOCAL_MODEL_COST_MAP=True
 {RUN_ANALYSIS._code_review_generator().CODEX_LOGIN_SH}
 
 . /tests/judge_prelude.sh
-exec python3 /tests/finish.py --artifacts /logs/artifacts --tests /tests --out /logs/verifier --work {GRADE_DIR}
+exec python3 /tests/finish.py --artifacts {OUT_DIR} --tests /tests --out /logs/verifier --work {GRADE_DIR}
 """
 
 
@@ -404,7 +405,12 @@ def grader_files(bundle: dict, shared: dict, rows: dict[str, dict], case: dict) 
         "judge_prelude.sh": (REPO_ROOT / "packages/plugins/code-review/generator/rubric/judge_prelude.sh").read_text(),
         "vendor/install_agy.py": RUN_ANALYSIS._code_review_generator().install_agy_py(shared["images"]["agy"]),
         f"vendor/{wheel}": (REPO_ROOT / bundle["rewardkit_vendor"] / wheel).read_bytes(),
-        "case.json": json.dumps({k: case.get(k) for k in ("slug", "goal", "count", "constraints")}, indent=1) + "\n",
+        "case.json": json.dumps(
+            {k: case.get(k) for k in ("slug", "goal", "sort", "count", "constraints")}
+            | {"opening": case["user"]["opening"]},
+            indent=1,
+        )
+        + "\n",
         f"key/{BRIEF}": hidden_brief(case),
         "rubric/reward.toml": reward_toml(bundle),
         **{name: (RUBRIC / name).read_text() for name in RUBRIC_FILES},

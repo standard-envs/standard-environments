@@ -8,6 +8,7 @@ import shutil
 import sys
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 import sqlalchemy as sa
@@ -115,6 +116,11 @@ async def _responses(storage, entries) -> dict:
     return json.loads(await storage.get_bytes(entry.digest))
 
 
+def _evidence(body: dict[str, Any]) -> dict[str, Any]:
+    """A trial body without the viewer's grading retry choices."""
+    return {key: value for key, value in body.items() if "grading_" not in key}
+
+
 async def test_recorded_bodies_are_the_routes_own_and_files_are_served_scrubbed(
     client, session, users, tmp_path: Path, api_app
 ) -> None:
@@ -149,6 +155,11 @@ async def test_recorded_bodies_are_the_routes_own_and_files_are_served_scrubbed(
                     **served.json(),
                     "download_url": None,
                 }
+            elif route.startswith("/trials/"):
+                # A run reads evidence: the retry choices are the page's buttons.
+                assert _evidence(body) == _evidence(served.json()), route
+                assert body["grading_task_versions"] == []
+                assert body["grading_retry_reason"] is None
             else:
                 assert body == served.json(), route
         staged = {e.path: e for e in entries if e.path != RESPONSES_FILE}
@@ -1322,3 +1333,42 @@ async def test_inputs_without_run_files_need_no_list() -> None:
     report = LayerEntry("reports/a1/SUMMARY.md", "sha256:" + "3" * 64, 7)
 
     assert await listed_run_files(None, [report]) == [report]  # type: ignore[arg-type]
+
+
+async def test_recording_a_trial_works_out_no_grading_retry_choices(
+    api_app, client, session, users, tmp_path, monkeypatch
+) -> None:
+    """Those choices read every task version's bundle per trial, for a button no run
+    has; recording 250 trials spent half its detail time there, and the page still
+    gets them."""
+    from test_trial_artifacts_api import RUNNER
+
+    from ge_api.services import trial_projection
+
+    trial, job, lane_outputs = await _batch_trial(
+        session, tmp_path, submitted_by=RUNNER
+    )
+    api_app.state.lane_output_storage = lane_outputs
+    worked_out: list[object] = []
+    real = trial_projection.regrade_root_trial
+
+    async def counted(db: Any, row: Any) -> Any:
+        worked_out.append(row.trial_id)
+        return await real(db, row)
+
+    monkeypatch.setattr(trial_projection, "regrade_root_trial", counted)
+    try:
+        await record_inputs(
+            session,
+            _reads(api_app, lane_outputs),
+            Principal(user_id=RUNNER, role=Role.CONTRIBUTOR),
+            _jobs(job.job_id),
+            RUN_ANALYSIS,
+        )
+        assert worked_out == []
+        served = await client.get(f"/trials/{trial.trial_id}", headers=as_user(RUNNER))
+    finally:
+        del api_app.state.lane_output_storage
+
+    assert served.status_code == 200
+    assert worked_out == [trial.trial_id]

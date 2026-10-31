@@ -1892,6 +1892,19 @@ async def _runnable_secret(
     return credential, secret, moment
 
 
+async def record_credential_use(session: AsyncSession, credential_id: UUID) -> None:
+    """Stamp `last_used_at` for a launch that reads the vault itself, in a transaction
+    holding nothing else: a revoke locks the credential and then its runs."""
+    # Review (PR 1349): stamped before the launch, as `resolve_for_run` stamps a job's
+    # key before its run starts. "Last used" means last read for a launch, so a launch
+    # that fails after this still counts, on every path alike.
+    await session.execute(
+        sa.update(UserCredential)
+        .where(UserCredential.credential_id == credential_id)
+        .values(last_used_at=datetime.now(UTC))
+    )
+
+
 async def resolve_for_run(
     session: AsyncSession,
     store: SecretStore,
@@ -1903,7 +1916,8 @@ async def resolve_for_run(
     """A credential, turned into the environment a run needs.
 
     **The vault is the whole consumption path: this and `resolve_task_secrets`,
-    both through `_runnable_secret`.** Reading
+    both through `_runnable_secret`, and the plugin launches in `ge_worker`, which
+    read it outside their transaction and stamp `last_used_at` themselves.** Reading
     `~/.codex/auth.json` or the login keychain directly is a one-time import
     into the vault (`ge-ingest credentials import`), never a runtime fallback:
     a runner that can reach the operator's home directory produces runs whose

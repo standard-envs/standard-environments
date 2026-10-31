@@ -4,6 +4,7 @@ refreshed sign-in back, and deletes the secret whatever happened."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -270,6 +271,52 @@ async def test_a_launch_hands_the_job_an_order_and_a_secret_only_it_reads(
         EXECUTION,
     )
     assert row.started_at is not None
+
+
+async def test_a_launch_records_that_the_run_used_its_key(
+    sessions, store, tmp_path
+) -> None:
+    """Settings shows when a key last ran, so a plugin run counts as a use."""
+    analysis_id = await _seed(sessions, store)
+    activities = PluginRunActivities(
+        _deps(sessions, store, tmp_path, FakeJobs(), FakeSecrets())
+    )
+    await activities.launch(
+        str(analysis_id), "cas:sha256:" + "b" * 64 + "/analyze-runs"
+    )
+    async with sessions() as session:
+        row = await session.get(Analysis, analysis_id)
+        assert row is not None
+        credential = await session.get(UserCredential, row.credential_id)
+    assert credential is not None and credential.last_used_at is not None
+
+
+async def test_a_launch_stamping_its_key_holds_no_lock_a_revoke_waits_on(
+    sessions, store, tmp_path
+) -> None:
+    """A revoke locks the credential and then its runs, so a launch that stamped the key
+    while holding its run would deadlock with it and could strand a deleted secret."""
+    analysis_id = await _seed(sessions, store)
+    activities = PluginRunActivities(
+        _deps(sessions, store, tmp_path, FakeJobs(), FakeSecrets())
+    )
+    async with sessions() as revoke, revoke.begin():
+        row = await revoke.get(Analysis, analysis_id)
+        assert row is not None
+        await revoke.get(UserCredential, row.credential_id, with_for_update=True)
+        launching = asyncio.create_task(
+            activities.launch(
+                str(analysis_id), "cas:sha256:" + "b" * 64 + "/analyze-runs"
+            )
+        )
+        await asyncio.sleep(0.5)
+        await revoke.execute(sa.text("SET LOCAL lock_timeout = '300ms'"))
+        await revoke.execute(
+            sa.update(Analysis)
+            .where(Analysis.analysis_id == analysis_id)
+            .values(status=row.status)
+        )
+    await launching
 
 
 async def test_refinement_launch_renders_execution_identity(sessions, store, tmp_path):

@@ -278,7 +278,7 @@ running so the receipt survives completed-history expiry. The preparation build
 still has its finite deadline, and old unversioned results are not receipts.
 
 The `job_submissions` row stays the read model and the only state machine:
-`phases.phase_of(row, now)` names the next step (DONE, CANCEL, TERMINALIZE,
+`phases.phase_of(row, now)` names the next step (DONE, TERMINALIZE, CANCEL,
 POLL, LAUNCH, WAIT, PREPARE, ADMIT), and `JobWorkflow` loops "read the phase, run
 that step's activity". Steps are `JobService` methods wrapped by
 `activities.JobActivities`; each opens its own session, re-locks its row and
@@ -359,11 +359,25 @@ the worker with the reason it is allowed.
 | `ge-runs-local-<id>` | workflows and activities for `host` lanes (docker, gke) | the worker on that host |
 | `ge-runs-control.<deployment>` | that deployment's dispatcher, housekeeping workflows and their activities | one process per deployment (control lease) |
 | `ge-scores.<deployment>` | the score drain workflow and its pass | the `score-worker` container on the main VM, or any process serving `scores` |
+| `ge-finish.<deployment>` | `job_terminalize` for `shared` lanes, and no workflow | the `finish-worker` container on the main VM, or any process serving `finish` |
 | `ge-dataset-publish` | dataset workflows, image publication and retained signed receipt storage | catalog worker, without a private signing key |
 | `ge-runner-images` | runner-image workflow and signing build activity | dedicated trusted runner-build worker |
 
+A shared lane's `job_terminalize` walks every entry of the run's tree on Python threads, so
+it runs apart from the workflows that tree would stall. In the terminalize phase `job_state`
+names the finish queue (`JobState.finish_queue`, from `ge_core.lanes.finish_queue_for`) and
+`JobWorkflow` schedules the step there. A host lane gets None, so its step stays on the host
+queue, whose disk holds its tree. `job_poll_once` commits `terminal_status` and returns, so
+ingest never runs in a workflow's poll. `job_cancel` stays on the job's own queue, because it
+stops a paid VM and must not wait on another worker, and it also stops at the terminal proof,
+so a cancelled run's ingest goes to `job_terminalize` too. `job_launch` and
+`job_recover_launch` stop at the same proof when a cancel or a recovered handle finds the
+run already ended. `phases.phase_of` therefore ranks
+terminal proof above a cancel request: a run that ended has no VM left to stop. The legacy
+`job_poll` loop of older histories still finishes in line.
+
 `Settings.job_temporal` (`TemporalSettings.for_deployment`) derives the shared,
-control and score queues, the dispatcher id and the score drain id from
+control, score and finish queues, the dispatcher id and the score drain id from
 `Settings.deployment`, and each
 housekeeping Schedule is `<sweep>.<deployment>`, so any number of stacks (ten
 developers and prod) can share one namespace with every run, pass and sweep kept

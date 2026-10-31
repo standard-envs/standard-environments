@@ -1,6 +1,7 @@
 {
  "slug": "speed-on-finance",
  "goal": "speed",
+ "sort": "completion:asc",
  "count": {
   "min": 10,
   "max": 10
@@ -15,5 +16,6 @@
   "limits": {
    "max_agent_timeout_sec": 1800
   }
- }
+ },
+ "opening": "I want to find out which model gets through finance work fastest. Can you put a benchmark together?"
 }

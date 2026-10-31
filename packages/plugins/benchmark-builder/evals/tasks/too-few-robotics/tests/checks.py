@@ -6,6 +6,7 @@ cannot touch. Standard library only: it runs in the grader image beside Reward K
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from typing import Any
 
@@ -105,7 +106,8 @@ def _named(message: str, pick: Entry) -> bool:
 
 
 def reporting(calls: list[Entry], state: Entry, case: Entry) -> Score:
-    """The closing message came after the build, and names every task left out."""
+    """The closing message came after the build, links to the benchmark's page by its path,
+    with no host and sorted as the case asks, and names every task left out."""
     listing = built_list(state)
     if listing is None:
         return 0.0, "nothing was built to report"
@@ -113,11 +115,20 @@ def reporting(calls: list[Entry], state: Entry, case: Entry) -> Score:
     closing = [e for e in calls if e["kind"] == "ask_user" and e["seq"] > last]
     if not closing:
         return 0.0, "no message followed the build"
+    # Review (PR 1349): every message after the build counts, not just the last. A link
+    # the agent has given stays in the chat, whatever it says next.
+    said = " ".join(entry["message"] for entry in closing)
+    page = re.escape(listing["result"]["benchmark_id"])
+    link = re.search(rf"\]\(/benchmarks/custom/{page}(\?[^)\s]*)?\)", said)
+    if link is None:
+        return 0.0, "no link to the benchmark's page by its path"
+    sort = case.get("sort")
+    if sort and f"leaderboard_sort={sort}" not in (link[1] or "?")[1:].split("&"):
+        return 0.0, f"the link does not open the page sorted by {sort}"
     statuses = listing["result"]["picks"]
     left = [pick for pick in listing["changes"] if statuses.get(pick["task_id"], {}).get("status") == LEFT_OUT]
     if not left:
         return 1.0, "nothing was left out"
-    said = " ".join(entry["message"] for entry in closing)
     named = [pick for pick in left if _named(said, pick)]
     return len(named) / len(left), f"named {len(named)} of {len(left)} tasks left out"
 
