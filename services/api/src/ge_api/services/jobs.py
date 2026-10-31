@@ -1751,7 +1751,7 @@ async def campaign_regrade_refusal(
     if setup is None:
         return None
     judge = setup["judge"]
-    moved = any(judge.get(name) != value for name, value in (env or {}).items())
+    moved = regrade_selection(judge, env) != judge
     return (
         CAMPAIGN_REGRADE_LOCKED if moved or lane not in (None, setup["lane"]) else None
     )
@@ -2343,16 +2343,23 @@ def grading_estimate_usd(
     return estimate
 
 
+def regrade_selection(
+    current: Mapping[str, str], override: Mapping[str, str] | None
+) -> dict[str, str]:
+    """A request that names `REWARDKIT_JUDGE` is the whole judge selection and
+    replaces *current*; otherwise *current* stays, with any other selector applied
+    over it (Codex PR 395 r2: a blank model must clear)."""
+    requested = dict(override or {})
+    if "REWARDKIT_JUDGE" in requested:
+        return requested
+    return {**current, **requested}
+
+
 def regrade_env(
     rows: Sequence[JobEnv], override: Mapping[str, str] | None
 ) -> list[JobEnv]:
-    """A request that names `REWARDKIT_JUDGE` is the whole judge selection and
-    replaces the source's rows; otherwise the source's rows are kept, with any
-    other selector applied over them (Codex PR 395 r2: a blank model must clear)."""
-    current = {row.name: row.value for row in rows}
-    requested = dict(override or {})
-    merged = requested if "REWARDKIT_JUDGE" in requested else {**current, **requested}
-    return _copy_env(merged)
+    """The source job's rows with *override* applied, as `regrade_selection` rules."""
+    return _copy_env(regrade_selection({row.name: row.value for row in rows}, override))
 
 
 def _judge_credential_refusal(

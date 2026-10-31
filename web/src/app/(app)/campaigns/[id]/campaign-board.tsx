@@ -69,9 +69,8 @@ function FinishBanner({
       ) : publishedAt === null ? (
         <p className="mt-2 text-muted">Publishing to the leaderboard and the Analyze board.</p>
       ) : (
-        <p className="mt-2 flex flex-wrap gap-4">
-          <Link href={`/benchmarks/${datasetId}`} className="text-accent hover:underline">Leaderboard</Link>
-          <Link href={`/benchmarks/${datasetId}?view=analyze`} className="text-accent hover:underline">Analyze</Link>
+        <p className="mt-2">
+          <Link href={`/benchmarks/${datasetId}?view=analyze`} className="text-accent hover:underline">Leaderboard and Analyze</Link>
         </p>
       )}
     </section>

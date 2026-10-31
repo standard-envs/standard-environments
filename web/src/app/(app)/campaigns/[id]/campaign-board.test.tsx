@@ -382,8 +382,11 @@ describe("the finish", () => {
 
     const banner = await screen.findByRole("region", { name: "Final standing" });
     await within(banner).findByText(/Final standing: 1st of 2/);
-    expect(within(banner).getByRole("link", { name: "Leaderboard" })).toHaveAttribute("href", `/benchmarks/${campaign().datasetId}`);
-    expect(within(banner).getByRole("link", { name: "Analyze" })).toHaveAttribute("href", `/benchmarks/${campaign().datasetId}?view=analyze`);
+    // The leaderboard lives under Analyze: the benchmark's first tab lists only its tasks.
+    expect(within(banner).getByRole("link", { name: "Leaderboard and Analyze" })).toHaveAttribute(
+      "href",
+      `/benchmarks/${campaign().datasetId}?view=analyze`,
+    );
     expect(screen.getByRole("region", { name: "Scoreboard" })).not.toHaveTextContent("provisional");
     expect(screen.queryByRole("region", { name: "Join this campaign" })).not.toBeInTheDocument();
   });

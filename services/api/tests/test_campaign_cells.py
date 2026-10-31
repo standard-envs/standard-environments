@@ -300,6 +300,30 @@ async def test_a_regrade_cannot_leave_the_judge_a_campaign_locked(
     assert published.json().get("detail") != CAMPAIGN_REGRADE_LOCKED
 
 
+async def test_a_regrade_naming_the_judge_alone_drops_the_locked_model(
+    client, session, users, fake_catalogs
+) -> None:
+    """A named judge is the whole selection, so the same judge with no model is another
+    one, and it would leave the trial with no evaluation record."""
+    started, jobs = await _campaign(client, session, fake_catalogs)
+    await _land(session, jobs[0], reward=0.25)
+    campaign = await _fresh_campaign(session, started)
+    locked = {"REWARDKIT_JUDGE": "claude-code", "REWARDKIT_MODEL": "claude-haiku-5-5"}
+    campaign.setup = {**campaign.setup, "judge": locked}
+    await session.commit()
+    job_id = jobs[0].job_id
+
+    alone = {"REWARDKIT_JUDGE": "claude-code"}
+    assert await campaign_regrade_refusal(session, job_id, alone, None) == (
+        CAMPAIGN_REGRADE_LOCKED
+    )
+    assert await campaign_regrade_refusal(session, job_id, locked, None) is None
+    effort = {"REWARDKIT_EFFORT": "high"}
+    assert await campaign_regrade_refusal(session, job_id, effort, None) == (
+        CAMPAIGN_REGRADE_LOCKED
+    )
+
+
 async def test_a_regrade_cannot_leave_the_lane_a_campaign_locked(
     client, session, users, fake_catalogs
 ) -> None:
