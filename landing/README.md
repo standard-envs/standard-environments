@@ -209,6 +209,15 @@ only with that token, so a caller who reaches the app directly cannot post one, 
 visitor's own credentials are never forwarded. Admins and devs delete a comment for good from the drafts list (Reviews,
 then Public comments on the post) or with `DELETE /blog/comments/<id>`.
 
+The Worker refuses cross-site comment POSTs with 403 before reading the body, so another
+site cannot spend a visitor's IP quota through their browser, including with `no-cors`
+and `text/plain` JSON. It uses the draft APIs' `fromThisSite` policy: `Sec-Fetch-Site`
+must be `same-origin` when present; otherwise `Origin` must exactly match the public
+site's origin. Sibling hosts marked `same-site` are refused. Nonbrowser clients may post
+with that matching `Origin`; headerless writes are refused. Reads remain public.
+These headers prevent browser-driven quota abuse, but do not authenticate direct clients,
+which can set their own headers and remain subject to the rate and capacity limits.
+
 Public comments have these limits; draft reviews and author uploads keep their existing behavior:
 
 - Worker, web bridge and API reject JSON bodies over 64 KiB with 413, counting streamed bytes even without an honest `Content-Length`.
@@ -220,7 +229,7 @@ Public comments have these limits; draft reviews and author uploads keep their e
 
 A single historical comment exceeding 2 MiB by itself gets an explicit 413 identifying its ID; its stored text is neither deleted nor truncated. The page and moderation panel show the error and offer **Continue after oversized comment** to reach later comments; neither UI can display that exceptional row, and inspecting it requires direct database access. Normal historical public writes fit individually because the previous bridge capped entire input requests at 1 MiB. The public page shows “No comments yet” only after a successful terminal page confirms an empty thread; loading failures and skipped oversized comments never imply emptiness.
 
-Rate windows live in Cloud SQL (`blog_comment_rates`); transaction advisory locks on the affected client and post coordinate API replicas without blocking unrelated comments. Exhaustion returns 429 with `Retry-After` seconds. The form keeps typed text when a write is refused. Deleting a comment never refunds its rate quotas; accepted writes attempt a nonblocking cleanup of up to 100 expired windows.
+Rate windows live in Cloud SQL (`blog_comment_rates`); transaction advisory locks on the affected client and post coordinate API replicas without blocking unrelated comments. Exhaustion returns 429 with `Retry-After` seconds until every exhausted window has expired. The form keeps typed text when a write is refused. Deleting a comment never refunds its rate quotas; accepted writes attempt a nonblocking cleanup of up to 100 expired windows.
 
 The new Worker signs tokens for `ge-blog-comment-v2`; the new API requires a valid client claim. It also accepts still-live `ge-blog-comment` tokens from older Workers when `iat` and `exp` are integers at most sixty seconds apart. Every old token shares one legacy quota of five accepted writes per ten minutes across all posts, in addition to post quotas and capacity. If the new Worker deploys before the API, or the API rolls back, the old API rejects v2 tokens and the form returns a retryable 503 until the new API is available; reads continue and typed text is retained. Until either upgrade, the old Worker and API keep their previous behavior. Older page scripts retain bounded full-array reads as described above.
 

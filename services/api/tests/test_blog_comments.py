@@ -368,6 +368,64 @@ async def test_post_rate_is_shared_across_clients(client, users, comments_enable
     assert 1 <= int(refused.headers["retry-after"]) <= 3600
 
 
+@pytest.mark.parametrize(
+    ("client_count", "client_seconds", "post_count", "post_seconds", "retry"),
+    [
+        (5, 20, 30, 900, 900),
+        (5, 500, 30, 80, 500),
+        (5, 20, 30, 900.25, 901),
+        (5, -1, 30, 900, 900),
+        (4, 500, 30, 900, 900),
+        (5, 500, 30, -1, 500),
+        (5, 500, 29, 900, 500),
+    ],
+)
+async def test_refused_admission_waits_for_every_quota_without_charging_either(
+    session, monkeypatch, client_count, client_seconds, post_count, post_seconds, retry
+):
+    """Retry waits for all exhausted windows; refusal leaves both quotas untouched."""
+    import sqlalchemy as sa
+    from fastapi import HTTPException
+
+    from ge_api.db.tables import BlogCommentRate
+    from ge_api.services import blog_comments
+
+    now = datetime(2026, 10, 30, 12, tzinfo=UTC)
+
+    async def fixed_clock(_session):
+        """Keep expiry rounding independent of test runtime or the host clock."""
+        return now
+
+    monkeypatch.setattr(blog_comments, "database_now", fixed_clock)
+    expected = {
+        "client:" + "a" * 64: (client_count, now + timedelta(seconds=client_seconds)),
+        "post:" + POST: (post_count, now + timedelta(seconds=post_seconds)),
+    }
+    session.add_all(
+        BlogCommentRate(key=key, accepted=count, expires_at=expiry)
+        for key, (count, expiry) in expected.items()
+    )
+    await session.flush()
+    with pytest.raises(HTTPException) as raised:
+        await blog_comments.add_comment(
+            session,
+            blog_comments.PublicCommentIn(post=POST, body="Refused"),
+            (POST, "a" * 64),
+        )
+    assert raised.value.status_code == 429
+    assert raised.value.headers == {"Retry-After": str(retry)}
+    # Even a caller that catches the refusal cannot persist a reset or increment.
+    await session.flush()
+    rows = await session.scalars(
+        sa.select(BlogCommentRate).execution_options(populate_existing=True)
+    )
+    assert {row.key: (row.accepted, row.expires_at) for row in rows} == expected
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(BlogPostComment))
+        == 0
+    )
+
+
 async def test_expired_rate_windows_are_cleaned_and_restart(
     client, users, comments_enabled, session
 ):

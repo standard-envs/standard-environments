@@ -1,6 +1,6 @@
 // /api/blog-comments: a published post's public comments, read and posted through the app's
 // /api/blog bridge, only for a post page this build publishes; a post is signed for that post.
-import { forward, json, signedToken, type ReviewEnv } from "./reviews.ts";
+import { CROSS_SITE, forward, fromThisSite, json, signedToken, type ReviewEnv } from "./reviews.ts";
 
 /** Published post pages as `toPost` (src/lib/posts.ts) builds their hrefs: no dot segment, escape,
  * backslash or control character. */
@@ -73,9 +73,8 @@ export async function handleComments(request: Request, env: ReviewEnv, api: type
     return forward(request, env, "comments", "", api);
   }
   if (request.method !== "POST") return new Response("Method not allowed", { status: 405, headers: { allow: "GET, POST" } });
-  // Review finding (no cross-site check): by design. A public comment carries no cookie or other credential
-  // of the visitor's, so a post from another site can do only what anyone may do here directly; the
-  // cross-site check guards the credentialed draft, review and author calls (fromThisSite in reviews.ts).
+  // A cross-site page must not spend a visitor's IP quota by posting through their browser.
+  if (!fromThisSite(request)) return json(403, { detail: CROSS_SITE });
   const secret = env.BLOG_DRAFT_SECRET ?? "";
   if (new TextEncoder().encode(secret).length < 32) return json(503, { detail: "Comments are not switched on yet." });
   const text = await commentText(request);

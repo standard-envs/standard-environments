@@ -304,29 +304,39 @@ async def _admit(session: AsyncSession, post: str, client: str) -> datetime:
             "This post has reached its comment limit. "
             "New comments are closed until the author removes some.",
         )
-    for key, seconds, maximum in quotas:
+    buckets: dict[str, BlogCommentRate | None] = {}
+    retry = 0
+    for key, _, maximum in quotas:
         bucket = await session.scalar(
             sa.select(BlogCommentRate)
             .where(BlogCommentRate.key == key)
             .with_for_update()
             .execution_options(populate_existing=True)
         )
-        if bucket is not None and bucket.expires_at <= now:
-            bucket.accepted = 0
-            bucket.expires_at = now + timedelta(seconds=seconds)
-        if bucket is not None and bucket.accepted >= maximum:
-            retry = max(1, math.ceil((bucket.expires_at - now).total_seconds()))
-            raise HTTPException(
-                429,
-                "Too many comments. Please try again later.",
-                headers={"Retry-After": str(retry)},
-            )
+        buckets[key] = bucket
+        if (
+            bucket is not None
+            and bucket.expires_at > now
+            and bucket.accepted >= maximum
+        ):
+            retry = max(retry, math.ceil((bucket.expires_at - now).total_seconds()))
+    if retry:
+        raise HTTPException(
+            429,
+            "Too many comments. Please try again later.",
+            headers={"Retry-After": str(retry)},
+        )
+    for key, seconds, _ in quotas:
+        bucket = buckets[key]
         if bucket is None:
             session.add(
                 BlogCommentRate(
                     key=key, accepted=1, expires_at=now + timedelta(seconds=seconds)
                 )
             )
+        elif bucket.expires_at <= now:
+            bucket.accepted = 1
+            bucket.expires_at = now + timedelta(seconds=seconds)
         else:
             bucket.accepted += 1
     return now

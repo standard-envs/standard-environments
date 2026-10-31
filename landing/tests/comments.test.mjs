@@ -33,7 +33,7 @@ function setup(pages = [POST, "/blog/drafts/x/"], secret = KEY) {
 }
 
 /** A comment POST to the Worker carrying `body` and any extra `headers`. */
-const posting = (body, headers = {}) => new Request(`${SITE}/api/blog-comments`, { method: "POST", headers: { "content-type": "application/json", "cf-connecting-ip": "192.0.2.1", ...headers }, body });
+const posting = (body, headers = {}) => new Request(`${SITE}/api/blog-comments`, { method: "POST", headers: { "content-type": "application/json", "cf-connecting-ip": "192.0.2.1", origin: SITE, ...headers }, body });
 
 test("a read goes to the app's bridge with its query and no credential", async () => {
   const { run, calls } = setup();
@@ -43,6 +43,56 @@ test("a read goes to the app's bridge with its query and no credential", async (
   assert.deepEqual(calls.map((c) => [c.method, c.url]), [["GET", `${APP}/api/blog/comments?post=${encodeURIComponent(POST)}`]]);
   assert.equal(calls[0].headers.authorization, undefined);
   assert.equal(calls[0].headers.cookie, undefined);
+});
+
+/** Refuses browser writes that could spend another visitor's IP quota. */
+test("a cross-site no-cors text/plain JSON post is refused before reading or forwarding", async () => {
+  const { run, calls } = setup();
+  const request = new Request(`${SITE}/api/blog-comments`, {
+    method: "POST", mode: "no-cors", headers: {
+      "content-type": "text/plain;charset=UTF-8", "sec-fetch-site": "cross-site", origin: "https://attacker.example", "cf-connecting-ip": "192.0.2.1",
+    }, body: JSON.stringify({ post: POST, name: "Forged", body: "Consumes a visitor's quota." }),
+  });
+  const response = await run(request);
+  assert.equal(response.status, 403);
+  assert.deepEqual(await response.json(), { detail: "This request came from another site, so it was not accepted." });
+  assert.equal(request.bodyUsed, false);
+  assert.deepEqual(calls, []);
+});
+
+/** Applies the shared fetch-metadata policy, including its Origin fallback for nonbrowser callers. */
+test("comment posts use the site's write-origin policy and reads remain public", async () => {
+  for (const [headers, status] of [
+    [{ "sec-fetch-site": "same-origin" }, 200],
+    [{ "sec-fetch-site": "same-origin", origin: "" }, 200],
+    [{ "sec-fetch-site": "same-origin", origin: APP }, 200],
+    [{ "sec-fetch-site": "cross-site" }, 403],
+    [{ "sec-fetch-site": "same-site", origin: APP }, 403],
+    [{ "sec-fetch-site": "same-site" }, 403],
+    [{ "sec-fetch-site": "none" }, 403],
+    [{ "sec-fetch-site": "" }, 403],
+    [{}, 200],
+    [{ origin: APP }, 403],
+    [{ origin: "https://attacker.example" }, 403],
+    [{ origin: "null" }, 403],
+    [{ origin: "" }, 403],
+  ]) {
+    const { run, calls } = setup();
+    const request = posting(JSON.stringify({ post: POST, body: "Hello" }), headers);
+    const response = await run(request);
+    assert.equal(response.status, status, JSON.stringify(headers));
+    assert.equal(calls.length, status === 200 ? 1 : 0);
+    assert.equal(request.bodyUsed, status === 200);
+  }
+  const { run, calls } = setup();
+  const headerless = new Request(`${SITE}/api/blog-comments`, { method: "POST", body: JSON.stringify({ post: POST, body: "Hello" }) });
+  assert.equal((await run(headerless)).status, 403);
+  assert.equal(headerless.bodyUsed, false);
+  assert.deepEqual(calls, []);
+  for (const site of ["cross-site", "same-site"]) {
+    assert.equal((await run(new Request(`${SITE}/api/blog-comments?post=${encodeURIComponent(POST)}`, { headers: { "sec-fetch-site": site, origin: APP } }))).status, 200);
+  }
+  assert.deepEqual(calls.map((call) => call.method), ["GET", "GET"]);
 });
 
 /** The claims of an HS256 token after checking its signature with `key`. */
@@ -108,11 +158,13 @@ test("oversize comment streams are cancelled before buffering the body or reachi
   let cancelled = false;
   let pulls = 0;
   const body = new ReadableStream({
+    /** Supplies chunks until the Worker cancels after crossing its byte limit. */
     pull(controller) { pulls += 1; if (pulls > 3) controller.close(); else controller.enqueue(new Uint8Array(32 * 1024)); },
+    /** Records cancellation of the oversized request body. */
     cancel() { cancelled = true; },
   }, { highWaterMark: 0 });
   const request = new Request(`${SITE}/api/blog-comments`, {
-    method: "POST", headers: { "content-type": "application/json", "content-length": "1", "cf-connecting-ip": "192.0.2.1" }, body, duplex: "half",
+    method: "POST", headers: { "content-type": "application/json", "content-length": "1", "cf-connecting-ip": "192.0.2.1", origin: SITE }, body, duplex: "half",
   });
   assert.equal((await run(request)).status, 413);
   assert.equal(cancelled, true);
@@ -188,8 +240,13 @@ test("an oversized declared length is refused without reading the body", async (
   const { run, calls } = setup();
   let read = false;
   let cancelled = false;
-  const body = new ReadableStream({ pull() { read = true; }, cancel() { cancelled = true; } }, { highWaterMark: 0 });
-  const request = new Request(`${SITE}/api/blog-comments`, { method: "POST", headers: { "content-length": "65537" }, body, duplex: "half" });
+  const body = new ReadableStream({
+    /** Records any read of a body whose declared length already exceeds the cap. */
+    pull() { read = true; },
+    /** Records cancellation without buffering the declared oversized body. */
+    cancel() { cancelled = true; },
+  }, { highWaterMark: 0 });
+  const request = new Request(`${SITE}/api/blog-comments`, { method: "POST", headers: { "content-length": "65537", origin: SITE }, body, duplex: "half" });
   assert.equal((await run(request)).status, 413);
   assert.equal(read, false);
   assert.equal(cancelled, true);

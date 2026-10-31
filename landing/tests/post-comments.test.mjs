@@ -84,11 +84,11 @@ test("the post button, off in the markup so a page without the script cannot sen
 
 /** Confirms loading another page merges older comments with comments posted meanwhile. */
 test("Load more merges older pages with a newly posted comment in chronological order", async (t) => {
-  globalThis.document = { createElement: () => element() };
-  t.after(() => { delete globalThis.document; });
-  t.mock.method(globalThis, "FormData", function () { return { get: () => "Newest" }; });
+  globalThis.document = { createElement: /** Builds a stand-in element for the comment renderer. */ () => element() };
+  t.after(/** Removes the mocked document after the test. */ () => { delete globalThis.document; });
+  t.mock.method(globalThis, "FormData", /** Supplies the commenter's name for the form submission. */ function () { return { get: () => "Newest" }; });
   const urls = [];
-  t.mock.method(globalThis, "fetch", (url, init) => {
+  t.mock.method(globalThis, "fetch", /** Answers the post and both comment-page requests. */ (url, init) => {
     urls.push(url);
     if (init?.method === "POST") return Promise.resolve(Response.json(stored("c3", "Newest")));
     return Promise.resolve(new URL(url, "https://site.test").searchParams.has("cursor")
@@ -109,10 +109,10 @@ test("Load more merges older pages with a newly posted comment in chronological 
 
 /** Confirms a failed page leaves its cursor and existing comments available for retry. */
 test("a failed next page keeps comments and can be retried from the same cursor", async (t) => {
-  globalThis.document = { createElement: () => element() };
-  t.after(() => { delete globalThis.document; });
+  globalThis.document = { createElement: /** Builds a stand-in element for the comment renderer. */ () => element() };
+  t.after(/** Removes the mocked document after the test. */ () => { delete globalThis.document; });
   let gets = 0;
-  t.mock.method(globalThis, "fetch", () => {
+  t.mock.method(globalThis, "fetch", /** Returns one page, a failure, then the retry page. */ () => {
     gets += 1;
     return Promise.resolve(gets === 1 ? Response.json([stored("c1", "First")], { headers: { "x-next-cursor": "page2" } })
       : gets === 2 ? Response.json({ detail: "Unavailable" }, { status: 503 }) : Response.json([stored("c2", "Second")]));
@@ -131,11 +131,11 @@ test("a failed next page keeps comments and can be retried from the same cursor"
 /** Confirms rate-limit feedback keeps the typed draft and reports when to retry. */
 test("rate-limit feedback preserves the typed draft and shows the retry time", async (t) => {
   let resets = 0;
-  t.mock.method(globalThis, "FormData", function () { return { get: () => "Keep this" }; });
-  t.mock.method(globalThis, "fetch", (_url, init) => Promise.resolve(init?.method === "POST"
+  t.mock.method(globalThis, "FormData", /** Supplies the draft text for the rejected post. */ function () { return { get: () => "Keep this" }; });
+  t.mock.method(globalThis, "fetch", /** Refuses the post with a retry delay and returns an empty list. */ (_url, init) => Promise.resolve(init?.method === "POST"
     ? Response.json({ detail: "Too many comments." }, { status: 429, headers: { "retry-after": "45" } }) : Response.json([])));
   const { parts, root } = section();
-  parts.form.reset = () => { resets += 1; };
+  parts.form.reset = /** Counts resets so the test can ensure the draft remains. */ () => { resets += 1; };
   await startComments(root);
   await parts.form.listeners.submit({ preventDefault() {} });
   assert.equal(resets, 0);
@@ -144,9 +144,9 @@ test("rate-limit feedback preserves the typed draft and shows the retry time", a
 
 /** Confirms a skipped oversized comment is explained and later pages remain reachable. */
 test("an oversized historical comment is reported explicitly and later comments can load", async (t) => {
-  globalThis.document = { createElement: () => element() };
-  t.after(() => { delete globalThis.document; });
-  t.mock.method(globalThis, "fetch", (url) => Promise.resolve(new URL(url, "https://site.test").searchParams.has("cursor")
+  globalThis.document = { createElement: /** Builds a stand-in element for the comment renderer. */ () => element() };
+  t.after(/** Removes the mocked document after the test. */ () => { delete globalThis.document; });
+  t.mock.method(globalThis, "fetch", /** Returns the oversized-comment response, then the later page. */ (url) => Promise.resolve(new URL(url, "https://site.test").searchParams.has("cursor")
     ? Response.json([stored("c2", "Later")])
     : Response.json({ detail: "Stored comment c1 exceeds the display limit. It remains stored." }, { status: 413, headers: { "x-next-cursor": "after-c1" } })));
   const { parts, root } = section();
@@ -161,7 +161,8 @@ test("an oversized historical comment is reported explicitly and later comments 
 /** Keeps the empty-thread notice hidden until a successful empty page arrives. */
 test("the empty notice waits for a successful genuinely empty page", async (t) => {
   let answer;
-  t.mock.method(globalThis, "fetch", () => new Promise((resolve) => { answer = resolve; }));
+  t.mock.method(globalThis, "fetch", /** Holds the first page until the empty-state assertion is made. */ () => new Promise(
+    /** Saves the response resolver for the test to release. */ (resolve) => { answer = resolve; }));
   const { parts, root } = section();
   const started = startComments(root);
   assert.equal(parts.empty.hidden, true, "an unresolved read cannot establish an empty thread");
@@ -174,7 +175,7 @@ for (const failure of ["network", "http"]) {
   /** Confirms either kind of first-page failure can be retried without claiming the thread is empty. */
   test(`an initial ${failure} failure hides the empty notice until a successful retry`, async (t) => {
     let calls = 0;
-    t.mock.method(globalThis, "fetch", () => {
+    t.mock.method(globalThis, "fetch", /** Fails once, then answers the retry with an empty page. */ () => {
       calls += 1;
       if (calls > 1) return Promise.resolve(Response.json([]));
       return failure === "network" ? Promise.reject(new Error("Disconnected"))
@@ -192,7 +193,7 @@ for (const failure of ["network", "http"]) {
 
 /** Confirms a skipped oversized comment prevents an empty-thread notice after the final page. */
 test("skipping an oversized comment never labels the thread empty even after an empty final page", async (t) => {
-  t.mock.method(globalThis, "fetch", (url) => Promise.resolve(new URL(url, "https://site.test").searchParams.has("cursor")
+  t.mock.method(globalThis, "fetch", /** Returns a 413 cursor response followed by the empty final page. */ (url) => Promise.resolve(new URL(url, "https://site.test").searchParams.has("cursor")
     ? Response.json([])
     : Response.json({ detail: "Stored comment c1 cannot be displayed. It remains stored." }, { status: 413, headers: { "x-next-cursor": "after-c1" } })));
   const { parts, root } = section();

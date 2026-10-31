@@ -73,9 +73,10 @@ it("keeps comment pagination headers through the bridge on 413", async () => {
 /** Confirms oversized comment request streams are refused without a declared length. */
 it("refuses an oversized comment stream without relying on Content-Length", async () => {
   const body = new ReadableStream<Uint8Array>({
+    /** Provides an oversized chunk for the request-body limit check. */
     start(controller) { controller.enqueue(new Uint8Array(64 * 1024 + 1)); controller.close(); },
   });
-  upstream.mockImplementationOnce(async (...args: unknown[]) => {
+  upstream.mockImplementationOnce(/** Reads the forwarded body before returning a successful stub response. */ async (...args: unknown[]) => {
     await new Response((args[1] as RequestInit).body).text();
     return Response.json({ ok: true });
   });

@@ -93,7 +93,7 @@ test("a second click on Delete while the first is running sends nothing", async 
 test("moderation pages retain previous comments and delete a comment loaded from a later page", async (t) => {
   const deletes = [];
   const gets = [];
-  page(t, (url, init) => {
+  page(t, /** Records deletes and returns the requested public-comment page. */ (url, init) => {
     if (init?.method === "DELETE") { deletes.push(url); return Promise.resolve(Response.json({ deleted: "c2" })); }
     gets.push(url);
     return Promise.resolve(new URL(url, "https://site.test").searchParams.has("cursor")
@@ -119,7 +119,7 @@ test("moderation pages retain previous comments and delete a comment loaded from
 /** A skipped stored comment must not be reported as an empty thread. */
 async function checkSkippedCommentNotice(t) {
   const notice = "A stored comment is too large to display.";
-  page(t, (url) => Promise.resolve(new URL(url, "https://site.test").searchParams.has("cursor")
+  page(t, /** Returns the 413 cursor response, then an empty final page. */ (url) => Promise.resolve(new URL(url, "https://site.test").searchParams.has("cursor")
     ? Response.json([])
     : Response.json({ detail: notice }, { status: 413, headers: { "x-next-cursor": "after-large" } })));
   const [show, holder] = moderation("/blog/evaluation-refinement-loops/");
