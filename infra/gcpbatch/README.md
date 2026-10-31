@@ -205,8 +205,10 @@ Addresses and names in the POC estate:
 How a VM reaches it: `ge-batch-vpc` has deny-all ingress and allow-all egress
 through Cloud NAT (`ge-batch-nat`, one per region in `var.regions`), so the VM
 dials the public runtime facade over NAT. Each NAT allocates ports dynamically,
-64 per VM doubling up to 4,096: the static 64-port default dropped agents' parallel
-`api.anthropic.com` connections (thousands a day on 2026-10-01). API and worker control-plane calls use
+4,096 per VM doubling up to 65,536: the static 64-port default dropped agents' parallel
+`api.anthropic.com` connections (thousands a day on 2026-10-01), and doubling from 64 lagged
+`npm install` bursts (2026-10-30). A NAT address holds 64,512 ports, so each 15 running VMs in a
+region take one address. API and worker control-plane calls use
 the private management origin with an audience-bound identity token. Nothing in
 this root needs to change for the gateway; a new placement region only needs
 its NAT, which the `regions` map already creates.
