@@ -400,9 +400,13 @@ Private benchmark Analyze Metrics and GE Analyze pass their selected model/reaso
 rows, individual runs and baseline into new Task QA chats. The server reuses canonical
 leaderboard eligibility and checks the exact graded-attempt checksum before freezing
 row identity, harness configuration and membership; unbalanced graded attempts remain
-included. Each frozen row, or run narrowed from one, states `mean_score` and
-`scored_attempts` from the samples the board averages, so a comparison covers every
-attached row, including rows with no saved analysis. A chat frozen before these fields
+included. Each frozen row, or run narrowed from one, states `scored_attempts` from
+included task-score evidence. Any integrity evidence in that selected population
+suppresses its combined `mean_score`, including a partial-round attempt excluded
+from the average. `machine_measure_coverage` explains the selected roles without
+hiding trial, task or job provenance. Ordinary rows and narrowed task-score runs
+retain their native means. A comparison covers every attached row, including rows
+with no saved analysis. A chat frozen before these fields
 keeps its snapshot without them until its evidence selection changes.
 Handoffs read canonical membership without usage-receipt enrichment;
 legacy and saved-group leaderboards keep their normal page usage summaries.

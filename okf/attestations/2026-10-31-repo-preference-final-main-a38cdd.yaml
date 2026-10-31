@@ -1,0 +1,35 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/repo-preference-ui"
+  at: "2026-10-31T01:13:09Z"
+  kind: reread
+  status: pass
+  method: "Read the merged private save/publication and taxonomy-inheritance paragraphs against mint_task_from_revision, the exact main inheritance changes, and the imports-only test resolution. Verified review_metadata and runtime indexing remain constructed before taxonomy inheritance, and retained both complete test sets. Other historical note sections were not re-audited; scoped integration runtime checks are pending."
+  details: "Resolve actual main test import conflicts while preserving frozen review declarations alongside inherited taxonomy; no dependency or migration change."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/repo-preference-ui"
+  at: "2026-10-31T01:13:09Z"
+  kind: reread
+  status: pass
+  method: "Read the merged private save/publication and taxonomy-inheritance paragraphs against mint_task_from_revision, the exact main inheritance changes, and the imports-only test resolution. Verified review_metadata and runtime indexing remain constructed before taxonomy inheritance, and retained both complete test sets. Other historical note sections were not re-audited; scoped integration runtime checks are pending."
+  details: "Resolve actual main test import conflicts while preserving frozen review declarations alongside inherited taxonomy; no dependency or migration change."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/repo-preference-ui"
+  at: "2026-10-31T01:13:10Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the merged note for human preference, human review, machine role and row score, and inspected the upstream task_qa_analyze row-score diff. This integration changes no Task QA implementation or source selection. The full Task QA workflow and note were not reread or rerun."
+  details: "Keep the upstream per-row Task QA score description alongside the unchanged feature evidence/role documentation."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/repo-preference-ui"
+  at: "2026-10-31T01:20:17Z"
+  kind: reread
+  status: pass
+  method: "Supersedes the earlier dependency-only Task QA assessment: read analyze_context, leaderboard_row raw evidence/role/included production, full captured snapshot fixtures and the amended per-selection score paragraph. Verified the fix preserves exact selected IDs/digest while filtering quality counts and suppressing mixed/integrity means. Runtime before/final checks remain pending; the rest of Task QA was not re-audited."
+  details: "Task QA derives selected quality statistics from task-score evidence and records selected role coverage; raw integrity evidence never becomes a quality mean."
+- note: "okf/architectures/capacity-model.md"
+  by: "codex/repo-preference-ui"
+  at: "2026-10-31T01:20:18Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the capacity note body for Temporal, workflow, human and review after the impact check named the temporal-orchestration dependency. This feature changes no concurrency capacity, VM sizing or measured event-rate claims. Capacity implementation and sizing experiments were not reread or rerun."
+  details: "Retain upstream capacity-model measurements while the linked orchestration note documents bounded human-review repair."
