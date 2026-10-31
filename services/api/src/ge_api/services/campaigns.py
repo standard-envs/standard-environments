@@ -42,6 +42,7 @@ from ge_api.schemas import (
     RunGroupSubmitRequest,
     RunGroupSubsetSelection,
 )
+from ge_api.services.campaign_cells import open_cell
 from ge_api.services.harness_releases import freeze_launch_versions
 from ge_api.services.run_groups import (
     ExecutionSnapshot,
@@ -383,15 +384,7 @@ async def _release(session: AsyncSession, join: _Join, principal: Principal) -> 
             CampaignTask.state == "claimed",
             CampaignTask.group_id.is_(None),
         )
-        .values(
-            state="open",
-            contributor_user_id=None,
-            contributor_ref=None,
-            contributor_label=None,
-            join_key=None,
-            claimed_at=None,
-            updated_at=datetime.now(UTC),
-        )
+        .values(**open_cell(datetime.now(UTC)))
     )
     await session.commit()
 

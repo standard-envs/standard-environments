@@ -687,13 +687,15 @@ async def _dequeue(session: AsyncSession, ids: Sequence[int]) -> None:
 
 
 async def drain(session: AsyncSession, queued: Sequence[Any]) -> int:
-    """Project *queued* rows per family and mark the boards of one a board can read
-    (a removal asks for a rebuild after commit); returns the families that failed."""
+    """Project *queued* rows per family, mark the boards a board can read (a removal
+    asks for a rebuild after commit) and move campaign cells; returns the failures."""
     # Imported here because the board reads leaderboards, whose modules import this one.
     from ge_api.services.analyze_rebuild import request_rebuilds
     from ge_api.services.analyze_stats import mark_family_boards
+    from ge_api.services.campaign_cells import follow_queued_jobs
 
     failed = 0
+    projected: set[UUID] = set()
     by_family: dict[tuple[str, str], list[Any]] = {}
     for row in queued:
         by_family.setdefault((row.task_org, row.task_name), []).append(row)
@@ -713,6 +715,7 @@ async def drain(session: AsyncSession, queued: Sequence[Any]) -> int:
                             request_rebuilds(session, owners)
                     await _dequeue(session, ids)
                 error = None
+                projected |= {row.job_id for row in rows if row.job_id is not None}
                 break
             except DBAPIError as exc:
                 error = exc
@@ -741,6 +744,7 @@ async def drain(session: AsyncSession, queued: Sequence[Any]) -> int:
                     last_error=f"{type(error).__name__}: {error}"[:2000],
                 )
             )
+    await follow_queued_jobs(session, projected)
     return failed
 
 
