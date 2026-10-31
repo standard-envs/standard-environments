@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
@@ -525,6 +525,59 @@ async def test_a_repeated_build_forks_only_what_is_missing(
     assert (again["status"], again["added"]) == ("built", {})
     held = await _forks_held(session)
     assert held == ["p-task-0-fork", "p-task-1-fork"]
+
+
+async def test_a_pick_named_in_another_spelling_still_builds(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """A model may copy an id in capitals; the build keys on the task, not the text."""
+    parents = await _parents(session, bundle_storage, tmp_path, 1)
+    chat = await _chat(session)
+    tools = await _turn(session, bundle_storage, chat)
+    shown = await tools.call(
+        "show_picks",
+        {
+            "request_id": str(uuid4()),
+            "name": "Ledger work",
+            "description": "Ledger tasks.",
+            "domain_keys": [DOMAIN],
+            "capability_keys": [CAPABILITY],
+            "picks": [{"task_id": str(parents[0].task_id).upper(), "reason": "fits"}],
+        },
+    )
+    reply = await _turn(session, bundle_storage, chat)
+
+    built = await reply.call("build_benchmark", {"list_id": str(shown["list_id"])})
+
+    assert (built["status"], built["remaining"]) == ("built", 0)
+    assert len(await _member_names(session, chat)) == 1
+
+
+async def test_a_page_edit_during_the_last_call_undoes_that_call(
+    session, users, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """Members moving between the read and the write leave the list unbuilt."""
+    parents = await _parents(session, bundle_storage, tmp_path, 2)
+    chat = await _chat(session)
+    tools, list_id = await _replied(session, bundle_storage, chat, parents[:1])
+    await tools.call("build_benchmark", {"list_id": list_id})
+    await session.commit()
+    written = await _member_names(session, chat)
+    tools, list_id = await _replied(session, bundle_storage, chat, parents)
+    await session.commit()
+
+    async def moved(*_args, **_kwargs) -> None:
+        """Lose the race the row lock settles."""
+        raise benchmark_builder_tools.MembersChanged("moved")
+
+    monkeypatch.setattr(benchmark_builder_tools, "set_member_order", moved)
+
+    result = await tools.call("build_benchmark", {"list_id": list_id})
+
+    await session.refresh(chat)
+    assert result["status"] == "conflict"
+    assert await _member_names(session, chat) == written
+    assert (await session.get(TaskQaProposal, UUID(list_id))).status == "proposed"
 
 
 async def test_one_refused_task_leaves_the_rest_forked(

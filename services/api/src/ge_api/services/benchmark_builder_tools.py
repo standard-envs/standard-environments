@@ -328,7 +328,7 @@ class BuilderTools:
             rationale="",
             changes=[
                 {
-                    "task_id": pick["task_id"],
+                    "task_id": str(task_id),
                     "digest": found[task_id][0].digest,
                     "name": found[task_id][0].qualified_name,
                     "title": found[task_id][0].title,

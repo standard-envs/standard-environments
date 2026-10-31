@@ -265,7 +265,7 @@ async def runtime_tool(
     except WORKSPACE_FAILURES:
         raise
     except (KeyError, ValueError, TypeError) as exc:
-        raise HTTPException(422, "Invalid evidence tool arguments") from exc
+        raise HTTPException(422, "Invalid tool arguments") from exc
     if not writes_proposal:
         # Discard speculative writes before switching from source to session locks.
         if prompt_call:
