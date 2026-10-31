@@ -888,6 +888,8 @@ setup with an optimistic save token; `POST /preview` scores an unsaved setup. Th
 `leaderboard_model_settings` and `leaderboard_model_groups` tables keep these writes out
 of Standard's group catalog. Existing benchmark edit permissions and archive rules apply.
 Model-group navigation, sorting and caches are separate from Standard and Analyze.
+An unavailable saved model-group task scope returns 409 while its benchmark still
+exists; the editor can select visible tasks without purging Standard's cached results.
 
 Saved comparison groups are named, owner-scoped settings on the benchmark, selected
 from a dropdown and carried in `leaderboard_group` and `leaderboard_partition` URL

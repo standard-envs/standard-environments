@@ -688,6 +688,8 @@ version boundaries and complete-round scoring as custom benchmarks. `kind=custom
 selects the viewer's own setup and community-plus-own evidence; `kind=public` selects
 the public setup and community evidence. Every signed-in user reads the public setup,
 and only admins change it. Standard's saved groups and Community remain separate.
+Pooled dataset evidence links to its Trial page; its pool id is not a run-group id,
+so the view omits the Run link. Unavailable saved task scopes return 409.
 
 Outside `local`, only the owner starts a dataset pipeline: classification spends the owner's taxonomy OpenRouter key. `POST /dataset-pipelines/{id}/runs` answers 403 for anyone else, and the orchestrator's activity context refuses a queued run whose requester is not the owner (`dataset_requester_not_owner`).
 

@@ -142,14 +142,20 @@ it("reports aggregate and settings read errors with separate retry actions", asy
   expect(screen.getByRole("button", { name: "Retry model group settings" })).toBeInTheDocument();
 });
 
-it("shares public rendering and exact dataset routes while enforcing public edit rights", async () => {
-  modelUrl(); const { fetch } = mount(undefined, "dataset");
-  await screen.findByRole("table", { name: "Ranked configurations" });
+it("uses the public dataset model-group trial and omits its pooled run link", async () => {
+  modelUrl();
+  const pooledEvidence = row().evidence.map((item) => ({ ...item, trial_id: SECOND, group_id: ID }));
+  const { fetch } = mount((url) => url.includes("/settings") ? settings() : url.includes("kind=public")
+    ? page({ items: [row({ model_group_name: "Public model", evidence: pooledEvidence })] })
+    : page({ items: [row({ model_group_name: "Personal model", evidence: [] })] }), "dataset");
+  await screen.findByText("Personal model");
   expect(fetch.mock.calls.every(([url]) => url.includes(`/datasets/${ID}/leaderboard/model-groups`) && url.includes("kind=custom"))).toBe(true);
-  fireEvent.click(screen.getByText("Details", { selector: "summary" }));
-  expect(screen.getByRole("link", { name: "Run" })).toHaveAttribute("href", `/benchmarks/${ID}?view=runs&group=${GROUP}`);
   fireEvent.change(screen.getByLabelText("Model group audience"), { target: { value: "public" } });
   await waitFor(() => expect(fetch.mock.calls.some(([url]) => url.includes("kind=public"))).toBe(true));
+  await screen.findByText("Public model");
+  fireEvent.click(screen.getByText("Details", { selector: "summary" }));
+  expect(screen.getByRole("link", { name: "Trial" })).toHaveAttribute("href", `/trials/${SECOND}`);
+  expect(screen.queryByRole("link", { name: "Run" })).not.toBeInTheDocument();
   expect(await screen.findByRole("button", { name: "Create model group" })).toBeDisabled();
 });
 

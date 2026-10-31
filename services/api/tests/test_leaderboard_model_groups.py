@@ -407,3 +407,42 @@ async def test_shared_viewer_cannot_reuse_owner_private_prepared_evidence(
         json=_body(shared_settings, [_group()]),
     )
     assert refused.status_code == 404
+
+
+async def test_unavailable_saved_scope_conflicts_without_hiding_benchmark(
+    client, session, users
+):
+    """An unavailable model comparison preserves the accessible Standard benchmark."""
+    import sqlalchemy as sa
+
+    from ge_api.db.tables import CustomBenchmarkTask
+
+    benchmark, tasks = await _benchmark(session, 2)
+    url = _url(benchmark)
+    settings = await _settings(client, url)
+    body = _body(settings, [_group()])
+    body["task_ids"] = [str(tasks[0].task_id)]
+    saved = await client.put(f"{url}/settings", headers=as_user(OWNER), json=body)
+    assert saved.status_code == 200, saved.text
+    await session.execute(
+        sa.delete(CustomBenchmarkTask).where(
+            CustomBenchmarkTask.benchmark_id == benchmark.benchmark_id,
+            CustomBenchmarkTask.task_id == tasks[0].task_id,
+        )
+    )
+    await session.flush()
+    standard = await _read(client, benchmark)
+    assert standard.status_code == 200, standard.text
+    page = await client.get(url, headers=as_user(OWNER))
+    assert page.status_code == 409, page.text
+    assert "unavailable" in page.json()["detail"]
+    current = await _settings(client, url)
+    assert current["unavailable"] is True and current["editable"] is True
+    assert current["task_ids"] == []
+    after = await _read(client, benchmark)
+    assert after.status_code == 200 and after.json() == standard.json()
+    missing = await client.get(
+        f"/custom-benchmarks/{uuid4()}/leaderboard/model-groups",
+        headers=as_user(OWNER),
+    )
+    assert missing.status_code == 404

@@ -14551,6 +14551,439 @@
         "title": "LeaderboardGroupsWrite",
         "type": "object"
       },
+      "LeaderboardModelGroupDefinition": {
+        "description": "One ordered named row and the inclusive evidence boundaries it accepts.",
+        "properties": {
+          "group_id": {
+            "format": "uuid",
+            "title": "Group Id",
+            "type": "string"
+          },
+          "harness_versions": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "title": "Harness Versions",
+            "type": "object"
+          },
+          "model_name": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Model Name",
+            "type": "string"
+          },
+          "model_provider": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Model Provider",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "reasoning_effort": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reasoning Effort"
+          },
+          "task_version_from": {
+            "minimum": 1.0,
+            "title": "Task Version From",
+            "type": "integer"
+          },
+          "task_version_to": {
+            "minimum": 1.0,
+            "title": "Task Version To",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "model_provider",
+          "model_name",
+          "group_id",
+          "name",
+          "task_version_from",
+          "task_version_to",
+          "harness_versions"
+        ],
+        "title": "LeaderboardModelGroupDefinition",
+        "type": "object"
+      },
+      "LeaderboardModelPage": {
+        "description": "All configured groups, ranked globally before sorting and pagination.",
+        "properties": {
+          "benchmark_id": {
+            "format": "uuid",
+            "title": "Benchmark Id",
+            "type": "string"
+          },
+          "computed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the stored page was calculated; absent for a live read.",
+            "title": "Computed At"
+          },
+          "exclusions": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Exclusions",
+            "type": "object"
+          },
+          "group_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Id"
+          },
+          "ignore_task_versions": {
+            "default": false,
+            "title": "Ignore Task Versions",
+            "type": "boolean"
+          },
+          "incomplete": {
+            "items": {
+              "$ref": "#/components/schemas/LeaderboardModelRow"
+            },
+            "title": "Incomplete",
+            "type": "array"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/LeaderboardModelRow"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "partition_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Partition Id"
+          },
+          "partitions": {
+            "items": {
+              "$ref": "#/components/schemas/LeaderboardGroupPartition"
+            },
+            "title": "Partitions",
+            "type": "array"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "string"
+          },
+          "revisions": {
+            "items": {
+              "$ref": "#/components/schemas/BenchmarkLeaderboardRevision"
+            },
+            "title": "Revisions",
+            "type": "array"
+          },
+          "scores_stale": {
+            "default": false,
+            "description": "A member task's last score update failed.",
+            "title": "Scores Stale",
+            "type": "boolean"
+          },
+          "scores_updating": {
+            "default": false,
+            "description": "A member task's scores are still being stored.",
+            "title": "Scores Updating",
+            "type": "boolean"
+          },
+          "source_unavailable": {
+            "default": false,
+            "title": "Source Unavailable",
+            "type": "boolean"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          },
+          "unresolved_group_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Unresolved Group Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset",
+          "benchmark_id",
+          "revision",
+          "revisions",
+          "incomplete",
+          "unresolved_group_ids"
+        ],
+        "title": "LeaderboardModelPage",
+        "type": "object"
+      },
+      "LeaderboardModelRow": {
+        "description": "One stable model-group row, including an unranked empty or partial group.",
+        "properties": {
+          "completed_rounds": {
+            "title": "Completed Rounds",
+            "type": "integer"
+          },
+          "configuration": {
+            "$ref": "#/components/schemas/DatasetLeaderboardConfigurationRead"
+          },
+          "configuration_id": {
+            "title": "Configuration Id",
+            "type": "string"
+          },
+          "covered_tasks": {
+            "title": "Covered Tasks",
+            "type": "integer"
+          },
+          "evidence": {
+            "items": {
+              "$ref": "#/components/schemas/BenchmarkLeaderboardEvidence"
+            },
+            "title": "Evidence",
+            "type": "array"
+          },
+          "mean_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mean Score"
+          },
+          "model_group_id": {
+            "format": "uuid",
+            "title": "Model Group Id",
+            "type": "string"
+          },
+          "model_group_name": {
+            "title": "Model Group Name",
+            "type": "string"
+          },
+          "next_round_covered_tasks": {
+            "title": "Next Round Covered Tasks",
+            "type": "integer"
+          },
+          "original_configurations": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Original Configurations",
+            "type": "array"
+          },
+          "pass_at_k": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "title": "Pass At K",
+            "type": "object"
+          },
+          "rank": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rank"
+          },
+          "task_count": {
+            "title": "Task Count",
+            "type": "integer"
+          },
+          "usage": {
+            "$ref": "#/components/schemas/BenchmarkLeaderboardUsage"
+          }
+        },
+        "required": [
+          "configuration_id",
+          "configuration",
+          "mean_score",
+          "completed_rounds",
+          "task_count",
+          "covered_tasks",
+          "next_round_covered_tasks",
+          "pass_at_k",
+          "evidence",
+          "model_group_id",
+          "model_group_name"
+        ],
+        "title": "LeaderboardModelRow",
+        "type": "object"
+      },
+      "LeaderboardModelSettingsRead": {
+        "description": "Saved setup and its visible bounded editor choices.",
+        "properties": {
+          "archived": {
+            "title": "Archived",
+            "type": "boolean"
+          },
+          "editable": {
+            "title": "Editable",
+            "type": "boolean"
+          },
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/LeaderboardModelGroupDefinition"
+            },
+            "title": "Groups",
+            "type": "array"
+          },
+          "harness_versions": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "title": "Harness Versions",
+            "type": "object"
+          },
+          "models": {
+            "items": {
+              "$ref": "#/components/schemas/ModelIdentity"
+            },
+            "title": "Models",
+            "type": "array"
+          },
+          "settings_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Settings Id"
+          },
+          "task_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Task Ids",
+            "type": "array"
+          },
+          "task_versions": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Task Versions",
+            "type": "array"
+          },
+          "tasks": {
+            "items": {
+              "$ref": "#/components/schemas/LeaderboardGroupTaskChoice"
+            },
+            "title": "Tasks",
+            "type": "array"
+          },
+          "unavailable": {
+            "default": false,
+            "title": "Unavailable",
+            "type": "boolean"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "task_ids",
+          "groups",
+          "archived",
+          "editable",
+          "tasks",
+          "task_versions",
+          "harness_versions",
+          "models"
+        ],
+        "title": "LeaderboardModelSettingsRead",
+        "type": "object"
+      },
+      "LeaderboardModelSettingsWrite": {
+        "description": "Replace the independent task setup and group list with optimistic concurrency.",
+        "properties": {
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/LeaderboardModelGroupDefinition"
+            },
+            "title": "Groups",
+            "type": "array"
+          },
+          "task_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Task Ids",
+            "type": "array"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "task_ids",
+          "groups"
+        ],
+        "title": "LeaderboardModelSettingsWrite",
+        "type": "object"
+      },
       "LeaderboardRoundUsage": {
         "description": "Sample usage divided by complete rounds, so multi-round rows compare evenly.",
         "properties": {
@@ -14865,6 +15298,40 @@
         ],
         "title": "ModelCatalogState",
         "type": "string"
+      },
+      "ModelIdentity": {
+        "description": "One exact provider, model and reasoning tuple.",
+        "properties": {
+          "model_name": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Model Name",
+            "type": "string"
+          },
+          "model_provider": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Model Provider",
+            "type": "string"
+          },
+          "reasoning_effort": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reasoning Effort"
+          }
+        },
+        "required": [
+          "model_provider",
+          "model_name"
+        ],
+        "title": "ModelIdentity",
+        "type": "object"
       },
       "ModelSetMemberRead": {
         "properties": {
@@ -25657,7 +26124,8 @@
               "analysis",
               "analysis_evidence",
               "analyze_board",
-              "campaign"
+              "campaign",
+              "model_group_settings"
             ],
             "title": "Kind",
             "type": "string"
@@ -36046,6 +36514,238 @@
         ]
       }
     },
+    "/custom-benchmarks/{owner_id}/leaderboard/model-groups": {
+      "get": {
+        "description": "Read every configured group with global ranks and page ordering.",
+        "operationId": "benchmarkPage",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "owner_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Owner Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Sort"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LeaderboardModelPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Benchmark Page",
+        "tags": [
+          "leaderboard-model-groups"
+        ]
+      }
+    },
+    "/custom-benchmarks/{owner_id}/leaderboard/model-groups/preview": {
+      "post": {
+        "description": "Score a proposed setup without saving it.",
+        "operationId": "previewBenchmark",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "owner_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Owner Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LeaderboardModelSettingsWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LeaderboardModelPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Preview Benchmark",
+        "tags": [
+          "leaderboard-model-groups"
+        ]
+      }
+    },
+    "/custom-benchmarks/{owner_id}/leaderboard/model-groups/settings": {
+      "get": {
+        "description": "Read one benchmark's independent model-group setup.",
+        "operationId": "benchmarkSettings",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "owner_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Owner Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LeaderboardModelSettingsRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Benchmark Settings",
+        "tags": [
+          "leaderboard-model-groups"
+        ]
+      },
+      "put": {
+        "description": "Replace one editable live benchmark's model-group setup.",
+        "operationId": "saveBenchmarkSettings",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "owner_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Owner Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LeaderboardModelSettingsWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LeaderboardModelSettingsRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Save Benchmark Settings",
+        "tags": [
+          "leaderboard-model-groups"
+        ]
+      }
+    },
     "/dataset-pipelines": {
       "get": {
         "operationId": "getDatasetPipelines",
@@ -37429,6 +38129,294 @@
         "summary": "A publication's membership, in corpus order",
         "tags": [
           "datasets"
+        ]
+      }
+    },
+    "/datasets/{owner_id}/leaderboard/model-groups": {
+      "get": {
+        "description": "Read the dataset audience's model groups from its eligible round pool.",
+        "operationId": "datasetPage",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "owner_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Owner Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "default": "custom",
+              "enum": [
+                "custom",
+                "public"
+              ],
+              "title": "Kind",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Sort"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LeaderboardModelPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Dataset Page",
+        "tags": [
+          "leaderboard-model-groups"
+        ]
+      }
+    },
+    "/datasets/{owner_id}/leaderboard/model-groups/preview": {
+      "post": {
+        "description": "Preview the chosen dataset audience without changing its saved setup.",
+        "operationId": "previewDataset",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "owner_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Owner Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "default": "custom",
+              "enum": [
+                "custom",
+                "public"
+              ],
+              "title": "Kind",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LeaderboardModelSettingsWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LeaderboardModelPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Preview Dataset",
+        "tags": [
+          "leaderboard-model-groups"
+        ]
+      }
+    },
+    "/datasets/{owner_id}/leaderboard/model-groups/settings": {
+      "get": {
+        "description": "Read the dataset's public setup or this user's own setup.",
+        "operationId": "datasetSettings",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "owner_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Owner Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "default": "custom",
+              "enum": [
+                "custom",
+                "public"
+              ],
+              "title": "Kind",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LeaderboardModelSettingsRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Dataset Settings",
+        "tags": [
+          "leaderboard-model-groups"
+        ]
+      },
+      "put": {
+        "description": "Save a private setup, or an admin's public setup.",
+        "operationId": "saveDatasetSettings",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "owner_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Owner Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "default": "custom",
+              "enum": [
+                "custom",
+                "public"
+              ],
+              "title": "Kind",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LeaderboardModelSettingsWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LeaderboardModelSettingsRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Save Dataset Settings",
+        "tags": [
+          "leaderboard-model-groups"
         ]
       }
     },

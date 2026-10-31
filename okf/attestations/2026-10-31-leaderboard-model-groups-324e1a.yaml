@@ -68,3 +68,17 @@
   status: pass
   method: "Read the Browser benchmark cache section against cacheableKey, observeInvalidation and the owner-key regression in provider.test.tsx; unrelated outcome/lineage sections were not re-read."
   details: "Model-group settings and score queries stay memory-only so owner refresh signals preserve Standard persisted results."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/leaderboard-model-groups"
+  at: "2026-10-31T16:24:16Z"
+  kind: reread
+  status: pass
+  method: "Read the Model groups paragraphs against the new settings/scoring/router and shared editor/table; verified the review fixes map unavailable scope to409 and omit dataset pooled Run links while retaining exact Trial links; unrelated note sections were not re-read."
+  details: "Independent model grouping plus scoped unavailable-task recovery and public pooled-evidence navigation."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/leaderboard-model-groups"
+  at: "2026-10-31T16:24:16Z"
+  kind: reread
+  status: pass
+  method: "Read the Model groups paragraphs against the new settings/scoring/router and shared editor/table; verified the review fixes map unavailable scope to409 and omit dataset pooled Run links while retaining exact Trial links; unrelated note sections were not re-read."
+  details: "Independent model grouping plus scoped unavailable-task recovery and public pooled-evidence navigation."

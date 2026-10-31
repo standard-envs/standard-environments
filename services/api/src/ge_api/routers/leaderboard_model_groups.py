@@ -117,7 +117,7 @@ async def _operation(
     except DatasetGroupForbidden as exc:
         raise HTTPException(403, detail=str(exc)) from exc
     except BenchmarkRevisionNotFound as exc:
-        raise HTTPException(404, detail=str(exc)) from exc
+        raise HTTPException(409, detail=str(exc)) from exc
     except (
         CustomBenchmarkNotFound,
         CustomBenchmarkConflict,

@@ -93,8 +93,8 @@ export function Evidence({ row, benchmarkId, ownerKind = "custom" }: { row: Benc
               <td>{item.score.toFixed(4)}</td>
               <td>{leaderboardDurationLabel(item.completion_seconds, item.completion_seconds === null ? 0 : 1, 1)}</td>
               <td>
-                <Link className="underline" href={`/benchmarks/${ownerKind === "custom" ? "custom/" : ""}${benchmarkId}?view=runs&group=${item.group_id}`}>Run</Link>
-                {" · "}<Link className="underline" href={`/trials/${item.trial_id}`}>Trial</Link>
+                {ownerKind === "custom" && <><Link className="underline" href={`/benchmarks/custom/${benchmarkId}?view=runs&group=${item.group_id}`}>Run</Link>{" · "}</>}
+                <Link className="underline" href={`/trials/${item.trial_id}`}>Trial</Link>
                 {item.configuration_id && <span className="block text-faint">Config {item.configuration_id.slice(7, 19)}</span>}
               </td>
             </tr>
