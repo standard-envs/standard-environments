@@ -43,6 +43,7 @@ from ge_api.schemas import (
     RunGroupSubsetSelection,
 )
 from ge_api.services.campaign_cells import open_cell
+from ge_api.services.dataset_leaderboard import contributor_label
 from ge_api.services.harness_releases import freeze_launch_versions
 from ge_api.services.run_groups import (
     ExecutionSnapshot,
@@ -60,10 +61,6 @@ from ge_core.ports.identity import Principal
 
 #: Starts one run group for a campaign; the router binds the launch's dependencies.
 Launch = Callable[[RunGroupSubmitRequest, UUID], Awaitable[RunGroupRead]]
-
-#: What an unnamed contributor shows as; two people can share it, so the ref tells them
-#: apart on the board.
-UNNAMED_CONTRIBUTOR = "Contributor"
 
 #: Every judge selector a launch can carry, read from the accepted selector shapes.
 _JUDGE_SELECTORS = frozenset(
@@ -134,12 +131,6 @@ def neutral_model(harness: str, model: str) -> tuple[str, str]:
 def contributor_ref(campaign_id: UUID, user_id: str) -> str:
     """Tells contributors apart on one board and cannot link them across campaigns."""
     return hashlib.sha256(f"{campaign_id}:{user_id}".encode()).hexdigest()[:16]
-
-
-def contributor_label(display_name: str | None) -> str:
-    """The name a board shows: the display name, never an email."""
-    name = (display_name or "").strip()
-    return name if name and "@" not in name else UNNAMED_CONTRIBUTOR
 
 
 def resolved_setup(
@@ -324,7 +315,9 @@ async def _claim(
         "contributor_ref": sa.literal(
             contributor_ref(join.campaign_id, principal.user_id)
         ),
-        "contributor_label": sa.literal(contributor_label(display_name)),
+        "contributor_label": sa.literal(
+            contributor_label(display_name, attributed=True)
+        ),
         "join_key": sa.literal(join.key),
         "claimed_at": sa.literal(now, sa.DateTime(timezone=True)),
     }

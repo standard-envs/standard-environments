@@ -35,10 +35,8 @@ from ge_api.db.tables import (
 )
 from ge_api.routers import campaigns as campaigns_router
 from ge_api.services.campaigns import (
-    UNNAMED_CONTRIBUTOR,
     _claim,
     _Join,
-    contributor_label,
     contributor_ref,
     neutral_model,
 )
@@ -748,14 +746,6 @@ async def test_a_finished_campaign_takes_no_join(
 def test_a_model_names_one_identity_on_every_route(harness, model, expected) -> None:
     """Fixtures are the shapes launches and stored rows carry on production."""
     assert neutral_model(harness, model) == expected
-
-
-def test_a_name_is_shown_and_an_email_never_is() -> None:
-    """A display name holding an address falls back, so a board cannot show one."""
-    assert contributor_label("Ana Ruiz") == "Ana Ruiz"
-    assert contributor_label("ana@example.com") == UNNAMED_CONTRIBUTOR
-    assert contributor_label("  ") == UNNAMED_CONTRIBUTOR
-    assert contributor_label(None) == UNNAMED_CONTRIBUTOR
 
 
 def test_a_contributor_ref_cannot_link_two_campaigns() -> None:
