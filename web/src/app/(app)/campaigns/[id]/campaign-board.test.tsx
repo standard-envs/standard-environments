@@ -377,6 +377,20 @@ describe("the finish", () => {
     expect(await screen.findByText(/It does not publish, and its scored trials stay public/)).toBeInTheDocument();
   });
 
+  it("rereads the ladder when a watched campaign finishes, so its final standing is current", async () => {
+    const { rerender, client } = renderBoard(campaign(), [finished(0, 0.5)]);
+    await waitFor(() => expect(campaignsApi.fetchCampaignComparison).toHaveBeenCalledTimes(1));
+
+    zero.campaign = { status: "complete" };
+    rerender(
+      <QueryClientProvider client={client}>
+        <CampaignBoard campaignId={ID} duplicateOf={null} />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => expect(campaignsApi.fetchCampaignComparison).toHaveBeenCalledTimes(2));
+  });
+
   it("moves to the replica's status with no second read", async () => {
     const stored = campaign();
     zero.campaign = { campaignId: ID, status: "complete", taskTotal: 10, publishError: null };

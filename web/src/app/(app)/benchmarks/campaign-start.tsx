@@ -11,7 +11,7 @@ import { campaignKeys } from "@/data/campaigns-hooks";
 import type { DatasetSummary } from "@/data/dataset-client";
 import { datasetSource, type SubmitRunGroupInput } from "@/data/run-groups-client";
 import { prettyBenchmarkName } from "@/lib/benchmark-name";
-import type { CampaignRange } from "@/lib/campaign-range";
+import { FIRST_RANGE, nextOpenRange, type CampaignRange } from "@/lib/campaign-range";
 
 import { PUBLIC_NAME_NOTE } from "../campaigns/[id]/campaign-join";
 import { BenchmarkRunLauncher } from "../runs/benchmark-run-launcher";
@@ -37,7 +37,7 @@ export function CampaignStart({
   const benchmark = benchmarks.find((row) => row.id === datasetId);
   const taskTotal = benchmark?.taskCount ?? 0;
   const [picked, setPicked] = useState<CampaignRange | null>(null);
-  const range = picked ?? { first: 1, last: Math.max(taskTotal, 1) };
+  const range = picked ?? nextOpenRange(NOTHING_HELD, taskTotal, FIRST_RANGE) ?? { first: 1, last: 1 };
 
   /** Launch the range; a duplicate lands on the open campaign, saying what differs. */
   async function submit(run: SubmitRunGroupInput["run"], key: string) {

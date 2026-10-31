@@ -15,16 +15,13 @@ import { WorkspaceHeader } from "@/components/workspace-header";
 import { endCampaign, type Campaign } from "@/data/campaigns-client";
 import { campaignKeys, useCampaign, useCampaignComparison, useCampaignTasks } from "@/data/campaigns-hooks";
 import { prettyBenchmarkName } from "@/lib/benchmark-name";
-import { nextOpenRange, type CampaignRange } from "@/lib/campaign-range";
+import { FIRST_RANGE, nextOpenRange, type CampaignRange } from "@/lib/campaign-range";
 import { campaignStanding, type CampaignStanding } from "@/lib/campaign-standing";
 import { useIdentity } from "@/lib/identity";
 import { useZeroCampaign, useZeroCampaignTasks, useZeroReadClient } from "@/lib/zero-reads";
 
 import { campaignSetupLine } from "../campaigns-index";
 import { CampaignJoin } from "./campaign-join";
-
-/** How many tasks a new joiner's range starts at. */
-const FIRST_RANGE = 10;
 
 /** The server's name for a locked field, as a reader would say it. */
 const LOCKED_FIELD: Readonly<Record<string, string>> = {
@@ -116,7 +113,8 @@ export function CampaignBoard({
   const live = Array.isArray(liveTiles);
   const paused = !replica || (liveTiles !== undefined && !live);
   const storedTiles = useCampaignTasks(identity.userId, campaignId, !live);
-  const comparison = useCampaignComparison(identity.userId, campaignId);
+  const liveStatus = liveCampaign && "status" in liveCampaign ? liveCampaign.status : undefined;
+  const comparison = useCampaignComparison(identity.userId, campaignId, liveStatus ?? stored.data?.status);
   const tiles = useMemo(() => (live ? liveTiles : (storedTiles.data ?? [])), [live, liveTiles, storedTiles.data]);
   const tilesLoaded = live || storedTiles.data !== undefined;
   const rows = comparison.data?.rows;

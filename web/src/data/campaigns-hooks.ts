@@ -1,6 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
 
-import { fetchCampaign, fetchCampaignComparison, fetchCampaigns, fetchCampaignTasks } from "./campaigns-client";
+import {
+  fetchCampaign,
+  fetchCampaignComparison,
+  fetchCampaigns,
+  fetchCampaignTasks,
+  type Campaign,
+} from "./campaigns-client";
 
 export const campaignKeys = {
   all: (userId: string) => ["campaigns", userId] as const,
@@ -35,10 +41,12 @@ export function useCampaignTasks(userId: string, campaignId: string, enabled: bo
   });
 }
 
-/** The run groups a ladder ranks against, read once a page load. */
-export function useCampaignComparison(userId: string, campaignId: string) {
+/** The run groups a ladder ranks against, read per status so a finish ranks on current rows. */
+export function useCampaignComparison(userId: string, campaignId: string, status: Campaign["status"] | undefined) {
   return useQuery({
-    queryKey: campaignKeys.comparison(userId, campaignId),
+    queryKey: [...campaignKeys.comparison(userId, campaignId), status],
     queryFn: ({ signal }) => fetchCampaignComparison(campaignId, signal),
+    enabled: status !== undefined,
+    placeholderData: (previous) => previous,
   });
 }

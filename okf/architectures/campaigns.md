@@ -45,7 +45,7 @@ Each rule holds on every lane.
 - **One at a time.** A benchmark has one open campaign per harness version and model. A duplicate start lands on the open campaign and says which picked fields differ, reasoning effort included.
 - **Locked at start.** The model, harness, harness version, task versions, reasoning effort, attempts, harness options, judge and lane are what the first launch resolved. Only the credential, spend limit and concurrency differ per person.
 - **Own credential.** A campaign runs on an API key or a sign-in. Platform funding, self-hosted models, a private skill overlay and a task draft are refused, as is a harness with no versioned release.
-- **Claims.** A range claims every open task inside it, in benchmark order, and skips taken ones. A claim has no time limit: a task stays with its contributor until it scores, ends with no score and no retry left, or is given back. It is then open again, with its return count and failure kind on the board. A scored zero is finished.
+- **Claims.** A start and a join both open on the next 10 open tasks, and the person can pick any range. A range claims every open task inside it, in benchmark order, and skips taken ones. A claim has no time limit: a task stays with its contributor until it scores, ends with no score and no retry left, or is given back. It is then open again, with its return count and failure kind on the board. A scored zero is finished.
 - **Team, not rivals.** Contributors are never ranked against each other. The team is ranked against the benchmark's other run groups.
 - **Ending.** An admin can end any campaign. The starter can end it while they are its only contributor. An ended campaign never publishes, and its scored trials stay public.
 

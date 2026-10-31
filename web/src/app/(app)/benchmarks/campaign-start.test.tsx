@@ -66,19 +66,19 @@ afterEach(() => {
 });
 
 describe("CampaignStart", () => {
-  it("starts on the whole benchmark and lands on the new board", async () => {
+  it("starts on the first ten tasks, as a join does, and lands on the new board", async () => {
     const launch = vi.spyOn(campaignsApi, "launchCampaignRange").mockResolvedValue({ campaignId: "c1", claimed: 63 });
     renderStart();
 
-    expect(screen.getByText("63 of 63 open")).toBeInTheDocument();
+    expect(screen.getByText("10 of 10 open")).toBeInTheDocument();
     await userEvent.setup().click(screen.getByRole("button", { name: "Start campaign" }));
 
     await waitFor(() => expect(push).toHaveBeenCalledWith("/campaigns/c1"));
     expect(launch).toHaveBeenCalledWith({
       target: { datasetId: APEX.id },
       fromOrdinal: 0,
-      toOrdinal: 62,
-      openTasks: 63,
+      toOrdinal: 9,
+      openTasks: 10,
       idempotencyKey: "key",
       run: RUN,
     });
@@ -89,12 +89,12 @@ describe("CampaignStart", () => {
     renderStart();
     const user = userEvent.setup();
 
-    await user.click(screen.getByRole("button", { name: "Next 10 open" }));
-    expect(screen.getByText("launching 10 of 63")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Next 50 open" }));
+    expect(screen.getByText("launching 50 of 63")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Start campaign" }));
 
     await waitFor(() => expect(launch).toHaveBeenCalled());
-    expect(launch.mock.calls[0]?.[0]).toMatchObject({ fromOrdinal: 0, toOrdinal: 9 });
+    expect(launch.mock.calls[0]?.[0]).toMatchObject({ fromOrdinal: 0, toOrdinal: 49 });
   });
 
   it("lands a duplicate on the open campaign, carrying what differs", async () => {

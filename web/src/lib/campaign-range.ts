@@ -25,6 +25,9 @@ export function openInRange(tiles: readonly RangeTile[], range: CampaignRange): 
   return open;
 }
 
+/** How many tasks a start or a join offers before the person picks a range. */
+export const FIRST_RANGE = 10;
+
 /** The shortest range holding the next *count* open tasks, or null with none left. */
 export function nextOpenRange(tiles: readonly RangeTile[], taskTotal: number, count: number): CampaignRange | null {
   const held = heldOrdinals(tiles);
