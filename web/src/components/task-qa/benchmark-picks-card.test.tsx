@@ -79,6 +79,13 @@ describe("BenchmarkPicksCard", () => {
     expect(screen.getByRole("link", { name: "Open benchmark" })).toHaveAttribute("href", "/benchmarks/custom/benchmark");
   });
 
+  it("says an older list's benchmark is deleted once the chat has built another", () => {
+    render(<BenchmarkPicksCard list={list({ status: "built", build: { benchmark_id: "gone" } })} builtBenchmarkId="rebuilt" />);
+
+    expect(screen.getByRole("heading", { name: /Benchmark deleted/ })).toBeInTheDocument();
+    expect(screen.queryByRole("link")).not.toBeInTheDocument();
+  });
+
   it("says a deleted benchmark is deleted and links nothing", () => {
     const built = list({ status: "built", build: { benchmark_id: "benchmark", picks: {} } });
     render(<BenchmarkPicksCard list={built} builtBenchmarkId={null} />);

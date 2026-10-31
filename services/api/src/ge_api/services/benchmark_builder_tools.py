@@ -576,6 +576,10 @@ class BuilderTools:
             raise HTTPException(404, "No such list in this chat")
         if listing.status == REPLACED_STATUS:
             return _refused("replaced", latest=lists[-1].proposal_id)
+        # Review (PR 1331): a later turn is the whole server check. The owner chose a
+        # spoken yes over an approval card, and the server cannot read a reply. A wrong
+        # build writes only a private benchmark and forks the user can delete; the tool
+        # set has no launch, publish, share or delete, so injected text gets no further.
         if listing.turn_id == self.turn.turn_id:
             return _refused("not_confirmed")
         details = BenchmarkFields(**listing.experiment["fields"])

@@ -14,10 +14,10 @@ const STATUS: Record<string, string> = {
 /** The list a builder chat showed, with how far its build got. */
 export function BenchmarkPicksCard({ list, builtBenchmarkId }: {
   list: QaBenchmarkList;
-  /** The session's live benchmark, null once it is deleted. */
+  /** The session's live benchmark; another id or none means this list's was deleted. */
   builtBenchmarkId?: string | null;
 }) {
-  const deleted = Boolean(list.build.benchmark_id) && !builtBenchmarkId;
+  const deleted = Boolean(list.build.benchmark_id) && list.build.benchmark_id !== builtBenchmarkId;
   const shown = list.status === "proposed";
   return (
     <section aria-label={`Benchmark list: ${list.benchmark.name}`} className="space-y-3 rounded border border-border-soft p-3 text-sm">

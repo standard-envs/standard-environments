@@ -387,7 +387,7 @@ async def fork_for_user(
     expected_task_ids: Sequence[UUID] | None = None,
 ) -> ForkBatch:
     """Fork runnable tasks under the caller's org, optionally into a benchmark holding
-    exactly `expected_task_ids`. Forks stay accepted; generated ones start draft."""
+    exactly `expected_task_ids`. Accepted only from an accepted, ungenerated parent."""
     sources = list(
         await session.scalars(sa.select(Task).where(Task.task_id.in_(task_ids)))
     )
