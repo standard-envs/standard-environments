@@ -1,0 +1,14 @@
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/fix-hop-runner-wake"
+  at: "2026-10-31T12:57:13Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for placement_held, held_heads, runner_preparation_held and zone hop; none describes what a preparation hold reports. The rest of the note was not read."
+  details: "Named by the impact check for a comment in ports/runner.py and a new test; no text here changes."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/fix-hop-runner-wake"
+  at: "2026-10-31T12:57:14Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for placement_held, held_heads, runner_preparation_held and zone hop; none describes what a preparation hold reports. The rest of the note was not read."
+  details: "Named by the impact check for a comment in ports/runner.py and a new test; no text here changes."

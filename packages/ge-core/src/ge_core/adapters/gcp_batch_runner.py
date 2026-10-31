@@ -1205,7 +1205,12 @@ class GcpBatchRunner:
             failure_reason=reason,
             failure_retryable=retryable,
             next_look_at=self._next_look(typed) if running else None,
-            placement_held=running and typed.live().job_name is None,
+            # A hop keeps the cancelled job's name: the hold says no job is left.
+            placement_held=running
+            and (
+                typed.live().job_name is None
+                or typed.live().runner_preparation_held_at is not None
+            ),
         )
 
     def _next_look(self, typed: GcpBatchHandle) -> datetime | None:

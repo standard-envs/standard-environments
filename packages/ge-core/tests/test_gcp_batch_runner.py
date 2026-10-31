@@ -6441,6 +6441,43 @@ async def test_preparation_pause_survives_restart_without_spending_placement_bud
     assert restarted.runner._budget_expired(resumed) is True
 
 
+async def test_a_hop_waiting_on_its_runner_image_joins_the_held_sweep(tmp_path):
+    """A hop keeps the cancelled job's name, but no Batch job is left to send an event,
+    so only `placement_held` brings it back. Production: cbd87596 slept from 5:14 AM."""
+    from ge_core.runner_images import (
+        RunnerPreparationPending,
+        runner_launch_preparation,
+    )
+
+    h = Harness(tmp_path)
+    h.batch.async_cancel = True
+    spec = h.spec()
+    handle = await h.launch(spec)
+    first = h.job_name(spec.job_id, BatchPhase.AGENT)
+    h.batch.set_state(first, SCHEDULED, at=h.now)
+    h.now += timedelta(seconds=700)
+    handle = await h.runner.status(handle)
+    assert _typed(handle).advance_pending is not None
+    h.batch.set_state(first, CANCELLED)
+
+    async def pending():
+        """The next zone's runner image is not ready to read."""
+        raise RunnerPreparationPending()
+
+    with runner_launch_preparation(pending):
+        handle = await h.runner.status(handle)
+    typed = _typed(handle)
+    assert handle.status is RunStatus.RUNNING
+    assert typed.live().job_name == first and typed.live().state == CANCELLED
+    assert typed.advance_pending is not None and len(h.batch.requests) == 1
+    assert handle.next_look_at is None
+    assert handle.placement_held is True
+
+    handle = await h.runner.status(handle)
+    assert len(h.batch.requests) == 2
+    assert handle.placement_held is False
+
+
 async def test_preparation_cannot_revive_an_expired_placement_budget(tmp_path):
     """Capacity already spent before the image hold remains a terminal refusal."""
     from ge_core.runner_images import runner_launch_preparation
