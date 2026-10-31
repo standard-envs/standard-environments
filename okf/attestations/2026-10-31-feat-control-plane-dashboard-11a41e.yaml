@@ -1,0 +1,77 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/control-plane-dashboard"
+  at: "2026-10-31T20:27:13Z"
+  kind: reread
+  status: pass
+  method: "Read the new Dashboard section against dashboard.tf and the watchdog paragraph against main.py and process_logging.py; the rest of each note was not re-read."
+  details: "Control plane dashboard (2026-10-31): the Cloud Monitoring page, its log metrics and the per-process CPU line."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/control-plane-dashboard"
+  at: "2026-10-31T20:27:13Z"
+  kind: reread
+  status: pass
+  method: "Read the new Dashboard section against dashboard.tf and the watchdog paragraph against main.py and process_logging.py; the rest of each note was not re-read."
+  details: "Control plane dashboard (2026-10-31): the Cloud Monitoring page, its log metrics and the per-process CPU line."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/control-plane-dashboard"
+  at: "2026-10-31T20:27:14Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for dashboard, process_logging, per-process, LoopWatchdog, log-based and lifespan: no passage describes the changed startup lines or a monitoring page. The bodies were not read."
+  details: "Control plane dashboard (2026-10-31): named only because main.py and infra changed."
+- note: "okf/runbooks/cloud-sql-database-cutover.md"
+  by: "claude/control-plane-dashboard"
+  at: "2026-10-31T20:27:14Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for dashboard, process_logging, per-process, LoopWatchdog, log-based and lifespan: no passage describes the changed startup lines or a monitoring page. The bodies were not read."
+  details: "Control plane dashboard (2026-10-31): named only because main.py and infra changed."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/control-plane-dashboard"
+  at: "2026-10-31T20:27:14Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for dashboard, process_logging, per-process, LoopWatchdog, log-based and lifespan: no passage describes the changed startup lines or a monitoring page. The bodies were not read."
+  details: "Control plane dashboard (2026-10-31): named only because main.py and infra changed."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/control-plane-dashboard"
+  at: "2026-10-31T20:27:14Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for dashboard, process_logging, per-process, LoopWatchdog, log-based and lifespan: no passage describes the changed startup lines or a monitoring page. The bodies were not read."
+  details: "Control plane dashboard (2026-10-31): named only because main.py and infra changed."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/control-plane-dashboard"
+  at: "2026-10-31T20:27:14Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for dashboard, process_logging, per-process, LoopWatchdog, log-based and lifespan: no passage describes the changed startup lines or a monitoring page. The bodies were not read."
+  details: "Control plane dashboard (2026-10-31): named only because main.py and infra changed."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/control-plane-dashboard"
+  at: "2026-10-31T20:27:14Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for dashboard, process_logging, per-process, LoopWatchdog, log-based and lifespan: no passage describes the changed startup lines or a monitoring page. The bodies were not read."
+  details: "Control plane dashboard (2026-10-31): named only because main.py and infra changed."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/control-plane-dashboard"
+  at: "2026-10-31T20:27:14Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for dashboard, process_logging, per-process, LoopWatchdog, log-based and lifespan: no passage describes the changed startup lines or a monitoring page. The bodies were not read."
+  details: "Control plane dashboard (2026-10-31): named only because main.py and infra changed."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/control-plane-dashboard"
+  at: "2026-10-31T20:27:14Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for dashboard, process_logging, per-process, LoopWatchdog, log-based and lifespan: no passage describes the changed startup lines or a monitoring page. The bodies were not read."
+  details: "Control plane dashboard (2026-10-31): named only because main.py and infra changed."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/control-plane-dashboard"
+  at: "2026-10-31T20:27:14Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for dashboard, process_logging, per-process, LoopWatchdog, log-based and lifespan: no passage describes the changed startup lines or a monitoring page. The bodies were not read."
+  details: "Control plane dashboard (2026-10-31): named only because main.py and infra changed."
