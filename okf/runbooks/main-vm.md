@@ -836,6 +836,12 @@ Every alert in `infra/control-plane/dev` emails the "GE dev alerts" channel, who
 - **ge-dev-pg memory above 90%** (2026-10-28): Cloud SQL's `memory/utilization` above 90% for 10 minutes. It replaced the 300-connection alert, which could not fire before memory ran out near 200 backends. See [Memory](#memory).
 - **ge-dev-pg sessions waiting on locks** (2026-10-28): 10 or more client sessions waiting on a lock for 10 minutes, from Cloud SQL's `backends_in_wait` metric. See [Lock pile-ups](#lock-pile-ups).
 
+### Dashboard
+
+`google_monitoring_dashboard.control_plane` in `infra/control-plane/dev/dashboard.tf` is the "GE control plane" page in Cloud Monitoring, under Dashboards. It charts main VM CPU and memory, CPU by process, workflow stalls, job failures by reason, the uptime checks, and Cloud SQL CPU, memory and connections. A new chart is one row in `local.dashboard_charts`.
+
+CPU by process reads the `process_cpu percent=` line that `ge_core.process_logging.start_cpu_line` writes once a minute in the API and every worker process, where 100 is one full core. `identity-sync` is a shell loop and writes none. Workflow stalls counts Temporal's `Workflow task exceeded` and `workflow didn't yield` lines.
+
 ### Memory
 
 The memory alert means Postgres is close to the point where Cloud SQL kills it, which drops every session on the instance at once: the VM's API and worker, Temporal and Zero. Memory follows the number of backends, about 15 to 25 MB each under production queries; at 8 GiB the 2026-10-27 kill came near 200 backends, and the instance was raised to 13 GiB (`db-custom-2-13312`) the next day. Two shapes reached the limit that week: leaked sessions piling up (see Lock pile-ups), and two bursts on 2026-10-27, at 1:40 and 2:30 PM ET, when the `ge` database went from about 42 to 240 connections for under 20 minutes; `log_connections` is off and most connections carry no `application_name`, so the bursts' source is not known. When it fires, count sessions by `usename`, `client_addr` and `state` in `pg_stat_activity` through the application connector and end leaked holders as below. If memory stays high with no leak, raise `tier` in `dev.auto.tfvars`; the next step, `db-custom-4-16384` (16 GiB), costs about $75 a month more, and a tier change restarts the instance.

@@ -131,7 +131,7 @@ from ge_core.adapters.factory import build_object_storage, build_services
 from ge_core.adapters.model_catalogs import build_model_catalog_service
 from ge_core.adapters.oidc_identity import workos_provider
 from ge_core.config import get_settings
-from ge_core.process_logging import configure_process_logging
+from ge_core.process_logging import configure_process_logging, start_cpu_line
 
 logger = logging.getLogger(__name__)
 # WARNING keeps today's volume (Python's last-resort handler level) and adds the level
@@ -236,6 +236,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     warm_tasks = []
     live_tasks = []
     listener = None
+    cpu_line = start_cpu_line()
     try:
         # Cold trace restores must not occupy authoring and execution slots.
         artifact_storage = build_object_storage(core_settings)
@@ -293,6 +294,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         )
         yield
     finally:
+        cpu_line.set()
         set_dispatcher_waker(None)
         set_rebuild_starter(None)
         set_score_drain_starter(None)
