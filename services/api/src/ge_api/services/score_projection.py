@@ -44,6 +44,7 @@ from ge_api.services.retained_metrics import (
 from ge_api.services.reward_policy import PREFERRED_REWARD_DIMENSION
 from ge_api.services.reward_rules import display_reward, reward_rows
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
+from ge_api.services.score_drain import can_drain, request_score_drain
 from ge_api.services.trace_metrics import current_projection, revision_of
 from ge_api.services.trace_tool_metrics import TOOL_CLASSES
 from ge_api.services.trial_policy import (
@@ -642,9 +643,15 @@ async def _holds_a_trial(session: AsyncSession, rows: Sequence[Any]) -> bool:
     )
 
 
+def _is_bulk(queued: Sequence[Any]) -> bool:
+    """Whether these rows span several families, which the drain projects later."""
+    return len({(row.task_org, row.task_name) for row in queued}) > 1
+
+
 async def project_pending(session: AsyncSession) -> None:
     """Project the changes this transaction queued, with any earlier rows left for the
-    same families; a failure marks its rows instead of failing the caller's commit."""
+    same families; a failure marks its rows instead of failing the caller's commit. A
+    bulk change leaves its rows for the drain, unless it removes or hides data."""
     # `before_commit` runs before the commit's own flush, so pending writes go first.
     await session.flush()
     xact = await session.scalar(sa.select(sa.func.txid_current_if_assigned()))
@@ -662,8 +669,12 @@ async def project_pending(session: AsyncSession) -> None:
             )
         )
     ).all()
-    if queued:
-        await drain(session, queued)
+    if not queued:
+        return
+    if can_drain() and _is_bulk(queued) and not await _removes(session, queued):
+        request_score_drain(session)
+        return
+    await drain(session, queued)
 
 
 async def _dequeue(session: AsyncSession, ids: Sequence[int]) -> None:
@@ -747,14 +758,47 @@ QUEUE_COLUMNS = (
 # code-version hash was withdrawn by the principal (2026-10-22); after a projector,
 # TOOL_CLASSES or registry edit, run `ge-ingest score-projection-check --requeue`.
 async def project_queued(sessions: async_sessionmaker[AsyncSession]) -> int:
-    """Project every queue row a past transaction left, one family per commit, marking
-    the boards each changes; returns families done."""
+    """Project every queue row, failed ones too, then backfill stored pages once; runs
+    at the score worker's start; returns families done."""
+    done = await _project_families(sessions, retry_failed=True)
+    # Boards stored before leaderboard pages gain theirs, once, without a score change.
+    from ge_api.services.analyze_stats import backfill_stored_pages
+
+    backfilled = await backfill_stored_pages(sessions)
+    logger.info("backfilled stored pages pages=%d", backfilled)
+    return done
+
+
+async def drain_queued(sessions: async_sessionmaker[AsyncSession]) -> int:
+    """Project the changes waiting in the queue, leaving failed rows for their family's
+    next change; returns families done."""
+    return await _project_families(sessions, retry_failed=False)
+
+
+async def queue_waits(sessions: async_sessionmaker[AsyncSession]) -> bool:
+    """Whether a change waits in the queue, its projection not yet tried."""
+    async with sessions() as session:
+        return bool(
+            await session.scalar(
+                sa.select(sa.exists().where(ScoreRefreshQueue.failed_at.is_(None)))
+            )
+        )
+
+
+async def _project_families(
+    sessions: async_sessionmaker[AsyncSession], *, retry_failed: bool
+) -> int:
+    """Project queued families one per commit, marking the boards each changes; each
+    family's failed rows go along with its waiting ones; returns families done."""
+    waiting = sa.select(ScoreRefreshQueue.task_org, ScoreRefreshQueue.task_name)
+    if not retry_failed:
+        waiting = waiting.where(ScoreRefreshQueue.failed_at.is_(None))
     async with sessions() as session:
         families = (
             await session.execute(
-                sa.select(ScoreRefreshQueue.task_org, ScoreRefreshQueue.task_name)
-                .distinct()
-                .order_by(ScoreRefreshQueue.task_org, ScoreRefreshQueue.task_name)
+                waiting.distinct().order_by(
+                    ScoreRefreshQueue.task_org, ScoreRefreshQueue.task_name
+                )
             )
         ).all()
     failed = 0
@@ -769,22 +813,15 @@ async def project_queued(sessions: async_sessionmaker[AsyncSession]) -> int:
                 )
             ).all()
             failed += await drain(session, queued)
-    # Boards stored before leaderboard pages gain theirs, once, without a score change.
-    from ge_api.services.analyze_stats import backfill_stored_pages
-
-    backfilled = await backfill_stored_pages(sessions)
     logger.info(
-        "projected queued scores families=%d failed=%d pages=%d",
-        len(families) - failed,
-        failed,
-        backfilled,
+        "projected queued scores families=%d failed=%d", len(families) - failed, failed
     )
     return len(families) - failed
 
 
-# No background drainer backs this up: after `project_pending`'s flush a queue row
-# outlives its commit only when its projection failed (marked stale, retried by the
-# family's next change) or a migration or older release left it (`project_queued`).
+# A queue row outlives its commit when a bulk change left it for the drain, when its
+# projection failed (marked stale, retried by the family's next change), or when a
+# migration or older release left it (`project_queued`).
 def project_on_commit(sync_session: Session) -> None:
     """`before_commit` listener: project an async session's queued changes inside the
     transaction about to commit; a savepoint release fires it too and is skipped."""

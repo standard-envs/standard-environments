@@ -318,6 +318,18 @@ class TemporalDatasetWorkflowClient(RunnerPublicationClient):
             id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
         )
 
+    async def start_score_drain(self) -> None:
+        """Start the score drain on its own queue; asking while one runs joins it, so
+        any number of commits cost one drain."""
+        client = await self._client()
+        await client.start_workflow(
+            "ScoreDrainWorkflow",
+            {},
+            id=self._settings.score_drain_workflow_id,
+            task_queue=self._settings.score_task_queue,
+            id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
+        )
+
     async def wake_dispatcher(self) -> None:
         """Ask the job dispatcher for a pass now (a row was added or changed)."""
         client = await self._client()

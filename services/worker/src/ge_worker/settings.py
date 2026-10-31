@@ -50,12 +50,13 @@ class WorkerSettings(BaseSettings):
     #: Reviewed MCP components mounted into this worker deployment.
     mcp_catalog_root: Path = Field(default_factory=default_mcp_catalog_root)
 
-    #: Task queues this process serves (`main`); one process may serve all four.
-    serves: list[Literal["shared", "host", "control", "imports"]] = [
+    #: Task queues this process serves (`main`); one process may serve all five.
+    serves: list[Literal["shared", "host", "control", "imports", "scores"]] = [
         "shared",
         "host",
         "control",
         "imports",
+        "scores",
     ]
     #: How often a launched job's runtime status is read by its poll activity.
     poll_interval_seconds: float = Field(default=10.0, gt=0)

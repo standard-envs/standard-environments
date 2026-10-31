@@ -26,7 +26,11 @@ def _provisioned_namespace() -> str:
 
 def test_temporal_clients_use_the_provisioned_namespace_and_their_own_pair() -> None:
     services = _services()
-    for name, pair in (("api", "main-api"), ("worker", "main-worker")):
+    for name, pair in (
+        ("api", "main-api"),
+        ("worker", "main-worker"),
+        ("score-worker", "main-worker"),
+    ):
         environment = services[name]["environment"]
         assert environment["GE_TEMPORAL__NAMESPACE"] == _provisioned_namespace()
         assert environment["GE_TEMPORAL__TLS_SERVER_NAME"] == "ge-temporal"
@@ -40,6 +44,7 @@ def test_the_vm_runs_no_temporal_server_orchestrator_or_caddy() -> None:
     assert set(_services()) == {
         "api",
         "worker",
+        "score-worker",
         "identity-sync",
         "web",
     }
@@ -127,7 +132,7 @@ def test_no_service_mounts_or_names_an_aws_key() -> None:
 def test_every_database_client_opens_cloud_sql_in_process() -> None:
     """No proxy socket: each client gets the release's instance and logs in itself."""
     services = _services()
-    for name in ("api", "worker", "identity-sync"):
+    for name in ("api", "worker", "score-worker", "identity-sync"):
         service = services[name]
         assert service["environment"]["GE_API_CLOUD_SQL_INSTANCE"] == (
             "${GE_CLOUD_SQL_INSTANCE:?set in deploy.env}"
@@ -164,6 +169,13 @@ def test_publication_trust_mount_is_public_only_and_read_only() -> None:
             "runner-publication-private.pem" not in str(volume)
             for volume in service["volumes"]
         )
+
+
+def test_the_score_worker_serves_one_queue_and_holds_no_signing_key() -> None:
+    """Rescoring has its own process, with nothing the job worker signs with."""
+    service = _services()["score-worker"]
+    assert service["environment"]["GE_WORKER_SERVES"] == '["scores"]'
+    assert all("runner-admission" not in str(volume) for volume in service["volumes"])
 
 
 def test_build_admission_private_key_is_worker_only_and_read_only() -> None:
@@ -227,7 +239,7 @@ def test_no_service_binds_a_host_data_path() -> None:
 def test_each_control_plane_service_writes_only_capped_memory() -> None:
     """api, worker and identity-sync each get one tmpfs at the scratch folder: capped,
     private to the image's user, and gone with the container."""
-    for name in ("api", "worker", "identity-sync"):
+    for name in ("api", "worker", "score-worker", "identity-sync"):
         (mount,) = _services()[name]["tmpfs"]
         target, _, raw = mount.partition(":")
         options = dict(option.partition("=")[::2] for option in raw.split(","))
@@ -241,7 +253,7 @@ def test_each_control_plane_service_writes_only_capped_memory() -> None:
 def test_a_control_plane_container_can_write_nowhere_else() -> None:
     """The root filesystem is read-only, so a write outside the tmpfs fails, and
     `TMPDIR` sends library temp files to the tmpfs (a read-only root has no `/tmp`)."""
-    for name in ("api", "worker", "identity-sync"):
+    for name in ("api", "worker", "score-worker", "identity-sync"):
         service = _services()[name]
         assert service["read_only"] is True, name
         assert service["environment"]["TMPDIR"] == SCRATCH, name
@@ -250,7 +262,7 @@ def test_a_control_plane_container_can_write_nowhere_else() -> None:
 def test_the_data_dir_is_the_scratch_folder() -> None:
     """Compose sets `GE_DATA_DIR` to the tmpfs it mounts, in one file, and the secret's
     template does not: a value there could name a folder no container has."""
-    for name in ("api", "worker", "identity-sync"):
+    for name in ("api", "worker", "score-worker", "identity-sync"):
         assert _services()[name]["environment"]["GE_DATA_DIR"] == SCRATCH, name
     template = (COMPOSE.parent / "env.example").read_text().splitlines()
 

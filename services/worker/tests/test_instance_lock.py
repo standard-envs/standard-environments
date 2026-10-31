@@ -232,6 +232,7 @@ def test_only_the_host_queue_is_locked(tmp_path: Path) -> None:
         "host": "ge-runs-local-beast",
         "control": "ge-runs-control",
         "imports": "ge-repo-imports",
+        "scores": "ge-scores",
     }
     assert worker_main.locked_queues(queues) == ["ge-runs-local-beast"]
     assert worker_main.served_queues(

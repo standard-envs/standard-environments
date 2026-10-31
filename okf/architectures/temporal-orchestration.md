@@ -356,11 +356,13 @@ the worker with the reason it is allowed.
 | `ge-runs.<deployment>` | workflows and activities for `shared` lanes (gcpbatch) | any worker of that deployment |
 | `ge-runs-local-<id>` | workflows and activities for `host` lanes (docker, gke) | the worker on that host |
 | `ge-runs-control.<deployment>` | that deployment's dispatcher, housekeeping workflows and their activities | one process per deployment (control lease) |
+| `ge-scores.<deployment>` | the score drain workflow and its pass | the `score-worker` container on the main VM, or any process serving `scores` |
 | `ge-dataset-publish` | dataset workflows, image publication and retained signed receipt storage | catalog worker, without a private signing key |
 | `ge-runner-images` | runner-image workflow and signing build activity | dedicated trusted runner-build worker |
 
-`Settings.job_temporal` (`TemporalSettings.for_deployment`) derives the shared and
-control queues and the dispatcher id from `Settings.deployment`, and each
+`Settings.job_temporal` (`TemporalSettings.for_deployment`) derives the shared,
+control and score queues, the dispatcher id and the score drain id from
+`Settings.deployment`, and each
 housekeeping Schedule is `<sweep>.<deployment>`, so any number of stacks (ten
 developers and prod) can share one namespace with every run, pass and sweep kept
 to its own stack; a startup deletes only its own stale Schedules and the

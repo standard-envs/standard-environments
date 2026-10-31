@@ -272,7 +272,9 @@ class TemporalSettings(BaseModel):
                 "run_task_queue": f"{self.run_task_queue}.{deployment}",
                 "control_task_queue": f"{self.control_task_queue}.{deployment}",
                 "import_task_queue": f"{self.import_task_queue}.{deployment}",
+                "score_task_queue": f"{self.score_task_queue}.{deployment}",
                 "dispatcher_workflow_id": f"{self.dispatcher_workflow_id}.{deployment}",
+                "score_drain_workflow_id": f"{self.score_drain_workflow_id}.{deployment}",
             }
         )
 
@@ -283,9 +285,12 @@ class TemporalSettings(BaseModel):
     control_task_queue: str = "ge-runs-control"
     #: Repository imports, apart from the control queue so they never take its slots.
     import_task_queue: str = "ge-repo-imports"
+    #: The score drain, apart from the control queue so rescoring never starves dispatch.
+    score_task_queue: str = "ge-scores"
     #: Host-lane jobs' queue on this host; unset derives one kept in the work dir.
     local_task_queue: str | None = None
     dispatcher_workflow_id: str = "job-dispatcher"
+    score_drain_workflow_id: str = "score-drain"
     dataset_task_queue: str = "ge-dataset-publish"
     runner_image_task_queue: str = Field(default="ge-runner-images", min_length=1)
     # Off by default: auto image publish runs a dataset's build.sh on the build

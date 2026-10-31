@@ -143,6 +143,8 @@ from ge_api.services.sandbox import (
     local_image_references,
     registry_image_map,
 )
+from ge_api.services.score_drain import ask_score_drain
+from ge_api.services.score_projection import queue_waits
 from ge_api.services.skill_refinement import (
     collect_finished,
     uncollected_refinements,
@@ -6165,6 +6167,14 @@ class JobService:
             indexed = await self._index_task_runtime(session)
             await session.commit()
             return indexed
+
+    async def ask_for_score_drain(self) -> int:
+        """One `score-drain-ask` pass: start the drain when changes wait, so a start
+        lost after a commit costs minutes; the asks made."""
+        if not await queue_waits(self._sessionmaker):
+            return 0
+        await ask_score_drain()
+        return 1
 
     async def register_completed_rounds(self) -> int:
         """Give each newly complete community round a stored id; record changed ones."""

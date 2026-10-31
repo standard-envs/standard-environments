@@ -88,6 +88,22 @@ services:
           create_host_path: false
     command: [python, -m, ge_worker.main]
 
+  # The score drain in its own process, so rescoring never starves the dispatcher.
+  score-worker:
+    <<: *control-plane
+    environment:
+      <<: *temporal
+      GE_WORKER_SERVES: '["scores"]'
+    volumes:
+      - /etc/ge/temporal/main-worker:/etc/ge/temporal:ro
+      - type: bind
+        source: /etc/ge/runner-publications
+        target: /etc/ge/runner-publications
+        read_only: true
+        bind:
+          create_host_path: false
+    command: [python, -m, ge_worker.main]
+
   # A failed pass logs and waits for the next; People shows the sync as stale.
   identity-sync:
     <<: *control-plane
