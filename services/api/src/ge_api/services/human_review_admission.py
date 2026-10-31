@@ -14,6 +14,9 @@ from ge_api.db.tables.human_reviews import (
     HumanReviewPreparation,
     HumanReviewReadReservation,
 )
+from ge_api.services.async_owned_work import (
+    complete_owned_work as complete_owned_work,
+)
 
 MAX_ACTIVE_PREPARATIONS = 4
 MAX_PRINCIPAL_PREPARATIONS = 1
@@ -37,23 +40,6 @@ def _orphaned_reservations(
 def orphaned_preparations() -> sa.sql.elements.TextClause:
     """Preserve the preparation-specific predicate for existing operational callers."""
     return _orphaned_reservations(HumanReviewPreparation)
-
-
-async def complete_owned_work[T](task: asyncio.Task[T]) -> T:
-    """Drain owned work before cancellation can release its resource reservation."""
-    try:
-        return await asyncio.shield(task)
-    except asyncio.CancelledError:
-        while not task.done():
-            try:
-                await asyncio.shield(task)
-            except asyncio.CancelledError:
-                continue
-            except Exception:
-                break
-        if task.done() and not task.cancelled():
-            task.exception()
-        raise
 
 
 @asynccontextmanager

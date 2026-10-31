@@ -5,8 +5,8 @@ import os
 import stat
 
 import pytest
+from human_review_artifact_fixtures import bundle, descriptor, resolved
 from starlette.responses import JSONResponse
-from test_human_review_artifacts import bundle, descriptor, resolved
 
 from ge_api.services import human_review_delivery as delivery
 from ge_api.services.human_review_artifacts import prepare_review_artifacts

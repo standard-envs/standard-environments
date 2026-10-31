@@ -572,33 +572,40 @@ async def read_group_human_reviews(
         for row in await _inventory_rows(session, group):
             if row[0].task_id in unprepared_rows:
                 unprepared_rows[row[0].task_id].append(row)
-    return dict(
-        group_id=str(group_id),
-        can_review=writable,
-        tasks=[
+    tasks = []
+    for task, collection, count, revision in rows:
+        eligible_count = 0
+        if collection:
+            state = collection.state
+            if collection.state == "ready":
+                eligible_count = count or 0
+            else:
+                eligible_count = sum(
+                    item["state"] == "eligible" for item in collection.coverage
+                )
+        elif task.review_snapshot is not None:
+            if _settled(group, unprepared_rows[task.task_id]):
+                state = "awaiting_preparation"
+            else:
+                state = "collecting_runs"
+        else:
+            state = "unsupported"
+        tasks.append(
             dict(
                 task_id=str(task.task_id),
                 supported=task.review_snapshot is not None,
-                state=collection.state
-                if collection
-                else "awaiting_preparation"
-                if task.review_snapshot is not None
-                and _settled(group, unprepared_rows[task.task_id])
-                else "collecting_runs"
-                if task.review_snapshot is not None
-                else "unsupported",
+                state=state,
                 intended_count=group.target_count,
-                eligible_count=(count or 0)
-                if collection and collection.state == "ready"
-                else sum(item["state"] == "eligible" for item in collection.coverage)
-                if collection
-                else 0,
+                eligible_count=eligible_count,
                 unavailable_count=_unavailable_count(collection.coverage)
                 if collection
                 else 0,
                 reviewed=bool(revision),
                 coverage=_blind_coverage(collection.coverage) if collection else [],
             )
-            for task, collection, count, revision in rows
-        ],
+        )
+    return dict(
+        group_id=str(group_id),
+        can_review=writable,
+        tasks=tasks,
     )

@@ -1,0 +1,28 @@
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "codex/repo-preference-ui-r5"
+  at: "2026-10-31T03:44:15Z"
+  kind: reread
+  status: warning
+  method: "Read both note bodies and compared their claims with human_review_artifacts.py preparation and imports, human_review_renderer.py budget and serialization, human_review_contract.py, human_review_admission.py, human_review_execution.py, async_owned_work.py, human_review_reads.py, machine_measure_roles.py, dataset_leaderboard.py, the public-role result test, and R5 renderer RESULTS, test-preservation and import-direction evidence. No candidate runtime, pytest, application imports, mypy, database, migration, browser, provider or CLI trial ran."
+  details: "Notes now describe the renderer boundary and shared UTF-8 display budget, shared cancellation helper, unchanged batched readiness states and counts, and public result role and quality behavior. The original 59dd cap regression is validated; candidate runtime verification remains pending."
+- note: "okf/architectures/repository-human-review.md"
+  by: "codex/repo-preference-ui-r5"
+  at: "2026-10-31T03:44:15Z"
+  kind: reread
+  status: warning
+  method: "Read both note bodies and compared their claims with human_review_artifacts.py preparation and imports, human_review_renderer.py budget and serialization, human_review_contract.py, human_review_admission.py, human_review_execution.py, async_owned_work.py, human_review_reads.py, machine_measure_roles.py, dataset_leaderboard.py, the public-role result test, and R5 renderer RESULTS, test-preservation and import-direction evidence. No candidate runtime, pytest, application imports, mypy, database, migration, browser, provider or CLI trial ran."
+  details: "Notes now describe the renderer boundary and shared UTF-8 display budget, shared cancellation helper, unchanged batched readiness states and counts, and public result role and quality behavior. The original 59dd cap regression is validated; candidate runtime verification remains pending."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "codex/repo-preference-ui-r5"
+  at: "2026-10-31T03:47:01Z"
+  kind: reread
+  status: warning
+  method: "Re-read both architecture note bodies against human_review_artifacts.py preparation and imports, human_review_renderer.py shared budget and serialization, human_review_contract.py, human_review_admission.py, human_review_execution.py, async_owned_work.py, human_review_reads.py, machine_measure_roles.py, dataset_leaderboard.py and the public-role result test. Read R5 renderer RESULTS, test-preservation, import-direction, parity-fixture plan and the original 59dd regression log. No candidate runtime, pytest, app imports, mypy, database, migration, browser, provider or CLI trial ran."
+  details: "The notes now describe the renderer boundary and 64 MiB shared UTF-8 display budget, helper ownership, unchanged readiness states/counts and public role/quality results. Original 59dd cap failure is validated; candidate payload parity and runtime remain pending. The historical 60% loop-lag goal remains failed and separate from the output bound."
+- note: "okf/architectures/repository-human-review.md"
+  by: "codex/repo-preference-ui-r5"
+  at: "2026-10-31T03:47:01Z"
+  kind: reread
+  status: warning
+  method: "Re-read both architecture note bodies against human_review_artifacts.py preparation and imports, human_review_renderer.py shared budget and serialization, human_review_contract.py, human_review_admission.py, human_review_execution.py, async_owned_work.py, human_review_reads.py, machine_measure_roles.py, dataset_leaderboard.py and the public-role result test. Read R5 renderer RESULTS, test-preservation, import-direction, parity-fixture plan and the original 59dd regression log. No candidate runtime, pytest, app imports, mypy, database, migration, browser, provider or CLI trial ran."
+  details: "The notes now describe the renderer boundary and 64 MiB shared UTF-8 display budget, helper ownership, unchanged readiness states/counts and public role/quality results. Original 59dd cap failure is validated; candidate payload parity and runtime remain pending. The historical 60% loop-lag goal remains failed and separate from the output bound."

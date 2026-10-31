@@ -10,10 +10,15 @@ sources:
 depends_on: []
 covers:
   - "services/api/src/ge_api/services/human_review_artifacts.py"
+  - "services/api/src/ge_api/services/human_review_renderer.py"
   - "services/api/src/ge_api/services/human_review_images.py"
   - "services/api/src/ge_api/services/human_review_execution.py"
   - "services/api/src/ge_api/services/human_review_contract.py"
   - "services/api/tests/test_human_review_artifacts.py"
+  - "services/api/tests/test_human_review_renderer.py"
+  - "services/api/tests/test_human_review_assets.py"
+  - "services/api/tests/test_human_review_artifact_lifecycle.py"
+  - "services/api/tests/human_review_artifact_fixtures.py"
 ---
 
 `prepare_trial_review_artifacts` uses the existing trial authorization and retained-tree
@@ -26,6 +31,16 @@ begins before closing the request session, so cancellation or failure during tha
 also drains the retained reference exactly once. The dependency-free contract module
 owns the shared refusal type and input limits; artifact preparation passes its current
 limits to metadata preflight. Execution never imports the renderer.
+
+The artifact service owns retained reads, final-boundary and provenance checks,
+preparation orchestration, payload models and evidence hashes. `human_review_renderer.py`
+owns passive HTML, CSS, SVG and raster reconstruction plus document and redline output.
+It receives scrubbed evidence through a structural protocol and records transformed
+bytes through that evidence owner. It imports the neutral contract, image parser and
+ge-core packages. Artifact storage, execution, SQLAlchemy and API orchestration remain
+outside the renderer. Artifacts imports the renderer entrypoint, CSP and policy version
+and re-exports the existing policy-version name. `human_review_contract.py` owns `review_relative_path`
+and the shared refusal and input limits used by both artifact reading and rendering.
 
 The native sealed `result.json` supplies execution order. The final recorded step must
 have executed an agent; a later invalid or unexecuted boundary refuses preparation instead
@@ -75,8 +90,24 @@ are sanitized or checked, scrubbed and embedded. Raster bytes whose scrubbing ch
 refuse display. Relative traversal, remote fonts, authored data SVG and CSS URL assets are
 unsupported and visibly removed. Animated PNG/GIF/WebP, ambiguous frame headers and
 truncated containers refuse preparation. Static PNG/GIF/JPEG/WebP canvas headers are
-checked before embedding without decompressing pixels. Media groups and common layout properties survive;
-unsupported CSS is reported rather than claimed visually identical.
+checked before embedding without decompressing pixels. Media groups and common layout
+properties survive; unsupported CSS is reported rather than claimed visually identical.
+
+One `_DisplayBudget` enforces the 64 MiB display cap across all three final documents
+in each preparation. It reserves fixed CSP/document wrappers and the redline `<pre>` wrapper before parsing. Each body
+fragment, escaped attribute and text, title, repeated asset URI, redline fragment and
+newline consumes the same UTF-8 byte allowance. Escaped text and attributes are sized
+before escaping and emitted in slices of at most 8,192 source characters. Unified-diff
+lines stream through the charged emitter rather than being joined into a complete
+redline first. Sanitized linked and inline CSS consumes the same allowance when emitted.
+Raster data URIs preflight their exact base64 size; SVG parsing gets
+scratch capacity derived from the parent's remaining allowance, and the finished SVG
+URI is charged once when emitted in the outer document. Repeated asset references each
+consume output bytes, while the raster pixel ledger deduplicates source digests. An
+overflow refuses the complete result; output is never truncated. Inputs that fit retain
+their document bytes and raw, scrubbed, display and policy hashes. The budget bounds accepted rendered output; it does not cap peak process memory. Raw
+and scrubbed sources, text projections, CSS/JSON transformations, scratch buffers and
+final joins may coexist.
 
 Prepared documents contain a deny-by-default CSP and no-referrer metadata and must be
 assigned only to an iframe `srcdoc` with an empty `sandbox` attribute. Never navigate to
@@ -110,11 +141,14 @@ claim. Focused tests use unchanged checked-in native single/two-step execution r
 and the current Harbor collection writer against local and CLI-shaped CAS trees.
 Direct inspection also prepared unchanged retained native oracle article and six-step
 landing results, resolving their final `author` and `r1-revise` boundaries respectively.
-Those oracle outputs establish artifact mapping, not a genuine model comparison.
+Those oracle outputs establish artifact mapping; no genuine model comparison is present.
 One admitted collection has a shared 128 MiB retained-input budget across candidates,
 including failed reads. Exhaustion refuses the preparation rather than freezing a
 subset as if the remaining candidates were invalid. The same refusal applies to any
 per-file, source, display or parser limit, including policy rebuilds. Admission and coalescing are
 described in [repository human review](repository-human-review.md).
 Browser sandbox/network acceptance, remote lane publication and complete authorized CLI
-import acceptance remain required before public activation.
+import acceptance remain required before public activation. The R5 cap regression
+reproduced on original `59dd42c` with 8,414 emitted bytes under an 8,192-byte scaled
+cap. R4 checks retain their recorded source boundary; frozen candidate runtime
+verification remains pending.

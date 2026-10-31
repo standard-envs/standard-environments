@@ -6,6 +6,9 @@ from contextvars import ContextVar
 from pathlib import PurePosixPath
 from threading import Lock
 
+from ge_api.services.async_owned_work import (
+    complete_owned_work as complete_owned_work,
+)
 from ge_api.services.human_review_contract import MAX_COHORT_BYTES as MAX_COHORT_BYTES
 from ge_api.services.human_review_contract import (
     MAX_FILE_BYTES,
@@ -36,23 +39,6 @@ class PreparationBudget:
 preparation_budget: ContextVar[PreparationBudget | None] = ContextVar(
     "human_review_preparation_budget", default=None
 )
-
-
-async def complete_owned_work[T](task: asyncio.Task[T]) -> T:
-    """Drain owned work before cancellation can release its retained resources."""
-    try:
-        return await asyncio.shield(task)
-    except asyncio.CancelledError:
-        while not task.done():
-            try:
-                await asyncio.shield(task)
-            except asyncio.CancelledError:
-                continue
-            except Exception:
-                break
-        if task.done() and not task.cancelled():
-            task.exception()
-        raise
 
 
 async def prepare_in_thread[T](prepare: Callable[[], T]) -> T:

@@ -9,6 +9,10 @@ sources:
   - resource: "services/api/src/ge_api/services/human_reviews.py"
   - resource: "services/api/src/ge_api/services/human_review_admission.py"
   - resource: "services/api/src/ge_api/services/human_review_execution.py"
+  - resource: "services/api/src/ge_api/services/human_review_reads.py"
+  - resource: "services/api/src/ge_api/services/async_owned_work.py"
+  - resource: "services/api/src/ge_api/services/machine_measure_roles.py"
+  - resource: "services/api/src/ge_api/services/dataset_leaderboard.py"
   - resource: "services/api/src/ge_api/routers/human_reviews.py"
   - resource: "services/api/src/ge_api/db/tables/human_reviews.py"
   - resource: "services/worker/src/ge_worker/human_reviews.py"
@@ -16,10 +20,14 @@ covers:
   - "packages/ge-core/src/ge_core/human_review.py"
   - "services/api/src/ge_api/*human_review*"
   - "services/api/src/ge_api/services/human_review*"
+  - "services/api/src/ge_api/services/async_owned_work.py"
+  - "services/api/src/ge_api/services/machine_measure_roles.py"
+  - "services/api/src/ge_api/services/dataset_leaderboard.py"
   - "services/api/src/ge_api/db/tables/human_reviews.py"
   - "services/api/src/ge_api/routers/human_reviews.py"
   - "services/api/migrations/versions/20261030_human_reviews.py"
   - "services/worker/src/ge_worker/human_reviews.py"
+  - "services/api/tests/test_custom_benchmark_rounds_api.py"
   - "web/src/components/human-review*"
   - "web/src/data/human-reviews*"
   - "web/src/lib/use-human-review-events*"
@@ -56,6 +64,12 @@ The standalone capture is reserved for server-admitted jobs. Corpus ingestion
 strips it from uploaded configuration, and CLI dataset imports use a configuration
 allowlist. The role resolver excludes external submissions even if older retained
 configuration contains that key; it does not rewrite those historical records.
+
+Community rounds apply the public task and trial filters, including owner-only
+exclusion, and use the communal pool. Results retain each captured machine role and
+raw reward. Dataset quality averages reward only when every row has the `task_score`
+role. Execution-integrity rows remain in role coverage and do not contribute to the
+quality mean; legacy rows keep their numeric task-score quality.
 
 One refinement iteration is one group, with one execution per target and task.
 The preference path refuses repeated attempts; unrelated benchmarks retain repeat
@@ -132,9 +146,13 @@ per principal; a preparation also has a 128 MiB retained-input budget per cohort
 The dedicated reservation connection is committed and idle during I/O; no transaction
 lock spans a storage read. Reservations survive task/group deletion until the work
 drains. Admission reclaims disconnected backend owners, retaining uncertain/redacted
-backend identities rather than releasing live ownership. Cancellation drains executor
-work before closing its retained-storage reference, including cancellation while the
-request session is closing. A dependency-free contract supplies the shared artifact
+backend identities rather than releasing live ownership. Admission and execution use
+the same `complete_owned_work` helper from `async_owned_work.py` and re-export that
+name for existing callers. The helper shields owned work, drains it through repeated
+cancellation, consumes any completed task exception and then propagates caller
+cancellation. Cancellation therefore drains executor work before closing its retained
+storage reference, including cancellation while the request session is closing. A
+dependency-free contract supplies the shared artifact
 refusal and input limits. Missing required entries are
 detected from retained metadata before bulk document reads.
 Every resource-limit failure aborts initial preparation or a policy rebuild, leaving
@@ -164,6 +182,9 @@ Before a collection exists, group and task reads use the same current-slot
 inventory and settlement rule. The group read fetches that inventory once for all
 unprepared supported tasks. Missing slots, nonterminal jobs and pending automatic
 replacements report `collecting_runs`; settled slots report `awaiting_preparation`.
+An unsupported task reports `unsupported`. A ready collection counts persisted
+samples; a non-ready collection counts eligible entries in its coverage. The explicit
+branches preserve the existing state and count rules, authorization and task row order.
 These states follow each task's captured launch contract without per-task polling.
 
 Job finish triggers preparation after its execution transaction. One existing
