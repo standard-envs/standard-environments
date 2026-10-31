@@ -448,6 +448,20 @@ run "no_production_alerting_without_the_main_vm" {
   }
 }
 
+run "the_dashboard_sends_what_monitoring_keeps" {
+  command = plan
+
+  assert {
+    condition = alltrue([
+      for tile in jsondecode(google_monitoring_dashboard.control_plane["ge-dev-main"].dashboard_json).mosaicLayout.tiles :
+      lookup(tile, "xPos", 1) != 0
+      && lookup(tile, "yPos", 1) != 0
+      && tile.widget.xyChart.dataSets[0].targetAxis == "Y1"
+    ])
+    error_message = "Monitoring drops a zero position and adds the axis, so sending otherwise shows a diff on every plan."
+  }
+}
+
 run "the_dashboard_reads_the_lines_the_code_writes" {
   command = plan
 
