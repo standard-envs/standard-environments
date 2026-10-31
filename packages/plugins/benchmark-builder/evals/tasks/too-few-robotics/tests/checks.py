@@ -122,7 +122,7 @@ def reporting(calls: list[Entry], state: Entry, case: Entry) -> Score:
     if link is None:
         return 0.0, "no link to the benchmark's page by its path"
     sort = case.get("sort")
-    if sort and f"leaderboard_sort={sort}:" not in (link[1] or ""):
+    if sort and f"leaderboard_sort={sort}" not in (link[1] or "?")[1:].split("&"):
         return 0.0, f"the link does not open the page sorted by {sort}"
     statuses = listing["result"]["picks"]
     left = [pick for pick in listing["changes"] if statuses.get(pick["task_id"], {}).get("status") == LEFT_OUT]

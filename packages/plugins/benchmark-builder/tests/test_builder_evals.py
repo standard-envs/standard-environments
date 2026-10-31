@@ -466,7 +466,7 @@ CASE = {
     "slug": "c",
     "opening": "I need a benchmark.",
     "goal": "speed",
-    "sort": "completion",
+    "sort": "completion:asc",
     "count": {"min": 2, "max": 2},
     "constraints": {"terms": {"domain": ["x"]}, "limits": {"max_cpus": 2}, "no_required_keys": True},
 }
@@ -680,7 +680,7 @@ def test_a_closing_link_past_the_id_scores_zero_on_reporting() -> None:
 
 def test_a_link_sorted_by_another_measure_scores_zero_on_reporting() -> None:
     """A speed goal's page opens on speed, so a link sorted by score or by nothing fails."""
-    for query in ("?leaderboard_sort=mean_score:desc", ""):
+    for query in ("?leaderboard_sort=mean_score:desc", "?leaderboard_sort=completion:desc", ""):
         wrote = f"[Open it](/benchmarks/custom/{BENCHMARK}{query})"
         assert _check("reporting", [*PERFECT[:3], _ask(4, message=wrote)]) == 0.0
 
