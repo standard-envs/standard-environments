@@ -392,6 +392,13 @@ describe("the finish", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Publishing failed: group write refused");
   });
 
+  it("keeps an ended campaign's score provisional while its started tasks finish", async () => {
+    renderBoard(campaign({ status: "ended" }), [finished(0, 1), tile(1, { state: "running" })]);
+
+    expect(await screen.findByRole("region", { name: "Scoreboard" })).toHaveTextContent("provisional");
+    expect(screen.getByRole("region", { name: "Standings" })).toHaveTextContent("provisional");
+  });
+
   it("says an ended campaign does not publish", async () => {
     renderBoard(campaign({ status: "ended" }), [finished(0, 1)]);
 

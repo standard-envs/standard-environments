@@ -144,8 +144,8 @@ export interface CampaignLaunch {
   readonly submit: (run: SubmitRunGroupInput["run"], key: string) => Promise<void>;
 }
 
-/** Launches a benchmark's tasks, all or `taskSelection`, as one run group; remounts when
- * the source or user changes so a launch never carries over. */
+/** Launches a benchmark's tasks, all or `taskSelection`, as one run group, or a campaign's
+ * range in pieces; remounts when the source or user changes so a launch never carries over. */
 export function BenchmarkRunLauncher({
   source,
   devUserId,

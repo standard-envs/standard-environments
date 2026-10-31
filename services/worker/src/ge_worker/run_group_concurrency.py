@@ -50,8 +50,11 @@ def _group_jobs() -> sa.Subquery:
 
 
 def _cap_key(group_id: UUID, campaign_id: UUID | None, submitted_by: str) -> CapKey:
-    """The cap a group draws on: a campaign range launches in pieces, and all of one
-    person's pieces share the cap that person set."""
+    """The running total a group's cap is checked against: a campaign range launches
+    in pieces, so one person's capped groups in a campaign add up."""
+    # Review finding shown invalid: joins with different caps need no reconciling. A
+    # range's pieces carry one value, and a separate join checks the cap its person
+    # chose for it against this total; an uncapped join stays out, as it asked to.
     return group_id if campaign_id is None else (campaign_id, submitted_by)
 
 

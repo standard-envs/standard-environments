@@ -149,6 +149,8 @@ export function CampaignBoard({
   const isOpen = status === "open";
   const range = picked ?? nextOpenRange(tiles, taskTotal, FIRST_RANGE) ?? { first: 1, last: 1 };
   const running = tiles.filter((tile) => tile.state === "running").length;
+  // Ending a campaign lets its started tasks finish, so its score can still move.
+  const provisional = isOpen || running > 0;
   const outside = comparison.data?.outsideTrials ?? 0;
 
   /** Reread everything this viewer sees from the stored rows. */
@@ -177,7 +179,7 @@ export function CampaignBoard({
           finished={standing.finished}
           running={running}
           taskTotal={taskTotal}
-          provisional={isOpen}
+          provisional={provisional}
         />
         <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
           <section aria-label="Task grid" className="rounded-lg border border-border-soft bg-panel p-4">
@@ -197,7 +199,7 @@ export function CampaignBoard({
           <div className="flex min-w-0 flex-col gap-4">
             <CampaignStandings
               standing={standing}
-              provisional={isOpen}
+              provisional={provisional}
               loading={comparison.isPending}
             />
             {comparison.error ? (

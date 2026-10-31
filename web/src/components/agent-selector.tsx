@@ -727,7 +727,7 @@ function listingExpiresAt(record: ListingRecord): number | undefined {
   return Math.max(Math.min(...deadlines), window);
 }
 
-/** The option controls of a locked target sit in a disabled fieldset, so nothing calls this. */
+/** A locked target keeps its options: its fieldset blocks input, and this drops a default's effect. */
 function onLockedOption(): void {}
 
 function credentialRouteLabel(credential: Credential): string {
