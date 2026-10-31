@@ -1,0 +1,21 @@
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/feat-benchmark-builder-agent"
+  at: "2026-10-31T07:53:55Z"
+  kind: reread
+  status: pass
+  method: "Read the taxonomy filter and Benchmark discovery paragraphs against dataset_filters.py: taxonomy_match and task_text_match are the publication filter's predicates moved out unchanged, so no listing query changed. Did not re-read the rest of this note."
+  details: "One sentence: the builder's catalog search uses these predicates."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat-benchmark-builder-agent"
+  at: "2026-10-31T07:53:56Z"
+  kind: reread
+  status: pass
+  method: "Read the sentence on the declared_* limits against bundles.py and searched services/api, services/worker and ge-core for those column names: the submit path reads none of them. Did not re-read the rest of this note."
+  details: "No text changed here. Replaces the #1328 record, which carried the metering note's method and details; this note's change was the declared limits only."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/feat-benchmark-builder-agent"
+  at: "2026-10-31T07:53:57Z"
+  kind: reread
+  status: pass
+  method: "Read the sentence on the declared limits and instruction size against task_runtime.declared_limits and ge_core.bundle.admission_view: limits come from the view's task.toml, and the size from ManifestPath.stat with no file read. Did not re-read the rest of this note."
+  details: "No text changed here. Replaces the #1328 record, which carried the metering note's method and details; this note's change was the declared limits and the instruction size."
