@@ -199,6 +199,10 @@ async def _refuse_unsupported(
         raise CampaignRefused("a campaign cannot use a self-hosted judge")
     if run.credential_id is None:
         raise CampaignRefused("a campaign runs on your own API key or sign-in")
+    # Review finding shown invalid: this reads ownership, not a credential's health. The
+    # launch still refuses a dead one and its claims go back, which handles a mistake
+    # and is no rate limit: a healthy key churns the same rows by joining and giving
+    # back, and no incident asks for more.
     credential = await read_credential(
         session, credential_id=run.credential_id, user_id=principal.user_id
     )
