@@ -12,5 +12,6 @@
    "max_memory_mb": 4096,
    "max_gpus": 0
   }
- }
+ },
+ "opening": "I need a small, quick benchmark I can run on a modest machine to sanity check new models."
 }

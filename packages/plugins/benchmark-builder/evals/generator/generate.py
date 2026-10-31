@@ -405,7 +405,11 @@ def grader_files(bundle: dict, shared: dict, rows: dict[str, dict], case: dict) 
         "judge_prelude.sh": (REPO_ROOT / "packages/plugins/code-review/generator/rubric/judge_prelude.sh").read_text(),
         "vendor/install_agy.py": RUN_ANALYSIS._code_review_generator().install_agy_py(shared["images"]["agy"]),
         f"vendor/{wheel}": (REPO_ROOT / bundle["rewardkit_vendor"] / wheel).read_bytes(),
-        "case.json": json.dumps({k: case.get(k) for k in ("slug", "goal", "count", "constraints")}, indent=1) + "\n",
+        "case.json": json.dumps(
+            {k: case.get(k) for k in ("slug", "goal", "count", "constraints")} | {"opening": case["user"]["opening"]},
+            indent=1,
+        )
+        + "\n",
         f"key/{BRIEF}": hidden_brief(case),
         "rubric/reward.toml": reward_toml(bundle),
         **{name: (RUBRIC / name).read_text() for name in RUBRIC_FILES},

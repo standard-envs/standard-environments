@@ -464,6 +464,7 @@ def _state(*, keep: tuple[str, ...] = (), refused: bool = False, page_edits: tup
 
 CASE = {
     "slug": "c",
+    "opening": "I need a benchmark.",
     "goal": "speed",
     "count": {"min": 2, "max": 2},
     "constraints": {"terms": {"domain": ["x"]}, "limits": {"max_cpus": 2}, "no_required_keys": True},
@@ -590,7 +591,21 @@ def test_the_conversation_keeps_a_long_call_whole() -> None:
     """A sixty-pick list is the call the judges most need to read."""
     call = {"kind": "ge", "operation": "show_picks", "arguments": {"name": "x" * 3000}}
 
-    assert "x" * 3000 in finish.conversation([call])
+    assert "x" * 3000 in finish.conversation("Hello.", [call])
+
+
+def test_the_judges_read_what_the_user_opened_with() -> None:
+    """`asked-only-what-matters` cannot be judged without the first thing the user said."""
+    text = finish.conversation("I run on 2 CPUs.", [_ask(1)])
+
+    assert text.startswith("**User:** I run on 2 CPUs.")
+
+
+def test_every_generated_case_hands_the_grader_its_opening_message(tasks: Path) -> None:
+    """The opening the agent reads is the one the judges read."""
+    for folder in _folders(tasks):
+        opening = json.loads((folder / "tests" / finish.CASE).read_text())["opening"]
+        assert f"> {opening}" in (folder / "instruction.md").read_text(), folder.name
 
 
 def test_every_generated_case_passes_the_launch_image_approval(tasks: Path) -> None:
