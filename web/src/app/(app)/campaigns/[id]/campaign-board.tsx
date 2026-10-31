@@ -148,6 +148,9 @@ export function CampaignBoard({
   if (stored.error) {
     return <p role="alert" className="p-5 font-mono text-[11.5px] text-err">{stored.error.message}</p>;
   }
+  // Review finding shown invalid: a read landing in a revocation's millisecond ran while the
+  // viewer still had access, and the reread follows at once. Every replica read compares with
+  // `<`, and `<=` could hold this page on loading after a reread in that same millisecond.
   const reauthorizing = revoked !== undefined && stored.dataUpdatedAt < revoked;
   if (!stored.data || reauthorizing) return <p className="p-5 font-mono text-[11.5px] text-faint">loading…</p>;
 

@@ -395,6 +395,7 @@ export async function launchCampaignRange(input: {
           : await launchPiece(`${API_BASE_URL}/campaigns/${campaignId}/joins`, range);
       campaignId = reply.campaign_id;
       claimed += reply.claimed;
+      // A short piece means nothing is left: the server replaces rows it loses to a join.
       if (reply.claimed < CAMPAIGN_LAUNCH_TASKS || reply.last_ordinal >= input.toOrdinal) {
         return { campaignId, claimed };
       }

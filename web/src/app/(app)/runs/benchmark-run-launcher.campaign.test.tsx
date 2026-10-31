@@ -59,6 +59,7 @@ function credential(id: string, provider: string, overrides: Partial<Credential>
 
 /** One harness on the caller's own key, listing one more model than the campaign's. */
 function rosterRow(overrides: Partial<AgentRosterEntry> = {}): AgentRosterEntry {
+  /** A listed model under this id. */
   const model = (id: string) => ({
     providerModelId: id,
     harborModelName: `openrouter/${id}`,
