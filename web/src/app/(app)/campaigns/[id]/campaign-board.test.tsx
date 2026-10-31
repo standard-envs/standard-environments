@@ -392,6 +392,19 @@ describe("the finish", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Publishing failed: group write refused");
   });
 
+  it("does not call a standing final when the leaderboard row pools other trials", async () => {
+    renderBoard(
+      campaign({ status: "complete", publishedAt: 5 }),
+      [finished(0, 1), finished(1, 1)],
+      [run("other", 2, 0.5)],
+      { outsideTrials: 3 },
+    );
+
+    const banner = await screen.findByRole("region", { name: "On its own trials" });
+    await within(banner).findByText(/On its own trials: 1st of 2/);
+    expect(banner).not.toHaveTextContent("Final standing");
+  });
+
   it("keeps an ended campaign's score provisional while its started tasks finish", async () => {
     renderBoard(campaign({ status: "ended" }), [finished(0, 1), tile(1, { state: "running" })]);
 

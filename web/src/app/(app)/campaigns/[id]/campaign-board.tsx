@@ -38,8 +38,18 @@ function revokedAt(read: object | null | undefined): number | undefined {
 }
 
 /** The finish line: where the team landed, and whether it has reached the leaderboard. */
-function FinishBanner({ campaign, standing }: { campaign: Campaign; standing: CampaignStanding }) {
+function FinishBanner({
+  campaign,
+  standing,
+  outside,
+}: {
+  campaign: Campaign;
+  standing: CampaignStanding;
+  /** Other public trials of this setup, which pool with this campaign on the leaderboard. */
+  outside: number;
+}) {
   const { status, datasetId, publishedAt, publishError } = campaign;
+  const label = outside > 0 ? "On its own trials" : "Final standing";
   if (status === "open") return null;
   if (status === "ended") {
     return (
@@ -49,10 +59,10 @@ function FinishBanner({ campaign, standing }: { campaign: Campaign; standing: Ca
     );
   }
   return (
-    <section aria-label="Final standing" className="rounded-lg border border-ok/40 bg-ok-dim p-4 font-mono text-[12px] text-text">
+    <section aria-label={label} className="rounded-lg border border-ok/40 bg-ok-dim p-4 font-mono text-[12px] text-text">
       <p>
         Campaign complete.
-        {standing.position !== null ? ` Final standing: ${placeLabel(standing.position)} of ${standing.outOf}.` : ""}
+        {standing.position !== null ? ` ${label}: ${placeLabel(standing.position)} of ${standing.outOf}.` : ""}
       </p>
       {publishError ? (
         <p role="alert" className="mt-2 text-err">Publishing failed: {publishError}</p>
@@ -173,7 +183,7 @@ export function CampaignBoard({
               : " Its setup matches what you picked."}
           </p>
         ) : null}
-        <FinishBanner campaign={campaign} standing={standing} />
+        <FinishBanner campaign={campaign} standing={standing} outside={outside} />
         <CampaignScoreboard
           score={standing.score}
           finished={standing.finished}
