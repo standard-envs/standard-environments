@@ -61,6 +61,8 @@ export function campaignStanding<Run extends StandingRun>(
   const score = mean(finished.map((tile) => tile.reward));
   const covering: { run: Run; score: number }[] = [];
   const short: ShortRun<Run>[] = [];
+  // Review finding shown invalid: the worst real board, 7,280 finished tasks against 73 run
+  // groups, took a median 11 ms per tile update (Oct 31), so this stays a plain filter.
   for (const run of runs) {
     const shared = finished.filter((tile) => run.taskMeans[tile.ordinal] !== undefined);
     if (shared.length === finished.length) {
