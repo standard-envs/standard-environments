@@ -71,6 +71,16 @@ async def _native_cohort(
         sa.select(JobSubmission).where(JobSubmission.job_id.in_(job_ids))
     ):
         job.log_redaction_by_pattern = False
+        job.harbor_job_config = {
+            **job.harbor_job_config,
+            "agents": [
+                {
+                    **agent,
+                    "env": {**(agent.get("env") or {}), "FIXTURE_NOTE": _OPAQUE},
+                }
+                for agent in job.harbor_job_config["agents"]
+            ],
+        }
     trials = list(
         await session.scalars(sa.select(Trial).where(Trial.job_id.in_(job_ids)))
     )
@@ -102,7 +112,18 @@ async def _native_cohort(
         proof = json.loads(proof_path.read_bytes())
         proof["explanation"] = _AUTH_LEAF
         proof_path.write_bytes(json.dumps(proof).encode())
-        trial.evaluation_config = {"fixture_note": _OPAQUE}
+        config = trial.harbor_payload["config"]
+        agent = config["agent"]
+        trial.harbor_payload = {
+            **trial.harbor_payload,
+            "config": {
+                **config,
+                "agent": {
+                    **agent,
+                    "env": {**(agent.get("env") or {}), "FIXTURE_NOTE": _OPAQUE},
+                },
+            },
+        }
         sources[trial.trial_id] = resolved(directory)
     await session.commit()
 
@@ -605,7 +626,7 @@ async def test_regrade_preparation_scrubs_original_agent_and_current_grader_mate
         await ingest_bundle(
             session,
             bundle_storage,
-            cohorts.OWNER,
+            Principal(user_id=cohorts.OWNER, role=Role.CONTRIBUTOR),
             write_bundle(tmp_path / "source-task"),
         )
     ).task
