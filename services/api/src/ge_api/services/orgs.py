@@ -157,7 +157,7 @@ async def _claim(
                     sa.exists().where(
                         Task.org == org,
                         Task.contributor_id != user_id,
-                        # Only a fork's first version keeps lineage: ask the name.
+                        # Asked by name, so any version of a fork's line counts.
                         ~sa.exists().where(
                             forks.org == Task.org,
                             forks.name == Task.name,
