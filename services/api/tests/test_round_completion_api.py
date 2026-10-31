@@ -505,13 +505,10 @@ async def _newest_source_on(
     ids=["sign-in", "platform"],
 )
 async def test_completion_replays_the_source_on_a_route_the_caller_holds(
-    client, session, users, fake_catalogs, newest_route, monkeypatch
+    client, session, users, fake_catalogs, newest_route
 ) -> None:
     """A round can hold several routes: a caller with only a key completes it on that
-    key, past the job limit, though a sign-in's or a platform-paid source is newer."""
-    from ge_api.services import round_completion
-
-    monkeypatch.setattr(round_completion, "SOURCE_JOB_LIMIT", 1)
+    key from the key's source, though a sign-in's or a platform-paid source is newer."""
     dataset_id, children, _ = await _round_source(
         client, session, fake_catalogs, count=3
     )
@@ -537,14 +534,12 @@ async def test_completion_replays_the_source_on_a_route_the_caller_holds(
 
 
 async def test_completion_funds_an_own_key_gateway_round_with_the_callers_key(
-    client, session, users, fake_catalogs, monkeypatch
+    client, session, users, fake_catalogs
 ) -> None:
     """An own-key gateway run names its key on the route, not as a job credential, so
     the caller's matching key funds the replay, ahead of a newer platform source."""
     from ge_api.db.tables import JobGatewayRoute
-    from ge_api.services import round_completion
 
-    monkeypatch.setattr(round_completion, "SOURCE_JOB_LIMIT", 1)
     dataset_id, children, _ = await _round_source(
         client, session, fake_catalogs, count=3
     )
@@ -604,25 +599,41 @@ async def test_completion_funds_an_own_key_gateway_round_with_the_callers_key(
     assert request["run"]["gateway"] == "litellm"
 
 
-async def test_retired_sources_do_not_use_up_the_source_limit(
-    client, session, users, fake_catalogs, monkeypatch
+async def test_sources_that_cannot_replay_never_hide_one_that_can(
+    client, session, users, fake_catalogs
 ) -> None:
-    """Devin PR 723: retired-lane sources were fetched inside the source limit, so
-    enough newer ones hid an older source on a live lane and the round was refused."""
-    from ge_api.services import round_completion
-
-    monkeypatch.setattr(round_completion, "SOURCE_JOB_LIMIT", 1)
+    """Review finding: however many newer sources on the caller's route cannot be
+    replayed, an older source that can still completes the round."""
     dataset_id, children, _ = await _round_source(
-        client, session, fake_catalogs, count=3
+        client, session, fake_catalogs, count=23
     )
     await _own_api_key(client, session, OTHER)
-    await _newest_source_ran_on_ec2(session, children)
+    source, *broken, missing = children
+    missing_task = str(missing.task_id)
+    source_job = source.job_id
+    for job in broken:
+        await _score(session, job, harness_version="0.155.0")
+        job.harbor_job_config = {**job.harbor_job_config, "agents": []}
+    broken_jobs = [job.job_id for job in broken]
+    await session.execute(
+        sa.update(Trial)
+        .where(Trial.job_id.in_(broken_jobs))
+        .values(finished_at=datetime(2026, 10, 3, tzinfo=UTC))
+    )
+    removed = await session.execute(
+        sa.delete(JobCredential).where(
+            JobCredential.job_id == source_job,
+            JobCredential.role == CredentialRole.AGENT,
+        )
+    )
+    assert removed.rowcount == 1
+    await session.commit()
 
     preview = await client.get(_completion_url(dataset_id), headers=as_user(OTHER))
 
     assert preview.status_code == 200, preview.text
     [request] = preview.json()["requests"]
-    assert request["run"]["sandbox"]["provider"] == children[0].environment
+    assert request["selection"]["task_ids"] == [missing_task]
 
 
 async def test_completion_names_no_retired_lane_when_another_source_cannot_replay(

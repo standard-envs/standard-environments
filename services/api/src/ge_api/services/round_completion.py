@@ -78,8 +78,6 @@ from ge_core.ports.storage import ObjectStorage
 
 _KEY_PREFIX = "complete-round:"
 _TERMINAL = (RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED)
-#: Contributing jobs tried, best route first, before a round counts as unreplayable.
-SOURCE_JOB_LIMIT = 20
 _KIND_LABELS = {
     CredentialKind.OAUTH_SUBSCRIPTION: "subscription",
     CredentialKind.API_KEY: "API key",
@@ -381,7 +379,7 @@ async def _source_job(
         await session.scalars(
             sa.select(JobSubmission)
             .join(Trial, Trial.job_id == JobSubmission.job_id)
-            # A retired lane's jobs are left out here, so they never use up the limit.
+            # A retired lane's jobs are left out here: nothing can launch on one.
             .where(*produced, JobSubmission.environment.in_(LIVE_LANES))
             .options(
                 selectinload(JobSubmission.env),
@@ -398,7 +396,6 @@ async def _source_job(
                 sa.func.max(Trial.finished_at).desc().nulls_last(),
                 JobSubmission.job_id,
             )
-            .limit(SOURCE_JOB_LIMIT)
         )
     ).all()
     for job in jobs:
