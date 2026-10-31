@@ -82,3 +82,10 @@
   status: unknown
   method: "Dependency-only: named because custom-benchmarks.md, openapi.json, tasks/page.tsx, client.ts or dataset-client.ts changed. Searched each body for TaskRead, task reads, CorpusTask, TaskSetTable, Forks list or table, forked_from_digest, member rows and column claims. The hits describe other fields (run_readiness, taxonomy, the Version column), and 'source benchmark' in task-qa.md is Task QA's own term. These notes were not re-read."
   details: "TaskRead gains an optional source_benchmark, and CorpusTask its mapping."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/fork-benchmark-column"
+  at: "2026-10-31T17:25:36Z"
+  kind: reread
+  status: pass
+  method: "Read both sentences against attach_source_benchmark in services/task_reads.py, remove_version in services/task_deletion.py and a production read of 278 forks. The rest of the note was not re-read."
+  details: "Review round (PR 1344): the Benchmark column paragraph says a deleted middle fork leaves a dash and a re-publish that drops a task keeps the name."

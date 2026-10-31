@@ -609,9 +609,10 @@ each read as `source_benchmark`. `attach_source_benchmark` sends one recursive q
 none for a page with no fork. The query walks `forked_from_digest` past forks of forks to the
 nearest publication, and takes the newest when a task sits in several. Nothing is stored, so forks
 made before the column needed no backfill. A non-fork member, a fork with no published ancestor,
-and a fork of a benchmark since removed show a dash. A custom benchmark is never named, because it
-is private and one task can sit in many. The public benchmark page has no such column, since its
-rows are the originals.
+a fork of a benchmark since removed, and a fork whose chain lost a deleted middle fork show a dash.
+A fork keeps the name when a newer version of its benchmark drops the task, since that is still
+where it came from. A custom benchmark is never named, because it is private and one task can sit
+in many. The public benchmark page has no such column, since its rows are the originals.
 
 - **Benchmark tasks**: the rows come from the shared `TaskSetTable` (see
   `okf/architectures/ui-lab-consoles.md`); every row has Fork, and "Fork selected (n)" sits with the

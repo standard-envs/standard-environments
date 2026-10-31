@@ -93,6 +93,8 @@ async def attach_source_benchmark(
     if not parents:
         return
     ancestor = aliased(Task)
+    # A deleted middle fork ends the walk, so its descendants show no benchmark. That
+    # takes a fork of a fork and a delete; keeping the name would mean storing it.
     lineage = (
         sa.select(
             Task.digest.label("seed"),
@@ -111,6 +113,8 @@ async def attach_source_benchmark(
             lineage.c.depth + 1,
         ).where(ancestor.digest == lineage.c.forked_from_digest)
     )
+    # Every publication counts, not only the current one: a re-publish that drops a
+    # task leaves its forks' origin alone (11 forks held such a parent, 2026-10-31).
     rows = await session.execute(
         sa.select(lineage.c.seed, CanonicalDatasetPublication.name)
         .select_from(lineage)

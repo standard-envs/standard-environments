@@ -60,7 +60,7 @@ function BenchmarkName({ name }: { name: string }) {
   );
 }
 
-/** Benchmark column: the published benchmark a fork came from, shared by both fork lists. */
+/** Benchmark column: the published benchmark a fork came from, for a custom benchmark's members and the Forks table. */
 export function benchmarkColumn<Row extends { task: CorpusTask }>(): TaskSetColumn<Row> {
   return {
     heading: "Benchmark",
