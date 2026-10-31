@@ -208,7 +208,8 @@ agent or grader manifest lists in `skill_overlay_digests` (2026-10-08); an overl
 manifest does not list is refused at setup. `ge-ingest task-runtime-backfill`
 (through `facts_from_storage`) and the worker's index sweep read the same view and
 have no whole-bundle fallback for source builds or tarballs. The backfill also
-reads `[metadata] case` from that view's `task.toml`. Since
+reads `[metadata] case` and the declared limits from that view's `task.toml`, and the
+instruction's size from its manifest with no file read. Since
 SN-U11 (2026-10-01) the worker keeps no phase tree at all: ingest reads the
 shipped manifests from the bucket (below).
 Submission applies ingestion's existing task-wide Compose validation to legacy

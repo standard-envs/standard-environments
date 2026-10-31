@@ -249,6 +249,12 @@ def test_a_file_no_test_ran_selects_only_the_tests_that_name_it(
     assert gate.touched_surfaces(["services/api/src/ge_api/never_run.py"])[0] == []
 
 
+def test_a_new_migration_selects_the_check_of_the_head_constant() -> None:
+    """No test names a new revision, yet the head constant must move with it."""
+    roots, _, _ = gate.touched_surfaces(["services/api/migrations/versions/new.py"])
+    assert "services/api/tests/test_migrations_report.py" in roots
+
+
 def test_a_fixture_file_selects_the_tests_in_its_root_that_name_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

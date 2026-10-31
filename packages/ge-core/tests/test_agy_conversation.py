@@ -69,10 +69,10 @@ async def test_ge_only_tools_and_cancelled_requests(tmp_path):
     """Unknown tools and idle or cancelled requests never acquire broker authority."""
 
     import pytest
+    from test_conversation_tools import TASK_QA_TOOLS as TOOL_SPEC
 
     from ge_core.agy_conversation import AgyConversation
     from ge_core.agy_mcp_bridge import tool_decision
-    from ge_core.conversation_tools import TOOL_SPEC
 
     calls = []
 
@@ -332,9 +332,9 @@ async def test_native_stream_resume_interrupt_and_usage(tmp_path):
     import sys
 
     import pytest
+    from test_conversation_tools import TASK_QA_TOOLS as TOOL_SPEC
 
     from ge_core.agy_conversation import AgyConversation
-    from ge_core.conversation_tools import TOOL_SPEC
 
     _create_native_database(
         tmp_path / ".gemini/antigravity-cli/conversations/native-agy.db"

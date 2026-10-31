@@ -45,6 +45,142 @@ def test_masked_stream_keeps_secret_crossing_the_old_cut_boundary():
     assert remaining == large + "x"
 
 
+async def test_a_session_runs_the_plugin_its_order_names(tmp_path, monkeypatch):
+    """The order picks the plugin: the version check reads it and names its title."""
+    skill = tmp_path / "plugins" / "chat" / "SKILL.md"
+    skill.parent.mkdir(parents=True)
+    skill.write_text("---\nname: go\n---\n")
+    (skill.parent / "plugin.toml").write_text(
+        'name = "chat"\ntitle = "Chat"\nversion = "1.0.0"\ndescription = "d"\n'
+        "conversational = true\nagent_timeout_sec = 60\n"
+        '[skill]\nname = "go"\nentry = "SKILL.md"\n'
+    )
+    monkeypatch.setenv("GE_PLUGINS_ROOT", str(skill.parents[1]))
+
+    with pytest.raises(ValueError, match="Chat plugin changed"):
+        await runtime.run_session(
+            order(plugin="chat").model_copy(update={"plugin_version": "0.0.1"}),
+            secret=json.dumps({"credential": "signin", "capability": "fixture"}),
+            storage=LocalFileStorage(tmp_path / "cas"),
+            work=tmp_path,
+            binary=Path("codex"),
+        )
+
+
+@pytest.mark.parametrize("evidence", [True, False])
+async def test_a_turn_names_evidence_only_for_a_plugin_that_shows_it(
+    monkeypatch, evidence
+):
+    """A plugin with evidence off sends the user's words and nothing else."""
+    sent = []
+
+    async def turn(_harness, message, _effort, _watcher, *, timeout):
+        """Record the one message the harness would have received."""
+        sent.append(message)
+        yield {"kind": "completed", "payload": {}}
+
+    async def event(*_args):
+        """A broker that records nothing here."""
+
+    monkeypatch.setattr(runtime, "watched_turn", turn)
+    await runtime._stream_turn(
+        SimpleNamespace(),
+        SimpleNamespace(event=event),
+        {"turn_id": "turn", "context": {"task_ids": []}, "message": "Find tasks"},
+        None,
+        (),
+        effort=None,
+        timeout=1,
+        refresh_material=lambda: (),
+        evidence=evidence,
+    )
+
+    prefix = 'Active evidence revision: {"task_ids": []}\n\n'
+    assert sent == [(prefix if evidence else "") + "Find tasks"]
+
+
+async def test_a_session_offers_its_plugins_operations_and_no_others(
+    tmp_path, monkeypatch
+):
+    """The harness opens on the plugin's spec and the container refuses the rest.
+    A resumed Codex thread keeps its first spec, so listed operations still work."""
+    folder = tmp_path / "plugins" / "chat"
+    folder.mkdir(parents=True)
+    (folder / "SKILL.md").write_text("---\nname: go\n---\n")
+    (folder / "plugin.toml").write_text(
+        'name = "chat"\ntitle = "Chat"\nversion = "1.0.0"\ndescription = "d"\n'
+        "conversational = true\nagent_timeout_sec = 60\n"
+        '[conversation]\noperations = ["context"]\ntool_description = "Chat tools"\n'
+        '[skill]\nname = "go"\nentry = "SKILL.md"\n'
+    )
+    monkeypatch.setenv("GE_PLUGINS_ROOT", str(folder.parent))
+    opened, reached, refused = [], [], []
+    turns = [{"command": "turn", "turn_id": "1", "message": "hi", "context": {}}]
+
+    class Broker:
+        """A broker with one turn, recording what crossed the container boundary."""
+
+        def __init__(self, *args):
+            """Provide the same closeable client as the HTTP broker."""
+            self.client = httpx.AsyncClient()
+
+        async def post(self, path):
+            """Issue the turn once, then idle."""
+            return turns.pop() if turns else {"command": "idle"}
+
+        async def event(self, *args):
+            """Events are not what this test reads."""
+
+        async def tool(self, call):
+            """Record a call the container let through."""
+            reached.append(call["name"])
+            return {}
+
+    class Harness:
+        """A native process that calls one listed and one unlisted operation."""
+
+        def __init__(self, _command, tool, **kwargs):
+            """Keep the container's tool callback, as the real adapters do."""
+            self.tool, self.thread_id, self.usage = tool, "thread", {}
+
+        async def open(self, **kwargs):
+            """Record the spec the harness was given."""
+            opened.append(kwargs)
+            return "thread"
+
+        async def turn(self, *args, **kwargs):
+            """Reach both operations from inside one turn."""
+            await self.tool("ge", {"operation": "context", "arguments": {}})
+            try:
+                await self.tool("ge", {"operation": "prompts", "arguments": {}})
+            except ValueError as exc:
+                refused.append(str(exc))
+            yield {"kind": "completed", "payload": {}}
+
+        async def close(self):
+            """The fake process owns no external resources."""
+
+    async def checkpoint(*args, **kwargs):
+        """No native transcript exists to retain."""
+
+    monkeypatch.setattr(runtime, "Broker", Broker)
+    monkeypatch.setattr(runtime, "_publish_checkpoint", checkpoint)
+    monkeypatch.setitem(runtime.CONVERSATION_HARNESSES, "codex", Harness)
+    await runtime.run_session(
+        order(plugin="chat", skill_text="Interview.", thread_id="thread"),
+        secret=json.dumps({"credential": "signin", "capability": "fixture"}),
+        storage=LocalFileStorage(tmp_path / "cas"),
+        work=tmp_path,
+        binary=Path("codex"),
+    )
+
+    spec = opened[0]["tools"]
+    assert spec[0]["description"] == "Chat tools"
+    assert spec[0]["inputSchema"]["properties"]["operation"]["enum"] == ["context"]
+    assert reached == ["context"]
+    assert refused == ["Unknown Chat tool"]
+
+
 async def test_broker_returns_actionable_tool_refusal_without_retry():
     """The model gets the API's stale-prompt remedy rather than an opaque HTTP error."""
     calls = []

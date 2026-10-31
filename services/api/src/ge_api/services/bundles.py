@@ -51,7 +51,7 @@ import hashlib
 import re
 import tomllib
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -65,7 +65,11 @@ from ge_api.gate_diagnostics import (
     MISSING_REQUIRED_FILE_MESSAGES,
 )
 from ge_api.services.orgs import org_refusal
-from ge_api.services.task_runtime import RUNTIME_INDEX_REVISION, inspect_task_runtime
+from ge_api.services.task_runtime import (
+    RUNTIME_INDEX_REVISION,
+    DeclaredLimits,
+    inspect_task_runtime,
+)
 from ge_api.services.task_taxonomy import (
     ExtractedTaxonomy,
     TaxonomyCandidate,
@@ -321,6 +325,7 @@ class BundleMetadata:
     runtime_image_policy: str | None = None
     runtime_image_references: list[str] = field(default_factory=list)
     runtime_index_revision: int = RUNTIME_INDEX_REVISION
+    declared_limits: DeclaredLimits = field(default_factory=DeclaredLimits)
 
     # --- gate inputs, answered from the bundle alone ----------------------
     canary_present: bool = False
@@ -418,6 +423,7 @@ def parse_bundle(
         runtime_has_explicit_steps=runtime.has_explicit_steps,
         runtime_image_references=list(runtime.image_references),
         runtime_image_policy=runtime.image_policy,
+        declared_limits=runtime.declared_limits,
         canary_present=canary_present,
         schema_valid=not errors,
         schema_errors=errors,
@@ -678,6 +684,7 @@ async def index_prepared_bundle(
         existing.runtime_image_references = metadata.runtime_image_references
         existing.runtime_image_policy = metadata.runtime_image_policy
         existing.runtime_index_revision = metadata.runtime_index_revision
+        metadata.declared_limits.retain(existing)
         gate = await session.get(ValidityGateResult, existing.task_id)
         if gate is None:  # pragma: no cover -- ingest always writes one
             gate = await _write_gate(session, existing, metadata)
@@ -750,6 +757,7 @@ async def index_prepared_bundle(
         runtime_image_references=metadata.runtime_image_references,
         runtime_image_policy=metadata.runtime_image_policy,
         runtime_index_revision=metadata.runtime_index_revision,
+        **asdict(metadata.declared_limits),
         forked_from_digest=forked_from_digest,
         **({} if provenance is None else {"provenance": provenance}),
         # An import writes its provenance's state; a fork is a copy, not an import.

@@ -3,6 +3,7 @@ and the manifests the loader refuses."""
 
 from __future__ import annotations
 
+import re
 import shutil
 import tomllib
 from pathlib import Path
@@ -45,6 +46,21 @@ def _write_plugin(
     return folder
 
 
+def _write_chat_plugin(root: Path, name: str, extra: str = "") -> Path:
+    """A conversational plugin: a skill and a manifest, with no run contract."""
+    folder = root / name
+    (folder / "src" / "skills" / "go").mkdir(parents=True)
+    skill = folder / "src" / "skills" / "go" / "SKILL.md"
+    skill.write_text("---\nname: go\n---\n")
+    (folder / "plugin.toml").write_text(
+        f'name = "{name}"\ntitle = "Chat"\nversion = "1.0.0"\ndescription = "d"\n'
+        "conversational = true\nagent_timeout_sec = 60\n"
+        f"{extra}"
+        '[skill]\nname = "go"\nentry = "src/skills/go/SKILL.md"\n'
+    )
+    return folder
+
+
 def test_the_shipped_run_analysis_manifest_loads() -> None:
     """The repo's own plugin, read through the loader the launch uses."""
     found = plugin("run-analysis", REPO_PLUGINS)
@@ -75,6 +91,46 @@ def test_a_second_plugin_is_a_folder_and_a_manifest(tmp_path: Path) -> None:
 
     assert [found.name for found in load_plugins(tmp_path)] == ["alpha", "beta"]
     assert plugin("beta", tmp_path).omit_suffixes == (".zip",)
+
+
+def test_a_conversational_plugin_needs_no_run_contract(tmp_path: Path) -> None:
+    """A chat plugin is a skill and a manifest, and shows evidence by default."""
+    _write_chat_plugin(tmp_path, "chat")
+
+    found = plugin("chat", tmp_path)
+
+    assert found.targets == ()
+    assert found.manifest.conversation.evidence is True
+
+
+def test_a_conversational_plugin_can_turn_evidence_off(tmp_path: Path) -> None:
+    """The manifest row is the only thing that hides a chat's evidence controls."""
+    _write_chat_plugin(tmp_path, "chat", extra="[conversation]\nevidence = false\n")
+
+    assert plugin("chat", tmp_path).manifest.conversation.evidence is False
+
+
+@pytest.mark.parametrize(
+    "missing",
+    [
+        r"^targets = .*\n",
+        r"^\[inputs\]\n(?:.*\n)*?(?=\[)",
+        r"^\[report\]\n(?:.*\n)*?(?=\[)",
+        r"^\[instruction\]\n(?:.*\n)*\Z",
+    ],
+    ids=["targets", "inputs", "report", "instruction"],
+)
+def test_a_one_shot_plugin_still_needs_its_run_contract(
+    tmp_path: Path, missing: str
+) -> None:
+    """Only a conversational manifest may leave out what a run reads and writes."""
+    manifest = _write_plugin(tmp_path, "epsilon") / "plugin.toml"
+    text = manifest.read_text()
+    manifest.write_text(re.sub(missing, "", text, flags=re.MULTILINE))
+    assert manifest.read_text() != text
+
+    with pytest.raises(PluginManifestError, match="epsilon"):
+        load_plugins(tmp_path)
 
 
 def test_a_missing_skill_entry_is_refused_by_plugin_name(tmp_path: Path) -> None:

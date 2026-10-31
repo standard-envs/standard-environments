@@ -21,7 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from ge_core.cli_listing import listing_row, rotated_signin
 from ge_core.conversation import CONVERSATION_HARNESSES
 from ge_core.conversation_harness import ConversationHarness
-from ge_core.conversation_tools import TOOL_SPEC, TOOLS
+from ge_core.conversation_tools import DEFAULT_PLUGIN, tool_spec
 from ge_core.native_trace import mask_text as _masked
 from ge_core.pinned_clis import (
     PinnedCli,
@@ -58,6 +58,7 @@ class SessionOrder(BaseModel):
     session_id: UUID
     generation: int = Field(ge=1)
     api_url: str
+    plugin: str = DEFAULT_PLUGIN
     cli: str = "codex"
     model: str
     effort: str | None = None
@@ -417,6 +418,7 @@ async def _stream_turn(
     effort: str | None,
     timeout: float,
     refresh_material: Callable[[], tuple[str, ...]],
+    evidence: bool = True,
 ) -> dict[str, Any]:
     """Stream scrubbed turn events and return its terminal event for checkpointing."""
     turn_id = str(next_turn["turn_id"])
@@ -425,10 +427,11 @@ async def _stream_turn(
         "kind": "failed",
         "payload": {"error": "Harness ended without completion"},
     }
-    message = (
-        f"Active evidence revision: {json.dumps(next_turn['context'])}\n\n"
-        f"{next_turn['message']}"
-    )
+    message = next_turn["message"]
+    if evidence:
+        message = (
+            f"Active evidence revision: {json.dumps(next_turn['context'])}\n\n{message}"
+        )
     async for event in watched_turn(
         harness,
         message,
@@ -513,6 +516,7 @@ async def _run_turn(
     refresh_material: Callable[[], tuple[str, ...]],
     publish_rotation: Callable[[], Awaitable[None]],
     save_checkpoint: Callable[[bool], Awaitable[None]],
+    evidence: bool = True,
 ) -> None:
     """Retain each turn before publishing its terminal event, then stop its watcher."""
     watcher = asyncio.create_task(_watch_interrupt(harness, broker))
@@ -526,6 +530,7 @@ async def _run_turn(
             effort=effort,
             timeout=timeout,
             refresh_material=refresh_material,
+            evidence=evidence,
         )
         await publish_rotation()
         await save_checkpoint(terminal["kind"] in ("completed", "interrupted"))
@@ -592,9 +597,11 @@ async def run_session(
     root = plugins_root()
     if row is None or row.run is None or root is None:
         raise ValueError("Conversation harness is not installed")
-    found = plugin("task-qa", root)
+    found = plugin(order.plugin, root)
     if not order.skill_text and found.version != order.plugin_version:
-        raise ValueError("Task QA plugin changed; start a new conversation")
+        raise ValueError(
+            f"{found.manifest.title} plugin changed; start a new conversation"
+        )
     home = plugin_home(work, row, order.credential, credential)
     scratch = Path(tempfile.mkdtemp(prefix="qa-", dir=work.resolve()))
     broker = Broker(order, envelope["capability"])
@@ -631,8 +638,9 @@ async def run_session(
 
     async def tool(name: str, args: dict[str, Any]) -> Any:
         """Only the GE dynamic tool can cross the trusted broker boundary."""
-        if name != "ge" or args.get("operation") not in TOOLS or current is None:
-            raise ValueError("Unknown Task QA tool")
+        listed = found.manifest.conversation.operations
+        if name != "ge" or args.get("operation") not in listed or current is None:
+            raise ValueError(f"Unknown {found.manifest.title} tool")
         return await broker.tool(
             {
                 "turn_id": current,
@@ -676,7 +684,7 @@ async def run_session(
             thread_id=order.thread_id,
             model=order.model,
             instructions=order.skill_text or found.skill_entry.read_text(),
-            tools=TOOL_SPEC,
+            tools=tool_spec(found.manifest.conversation),
             effort=order.effort,
         )
         harness.usage = dict(order.token_totals)
@@ -713,6 +721,7 @@ async def run_session(
                 save_checkpoint=lambda required: save_checkpoint(
                     thread, required=required
                 ),
+                evidence=found.manifest.conversation.evidence,
             )
             current = None
             idle_since = time.monotonic()

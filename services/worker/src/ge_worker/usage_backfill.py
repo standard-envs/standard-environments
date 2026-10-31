@@ -33,6 +33,7 @@ from ge_worker.billing_sync import BILLING_START
 from ge_worker.metering import (
     JOB_OUTCOMES,
     Launch,
+    conversation_feature,
     feature_of,
     plugin_run_attempt_key,
     record_close,
@@ -226,7 +227,7 @@ async def backfill_task_qa(
             Launch(
                 attempt_key=task_qa_attempt_key(str(row.session_id), row.generation),
                 user_id=row.owner_id,
-                feature="task_qa",
+                feature=conversation_feature(row.plugin),
                 lane=CLOUD_RUN_LANE,
                 subject_kind="task_qa_session",
                 subject_id=str(row.session_id),

@@ -515,6 +515,37 @@ ATIF pages contain at most 20 steps and 48,000 characters, with further reads fo
 large steps. There is no 20-report selection cap. The model receives selected IDs,
 then retrieves evidence through the broker rather than receiving all stored run data.
 
+## Conversational plugins (2026-10-30)
+
+A session belongs to one conversational plugin. `task_qa_sessions.plugin` defaults to
+`task-qa`, so every session from before the column reads as Task QA, and the row's value picks
+the settings row, skill, title and tool set; the tables, workflow, `/task-qa` paths and
+`ge-task-qa-*` secrets keep their names for every plugin. `POST /task-qa/sessions` takes `plugin`
+and refuses one that is not shipped (404) or not conversational (422). `GET /task-qa/sessions`
+takes `plugin` and lists only that plugin's chats, so two plugins share the no-benchmark bucket
+without seeing each other's. Turning one plugin Off stops only its sessions.
+`built_benchmark_id` names what a chat built and is `ON DELETE SET NULL`, unlike `benchmark_id`,
+whose cascade removes the chat.
+
+A conversational `plugin.toml` needs a skill and little else: `targets`, `inputs`, `report` and
+`instruction` are optional for it and still required of a one-shot plugin. Its `[conversation]`
+table holds `evidence` (default true; off drops the "Active evidence revision" line from each
+turn), `operations` and `tool_description`.
+
+`conversation_tools.OPERATIONS` is the registry: a row has a name, a handler key, a write flag
+and an optional JSON Schema for its arguments. A manifest naming an unknown operation, or listing
+operations with no description, fails at load. The agent sees one `ge` tool whose `operation` enum
+is the plugin's list, and Task QA's spec is held byte-identical by a hash in
+`test_conversation_tools.py`. A plugin with no operations gets no tool. The container refuses an
+operation its manifest does not list, and so does `runtime_tool`, which reads the session lock
+from the row's write flag and answers a schema failure with a 422 naming the argument, which the
+model reads. Codex registers tools only when a thread starts, so operations may be added to a
+plugin but not removed from it while its threads can resume.
+
+The order a worker issues names `plugin` only when it is not the default: `SessionOrder` forbids
+unknown fields, and a job started between the VM release and the plugin job's image update still
+runs the previous model.
+
 ## Runtime and storage
 
 `TaskQaWorkflow` owns one deployment-scoped session generation. The dispatcher
@@ -1184,4 +1215,4 @@ returns to task-only context; the picker height is capped to leave the transcrip
 
 ## Compute usage metering (2026-10-18)
 
-Each Task QA generation is one compute usage attempt (`task_qa:<session>:<generation>`), recorded with the plugin job's template shape before `:run` and closed from the execution's own times; Settings gains the owner-only Compute usage section beside People (`compute-usage-metering.md`).
+Each conversation generation is one compute usage attempt (`task_qa:<session>:<generation>`) under its plugin's feature (`task_qa` for Task QA, `conversation_feature` for the rest), recorded with the plugin job's template shape before `:run` and closed from the execution's own times; Settings gains the owner-only Compute usage section beside People (`compute-usage-metering.md`).

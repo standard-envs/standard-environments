@@ -7,6 +7,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from ge_core.conversation_tools import DEFAULT_PLUGIN
+
 MAX_SELECTED_RUNS = 100
 MAX_SELECTED_EXECUTION_IDENTITIES = 500
 
@@ -112,8 +114,9 @@ class QaContext(QaModel):
 class QaCreate(QaModel):
     """Start a private conversation in a benchmark or selected My Tasks."""
 
+    plugin: str = Field(default=DEFAULT_PLUGIN, pattern=r"^[a-z0-9][a-z0-9-]{0,62}$")
     benchmark_id: UUID | None = None
-    title: str = Field(default="Task QA", min_length=1, max_length=160)
+    title: str | None = Field(default=None, min_length=1, max_length=160)
     context: QaContext = Field(default_factory=QaContext)
 
 

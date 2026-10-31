@@ -25,6 +25,7 @@ from test_plugin_run_activities import store as store
 from ge_api.db.tables import Analysis, PluginSettings, User, UserCredential
 from ge_api.db.tables.task_qa import TaskQaSession, TaskQaTurn
 from ge_core.plugin_session import SESSION_ORDER_ENV, SessionOrder
+from ge_worker import task_qa as task_qa_module
 from ge_worker.activities import JOBS, PLUGIN_RUNS, TASK_QA, JobActivities
 from ge_worker.service import JobService
 from ge_worker.task_qa import TaskQaActivities
@@ -219,6 +220,54 @@ async def test_generation_order_keeps_capability_out_of_cloud_run_env(
         row = await db.get(TaskQaSession, session_id)
         assert row.token_hash == "new-lease" and row.status == "starting"
     assert secrets.deleted == [f"ge-task-qa-{session_id}-1"]
+
+
+async def test_launch_names_only_a_second_plugin_and_meters_it(
+    sessions, store, tmp_path, monkeypatch
+):
+    """Task QA's order suits a job on the previous image; others name their plugin."""
+    session_id = await seed_conversation(sessions, store)
+    metered = []
+    recorder = task_qa_module.cloud_run_recorder
+
+    def spy(_sessions, **fields):
+        """Capture how this generation's compute is reported."""
+        metered.append(fields["feature"])
+        return recorder(_sessions, **fields)
+
+    monkeypatch.setattr(task_qa_module, "cloud_run_recorder", spy)
+
+    async def launched(plugin):
+        """Launch one generation of the conversation under *plugin*."""
+        async with sessions() as db, db.begin():
+            row = await db.get(TaskQaSession, session_id)
+            row.plugin, row.status = plugin, "starting"
+            settings = await db.get(PluginSettings, "task-qa")
+            if await db.get(PluginSettings, plugin) is None:
+                db.add(
+                    PluginSettings(
+                        plugin=plugin,
+                        launch=settings.launch,
+                        agent=settings.agent,
+                        model=settings.model,
+                        credential_id=settings.credential_id,
+                    )
+                )
+        jobs = FakeJobs()
+        activities = TaskQaActivities(
+            _deps(sessions, store, tmp_path, jobs, FakeSecrets()),
+            None,
+            "test",
+            "qa-test",
+            "https://api.example.test",
+            sessions,
+        )
+        await activities.launch(str(session_id), 1)
+        return json.loads(jobs.runs[0][0][SESSION_ORDER_ENV])
+
+    assert "plugin" not in await launched("task-qa")
+    assert (await launched("chat-demo"))["plugin"] == "chat-demo"
+    assert metered == ["task_qa", "chat_demo"]
 
 
 async def test_failed_runtime_marks_active_turn_and_keeps_history(

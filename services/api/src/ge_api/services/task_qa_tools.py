@@ -46,7 +46,7 @@ from ge_api.services.trial_artifacts import (
 )
 from ge_api.services.trial_projection import load_trial_detail
 from ge_api.services.visibility import trial_visible_to
-from ge_core.conversation_tools import EVIDENCE_TOOLS
+from ge_core.conversation_tools import OPERATIONS
 from ge_core.ports.identity import Principal
 
 MAX_EVIDENCE_BYTES = 32 * 1024 * 1024
@@ -95,7 +95,8 @@ class QaTools:
         await authorize_context(
             self.db, self.principal, self.conversation.benchmark_id, self.turn.context
         )
-        if name not in EVIDENCE_TOOLS:
+        operation = OPERATIONS.get(name)
+        if operation is None or operation.handler != "evidence":
             raise HTTPException(422, f"Unknown evidence tool: {name}")
         handler = getattr(self, name)
         try:
