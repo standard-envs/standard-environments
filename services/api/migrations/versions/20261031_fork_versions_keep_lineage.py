@@ -9,10 +9,10 @@ down_revision = "6d2f0b8e41c3"
 branch_labels = None
 depends_on = None
 
-# Review (#1338), 2026-10-31: no line holds two fork digests or has lost its first version
-# (269 lines), and nothing was forked from a filled row (0 tasks, 0 drafts), so any match
-# is every match and only these families change. One author pushed all 7, and none is
-# pushing while this release runs.
+# Review (#1338), 2026-10-31: no line holds two fork digests or has lost its first
+# version (269 lines), and nothing was forked from a filled row (0 tasks, 0 drafts), so
+# any match is every match and only these families change. One author pushed all 7,
+# and none is pushing while this release runs.
 FILL_AND_QUEUE = (
     "WITH filled AS (UPDATE tasks t SET forked_from_digest = f.forked_from_digest"
     " FROM tasks f WHERE f.org = t.org AND f.name = t.name AND f.version < t.version"
