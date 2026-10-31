@@ -35,6 +35,8 @@ sources:
   - "web/src/components/custom-benchmark-leaderboard.tsx"
   - "web/src/lib/leaderboard-group-selection.ts"
   - "services/api/src/ge_api/services/custom_benchmarks.py"
+  - "services/api/src/ge_api/services/benchmark_access.py"
+  - "services/api/src/ge_api/services/visibility.py"
   - "services/api/src/ge_api/services/custom_benchmark_reads.py"
   - "services/api/src/ge_api/custom_benchmark_limits.py"
   - "services/api/src/ge_api/services/forks.py"
@@ -216,6 +218,8 @@ covers:
   - "services/api/src/ge_api/custom_benchmark_limits.py"
   - "services/api/src/ge_api/schemas.py"
   - "services/api/src/ge_api/services/custom_benchmarks.py"
+  - "services/api/src/ge_api/services/benchmark_access.py"
+  - "services/api/src/ge_api/services/visibility.py"
   - "services/api/src/ge_api/services/forks.py"
   - "services/api/src/ge_api/services/private_versions.py"
   - "services/api/src/ge_api/routers/custom_benchmarks.py"
@@ -248,6 +252,18 @@ The benchmark header's Share action grants View or Edit access by an existing, a
 My tasks keeps My benchmarks owner-scoped and adds Shared with me. The generated API documents `shared=true` as the recipient view and email matching as whitespace-trimmed and case-insensitive. List and detail task counts include only members the caller can read. Every benchmark response, including lists, forks and mutations, reports the caller’s benchmark edit and sharing capabilities. Archived or deleting benchmarks report no edit capability; sharing management remains owner/operator-only. Account-level write capability remains a separate requirement: a read-only lab account cannot use a benchmark Edit grant for task authoring, and benchmark edit capabilities remain false for that role. Sharing management for an owner remains separate. View includes current member task versions, ordinary evaluation groups, retries, scores, trial evidence and reports. Ordinary evaluations launched by editors appear in scores, leaderboards, comparison-group run choices and task-source choices alongside the owner's runs. Editors can save only benchmark-wide-readable leaderboard source groups; their private draft executions cannot become the shared source. Owners and operators retain their existing private-draft source settings, which may intentionally appear unavailable to recipients. Shared settings and comparison choices apply the same task/evidence visibility rules as member reads, including approval of generated tasks added after a grant. Edit also permits benchmark changes and saving a member task's next private version, preserving its owner. An editor save updates only live benchmarks the editor may edit; other benchmarks keep their pinned version. Archived or deleting benchmarks retain member read access but no longer supply task-edit permission. Members added later inherit the benchmark grant; removing a member removes that route to task access. Existing independent task grants and operator permissions remain effective.
 
 Sharing does not publish tasks, expose provider credentials, or permit cancellation or retry of another person's jobs. Owner-only groups, jobs, trials and reports remain restricted to their submitter on every lane. Groups that execute unpublished draft revisions do not inherit benchmark sharing. Shared lineage preserves retries of the same pinned task version; a descendant that selects another task version requires independent read access to that version. Repository credentials, repository connections and Task QA sessions are not shared by a benchmark grant. Comparison reports remain private to their launcher and operators even when the recipient can read every source report. Generated tasks still require security approval before sharing. Evaluation reads recheck their pinned task origins, including tasks added after a grant.
+
+Trial access helpers first check a sufficient grant set without recursive lineage:
+the caller's own trials, public task trials, direct legacy or attempt execution
+membership, and additional gradings of the caller's runs. Owner-only evidence and
+the existing purge rules apply to that query too. A miss uses the unchanged full
+shared-job lineage predicate, including the independent-read requirement for a
+changed task version. A requested set is returned from the sufficient query only
+when every requested trial qualifies; otherwise the full predicate rechecks the
+whole set in one statement, discarding partial results from the earlier statement.
+Row reads preserve `populate_existing`, so credential recertification refreshes
+retained metadata. These helpers do not cache grants or alter the policy for any
+execution lane.
 
 Shared editors refresh both owned and shared benchmark lists after field or archive changes. Shared run-group mutation controls require target ownership or operator authority. Expanded shared rows load readable execution history and evidence, but request operator retry state only for the submitter or an operator. New-agent retries also require current task execution access, and Run again requires current live benchmark Edit access. Downgrades preserve owned cancellation, result recovery and retained-output regrade; readable results remain available. An owner without contributor write capability retains Share but cannot use Delete. Analyze keeps shared reports readable, but launch controls require authority over the selected run targets: a recipient may analyze their own runs, and operators retain their existing access. For mixed selections, the launch action names how many selected targets are eligible and runs only those; all selected reports remain available for reading.
 

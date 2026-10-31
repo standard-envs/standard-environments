@@ -27,6 +27,7 @@ covers:
   - "services/api/src/ge_api/db/tables/human_reviews.py"
   - "services/api/src/ge_api/routers/human_reviews.py"
   - "services/api/migrations/versions/20261030_human_reviews.py"
+  - "services/api/migrations/versions/20261031_merge_human_reviews_builder.py"
   - "services/worker/src/ge_worker/human_reviews.py"
   - "services/api/tests/test_custom_benchmark_rounds_api.py"
   - "web/src/components/human-review*"
@@ -123,7 +124,9 @@ nested auth.json leaves, including original agent artifacts copied into a regrad
 The caller must have trial and job evidence access for every contributor before
 preparation reads its credential material. It recertifies metadata, owners, credential
 generations and lineage before publication or delivery. Locked checks perform no vault
-or artifact I/O. Stored certificates contain no secret values.
+or artifact I/O. Stored certificates contain no secret values. Preparation, contributor
+recertification and sample checks use the shared [trial access helpers](../datasets/custom-benchmarks.md),
+with full lineage fallback and no retained authorization cache.
 Revoked or unavailable material refuses renewal. A changed context for a previously
 certified sample must reproduce its document and scrubbed-file hashes. Otherwise
 preparation refuses to avoid exposing an older masked value whose material is gone.
@@ -176,10 +179,10 @@ Prepared displays are immutable shared-CAS objects named by sample rows, with ra
 scrubbed and displayed hashes. No raw run files are copied into a new bucket or
 rewritten. Authorized purge makes covered evidence unavailable on future reads.
 
-The migration chain is `d4a7c19e6b52 -> 6e1b9d4a7c25 -> 8f2c6a1d9b43 -> c4e8b2169a03`.
-The unpublished review migration follows main's blog-comment quota migration
-`8f2c6a1d9b43`; runtime expects the single head `c4e8b2169a03`. This source ancestry
-does not establish a live migration. Lazy board rebuilding stores the
+The review branch retains `d4a7c19e6b52 -> 6e1b9d4a7c25 -> 8f2c6a1d9b43 -> c4e8b2169a03`.
+A no-op merge revision `f6a2d984c71b` joins `c4e8b2169a03` and main's
+`a93e6b1f2c07` without rewriting either history. Runtime expects that single joined
+head; source ancestry does not establish a live migration. Lazy board rebuilding stores the
 same raw role coverage and excludes execution integrity from quality aggregates;
 it does not change the frozen human-review inputs or decisions.
 

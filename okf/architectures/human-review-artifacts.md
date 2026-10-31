@@ -94,8 +94,10 @@ ready cohort, even when two or more sources still prepare successfully.
 `human_review_credentials.py` loads canonical job materials before artifact I/O.
 The context includes the current job and an original agent job contributing copied
 artifacts through regrade lineage. The caller must have trial and job evidence access for
-each contributor before vault reads. Owner, lineage, credential generation and capture
-metadata are checked again before publication or delivery. `Scrubber.combine` merges canonical registered material before
+each contributor before vault reads. The shared trial access helper returns an authorized
+row and refreshes existing ORM state; inherited grants retain their full lineage check.
+Owner, lineage, credential generation and capture metadata are checked again before
+publication or delivery. `Scrubber.combine` merges canonical registered material before
 any shape pass, preserving composite auth.json matching across contributors.
 The persisted certificate records source ownership, lineage and opaque material
 fingerprints; it contains no credential values or new per-run key copies.
