@@ -31,7 +31,7 @@ from ge_api.services.analyses import analysis_facts
 from ge_api.services.authoring import AuthoringNotFound, get_draft
 from ge_api.services.credentials import credential_health
 from ge_api.services.custom_benchmarks import CustomBenchmarkNotFound, load_owned
-from ge_api.services.plugin_runs import load, parties_active
+from ge_api.services.plugin_runs import PluginRunRefused, load, parties_active
 from ge_api.services.run_group_membership import group_job_membership
 from ge_api.services.run_groups import can_read_run_group, read_run_group
 from ge_api.services.runs import skill_overlay_read, viewer_owns
@@ -52,12 +52,13 @@ from ge_api.task_qa_schemas import (
 )
 from ge_core.bundle import SKILL_OVERLAY_CONFIG_KEY, skill_reference_digests
 from ge_core.conversation import conversation_clis
+from ge_core.conversation_tools import OPERATIONS, Operation
 from ge_core.models.credential import RUNNABLE_HEALTH
 from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
+from ge_core.run_plugins import Plugin
 from ge_core.scrubber import scrub, scrub_structure
 
-PLUGIN = "task-qa"
 ACTIVE_TURNS = ("queued", "running")
 TERMINAL_JOBS = (RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED)
 
@@ -540,11 +541,32 @@ async def authorize_context(
     }
 
 
+def conversational_plugin(name: str) -> Plugin:
+    """The shipped plugin called *name*, refused unless it holds conversations."""
+    try:
+        found = load(name)
+    except PluginRunRefused as exc:
+        raise HTTPException(404, str(exc)) from exc
+    if not found.manifest.conversational:
+        raise HTTPException(
+            422, f"{found.manifest.title} is not a conversational plugin"
+        )
+    return found
+
+
+def session_operation(row: TaskQaSession, name: str) -> Operation:
+    """The registry row for *name*, refused unless the session's plugin lists it."""
+    found = conversational_plugin(row.plugin)
+    if name not in found.manifest.conversation.operations:
+        raise HTTPException(422, f"{found.manifest.title} has no {name} tool")
+    return OPERATIONS[name]
+
+
 async def runtime_allowed(
     db: AsyncSession, row: TaskQaSession, principal: Principal
 ) -> None:
     """Revocation stops queued and resumed work without changing its frozen model."""
-    settings = await db.get(PluginSettings, PLUGIN)
+    settings = await db.get(PluginSettings, row.plugin)
     credential = (
         await db.get(UserCredential, row.credential_id) if row.credential_id else None
     )
@@ -553,13 +575,15 @@ async def runtime_allowed(
         or settings is None
         or settings.launch == PluginLaunch.OFF
     ):
-        raise HTTPException(403, "Task QA is disabled or restricted to admins")
+        title = conversational_plugin(row.plugin).manifest.title
+        raise HTTPException(403, f"{title} is disabled or restricted to admins")
     if (
         credential is None
         or settings.credential_id is None
         or credential_health(credential) not in RUNNABLE_HEALTH
     ):
-        raise HTTPException(409, "The Task QA credential is no longer available")
+        title = conversational_plugin(row.plugin).manifest.title
+        raise HTTPException(409, f"The {title} credential is no longer available")
     if not await parties_active(db, row.owner_id, credential.user_id):
         raise HTTPException(
             403, "The conversation owner or credential owner is inactive"
@@ -572,7 +596,7 @@ async def owned_session(
     """Check ownership without authorizing any retained conversation content."""
     row = await db.get(TaskQaSession, session_id, with_for_update=lock)
     if row is None or row.owner_id != principal.user_id:
-        raise HTTPException(404, "Task QA conversation not found")
+        raise HTTPException(404, "Conversation not found")
     return row
 
 
@@ -635,10 +659,11 @@ async def create_session(
     db: AsyncSession, principal: Principal, request: QaCreate
 ) -> TaskQaSession:
     """Freeze the admin's plugin pick when starting a private conversation."""
+    found = conversational_plugin(request.plugin)
     await validate_execution_capacity(
         db, request.context.model_dump(mode="json"), principal
     )
-    settings = await db.get(PluginSettings, PLUGIN)
+    settings = await db.get(PluginSettings, found.name)
     if (
         settings is None
         or not settings.model
@@ -646,17 +671,19 @@ async def create_session(
         or settings.agent not in conversation_clis()
     ):
         raise HTTPException(
-            409, "Configure a supported Task QA harness in Settings → Plugins first"
+            409,
+            f"Configure a supported {found.manifest.title} harness "
+            "in Settings → Plugins first",
         )
-    found = load(PLUGIN)
     context = await authorize_context(
         db, principal, request.benchmark_id, request.context.model_dump(mode="json")
     )
     await validate_execution_capacity(db, context, principal)
     row = TaskQaSession(
         owner_id=principal.user_id,
+        plugin=found.name,
         benchmark_id=request.benchmark_id,
-        title=request.title,
+        title=request.title or found.manifest.title,
         context=context,
         plugin_version=found.version,
         skill_text=found.skill_entry.read_text(),

@@ -14,6 +14,7 @@ from typing import Literal, cast
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from ge_core.bundle import skill_reference
+from ge_core.conversation_tools import OPERATIONS
 from ge_core.file_digest import sha256_file
 from ge_core.layer_manifest import (
     CONTENT_TYPE,
@@ -149,25 +150,54 @@ class InstructionSpec(_Strict):
     target: dict[TargetKind, str]
 
 
+class ConversationSpec(_Strict):
+    """What a conversational plugin's chat shows and the operations its agent has."""
+
+    evidence: bool = True
+    operations: tuple[str, ...] = ()
+    tool_description: str = ""
+
+    @model_validator(mode="after")
+    def known_operations(self) -> ConversationSpec:
+        """A manifest lists registered operations and describes them to the agent."""
+        unknown = [name for name in self.operations if name not in OPERATIONS]
+        if unknown:
+            raise ValueError(f"unknown operations {unknown}")
+        if self.operations and not self.tool_description:
+            raise ValueError("a plugin with operations needs a tool_description")
+        return self
+
+
 class PluginManifest(_Strict):
-    """One `plugin.toml`."""
+    """One `plugin.toml`; a conversational plugin carries no run contract."""
 
     name: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{0,62}$")
     title: str = Field(min_length=1)
     version: str = Field(min_length=1, max_length=64)
     description: str = Field(min_length=1)
     conversational: bool = False
-    targets: tuple[TargetKind, ...] = Field(min_length=1)
+    conversation: ConversationSpec = ConversationSpec()
+    targets: tuple[TargetKind, ...] = ()
     agent_timeout_sec: int = Field(gt=0)
     skill: SkillSpec
-    inputs: InputSpec
-    report: ReportSpec
-    instruction: InstructionSpec
+    inputs: InputSpec | None = None
+    report: ReportSpec | None = None
+    instruction: InstructionSpec | None = None
+
+    @model_validator(mode="after")
+    def run_contract(self) -> PluginManifest:
+        """A one-shot plugin needs what a run reads and writes."""
+        complete = self.targets and self.inputs and self.report and self.instruction
+        if not self.conversational and not complete:
+            raise ValueError(
+                "a one-shot plugin needs targets, inputs, report and instruction"
+            )
+        return self
 
     @model_validator(mode="after")
     def declared_integrity_target(self) -> PluginManifest:
         """The digest declaration must apply to a supported plugin target."""
-        integrity = self.report.input_integrity
+        integrity = self.report.input_integrity if self.report else None
         if integrity is not None and integrity.target not in self.targets:
             raise ValueError("input integrity target is not supported by this plugin")
         return self
@@ -206,12 +236,16 @@ class Plugin:
 
     @property
     def inputs(self) -> InputSpec:
-        """The input staging spec."""
+        """The input staging spec; only a plugin with a run contract reaches a run."""
+        if self.manifest.inputs is None:
+            raise PluginManifestError(f"{self.name}: no input staging")
         return self.manifest.inputs
 
     @property
     def report(self) -> ReportSpec:
-        """The report spec."""
+        """The report spec; only a plugin with a run contract reaches a run."""
+        if self.manifest.report is None:
+            raise PluginManifestError(f"{self.name}: no report")
         return self.manifest.report
 
     def records(self, inside: str) -> bool:
@@ -235,6 +269,8 @@ class Plugin:
     ) -> str:
         """The agent's instruction for a *kind* target over *ids*, with the skill
         installed at *skill_dir* and the report written to *out*."""
+        if self.manifest.instruction is None:
+            raise PluginManifestError(f"{self.name}: no instruction")
         forms = cast("Mapping[str, str]", self.manifest.instruction.target)
         form = forms[kind]
         target = " ".join(form.format(id=item) for item in ids)
@@ -295,6 +331,8 @@ def _load(folder: Path) -> Plugin:
             raise PluginManifestError(
                 f"{name}: editable file {relative!r} is not shipped"
             )
+    if manifest.inputs is None or manifest.instruction is None:
+        return Plugin(manifest, folder, entry, folders, (), "")
     rules = _inside(folder, manifest.inputs.omit_suffixes_from, name)
     try:
         suffixes = tomllib.loads(rules.read_text(encoding="utf-8"))["archive_suffixes"]

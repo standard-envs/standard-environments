@@ -50,6 +50,7 @@ from ge_api.services.task_qa import (
     runtime_allowed,
     selected_context,
     session_for,
+    session_operation,
     validate_execution_capacity,
 )
 from ge_api.services.task_qa_prompt_types import (
@@ -66,7 +67,7 @@ from ge_api.task_qa_schemas import (
     QaToolCall,
 )
 from ge_api.workspace_errors import WORKSPACE_FAILURES
-from ge_core.conversation_tools import PROMPT_TOOLS
+from ge_core.conversation_tools import argument_problem
 from ge_core.github_app import GithubApp
 from ge_core.layer_manifest import LayerEntry
 from ge_core.ports.identity import Principal
@@ -176,9 +177,10 @@ async def runtime_tool(
     x_qa_capability: Annotated[str, Header()],
 ) -> Any:
     """A container capability grants only this active turn's registered tool set."""
-    writes_proposal = body.name == "prepare_proposal"
-    prompt_call = body.name in PROMPT_TOOLS
     row = await broker_session(db, session_id, generation, x_qa_capability, lock=False)
+    operation = session_operation(row, body.name)
+    writes_proposal = operation.writes
+    prompt_call = operation.handler == "prompt"
     principal = await DatabasePrincipalRepository.read_principal(db, row.owner_id)
     if principal is None:
         raise HTTPException(403, "Conversation owner is inactive")
@@ -187,6 +189,9 @@ async def runtime_tool(
     turn = await db.get(TaskQaTurn, body.turn_id)
     _active_tool_turn(turn, session_id)
     assert turn is not None
+    problem = argument_problem(operation, body.arguments)
+    if problem is not None:
+        raise HTTPException(422, problem)
     inputs = None
     state = None
     parsed = None
@@ -230,7 +235,7 @@ async def runtime_tool(
     if not writes_proposal:
         db.expunge(turn)
     try:
-        if body.name in PROMPT_TOOLS:
+        if prompt_call:
             from ge_api.services.task_qa_proposals import prompt_tool
 
             assert inputs is not None and parsed is not None

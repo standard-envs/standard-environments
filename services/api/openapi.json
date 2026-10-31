@@ -17775,12 +17775,24 @@
           "context": {
             "$ref": "#/components/schemas/QaContext"
           },
-          "title": {
-            "default": "Task QA",
-            "maxLength": 160,
-            "minLength": 1,
-            "title": "Title",
+          "plugin": {
+            "default": "task-qa",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+            "title": "Plugin",
             "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "maxLength": 160,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
           }
         },
         "title": "QaCreate",
@@ -45502,6 +45514,16 @@
                 }
               ],
               "title": "Benchmark Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "plugin",
+            "required": false,
+            "schema": {
+              "default": "task-qa",
+              "title": "Plugin",
+              "type": "string"
             }
           },
           {

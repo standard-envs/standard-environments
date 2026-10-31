@@ -485,6 +485,11 @@ def plugin_run_attempt_key(analysis_id: str) -> str:
     return f"plugin_run:{analysis_id}"
 
 
+def conversation_feature(plugin: str) -> str:
+    """The feature a conversation's compute is reported under: its plugin."""
+    return plugin.replace("-", "_")
+
+
 def task_qa_attempt_key(session_id: str, generation: int) -> str:
     """The attempt key of one Task QA generation's execution."""
     return f"task_qa:{session_id}:{generation}"
@@ -495,6 +500,7 @@ __all__ = [
     "close_cloud_run",
     "cloud_run_recorder",
     "plugin_run_attempt_key",
+    "conversation_feature",
     "task_qa_attempt_key",
     "JobUsageMeter",
     "Launch",

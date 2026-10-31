@@ -1,48 +1,82 @@
 """The operation catalogue shared by conversation harnesses and the API broker."""
 
-EVIDENCE_TOOLS = (
-    "context",
-    "refinements",
-    "refinement",
-    "run",
-    "trials",
-    "task_files",
-    "task_file",
-    "analysis_files",
-    "analysis_file",
-    "trial_files",
-    "trial_file",
-)
-PROMPT_TOOLS = ("prompts", "read_prompt", "prepare_proposal")
-TOOLS = (*EVIDENCE_TOOLS, *PROMPT_TOOLS)
-TOOL_SPEC = [
-    {
-        "type": "function",
-        "name": "ge",
-        "description": (
-            "Read explicitly selected GE evidence or prepare an isolated prompt "
-            "proposal. Call context first. File tools take the matching task_id, "
-            "trial_id or analysis_id and path. task_file/task_files accept job_id "
-            "from context.task_sources to select exact executed task bytes; "
-            "required when selected arms have different revisions or overlays. "
-            "Use source=skill_overlay for the injected manifest's listed paths; "
-            "source=task reads the task bundle. "
-            "refinements lists this conversation’s skill proposals; refinement takes "
-            "refinement_id to read its diff, evidence claims and evaluation; "
-            "add source_id to read a cited excerpt. "
-            "Listings accept offset or directory; "
-            "text reads accept offset/search. prepare_proposal requires request_id "
-            "UUID, rationale and changes containing path, base_digest and full "
-            "content. No tool approves or launches changes. "
-        ),
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "operation": {"type": "string", "enum": list(TOOLS)},
-                "arguments": {"type": "object"},
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any
+
+from jsonschema import Draft202012Validator
+from jsonschema.exceptions import best_match
+
+if TYPE_CHECKING:
+    from ge_core.run_plugins import ConversationSpec
+
+
+@dataclass(frozen=True, slots=True)
+class Operation:
+    """One broker operation; `handler` names the broker path that serves it."""
+
+    name: str
+    handler: str
+    writes: bool = False
+    #: JSON Schema for the call's arguments; None leaves checking to the handler.
+    arguments: Mapping[str, Any] | None = None
+
+
+OPERATIONS: dict[str, Operation] = {
+    row.name: row
+    for row in (
+        Operation("context", "evidence"),
+        Operation("refinements", "evidence"),
+        Operation("refinement", "evidence"),
+        Operation("run", "evidence"),
+        Operation("trials", "evidence"),
+        Operation("task_files", "evidence"),
+        Operation("task_file", "evidence"),
+        Operation("analysis_files", "evidence"),
+        Operation("analysis_file", "evidence"),
+        Operation("trial_files", "evidence"),
+        Operation("trial_file", "evidence"),
+        Operation("prompts", "prompt"),
+        Operation("read_prompt", "prompt"),
+        Operation("prepare_proposal", "prompt", writes=True),
+    )
+}
+
+
+def tool_spec(conversation: ConversationSpec) -> list[dict[str, Any]]:
+    """The one `ge` tool a plugin's agent sees; no operations means no tool."""
+    if not conversation.operations:
+        return []
+    return [
+        {
+            "type": "function",
+            "name": "ge",
+            "description": conversation.tool_description,
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "operation": {
+                        "type": "string",
+                        "enum": list(conversation.operations),
+                    },
+                    "arguments": {"type": "object"},
+                },
+                "required": ["operation", "arguments"],
+                "additionalProperties": False,
             },
-            "required": ["operation", "arguments"],
-            "additionalProperties": False,
-        },
-    }
-]
+        }
+    ]
+
+
+def argument_problem(operation: Operation, arguments: dict[str, Any]) -> str | None:
+    """Why *arguments* fail the operation's schema, in words the model can act on."""
+    if operation.arguments is None:
+        return None
+    validator = Draft202012Validator(operation.arguments)
+    error = best_match(validator.iter_errors(arguments))
+    if error is None:
+        return None
+    where = ".".join(str(part) for part in error.absolute_path) or "arguments"
+    return f"{operation.name}: {where}: {error.message}"

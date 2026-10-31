@@ -29,7 +29,12 @@ from ge_core.models.credential import CredentialKind, agent_secret
 from ge_core.pinned_clis import pinned_cli
 from ge_core.plugin_exec import CredentialKind as RuntimeCredential
 from ge_core.plugin_session import SESSION_ORDER_ENV, SessionOrder
-from ge_worker.metering import close_cloud_run, cloud_run_recorder, task_qa_attempt_key
+from ge_worker.metering import (
+    close_cloud_run,
+    cloud_run_recorder,
+    conversation_feature,
+    task_qa_attempt_key,
+)
 from ge_worker.plugin_runs import PluginRunDeps, Seen
 
 logger = logging.getLogger(__name__)
@@ -149,12 +154,13 @@ class TaskQaActivities:
                 )
             secret_ref = credential.secret_ref
             provider, kind = credential.provider, credential.kind
-            owner = row.owner_id
+            owner, plugin = row.owner_id, row.plugin
             row.token_hash = hashlib.sha256(token.encode()).hexdigest()
             order = SessionOrder(
                 session_id=UUID(session_id),
                 generation=generation,
                 api_url=self.api_url,
+                plugin=plugin,
                 model=row.model,
                 effort=row.effort,
                 cli=row.agent,
@@ -182,13 +188,14 @@ class TaskQaActivities:
         )
         order.secret_version = version
         execution = await deps.jobs.run(
-            {SESSION_ORDER_ENV: order.model_dump_json()},
+            # Defaults stay out, so a job still on the previous image takes the order.
+            {SESSION_ORDER_ENV: order.model_dump_json(exclude_defaults=True)},
             timeout_seconds=7200,
             record=cloud_run_recorder(
                 deps.sessions,
                 attempt_key=task_qa_attempt_key(session_id, generation),
                 user_id=owner,
-                feature="task_qa",
+                feature=conversation_feature(plugin),
                 subject_kind="task_qa_session",
                 subject_id=session_id,
             ),

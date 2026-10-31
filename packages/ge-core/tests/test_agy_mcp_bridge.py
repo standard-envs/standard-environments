@@ -6,10 +6,10 @@ import os
 from pathlib import Path
 
 import pytest
+from test_conversation_tools import TASK_QA_TOOLS as TOOL_SPEC
 
 from ge_core.agy_conversation import AgyConversation
 from ge_core.agy_mcp_bridge import MAX_MESSAGE
-from ge_core.conversation_tools import TOOL_SPEC
 
 
 @pytest.fixture

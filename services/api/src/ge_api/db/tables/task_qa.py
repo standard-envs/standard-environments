@@ -13,6 +13,9 @@ from sqlalchemy.orm import Mapped, mapped_column
 from ge_api.db.base import Base, current_deployment, digest_check
 from ge_api.db.base import created_at as timestamp_column
 
+#: The plugin of a session that names none: every session before the column existed.
+DEFAULT_PLUGIN = "task-qa"
+
 
 class TaskQaSession(Base):
     """A private conversation and its fenced, resumable harness process."""
@@ -29,8 +32,15 @@ class TaskQaSession(Base):
 
     session_id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     owner_id: Mapped[str] = mapped_column(sa.ForeignKey("users.user_id"), index=True)
+    plugin: Mapped[str] = mapped_column(
+        sa.Text, default=DEFAULT_PLUGIN, server_default=DEFAULT_PLUGIN
+    )
     benchmark_id: Mapped[UUID | None] = mapped_column(
         sa.ForeignKey("custom_benchmarks.benchmark_id", ondelete="CASCADE")
+    )
+    #: What this chat built; unlike `benchmark_id`, its delete leaves the chat.
+    built_benchmark_id: Mapped[UUID | None] = mapped_column(
+        sa.ForeignKey("custom_benchmarks.benchmark_id", ondelete="SET NULL")
     )
     title: Mapped[str] = mapped_column(sa.Text, default="Task QA")
     context: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
