@@ -26,8 +26,7 @@ def order(**changes):
         secret_version="fixture",
         cas_bucket="fixture",
         cas_project="fixture",
-        idle_seconds=1,
-        **changes,
+        **{"idle_seconds": 1, **changes},
     )
 
 
@@ -64,6 +63,70 @@ async def test_broker_returns_actionable_tool_refusal_without_retry():
         result = await broker.tool({"name": "prepare_proposal"})
         assert result == {"error": "Prompt changed; read it again", "status": 409}
         assert len(calls) == 1
+    finally:
+        await broker.client.aclose()
+
+
+def scripted_broker(monkeypatch, answer, idle_seconds=600):
+    """A broker on a simulated clock whose API answers by elapsed seconds."""
+    clock = SimpleNamespace(now=0.0, calls=0)
+
+    async def advance(seconds):
+        """Pass simulated time without waiting."""
+        clock.now += seconds
+
+    def respond(request):
+        """Answer as the API or its gateway would at this moment."""
+        clock.calls += 1
+        return answer(clock.now)
+
+    monkeypatch.setattr(runtime.asyncio, "sleep", advance)
+    monkeypatch.setattr(runtime.time, "monotonic", lambda: clock.now)
+    broker = runtime.Broker(order(idle_seconds=idle_seconds), "private-capability")
+    broker.client = httpx.AsyncClient(
+        base_url="https://api.invalid/", transport=httpx.MockTransport(respond)
+    )
+    return broker, clock
+
+
+@pytest.mark.parametrize("status", [502, 503, 504])
+async def test_broker_waits_out_an_api_that_is_away(monkeypatch, status):
+    """A deploy measured 49 seconds of gateway errors; the runtime survives them."""
+
+    def answer(now):
+        """The gateway answers until the new API is up."""
+        if now < 49:
+            return httpx.Response(status)
+        return httpx.Response(200, json={"command": "idle"})
+
+    broker, clock = scripted_broker(monkeypatch, answer)
+    try:
+        assert await broker.post("next") == {"command": "idle"}
+        assert clock.now >= 49
+    finally:
+        await broker.client.aclose()
+
+
+async def test_broker_gives_up_when_the_idle_allowance_runs_out(monkeypatch):
+    """An API that never returns ends the runtime when idling would have."""
+    broker, clock = scripted_broker(
+        monkeypatch, lambda now: httpx.Response(502), idle_seconds=60
+    )
+    try:
+        with pytest.raises(httpx.HTTPStatusError):
+            await broker.post("next")
+        assert 60 <= clock.now < 75
+    finally:
+        await broker.client.aclose()
+
+
+async def test_broker_keeps_four_attempts_for_an_api_that_answered_500(monkeypatch):
+    """A 500 is the API's own answer, so a broken tool call never stalls a turn."""
+    broker, clock = scripted_broker(monkeypatch, lambda now: httpx.Response(500))
+    try:
+        with pytest.raises(httpx.HTTPStatusError):
+            await broker.post("tools")
+        assert clock.calls == 4
     finally:
         await broker.client.aclose()
 
