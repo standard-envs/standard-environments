@@ -76,7 +76,9 @@ configuration contains that key; it does not rewrite those historical records.
 Community rounds apply the public task and trial filters, including owner-only
 exclusion, and use the communal pool. Results retain each captured machine role and
 raw reward. Aggregate and leaderboard evidence responses enforce the shared
-`task_score` / `execution_integrity` role set. Dataset quality averages reward only when
+`task_score` / `execution_integrity` role set. Trial and run machine measures share a
+fixed eight-field response model, preserving explicit null values and each surface's
+existing solved semantics. Dataset quality averages reward only when
 every row has the `task_score` role. Execution-integrity rows remain in role coverage and do not contribute to the
 quality mean; legacy rows keep their numeric task-score quality.
 `best_reward_summary` supplies Runs reward/solved fields and reward sorting from

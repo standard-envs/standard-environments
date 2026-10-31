@@ -44,6 +44,7 @@ from ge_api.db.tables import (
 from ge_api.schemas import (
     AttemptFailureRead,
     GradingTaskVersionRead,
+    MachineMeasureRead,
     TrialCriterionResultRead,
     TrialDetail,
     TrialRead,
@@ -293,11 +294,15 @@ async def load_trial_detail(
     if not detail.redacted and (source_job is None or source_job.purged_at is None):
         detail.harbor_payload = trial.harbor_payload
     roles = await trial_machine_contexts(session, [trial.trial_id])
-    detail.machine_measure = machine_measure_projection(
-        reward=detail.reward,
-        solved=detail.solved,
-        role=roles.get(trial.trial_id, {}).get("role", "task_score"),
-        status="scored" if detail.reward is not None else "unscored",
-        context_origin=roles.get(trial.trial_id, {}).get("context_origin", "legacy"),
+    detail.machine_measure = MachineMeasureRead.model_validate(
+        machine_measure_projection(
+            reward=detail.reward,
+            solved=detail.solved,
+            role=roles.get(trial.trial_id, {}).get("role", "task_score"),
+            status="scored" if detail.reward is not None else "unscored",
+            context_origin=roles.get(trial.trial_id, {}).get(
+                "context_origin", "legacy"
+            ),
+        )
     )
     return detail

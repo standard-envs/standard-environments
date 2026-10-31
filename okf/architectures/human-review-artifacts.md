@@ -99,8 +99,8 @@ implementation and shared sensitive-key policy. The renderer records native resu
 every final document hash, including the host-generated complete text redline. Original
 artifacts remain untouched. Candidates share both the raw baseline hash and complete
 rendered Original hash, including embedded CSS/SVG/raster dependencies. Initial
-preparation and display rebuilds compare both hashes across candidates. Revised-only
-assets may differ.
+preparation and display rebuilds use the same compatibility check for both hashes
+across candidates. Revised-only assets may differ.
 Renderer or scrubber changes create a new display-policy
 version. Preparation can rebuild an older ready collection from the same retained
 samples when their raw evidence still matches; it leaves the old display hashes and
@@ -110,6 +110,10 @@ before a new collection is recorded. A policy change cannot publish a smaller
 ready cohort, even when two or more sources still prepare successfully.
 
 `human_review_credentials.py` loads canonical job materials before artifact I/O.
+Lineage traversal reads scalar job metadata. Final contributor reads load the
+credential and gateway-route relationships needed by the canonical scrubber and
+refuse other implicit relationship loads. Each certification phase still checks
+current/root lineage, access, credential generations and revisions.
 The context includes the current job and an original agent job contributing copied
 artifacts through regrade lineage. The caller must have trial and job evidence access for
 each contributor before vault reads. The shared trial access helper returns an authorized

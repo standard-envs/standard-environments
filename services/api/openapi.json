@@ -14957,6 +14957,81 @@
         "title": "LeaderboardRoundUsage",
         "type": "object"
       },
+      "MachineMeasureRead": {
+        "description": "A raw machine result and its quality meaning under the captured role.",
+        "properties": {
+          "context_origin": {
+            "title": "Context Origin",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "quality_value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quality Value"
+          },
+          "role": {
+            "enum": [
+              "task_score",
+              "execution_integrity"
+            ],
+            "title": "Role",
+            "type": "string"
+          },
+          "solved": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Solved"
+          },
+          "source": {
+            "const": "machine",
+            "title": "Source",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "required": [
+          "source",
+          "role",
+          "label",
+          "value",
+          "status",
+          "solved",
+          "quality_value",
+          "context_origin"
+        ],
+        "title": "MachineMeasureRead",
+        "type": "object"
+      },
       "MatchedBenchmarkRead": {
         "description": "The caller's live benchmark holding exactly the asked versions, or none.",
         "properties": {
@@ -24145,8 +24220,7 @@
           },
           "trial_machine_measures": {
             "additionalProperties": {
-              "additionalProperties": true,
-              "type": "object"
+              "$ref": "#/components/schemas/MachineMeasureRead"
             },
             "propertyNames": {
               "format": "uuid"
@@ -28562,14 +28636,12 @@
           "machine_measure": {
             "anyOf": [
               {
-                "additionalProperties": true,
-                "type": "object"
+                "$ref": "#/components/schemas/MachineMeasureRead"
               },
               {
                 "type": "null"
               }
-            ],
-            "title": "Machine Measure"
+            ]
           },
           "model_name": {
             "anyOf": [
@@ -29368,14 +29440,12 @@
           "machine_measure": {
             "anyOf": [
               {
-                "additionalProperties": true,
-                "type": "object"
+                "$ref": "#/components/schemas/MachineMeasureRead"
               },
               {
                 "type": "null"
               }
-            ],
-            "title": "Machine Measure"
+            ]
           },
           "model_name": {
             "anyOf": [

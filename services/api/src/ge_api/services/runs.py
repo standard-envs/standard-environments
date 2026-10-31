@@ -65,6 +65,7 @@ from ge_api.db.tables import (
 from ge_api.schemas import (
     EvaluationConfigurationRead,
     JobEnvSelectors,
+    MachineMeasureRead,
     RunContinuationRead,
     RunRead,
     RunSkillOverlayRead,
@@ -567,7 +568,10 @@ def run_read(row: RunRow, principal: Principal | None) -> RunRead:
         solved=row.solved,
         trial_ids=list(row.trial_ids),
         trial_rewards=row.trial_rewards or {},
-        trial_machine_measures=row.trial_machine_measures or {},
+        trial_machine_measures={
+            trial_id: MachineMeasureRead.model_validate(measure)
+            for trial_id, measure in (row.trial_machine_measures or {}).items()
+        },
         trial_summaries_deferred=bool(row.trial_ids),
         evaluation_configurations=list(row.evaluation_configurations),
         evaluation_configuration_unresolved_count=(

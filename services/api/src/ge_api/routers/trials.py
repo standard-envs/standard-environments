@@ -58,6 +58,7 @@ from ge_api.deps import (
 from ge_api.schemas import (
     GradingRetryRead,
     GradingRetryRequest,
+    MachineMeasureRead,
     Page,
     SandboxSelection,
     TrialAnalysisRead,
@@ -779,14 +780,16 @@ async def list_trials(
         read.reward_dimension, read.reward = summaries.get(row.trial_id, (None, None))
         read.solved = solved.get(row.trial_id)
         role = measure_roles.get(row.trial_id, {}).get("role", "task_score")
-        read.machine_measure = machine_measure_projection(
-            reward=read.reward,
-            solved=read.solved,
-            role=role,
-            status="scored" if read.reward is not None else "unscored",
-            context_origin=measure_roles.get(row.trial_id, {}).get(
-                "context_origin", "legacy"
-            ),
+        read.machine_measure = MachineMeasureRead.model_validate(
+            machine_measure_projection(
+                reward=read.reward,
+                solved=read.solved,
+                role=role,
+                status="scored" if read.reward is not None else "unscored",
+                context_origin=measure_roles.get(row.trial_id, {}).get(
+                    "context_origin", "legacy"
+                ),
+            )
         )
         read.judge = judge_by_job_id.get(row.job_id) if row.job_id else None
         items.append(read)

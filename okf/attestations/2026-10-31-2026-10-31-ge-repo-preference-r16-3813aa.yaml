@@ -1,0 +1,63 @@
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "codex/repo-preference-r16"
+  at: "2026-10-31T23:02:33Z"
+  kind: reread
+  status: warning
+  method: "Read the changed response-contract, shared cohort compatibility and credential metadata loading paragraphs against the new model, callers, shared comparison helper and loader options. Other paragraphs were not re-read."
+  details: "Typed eight-field machine responses retain existing null/default behavior; cohort checks share one implementation. Loader strategy removes unused eager relations while preserving fresh certification phases. An isolated native experiment passed, but actual production-code verification and focused API checks remain pending."
+- note: "okf/architectures/repository-human-review.md"
+  by: "codex/repo-preference-r16"
+  at: "2026-10-31T23:02:33Z"
+  kind: reread
+  status: warning
+  method: "Read the changed response-contract, shared cohort compatibility and credential metadata loading paragraphs against the new model, callers, shared comparison helper and loader options. Other paragraphs were not re-read."
+  details: "Typed eight-field machine responses retain existing null/default behavior; cohort checks share one implementation. Loader strategy removes unused eager relations while preserving fresh certification phases. An isolated native experiment passed, but actual production-code verification and focused API checks remain pending."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "codex/repo-preference-r16"
+  at: "2026-10-31T23:02:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched named source mappings for schemas, trial projection, trial router and run response dependencies; the shared response model changes typing and validation, and the existing outcome/visibility queries retain their semantics. No full body re-read."
+  details: "Dependency-only record for unchanged submission, authoring, taxonomy, classification and import contracts; no full note or release acceptance claimed."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "codex/repo-preference-r16"
+  at: "2026-10-31T23:02:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched named source mappings for schemas, trial projection, trial router and run response dependencies; the shared response model changes typing and validation, and the existing outcome/visibility queries retain their semantics. No full body re-read."
+  details: "Dependency-only record for unchanged submission, authoring, taxonomy, classification and import contracts; no full note or release acceptance claimed."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/repo-preference-r16"
+  at: "2026-10-31T23:02:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched named source mappings for schemas, trial projection, trial router and run response dependencies; the shared response model changes typing and validation, and the existing outcome/visibility queries retain their semantics. No full body re-read."
+  details: "Dependency-only record for unchanged submission, authoring, taxonomy, classification and import contracts; no full note or release acceptance claimed."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/repo-preference-r16"
+  at: "2026-10-31T23:02:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched named source mappings for schemas, trial projection, trial router and run response dependencies; the shared response model changes typing and validation, and the existing outcome/visibility queries retain their semantics. No full body re-read."
+  details: "Dependency-only record for unchanged submission, authoring, taxonomy, classification and import contracts; no full note or release acceptance claimed."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/repo-preference-r16"
+  at: "2026-10-31T23:02:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched named source mappings for schemas, trial projection, trial router and run response dependencies; the shared response model changes typing and validation, and the existing outcome/visibility queries retain their semantics. No full body re-read."
+  details: "Dependency-only record for unchanged submission, authoring, taxonomy, classification and import contracts; no full note or release acceptance claimed."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/repo-preference-r16"
+  at: "2026-10-31T23:02:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched named source mappings for schemas, trial projection, trial router and run response dependencies; the shared response model changes typing and validation, and the existing outcome/visibility queries retain their semantics. No full body re-read."
+  details: "Dependency-only record for unchanged submission, authoring, taxonomy, classification and import contracts; no full note or release acceptance claimed."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/repo-preference-r16"
+  at: "2026-10-31T23:02:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched named source mappings for schemas, trial projection, trial router and run response dependencies; the shared response model changes typing and validation, and the existing outcome/visibility queries retain their semantics. No full body re-read."
+  details: "Dependency-only record for unchanged submission, authoring, taxonomy, classification and import contracts; no full note or release acceptance claimed."

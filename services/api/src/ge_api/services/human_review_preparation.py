@@ -218,6 +218,22 @@ async def _prepare_slot(
     return prepared
 
 
+def _check_cohort_original(
+    prepared: PreparedReviewArtifacts,
+    baseline: str | None,
+    original_display: str | None,
+) -> tuple[str, str]:
+    """Require identical raw and rendered Originals in initial and rebuilt cohorts."""
+    if baseline is not None and baseline != prepared.baseline_sha256:
+        raise HumanReviewConflict(
+            "candidate original documents do not have the same bytes"
+        )
+    current_original = prepared.document_sha256["original"]
+    if original_display is not None and original_display != current_original:
+        raise HumanReviewConflict("candidate rendered original documents do not match")
+    return prepared.baseline_sha256, current_original
+
+
 async def _prepare_human_review(
     session: AsyncSession,
     principal: Principal,
@@ -344,17 +360,9 @@ async def _prepare_human_review(
             waiting = waiting or result.reason in _WAITING_ARTIFACT_CODES
             continue
         prepared = result
-        if baseline is not None and baseline != prepared.baseline_sha256:
-            raise HumanReviewConflict(
-                "candidate original documents do not have the same bytes"
-            )
-        baseline = prepared.baseline_sha256
-        current_original = prepared.document_sha256["original"]
-        if original_display is not None and original_display != current_original:
-            raise HumanReviewConflict(
-                "candidate rendered original documents do not match"
-            )
-        original_display = current_original
+        baseline, original_display = _check_cohort_original(
+            prepared, baseline, original_display
+        )
         await session.close()
         payload, encoded = await prepare_in_thread(partial(_encode_prepared, prepared))
         stored = await storage.put_bytes(encoded, content_type="application/json")
@@ -462,17 +470,9 @@ async def _prepare_policy_version(
             raise HumanReviewConflict(
                 "renderer policy changed during preparation; prepare again"
             )
-        if baseline is not None and baseline != prepared.baseline_sha256:
-            raise HumanReviewConflict(
-                "candidate original documents do not have the same bytes"
-            )
-        baseline = prepared.baseline_sha256
-        current_original = prepared.document_sha256["original"]
-        if original_display is not None and original_display != current_original:
-            raise HumanReviewConflict(
-                "candidate rendered original documents do not match"
-            )
-        original_display = current_original
+        baseline, original_display = _check_cohort_original(
+            prepared, baseline, original_display
+        )
         await session.close()
         payload, encoded = await prepare_in_thread(partial(_encode_prepared, prepared))
         previous = sample.evidence

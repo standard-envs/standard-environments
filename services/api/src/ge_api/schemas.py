@@ -2584,6 +2584,19 @@ class AttemptFailureRead(BaseModel):
     retryable: bool
 
 
+class MachineMeasureRead(BaseModel):
+    """A raw machine result and its quality meaning under the captured role."""
+
+    source: Literal["machine"]
+    role: MachineResultRole
+    label: str
+    value: float | None
+    status: str
+    solved: bool | None
+    quality_value: float | None
+    context_origin: str
+
+
 class TrialRead(ORMModel):
     """Promoted columns only.
 
@@ -2656,7 +2669,7 @@ class TrialRead(ORMModel):
     #: value and must not be read as a zero.
     reward: float | None = None
     reward_dimension: str | None = None
-    machine_measure: dict[str, Any] | None = None
+    machine_measure: MachineMeasureRead | None = None
     #: Whether the task's pass measure marks this trial solved (the pass@k fact).
     solved: bool | None = None
     #: `failed` when the platform classified the attempt as failed before
@@ -4335,7 +4348,7 @@ class RunRead(BaseModel):
     #: is `trial_visible_to`'s decision at `/trials/{id}`, not this row's.
     trial_ids: list[UUID] = Field(default_factory=list)
     trial_rewards: dict[UUID, float | None] = Field(default_factory=dict)
-    trial_machine_measures: dict[UUID, dict[str, Any]] = Field(default_factory=dict)
+    trial_machine_measures: dict[UUID, MachineMeasureRead] = Field(default_factory=dict)
     trial_summaries: dict[UUID, RunTrialSummaryRead] = Field(default_factory=dict)
     trial_summaries_deferred: bool = False
     #: Distinct compatibility classes across authoritative trials; plural

@@ -45,6 +45,11 @@ async def test_runs_keep_readable_ungraded_machine_roles_and_hide_private_measur
         str(hidden_job.job_id): (hidden, "execution_integrity", None, "captured_group"),
     }
     for user in (OWNER, STRANGER):
+        listed = await client.get(
+            "/trials", params={"task_id": str(task.task_id)}, headers=as_user(user)
+        )
+        assert listed.status_code == 200, listed.text
+        listed_trials = {row["trial_id"]: row for row in listed.json()["items"]}
         response = await client.get(
             "/runs", params={"task_id": str(task.task_id)}, headers=as_user(user)
         )
@@ -73,6 +78,20 @@ async def test_runs_keep_readable_ungraded_machine_roles_and_hide_private_measur
             assert row["trial_rewards"] == (
                 {str(trial.trial_id): value} if value is not None else {}
             )
+            expected_measure = row["trial_machine_measures"][str(trial.trial_id)]
+            listed_trial = listed_trials[str(trial.trial_id)]
+            assert listed_trial["machine_measure"] == {
+                **expected_measure,
+                "solved": listed_trial["solved"],
+            }
+            detail = await client.get(
+                f"/trials/{trial.trial_id}", headers=as_user(user)
+            )
+            assert detail.status_code == 200, detail.text
+            assert detail.json()["machine_measure"] == {
+                **expected_measure,
+                "solved": detail.json()["solved"],
+            }
         if user == STRANGER:
             denied = await client.get(
                 f"/trials/{hidden.trial_id}", headers=as_user(user)

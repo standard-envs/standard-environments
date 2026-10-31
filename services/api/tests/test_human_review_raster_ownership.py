@@ -56,7 +56,9 @@ def _delivered_pngs(srcdoc):
     return images
 
 
-@pytest.mark.parametrize("asset", ["direct", "css", "svg", "reused_original"])
+@pytest.mark.parametrize(
+    "asset", ["direct", "data_uri", "reused_revised", "reused_original"]
+)
 async def test_foreign_raster_document_refuses_without_changing_owner_bytes(
     client, session, users, monkeypatch, bundle_storage, api_app, tmp_path, asset
 ):
@@ -68,11 +70,14 @@ async def test_foreign_raster_document_refuses_without_changing_owner_bytes(
     def bundle(directory, **options):
         """Keep the native source contract while adding one accepted raster path."""
         extras = {**options["extras"], "opaque.png": image}
-        if asset == "css":
+        if asset == "data_uri":
             extras["style.css"] += b"p{background-image:url(opaque.png)}"
-        elif asset == "svg":
-            extras["graphic.svg"] = b'<svg><image href="opaque.png"/></svg>'
+            encoded = base64.b64encode(image).decode()
+            options["revised"] += f'<img src="data:image/png;base64,{encoded}">'
         else:
+            options["revised"] += '<img src="opaque.png">'
+        if asset == "reused_revised":
+            extras["graphic.svg"] = b'<svg><image href="opaque.png"/></svg>'
             options["revised"] += '<img src="opaque.png">'
         if asset == "reused_original":
             options["original"] = '<img src="opaque.png">'
@@ -95,6 +100,23 @@ async def test_foreign_raster_document_refuses_without_changing_owner_bytes(
     )
     assert own.status_code == 200, own.text
     assert image in _delivered_pngs(own.json()["srcdoc"])
+    if asset == "data_uri":
+        assert "background-image" not in own.json()["srcdoc"]
+        assert (
+            "Unsupported or active CSS declarations were removed."
+            in (owner["candidates"][0]["notices"])
+        )
+    if asset == "reused_revised":
+        assert _delivered_pngs(own.json()["srcdoc"]) == [image, image]
+        embedded = re.findall(
+            r"data:image/svg\+xml;base64,([A-Za-z0-9+/=]+)", own.json()["srcdoc"]
+        )
+        assert embedded
+        assert all(
+            b"<image" not in base64.b64decode(value)
+            and b"opaque.png" not in base64.b64decode(value)
+            for value in embedded
+        )
     foreign = await client.get(
         path + f"/candidates/{peer_id}/documents/revised", headers=as_user(EDITOR)
     )

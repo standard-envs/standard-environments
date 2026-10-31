@@ -12,6 +12,7 @@ from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import raiseload, selectinload
 
 from ge_api.db.tables import (
     JobCredential,
@@ -115,7 +116,9 @@ async def _contributing_jobs(
         )
         if trial is None or trial.job_id != job_id:
             raise ValueError("source association unavailable")
-        current = await session.get(JobSubmission, job_id, populate_existing=True)
+        current = await session.get(
+            JobSubmission, job_id, options=[raiseload("*")], populate_existing=True
+        )
         if current is None:
             raise ValueError("source job unavailable")
         root_trial = await regrade_root_trial(session, trial)
@@ -124,7 +127,9 @@ async def _contributing_jobs(
         )
         if root is None or root.job_id is None:
             raise ValueError("root evidence unavailable")
-        root_job = await session.get(JobSubmission, root.job_id, populate_existing=True)
+        root_job = await session.get(
+            JobSubmission, root.job_id, options=[raiseload("*")], populate_existing=True
+        )
         if root_job is None:
             raise ValueError("root source unavailable")
         canonical = root_job.source_agent_job_id or root.job_id
@@ -143,6 +148,11 @@ async def _contributing_jobs(
         jobs = list(
             await session.scalars(
                 sa.select(JobSubmission)
+                .options(
+                    raiseload("*"),
+                    selectinload(JobSubmission.credentials),
+                    selectinload(JobSubmission.gateway_route),
+                )
                 .where(
                     JobSubmission.job_id.in_(ids),
                     JobSubmission.purged_at.is_(None),
