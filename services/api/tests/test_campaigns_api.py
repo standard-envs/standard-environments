@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import replace
+from types import SimpleNamespace
 from uuid import UUID, uuid4
 
 import pytest
@@ -17,6 +18,7 @@ from run_groups_api_support import (
     _versioned_codex_launch,
 )
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from test_dataset_reads_api import CURATOR, _member, _publication
 from test_round_completion_api import OTHER, _own_api_key
@@ -35,8 +37,10 @@ from ge_api.db.tables import (
 )
 from ge_api.routers import campaigns as campaigns_router
 from ge_api.services.campaigns import (
+    CampaignRefused,
     _claim,
     _Join,
+    _reserve,
     contributor_ref,
     neutral_model,
 )
@@ -169,6 +173,31 @@ async def test_the_setup_holds_only_its_named_fields(
     assert run["credential_id"] not in str(campaign.setup)
     assert campaign.setup["lane"] == "docker"
     assert campaign.setup["n_attempts"] == 1
+
+
+async def test_a_holder_gone_by_the_lookup_is_a_refusal_not_a_crash(
+    session, users, monkeypatch
+) -> None:
+    """The index's holder can close between the failed insert and the lookup."""
+
+    async def conflict() -> None:
+        """Lose the insert to a holder that is gone before the lookup."""
+        raise IntegrityError("INSERT", {}, Exception("duplicate key"))
+
+    monkeypatch.setattr(session, "flush", conflict)
+    body = SimpleNamespace(dataset_id=uuid4(), run=None)
+
+    with pytest.raises(CampaignRefused, match="try again"):
+        await _reserve(
+            session,
+            Principal(user_id=USER, role=Role.CONTRIBUTOR),
+            body,
+            provider="openai",
+            model="gpt-5.4-mini",
+            harness="codex",
+            version="0.155.0",
+            task_total=1,
+        )
 
 
 async def test_a_refused_start_leaves_no_campaign(

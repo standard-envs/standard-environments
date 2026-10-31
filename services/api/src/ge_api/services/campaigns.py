@@ -454,6 +454,9 @@ async def _claim_launch_bind(
             ),
             join.campaign_id,
         )
+        # Review finding shown invalid: a refusal below leaves no run behind.
+        # `submit_group` commits nothing and jobs dispatch on commit, so `_release`'s
+        # rollback removes the group and its jobs, as the refused-join tests assert.
         setup = resolved_setup(
             await _launched_snapshot(session, group),
             provider=join.provider,
@@ -521,7 +524,11 @@ async def _reserve(
                     Campaign.status.in_(("starting", "open")),
                 )
             )
-        ).one()
+        ).one_or_none()
+        if holder is None:
+            raise CampaignRefused(
+                "this setup's campaign just closed; try again"
+            ) from exc
         differ = _differences(holder.setup, _picked_setup(body.run))
         raise CampaignDuplicate(
             holder.campaign_id, differ if holder.setup else []

@@ -186,7 +186,7 @@ export function useZeroAnalysisFiles(analysisId: string | undefined, enabled: bo
 }
 
 /** A replica view's rows, undefined until rows arrive (a cold first "complete" can be empty before
- *  the grant replicates), then a revocation marker if they go. `open` and `pick` must be stable. */
+ *  the grant replicates), then a revocation marker once a complete read has none. `open` and `pick` must be stable. */
 function useZeroRows<Row>(id: string | undefined, open: (zero: Zero<Schema>, id: string) => FileView, pick: (row: Row) => Row, enabled: boolean): Row[] | { zeroReadRevokedAt: number } | undefined {
   const zero = useContext(ZeroReadContext);
   const providerRevokedAt = useContext(ZeroReadRevocationContext);
@@ -200,7 +200,7 @@ function useZeroRows<Row>(id: string | undefined, open: (zero: Zero<Schema>, id:
       if (!active) return;
       const picked = [...(rows as Iterable<Row>)].map(pick);
       if (picked.length) seen = true;
-      if (seen && !picked.length) setRead({ zero, id, revokedAt: Date.now() });
+      if (seen && !picked.length && resultType === "complete") setRead({ zero, id, revokedAt: Date.now() });
       else setRead({ zero, id, rows: resultType === "complete" && picked.length ? picked : undefined });
     });
     return () => { active = false; view.destroy(); };
@@ -211,7 +211,9 @@ function useZeroRows<Row>(id: string | undefined, open: (zero: Zero<Schema>, id:
   return read.revokedAt !== undefined ? { zeroReadRevokedAt: read.revokedAt } : read.rows;
 }
 
+/** The replica view of one stored board's parts. */
 const openBoardParts = (zero: Zero<Schema>, boardId: string) => zero.materialize(queries.analyzeBoards.parts({ boardId }), { ttl: 60 }) as FileView;
+/** A board part's own fields, off the live row. */
 const pickBoardPart = ({ part, digest, content }: BoardPart): BoardPart => ({ part, digest, content });
 
 /** One stored Analyze board's parts through the replica. */
@@ -230,7 +232,9 @@ export function useZeroCampaign(campaignId: string | undefined, enabled: boolean
   return useZeroDisplay(campaignId, materialize, enabled);
 }
 
+/** The replica view of every tile of one campaign. */
 const openCampaignTasks = (zero: Zero<Schema>, campaignId: string) => zero.materialize(queries.campaigns.tasks({ campaignId }), { ttl: 60 }) as FileView;
+/** A tile copied off the live row. */
 const pickCampaignTask = (row: ZeroCampaignTask): ZeroCampaignTask => ({ ...row });
 
 /** Every tile of a campaign in benchmark order; a campaign always holds one once it starts. */

@@ -176,12 +176,16 @@ it("returns a campaign's tiles once they arrive complete, and a revocation when 
     const tiles = useZeroCampaignTasks("c1", true);
     return <span data-testid="tiles">{tiles === undefined ? "pending" : Array.isArray(tiles) ? tiles.map((tile) => `${tile.ordinal}:${tile.state}`).join(",") : "revoked"}</span>;
   }
+  /** A tile with only the fields this probe reads. */
   const tile = (ordinal: number, state: string) => ({ campaignId: "c1", taskId: `t${ordinal}`, ordinal, state });
   render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
   await waitFor(() => expect(sync.listeners).toHaveLength(1));
   expect(sync.queries[0]).toEqual({ campaignId: "c1" });
   expect(screen.getByTestId("tiles")).toHaveTextContent("pending");
   act(() => sync.listeners[0]([tile(0, "open")], "unknown"));
+  expect(screen.getByTestId("tiles")).toHaveTextContent("pending");
+  // An empty read that has not finished proves nothing was removed.
+  act(() => sync.listeners[0]([], "unknown"));
   expect(screen.getByTestId("tiles")).toHaveTextContent("pending");
   act(() => sync.listeners[0]([tile(0, "open"), tile(1, "running")], "complete"));
   expect(screen.getByTestId("tiles")).toHaveTextContent("0:open,1:running");
