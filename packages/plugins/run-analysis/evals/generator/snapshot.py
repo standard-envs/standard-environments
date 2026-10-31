@@ -43,11 +43,11 @@ from ge_api.services.analyses import AnalysisTargetSpec
 from ge_api.settings import get_api_settings
 from ge_core.adapters.factory import build_services
 from ge_core.bundle import skill_reference_parts
-from ge_core.layer_manifest import decode_layer_manifest, read_layer_manifest
+from ge_core.layer_manifest import LayerEntry, decode_layer_manifest, encode_layer_manifest, read_layer_manifest
 from ge_core.plugin_exec import stage_run_files, staged_input_digest
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.storage import ObjectStorage
-from ge_core.run_plugins import Plugin, copy_skill, plugin, plugins_root
+from ge_core.run_plugins import RUN_FILES_LIST, Plugin, copy_skill, plugin, plugins_root
 
 #: Every archive member gets this time and mode, so a snapshot is byte-stable.
 FIXED_MTIME = 946684800
@@ -239,12 +239,29 @@ async def _write_files(storage: ObjectStorage, manifest_digest: str, prefix: str
         reader = await asyncio.to_thread(storage.open_reader, entry.digest, expected_size=entry.size)
         with reader, target.open("wb") as written:
             await asyncio.to_thread(shutil.copyfileobj, reader, written)
-    # The job's own step: a new snapshot lists its run files, an older pointer holds them.
+    # The job's own step: staging lists its run files, and an older pointer holds them.
     await stage_run_files(storage, partial)
     placed = [path.stat().st_size for path in partial.rglob("*") if path.is_file()]
     shutil.rmtree(out, ignore_errors=True)
     partial.rename(out)
     return len(placed), sum(placed)
+
+
+async def _stored_inputs(storage: ObjectStorage, manifest_digest: str, prefix: str, local: Path) -> str:
+    """The manifest a case's pointer names: *manifest_digest*, or for staging that listed its
+    run files, one naming *local*'s scrubbed copies, since an import copies a pointer's leaves."""
+    entries = decode_layer_manifest(await read_layer_manifest(storage, manifest_digest))
+    listed = f"{prefix}{RUN_FILES_LIST}"
+    if all(entry.path != listed for entry in entries):
+        return manifest_digest
+    leaves = {entry.path: entry for entry in entries if entry.path != listed}
+    for file in sorted(path for path in local.rglob("*") if path.is_file()):
+        name, size = f"{prefix}{file.relative_to(local).as_posix()}", file.stat().st_size
+        if name not in leaves:
+            with file.open("rb") as reader:
+                stored = await storage.put_stream(reader, size=size)
+            leaves[name] = LayerEntry(name, stored.digest, size)
+    return (await storage.put_bytes(encode_layer_manifest(tuple(leaves.values())))).digest
 
 
 async def _write_tar(storage: ObjectStorage, manifest_digest: str, prefix: str, out: Path) -> tuple[int, int]:
@@ -298,9 +315,10 @@ async def snapshot(
     # the task's `archive_digest` roots a bundle naming the same leaves, so the sweep keeps them;
     # only a run purged and swept between snapshot and first import loses them.
     # The pointer names the staged files in the content store; the local copy serves runs here.
-    (out / generate.POINTER).write_text(f'manifest = "{parts[0]}"\nprefix = "{prefix}"\n', encoding="utf-8")
     local = out / generate.LOCAL_INPUTS
     count, size = await _write_files(services.storage, parts[0], prefix, local)
+    manifest = await _stored_inputs(services.storage, parts[0], prefix, local)
+    (out / generate.POINTER).write_text(f'manifest = "{manifest}"\nprefix = "{prefix}"\n', encoding="utf-8")
     generate.mark_fetched(out)
     files = sorted(p for p in local.rglob("*") if p.is_file())
     generate.write_scan(out, *generate.scan_files(

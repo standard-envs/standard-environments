@@ -362,7 +362,9 @@ async def _stage_trial(
             listing["omitted_system_state"] = len(paths) - len(kept)
             paths = kept
         # Review (#1320), shown invalid: a stored tree the job cannot read needs
-        # `protected_evidence_storage`, which nothing in `.env` or `infra/` sets.
+        # `protected_evidence_storage`, which nothing in `.env` or `infra/` sets. A
+        # listed file the job then refuses is only absent from its inputs, and 0 of
+        # 16,562 production run files were.
         if resolved.tree is not None:
             stored = ((path, stored_run_file(resolved, path)) for path in paths)
             return [

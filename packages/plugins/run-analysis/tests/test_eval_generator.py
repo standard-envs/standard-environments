@@ -714,6 +714,68 @@ def test_a_fetch_that_fails_partway_leaves_no_inputs_folder(tmp_path: Path, monk
     assert not out.exists()
 
 
+def test_a_new_snapshots_pointer_names_its_scrubbed_run_files_as_leaves(tmp_path: Path) -> None:
+    """Review (Codex, PR 1333): an import copies a pointer's leaves and runs no job step, so a
+    pointer must name the scrubbed files themselves, not the job's list of raw objects."""
+    from ge_core.adapters.local_storage import LocalFileStorage
+    from ge_core.layer_manifest import (
+        LayerEntry,
+        decode_layer_manifest,
+        encode_layer_manifest,
+        read_layer_manifest,
+    )
+    from ge_core.repo_tasks import StorePointer, pointed_files
+    from ge_core.run_plugins import RUN_FILES_LIST
+
+    snapshot = _snapshot_module()
+    storage = LocalFileStorage(tmp_path / "cas")
+    prefix = "s/inputs/"
+    secret = "sk-ant-" + "a1B2" * 8
+
+    async def snapshotted() -> tuple[str, str, tuple[LayerEntry, ...]]:
+        """A staged overlay's manifest, then the one a new case's pointer names."""
+        raw = await storage.put_bytes(f"key {secret}\n".encode())
+        listed = encode_layer_manifest([LayerEntry("files/t/log.txt", raw.digest, raw.size_bytes)])
+        stored_list = await storage.put_bytes(listed)
+        recorded = await storage.put_bytes(b"{}")
+        manifest = await storage.put_bytes(encode_layer_manifest([
+            LayerEntry(f"{prefix}{RUN_FILES_LIST}", stored_list.digest, stored_list.size_bytes),
+            LayerEntry(f"{prefix}responses.json", recorded.digest, recorded.size_bytes),
+        ]))  # fmt: skip
+        local = tmp_path / "inputs"
+        await snapshot._write_files(storage, manifest.digest, prefix, local)
+        pointed = await snapshot._stored_inputs(storage, manifest.digest, prefix, local)
+        return manifest.digest, pointed, decode_layer_manifest(await read_layer_manifest(storage, pointed))
+
+    staged, pointed, entries = asyncio.run(snapshotted())
+
+    assert pointed != staged
+    files = pointed_files("case/inputs.cas.toml", StorePointer(manifest=pointed, prefix=prefix), entries)
+    assert {entry.path for entry in files} == {"case/inputs/files/t/log.txt", "case/inputs/responses.json"}
+    leaf = next(entry for entry in files if entry.path.endswith("log.txt"))
+    assert secret.encode() not in asyncio.run(storage.get_bytes(leaf.sha))
+
+
+def test_an_older_pointers_manifest_stands(tmp_path: Path) -> None:
+    """Staging that held its files as leaves has no list, so its manifest is already right."""
+    from ge_core.adapters.local_storage import LocalFileStorage
+    from ge_core.layer_manifest import LayerEntry, encode_layer_manifest
+
+    snapshot = _snapshot_module()
+    storage = LocalFileStorage(tmp_path / "cas")
+
+    async def pointed() -> tuple[str, str]:
+        """An older staged manifest and what a case's pointer would name for it."""
+        leaf = await storage.put_bytes(b"{}")
+        manifest = await storage.put_bytes(
+            encode_layer_manifest([LayerEntry("s/inputs/responses.json", leaf.digest, leaf.size_bytes)])
+        )
+        return manifest.digest, await snapshot._stored_inputs(storage, manifest.digest, "s/inputs/", tmp_path)
+
+    staged, named = asyncio.run(pointed())
+    assert named == staged
+
+
 def test_the_baseline_records_the_cases_own_report_and_its_judge(tmp_path: Path) -> None:
     """`score.py --case` writes the recorded report's reward.json with the judge that graded it."""
     import datetime

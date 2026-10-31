@@ -86,3 +86,10 @@
   status: pass
   method: "Read the trial-folder staging paragraph against plugin_inputs._stage_trial, _paired_natives and fetch-rules.toml. The rest of the note was not re-read."
   details: "The staging paragraph now states the system-state rule for both run-reading plugins."
+- note: "okf/architectures/run-analysis-evals.md"
+  by: "claude/plugin-staging-in-job"
+  at: "2026-10-31T10:38:22Z"
+  kind: reread
+  status: pass
+  method: "Read the inputs.cas.toml bullet against snapshot._stored_inputs and repo_tasks.pointed_files. The rest of the note was not re-read."
+  details: "A new snapshot's pointer names a manifest of the scrubbed run files."
