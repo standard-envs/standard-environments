@@ -2447,6 +2447,13 @@ the two-VM GCP Batch note for the rehydrate order. The worker awaits a runner's
 
 ## Where run files live (2026-10-05, #710)
 
+A run's stored tree leaves out installed dependencies (2026-10-31, every lane, from the Harbor pin
+at `4402459d`). A directory artifact a task declares, such as `/app`, is collected without
+`node_modules`, `__pycache__`, `.pytest_cache`, `.mypy_cache` or `.ruff_cache`, so those folders do
+not appear in a run's files or downloads. `/logs/artifacts`, traces and logs are collected whole. A
+separate grader keeps the copies in its own image, so a package the agent installed does not reach
+it. Runs stored earlier keep their files.
+
 Completed trial playback also has a derived Postgres copy: scrubbed ATIF metadata
 and ordered step fragments, each at most 128 KiB, in `trial_display_projections`
 and `trial_display_chunks`. The control worker prepares root and per-step playback
