@@ -60,6 +60,7 @@ function campaign(overrides: Partial<Campaign> = {}): Campaign {
 function renderPage(items: readonly Campaign[]) {
   const read = vi.spyOn(campaignsApi, "fetchCampaigns").mockResolvedValue({ items, total: items.length });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+  /** Gives the page this render's fresh query client. */
   const Wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={client}>{children}</QueryClientProvider>
   );

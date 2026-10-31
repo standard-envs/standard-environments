@@ -33,6 +33,8 @@ const campaignWireSchema = z.object({
   dataset_id: z.string().uuid(),
   benchmark: z.string(),
   benchmark_org: z.string(),
+  // Review finding shown invalid: the server owns this value and hides `starting`. A strict
+  // enum would fail the whole list on a new value, where a string lands it in Finished.
   status: z.string(),
   harness: z.string(),
   harness_version: z.string(),
@@ -312,6 +314,9 @@ export async function fetchCampaign(campaignId: string, signal?: AbortSignal): P
 /** Every stored tile of a campaign, walked a page at a time. */
 export async function fetchCampaignTasks(campaignId: string, signal?: AbortSignal): Promise<readonly CampaignTask[]> {
   const tasks: CampaignTask[] = [];
+  // Review finding shown invalid: a claim landing between pages can shift a tile across a
+  // page. This read answers only until the replica delivers or while the board says it is
+  // paused, Refresh rereads, and a stale tile costs no double run, because a claim skips taken tasks.
   for (let offset = 0; ; offset += CAMPAIGN_TASK_PAGE) {
     const query = new URLSearchParams({ limit: String(CAMPAIGN_TASK_PAGE), offset: String(offset) });
     const response = await fetch(`${API_BASE_URL}/campaigns/${campaignId}/tasks?${query}`, { cache: "no-store", signal });

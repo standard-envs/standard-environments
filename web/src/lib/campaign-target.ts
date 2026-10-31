@@ -24,6 +24,7 @@ function lockedOptions(setup: CampaignSetup, row: AgentRosterEntry | undefined) 
 /** The catalog's own spelling of the model, which on some routes drops the provider. */
 function lockedModelId(setup: CampaignSetup, row: AgentRosterEntry | undefined): string {
   const named = `${setup.provider}/${setup.model}`;
+  /** Whether this route's catalog names the model as *id*. */
   const listed = (id: string) =>
     Boolean(row?.modelCatalog.choices.includes(id)) ||
     Boolean(row?.modelCatalog.models?.some((model) => model.providerModelId === id));

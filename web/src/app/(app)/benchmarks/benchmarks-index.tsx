@@ -184,6 +184,7 @@ export function publishedLine(value: string, timeZone?: string): string {
   }).format(date)}`;
 }
 
+/** One benchmark's card: its summary, Start A Campaign unless it is derived, and its leaderboard. */
 function BenchmarkCard({
   benchmark,
   onStartCampaign,

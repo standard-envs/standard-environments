@@ -9,10 +9,15 @@ import {
 } from "./campaigns-client";
 
 export const campaignKeys = {
+  /** Everything this viewer has read about campaigns. */
   all: (userId: string) => ["campaigns", userId] as const,
+  /** One page of the Campaigns tab. */
   list: (userId: string, offset: number) => ["campaigns", userId, "list", offset] as const,
+  /** One campaign and every read under it. */
   detail: (userId: string, campaignId: string) => ["campaigns", userId, campaignId] as const,
+  /** A campaign's stored tiles. */
   tasks: (userId: string, campaignId: string) => ["campaigns", userId, campaignId, "tasks"] as const,
+  /** The run groups a campaign's ladder ranks against. */
   comparison: (userId: string, campaignId: string) => ["campaigns", userId, campaignId, "comparison"] as const,
 };
 

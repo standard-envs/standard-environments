@@ -238,7 +238,7 @@ describe("the task grid", () => {
     fireEvent.pointerDown(tileAt(0), { button: 0, buttons: 1 });
     fireEvent.pointerOver(tileAt(2), { buttons: 1 });
     fireEvent.pointerOver(tileAt(4), { buttons: 1 });
-    fireEvent.click(tileAt(4));
+    fireEvent.click(tileAt(4), { detail: 1 });
 
     expect(screen.getByRole("spinbutton", { name: "From" })).toHaveValue(1);
     expect(screen.getByRole("spinbutton", { name: "To" })).toHaveValue(5);
@@ -252,9 +252,21 @@ describe("the task grid", () => {
 
     fireEvent.pointerDown(tileAt(0), { button: 0, buttons: 1 });
     fireEvent.pointerOver(tileAt(1), { buttons: 1 });
-    fireEvent.click(tileAt(1));
+    fireEvent.click(tileAt(1), { detail: 1 });
 
     expect(push).not.toHaveBeenCalled();
+  });
+
+  it("lets the keyboard pick a tile after a drag let go outside the grid", async () => {
+    renderBoard(campaign(), []);
+    await screen.findByRole("group", { name: "Benchmark tasks" });
+
+    fireEvent.pointerDown(tileAt(0), { button: 0, buttons: 1 });
+    fireEvent.pointerOver(tileAt(2), { buttons: 1 });
+    fireEvent.click(tileAt(6), { detail: 0 });
+
+    expect(screen.getByRole("spinbutton", { name: "From" })).toHaveValue(7);
+    expect(screen.getByRole("spinbutton", { name: "To" })).toHaveValue(7);
   });
 
   it("opens the live run from a running tile and the score from a finished one", async () => {

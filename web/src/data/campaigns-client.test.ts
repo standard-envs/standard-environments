@@ -212,6 +212,7 @@ describe("campaign reads", () => {
   });
 
   it("walks every page of a long board", async () => {
+    /** A stored tile at *ordinal*, as the tasks route serves it. */
     const tile = (ordinal: number) => ({
       campaign_id: CAMPAIGN,
       task_id: TASK,

@@ -171,7 +171,8 @@ export function CampaignTaskGrid({
 
   /** A click on a taken tile opens its run, and on an open one picks that task. */
   function onClick(event: MouseEvent<HTMLDivElement>) {
-    const dragged = drag.current?.moved;
+    // A keyboard click has detail 0, so a drag let go outside the grid does not swallow it.
+    const dragged = event.detail > 0 && drag.current?.moved;
     drag.current = null;
     const under = tileAt(event.target);
     if (dragged) {
