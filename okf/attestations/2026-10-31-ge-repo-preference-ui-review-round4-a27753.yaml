@@ -26,3 +26,10 @@
   status: warning
   method: "Reread both architecture notes in full against the retained R4 source contract already inspected in this session; read candidate and product-after EVIDENCE/VERIFIED-RESULTS, candidate acceptance.status, process/copy audits and the authored functional90 plan/static inventory. Architecture text makes source ownership and delivery claims without a measured speedup claim. No new source execution, tests, collection, migration or functional verification was performed."
   details: "Keep frozen81f82dd product implementation; no experimental parser adoption. Original60percent lag-reduction goal remains unmet: product after acceptance1, isolated candidate acceptance1 with13.23percent reduction. Transport uses DB/auth/admission stubs; focused90 and fresh upgrade probe remain pending final freeze and root execution approval."
+- note: "okf/architectures/repository-human-review.md"
+  by: "codex/repo-preference-ui"
+  at: "2026-10-31T02:54:38Z"
+  kind: reread
+  status: warning
+  method: "Read frozen-cohort and eligibility claims against the status/rebuild fixtures, preparation rollback, production get_session commit boundary and SuiteSession override; runtime fixture-leaf verification pending."
+  details: "Disable automatic retries only for failed eligibility inputs and commit prior successful decision requests before testing rollback; keep strict history assertions. Correct earlier whole-trace proof classification: two state-fixture failures are excluded."

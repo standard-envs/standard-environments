@@ -86,6 +86,10 @@ async def test_current_execution_status_precedes_retained_artifact_reads(
         client, session, users, monkeypatch, bundle_storage, api_app
     )
     retained_ids = set(await session.scalars(sa.select(Trial.trial_id)))
+    if status == RunStatus.FAILED:
+        # Settle failed slots before checking retained-output eligibility.
+        group = await session.get(RunGroup, group_id)
+        group.retry_max_retries = 0
     if regrade:
         await _retain_verifier_replacements(session, rows, status)
     else:
@@ -244,6 +248,8 @@ async def test_policy_rebuild_requires_every_frozen_source(
         headers=as_user(OWNER),
     )
     assert saved.status_code == 200, saved.text
+    # Match the successful request's production commit before a later rollback.
+    await session.commit()
     source_id = UUID(opened["collection_id"])
     presentation_id = UUID(opened["presentation_id"])
 
