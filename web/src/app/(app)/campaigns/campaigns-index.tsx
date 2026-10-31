@@ -9,16 +9,11 @@ import { WorkspaceHeader } from "@/components/workspace-header";
 import { CAMPAIGN_PAGE_SIZE, type Campaign } from "@/data/campaigns-client";
 import { useCampaigns } from "@/data/campaigns-hooks";
 import { prettyBenchmarkName } from "@/lib/benchmark-name";
+import { campaignSetupLine } from "@/lib/campaign-copy";
 import { useIdentity } from "@/lib/identity";
 import { useZeroCampaignCards, useZeroReadClient } from "@/lib/zero-reads";
 
 const START_HREF = "/benchmarks?campaign=start";
-
-/** The setup a campaign runs, as one line. */
-export function campaignSetupLine(campaign: Pick<Campaign, "harness" | "harnessVersion" | "provider" | "model" | "reasoningEffort">): string {
-  const effort = campaign.reasoningEffort ? ` · ${campaign.reasoningEffort}` : "";
-  return `${campaign.provider}/${campaign.model} · ${campaign.harness} ${campaign.harnessVersion}${effort}`;
-}
 
 /** One segment of the card's bar, as a share of the benchmark. */
 function Segment({ count, total, className }: { count: number; total: number; className: string }) {

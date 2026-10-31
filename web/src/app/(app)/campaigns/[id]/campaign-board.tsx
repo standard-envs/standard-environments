@@ -15,12 +15,12 @@ import { WorkspaceHeader } from "@/components/workspace-header";
 import { endCampaign, type Campaign } from "@/data/campaigns-client";
 import { campaignKeys, useCampaign, useCampaignComparison, useCampaignTasks } from "@/data/campaigns-hooks";
 import { prettyBenchmarkName } from "@/lib/benchmark-name";
+import { campaignSetupLine } from "@/lib/campaign-copy";
 import { FIRST_RANGE, nextOpenRange, type CampaignRange } from "@/lib/campaign-range";
 import { campaignStanding, type CampaignStanding } from "@/lib/campaign-standing";
 import { useIdentity } from "@/lib/identity";
 import { useZeroCampaign, useZeroCampaignTasks, useZeroReadClient } from "@/lib/zero-reads";
 
-import { campaignSetupLine } from "../campaigns-index";
 import { CampaignJoin } from "./campaign-join";
 
 /** The server's name for a locked field, as a reader would say it. */
@@ -111,6 +111,9 @@ export function CampaignBoard({
   const liveCampaign = useZeroCampaign(campaignId, true);
   const liveTiles = useZeroCampaignTasks(campaignId, true);
   const live = Array.isArray(liveTiles);
+  // Review finding shown invalid: stored tiles carry no notice while a connected replica warms
+  // up, since that view is moments old and the notice would flash on every load. A join rereads
+  // them before spending, and a claim skips taken tasks.
   const paused = !replica || (liveTiles !== undefined && !live);
   const storedTiles = useCampaignTasks(identity.userId, campaignId, !live);
   const liveStatus = liveCampaign && "status" in liveCampaign ? liveCampaign.status : undefined;

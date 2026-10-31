@@ -9,11 +9,8 @@ import { Button } from "@/components/ui/button";
 import { fetchCampaignTasks, launchCampaignRange, type Campaign, type CampaignTask } from "@/data/campaigns-client";
 import { campaignKeys } from "@/data/campaigns-hooks";
 import { cancelRunGroup, datasetSource } from "@/data/run-groups-client";
+import { PUBLIC_NAME_NOTE } from "@/lib/campaign-copy";
 import { lastOpenOrdinal, openInRange, type CampaignRange } from "@/lib/campaign-range";
-
-/** What every contributor agrees to by launching; the form says so before they do. */
-export const PUBLIC_NAME_NOTE =
-  "Your display name, these tasks' transcripts and their scores are public to every signed-in user. Your email never is.";
 
 /** The range form, the locked launcher, and handing back tasks that have not started. */
 export function CampaignJoin({

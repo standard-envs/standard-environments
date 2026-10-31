@@ -11,9 +11,9 @@ import { campaignKeys } from "@/data/campaigns-hooks";
 import type { DatasetSummary } from "@/data/dataset-client";
 import { datasetSource, type SubmitRunGroupInput } from "@/data/run-groups-client";
 import { prettyBenchmarkName } from "@/lib/benchmark-name";
+import { PUBLIC_NAME_NOTE } from "@/lib/campaign-copy";
 import { FIRST_RANGE, nextOpenRange, type CampaignRange } from "@/lib/campaign-range";
 
-import { PUBLIC_NAME_NOTE } from "../campaigns/[id]/campaign-join";
 import { BenchmarkRunLauncher } from "../runs/benchmark-run-launcher";
 
 /** No campaign exists yet, so every task is open. */

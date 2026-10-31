@@ -21,6 +21,7 @@ covers:
   - "services/api/migrations/versions/20261101_campaigns.py"
   - "web/src/data/campaigns-client.ts"
   - "web/src/data/campaigns-hooks.ts"
+  - "web/src/lib/campaign-copy.ts"
   - "web/src/lib/campaign-range.ts"
   - "web/src/lib/campaign-standing.ts"
   - "web/src/lib/campaign-target.ts"
