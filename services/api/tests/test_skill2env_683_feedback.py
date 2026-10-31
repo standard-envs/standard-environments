@@ -31,7 +31,7 @@ from ge_api.db.tables.run_purges import RunPurgePreviewToken
 from ge_api.services import credentials, custom_benchmarks, skill2env
 from ge_api.services.credentials import CredentialUnusable
 from ge_api.services.forks import fork_task
-from ge_api.services.run_visibility import job_visible_to, task_graded_run_count
+from ge_api.services.run_visibility import job_visible_to, task_graded_counts
 from ge_api.services.skill2env import (
     Skill2EnvRefused,
     submit_generation,
@@ -164,15 +164,8 @@ async def test_graded_purged_history_remains_explicitly_readable(
             JobSubmission.job_id == job.job_id, job_visible_to(None)
         )
     )
-    assert (
-        await session.scalar(
-            sa.select(
-                task_graded_run_count(Principal(user_id=OWNER, role=Role.CONTRIBUTOR))
-            )
-            .select_from(Task)
-            .where(Task.task_id == task.task_id)
-        )
-        == 0
+    assert not await task_graded_counts(
+        session, Principal(user_id=OWNER, role=Role.CONTRIBUTOR), [task]
     )
 
 
