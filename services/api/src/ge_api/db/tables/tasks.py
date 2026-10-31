@@ -269,8 +269,8 @@ class Task(Base):
     runtime_image_references: Mapped[list[str] | None] = mapped_column(ARRAY(sa.Text))
     #: `RUNTIME_INDEX_REVISION` the runtime columns above were inspected under.
     runtime_index_revision: Mapped[int | None] = mapped_column(sa.Integer)
-    #: What the bundle asks of a run (`DeclaredLimits`); NULL until indexed, and on the
-    #: four limits a bundle may leave undeclared.
+    #: What the bundle asks of a run (`DeclaredLimits`). NULL until indexed, on a limit
+    #: it leaves out, and on all but names and size when Harbor would refuse the task.
     declared_agent_timeout_sec: Mapped[float | None] = mapped_column(sa.Float)
     declared_cpus: Mapped[int | None] = mapped_column(sa.Integer)
     declared_memory_mb: Mapped[int | None] = mapped_column(sa.Integer)
