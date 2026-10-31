@@ -269,6 +269,15 @@ class Task(Base):
     runtime_image_references: Mapped[list[str] | None] = mapped_column(ARRAY(sa.Text))
     #: `RUNTIME_INDEX_REVISION` the runtime columns above were inspected under.
     runtime_index_revision: Mapped[int | None] = mapped_column(sa.Integer)
+    #: What the bundle asks of a run (`DeclaredLimits`); NULL until indexed, and on the
+    #: four limits a bundle may leave undeclared.
+    declared_agent_timeout_sec: Mapped[float | None] = mapped_column(sa.Float)
+    declared_cpus: Mapped[int | None] = mapped_column(sa.Integer)
+    declared_memory_mb: Mapped[int | None] = mapped_column(sa.Integer)
+    declared_gpus: Mapped[int | None] = mapped_column(sa.Integer)
+    declared_mcp_servers: Mapped[int | None] = mapped_column(sa.Integer)
+    declared_env_names: Mapped[list[str] | None] = mapped_column(ARRAY(sa.Text))
+    declared_instruction_bytes: Mapped[int | None] = mapped_column(sa.BigInteger)
 
     created_at: Mapped[datetime] = created_at()
     superseded_by_task_id: Mapped[UUID | None] = mapped_column(

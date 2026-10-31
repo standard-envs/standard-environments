@@ -6,12 +6,13 @@ of the host, so a value the platform holds must arrive under the task's own key.
 from __future__ import annotations
 
 import tomllib
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from harbor.utils.env import get_required_host_vars
+from harbor.utils.env import is_sensitive_env_key as sensitive
 
 from ge_core.models.credential import (
     AGENT_CREDENTIAL_FILES,
@@ -26,6 +27,7 @@ __all__ = [
     "RequiredVar",
     "job_required_host_vars",
     "required_host_vars",
+    "user_required_vars",
     "verifier_fills",
 ]
 
@@ -57,25 +59,44 @@ class RequiredVar:
     var: str
 
 
-def required_host_vars(task_toml: str) -> tuple[RequiredVar, ...]:
-    """The no-default host variables a task.toml's two env sections declare."""
+def _declared_vars(task_toml: str) -> Iterator[tuple[str, str, str, str | None]]:
+    """Section, key, variable and default of each `${VAR}` in the two env sections."""
     try:
         document = tomllib.loads(task_toml)
     except tomllib.TOMLDecodeError:
-        return ()
-    found: list[RequiredVar] = []
+        return
     for section in ("environment", "verifier"):
         table = document.get(section)
         env = table.get("env") if isinstance(table, dict) else None
         for key, value in (env if isinstance(env, dict) else {}).items():
-            if not isinstance(value, str):
-                continue
-            found.extend(
-                RequiredVar(section, key, var)
-                for var, default in get_required_host_vars({key: value})
-                if default is None
+            if isinstance(value, str):
+                for var, default in get_required_host_vars({key: value}):
+                    yield section, key, var, default
+
+
+def required_host_vars(task_toml: str) -> tuple[RequiredVar, ...]:
+    """The no-default host variables a task.toml's two env sections declare."""
+    return tuple(
+        RequiredVar(section, key, var)
+        for section, key, var, default in _declared_vars(task_toml)
+        if default is None
+    )
+
+
+def user_required_vars(task_toml: str) -> list[str]:
+    """Names a run leaves to its user: any no-default variable, and a secret its
+    environment reads as `${VAR:-}`, which runs blank; never one the platform sends."""
+    return sorted(
+        {
+            var
+            for section, _, var, default in _declared_vars(task_toml)
+            if var not in SERVICE_CHANNEL_NAMES
+            and (
+                default is None
+                or (default == "" and section == "environment" and sensitive(var))
             )
-    return tuple(found)
+        }
+    )
 
 
 def job_required_host_vars(config: Mapping[str, Any]) -> tuple[RequiredVar, ...]:

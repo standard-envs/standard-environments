@@ -480,6 +480,8 @@ async def test_changed_content_is_a_new_version(
     assert second.created is True
     assert second.digest != first.digest
     assert second.task.version == 2
+    assert second.task.declared_instruction_bytes is not None
+    assert second.task.declared_env_names == []
     assert second.task.task_id != first.task.task_id
 
     await session.refresh(first.task)

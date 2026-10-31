@@ -5,8 +5,11 @@ from __future__ import annotations
 import re
 import tomllib
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass, field, replace
 from typing import Any
+
+from harbor.models.task.config import TaskConfig
+from pydantic import ValidationError
 
 from ge_core.bundle import COMPOSE_FILENAMES, COMPOSE_FILES
 from ge_core.harbor.image_sources import (
@@ -27,7 +30,27 @@ from ge_core.harbor.image_sources import (
     prebuilt_role_images,
     step_verifier_roles,
 )
+from ge_core.harbor.task_env import user_required_vars
+from ge_core.harbor.task_instruction import resolve_instruction_path
 from ge_core.task_tree import TaskPath
+
+
+@dataclass(frozen=True, slots=True)
+class DeclaredLimits:
+    """What a bundle asks of a run, named for the `tasks` columns that hold it."""
+
+    declared_agent_timeout_sec: float | None = None
+    declared_cpus: int | None = None
+    declared_memory_mb: int | None = None
+    declared_gpus: int | None = None
+    declared_mcp_servers: int | None = None
+    declared_env_names: list[str] | None = None
+    declared_instruction_bytes: int | None = None
+
+    def retain(self, task: Any) -> None:
+        """Write these limits onto *task*'s columns."""
+        for column, value in asdict(self).items():
+            setattr(task, column, value)
 
 
 @dataclass(frozen=True, slots=True)
@@ -36,6 +59,7 @@ class TaskRuntimeRequirements:
     has_explicit_steps: bool
     image_references: tuple[str, ...]
     image_policy: str | None = None
+    declared_limits: DeclaredLimits = field(default_factory=DeclaredLimits)
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,9 +73,9 @@ class ComposeDockerfile:
     unset_args: frozenset[str] = frozenset()
 
 
-#: Bumped when image-reference inspection learns a new source; the worker's runtime
-#: sweep re-inspects any task indexed under an older value.
-RUNTIME_INDEX_REVISION = 1
+#: Bumped when inspection learns a new source or fact; the worker's runtime sweep
+#: re-inspects any task indexed under an older value.
+RUNTIME_INDEX_REVISION = 2
 
 
 def registry_digest_reference(reference: str) -> bool:
@@ -317,6 +341,33 @@ def inspect_task_runtime(
             inspect_image_references(root, raw) if references is None else references
         ),
         image_policy=image_policy(raw),
+        declared_limits=declared_limits(root, task_toml, raw),
+    )
+
+
+def declared_limits(
+    root: TaskPath, task_toml: str, raw: Mapping[str, Any]
+) -> DeclaredLimits:
+    """Limits as Harbor reads them, and the instruction's size from its manifest entry,
+    since a fetched instruction would count against the bundle read limit."""
+    instruction = resolve_instruction_path(root)
+    known = DeclaredLimits(
+        declared_env_names=user_required_vars(task_toml),
+        declared_instruction_bytes=(
+            instruction.stat().st_size if instruction is not None else None
+        ),
+    )
+    try:
+        task = TaskConfig.model_validate(raw)
+    except ValidationError:
+        return known
+    return replace(
+        known,
+        declared_agent_timeout_sec=task.agent.timeout_sec,
+        declared_cpus=task.environment.cpus,
+        declared_memory_mb=task.environment.memory_mb,
+        declared_gpus=task.environment.gpus,
+        declared_mcp_servers=len(task.environment.mcp_servers),
     )
 
 

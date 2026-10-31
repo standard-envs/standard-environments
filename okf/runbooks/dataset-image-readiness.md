@@ -294,6 +294,30 @@ runtime index, so a row that exists still maps one.
 `tasks.runtime_index_revision` records the inspector revision (`RUNTIME_INDEX_REVISION`) a
 task was indexed under; the worker's sweep re-inspects rows stamped with another value.
 
+### Declared limits (revision 2, 2026-10-30)
+
+`inspect_task_runtime` also returns `DeclaredLimits`, held in the `tasks.declared_*` columns for
+catalog search. Agent timeout, CPUs, memory, GPUs and the MCP server count are read as Harbor
+reads them (`TaskConfig`), and a task Harbor would refuse keeps its other facts and null limits,
+so indexing never fails an upload over them. A limit a bundle does not declare stays null, while
+`declared_mcp_servers = 0` and `declared_env_names = []` are facts. Multi-step tasks report the
+root `[agent] timeout_sec` only.
+
+`declared_instruction_bytes` comes from the bundle manifest with no file read, so an instruction
+past the 2 MiB read limit still indexes. A multi-step task reports its first declared step's
+instruction, the one `resolve_instruction_path` names.
+
+`declared_env_names` is `user_required_vars`: names a run leaves to its user. That is any
+no-default `${VAR}` in `[environment.env]` or `[verifier.env]`, plus a secret-named `${VAR:-}` in
+`[environment.env]`, which runs blank. The second clause exists because every one of the 124
+`[environment.env]` references in a 520-task sample (2026-10-30) has that form, including the
+third-party keys of `mcp-atlas` and `lhaw-mcpatlas`, so Harbor's no-default rule alone finds none
+of them. "Secret-named" is Harbor's `is_sensitive_env_key`, so `APEX_MODEL_EXTRA_ARGS` is out, and
+`SERVICE_CHANNEL_NAMES` (the judge, provider and gateway names the platform sends) are out in
+every section. `HF_TOKEN` stays in: the run reads it from the user's vault, so the user still has
+to hold it. Provider names an `apex-agents-v1.1` task reads as alternatives, such as
+`FIREWORKS_AI_API_KEY`, are listed too, because nothing in the bundle says which one it needs.
+
 ### Reading a task's image sources (2026-09-29)
 
 `_stored_image_inventory` and the worker's post-publish remap read a task's
