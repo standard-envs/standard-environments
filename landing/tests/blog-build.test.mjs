@@ -128,7 +128,8 @@ describe("index, topics and feed", () => {
     assert.equal(readBuilt(draftOnly.out, "blog/topics/evaluations/index.html"), null);
   });
 
-  test("the lead article does not appear a second time in the index", () => {
+  /** Checks the lead entry, feed discovery and responsive artwork in the built index. */
+  function checkLeadArticle() {
     const html = readBuilt(mixed.out, "blog/index.html");
     assert.equal(count(html, 'href="/blog/lead-post/"'), 1);
     assert.equal(count(html, 'href="/blog/published-post/"'), 1);
@@ -143,7 +144,8 @@ describe("index, topics and feed", () => {
     for (const width of [480, 960, 1440]) {
       assert.ok(readBuilt(mixed.out, `assets/blog-agent-path-${width}.webp`), `the ${width}px artwork is built`);
     }
-  });
+  }
+  test("the lead article does not appear a second time in the index", checkLeadArticle);
 
   test("a post with two revisions shows Updated with the later date; one with none shows no mark", () => {
     const html = readBuilt(mixed.out, "blog/index.html");
