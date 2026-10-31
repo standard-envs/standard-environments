@@ -1,0 +1,55 @@
+# The benchmark-builder evals: one Harbor task per folder under cases/. The agent runs the shipped
+# skill against a frozen catalog and a simulated user who holds a hidden brief. A new case is a new
+# folder and a version bump.
+version = "0.1.0"
+dataset = "benchmark-builder"
+schema_version = "1.4"
+canary = "81ef0b6e-ba41-4a80-a99b-9ae04d0fcf07"
+# Image pins, build hosts and judge credentials come from the code-review evals' bundle, so these
+# evals build the same images and reach the same endpoints.
+shared = "packages/plugins/code-review/generator/bundle.toml"
+# The grader installs Reward Kit from this wheel, the one the run-analysis evals vendor.
+rewardkit_wheel = "harbor_rewardkit-0.2.1-py3-none-any.whl"
+rewardkit_vendor = "packages/plugins/run-analysis/evals/generator/rubric/vendor"
+
+[agent]
+user = "builder"
+home = "/home/builder"
+# The shipped skill, read-only; Harbor copies skills_dir into the agent's skills folder.
+skills_dir = "/opt/builder-skills"
+cpus = 2
+memory_mb = 4096
+storage_mb = 10240
+
+# The sidecar: the frozen catalog, the `ge` tool and the simulated user.
+[world]
+snapshot = "catalog.sqlite"
+# A task's bundle is capped at 256 MiB, and every read_task needs its text, so the catalog is a
+# sample of each benchmark: 20,685 of 132,047 tasks on 2026-10-31, 111 MiB.
+per_benchmark = 100
+seed = "benchmark-builder-evals"
+port = 8100
+cpus = 1
+memory_mb = 2048
+fastmcp = "2.10.6"
+mcp = "1.30.0"
+pydantic = "2.11.7"
+jsonschema = "4.26.0"
+# Published from PLUGINS' plugins/archipelago-to-harbor (scripts/build_judge_bridge_image.sh).
+judge_bridge = "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/judge-bridge:0.1.0@sha256:2d8a7d18d12c905e5e6d8607ef5d58837ec6b8566374e17d2847508ff084f7c8"
+ask_user = "Say something to the user and wait for their reply: a question, a list you want them to answer, or your closing message."
+no_reply = "Sorry, I can't answer right now."
+
+[grader]
+timeout_sec = 1800
+build_timeout_sec = 1200
+cpus = 2
+memory_mb = 4096
+storage_mb = 8192
+judge_timeout_sec = 900
+
+# The judged half of the reward, each scored by its own judge. The trial's reward is the plain mean
+# of these and the deterministic checks (rubric/checks.py), so these weights only name them here.
+[weights.dimensions]
+discovery = 1.0
+fit = 1.0

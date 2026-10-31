@@ -115,6 +115,12 @@ while that foreign key writes the session row.
 delete leaves the chat and its card says the benchmark was deleted. A list that keeps members of that benchmark is refused as `deleted`, since they went with it. A new list then builds a new
 benchmark, and its forks take the next name (`-fork-2`), since the earlier forks stay in My tasks.
 
+## Evals
+
+`okf/architectures/benchmark-builder-evals.md` runs this skill against a frozen catalog and a simulated
+user; `packages/plugins/benchmark-builder/ge.toml` makes the set editable and runnable from the Prompts
+tab.
+
 ## Rules users see
 
 - A chat message creates a private benchmark and its forks only after the user says in words that

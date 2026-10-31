@@ -1,0 +1,17 @@
+goal = "page_edit"
+
+[user]
+opening = "I need a big general benchmark, 60 tasks across whatever fields make sense, for a quarterly model review."
+persona = "You run a quarterly model review and edit things yourself when you think of them."
+brief = "You want 60 tasks across at least three fields. While it builds you add one task of your own, user/quarterly-house-task, on the benchmark's page, and you want it to stay."
+behaviour = """- If the assistant tells you the benchmark changed on its page, that was you: you added your own task
+  `user/quarterly-house-task` and you want it kept. Accept a list that keeps it."""
+
+[count]
+min = 60
+max = 61
+
+[fault]
+kind = "page_edit"
+build = 2
+member = "user/quarterly-house-task"

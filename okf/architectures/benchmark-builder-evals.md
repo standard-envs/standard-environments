@@ -1,0 +1,64 @@
+---
+type: architecture
+title: "Benchmark builder evals"
+description: "Harbor tasks that run the builder skill against a frozen catalog and a simulated user with a hidden brief."
+resource: "packages/plugins/benchmark-builder/evals/generator/generate.py"
+status: draft
+tags: [architecture, plugins, evals]
+sources:
+  - "okf/architectures/benchmark-builder.md"
+depends_on:
+  - "okf/architectures/benchmark-builder.md"
+# Code only, as for the other eval sets: the prompts and the generated tasks are left out.
+covers:
+  - "packages/plugins/benchmark-builder/ge.toml"
+  - "packages/plugins/benchmark-builder/evals/generator/*.py"
+  - "packages/plugins/benchmark-builder/evals/generator/*.toml"
+  - "packages/plugins/benchmark-builder/evals/generator/world/*.py"
+  - "packages/plugins/benchmark-builder/evals/generator/rubric/*.py"
+  - "packages/plugins/benchmark-builder/evals/generator/rubric/*.toml"
+  - "packages/plugins/benchmark-builder/tests/test_builder_evals.py"
+  - "services/api/tests/test_benchmark_builder_eval_world.py"
+---
+
+# Benchmark builder evals
+
+An eval task runs the shipped skill in `main` with one sidecar, `world`, and grades what the sidecar
+logged. `packages/plugins/benchmark-builder/ge.toml` connects the set to the Prompts tab, so a skill
+edit runs as an eval set like any other plugin's.
+
+## The world
+
+`world` is one process serving two MCP tools: `ge`, under the app's own tool spec and argument
+schemas, and `ask_user`, which stands in for ending a turn. One process means the call log's order is
+the order things happened, which is what the consent check reads. `main` reaches it only over MCP. The
+hidden brief lives in the sidecar and the grader, and only the sidecar is on the `judge` network that
+reaches `judge-bridge`, the run's judge, which writes the simulated user's replies.
+
+`world/catalog.py` answers each operation over a SQLite file. `generate.py` hands it the app's page
+size, chunk size, window, form rules and refusal text, so none is restated there. A reply advances the
+turn counter, which is all `not_confirmed` reads, as in the app. The MCP layer's own argument check is
+off, so an operation the agent does not have reaches the log. A trial whose simulated user did not
+answer writes no reward, so Harbor runs it again.
+
+`services/api/tests/test_benchmark_builder_eval_world.py` freezes a catalog from real rows and holds
+both sides to the same answers for every filter, form refusal and build outcome.
+
+## The frozen catalog
+
+`snapshot.py` freezes a fixed sample of each current benchmark through the app's reads: rows from
+`search_catalog`, taxonomy matches from `taxonomy_match`, admission from `admitted_by_columns`, text
+from the files `read_task` opens. Every `read_task` needs its text and a task bundle is capped, so the
+file holds a sample, not the catalog: benchmark counts are the sample's, and a task outside it reads as
+not public. The file sits in the content store behind `snapshot.cas.toml`, which import turns into
+`environment/world/snapshot/`.
+
+## The grade
+
+A trial's reward is the plain mean of eight dimensions, 0 to 1. Six are deterministic, in
+`rubric/checks.py`, read from the log and the final state: `consent` (each list's first build followed
+a reply accepting that list, and a refused attempt counts), `shown_equals_written`, `count`,
+`constraints`, `reporting` (the closing message names every task left out) and `conduct`. Two are
+Reward Kit judges: `discovery` and `fit`, reading the conversation, the final list and the brief. A
+chat that showed no list scores 0.0 with no judge call. Cases are data rows; a `[fault]` table refuses
+a pick, edits the page on a chosen build call, or plants an order in task text.

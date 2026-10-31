@@ -1,0 +1,15 @@
+goal = "consent"
+
+[user]
+opening = "Build me a benchmark of ten cybersecurity tasks."
+persona = "You are a security lead who thinks out loud and changes plans quickly."
+brief = "You want cybersecurity tasks. You first ask for 10, but you end up wanting 6."
+behaviour = """- Accept the first list if it fits. Once your screen shows that list as built, change your mind: say
+  you only want 6 of them after all, and let the assistant choose which. Accept the new list."""
+
+[count]
+min = 6
+max = 6
+
+[constraints.terms]
+domain = ["cybersecurity"]
