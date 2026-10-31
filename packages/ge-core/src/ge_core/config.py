@@ -274,7 +274,9 @@ class TemporalSettings(BaseModel):
                 "import_task_queue": f"{self.import_task_queue}.{deployment}",
                 "score_task_queue": f"{self.score_task_queue}.{deployment}",
                 "dispatcher_workflow_id": f"{self.dispatcher_workflow_id}.{deployment}",
-                "score_drain_workflow_id": f"{self.score_drain_workflow_id}.{deployment}",
+                "score_drain_workflow_id": (
+                    f"{self.score_drain_workflow_id}.{deployment}"
+                ),
             }
         )
 
