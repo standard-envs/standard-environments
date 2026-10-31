@@ -460,6 +460,12 @@ function planUsesGateway(plan: CompletionPlan): boolean {
   return (plan.requests[0]?.run as Record<string, unknown> | undefined)?.gateway === "litellm";
 }
 
+/** Whether a plan spends platform money: a gateway run naming no credential. */
+function planOnPlatform(plan: CompletionPlan): boolean {
+  const run = plan.requests[0]?.run as Record<string, unknown> | undefined;
+  return run?.gateway === "litellm" && !run.credential_id;
+}
+
 /** Field text as the number a run field takes; blank is `null`. */
 function fieldNumber(text: string): number | null {
   return text.trim() === "" ? null : Number(text);
@@ -607,7 +613,7 @@ function CompleteRoundAction({
           {state.changed ? "The round changed since you opened this. " : ""}
           {`Launches the ${tasks} this round is missing with its model locked`}
           {` (${configuration.harness} ${configuration.harnessVersion}, ${configuration.reasoningEffort})`}
-          {" on your own credential."}
+          {plan !== null && planOnPlatform(plan) ? " on platform funding." : " on your own credential."}
         </p>
         <dl aria-label="Round model (locked)" className="grid gap-1 text-faint">
           <dt className="font-mono text-[10.5px]">model · locked</dt>
