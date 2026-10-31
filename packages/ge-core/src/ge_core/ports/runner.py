@@ -82,7 +82,7 @@ class RunHandle(BaseModel):
     #: A running job's next look with no event (a deadline or a stall timeout);
     #: None while only a provider event can move it.
     next_look_at: datetime | None = None
-    #: Running but holding no provider job: it waits for capacity to free.
+    #: Running but holding no provider job: it waits for capacity or a runner image.
     placement_held: bool = False
 
 
