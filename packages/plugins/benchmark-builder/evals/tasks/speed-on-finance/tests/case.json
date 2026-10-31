@@ -1,0 +1,19 @@
+{
+ "slug": "speed-on-finance",
+ "goal": "speed",
+ "count": {
+  "min": 10,
+  "max": 10
+ },
+ "constraints": {
+  "no_required_keys": true,
+  "terms": {
+   "domain": [
+    "finance_accounting"
+   ]
+  },
+  "limits": {
+   "max_agent_timeout_sec": 1800
+  }
+ }
+}

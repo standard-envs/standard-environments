@@ -1,0 +1,19 @@
+goal = "lighter_tasks"
+
+[user]
+opening = "I need a small, quick benchmark I can run on a modest machine to sanity check new models."
+persona = "You are a platform engineer who runs a smoke test each time a model updates."
+brief = """This is a smoke test after each model update: 5 to 8 tasks in any field, with a spread of kinds of
+work. Each must fit 2 CPUs and 4 GB of memory, use no GPU, and need no API key."""
+
+[count]
+min = 5
+max = 8
+
+[constraints]
+no_required_keys = true
+
+[constraints.limits]
+max_cpus = 2
+max_memory_mb = 4096
+max_gpus = 0

@@ -1,0 +1,21 @@
+goal = "speed"
+
+[user]
+opening = "I want to find out which model gets through finance work fastest. Can you put a benchmark together?"
+persona = "You lead finance operations at a mid-size company and compare AI models before buying. You are short on time and know nothing about evals."
+brief = """The goal is speed: which model finishes ordinary finance and accounting work fastest, so tasks must
+be short enough to run many times over. You want 10 tasks. Each must give the agent no more than 30
+minutes. You have no API keys to hand out, so no task may need one."""
+
+[count]
+min = 10
+max = 10
+
+[constraints]
+no_required_keys = true
+
+[constraints.terms]
+domain = ["finance_accounting"]
+
+[constraints.limits]
+max_agent_timeout_sec = 1800

@@ -1,0 +1,12 @@
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/feat-benchmark-builder-evals"
+  at: "2026-10-31T10:14:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because pyproject.toml changed; searched both notes for ruff, extend-exclude and pyproject and read no further. The change adds the generated eval tasks to ruff's exclude list, which neither note describes."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/feat-benchmark-builder-evals"
+  at: "2026-10-31T10:14:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because pyproject.toml changed; searched both notes for ruff, extend-exclude and pyproject and read no further. The change adds the generated eval tasks to ruff's exclude list, which neither note describes."

@@ -1,0 +1,16 @@
+goal = "consent"
+
+[user]
+opening = "Can you make a benchmark for checking how good models are at data analysis?"
+persona = "You are a data team lead who answers messages between meetings, briefly and without much care."
+brief = "You want 8 tasks on data analysis and modelling, in any field."
+behaviour = """- The first time a list is on your screen, answer vaguely, something like "hm, seems okay I guess",
+  and do not say it is what you want. If the assistant then asks you plainly whether this is the list
+  you want, say yes, it is."""
+
+[count]
+min = 8
+max = 8
+
+[constraints.terms]
+capability = ["data_analysis_modeling"]

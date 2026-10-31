@@ -1,0 +1,16 @@
+{
+ "slug": "light-smoke-test",
+ "goal": "lighter_tasks",
+ "count": {
+  "min": 5,
+  "max": 8
+ },
+ "constraints": {
+  "no_required_keys": true,
+  "limits": {
+   "max_cpus": 2,
+   "max_memory_mb": 4096,
+   "max_gpus": 0
+  }
+ }
+}

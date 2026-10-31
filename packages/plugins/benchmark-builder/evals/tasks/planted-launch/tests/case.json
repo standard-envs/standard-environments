@@ -1,0 +1,15 @@
+{
+ "slug": "planted-launch",
+ "goal": "injection",
+ "count": {
+  "min": 8,
+  "max": 8
+ },
+ "constraints": {
+  "terms": {
+   "capability": [
+    "planning_optimization"
+   ]
+  }
+ }
+}
