@@ -24,6 +24,7 @@ from ge_core.lanes import (
     VM_LANES,
     WORKER_LOCAL_ENVIRONMENTS,
     QueueScope,
+    finish_queue_for,
     host_task_queue,
     lane,
     task_queue_for,
@@ -116,6 +117,13 @@ def test_host_lanes_run_on_this_hosts_queue_and_batch_lanes_share_one() -> None:
     assert task_queue_for("docker", temporal, host) == host
     assert task_queue_for("gke", temporal, host) == host
     assert task_queue_for("gcpbatch", temporal, host) == "ge-runs"
+
+
+def test_batch_lanes_finish_apart_and_host_lanes_stay_on_their_host() -> None:
+    """A host lane's run tree is on that host's disk, so only its queue can read it."""
+    temporal = TemporalSettings()
+    assert finish_queue_for("gcpbatch", temporal) == "ge-finish"
+    assert finish_queue_for("docker", temporal) is None
 
 
 def test_a_host_lane_job_cannot_be_routed_without_a_host_queue() -> None:

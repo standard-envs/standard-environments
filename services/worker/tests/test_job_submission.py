@@ -6251,6 +6251,55 @@ async def test_a_demoted_jobs_durable_terminal_status_agrees_with_the_demotion(
     assert job.failure_reason == "agent_no_model_calls"
 
 
+async def test_a_workflow_poll_commits_proof_and_leaves_ingest_to_terminalize(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    """Ingest walks every entry of a run's tree, so a poll, which runs beside the
+    workflows, only records that the run ended."""
+    collected: list[UUID] = []
+
+    class CountingRunner(FakeRunner):
+        async def collect(self, handle: RunHandle) -> dict[str, Any]:
+            """Record that ingest began."""
+            collected.append(handle.job_id)
+            return await super().collect(handle)
+
+    runner = CountingRunner(
+        job_result([rung_trial("nop", 0.0, task_name=ingested_task.qualified_name)])
+    )
+    runner.status_value = RunStatus.RUNNING
+    service = make_service(
+        session, runner, data_dir=tmp_path / "poll-split", storage=bundle_storage
+    )
+    job = await submit_task_job(
+        session,
+        ingested_task,
+        meter=service._services.meter,
+        model_catalogs=[],
+        agents=["nop"],
+        submitted_by="dev-contributor",
+        estimated_usd=0.0,
+    )
+    await drive(service)  # claim + materialise + launch
+    await session.refresh(job)
+    run_id = job.workflow_run_id
+    assert job.status is RunStatus.RUNNING
+    runner.status_value = RunStatus.SUCCEEDED
+
+    assert not await service.poll_once(job.job_id, run_id, arm=True)
+
+    await session.refresh(job)
+    assert job.status is RunStatus.RUNNING
+    assert job.terminal_status is RunStatus.SUCCEEDED
+    assert collected == []
+
+    await service.terminalize(job.job_id, run_id)
+
+    await session.refresh(job)
+    assert job.status is RunStatus.SUCCEEDED
+    assert collected == [job.job_id]
+
+
 async def test_a_suspended_owner_has_queued_jobs_refused_at_claim(
     session, users, ingested_task, bundle_storage, tmp_path
 ) -> None:

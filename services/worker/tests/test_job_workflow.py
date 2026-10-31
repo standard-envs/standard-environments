@@ -48,6 +48,9 @@ class FakeRow:
         self.armed = asyncio.Event()
         #: Stand in for the dispatcher's admit pass, which wakes the row it claims.
         self.auto_wake = True
+        #: Where `job_state` says the finishing steps run, and where they ran.
+        self.finish_queue: str | None = None
+        self.finished_on: list[str] = []
 
     def _record(self, name: str) -> bool:
         self.calls.append(name)
@@ -65,7 +68,7 @@ class FakeRow:
 
     @activity.defn(name="job_state")
     async def state(self, step: JobStep) -> JobState:
-        return JobState(self.phase, self.not_before)
+        return JobState(self.phase, self.not_before, self.finish_queue)
 
     async def _wake(self) -> None:
         """Signal this activity's workflow, as the dispatcher's waker would."""
@@ -141,11 +144,13 @@ class FakeRow:
 
     @activity.defn(name="job_terminalize")
     async def terminalize(self, step: JobStep) -> None:
+        self.finished_on.append(activity.info().task_queue)
         if self._record("terminalize"):
             self.phase = Phase.DONE
 
     @activity.defn(name="job_cancel")
     async def cancel(self, step: JobStep) -> None:
+        self.finished_on.append(activity.info().task_queue)
         self.calls.append("cancel")
         self.phase = Phase.DONE
 
@@ -485,6 +490,46 @@ async def test_cancellation_is_one_step_then_done() -> None:
     row = FakeRow(Phase.CANCEL)
     await _run(row)
     assert row.calls == ["bind", "cancel", "finish"]
+
+
+@pytest.mark.parametrize("phase", [Phase.TERMINALIZE, Phase.CANCEL])
+async def test_finishing_runs_on_the_queue_the_row_names(phase: Phase) -> None:
+    """Walking a run's tree holds the Python lock, so it leaves the workflows' process;
+    the job queue here has no finishing activity to run it on."""
+    row = FakeRow(phase)
+    finishing = [row.terminalize, row.cancel]
+    async with await WorkflowEnvironment.start_time_skipping() as env:
+        queue = f"jobs-test-{uuid4()}"
+        row.finish_queue = f"finish-test-{uuid4()}"
+        async with (
+            Worker(
+                env.client,
+                task_queue=queue,
+                workflows=[JobWorkflow],
+                activities=[fn for fn in row.all() if fn not in finishing],
+            ),
+            Worker(env.client, task_queue=row.finish_queue, activities=finishing),
+        ):
+            result = await asyncio.wait_for(
+                env.client.execute_workflow(
+                    JobWorkflow.run,
+                    JobInput(job_id=str(uuid4())),
+                    id=f"job-{uuid4()}",
+                    task_queue=queue,
+                    execution_timeout=timedelta(days=2),
+                ),
+                timeout=60,
+            )
+    assert result == "done"
+    assert row.finished_on == [row.finish_queue]
+
+
+async def test_a_row_naming_no_finish_queue_finishes_on_its_own_queue() -> None:
+    """A host lane's trees are on that host's disk, and its workflow already is."""
+    row = FakeRow(Phase.TERMINALIZE)
+    await _run(row)
+    assert len(row.finished_on) == 1
+    assert row.finished_on[0].startswith("jobs-test-")
 
 
 async def test_an_image_hold_is_prepared_before_the_row_waits_for_capacity() -> None:

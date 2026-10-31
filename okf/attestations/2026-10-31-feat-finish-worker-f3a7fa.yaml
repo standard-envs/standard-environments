@@ -1,0 +1,126 @@
+- note: "okf/architectures/lane-contract.md"
+  by: "claude/finish-worker"
+  at: "2026-10-31T17:53:42Z"
+  kind: reread
+  status: pass
+  method: "Read the lane-contract queue paragraph against lanes.py finish_queue_for and test_lanes.py; the rest of the note was not re-read."
+  details: "Finish worker (2026-10-31): the queue_scope paragraph says a shared lane's finishing steps run on the finish queue and a host lane's stay on its host's queue."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/finish-worker"
+  at: "2026-10-31T17:53:43Z"
+  kind: reread
+  status: pass
+  method: "Read the added queue row, finish paragraph, GE_WORKER_SERVES sentence, compose and tmpfs sentences and the capacity bullet against main.py, job_workflow.py, service.py, compose.yaml and the 2026-10-31 measurements; the rest of each note was not re-read."
+  details: "Finish worker (2026-10-31): the finish queue, the finish-worker container, the poll that leaves ingest to job_terminalize, and the measured cause."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/finish-worker"
+  at: "2026-10-31T17:53:43Z"
+  kind: reread
+  status: pass
+  method: "Read the added queue row, finish paragraph, GE_WORKER_SERVES sentence, compose and tmpfs sentences and the capacity bullet against main.py, job_workflow.py, service.py, compose.yaml and the 2026-10-31 measurements; the rest of each note was not re-read."
+  details: "Finish worker (2026-10-31): the finish queue, the finish-worker container, the poll that leaves ingest to job_terminalize, and the measured cause."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/finish-worker"
+  at: "2026-10-31T17:53:43Z"
+  kind: reread
+  status: pass
+  method: "Read the added queue row, finish paragraph, GE_WORKER_SERVES sentence, compose and tmpfs sentences and the capacity bullet against main.py, job_workflow.py, service.py, compose.yaml and the 2026-10-31 measurements; the rest of each note was not re-read."
+  details: "Finish worker (2026-10-31): the finish queue, the finish-worker container, the poll that leaves ingest to job_terminalize, and the measured cause."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/finish-worker"
+  at: "2026-10-31T17:53:43Z"
+  kind: reread
+  status: pass
+  method: "Read the added queue row, finish paragraph, GE_WORKER_SERVES sentence, compose and tmpfs sentences and the capacity bullet against main.py, job_workflow.py, service.py, compose.yaml and the 2026-10-31 measurements; the rest of each note was not re-read."
+  details: "Finish worker (2026-10-31): the finish queue, the finish-worker container, the poll that leaves ingest to job_terminalize, and the measured cause."
+- note: "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md"
+  by: "claude/finish-worker"
+  at: "2026-10-31T17:53:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for task queue names and TemporalSettings fields; none lists the full queue set. Notes were not read in full."
+  details: "Dependency only: config.py gains finish_task_queue beside the other queue settings; no setting these notes describe changed."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/finish-worker"
+  at: "2026-10-31T17:53:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for task queue names and TemporalSettings fields; none lists the full queue set. Notes were not read in full."
+  details: "Dependency only: config.py gains finish_task_queue beside the other queue settings; no setting these notes describe changed."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/finish-worker"
+  at: "2026-10-31T17:53:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for task queue names and TemporalSettings fields; none lists the full queue set. Notes were not read in full."
+  details: "Dependency only: config.py gains finish_task_queue beside the other queue settings; no setting these notes describe changed."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/finish-worker"
+  at: "2026-10-31T17:53:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for task queue names and TemporalSettings fields; none lists the full queue set. Notes were not read in full."
+  details: "Dependency only: config.py gains finish_task_queue beside the other queue settings; no setting these notes describe changed."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/finish-worker"
+  at: "2026-10-31T17:53:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for task queue names and TemporalSettings fields; none lists the full queue set. Notes were not read in full."
+  details: "Dependency only: config.py gains finish_task_queue beside the other queue settings; no setting these notes describe changed."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/finish-worker"
+  at: "2026-10-31T17:53:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for task queue names and TemporalSettings fields; none lists the full queue set. Notes were not read in full."
+  details: "Dependency only: config.py gains finish_task_queue beside the other queue settings; no setting these notes describe changed."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/finish-worker"
+  at: "2026-10-31T17:53:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for task queue names and TemporalSettings fields; none lists the full queue set. Notes were not read in full."
+  details: "Dependency only: config.py gains finish_task_queue beside the other queue settings; no setting these notes describe changed."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/finish-worker"
+  at: "2026-10-31T17:53:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for task queue names and TemporalSettings fields; none lists the full queue set. Notes were not read in full."
+  details: "Dependency only: config.py gains finish_task_queue beside the other queue settings; no setting these notes describe changed."
+- note: "okf/runbooks/platform-gateway-cloud-run.md"
+  by: "claude/finish-worker"
+  at: "2026-10-31T17:53:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for task queue names and TemporalSettings fields; none lists the full queue set. Notes were not read in full."
+  details: "Dependency only: config.py gains finish_task_queue beside the other queue settings; no setting these notes describe changed."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/finish-worker"
+  at: "2026-10-31T17:53:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for task queue names and TemporalSettings fields; none lists the full queue set. Notes were not read in full."
+  details: "Dependency only: config.py gains finish_task_queue beside the other queue settings; no setting these notes describe changed."
+- note: "okf/architectures/aws-ec2-lane.md"
+  by: "claude/finish-worker"
+  at: "2026-10-31T17:53:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched aws-ec2-lane.md for queue rules and read worker-poll-order-test.md's poll-order steps; the fixture's order is unchanged. aws-ec2-lane.md was not read in full."
+  details: "Dependency only: lanes.py gains finish_queue_for, and the durability test's poll stub takes the new finish keyword."
+- note: "okf/runbooks/worker-poll-order-test.md"
+  by: "claude/finish-worker"
+  at: "2026-10-31T17:53:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched aws-ec2-lane.md for queue rules and read worker-poll-order-test.md's poll-order steps; the fixture's order is unchanged. aws-ec2-lane.md was not read in full."
+  details: "Dependency only: lanes.py gains finish_queue_for, and the durability test's poll stub takes the new finish keyword."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/finish-worker"
+  at: "2026-10-31T17:54:16Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched compute-usage-metering.md for lane queue rules; none names a queue. The note was not read in full."
+  details: "Dependency only: lane-contract.md's queue paragraph gained a sentence on finishing steps; no metering rule changed."

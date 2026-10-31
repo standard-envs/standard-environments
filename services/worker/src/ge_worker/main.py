@@ -441,6 +441,7 @@ def served_queues(
         "control": lambda: temporal.control_task_queue,
         "imports": lambda: temporal.import_task_queue,
         "scores": lambda: temporal.score_task_queue,
+        "finish": lambda: temporal.finish_task_queue,
     }
     return {scope: names[scope]() for scope in settings.serves}
 
@@ -448,6 +449,10 @@ def served_queues(
 def locked_queues(queues: Mapping[str, str]) -> list[str]:
     """Queues that take a file lock: the host queue, whose trees are on this disk."""
     return [queue for scope, queue in queues.items() if scope == "host"]
+
+
+#: The job steps that walk a run's tree; the job queue keeps them for older histories.
+FINISH_ACTIVITIES = frozenset({"job_terminalize", "job_cancel"})
 
 
 def split_activities(
@@ -484,6 +489,15 @@ def _worker(
             workflow_runner=WORKFLOW_RUNNER,
             activities=list(imports),
             max_concurrent_activities=settings.max_concurrent_imports,
+            graceful_shutdown_timeout=grace,
+        )
+    if scope == "finish":
+        # No workflow: the Python lock these steps hold must stall none.
+        return Worker(
+            client,
+            task_queue=queue,
+            activities=[fn for fn in job if activity_name(fn) in FINISH_ACTIVITIES],
+            max_concurrent_activities=settings.max_concurrent_activities,
             graceful_shutdown_timeout=grace,
         )
     if scope == "control":

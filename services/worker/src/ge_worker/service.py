@@ -212,7 +212,7 @@ from ge_core.harbor.regrade_policy import (
 )
 from ge_core.harbor.task_env import required_host_vars
 from ge_core.harbor.trajectory_metrics import retained_cache_writes
-from ge_core.lanes import RUNNER_IMAGE_LANES, VM_LANES
+from ge_core.lanes import RUNNER_IMAGE_LANES, VM_LANES, finish_queue_for
 from ge_core.layer_manifest import LayerManifestError
 from ge_core.live.watcher import TrialWatcher
 from ge_core.live_trajectory import LiveStreamState
@@ -301,7 +301,7 @@ from ge_worker.metering import (
     close_job_attempts,
     close_terminal_attempts,
 )
-from ge_worker.phases import PREPARE_WAIT_REASONS, JobState, phase_of
+from ge_worker.phases import FINISH_PHASES, PREPARE_WAIT_REASONS, JobState, phase_of
 from ge_worker.placement_observer import GroupPick, PlacementDecisionObserver
 from ge_worker.run_group_concurrency import (
     RunGroupConcurrencyAdmission,
@@ -4559,16 +4559,22 @@ class JobService:
     ) -> PollOutcome:
         """Commit terminal proof, then own its result processing under this run."""
         run_id = job.workflow_run_id
-        if job.terminal_status is None:
-            job.terminal_status = current.status
-            job.terminal_error = current.error
-            _checkpoint_runner_classification(job, current)
-            await session.commit()
+        await self._commit_terminal_proof(session, job, current)
         claimed = await self._relock_owned(session, job.job_id, run_id)
         if claimed is None:
             return PollOutcome(job_id=job.job_id, status=RunStatus.RUNNING)
         remembered = _terminal_handle_from_row(claimed, current)
         return await self._finish_terminal(session, claimed, handle, remembered)
+
+    async def _commit_terminal_proof(
+        self, session: AsyncSession, job: JobSubmission, current: RunHandle
+    ) -> None:
+        """Record Harbor's terminal observation once, before any result work."""
+        if job.terminal_status is None:
+            job.terminal_status = current.status
+            job.terminal_error = current.error
+            _checkpoint_runner_classification(job, current)
+            await session.commit()
 
     def _terminalization_limit(self, job: JobSubmission) -> int:
         """Creation result processing uses the worker bound without reopening launch."""
@@ -5098,7 +5104,9 @@ class JobService:
         ):
             raise store.StaleRun(f"job {job.job_id} lost its preparation checkpoint")
 
-    async def poll(self, session: AsyncSession, job: JobSubmission) -> PollOutcome:
+    async def poll(
+        self, session: AsyncSession, job: JobSubmission, *, finish: bool = True
+    ) -> PollOutcome:
         """Ask Harbor how a job is doing, and finish it if it has.
 
         The handle is rebuilt from database columns rather than held in memory,
@@ -5219,6 +5227,9 @@ class JobService:
         # Commit Harbor's terminal observation before collect/ingest. A crash
         # at any later instruction is now a bookkeeping retry, never a lease
         # reclaim that can submit a second paid run.
+        if not finish:
+            await self._commit_terminal_proof(session, job, current)
+            return PollOutcome(job_id=job.job_id, status=current.status)
         outcome = await self._claim_and_finish_observed_terminal(
             session, job, handle, current
         )
@@ -5466,7 +5477,15 @@ class JobService:
                     row.runner_image_error = None
                 row.wait_reason = "runner_image"
                 await session.commit()
-            return phase_of(row, datetime.now(UTC))
+            state = phase_of(row, datetime.now(UTC))
+            if row is None or state.phase not in FINISH_PHASES:
+                return state
+            return replace(
+                state,
+                finish_queue=finish_queue_for(
+                    row.environment, self._services.settings.job_temporal
+                ),
+            )
 
     async def mark_waiting(self, job_id: UUID, run_id: str) -> None:
         """A PENDING row with nothing left to prepare now waits for capacity."""
@@ -5666,9 +5685,9 @@ class JobService:
         woken: list[UUID] | None = None,
     ) -> bool:
         """One status look at a launched runtime; True while it is still running.
-        With *arm*, records its next deadline and capacity hold; rows to wake go to
-        *woken*."""
-        running, handle = await self._poll_once(job_id, run_id)
+        With *arm*, records its next deadline and capacity hold, rows to wake go to
+        *woken*, and a finished run is left to `job_terminalize`."""
+        running, handle = await self._poll_once(job_id, run_id, finish=not arm)
         if running and arm:
             await self._arm_poll(job_id, run_id, handle, woken)
         return running
@@ -5971,7 +5990,7 @@ class JobService:
         return due
 
     async def _poll_once(
-        self, job_id: UUID, run_id: str
+        self, job_id: UUID, run_id: str, *, finish: bool = True
     ) -> tuple[bool, RunHandle | None]:
         """The status look itself, in the owner's fenced session."""
         async with self._owned_session(job_id, run_id) as session:
@@ -5985,7 +6004,7 @@ class JobService:
                 or row.cancel_requested_at is not None
             ):
                 return False, None
-            outcome = await self.poll(session, row)
+            outcome = await self.poll(session, row, finish=finish)
             # Polling may ingest, remove credentials, and acknowledge a
             # terminal job: its own durable boundary.
             await session.commit()

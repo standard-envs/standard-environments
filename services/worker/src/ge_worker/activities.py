@@ -234,7 +234,8 @@ class JobActivities:
     @boundary
     async def poll_once(self, step: JobStep) -> bool:
         """One status look at a launched runtime; True while it is still running,
-        with the row's next due time armed and any row it released woken."""
+        with the row's next due time armed and any row it released woken. False hands
+        a finished run to `job_terminalize`, which may run on its own queue."""
         woken: list[UUID] = []
         running = await self._service.poll_once(
             UUID(step.job_id), step.run_id, arm=True, woken=woken

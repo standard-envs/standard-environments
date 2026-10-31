@@ -5084,7 +5084,7 @@ async def test_a_rollback_inside_one_poll_does_not_break_the_rest_of_the_tick(
     polled: list[UUID] = []
     real_poll = service.poll
 
-    async def poll_with_a_rollback(poll_session, job):
+    async def poll_with_a_rollback(poll_session, job, *, finish=True):
         job_id = job.job_id  # read before the rollback, as production does
         polled.append(job_id)
         if job_id == first_id:
@@ -5093,7 +5093,7 @@ async def test_a_rollback_inside_one_poll_does_not_break_the_rest_of_the_tick(
             await poll_session.flush()
             await poll_session.rollback()
             return PollOutcome(job_id=job_id, status=RunStatus.RUNNING)
-        return await real_poll(poll_session, job)
+        return await real_poll(poll_session, job, finish=finish)
 
     monkeypatch.setattr(service, "poll", poll_with_a_rollback)
 

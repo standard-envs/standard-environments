@@ -12,6 +12,8 @@ from ge_worker.workflows.payloads import JobState, Phase
 PREPARE_WAIT_REASONS = frozenset({"image_publish", "sandbox_preflight", "runner_image"})
 
 _TERMINAL = (RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED)
+#: Phases whose step walks the run's tree, so it can leave the workflow's queue.
+FINISH_PHASES = frozenset({Phase.TERMINALIZE, Phase.CANCEL})
 
 
 def phase_of(row: JobSubmission | None, now: datetime) -> JobState:

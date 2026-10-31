@@ -28,6 +28,8 @@ class Phase(StrEnum):
 class JobState:
     phase: Phase
     not_before: datetime | None = None
+    #: Where this finishing phase's step runs; None keeps it on the workflow's queue.
+    finish_queue: str | None = None
 
 
 @dataclass(frozen=True)

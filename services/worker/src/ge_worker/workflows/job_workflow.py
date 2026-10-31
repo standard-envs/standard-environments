@@ -49,10 +49,12 @@ class JobWorkflow:
         *,
         long: bool = False,
         retry: RetryPolicy = _STEP_RETRY,
+        task_queue: str | None = None,
     ) -> None:
         await workflow.execute_activity(
             name,
             step,
+            task_queue=task_queue,
             start_to_close_timeout=_LONG if long else _SHORT,
             heartbeat_timeout=self._heartbeat,
             retry_policy=retry,
@@ -183,9 +185,9 @@ class JobWorkflow:
             elif phase is Phase.POLL:
                 await self._step("job_poll", step, long=True)
             elif phase is Phase.TERMINALIZE:
-                await self._step("job_terminalize", step)
+                await self._step("job_terminalize", step, task_queue=state.finish_queue)
             elif phase is Phase.CANCEL:
-                await self._step("job_cancel", step)
+                await self._step("job_cancel", step, task_queue=state.finish_queue)
             if phase in (Phase.LAUNCH, Phase.TERMINALIZE, Phase.CANCEL):
                 after: JobState = await workflow.execute_activity(
                     "job_state",

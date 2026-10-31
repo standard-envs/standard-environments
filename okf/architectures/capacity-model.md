@@ -109,6 +109,10 @@ Three stalls sit outside the formula, because they stop the queue instead of cap
 - **Rescoring inside a commit, fixed.** A transaction that touched F task families rescored all F
   before it committed, on the API's one event loop, and other API requests stalled with it. A
   change across families now commits first, and the `score-worker` container drains it.
+- **Ingest beside the workflows, fixed.** On 2026-10-31 the worker held 100% of one core with 7 jobs
+  running, while three `nestjs__nest-6232-fork` jobs finished (an 82,156-entry tree each), and
+  workflow tasks logged "exceeded 5 seconds". The VM itself averaged 26% of both cores over 72 hours,
+  so the limit was one process, not the machine. Finishing now runs in the `finish-worker` container.
 
 `R` adds, per region, the lowest of `N2_CPUS / 4`, free `SSD_TOTAL_GB / 50` and `INSTANCES`, for
 `n2-standard-4` on a 50 GB `pd-balanced` boot disk: us-east1 35 (2,000 GB of SSD quota, 210 in use),
