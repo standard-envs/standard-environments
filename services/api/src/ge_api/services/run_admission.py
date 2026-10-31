@@ -52,6 +52,27 @@ def _runtime_indexed(task: Task) -> bool:
     )
 
 
+def admitted_by_columns() -> sa.ColumnElement[bool]:
+    """`run_readiness`'s IMAGE and ACCEPTED branches as a predicate, for a search that
+    cannot read a receipt per row; a generated task reads as not admitted."""
+    return sa.and_(
+        Task.archive_digest.is_not(None),
+        ~sa.select(Skill2EnvTaskOrigin.task_id)
+        .where(Skill2EnvTaskOrigin.task_id == Task.task_id)
+        .correlate(Task)
+        .exists(),
+        sa.or_(
+            Task.state == ReviewState.ACCEPTED,
+            sa.and_(
+                Task.runtime_image_policy.is_distinct_from(ON_DEMAND),
+                Task.runtime_verifier_environment_mode.is_not(None),
+                Task.runtime_has_explicit_steps.is_not(None),
+                Task.runtime_image_references.is_not(None),
+            ),
+        ),
+    )
+
+
 async def run_readiness(
     session: AsyncSession, tasks: Sequence[Task]
 ) -> dict[UUID, RunReadinessRead]:

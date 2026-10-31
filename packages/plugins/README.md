@@ -8,7 +8,7 @@ Each folder here is one plugin the app ships and runs as an ordinary Harbor run.
   `conversational = true` holds chats instead of runs, so it needs only its name, title, version,
   description, skill and timeout; its `[conversation]` table lists the broker operations its
   agent may call (`ge_core.conversation_tools.OPERATIONS`), describes them, and says whether it
-  shows evidence.
+  shows evidence; `task-qa/` and `benchmark-builder/` are the two examples.
 - `src/`: the plugin itself; its skills sit in `src/plugin/skills/`, as in `code-review/`.
 - `tests/`: the plugin's tests.
 - `evals/`: eval tasks for the plugin.

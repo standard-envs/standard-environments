@@ -8,7 +8,12 @@ from pathlib import Path
 
 import pytest
 
-from ge_core.conversation_tools import Operation, argument_problem, tool_spec
+from ge_core.conversation_tools import (
+    OPERATIONS,
+    Operation,
+    argument_problem,
+    tool_spec,
+)
 from ge_core.run_plugins import ConversationSpec, plugin
 
 REPO_PLUGINS = Path(__file__).resolve().parents[3] / "packages" / "plugins"
@@ -77,3 +82,15 @@ def test_a_typed_operation_names_the_argument_it_refuses() -> None:
 def test_an_untyped_operation_leaves_checking_to_its_handler() -> None:
     """Task QA's operations parse their own arguments and refuse in their own words."""
     assert argument_problem(Operation("context", "evidence"), {"anything": 1}) is None
+
+
+@pytest.mark.parametrize(
+    ("name", "arguments", "where"),
+    [
+        ("read_task", {"task_id": "nope"}, "task_id"),
+        ("build_benchmark", {"list_id": "nope"}, "list_id"),
+    ],
+)
+def test_a_malformed_id_is_refused_by_name(name, arguments, where):
+    """The model has to know which argument to fix."""
+    assert f"{name}: {where}:" in str(argument_problem(OPERATIONS[name], arguments))

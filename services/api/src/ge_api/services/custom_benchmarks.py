@@ -37,6 +37,10 @@ class CustomBenchmarkConflict(RuntimeError):
     """The benchmark's current state refuses the change."""
 
 
+class MembersChanged(CustomBenchmarkConflict):
+    """The members are not the set the caller read before this write."""
+
+
 @dataclass(frozen=True, slots=True)
 class BenchmarkFields:
     """The owner-entered fields of a benchmark, before registry validation."""
@@ -420,6 +424,25 @@ async def _rewrite_members(
     return dropped
 
 
+async def require_members(
+    session: AsyncSession, benchmark_id: UUID, expected_task_ids: Sequence[UUID]
+) -> dict[UUID, str]:
+    """The live members and their digests, refused unless they are the set expected."""
+    current = {
+        row.task_id: row.task_digest
+        for row in await session.scalars(
+            sa.select(CustomBenchmarkTask).where(
+                CustomBenchmarkTask.benchmark_id == benchmark_id
+            )
+        )
+    }
+    if set(expected_task_ids) != set(current):
+        raise MembersChanged(
+            "the benchmark's members changed since they were read; reload before saving"
+        )
+    return current
+
+
 async def set_member_order(
     session: AsyncSession,
     principal: Principal,
@@ -434,18 +457,7 @@ async def set_member_order(
     require_live(benchmark)
     if len(set(task_ids)) != len(task_ids):
         raise CustomBenchmarkInvalid("a task may appear only once")
-    current = {
-        row.task_id: row.task_digest
-        for row in await session.scalars(
-            sa.select(CustomBenchmarkTask).where(
-                CustomBenchmarkTask.benchmark_id == benchmark_id
-            )
-        )
-    }
-    if set(expected_task_ids) != set(current):
-        raise CustomBenchmarkConflict(
-            "the benchmark's members changed since they were read; reload before saving"
-        )
+    current = await require_members(session, benchmark_id, expected_task_ids)
     strangers = [str(task_id) for task_id in task_ids if task_id not in current]
     if strangers:
         raise CustomBenchmarkConflict(

@@ -9,6 +9,8 @@ from typing import TYPE_CHECKING, Any
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import best_match
 
+from ge_core.ports.identity import Role
+
 if TYPE_CHECKING:
     from ge_core.run_plugins import ConversationSpec
 
@@ -25,6 +27,28 @@ class Operation:
     writes: bool = False
     #: JSON Schema for the call's arguments; None leaves checking to the handler.
     arguments: Mapping[str, Any] | None = None
+    #: The role a call needs beyond owning the conversation; admins always hold it.
+    role: Role | None = None
+
+
+_TERMS = {"type": "array", "items": {"type": "string", "minLength": 1}}
+_OFFSET = {"type": "integer", "minimum": 0}
+_BOUND = {"type": "number", "minimum": 0}
+#: A UUID in any case, so the refusal names the argument and not the parser.
+_UUID = {
+    "type": "string",
+    "pattern": "^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$",
+}
+
+
+def _arguments(*required: str, **properties: Any) -> dict[str, Any]:
+    """A closed argument schema, so a mistyped filter is refused and not ignored."""
+    return {
+        "type": "object",
+        "properties": properties,
+        "required": list(required),
+        "additionalProperties": False,
+    }
 
 
 OPERATIONS: dict[str, Operation] = {
@@ -44,6 +68,84 @@ OPERATIONS: dict[str, Operation] = {
         Operation("prompts", "prompt"),
         Operation("read_prompt", "prompt"),
         Operation("prepare_proposal", "prompt", writes=True),
+        Operation("taxonomy", "builder", arguments=_arguments()),
+        Operation(
+            "search_benchmarks",
+            "builder",
+            arguments=_arguments(
+                q={"type": "string"},
+                domains=_TERMS,
+                capabilities=_TERMS,
+                offset=_OFFSET,
+            ),
+        ),
+        Operation(
+            "search_tasks",
+            "builder",
+            arguments=_arguments(
+                q={"type": "string"},
+                domains=_TERMS,
+                capabilities=_TERMS,
+                environments=_TERMS,
+                benchmarks=_TERMS,
+                max_agent_timeout_sec=_BOUND,
+                max_cpus=_BOUND,
+                max_memory_mb=_BOUND,
+                max_gpus=_BOUND,
+                max_mcp_servers=_BOUND,
+                max_instruction_bytes=_BOUND,
+                no_required_keys={"type": "boolean"},
+                include_not_runnable={"type": "boolean"},
+                seed={"type": "string", "minLength": 1},
+                offset=_OFFSET,
+            ),
+        ),
+        Operation(
+            "read_task",
+            "builder",
+            arguments=_arguments("task_id", task_id=_UUID, offset=_OFFSET),
+        ),
+        Operation(
+            "show_picks",
+            "builder",
+            writes=True,
+            arguments=_arguments(
+                "request_id",
+                "name",
+                "description",
+                "domain_keys",
+                "capability_keys",
+                "picks",
+                request_id=_UUID,
+                name={"type": "string"},
+                description={"type": "string"},
+                domain_keys=_TERMS,
+                capability_keys=_TERMS,
+                environment_keys=_TERMS,
+                tags=_TERMS,
+                # Review (PR 1331): no item, length or per-chat limit on lists. No chat
+                # has measured a problem, and a cap needs a measured reason.
+                picks={
+                    "type": "array",
+                    "items": _arguments(
+                        "task_id",
+                        "reason",
+                        task_id=_UUID,
+                        reason={"type": "string", "minLength": 1},
+                    ),
+                },
+                keep={"type": "array", "items": _UUID},
+                settles={"type": "string"},
+            ),
+        ),
+        Operation(
+            "build_benchmark",
+            "builder",
+            writes=True,
+            arguments=_arguments("list_id", list_id=_UUID),
+            role=Role.CONTRIBUTOR,
+        ),
+        Operation("chat_state", "builder", arguments=_arguments()),
     )
 }
 

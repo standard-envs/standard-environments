@@ -1,6 +1,17 @@
+import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import type { QaTurn } from "@/data/task-qa-client";
-import { messages } from "./transcript";
+import { MarkdownText, messages } from "./transcript";
+
+describe("answer links", () => {
+  it("keeps the sort a builder's closing link carries", () => {
+    render(<MarkdownText text="[Open it](/benchmarks/custom/id?leaderboard_sort=completion:asc)" />);
+
+    expect(screen.getByRole("link", { name: "Open it" })).toHaveAttribute(
+      "href", "/benchmarks/custom/id?leaderboard_sort=completion:asc",
+    );
+  });
+});
 
 describe("restored failed turns", () => {
   it.each(["", "Partial answer."])(
