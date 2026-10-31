@@ -60,9 +60,9 @@ from ge_core.ports.gateway_route import (
     gateway_protocol_definition,
 )
 
-#: Configuration keys that describe grading, not the model under test; a round's
-#: identity leaves them out so a round can finish under another judge.
-GRADING_KEYS = frozenset({"judge"})
+#: Configuration keys that say how a trial was graded or paid for, not what ran; a
+#: round's identity leaves them out so it can finish under another judge or credential.
+ROUND_EXCLUDED_KEYS = frozenset({"judge", "credential_source"})
 #: The `agent_options` label naming the skill overlay a run injected, by digest.
 SKILL_OVERLAY_OPTION = "skill_overlay"
 PROVIDER_DEFAULT = "provider_default"
@@ -1222,10 +1222,10 @@ def evaluation_config(
 
 
 def round_identity_digest(document: Mapping[str, object]) -> str | None:
-    """The `sha256:` digest a round is keyed on: every key except the judge, which is
-    recorded on the document but may differ between a round's tasks."""
+    """The `sha256:` digest a round is keyed on: every key except the judge and the
+    credential route, recorded on the document but free to differ between its tasks."""
     identity = {
-        key: value for key, value in document.items() if key not in GRADING_KEYS
+        key: value for key, value in document.items() if key not in ROUND_EXCLUDED_KEYS
     }
     try:
         encoded = json.dumps(

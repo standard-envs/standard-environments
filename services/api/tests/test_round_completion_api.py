@@ -473,6 +473,50 @@ async def test_completion_replays_an_older_source_when_the_newest_ran_on_a_retir
     assert request["run"]["sandbox"]["provider"] == children[0].environment
 
 
+async def test_completion_replays_the_source_on_a_route_the_caller_holds(
+    client, session, users, fake_catalogs
+) -> None:
+    """A round can hold an API key and a sign-in: a caller with only a key completes it
+    from the key's source, though the sign-in's is newer."""
+    dataset_id, children, _ = await _round_source(
+        client, session, fake_catalogs, count=3
+    )
+    own_key = await _own_api_key(client, session, OTHER)
+    sign_in = _oauth_credential(label="the contributor's sign-in")
+    session.add(sign_in)
+    await session.flush()
+    await _score(
+        session,
+        children[1],
+        harness_version="0.155.0",
+        credential_source=CredentialSource.BYO_OAUTH,
+    )
+    await session.execute(
+        sa.update(Trial)
+        .where(Trial.job_id == children[1].job_id)
+        .values(finished_at=datetime(2026, 10, 3, tzinfo=UTC))
+    )
+    bound = await session.execute(
+        sa.update(JobCredential)
+        .where(
+            JobCredential.job_id == children[1].job_id,
+            JobCredential.role == CredentialRole.AGENT,
+        )
+        .values(credential_id=sign_in.credential_id)
+    )
+    assert bound.rowcount == 1
+    missing = str(children[2].task_id)
+    await session.commit()
+    session.expire_all()  # the children's loaded `credentials` predate the binding
+
+    preview = await client.get(_completion_url(dataset_id), headers=as_user(OTHER))
+
+    assert preview.status_code == 200, preview.text
+    [request] = preview.json()["requests"]
+    assert request["selection"]["task_ids"] == [missing]
+    assert request["run"]["credential_id"] == own_key
+
+
 async def test_retired_sources_do_not_use_up_the_source_limit(
     client, session, users, fake_catalogs, monkeypatch
 ) -> None:

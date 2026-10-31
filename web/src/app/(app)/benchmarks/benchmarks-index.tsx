@@ -616,7 +616,7 @@ function CompleteRoundAction({
             {configuration.modelQuantization ? ` · ${configuration.modelQuantization}` : ""}
             {frozenSuffix(configuration)}
             {` · ${configuration.harness} ${configuration.harnessVersion} · ${configuration.reasoningEffort}`}
-            {` · ${configuration.credentialSource}`}
+            {configuration.credentialSource ? ` · ${configuration.credentialSource}` : ""}
           </dd>
         </dl>
         <ul aria-label="Tasks to complete" className="grid gap-1">
@@ -830,6 +830,16 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+/** The round's credential routes; the agent's only when every trial used the same one. */
+function routesText(configuration: DatasetLeaderboardProgress["configuration"]): string {
+  const judge = configuration.judges[0];
+  const provider = judge?.credentialProvider ? ` (${judge.credentialProvider})` : "";
+  return [
+    configuration.credentialSource ? `Credential route: ${configuration.credentialSource}` : "",
+    judge?.credentialSource ? `Judge route: ${judge.credentialSource}${provider}` : "",
+  ].filter(Boolean).join(" · ");
+}
+
 function IncompleteRoundProgress({
   datasetId,
   progress,
@@ -851,6 +861,7 @@ function IncompleteRoundProgress({
     .sort(([left], [right]) => left.localeCompare(right))
     .map(([name, value]) => `${name}=${JSON.stringify(value)}`)
     .join(", ") || "default";
+  const routes = routesText(configuration);
   const missingShown = progress.missingTasks.length;
   const missingFirst = missingShown === 0 ? 0 : progress.missingTaskOffset + 1;
   const missingLast = progress.missingTaskOffset + missingShown;
@@ -877,17 +888,7 @@ function IncompleteRoundProgress({
         {` · ${configuration.harness} ${configuration.harnessVersion}`}
         {` · ${configuration.reasoningEffort} · round #${progress.roundNumber}`}
       </p>
-      {configuration.credentialSource ? (
-        <p className="mt-1 text-faint">
-          {`Credential route: ${configuration.credentialSource}`}
-          {configuration.judges[0]?.credentialSource
-            ? ` · Judge route: ${configuration.judges[0].credentialSource}`
-            : ""}
-          {configuration.judges[0]?.credentialProvider
-            ? ` (${configuration.judges[0].credentialProvider})`
-            : ""}
-        </p>
-      ) : null}
+      {routes ? <p className="mt-1 text-faint">{routes}</p> : null}
       <p className="mt-1 text-faint">
         {`Judge: ${judgesText(configuration.judges)} · Options: ${options}`}
       </p>

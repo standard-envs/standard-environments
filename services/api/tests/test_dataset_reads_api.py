@@ -293,6 +293,7 @@ async def _score(
     include_runtime: bool = False,
     judge_model: str = "task_default",
     judge_source: CredentialSource = CredentialSource.PLATFORM,
+    route: CredentialSource = CredentialSource.PLATFORM,
 ) -> Trial:
     session.add(
         Job(
@@ -311,7 +312,7 @@ async def _score(
             "harness_version": config_version,
             "reasoning_effort": "high",
             "agent_options": {"reasoning_effort": "high"},
-            "credential_source": CredentialSource.PLATFORM.value,
+            "credential_source": route.value,
             "environment": {"type": "docker", "source_build": False},
             "judge": {
                 "backend": "task_default",
@@ -1682,6 +1683,61 @@ async def test_a_round_graded_by_two_judges_is_one_complete_round(
     ] == [("task_default", 2), ("larger-judge", 1)]
 
 
+async def test_one_setup_on_two_credential_routes_is_one_round(
+    client, session, two_publications
+) -> None:
+    """An API key and a sign-in of one setup fill one round: progress names no single
+    route, and the last task completes one row."""
+    dataset = two_publications["alpha"]
+    memberships = list(
+        await session.scalars(
+            sa.select(CanonicalDatasetTask)
+            .where(CanonicalDatasetTask.dataset_id == dataset)
+            .order_by(CanonicalDatasetTask.ordinal)
+        )
+    )
+    tasks = [await session.get(Task, member.task_id) for member in memberships]
+    routes = (
+        CredentialSource.BYO_API_KEY,
+        CredentialSource.BYO_OAUTH,
+        CredentialSource.BYO_API_KEY,
+    )
+    url = f"/datasets/{dataset}/leaderboard"
+    for index, task in enumerate(tasks[:2]):
+        job = await _run(session, task, status=RunStatus.SUCCEEDED)
+        await _score(
+            session,
+            job,
+            task,
+            seed=f"routes-{index}",
+            config_version="1.0.0",
+            route=routes[index],
+        )
+
+    partial = (await client.get(url, headers=as_user(READER))).json()
+
+    progress = partial["nearest_incomplete_round"]
+    assert (progress["covered_task_count"], progress["task_count"]) == (2, 3)
+    assert progress["configuration"]["credential_source"] is None
+    assert partial["incomplete_round_total"] == 1
+
+    job = await _run(session, tasks[2], status=RunStatus.SUCCEEDED)
+    await _score(
+        session,
+        job,
+        tasks[2],
+        seed="routes-2",
+        config_version="1.0.0",
+        route=routes[2],
+    )
+
+    body = (await client.get(url, headers=as_user(READER))).json()
+
+    [row] = body["items"]
+    assert body["nearest_incomplete_round"] is None
+    assert row["round_number"] == 1
+
+
 async def test_one_judge_on_two_credential_routes_is_listed_once(
     client, session, two_publications
 ) -> None:
@@ -2728,7 +2784,6 @@ def test_rounds_differing_only_in_environment_publish_distinct_digests() -> None
         "harness_version": "0.155.0",
         "reasoning_effort": "high",
         "agent_options": {},
-        "credential_source": "byo_api_key",
         "environment": {"type": "docker", "source_build": False},
     }
     judges = [
@@ -2745,9 +2800,10 @@ def test_rounds_differing_only_in_environment_publish_distinct_digests() -> None
         **document,
         "environment": {"type": "gcpbatch", "source_build": False},
     }
+    routes = ["byo_api_key"]
 
-    first = _progress_configuration(document, "sha256:" + "1" * 64, judges)
-    second = _progress_configuration(other_lane, "sha256:" + "2" * 64, judges)
+    first = _progress_configuration(document, "sha256:" + "1" * 64, judges, routes)
+    second = _progress_configuration(other_lane, "sha256:" + "2" * 64, judges, routes)
 
     assert first.digest != second.digest
     assert "sk-SECRET-1" not in first.model_dump_json()

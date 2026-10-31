@@ -535,7 +535,8 @@ persisted `JobGatewayRoute` presence proves gateway delivery independently of wh
 funded it and selects the runner's harness-specific agent channel plus
 OpenAI-compatible verifier channel. The canonical JSON document and its SHA-256
 digest are stored together; the digest covers every key but `judge` (since
-2026-10-08, see Community benchmark leaderboard); missing harness/model identity, a moving Anthropic
+2026-10-08, see Community benchmark leaderboard) and `credential_source` (since 2026-10-30, so
+an API key and a sign-in of one setup fill one round); missing harness/model identity, a moving Anthropic
 alias, malformed options, incomplete gateway environment, or any untracked kwarg
 leaves both null because compatibility cannot be proven. An omitted agent or judge
 effort is recorded explicitly as `provider_default`, while an absent judge is

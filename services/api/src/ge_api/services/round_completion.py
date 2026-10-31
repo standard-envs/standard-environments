@@ -162,7 +162,7 @@ async def round_completion(
             [],
             [RoundRegrade(task, trial) for task, trial in regrades.items()],
         )
-    job = await _source_job(session, progress.configuration.stored_digest)
+    job = await _source_job(session, principal, progress.configuration.stored_digest)
     run = await _replayed_launch(
         session,
         principal,
@@ -344,8 +344,11 @@ async def _round_gap(
     return progress, missing
 
 
-async def _source_job(session: AsyncSession, config_digest: str) -> JobSubmission:
-    """The newest job that produced this digest and whose launch can be replayed."""
+async def _source_job(
+    session: AsyncSession, principal: Principal, config_digest: str
+) -> JobSubmission:
+    """The newest replayable job that produced this digest, preferring one on an agent
+    route the caller holds, since a round can hold several."""
     produced = (
         Trial.evaluation_config_digest == config_digest,
         JobSubmission.kind == HARBOR_RUN_KIND,
@@ -372,12 +375,25 @@ async def _source_job(session: AsyncSession, config_digest: str) -> JobSubmissio
             .limit(SOURCE_JOB_LIMIT)
         )
     ).all()
+    newest: JobSubmission | None = None
     for job in jobs:
         try:
-            execution_snapshot(job)
+            snapshot = execution_snapshot(job)
         except RunGroupRefused:
             continue
+        newest = newest or job
+        try:
+            await _own_credential(
+                session,
+                principal,
+                dict(snapshot.credentials).get(CredentialRole.AGENT),
+                "agent",
+            )
+        except RoundCompletionRefused:
+            continue
         return job
+    if newest is not None:
+        return newest
     retired = (
         ()
         if jobs

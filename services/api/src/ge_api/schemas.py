@@ -3561,7 +3561,8 @@ class DatasetLeaderboardProgressConfigurationRead(DatasetLeaderboardConfiguratio
     # Review finding (route categories shown to visitors) answered by the principal,
     # 2026-09-30: route categories are not secret on an open platform, so every
     # viewer gets them; a credential id or secret is never part of this identity.
-    credential_source: CredentialSource
+    #: Null when the round's trials ran on more than one route.
+    credential_source: CredentialSource | None = None
     judges: list[DatasetLeaderboardProgressJudgeConfigurationRead]  # type: ignore[assignment]
 
 

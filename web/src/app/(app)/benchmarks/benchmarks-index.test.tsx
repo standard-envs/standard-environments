@@ -631,6 +631,27 @@ describe("BenchmarksPage", () => {
       expect(action).toHaveClass("bg-accent", "text-accent-fg");
     });
 
+    it("names no agent route when the round's trials ran on more than one", async () => {
+      const user = userEvent.setup();
+      vi.spyOn(datasetApi, "fetchRoundCompletion").mockResolvedValue({
+        kind: "ready", missingTaskCount: 4, regrades: [],
+        requests: [{ idempotency_key: "complete-round:mixed", run: { max_concurrency: 2 } }],
+      });
+      const progress = completionProgress();
+      await showRound(user, {
+        ...progress,
+        configuration: { ...progress.configuration, credentialSource: null },
+      });
+
+      const round = await screen.findByRole("region", { name: "Incomplete benchmark round" });
+      expect(round).toHaveTextContent("Judge route: byo_oauth (anthropic)");
+      expect(round).not.toHaveTextContent("Credential route");
+
+      await user.click(await screen.findByRole("button", { name: "Complete this round (4 tasks)" }));
+
+      expect(await screen.findByLabelText("Round model (locked)")).not.toHaveTextContent("null");
+    });
+
     it("posts the cap set in the confirm, pre-filled from the plan", async () => {
       const user = userEvent.setup();
       const request = { idempotency_key: "complete-round:cap", run: { max_concurrency: 2 } };
