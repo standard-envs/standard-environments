@@ -21,7 +21,6 @@ from ge_api.services import signed_tokens
 from ge_api.settings import ApiSettings
 
 COMMENT_AUDIENCE = "ge-blog-comment-v2"
-LEGACY_COMMENT_AUDIENCE = "ge-blog-comment"
 WORKER_ISSUER = "ge-blog-worker"
 COMMENT_REQUEST_BYTES = 64 * 1024
 COMMENT_POST_LIMIT = 1000
@@ -55,39 +54,21 @@ def signed_post(authorization: str, settings: ApiSettings) -> tuple[str, str]:
         short="blog comments are not configured",
     )
     try:
-        token = signed_tokens.bearer(authorization)
-        try:
-            claims = signed_tokens.verified(
-                token,
-                key,
-                COMMENT_AUDIENCE,
-                ["post", "iat", "exp"],
-                issuer=WORKER_ISSUER,
-            )
-        except jwt.InvalidAudienceError:
-            claims = signed_tokens.verified(
-                token,
-                key,
-                LEGACY_COMMENT_AUDIENCE,
-                ["post", "iat", "exp"],
-                issuer=WORKER_ISSUER,
-            )
-        if claims["aud"] not in (COMMENT_AUDIENCE, LEGACY_COMMENT_AUDIENCE):
+        # Old Worker signatures lack the trusted client identity needed for quotas.
+        claims = signed_tokens.verified(
+            signed_tokens.bearer(authorization),
+            key,
+            COMMENT_AUDIENCE,
+            ["post", "client", "iat", "exp"],
+            issuer=WORKER_ISSUER,
+        )
+        if claims["aud"] != COMMENT_AUDIENCE:
             raise jwt.InvalidAudienceError("a comment token has one exact audience")
     except jwt.PyJWTError as exc:
         raise HTTPException(401, "comments are posted from the post's page") from exc
     post = claims["post"]
     if not isinstance(post, str):
         raise HTTPException(401, "comments are posted from the post's page")
-    if claims["aud"] == LEGACY_COMMENT_AUDIENCE:
-        issued, expires = claims["iat"], claims["exp"]
-        if (
-            type(issued) is not int
-            or type(expires) is not int
-            or not 0 < expires - issued <= 60
-        ):
-            raise HTTPException(401, "invalid legacy comment signature lifetime")
-        return post, "legacy"
     client = claims.get("client")
     if not isinstance(client, str) or not re.fullmatch(r"[0-9a-f]{64}", client):
         raise HTTPException(401, "comments are posted from the post's page")
@@ -281,14 +262,19 @@ async def _prune_rates(session: AsyncSession, now: datetime) -> None:
 
 
 async def _admit(session: AsyncSession, post: str, client: str) -> datetime:
-    """Reserve durable quotas and a thread slot in the caller's transaction."""
+    """Reserve quotas atomically, returning a one-second retry for lock contention."""
     quotas = (
         (f"client:{client}", CLIENT_WINDOW_SECONDS, CLIENT_WINDOW_LIMIT),
         (f"post:{post}", POST_WINDOW_SECONDS, POST_WINDOW_LIMIT),
     )
     # Sorting lock IDs also orders the rare case where distinct quota keys collide.
     for lock in sorted({_rate_lock(key) for key, _, _ in quotas}):
-        await session.execute(sa.select(sa.func.pg_advisory_xact_lock(lock)))
+        if not await session.scalar(sa.select(sa.func.pg_try_advisory_xact_lock(lock))):
+            raise HTTPException(
+                429,
+                "Comments are busy. Try again in a second.",
+                headers={"Retry-After": "1"},
+            )
     now = await database_now(session)
     count = await session.scalar(
         sa.select(sa.func.count()).select_from(

@@ -107,7 +107,7 @@ async function publicComments(holder: HTMLElement, href: string, turn: (run: () 
       if (page.notice) skippedNotice = page.notice;
       more.hidden = !cursor;
       more.textContent = page.notice ? "Continue after oversized comment" : "Load more comments";
-      status.textContent = page.notice ?? (seen.size ? "" : skippedNotice ?? "No public comments yet.");
+      status.textContent = page.notice ?? skippedNotice ?? (seen.size ? "" : "No public comments yet.");
     } catch (error) {
       status.textContent = (error as Error).message;
       more.hidden = false;
@@ -115,8 +115,11 @@ async function publicComments(holder: HTMLElement, href: string, turn: (run: () 
       more.disabled = false;
     }
   };
-  /** Loads the next page only when no other moderation action is in progress. */
-  const loadNext = () => { void turn(load); };
+  /** Loads the next page or explains that another moderation action is still running. */
+  const loadNext = async () => {
+    const sent = await turn(load);
+    if (!sent) status.textContent = NOT_SENT;
+  };
   more.addEventListener("click", loadNext);
   holder.replaceChildren(status, list, more);
   await load();

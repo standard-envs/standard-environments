@@ -62,7 +62,9 @@ export async function startComments(root: HTMLElement): Promise<void> {
   empty.hidden = true;
   /** Merge pages and local posts in chronological order, including posts answered before a page. */
   const draw = () => {
-    const ordered = [...comments.values()].sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
+    const ordered = [...comments.values()].sort(
+      /** Orders comments by creation time, then id when timestamps match. */
+      (a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
     list.replaceChildren(...ordered.map(item));
     empty.hidden = !confirmedEmpty || ordered.length > 0;
   };
@@ -106,7 +108,7 @@ export async function startComments(root: HTMLElement): Promise<void> {
       draw();
       more.hidden = !cursor;
       more.textContent = page.notice ? "Continue after oversized comment" : "Load more comments";
-      status.textContent = page.notice ?? (comments.size === 0 ? skippedNotice ?? "" : "");
+      status.textContent = page.notice ?? skippedNotice ?? "";
     } catch {
       status.textContent = "Comments could not load. Try loading them again.";
       more.hidden = false;

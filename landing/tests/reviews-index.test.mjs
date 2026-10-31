@@ -89,6 +89,38 @@ test("a second click on Delete while the first is running sends nothing", async 
   assert.deepEqual(listed(holder), []);
 });
 
+/** Confirms a refused page load is explained and can be retried after deletion. */
+test("Load more during deletion explains the refusal and can be retried", async (t) => {
+  const gets = [];
+  let finishDelete;
+  page(t, /** Holds deletion while recording comment-page reads. */ (url, init) => {
+    if (init?.method === "DELETE") return new Promise(/** Delays deletion until the test releases it. */ (resolve) => {
+      finishDelete = /** Resolves the held deletion response. */ () => resolve(Response.json({ deleted: "c1" }));
+    });
+    gets.push(url);
+    return Promise.resolve(gets.length === 1
+      ? Response.json([stored("c1", "First")], { headers: { "x-next-cursor": "page2" } })
+      : Response.json([stored("c2", "Second")]));
+  });
+  const [show, holder] = moderation("/blog/evaluation-refinement-loops/");
+  show.listeners.click();
+  await settle();
+  const remove = all(holder).find(/** Finds the first comment's Delete button. */ (n) => n.tag === "button" && n.attributes.class === "reviewDanger");
+  const more = all(holder).find(/** Finds the paging button. */ (n) => n.tag === "button" && n.children[0] === "Load more comments");
+  const deleting = remove.listeners.click();
+  await settle();
+  more.listeners.click();
+  await settle();
+  assert.equal(gets.length, 1);
+  assert.match(all(holder).find(/** Finds the moderation status line. */ (n) => n.attributes.role === "status").textContent, /Another change is still saving/);
+  finishDelete();
+  await deleting;
+  more.listeners.click();
+  await settle();
+  assert.equal(new URL(gets[1], "https://site.test").searchParams.get("cursor"), "page2");
+  assert.deepEqual(listed(holder), ["Second"]);
+});
+
 /** Confirms later moderation pages keep prior comments and preserve their delete actions. */
 test("moderation pages retain previous comments and delete a comment loaded from a later page", async (t) => {
   const deletes = [];
@@ -116,12 +148,15 @@ test("moderation pages retain previous comments and delete a comment loaded from
   assert.equal(deletes[0], "/blog/drafts/_api/comments/c2");
 });
 
-/** A skipped stored comment must not be reported as an empty thread. */
+/** A skipped stored comment stays reported while later comments load. */
 async function checkSkippedCommentNotice(t) {
   const notice = "A stored comment is too large to display.";
-  page(t, /** Returns the 413 cursor response, then an empty final page. */ (url) => Promise.resolve(new URL(url, "https://site.test").searchParams.has("cursor")
-    ? Response.json([])
-    : Response.json({ detail: notice }, { status: 413, headers: { "x-next-cursor": "after-large" } })));
+  page(t, /** Returns the skipped comment, then two visible pages. */ (url) => {
+    const cursor = new URL(url, "https://site.test").searchParams.get("cursor");
+    return Promise.resolve(cursor === "after-large" ? Response.json([stored("c2", "Later")], { headers: { "x-next-cursor": "page3" } })
+      : cursor === "page3" ? Response.json([stored("c3", "Latest")])
+        : Response.json({ detail: notice }, { status: 413, headers: { "x-next-cursor": "after-large" } }));
+  });
   const [show, holder] = moderation("/blog/evaluation-refinement-loops/");
   show.listeners.click();
   await settle();
@@ -130,7 +165,13 @@ async function checkSkippedCommentNotice(t) {
   assert.equal(status.textContent, notice);
   more.listeners.click();
   await settle();
+  assert.deepEqual(listed(holder), ["Later"]);
+  assert.equal(status.textContent, notice);
+  assert.equal(more.hidden, false);
+  more.listeners.click();
+  await settle();
+  assert.deepEqual(listed(holder), ["Later", "Latest"]);
   assert.equal(status.textContent, notice);
   assert.equal(more.hidden, true);
 }
-test("moderation retains the oversized-comment notice after an empty final page", checkSkippedCommentNotice);
+test("moderation retains the oversized-comment notice across later non-empty pages", checkSkippedCommentNotice);

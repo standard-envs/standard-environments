@@ -194,6 +194,28 @@ test("client quota keys are edge-derived, stable per address, signed and hide ra
   assert.ok(calls.every((call) => !JSON.stringify(call.headers).includes("192.0.2.")));
 });
 
+/** Confirms equivalent IPv6 spellings normalize to the same signed client key. */
+test("IPv6 client quota keys are stable across equivalent address spellings", async () => {
+  const { run, calls } = setup();
+  const body = JSON.stringify({ post: POST, body: "Hi" });
+  await run(posting(body, { "cf-connecting-ip": "2001:0db8:0000:0000:0000:0000:0000:0001" }));
+  await run(posting(body, { "cf-connecting-ip": "2001:db8::1" }));
+  const keys = calls.map(/** Reads the signed client claim from each forwarded request. */
+    (call) => claimsOf(call.headers.authorization.split(" ")[1], KEY).client);
+  assert.match(keys[0], /^[a-f0-9]{64}$/);
+  assert.equal(keys[0], keys[1]);
+});
+
+/** Confirms malformed IPv6 client addresses fail closed without reaching the API. */
+test("invalid IPv6 client identity refuses writes without forwarding them", async () => {
+  const { run, calls } = setup();
+  for (const ip of ["2001:db8::zz", "2001:db8:0:0:0:0:0:0:1"]) {
+    const response = await run(posting(JSON.stringify({ post: POST, body: "Hi" }), { "cf-connecting-ip": ip }));
+    assert.equal(response.status, 503, ip);
+  }
+  assert.deepEqual(calls, []);
+});
+
 /** Confirms a 413 page cursor and Link header survive the Worker bridge. */
 test("pagination headers survive an oversized comment response from the Worker", async () => {
   const env = { APP_ORIGIN: APP, ASSETS: { /** Resolves the published post check. */ async fetch() { return new Response(""); } } };

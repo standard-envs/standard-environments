@@ -11,13 +11,13 @@ from pydantic import SecretStr
 from ge_api.db.tables import BlogPostComment
 from ge_api.services.blog_comments import (
     COMMENT_AUDIENCE,
-    LEGACY_COMMENT_AUDIENCE,
     WORKER_ISSUER,
 )
 from ge_api.settings import ApiSettings
 from ge_api.testing import as_user
 
 KEY = "blog-comment-test-key-that-is-at-least-32-bytes"
+LEGACY_COMMENT_AUDIENCE = "ge-blog-comment"
 # A published post's href as landing/src/lib/posts.ts toPost writes it.
 POST = "/blog/evaluation-refinement-loops/"
 
@@ -298,7 +298,7 @@ def test_new_worker_signature_is_rejected_by_old_api_verifier():
 async def test_a_new_comment_token_cannot_fall_back_to_legacy_without_a_client(
     client, comments_enabled
 ):
-    """Only the legacy audience permits a signature without a client identity."""
+    """A v2 signature without the required client identity is refused."""
     response = await client.post(
         "/blog/comments",
         json={"post": POST, "body": "Hi"},
@@ -533,13 +533,19 @@ async def test_parallel_transactions_cannot_overrun_client_post_or_capacity_limi
                     PublicCommentIn(post=path, body="Contender"),
                     (path, client),
                 )
-            return 200
+            return 200, None
         except HTTPException as exc:
-            return exc.status_code
+            return exc.status_code, exc.detail
 
-    statuses = await asyncio.wait_for(
+    outcomes = await asyncio.wait_for(
         asyncio.gather(*(write(i) for i in range(8))), timeout=10
     )
+    assert sum(status == 200 for status, _ in outcomes) == 1, (scope, outcomes)
+    # After contention ends, retries must reach the real quota or capacity refusal.
+    for i, (_, detail) in enumerate(outcomes):
+        if detail == "Comments are busy. Try again in a second.":
+            outcomes[i] = await write(i)
+    statuses = [status for status, _ in outcomes]
     assert statuses.count(200) == 1, (scope, statuses)
     assert statuses.count(409 if scope == "capacity" else 429) == 7
     async with factory() as check:
@@ -583,6 +589,81 @@ async def test_unrelated_admissions_finish_before_an_open_transaction_commits(
 
         made = await asyncio.wait_for(unrelated(), timeout=3)
         assert made.body == "Independent"
+
+
+@pytest.mark.parametrize("scope", ["client", "post"])
+async def test_contended_quota_locks_reject_promptly_without_charging_or_leaking(
+    isolated_engine, scope
+):
+    """A held client or post rejects contention while unrelated work still commits."""
+    import asyncio
+
+    import sqlalchemy as sa
+    from fastapi import HTTPException
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from ge_api.db.tables import BlogCommentRate
+    from ge_api.services.blog_comments import PublicCommentIn, add_comment
+
+    factory = async_sessionmaker(
+        isolated_engine, expire_on_commit=False, autoflush=False
+    )
+    other_post = "/blog/independent/"
+    contender_post = other_post if scope == "client" else POST
+    contender_client = "a" * 64 if scope == "client" else "b" * 64
+
+    async def contender():
+        """Close the failed transaction so any earlier acquired key is released."""
+        with pytest.raises(HTTPException) as raised:
+            async with factory.begin() as connection:
+                await add_comment(
+                    connection,
+                    PublicCommentIn(post=contender_post, body="Contender"),
+                    (contender_post, contender_client),
+                )
+        assert raised.value.status_code == 429
+        assert raised.value.headers == {"Retry-After": "1"}
+        assert raised.value.detail == "Comments are busy. Try again in a second."
+
+    async with factory.begin() as held:
+        await add_comment(
+            held, PublicCommentIn(post=POST, body="Held"), (POST, "a" * 64)
+        )
+        await asyncio.wait_for(
+            asyncio.gather(*(contender() for _ in range(8))), timeout=3
+        )
+        # This pair reuses the contender's free key, proving rollback releases it.
+        async with factory.begin() as independent:
+            made = await asyncio.wait_for(
+                add_comment(
+                    independent,
+                    PublicCommentIn(post=other_post, body="Independent"),
+                    (other_post, "b" * 64),
+                ),
+                timeout=3,
+            )
+        assert made.body == "Independent"
+    async with factory.begin() as retry:
+        await add_comment(
+            retry,
+            PublicCommentIn(post=contender_post, body="Retried"),
+            (contender_post, contender_client),
+        )
+    async with factory() as check:
+        assert (
+            await check.scalar(sa.select(sa.func.count()).select_from(BlogPostComment))
+            == 3
+        )
+        rates = {
+            row.key: row.accepted
+            for row in await check.scalars(sa.select(BlogCommentRate))
+        }
+        assert rates == {
+            "client:" + "a" * 64: 2 if scope == "client" else 1,
+            "client:" + "b" * 64: 1 if scope == "client" else 2,
+            "post:" + POST: 1 if scope == "client" else 2,
+            "post:" + other_post: 2 if scope == "client" else 1,
+        }
 
 
 async def test_expired_cleanup_skips_locked_rows_and_bounds_each_batch(isolated_engine):
@@ -675,45 +756,44 @@ async def test_cleanup_cannot_delete_an_uncommitted_renewed_window(isolated_engi
         assert bucket.expires_at > datetime.now(UTC)
 
 
-async def test_old_worker_tokens_share_a_bounded_legacy_quota(
-    client, users, comments_enabled
+@pytest.mark.parametrize("claimed", [None, "a" * 64])
+async def test_old_worker_tokens_are_refused_without_charging_public_quotas(
+    client, comments_enabled, session, claimed
 ):
-    """Old signatures share a conservative quota in either deploy order."""
-    for i in range(5):
+    """Old signatures cannot exhaust a shared quota, even with a claimed client."""
+    import sqlalchemy as sa
+
+    from ge_api.db.tables import BlogCommentRate
+
+    for i in range(6):
         post = f"/blog/legacy-{i}/"
         response = await client.post(
             "/blog/comments",
             json={"post": post, "body": "Old page"},
-            headers=site(post, legacy=True),
+            headers=site(
+                post,
+                legacy=claimed is None,
+                aud=LEGACY_COMMENT_AUDIENCE,
+                client=claimed,
+            ),
         )
-        assert response.status_code == 200, response.text
-    refused = await client.post(
-        "/blog/comments",
-        json={"post": POST, "body": "Over quota"},
-        headers=site(legacy=True),
+        assert response.status_code == 401, response.text
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(BlogCommentRate))
+        == 0
     )
-    assert refused.status_code == 429
-    assert 1 <= int(refused.headers["retry-after"]) <= 600
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(BlogPostComment))
+        == 0
+    )
+    assert (await client.get("/blog/comments", params={"post": POST})).json() == []
     assert (await say(client, "New Worker has its own quota")).status_code == 200
-
-
-async def test_legacy_audience_ignores_claimed_client_identities(
-    client, comments_enabled
-):
-    """Changing client claims on legacy tokens cannot multiply their shared quota."""
-    for i in range(6):
-        post = f"/blog/legacy-identity-{i}/"
-        response = await client.post(
-            "/blog/comments",
-            json={"post": post, "body": "Old audience"},
-            headers=site(post, aud=LEGACY_COMMENT_AUDIENCE, client=f"{i:064x}"),
-        )
-        assert response.status_code == (200 if i < 5 else 429), response.text
 
 
 @pytest.mark.parametrize(
     "claims",
     [
+        {},
         {"ttl": 61},
         {"ttl": -1},
         {"iat": int(time.time()) + 120, "exp": int(time.time()) + 180},
@@ -721,10 +801,10 @@ async def test_legacy_audience_ignores_claimed_client_identities(
         {"exp": str(int(time.time()) + 60)},
     ],
 )
-async def test_old_worker_signatures_need_a_current_sixty_second_lifetime(
+async def test_old_worker_signatures_are_refused_regardless_of_lifetime(
     client, users, comments_enabled, claims
 ):
-    """Legacy support rejects expired, future, overlong and non-integer timestamps."""
+    """Neither current nor malformed legacy timestamps allow an old signature."""
     response = await client.post(
         "/blog/comments",
         json={"post": POST, "body": "Hi"},

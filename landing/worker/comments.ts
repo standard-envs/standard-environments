@@ -48,13 +48,16 @@ async function clientKey(request: Request, secret: string): Promise<string | nul
   if (ip.includes(":")) {
     try { normalized = new URL(`http://[${ip}]/`).hostname; } catch { return null; }
   } else {
-    if (!/^(?:\d{1,3}\.){3}\d{1,3}$/.test(ip) || ip.split(".").some((part) => Number(part) > 255)) return null;
+    if (!/^(?:\d{1,3}\.){3}\d{1,3}$/.test(ip) || ip.split(".").some(
+      /** Rejects an IPv4 octet outside its one-byte range. */ (part) => Number(part) > 255,
+    )) return null;
     normalized = ip.split(".").map(Number).join(".");
   }
   const text = new TextEncoder();
   const key = await crypto.subtle.importKey("raw", text.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
   const bytes = new Uint8Array(await crypto.subtle.sign("HMAC", key, text.encode(`ge:blog-comment-client:${normalized}`)));
-  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  return Array.from(bytes, /** Formats each HMAC byte as two lowercase hexadecimal digits. */
+    (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
 /** Whether `post` names a post page this build publishes, spelled the one way `toPost` writes it. */

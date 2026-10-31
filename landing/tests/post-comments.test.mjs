@@ -142,13 +142,16 @@ test("rate-limit feedback preserves the typed draft and shows the retry time", a
   assert.match(parts.status.textContent, /Retry in 45 seconds/);
 });
 
-/** Confirms a skipped oversized comment is explained and later pages remain reachable. */
-test("an oversized historical comment is reported explicitly and later comments can load", async (t) => {
+/** Confirms a skipped oversized comment stays explained as later pages load. */
+test("an oversized historical comment remains reported across later non-empty pages", async (t) => {
   globalThis.document = { createElement: /** Builds a stand-in element for the comment renderer. */ () => element() };
   t.after(/** Removes the mocked document after the test. */ () => { delete globalThis.document; });
-  t.mock.method(globalThis, "fetch", /** Returns the oversized-comment response, then the later page. */ (url) => Promise.resolve(new URL(url, "https://site.test").searchParams.has("cursor")
-    ? Response.json([stored("c2", "Later")])
-    : Response.json({ detail: "Stored comment c1 exceeds the display limit. It remains stored." }, { status: 413, headers: { "x-next-cursor": "after-c1" } })));
+  t.mock.method(globalThis, "fetch", /** Returns the skipped comment, then two visible pages. */ (url) => {
+    const cursor = new URL(url, "https://site.test").searchParams.get("cursor");
+    return Promise.resolve(cursor === "after-c1" ? Response.json([stored("c2", "Later")], { headers: { "x-next-cursor": "page3" } })
+      : cursor === "page3" ? Response.json([stored("c3", "Latest")])
+        : Response.json({ detail: "Stored comment c1 exceeds the display limit. It remains stored." }, { status: 413, headers: { "x-next-cursor": "after-c1" } }));
+  });
   const { parts, root } = section();
   await startComments(root);
   assert.match(parts.status.textContent, /Stored comment c1/);
@@ -157,6 +160,12 @@ test("an oversized historical comment is reported explicitly and later comments 
   parts.more.listeners.click();
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(parts.list.children.map((li) => li.children[1].textContent), ["Later"]);
+  assert.match(parts.status.textContent, /Stored comment c1/);
+  assert.equal(parts.more.hidden, false);
+  parts.more.listeners.click();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(parts.list.children.map((li) => li.children[1].textContent), ["Later", "Latest"]);
+  assert.match(parts.status.textContent, /Stored comment c1/);
 });
 /** Keeps the empty-thread notice hidden until a successful empty page arrives. */
 test("the empty notice waits for a successful genuinely empty page", async (t) => {
