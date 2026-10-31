@@ -1,10 +1,5 @@
 """One billing pass in its own process, on its own CPU: the `ge-billing` Cloud Run job.
-
-The bill import and the usage split run one after the other here, never on the worker
-that admits jobs. The worker's `usage-close` sweep closes the attempts this pass prices.
-
-Run: `python -m ge_worker.billing_job`.
-"""
+The worker's `usage-close` sweep closes the attempts this pass prices."""
 
 from __future__ import annotations
 

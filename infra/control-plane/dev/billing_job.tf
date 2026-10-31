@@ -14,6 +14,9 @@ resource "google_cloud_run_v2_job" "billing" {
     parallelism = 1
     template {
       # The runtime account already reads the export and logs in to Cloud SQL (KTD8).
+      # Review finding (PR 1323, the deployer can run any image as this account) adds no
+      # reach: only deploy.yml on main, in production, acts as the deployer (deployer.tf),
+      # and code merged there already runs as this account on the VM.
       service_account       = module.ge_database.runtime_service_account
       execution_environment = "EXECUTION_ENVIRONMENT_GEN2"
       # A failed pass loses nothing: the next one starts from the import's watermark.
