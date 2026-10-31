@@ -2,7 +2,7 @@
 export const MAX_BUNDLE_BYTES = 256 * 1024 * 1024;
 
 const requestHeaders = ["accept", "content-type", "range", "if-none-match", "if-modified-since", "last-event-id", "idempotency-key"];
-const responseHeaders = ["content-type", "content-disposition", "x-content-type-options", "content-range", "accept-ranges", "etag", "last-modified", "retry-after", "server-timing"];
+const responseHeaders = ["content-type", "content-disposition", "x-content-type-options", "content-range", "accept-ranges", "etag", "last-modified", "retry-after", "x-next-cursor", "link", "server-timing"];
 
 /**
  * Forwards a browser request with one server-attached identity header (403), or none for
@@ -265,6 +265,6 @@ export async function forwardBearerRequest(
 ): Promise<Response> {
   return forwardIdentifiedRequest(
     request, path, configuration, token ? ["Authorization", `Bearer ${token}`] : null, fetcher,
-    { ambient: false, maxBodyBytes: API_KEY_BODY_BYTES },
+    { ambient: false, maxBodyBytes: path[0] === "blog" && path[1] === "comments" && request.method === "POST" ? 64 * 1024 : API_KEY_BODY_BYTES },
   );
 }

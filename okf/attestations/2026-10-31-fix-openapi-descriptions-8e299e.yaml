@@ -1,0 +1,42 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/fix-openapi-descriptions"
+  at: "2026-10-31T01:10:14Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for sync/authorize, retry-grading and the old description text; none quotes the changed description. Did not read the rest of the note."
+  details: "Named by the impact check because it depends on services/api/openapi.json; this change regenerates two route description strings and alters no path, schema or behavior."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/fix-openapi-descriptions"
+  at: "2026-10-31T01:10:15Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for sync/authorize, retry-grading and the old description text; none quotes the changed description. Did not read the rest of the note."
+  details: "Named by the impact check because it depends on services/api/openapi.json; this change regenerates two route description strings and alters no path, schema or behavior."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/fix-openapi-descriptions"
+  at: "2026-10-31T01:10:16Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for sync/authorize, retry-grading and the old description text; none quotes the changed description. Did not read the rest of the note."
+  details: "Named by the impact check because it depends on services/api/openapi.json; this change regenerates two route description strings and alters no path, schema or behavior."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/fix-openapi-descriptions"
+  at: "2026-10-31T01:10:16Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for sync/authorize, retry-grading and the old description text; none quotes the changed description. Did not read the rest of the note."
+  details: "Named by the impact check because it depends on services/api/openapi.json; this change regenerates two route description strings and alters no path, schema or behavior."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/fix-openapi-descriptions"
+  at: "2026-10-31T01:10:17Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for sync/authorize, retry-grading and the old description text; none quotes the changed description. Did not read the rest of the note."
+  details: "Named by the impact check because it depends on services/api/openapi.json; this change regenerates two route description strings and alters no path, schema or behavior."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/fix-openapi-descriptions"
+  at: "2026-10-31T01:10:18Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for sync/authorize, retry-grading and the old description text; none quotes the changed description. Did not read the rest of the note."
+  details: "Named by the impact check because it depends on services/api/openapi.json; this change regenerates two route description strings and alters no path, schema or behavior."

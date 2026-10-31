@@ -1,11 +1,11 @@
-// A published post's public comments: listed oldest first, and a form anyone may post with.
-// Comments are set as text, so nothing a visitor writes becomes markup or a link.
+// Public comments are plain text, oldest first, with bounded pages and an anonymous posting form.
 
 /** A date and time as the reader's locale shows it. */
 const when = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 
-interface PublicComment {
+export interface PublicComment {
   id: string;
+  post_path: string;
   name: string | null;
   body: string;
   created_at: string;
@@ -24,61 +24,110 @@ function item(comment: PublicComment): HTMLLIElement {
   return li;
 }
 
-/** The API's refusal message, or a plain one. */
+/** The API's refusal message, or a plain one that preserves the visitor's draft. */
 async function problem(response: Response): Promise<string> {
   const body = await response.json().catch(() => null);
-  return typeof body?.detail === "string" ? body.detail : "Your comment did not post. It is still here; try again in a minute.";
+  if (typeof body?.detail === "string") {
+    const seconds = Number(response.headers.get("retry-after"));
+    return response.status === 429 && seconds > 0 ? `${body.detail} Retry in ${seconds} seconds.` : body.detail;
+  }
+  return response.status === 422 ? "Use a name up to 80 characters and a comment from 1 to 5,000 characters."
+    : "Your comment did not post. It is still here; try again in a minute.";
 }
 
-/** Turns on the form, then loads the post's comments; the form must not wait on the list. */
+/** One public-comment page, shared by the post and its moderation panel. */
+export async function commentPage(post: string, cursor: string | null = null): Promise<{ comments: PublicComment[]; next: string | null; notice?: string }> {
+  const query = new URLSearchParams({ post, limit: "50" });
+  if (cursor) query.set("cursor", cursor);
+  const response = await fetch(`/api/blog-comments?${query}`, { headers: { accept: "application/json" } });
+  if (response.status === 413 && response.headers.has("x-next-cursor")) {
+    return { comments: [], next: response.headers.get("x-next-cursor"), notice: await problem(response) };
+  }
+  if (!response.ok) throw new Error(await problem(response));
+  return { comments: await response.json() as PublicComment[], next: response.headers.get("x-next-cursor") };
+}
+
+/** Turns on the form immediately, then loads comments one bounded page at a time. */
 export async function startComments(root: HTMLElement): Promise<void> {
   const post = root.dataset.post ?? "";
   const list = root.querySelector<HTMLOListElement>("[data-comment-list]")!;
   const empty = root.querySelector<HTMLElement>("[data-comment-empty]")!;
   const form = root.querySelector<HTMLFormElement>("form")!;
   const status = root.querySelector<HTMLElement>("[data-comment-status]")!;
-  // Comments posted before the list loads, kept when it arrives (it may predate them).
-  const posted: PublicComment[] = [];
-  // Ids on screen: a post whose answer comes after the list already showed it is not added twice.
-  const listed = new Set<string>();
-  form.addEventListener("submit", async (event) => {
+  const more = root.querySelector<HTMLButtonElement>("[data-comment-more]")!;
+  const comments = new Map<string, PublicComment>();
+  let cursor: string | null = null;
+  let confirmedEmpty = false;
+  let skippedNotice: string | undefined;
+  let loadStatus: string | undefined;
+  let postStatus: string | undefined;
+  empty.hidden = true;
+  /** Shows list and form messages together so either request cannot hide the other result. */
+  const drawStatus = () => { status.textContent = [skippedNotice, loadStatus, postStatus].filter(Boolean).join(" "); };
+  /** Merge pages and local posts in chronological order, including posts answered before a page. */
+  const draw = () => {
+    const ordered = [...comments.values()].sort(
+      /** Orders comments by creation time, then id when timestamps match. */
+      (a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
+    list.replaceChildren(...ordered.map(item));
+    empty.hidden = !confirmedEmpty || ordered.length > 0;
+  };
+  /** Sends the form contents and leaves the visitor's draft intact when posting fails. */
+  const submitComment = async (event: Event) => {
     event.preventDefault();
     const data = new FormData(form);
     const submit = form.querySelector<HTMLButtonElement>("button[type=submit]")!;
     submit.disabled = true;
-    status.textContent = "Posting…";
+    postStatus = "Posting…";
+    drawStatus();
     try {
       const response = await fetch("/api/blog-comments", {
         method: "POST", headers: { "content-type": "application/json", accept: "application/json" },
         body: JSON.stringify({ post, name: String(data.get("name") ?? ""), body: String(data.get("body") ?? "") }),
       });
       if (!response.ok) throw new Error(await problem(response));
-      const comment = (await response.json()) as PublicComment;
-      posted.push(comment);
-      if (!listed.has(comment.id)) list.append(item(comment));
-      listed.add(comment.id);
-      empty.hidden = true;
+      const comment = await response.json() as PublicComment;
+      comments.set(comment.id, comment);
+      draw();
       form.reset();
-      status.textContent = "Posted.";
+      postStatus = "Posted.";
+      drawStatus();
     } catch (error) {
-      status.textContent = (error as Error).message;
+      postStatus = (error as Error).message;
+      drawStatus();
     } finally {
       submit.disabled = false;
     }
-  });
-  // The markup ships the button off, so a page whose script never runs cannot send the comment as a GET.
+  };
+  form.addEventListener("submit", submitComment);
+  /** Append a page while retaining comments already loaded or posted and allow retry on failure. */
+  const load = async () => {
+    if (more.disabled) return;
+    more.disabled = true;
+    confirmedEmpty = false;
+    empty.hidden = true;
+    try {
+      const page = await commentPage(post, cursor);
+      for (const comment of page.comments) comments.set(comment.id, comment);
+      cursor = page.next;
+      if (page.notice) skippedNotice = page.notice;
+      loadStatus = undefined;
+      confirmedEmpty = !cursor && !skippedNotice && comments.size === 0;
+      draw();
+      more.hidden = !cursor;
+      more.textContent = page.notice ? "Continue after oversized comment" : "Load more comments";
+      drawStatus();
+    } catch {
+      loadStatus = "Comments could not load. Try loading them again.";
+      drawStatus();
+      more.hidden = false;
+      more.textContent = "Retry loading comments";
+    } finally {
+      more.disabled = false;
+    }
+  };
+  more.addEventListener("click", load);
+  // A page whose script never runs cannot send a native form GET.
   form.querySelector<HTMLButtonElement>("button[type=submit]")!.disabled = false;
-  try {
-    const response = await fetch(`/api/blog-comments?post=${encodeURIComponent(post)}`, { headers: { accept: "application/json" } });
-    if (!response.ok) throw new Error(await problem(response));
-    const loaded = (await response.json()) as PublicComment[];
-    const ids = new Set(loaded.map((c) => c.id));
-    const comments = [...loaded, ...posted.filter((c) => !ids.has(c.id))];
-    for (const comment of comments) listed.add(comment.id);
-    list.replaceChildren(...comments.map(item));
-    empty.hidden = comments.length > 0;
-  } catch {
-    empty.textContent = "Comments are unavailable right now.";
-    empty.hidden = false;
-  }
+  await load();
 }

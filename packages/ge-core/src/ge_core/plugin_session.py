@@ -73,11 +73,25 @@ class SessionOrder(BaseModel):
     idle_seconds: int = Field(default=600, ge=1, le=1800)
 
 
+#: A gateway's answers for an API that is away: a deploy measured 49 seconds of them.
+AWAY_STATUSES = frozenset({502, 503, 504})
+
+
+def _api_is_away(exc: httpx.TransportError | httpx.HTTPStatusError) -> bool:
+    """Whether nothing of the API's answered: no connection, or a gateway's error page.
+    The API's own 502, 503 and 504 are JSON, so they fail as fast as any other error."""
+    if isinstance(exc, httpx.TransportError):
+        return True
+    media_type = exc.response.headers.get("content-type", "")
+    return exc.response.status_code in AWAY_STATUSES and "json" not in media_type
+
+
 class Broker:
     """Retry transport failures with stable event IDs and bounded request timeouts."""
 
     def __init__(self, order: SessionOrder, token: str) -> None:
         """Keep the capability solely in the trusted parent process."""
+        self.away_seconds = order.idle_seconds
         self.client = httpx.AsyncClient(
             base_url=f"{order.api_url.rstrip('/')}/task-qa/runtime/{order.session_id}/{order.generation}/",
             headers={"X-QA-Capability": token},
@@ -85,8 +99,10 @@ class Broker:
         )
 
     async def post(self, path: str, body: dict[str, Any] | None = None) -> Any:
-        """Only ambiguous transport and server failures are retried."""
-        for attempt in range(4):
+        """Retry a server error four times, and an API that is away for as long as this
+        runtime would sit idle, so a deploy does not end a live conversation."""
+        started, attempt, server_errors = time.monotonic(), 0, 0
+        while True:
             try:
                 response = await self.client.post(path, json=body or {})
                 if response.status_code < 500:
@@ -99,10 +115,18 @@ class Broker:
                     and exc.response.status_code < 500
                 ):
                     raise
-                if attempt == 3:
-                    raise
-                await asyncio.sleep(2**attempt)
-        raise RuntimeError("Broker retry exhausted")
+                if _api_is_away(exc):
+                    # Review (PR 1321), edge case: this outlasts the 6600-second loop
+                    # only for a ten-minute outage in its last seconds; no cleanup
+                    # reaches an absent API, and the next message restarts the session.
+                    if time.monotonic() - started >= self.away_seconds:
+                        raise
+                else:
+                    server_errors += 1
+                    if server_errors == 4:
+                        raise
+                await asyncio.sleep(2 ** min(attempt, 3))
+                attempt += 1
 
     async def tool(self, body: dict[str, Any]) -> Any:
         """Return actionable tool refusals without retrying invalid model arguments."""
