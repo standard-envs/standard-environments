@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 from contextlib import AbstractAsyncContextManager, nullcontext
+from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
 
@@ -448,11 +449,22 @@ async def _samples(
     )
 
 
+@dataclass(frozen=True)
+class _InventoryRow:
+    """Keep the physical slot's current execution, job and target named together."""
+
+    slot: RunGroupAttemptSlot
+    current_execution: RunGroupAttemptCurrentExecution
+    execution: RunGroupAttemptExecution
+    job: JobSubmission
+    target: RunGroupTarget
+
+
 async def _inventory_rows(
     session: AsyncSession,
     group: RunGroup,
     task_id: UUID | None = None,
-) -> list[Any]:
+) -> list[_InventoryRow]:
     """Read current physical slots together for task and batched group readiness."""
     statement = (
         sa.select(
@@ -492,14 +504,19 @@ async def _inventory_rows(
     )
     if task_id is not None:
         statement = statement.where(RunGroupAttemptSlot.task_id == task_id)
-    return list((await session.execute(statement)).all())
+    return [
+        _InventoryRow(slot, current, execution, job, target)
+        for slot, current, execution, job, target in (
+            await session.execute(statement)
+        ).all()
+    ]
 
 
 async def _inventory(
     session: AsyncSession,
     group: RunGroup,
     task_id: UUID,
-) -> tuple[RunGroupTask, list[Any], list[Trial], str]:
+) -> tuple[RunGroupTask, list[_InventoryRow], list[Trial], str]:
     """Resolve current physical slots once, keeping retries separate from regrades."""
     task = await session.scalar(
         sa.select(RunGroupTask)
@@ -516,7 +533,7 @@ async def _inventory(
     trials = list(
         await session.scalars(
             sa.select(Trial)
-            .where(Trial.job_id.in_({row[3].job_id for row in rows}))
+            .where(Trial.job_id.in_({row.job.job_id for row in rows}))
             .order_by(Trial.trial_id)
             .execution_options(populate_existing=True)
         )
@@ -524,12 +541,12 @@ async def _inventory(
     identity = _digest(
         [
             [
-                str(row[0].slot_id),
-                str(row[1].job_id),
-                row[1].attempt_number,
-                row[3].status.value,
-                row[2].automatic_retry_decision,
-                str(row[2].next_attempt_at),
+                str(row.slot.slot_id),
+                str(row.current_execution.job_id),
+                row.current_execution.attempt_number,
+                row.job.status.value,
+                row.execution.automatic_retry_decision,
+                str(row.execution.next_attempt_at),
             ]
             for row in rows
         ]
@@ -541,15 +558,15 @@ async def _inventory(
     return task, rows, trials, identity
 
 
-def _settled(group: RunGroup, rows: list[Any]) -> bool:
+def _settled(group: RunGroup, rows: list[_InventoryRow]) -> bool:
     """Wait for every intended slot and any pending automatic replacement decision."""
     return len(rows) == group.target_count and all(
-        row[3].status in _TERMINAL
-        and row[2].next_attempt_at is None
+        row.job.status in _TERMINAL
+        and row.execution.next_attempt_at is None
         and not (
-            row[3].status == RunStatus.FAILED
+            row.job.status == RunStatus.FAILED
             and group.retry_max_retries > 0
-            and row[2].automatic_retry_decision is None
+            and row.execution.automatic_retry_decision is None
             and group.cancel_requested_at is None
         )
         for row in rows

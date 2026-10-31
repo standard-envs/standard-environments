@@ -27,10 +27,10 @@ from ge_api.db.tables import (
 )
 from ge_api.services.machine_measure_roles import (
     quality_mean,
-    task_score_clause,
     trial_machine_role_expression,
 )
 from ge_api.services.run_group_retries import awaiting_automatic_retry
+from ge_core.human_review import MachineResultRole
 from ge_core.ports.runner import RunStatus
 
 logger = logging.getLogger(__name__)
@@ -44,6 +44,7 @@ CELL_COLUMNS = (
     CampaignTask.job_id,
     CampaignTask.trial_id,
     CampaignTask.reward,
+    CampaignTask.machine_result_role,
     CampaignTask.finished_at,
     CampaignTask.last_failure,
     RunGroup.n_attempts,
@@ -60,6 +61,7 @@ class _Attempts:
     job_id: UUID | None = None
     #: (finished_at, trial_id, job_id, reward) of each attempt the leaderboard counts.
     scores: list[tuple[datetime, UUID, UUID, float]] = field(default_factory=list)
+    machine_result_role: MachineResultRole = "task_score"
     #: Why the first uncounted attempt failed, as a fixed label, never error text.
     failure: str | None = None
 
@@ -164,6 +166,13 @@ async def _attempts(
             counted.c.score_reward,
             counted.c.outcome_class,
             counted.c.finished_at,
+            trial_machine_role_expression(
+                counted.c.root_agent_job_id,
+                counted.c.output_task_id,
+                counted.c.task_digest,
+                root_trial_id=counted.c.root_trial_id,
+                group_id=counted.c.group_id,
+            ).label("machine_result_role"),
         ).order_by(counted.c.finished_at, counted.c.trial_id)
     )
     for (
@@ -175,10 +184,13 @@ async def _attempts(
         reward,
         kind,
         finished,
+        role,
     ) in outcomes:
         attempts = seen.setdefault((group_id, task_id), _Attempts())
         if eligible and reward is not None:
             attempts.scores.append((finished, trial_id, job_id, reward))
+            if role == "execution_integrity":
+                attempts.machine_result_role = role
         elif attempts.failure is None:
             # A graded trial outside the round cannot fill it, whatever it scored.
             attempts.failure = "not_comparable" if reward is not None else kind
@@ -197,6 +209,7 @@ def open_cell(now: datetime) -> dict[str, Any]:
         "job_id": None,
         "trial_id": None,
         "reward": None,
+        "machine_result_role": "task_score",
         "claimed_at": None,
         "finished_at": None,
         "updated_at": now,
@@ -221,6 +234,7 @@ def _next_cell(cell: Any, attempts: _Attempts, now: datetime) -> dict[str, Any]:
         target: dict[str, Any] = {
             "state": "finished",
             "reward": sum(rewards) / len(rewards),
+            "machine_result_role": attempts.machine_result_role,
             "trial_id": attempts.scores[0][1],
             "job_id": attempts.scores[0][2],
             "finished_at": attempts.scores[-1][0],
@@ -294,57 +308,12 @@ async def follow_jobs(session: AsyncSession, job_ids: Collection[UUID]) -> set[U
 
 
 def _quality_scores(ids: Any) -> sa.Subquery:
-    """One raw mean per finished task, usable as quality only when all attempts are."""
-    pairs = (
-        sa.select(CampaignTask.group_id, CampaignTask.task_id)
-        .where(
-            CampaignTask.campaign_id == sa.any_(ids), CampaignTask.state == "finished"
-        )
-        .correlate(None)
-    )
-    outcomes = _attempt_outcomes(
-        sa.tuple_(
-            RunGroupAttemptExecution.group_id, RunGroupAttemptExecution.task_id
-        ).in_(pairs)
-    )
-    attempts = (
-        sa.select(
-            outcomes.c.group_id,
-            outcomes.c.task_id,
-            trial_machine_role_expression(
-                outcomes.c.root_agent_job_id,
-                outcomes.c.output_task_id,
-                outcomes.c.task_digest,
-                root_trial_id=outcomes.c.root_trial_id,
-                group_id=outcomes.c.group_id,
-            ).label("machine_result_role"),
-        )
-        .where(outcomes.c.eligible, outcomes.c.score_reward.is_not(None))
-        .subquery()
-    )
-    roles = (
-        sa.select(
-            attempts.c.group_id,
-            attempts.c.task_id,
-            sa.func.bool_and(task_score_clause(attempts)).label("task_score"),
-        )
-        .group_by(attempts.c.group_id, attempts.c.task_id)
-        .subquery()
-    )
+    """Average finished cell rewards only when every captured role is a task score."""
     samples = (
         sa.select(
             CampaignTask.campaign_id,
             CampaignTask.reward,
-            sa.case(
-                (roles.c.task_score, "task_score"), else_="execution_integrity"
-            ).label("machine_result_role"),
-        )
-        .outerjoin(
-            roles,
-            sa.and_(
-                roles.c.group_id == CampaignTask.group_id,
-                roles.c.task_id == CampaignTask.task_id,
-            ),
+            CampaignTask.machine_result_role,
         )
         .where(
             CampaignTask.campaign_id == sa.any_(ids), CampaignTask.state == "finished"

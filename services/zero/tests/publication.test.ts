@@ -20,3 +20,11 @@ test('upstream names win over client keys, and columns sort', () => {
 test('the login that is granted the columns is named once, beside the list', () => {
   assert.match(committed.zero_server_db_login, /^ge-dev-zero@.+\.iam$/);
 });
+
+test('campaign cells publish their frozen role alongside raw reward', () => {
+  const tasks = publicationDocument().tables.find(row => row.table === 'campaign_tasks');
+  assert.ok(tasks);
+  assert.ok(tasks.columns.includes('machine_result_role'));
+  assert.ok(tasks.columns.includes('reward'));
+  assert.ok(!tasks.columns.includes('group_id'));
+});

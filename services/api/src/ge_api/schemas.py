@@ -69,6 +69,7 @@ from ge_api.services.trial_analysis import BlockedCode
 from ge_core.harbor.harness_releases import VersionCheck
 from ge_core.harbor.launch_options import GATEWAY_OPTION_PROVIDERS
 from ge_core.harbor.provider_support import KeyResolution
+from ge_core.human_review import MachineResultRole
 from ge_core.models.agent_roster import (
     AgentAvailability,
     HarnessRoutingClass,
@@ -1340,6 +1341,7 @@ class CampaignTaskRead(BaseModel):
     job_id: UUID | None
     trial_id: UUID | None
     reward: float | None
+    machine_result_role: MachineResultRole = "task_score"
     return_count: int
     last_failure: str | None
     finished_at: datetime | None
@@ -1536,7 +1538,7 @@ class RunGroupHarborAggregateRead(BaseModel):
     job_id: UUID
     eval_name: str
     source: Literal["machine"] = "machine"
-    machine_result_role: str = "task_score"
+    machine_result_role: MachineResultRole = "task_score"
     metrics: list[dict[str, float]]
     pass_at_k: dict[str, float]
 
@@ -3986,7 +3988,7 @@ class BenchmarkLeaderboardEvidence(BaseModel):
     configuration_id: str | None = None
     task_version: int | None = None
     score: float
-    machine_result_role: str = "task_score"
+    machine_result_role: MachineResultRole = "task_score"
     included: bool
     completion_seconds: float | None = None
 

@@ -69,7 +69,8 @@ const campaignTasks = table('campaignTasks').from('campaign_tasks').columns({
   campaignId: string().from('campaign_id'), taskId: string().from('task_id'), ordinal: number(),
   taskName: string().from('task_name'), state: string(), contributorRef: string().from('contributor_ref').optional(),
   contributorLabel: string().from('contributor_label').optional(), jobId: string().from('job_id').optional(),
-  trialId: string().from('trial_id').optional(), reward: number().optional(), returnCount: number().from('return_count'),
+  trialId: string().from('trial_id').optional(), reward: number().optional(),
+  machineResultRole: string().from('machine_result_role'), returnCount: number().from('return_count'),
   lastFailure: string().from('last_failure').optional(), finishedAt: number().from('finished_at').optional(),
   updatedAt: number().from('updated_at'),
 }).primaryKey('campaignId', 'taskId');

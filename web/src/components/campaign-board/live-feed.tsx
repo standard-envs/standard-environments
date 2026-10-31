@@ -31,7 +31,7 @@ export function CampaignLiveFeed({ tiles }: { tiles: readonly CampaignTask[] }) 
                 {tile.taskName}
               </Link>
               <span className="shrink-0 text-faint">
-                {tile.contributorLabel ?? "Contributor"} · {tile.reward?.toFixed(2) ?? "—"}
+                {tile.contributorLabel ?? "Contributor"} · {tile.machineResultRole === "execution_integrity" ? "Execution integrity: " : ""}{tile.reward?.toFixed(2) ?? "—"}
               </span>
             </li>
           ))}

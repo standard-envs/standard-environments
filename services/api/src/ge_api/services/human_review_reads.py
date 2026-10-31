@@ -44,6 +44,7 @@ from ge_api.services.human_review_access import (
     _current_collections,
     _inventory,
     _inventory_rows,
+    _InventoryRow,
     _matches_display_policy,
     _sample_scrub_contexts,
     _samples,
@@ -816,15 +817,15 @@ async def read_group_human_reviews(
             .order_by(RunGroupTask.ordinal)
         )
     ).all()
-    unprepared_rows: dict[UUID, list[Any]] = {
+    unprepared_rows: dict[UUID, list[_InventoryRow]] = {
         task.task_id: []
         for task, collection, _, _ in rows
         if collection is None and task.review_snapshot is not None
     }
     if unprepared_rows:
         for row in await _inventory_rows(session, group):
-            if row[0].task_id in unprepared_rows:
-                unprepared_rows[row[0].task_id].append(row)
+            if row.slot.task_id in unprepared_rows:
+                unprepared_rows[row.slot.task_id].append(row)
     tasks = []
     for task, collection, count, revision in rows:
         eligible_count = 0

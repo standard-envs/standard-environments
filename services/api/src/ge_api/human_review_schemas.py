@@ -53,6 +53,14 @@ class HumanReviewSave(BaseModel):
     selected_candidate_ids: list[UUID] = Field(default_factory=list, max_length=32)
     notes: str = Field(default="", max_length=16000)
 
+    @field_validator("notes", "idempotency_key")
+    @classmethod
+    def validate_scalar_text(cls, value: str) -> str:
+        """Reject lone surrogates before decision text is hashed or stored as UTF-8."""
+        if any(0xD800 <= ord(character) <= 0xDFFF for character in value):
+            raise ValueError("text must contain only Unicode scalar values")
+        return value
+
     @model_validator(mode="after")
     def validate_selection(self) -> HumanReviewSave:
         """Require the portable outcome shape and distinct candidate identities."""

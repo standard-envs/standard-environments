@@ -26,14 +26,14 @@ function tileLabel(ordinal: number, tile: CampaignTask | undefined): string {
     `Task ${ordinal + 1}: ${tile.taskName}`,
     tile.state,
     ...(tile.contributorLabel ? [tile.contributorLabel] : []),
-    ...(tile.reward !== null ? [tile.reward.toFixed(2)] : []),
+    ...(tile.reward !== null ? [`${tile.machineResultRole === "execution_integrity" ? "Execution integrity: " : ""}${tile.reward.toFixed(2)}`] : []),
     ...(tile.returnCount > 0
       ? [`returned ${tile.returnCount}x${tile.lastFailure ? ` (${tile.lastFailure})` : ""}`]
       : []),
   ].join(" · ");
 }
 
-/** The state classes of a tile; a finished one takes its colour from its reward. */
+/** State classes keep technical evidence neutral and task scores colored by reward. */
 function tileClass(tile: CampaignTask | undefined): string {
   switch (tile?.state) {
     case "claimed":
@@ -41,7 +41,7 @@ function tileClass(tile: CampaignTask | undefined): string {
     case "running":
       return "bg-accent/70 text-accent-fg motion-safe:animate-[pulse_1.6s_ease-in-out_infinite]";
     case "finished":
-      return "text-accent-fg";
+      return tile.machineResultRole === "execution_integrity" ? "bg-elev text-muted" : "text-accent-fg";
     default:
       return "bg-elev text-faint hover:bg-border-soft";
   }
@@ -53,6 +53,7 @@ export function sameTile(a: TileProps, b: TileProps): boolean {
     a.selected === b.selected &&
     a.numbered === b.numbered &&
     a.tile?.updatedAt === b.tile?.updatedAt &&
+    a.tile?.machineResultRole === b.tile?.machineResultRole &&
     a.tile?.state === b.tile?.state
   );
 }
@@ -74,7 +75,7 @@ const Tile = memo(function Tile({ ordinal, tile, selected, numbered }: TileProps
     "aria-label": label,
     tabIndex: ordinal === 0 ? 0 : -1,
     style:
-      tile?.state === "finished" && tile.reward !== null
+      tile?.state === "finished" && tile.reward !== null && tile.machineResultRole !== "execution_integrity"
         ? { backgroundColor: `color-mix(in oklab, var(--ok) ${Math.round(tile.reward * 100)}%, var(--err))` }
         : undefined,
     className: cn(
@@ -123,6 +124,7 @@ function TileLegend({ selectable }: { selectable: boolean }) {
           Finished, low to high score
         </LegendEntry>
         <LegendEntry className="bg-accent/70">Running</LegendEntry>
+        <LegendEntry className="bg-elev">Execution integrity</LegendEntry>
         <LegendEntry className="border border-border">Claimed</LegendEntry>
         <LegendEntry className="bg-elev">Open</LegendEntry>
         <LegendEntry className="size-1.5 rounded-full bg-warn">Returned</LegendEntry>

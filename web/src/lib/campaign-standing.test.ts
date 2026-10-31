@@ -73,6 +73,38 @@ describe("campaignStanding", () => {
     expect(standing).toMatchObject({ finished: 0, score: null, position: null, ladder: [] });
   });
 
+  it.each(["execution_integrity", "task_score"] as const)("keeps completion counts without scoring a population containing %s and integrity", (role) => {
+    const tiles = [
+      { ordinal: 0, state: "finished", reward: 0.5, machineResultRole: role },
+      { ordinal: 1, state: "finished", reward: 1, machineResultRole: "execution_integrity" as const },
+    ];
+
+    expect(campaignStanding(tiles, [run("quality", 2, 1)])).toEqual({
+      finished: 2, score: null, position: null, outOf: 0, ladder: [], short: [],
+    });
+  });
+
+  it("preserves missing legacy rewards without inventing an integrity role", () => {
+    const tiles = [
+      { ordinal: 0, state: "finished", reward: 0.5 },
+      { ordinal: 1, state: "finished", reward: null },
+    ];
+
+    expect(campaignStanding(tiles, [])).toMatchObject({ finished: 1, score: 0.5 });
+  });
+
+  it("does not rank or compare a mixed quality population on a numeric subset", () => {
+    const mixed = { configDigest: "mixed", taskMeans: { "0": 1, "1": 1, "2": null } };
+    const quality = run("quality", 3, 0.75);
+
+    const standing = campaignStanding(finishedTiles(3, 0.5), [mixed, quality]);
+
+    expect(standing.position).toBe(2);
+    expect(standing.outOf).toBe(2);
+    expect(standing.ladder.map((rung) => rung.run?.configDigest ?? "team")).toEqual(["quality", "team"]);
+    expect(standing.short).toEqual([]);
+  });
+
   it("gives a tied team the shared position, drawn first", () => {
     const standing = campaignStanding(finishedTiles(3, 0.5), [run("tied", 3, 0.5), run("top", 3, 0.75)]);
 

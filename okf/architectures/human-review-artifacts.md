@@ -239,23 +239,12 @@ sources, 64 MiB combined document output, 256 files, 100,000 HTML nodes, depth 1
 40,000 redline input lines, JSON depth 64, the 100,000-unit JSON structure budget and
 CSS media depth 8. Raster headers allow
 at most 8,192 pixels per dimension, 16 million pixels per image, 64 million pixels
-across distinct image bytes and 4,096 container chunks/segments/sub-blocks. A retained article
-inspection found approximately 3.86 MB each for original/revised and 10.56 MB for its
-additional declared review file; these caps accommodate that example without a throughput
-claim. Focused tests use unchanged checked-in native single/two-step execution results
-and the current Harbor collection writer against local and CLI-shaped CAS trees.
-Direct inspection also prepared unchanged retained native oracle article and six-step
-landing results, resolving their final `author` and `r1-revise` boundaries respectively.
-Those oracle outputs establish artifact mapping; no genuine model comparison is present.
-One admitted collection has a shared 128 MiB retained-input budget across candidates,
+across distinct image bytes and 4,096 container chunks/segments/sub-blocks. One admitted collection has a shared 128 MiB retained-input budget across candidates,
 including failed reads. Exhaustion refuses the preparation rather than freezing a
 subset as if the remaining candidates were invalid. The same refusal applies to any
 per-file, source, display or parser limit, including policy rebuilds. Admission and coalescing are
 described in [repository human review](repository-human-review.md).
-Browser sandbox/network acceptance, remote lane publication and complete authorized CLI
-import acceptance remain required before public activation. The R5 cap regression
-reproduced on original `59dd42c` with 8,414 emitted bytes under an 8,192-byte scaled
-cap. R5 at `3041f74` passed 121 focused cases and two complete-payload byte comparisons.
-The original R4 60% loop-lag reduction target remains failed. R6 JSON before-proof on304
-retains pytest1 with 67 matched failures and 43 controls; R6 after-fix verification remains
-pending. These records do not establish browser, provider, migration or release acceptance.
+Public activation requires verified browser sandbox/network isolation, remote lane
+publication and complete authorized CLI import. Performance acceptance requires
+measurements of the same flow under equivalent conditions, separate from correctness
+checks and artifact-mapping verification.

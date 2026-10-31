@@ -298,24 +298,27 @@ async def _prepare_human_review(
         job_id: count
         for job_id, count in await session.execute(
             sa.select(Job.job_id, Job.n_total_trials).where(
-                Job.job_id.in_({row[3].job_id for row in rows})
+                Job.job_id.in_({row.job.job_id for row in rows})
             )
         )
     }
-    for slot, current, _execution, job, target in rows:
+    for row in rows:
         candidate = await _match_slot(
             session,
             principal,
-            slot,
-            current,
-            job,
-            target,
+            row.slot,
+            row.current_execution,
+            row.job,
+            row.target,
             trials,
-            receipt_counts.get(job.job_id, 0),
+            receipt_counts.get(row.job.job_id, 0),
             executed_digest,
             secrets,
         )
-        entry: dict[str, Any] = {"slot_id": str(slot.slot_id), "state": "unavailable"}
+        entry: dict[str, Any] = {
+            "slot_id": str(row.slot.slot_id),
+            "state": "unavailable",
+        }
         coverage.append(entry)
         if isinstance(candidate, _UnavailableSlot):
             entry["reason"] = candidate.reason
@@ -363,10 +366,10 @@ async def _prepare_human_review(
         eligible.append(
             dict(
                 sample_id=uuid4(),
-                slot_id=slot.slot_id,
+                slot_id=row.slot.slot_id,
                 trial_id=candidate.trial_id,
-                job_id=job.job_id,
-                attempt_number=current.attempt_number,
+                job_id=row.job.job_id,
+                attempt_number=row.current_execution.attempt_number,
                 configuration=candidate.configuration,
                 configuration_digest=candidate.configuration_digest,
                 prepared_digest=stored.digest,

@@ -57,6 +57,8 @@ export function CampaignStandings({
         <p className="font-mono text-[11.5px] text-faint">The ladder starts with the first finished task.</p>
       ) : loading ? (
         <p className="font-mono text-[11.5px] text-faint">loading…</p>
+      ) : standing.score === null ? (
+        <p className="font-mono text-[11.5px] text-muted">Execution integrity is technical evidence and has no quality standing.</p>
       ) : position === null ? (
         <p className="font-mono text-[11.5px] text-muted">
           No other run group covers these {finished} tasks yet.

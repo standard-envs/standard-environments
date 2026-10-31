@@ -75,8 +75,9 @@ configuration contains that key; it does not rewrite those historical records.
 
 Community rounds apply the public task and trial filters, including owner-only
 exclusion, and use the communal pool. Results retain each captured machine role and
-raw reward. Dataset quality averages reward only when every row has the `task_score`
-role. Execution-integrity rows remain in role coverage and do not contribute to the
+raw reward. Aggregate and leaderboard evidence responses enforce the shared
+`task_score` / `execution_integrity` role set. Dataset quality averages reward only when
+every row has the `task_score` role. Execution-integrity rows remain in role coverage and do not contribute to the
 quality mean; legacy rows keep their numeric task-score quality.
 `best_reward_summary` supplies Runs reward/solved fields and reward sorting from
 authoritative trials whose canonical machine-role expression resolves to `task_score`.
@@ -151,8 +152,9 @@ group launch. It has no path to attach historical executions, combine selections
 across launches or inherit a saved comparison into an independent fork.
 
 Host controls save favorite, tied subset, none or skip with authenticated identity,
-expected revision and idempotency key. Candidate membership and outcome shape have
-DB constraints/triggers; decision revisions are append-only. A presentation accepts
+expected revision and idempotency key. Notes and idempotency keys reject lone Unicode
+surrogates during request validation; valid scalar Unicode and existing length limits
+remain supported. Candidate membership and outcome shape have DB constraints/triggers; decision revisions are append-only. A presentation accepts
 at most 128 revisions. Exact idempotent replays still work at the limit; further saves
 return a stable conflict while preserving local notes and all saved history. This is a
 per-presentation bound, not a principal-wide storage quota. Legacy presentations above

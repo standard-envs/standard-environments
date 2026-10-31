@@ -1,9 +1,13 @@
 """Campaign quality follows frozen output roles while raw completion stays intact."""
 
+import runpy
 from uuid import UUID
 
 import pytest
 import sqlalchemy as sa
+from alembic.migration import MigrationContext
+from alembic.operations import Operations
+from run_groups_api_support import USER
 from test_campaign_cells import (
     _campaign,
     _cells,
@@ -16,8 +20,9 @@ from test_campaign_cells import (
 from test_campaign_comparison import OTHER, _read
 from test_machine_measure_roles import _bind
 
-from ge_api.db.tables import RunGroup, RunGroupTask, Task, TrialOutcome
+from ge_api.db.tables import Base, RunGroup, RunGroupTask, Task, TrialOutcome
 from ge_api.services.machine_measure_roles import MACHINE_MEASURE_CONFIG_KEY
+from ge_api.testing import API_ROOT, as_user
 
 
 async def _group_role(session, started, job, role):
@@ -103,6 +108,16 @@ async def test_campaign_quality_keeps_raw_finished_tasks(
         ("finished", 1.0),
         ("finished", 0.4),
     ]
+    response = await client.get(
+        f"/campaigns/{campaign.campaign_id}/tasks", headers=as_user(USER)
+    )
+    assert response.status_code == 200
+    assert [
+        (row["reward"], row["machine_result_role"]) for row in response.json()["items"]
+    ] == [
+        (reward, role or "task_score")
+        for reward, role in zip((1.0, 0.4), roles, strict=True)
+    ]
 
 
 @pytest.mark.parametrize(
@@ -167,6 +182,70 @@ async def test_campaign_quality_follows_original_output_after_regrade(
             0.4,
             graded.trial_id,
         )
+        response = await client.get(
+            f"/campaigns/{campaign.campaign_id}/tasks", headers=as_user(USER)
+        )
+        assert response.status_code == 200
+        assert (
+            response.json()["items"][0]["machine_result_role"] == "execution_integrity"
+        )
     else:
         [row] = (await _read(client, started))["rows"]
         assert row["task_means"] == {"0": None}
+
+
+@pytest.mark.parametrize(
+    ("role", "changed_output", "regrade", "expected"),
+    [
+        (None, False, False, "task_score"),
+        ("task_score", False, False, "task_score"),
+        ("execution_integrity", False, False, "execution_integrity"),
+        ("execution_integrity", True, False, "task_score"),
+        ("execution_integrity", False, True, "execution_integrity"),
+    ],
+    ids=["legacy", "task-score", "integrity", "unmatched-bytes", "regrade"],
+)
+async def test_campaign_role_migration_backfills_original_output(
+    client, session, users, fake_catalogs, role, changed_output, regrade, expected
+):
+    """Existing finished cells retain frozen roles and raw rewards through migration."""
+    started, [job] = await _campaign(client, session, fake_catalogs, tasks=1, total=1)
+    await _group_role(session, started, job, role)
+    original = await _trial(session, job, reward=1.0)
+    if changed_output:
+        original.task_digest = "sha256:" + "e" * 64
+    await _finish(session, job)
+    if regrade:
+        grading = await _plain_job(session, job.task_id)
+        grading.retry_of_trial_id = original.trial_id
+        grading.source_agent_job_id = job.job_id
+        graded = await _trial(session, grading, reward=0.4)
+        graded.task_digest = "sha256:" + "e" * 64
+        await _finish(session, grading)
+
+    migration = runpy.run_path(
+        str(API_ROOT / "migrations/versions/20261101_campaign_machine_role.py")
+    )
+    await session.execute(
+        sa.text("ALTER TABLE campaign_tasks DROP COLUMN machine_result_role")
+    )
+
+    def upgrade(sync_session):
+        """Run the actual migration against the pre-column production-shaped rows."""
+        context = MigrationContext.configure(
+            sync_session.connection(), opts={"target_metadata": Base.metadata}
+        )
+        with Operations.context(context):
+            migration["upgrade"]()
+
+    await session.run_sync(upgrade)
+    [row] = (
+        await session.execute(
+            sa.text(
+                "SELECT machine_result_role, reward "
+                "FROM campaign_tasks WHERE campaign_id = :id"
+            ),
+            {"id": UUID(started["campaign_id"])},
+        )
+    ).all()
+    assert tuple(row) == (expected, 0.4 if regrade else 1.0)

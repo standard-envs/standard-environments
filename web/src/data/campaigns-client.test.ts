@@ -5,6 +5,7 @@ import {
   CampaignRangeError,
   endCampaign,
   fetchCampaign,
+  fetchCampaignComparison,
   fetchCampaignTasks,
   launchCampaignRange,
 } from "./campaigns-client";
@@ -33,6 +34,48 @@ function claimingFetch() {
 }
 
 afterEach(() => vi.unstubAllGlobals());
+
+describe("fetchCampaignComparison", () => {
+  it("retains nullable quality means from integrity and mixed attempt populations", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({
+      rows: [{
+        config_digest: "other",
+        harness: "codex",
+        harness_version: "1",
+        model_provider: "openai",
+        model_name: "model",
+        reasoning_effort: "high",
+        task_means: { "0": null, "1": 0.4 },
+      }],
+      outside_trials: 2,
+    })));
+
+    const comparison = await fetchCampaignComparison(CAMPAIGN);
+
+    expect(comparison.rows[0]?.taskMeans).toEqual({ "0": null, "1": 0.4 });
+    expect(comparison.outsideTrials).toBe(2);
+  });
+});
+
+describe("fetchCampaignTasks", () => {
+  it.each([undefined, "task_score", "execution_integrity"] as const)("retains raw reward and projects the frozen role %s", async (role) => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({
+      items: [{
+        campaign_id: CAMPAIGN, task_id: TASK, ordinal: 0, task_name: "task",
+        state: "finished", contributor_ref: "ref", contributor_label: "Ana",
+        job_id: null, trial_id: null, reward: 1,
+        ...(role ? { machine_result_role: role } : {}),
+        return_count: 0, last_failure: null,
+        finished_at: "2026-10-31T00:00:00Z", updated_at: "2026-10-31T00:00:00Z",
+      }],
+      total: 1, limit: 1000, offset: 0,
+    })));
+
+    const [tile] = await fetchCampaignTasks(CAMPAIGN);
+
+    expect(tile).toMatchObject({ reward: 1, machineResultRole: role ?? "task_score" });
+  });
+});
 
 describe("launchCampaignRange", () => {
   it("posts a 1,200-task range as three joins under one key per piece", async () => {

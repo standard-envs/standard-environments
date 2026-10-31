@@ -2887,6 +2887,10 @@
           },
           "machine_result_role": {
             "default": "task_score",
+            "enum": [
+              "task_score",
+              "execution_integrity"
+            ],
             "title": "Machine Result Role",
             "type": "string"
           },
@@ -4348,6 +4352,15 @@
               }
             ],
             "title": "Last Failure"
+          },
+          "machine_result_role": {
+            "default": "task_score",
+            "enum": [
+              "task_score",
+              "execution_integrity"
+            ],
+            "title": "Machine Result Role",
+            "type": "string"
           },
           "ordinal": {
             "title": "Ordinal",
@@ -21707,6 +21720,10 @@
           },
           "machine_result_role": {
             "default": "task_score",
+            "enum": [
+              "task_score",
+              "execution_integrity"
+            ],
             "title": "Machine Result Role",
             "type": "string"
           },

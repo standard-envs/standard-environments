@@ -46,6 +46,7 @@
         "finished_at",
         "job_id",
         "last_failure",
+        "machine_result_role",
         "ordinal",
         "return_count",
         "reward",
