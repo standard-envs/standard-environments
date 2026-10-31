@@ -929,7 +929,6 @@ async def retry_run_group_route(
     session: DbSession,
     services: CoreServices,
     settings: ApiConfig,
-    image_liveness: ImageLivenessDep,
     group_id: UUID,
     body: RunGroupOperatorRetryRequest,
 ) -> RunGroupOperatorRetryRead:
@@ -962,7 +961,6 @@ async def retry_run_group_route(
             max_replacements=body.max_replacements,
             now=datetime.now(UTC),
             gateway_route_lifecycle=services.gateway_route_lifecycle,
-            image_liveness=image_liveness,
             may_spend_platform=spends_platform,
             lane_refusal=lane_refusal,
             regrade=regrade,
@@ -1002,7 +1000,6 @@ async def add_judge_to_run_group_route(
     session: DbSession,
     services: CoreServices,
     settings: ApiConfig,
-    image_liveness: ImageLivenessDep,
     group_id: UUID,
     body: RunGroupAdditionalGradingRequest,
 ) -> RunGroupAdditionalGradingRead:
@@ -1027,7 +1024,6 @@ async def add_judge_to_run_group_route(
             dry_run=body.dry_run,
             regrade=regrade,
             gateway_route_lifecycle=services.gateway_route_lifecycle,
-            image_liveness=image_liveness,
         )
     except RunGroupNotFound as exc:
         raise HTTPException(

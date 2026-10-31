@@ -96,14 +96,19 @@ Cloud SQL CPU reached 100% and memory 99% in the week to 2026-10-30, and the Tem
 its CPU allocation. Those peaks predate PR 1311, which took board rebuilds out of job commits, so
 they do not size normal load.
 
-Two stalls sit outside the formula, because they stop the queue instead of capping it.
+Three stalls sit outside the formula, because they stop the queue instead of capping it.
 
 - **Accounting on the worker, fixed.** On 2026-10-30 the bill import and usage pass ran on the
   worker that admits jobs, and no job started from 8:07 to 8:29 PM Eastern. Both now run as the
   `ge-billing` Cloud Run job, so a pass costs that job's time and no worker steps.
-- **Rescoring inside a commit, still open.** A transaction that touches F task families rescores
-  all F before it commits, on the API's one event loop. Retry took 494 s for 55 jobs and 356 s for
-  63 that night, and every other API request stalled with it. Cloudflare answers 524 at about 100 s.
+- **Retry waiting on the registry, fixed.** On 2026-10-30 each replacement waited in the request
+  for its own registry check through `beast`: about 3 s, or 25 s on a timeout. Checks took 148 s of
+  one 166 s Retry. Two overlapping Retries took 356 s and 494 s, with 496 s of checks and 226 s of
+  database time between them, and Cloudflare answers 524 at about 100 s. Replacements now wait for
+  the worker's one probe at claim.
+- **Rescoring inside a commit, fixed.** A transaction that touched F task families rescored all F
+  before it committed, on the API's one event loop, and other API requests stalled with it. A
+  change across families now commits first, and the `score-worker` container drains it.
 
 `R` adds, per region, the lowest of `N2_CPUS / 4`, free `SSD_TOTAL_GB / 50` and `INSTANCES`, for
 `n2-standard-4` on a 50 GB `pd-balanced` boot disk: us-east1 35 (2,000 GB of SSD quota, 210 in use),

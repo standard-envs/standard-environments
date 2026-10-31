@@ -6324,10 +6324,6 @@ class JobService:
             now=datetime.now(UTC),
             limit=self._settings.max_run_group_retry_sources_per_tick,
             gateway_route_lifecycle=self._services.gateway_route_lifecycle,
-            # Unattended retries must not requeue a GC'd image (PR 230 review).
-            image_liveness=image_liveness_from_settings(
-                get_api_settings(), self._services.settings
-            ),
             source_job_ids=source_job_ids,
             deployment=self.deployment,
         )
