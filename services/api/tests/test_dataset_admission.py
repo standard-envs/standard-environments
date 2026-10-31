@@ -2761,13 +2761,30 @@ def test_full_validation_accepts_identity_namespace_distinct_from_dataset_slug(
     )
 
 
+def test_task_directory_map_maps_identities_across_namespaces() -> None:
+    identities = {
+        "cvdp_agentic_code_generation_no_commercial/cvdp_agentic_adder_0001",
+        "cvdp_nonagentic_code_generation_no_commercial/cvdp_copilot_adder_0002",
+    }
+
+    assert admission_module._task_directory_map(identities) == {  # noqa: SLF001
+        "cvdp_agentic_code_generation_no_commercial/cvdp_agentic_adder_0001": (
+            "cvdp_agentic_adder_0001"
+        ),
+        "cvdp_nonagentic_code_generation_no_commercial/cvdp_copilot_adder_0002": (
+            "cvdp_copilot_adder_0002"
+        ),
+    }
+
+
 @pytest.mark.parametrize(
     "task_identities",
     [
-        {"aa-briefcase/incident-1", "other/incident-2"},
+        {"aa-briefcase/incident-1", "aa-briefcase/nested/incident-2"},
+        {"aa-briefcase/incident-1", "aa-briefcase/.."},
         {"aa-briefcase/incident-1", "other/incident-1"},
     ],
-    ids=["mixed-namespaces", "duplicate-directory"],
+    ids=["extra-path-part", "dot-dot-part", "duplicate-directory"],
 )
 def test_task_directory_map_rejects_ambiguous_identity_sets(
     task_identities: set[str],
