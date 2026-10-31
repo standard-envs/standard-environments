@@ -111,31 +111,35 @@ resource "google_monitoring_dashboard" "control_plane" {
     displayName = "GE control plane"
     mosaicLayout = {
       columns = 48
-      tiles = [for index, chart in local.dashboard_charts[each.key] : {
-        xPos   = (index % 3) * 16
-        yPos   = floor(index / 3) * 16
-        width  = 16
-        height = 16
-        widget = {
-          title = chart.title
-          xyChart = {
-            dataSets = [{
-              plotType = "LINE"
-              timeSeriesQuery = {
-                timeSeriesFilter = {
-                  filter = chart.filter
-                  # Monitoring drops unset fields, so sending them would show a diff on every plan.
-                  aggregation = merge(
-                    { alignmentPeriod = "60s", perSeriesAligner = chart.aligner },
-                    try({ crossSeriesReducer = chart.reducer }, {}),
-                    try({ groupByFields = chart.by }, {}),
-                  )
+      # Monitoring drops a zero position and any unset field and adds the axis, so this
+      # sends exactly what it keeps: anything else shows a diff on every plan.
+      tiles = [for index, chart in local.dashboard_charts[each.key] : merge(
+        index % 3 == 0 ? {} : { xPos = (index % 3) * 16 },
+        index < 3 ? {} : { yPos = floor(index / 3) * 16 },
+        {
+          width  = 16
+          height = 16
+          widget = {
+            title = chart.title
+            xyChart = {
+              dataSets = [{
+                plotType   = "LINE"
+                targetAxis = "Y1"
+                timeSeriesQuery = {
+                  timeSeriesFilter = {
+                    filter = chart.filter
+                    aggregation = merge(
+                      { alignmentPeriod = "60s", perSeriesAligner = chart.aligner },
+                      try({ crossSeriesReducer = chart.reducer }, {}),
+                      try({ groupByFields = chart.by }, {}),
+                    )
+                  }
                 }
-              }
-            }]
+              }]
+            }
           }
-        }
-      }]
+        },
+      )]
     }
   })
   depends_on = [google_project_service.required]

@@ -840,7 +840,7 @@ Every alert in `infra/control-plane/dev` emails the "GE dev alerts" channel, who
 
 `google_monitoring_dashboard.control_plane` in `infra/control-plane/dev/dashboard.tf` is the "GE control plane" page in Cloud Monitoring, under Dashboards. It charts main VM CPU and memory, CPU by process, workflow stalls, job failures by reason, the uptime checks, and Cloud SQL CPU, memory and connections. A new chart is one row in `local.dashboard_charts`.
 
-CPU by process reads the `process_cpu percent=` line that `ge_core.process_logging.start_cpu_line` writes once a minute in the API and every worker process, where 100 is one full core. `identity-sync` is a shell loop and writes none. Workflow stalls counts Temporal's `Workflow task exceeded` and `workflow didn't yield` lines.
+CPU by process reads the `process_cpu percent=` line that `ge_core.process_logging.start_cpu_line` writes once a minute in the API and every worker process, where 100 is one full core. `identity-sync` is a shell loop and writes none. Workflow stalls counts Temporal's `Workflow task exceeded` and `workflow didn't yield` lines. The chart rounds up to the top of a 10-point band, so a process at 3% reads about 10 and one at 21% about 30: it separates a pinned process from a quiet one, and the log line holds the exact share.
 
 ### Memory
 
