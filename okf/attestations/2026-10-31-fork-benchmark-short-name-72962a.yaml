@@ -3,7 +3,7 @@
   at: "2026-10-31T21:39:53Z"
   kind: reread
   status: pass
-  method: "Read the paragraph against benchmarkColumn in web/src/components/task-set-table.tsx and the source_benchmark field in services/task_reads.py, and compared all 258 rows of a live custom benchmark with the API. The rest of the note was not re-read."
+  method: "Read the paragraph against benchmarkColumn in web/src/components/task-set-table.tsx and the source_benchmark field in services/task_reads.py, and compared the 100 rendered rows of a live custom benchmark with the API's names for them. The rest of the note was not re-read."
   details: "Benchmark column shows the part of org/name after the slash; the API keeps the full name."
 - note: "okf/architectures/analyze-board.md"
   by: "claude/fork-benchmark-short-name"
