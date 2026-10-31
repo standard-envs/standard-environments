@@ -376,6 +376,8 @@ class BuilderTools:
                     "title": found[task_id][0].title,
                     "benchmark": found[task_id][1],
                     "reason": pick["reason"],
+                    # Review (PR 1331): ingest writes this and all 133,048 current
+                    # public tasks have it (2026-10-31), so an empty list means no keys.
                     "required_keys": list(found[task_id][0].declared_env_names or ()),
                 }
                 for pick, task_id in zip(args["picks"], ids, strict=True)

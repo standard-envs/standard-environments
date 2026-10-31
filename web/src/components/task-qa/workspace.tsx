@@ -48,6 +48,11 @@ async function benchmarkEvidenceContext(
   return { context: selected };
 }
 
+/** What a conversation's history and remount belong to: its plugin, benchmark or My tasks. */
+export function workspaceScope({ benchmarkId, plugin }: Pick<TaskQaProps, "benchmarkId" | "plugin">) {
+  return plugin?.name ?? benchmarkId ?? "my-tasks";
+}
+
 /** Tabs share the selected conversation without owning its lifetime. */
 export function TaskQaWorkspace({
   inline = false,
@@ -63,7 +68,7 @@ export function TaskQaWorkspace({
   const { capabilities, identity } = useIdentity();
   const title = plugin?.title ?? "Task QA";
   // Each plugin keeps its own history and last conversation, apart from Task QA's.
-  const scope = plugin?.name ?? benchmarkId ?? "my-tasks";
+  const scope = workspaceScope({ benchmarkId, plugin });
   const [open, setOpen] = useState(inline);
   const [expanded, setExpanded] = useState(false);
   const [width, setWidth] = useState(520);
