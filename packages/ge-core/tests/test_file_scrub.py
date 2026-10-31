@@ -1,0 +1,128 @@
+"""A stored run file leaves the store classified by its head and scrubbed."""
+
+from __future__ import annotations
+
+import gzip
+import io
+
+import pytest
+
+from ge_core.file_scrub import (
+    MAX_OUTPUT_MEMBER_BYTES,
+    READ_BYTES,
+    is_archive,
+    is_compressed,
+    scrubbed_run_file,
+)
+
+SECRET = "sk-proj-" + "A1b2C3d4E5f6G7h8" * 4
+PEM = (
+    "-----BEGIN RSA PRIVATE KEY-----\n"
+    "MIIEowIBAAKCAQEAu1SU1LfVLPHCozMxH2Mo4lgOEePzNm0tRgeLezV6ffAt0gun\n"
+    "-----END RSA PRIVATE KEY-----\n"
+)
+#: The first bytes of an apt index, `var/lib/apt/lists/*.lz4` (LZ4 frame format).
+LZ4_FRAME = b"\x04\x22\x4d\x18\x64\x40\xa7"
+
+
+def _served(body: bytes, name: str = "trial/agent/log.txt") -> bytes | None:
+    """The bytes the route would serve for *body*, read in the store's chunks."""
+    source = io.BufferedReader(io.BytesIO(body), buffer_size=READ_BYTES)
+    chunks = scrubbed_run_file(source, name, len(body))
+    return None if chunks is None else b"".join(chunks)
+
+
+def test_a_text_file_comes_back_scrubbed() -> None:
+    """A secret in a text file never leaves; the text around it does."""
+    served = _served(f"before {SECRET} after\n".encode())
+
+    assert served is not None
+    assert SECRET.encode() not in served
+    assert served.startswith(b"before ") and served.endswith(b" after\n")
+
+
+def test_a_binary_file_is_scrubbed_with_its_bytes_intact() -> None:
+    """A secret inside binary bytes is masked, and the other bytes survive."""
+    body = b"\xff\xfe\x00" + SECRET.encode() + b"\x00\x01"
+
+    served = _served(body, "trial/agent/core.bin")
+
+    assert served is not None
+    assert SECRET.encode() not in served
+    assert served.startswith(b"\xff\xfe\x00") and served.endswith(b"\x00\x01")
+
+
+def test_a_key_directly_after_a_letter_byte_is_masked() -> None:
+    """Read as latin-1, 0xfe is the letter `þ`; a key beside it is still a key."""
+    served = _served(b"\x00\xfe" + SECRET.encode() + b"\x00", "trial/core.bin")
+
+    assert served is not None
+    assert SECRET.encode() not in served
+
+
+def test_a_secret_past_the_first_window_is_scrubbed() -> None:
+    """The head read for sniffing is scrubbed with the rest of the file."""
+    lines = [f"line {index}\n" for index in range(20_000)]
+    body = ("".join(lines) + SECRET + "\n").encode()
+
+    served = _served(body)
+
+    assert served is not None
+    assert SECRET.encode() not in served
+    assert served.count(b"\n") == body.count(b"\n")
+
+
+def test_an_empty_file_is_served_empty() -> None:
+    """An empty file is text with nothing to scrub, as the route serves it."""
+    assert _served(b"") == b""
+
+
+@pytest.mark.parametrize(
+    ("name", "body"),
+    [
+        ("trial/state/files/var/lib/apt/lists/x_Packages.lz4", b"plain"),
+        ("trial/agent/renamed.bin", LZ4_FRAME),
+        ("trial/agent/renamed.bin", gzip.compress(b"secret")),
+    ],
+    ids=["lz4-name", "lz4-magic", "gzip-magic"],
+)
+def test_a_compressed_file_is_refused_by_name_or_by_magic(
+    name: str, body: bytes
+) -> None:
+    """A container hides its contents from the scrubber, so it is never served."""
+    assert _served(body, name) is None
+
+
+def test_lz4_is_a_compressed_format() -> None:
+    """`.lz4` is held to the rule every other container already is."""
+    assert is_archive("x_Packages.lz4")
+    assert is_compressed("renamed.bin", LZ4_FRAME)
+
+
+def test_a_binary_file_past_the_scrub_limit_is_refused() -> None:
+    """A binary file is read whole to scrub it, so a larger one is not served."""
+    source = io.BytesIO(b"\x00" * 16)
+
+    chunks = scrubbed_run_file(source, "trial/core.bin", MAX_OUTPUT_MEMBER_BYTES + 1)
+
+    assert chunks is None
+
+
+@pytest.mark.parametrize(
+    ("body", "name"),
+    [
+        (f"key {SECRET}\n".encode(), "trial/log.txt"),
+        (f'{{"api_key": "{SECRET}", "ok": 1}}\n'.encode(), "trial/result.json"),
+        (f"Authorization: Bearer {SECRET}\n".encode(), "trial/log.txt"),
+        (f"before\n{PEM}after\n".encode(), "trial/log.txt"),
+        (b"\xff\x00" + SECRET.encode() + b"\x00", "trial/core.bin"),
+    ],
+    ids=["token", "keyed-json", "bearer", "private-key", "binary"],
+)
+def test_a_second_scrub_changes_nothing(body: bytes, name: str) -> None:
+    """Inputs frozen before staging moved were scrubbed once; a replay reads them
+    through the job's scrub again, and an old citation through the route's."""
+    once = _served(body, name)
+
+    assert once is not None
+    assert _served(once, name) == once

@@ -39,7 +39,6 @@ import codecs
 import io
 import json
 import logging
-import mimetypes
 import os
 import re
 import stat
@@ -69,6 +68,30 @@ from ge_api.services.run_outputs import (
     load_stored_tree,
 )
 from ge_core.codex_projection import Projection, TailLimitError
+from ge_core.file_scrub import (
+    FLUSH_CHARS as _FLUSH_CHARS,
+)
+from ge_core.file_scrub import (
+    MAX_BUFFER_CHARS as _MAX_BUFFER_CHARS,
+)
+from ge_core.file_scrub import (
+    MAX_OUTPUT_MEMBER_BYTES,
+    classify,
+    media_type_of,
+    scrubbed_text_chunks,
+)
+from ge_core.file_scrub import (
+    READ_BYTES as _DOWNLOAD_READ_BYTES,
+)
+from ge_core.file_scrub import (
+    SNIFF_BYTES as _SNIFF_BYTES,
+)
+from ge_core.file_scrub import (
+    is_archive as _is_nested_archive,
+)
+from ge_core.file_scrub import (
+    readable_media as _readable_output,
+)
 from ge_core.harbor.reward_details import (
     merge_reward_detail_document,
 )
@@ -119,16 +142,9 @@ DEFAULT_ARTIFACT_SNAPSHOT_MAX_FILES = 100_000
 
 MAX_OUTPUT_MANIFEST_BYTES = 1024 * 1024
 MAX_OUTPUT_ARCHIVE_BYTES = 256 * 1024 * 1024
-MAX_OUTPUT_MEMBER_BYTES = 32 * 1024 * 1024
 MAX_OUTPUT_EXPANDED_BYTES = 1024 * 1024 * 1024
 MAX_OUTPUT_MEMBERS = 10_000
 MAX_OUTPUT_ARCHIVE_HEADER_BYTES = 16 * 1024 * 1024
-
-#: Download streaming: read size and scrubber-window bounds (140.C);
-#: `_MAX_BUFFER_CHARS` is the no-safe-cut-point escape hatch.
-_DOWNLOAD_READ_BYTES = 1024 * 1024
-_FLUSH_CHARS = 1024 * 1024
-_MAX_BUFFER_CHARS = 16 * 1024 * 1024
 
 MAX_TRAJECTORY_STRUCTURE = 100_000
 _MAX_TRAJECTORY_DEPTH = 64
@@ -136,30 +152,12 @@ _TRAJECTORY_READ_SLOTS = threading.BoundedSemaphore(2)
 _TRAJECTORY_DOWNLOAD_SLOTS = threading.BoundedSemaphore(2)
 _JSON_STRUCTURE = re.compile(rb'"(?:[^"\\]++|\\.)*+(?:"|$)|[{}\[\],:]|[^"{}\[\],:]++')
 
-#: `bearer` whose `\s+` may have swallowed the newline we want to cut at.
-_DANGLING_BEARER = re.compile(r"[Bb][Ee][Aa][Rr][Ee][Rr]\s*$")
-
 _ARTIFACT_KIND_MEDIA = {
     "agent-transcript": "text/plain",
     "agent-trajectory": "application/json",
     "harbor-log": "text/plain",
     "reward-details": "application/json",
 }
-
-_NESTED_ARCHIVE_SUFFIXES = (
-    ".7z",
-    ".bz2",
-    ".gz",
-    ".rar",
-    ".tar",
-    ".tar.bz2",
-    ".tar.gz",
-    ".tar.xz",
-    ".tgz",
-    ".txz",
-    ".xz",
-    ".zip",
-)
 
 
 class TrialArtifactMemberRead(BaseModel):
@@ -916,15 +914,10 @@ def _is_tar_archive(name: str) -> bool:
 
 
 def _media_type(name: str, kind: str) -> str:
+    """The media type a file is served as: its artifact kind's, else its name's."""
     if kind in _ARTIFACT_KIND_MEDIA:
         return _ARTIFACT_KIND_MEDIA[kind]
-    lowered = name.lower()
-    if lowered.endswith(".md"):
-        return "text/markdown"
-    if lowered.endswith((".tar.gz", ".tgz")):
-        return "application/gzip"
-    guessed, _ = mimetypes.guess_type(name)
-    return guessed or "application/octet-stream"
+    return media_type_of(name)
 
 
 def _scan_archive(
@@ -1018,11 +1011,6 @@ def _safe_member_name(name: str) -> bool:
     )
 
 
-def _is_nested_archive(name: str) -> bool:
-    lowered = name.lower()
-    return any(lowered.endswith(suffix) for suffix in _NESTED_ARCHIVE_SUFFIXES)
-
-
 def _output_archive(
     resolved: ResolvedTrialArtifacts, archive_name: str
 ) -> _Entry | None:
@@ -1067,13 +1055,6 @@ def _read_output_member_bytes(
     if metadata is None or payload is None or len(payload) != metadata.size_bytes:
         return None
     return metadata, payload
-
-
-def _readable_output(media_type: str) -> bool:
-    return media_type.startswith("text/") or media_type in {
-        "application/json",
-        "application/xml",
-    }
 
 
 def read_output_member(
@@ -1955,7 +1936,6 @@ MAX_RUN_ARCHIVE_BYTES = 1024 * 1024 * 1024
 _MAX_RUN_DEPTH = 16
 #: Entries looked at per listed file before the scan gives up.
 _MAX_RUN_VISITS = 4
-_SNIFF_BYTES = 8 * 1024
 _RUN_FILE = "run-file"
 
 
@@ -2223,41 +2203,6 @@ def _run_directory(
     )
 
 
-#: gzip, zip, bzip2, xz, zstd, 7z, rar: content a byte scrubber cannot see into.
-_COMPRESSED_MAGIC = (
-    b"\x1f\x8b",
-    b"PK\x03\x04",
-    b"PK\x05\x06",
-    b"BZh",
-    b"\xfd7zXZ\x00",
-    b"\x28\xb5\x2f\xfd",
-    b"7z\xbc\xaf\x27\x1c",
-    b"Rar!\x1a\x07",
-)
-
-
-def _compressed(name: str, head: bytes) -> bool:
-    """A container by its suffix or its magic bytes, or a tar by its header."""
-    return (
-        _is_nested_archive(name)
-        or head.startswith(_COMPRESSED_MAGIC)
-        or head[257:262] == b"ustar"
-    )
-
-
-def _previewable(head: bytes, media_type: str) -> bool:
-    """Text by its declared type, or by a head that decodes and holds no NUL."""
-    if _readable_output(media_type):
-        return True
-    if b"\x00" in head:
-        return False
-    try:
-        codecs.getincrementaldecoder("utf-8")("strict").decode(head, final=False)
-    except UnicodeDecodeError:
-        return False
-    return True
-
-
 def _run_file_read(entry: _Entry) -> tuple[_Opened, TrialFileRead] | None:
     """A run-folder file opened and classified, or None when unservable."""
     opened = _open_entry(entry)
@@ -2265,18 +2210,20 @@ def _run_file_read(entry: _Entry) -> tuple[_Opened, TrialFileRead] | None:
         return None
     try:
         media_type = _media_type(entry.name, entry.kind)
-        head = opened.head(_SNIFF_BYTES)
-        compressed = _compressed(entry.name, head)
-        previewable = not compressed and _previewable(head, media_type)
+        previewable, downloadable = classify(
+            entry.name,
+            opened.head(_SNIFF_BYTES),
+            opened.size,
+            media_type=media_type,
+            member_bytes=MAX_OUTPUT_MEMBER_BYTES,
+        )
         row = TrialFileRead(
             path=entry.name,
             media_type=media_type,
             size_bytes=opened.size,
             modified_at=opened.modified_at,
             previewable=previewable,
-            # A compressed container hides its contents from the scrubber (PR 445 T10).
-            downloadable=not compressed
-            and (previewable or opened.size <= MAX_OUTPUT_MEMBER_BYTES),
+            downloadable=downloadable,
         )
     except OSError:
         opened.close()
@@ -2909,58 +2856,13 @@ def _scrubbed_json_value(
 
 
 def _scrubbed_text_chunks(chunks: Iterable[str]) -> Iterator[str]:
-    """Keep the existing secret-safe windows bounded even for large JSON strings."""
-    buffer = ""
-    for chunk in chunks:
-        for offset in range(0, len(chunk), _DOWNLOAD_READ_BYTES):
-            buffer += chunk[offset : offset + _DOWNLOAD_READ_BYTES]
-            if len(buffer) < _FLUSH_CHARS:
-                continue
-            cut = _safe_cut(buffer)
-            if cut is None:
-                if len(buffer) < _MAX_BUFFER_CHARS:
-                    continue
-                cut = len(buffer)
-            yield scrub(buffer[:cut])
-            buffer = buffer[cut:]
-    if buffer:
-        yield scrub(buffer)
-
-
-def _safe_cut(buffer: str) -> int | None:
-    """The largest newline no scrubber pattern can straddle (`bearer`, a PEM block,
-    or a key and its value across lines), or ``None``."""
-    end = len(buffer)
-    for _ in range(4):
-        index = buffer.rfind("\n", 0, end)
-        if index < 0:
-            return None
-        head = buffer[: index + 1]
-        if head.count("-----BEGIN ") != head.count("-----END "):
-            return None
-        if not _DANGLING_BEARER.search(head[-16:]) and not _splits_keyed_value(
-            buffer, index + 1
-        ):
-            return index + 1
-        end = index
-    return None
-
-
-def _splits_keyed_value(buffer: str, cut: int) -> bool:
-    """Whether *cut* falls between a JSON key, its `:` and its value, which the
-    keyed-value pass joins across whitespace (newlines included)."""
-    before = cut - 1
-    while before >= 0 and buffer[before].isspace():
-        before -= 1
-    after = cut
-    while after < len(buffer) and buffer[after].isspace():
-        after += 1
-    previous = buffer[before] if before >= 0 else ""
-    if previous == ":":
-        return True
-    # A key closed before the newline whose `:` follows after it; past the
-    # buffer's end the next character is unknown, so that is unsafe too.
-    return previous == '"' and (after == len(buffer) or buffer[after] == ":")
+    """Scrub *chunks* in this module's windows."""
+    return scrubbed_text_chunks(
+        chunks,
+        read_bytes=_DOWNLOAD_READ_BYTES,
+        flush_chars=_FLUSH_CHARS,
+        max_buffer_chars=_MAX_BUFFER_CHARS,
+    )
 
 
 # -- the hardened reader ----------------------------------------------------
@@ -3005,13 +2907,26 @@ def _safe_file(file_stat: os.stat_result) -> None:
         raise OSError("trial artifact is not a safe regular file")
 
 
+def _stored_entry(tree: StoredTree, entry: _Entry) -> LayerEntry | None:
+    """The stored file *entry* names, or ``None`` when absent or past the read cap."""
+    found = tree.file(entry.stored_path)
+    return None if found is None or (found.size or 0) > MAX_SOURCE_BYTES else found
+
+
+def stored_run_file(resolved: ResolvedTrialArtifacts, path: str) -> LayerEntry | None:
+    """The stored object behind a run-folder path, opening nothing; ``None`` for a
+    path the tree does not serve. The object's bytes are raw, never scrubbed."""
+    entry = _run_entry(resolved, path)
+    if entry is None or entry.tree is None:
+        return None
+    return _stored_entry(entry.tree, entry)
+
+
 def _open_entry(entry: _Entry) -> _Opened | None:
     """Open one catalog entry, or ``None`` when it is absent or unsafe."""
     if entry.tree is not None:
-        found = entry.tree.file(entry.stored_path)
-        if found is None or (found.size or 0) > MAX_SOURCE_BYTES:
-            return None
-        return _StoredFile(entry.tree.storage, found)
+        found = _stored_entry(entry.tree, entry)
+        return None if found is None else _StoredFile(entry.tree.storage, found)
     opened = _open_local(entry)
     return None if opened is None else _LocalFile(*opened)
 

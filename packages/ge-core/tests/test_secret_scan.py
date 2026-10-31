@@ -395,7 +395,7 @@ def test_a_lowercase_ya29_placeholder_is_not_a_google_token() -> None:
 def test_literal_first_shapes_preserve_matches_and_word_boundaries(
     prefix: str, token: str
 ) -> None:
-    """Keep each shape and its Unicode word-boundary behavior."""
+    """Keep each shape and its word-boundary behavior."""
     for ending in ("", "x", "é", " ", "\n"):
         for value in (token, token[:-1], token[:4]):
             text = prefix + value + ending
@@ -431,3 +431,16 @@ def test_registry_extensions_keep_regex_semantics(
     assert secret_scan._shape_in(text, searchers) == any(
         p.search(text) for p in patterns
     )
+
+
+@pytest.mark.parametrize(
+    "secret",
+    [TOKEN.encode(), b"eyJhbGciOiJI.eyJzdWIiOiIx.SflKxwRJSMeK"],
+    ids=["token", "jwt"],
+)
+def test_a_credential_directly_after_a_letter_byte_is_found(secret: bytes) -> None:
+    """A binary reads as latin-1, where a byte may look like a letter; the scrubber
+    masks a key there, so the scan refuses the same bytes."""
+    scan = LeakScan("blob.bin", PLATFORM)
+    scan.feed(b"\xfe" + secret + b"\n")
+    assert scan.close() is True

@@ -952,10 +952,15 @@ After opening, it measures the file size and checks the resulting metadata befor
 refusal closes the stream and named-object store.
 The agent selects staged files to read and cites their packet source IDs. Empty and large files
 remain in the inventory; empty `text` means content was not preloaded. Citation reads fetch a
-16,000-byte prefix on demand from the authorized source digest and report omitted bytes.
+64 KiB prefix on demand from the authorized source digest, scrub it, show its first 16,000
+bytes and report omitted bytes; the scrub reads past the cut so a key block it would split
+is still masked. Since 2026-10-31 a run file's source digest names the trial tree's raw object
+(#1320), so this scrub is what keeps a citation clean; a packet from before then points at text
+scrubbed once already, which a second scrub leaves unchanged.
 Missing objects and provider prefix-integrity failures return unavailable evidence (HTTP 409).
-Existing packets keep their stored excerpts. Full files still stage before agent launch;
-this change does not make cloud artifact downloads lazy.
+Existing packets keep their stored excerpts. Full files still stage before the agent starts,
+now in the job rather than the worker, so a large selection holds no worker CPU and cannot
+stall dispatch; the job's execution timeout gained the hour staging was allowed.
 Analyst trace files stream from their named objects into CAS. Oversized packets refuse staging.
 A selected analysis with no retained traces (an uploaded report, an older run, or no trace
 storage) stages its report alone and never refuses; the skill tells the refiner an absent
@@ -963,16 +968,17 @@ trace proves nothing. Names are listed first so a `home/<x>` is left out when
 `home/<x>.trajectory.json` was retained; unpaired natives, `cli/*` and `.atif-status.json`
 receipts stay.
 A benchmark trial's run folder pairs the same way, for plugins that set
-`[inputs] omit_native_logs` (only `trace-to-skill`; `run-analysis` reads native logs and
-stages every file). `_paired_natives` finds each agent folder holding `trajectory.json`,
+`[inputs] omit_native_logs` (only `trace-to-skill`; `run-analysis` reads native logs).
+`_paired_natives` finds each agent folder holding `trajectory.json`,
 under a trial folder or a step, and leaves out what that harness's registry row names:
 `HarnessLiveProfile.native_files`, its live log plus `native_records`. Those rows come from a
 sweep of one clean trial per harness (2026-10-30); a harness with no row keeps every file,
 as does a folder with no ATIF, and the recorded listing names what was left out under
 `omitted_natives`. The next harness is a registry row. Sized from one Codex trial, a 250-trial
 selection's estimated packet fell from about 27.8 MiB, over the cap, to about 10.5 MiB. Container
-state snapshots
-(`steps/*/state/files/**`) are not paired and still stage.
+state snapshots (`steps/*/state/files/**`) are not paired. Since 2026-10-31 their system folders
+stay out of both run-reading plugins' inputs (`system_state_paths` in each `fetch-rules.toml`);
+the rest of a snapshot, the agent's own output included, still stages.
 Each selected execution's grader comes from the manifest it ran, so a draft arm reads its own
 tests. `_task_grader_entries` resolves `task_sources`, reads each distinct manifest once, and
 stages `is_grader_path` files by CAS reference under `task-graders/<manifest hex>/`:

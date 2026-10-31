@@ -1,0 +1,204 @@
+"""How a stored run file leaves the store, classified then scrubbed: the download
+route and a plugin run's staging share this, so both serve the same bytes."""
+
+from __future__ import annotations
+
+import codecs
+import mimetypes
+import re
+from collections.abc import Iterable, Iterator
+from functools import partial
+from itertools import chain
+from typing import IO
+
+from ge_core.scrubber import scrub
+
+MAX_OUTPUT_MEMBER_BYTES = 32 * 1024 * 1024
+#: The leading bytes a file's type is sniffed from.
+SNIFF_BYTES = 8 * 1024
+#: Download streaming: read size and scrubber-window bounds (140.C);
+#: `MAX_BUFFER_CHARS` is the no-safe-cut-point escape hatch.
+READ_BYTES = 1024 * 1024
+FLUSH_CHARS = 1024 * 1024
+MAX_BUFFER_CHARS = 16 * 1024 * 1024
+
+#: `bearer` whose `\s+` may have swallowed the newline we want to cut at.
+_DANGLING_BEARER = re.compile(r"[Bb][Ee][Aa][Rr][Ee][Rr]\s*$")
+
+_ARCHIVE_SUFFIXES = (
+    ".7z",
+    ".bz2",
+    ".gz",
+    ".lz4",
+    ".rar",
+    ".tar",
+    ".tar.bz2",
+    ".tar.gz",
+    ".tar.xz",
+    ".tgz",
+    ".txz",
+    ".xz",
+    ".zip",
+)
+
+#: gzip, zip, bzip2, xz, zstd, 7z, rar, lz4: content a byte scrubber cannot see into.
+_COMPRESSED_MAGIC = (
+    b"\x1f\x8b",
+    b"PK\x03\x04",
+    b"PK\x05\x06",
+    b"BZh",
+    b"\xfd7zXZ\x00",
+    b"\x28\xb5\x2f\xfd",
+    b"7z\xbc\xaf\x27\x1c",
+    b"Rar!\x1a\x07",
+    b"\x04\x22\x4d\x18",
+)
+
+
+def is_archive(name: str) -> bool:
+    """Whether *name* ends in a container's suffix."""
+    lowered = name.lower()
+    return any(lowered.endswith(suffix) for suffix in _ARCHIVE_SUFFIXES)
+
+
+def is_compressed(name: str, head: bytes) -> bool:
+    """A container by its suffix or its magic bytes, or a tar by its header."""
+    return (
+        is_archive(name)
+        or head.startswith(_COMPRESSED_MAGIC)
+        or head[257:262] == b"ustar"
+    )
+
+
+def media_type_of(name: str) -> str:
+    """The media type *name* implies."""
+    lowered = name.lower()
+    if lowered.endswith(".md"):
+        return "text/markdown"
+    if lowered.endswith((".tar.gz", ".tgz")):
+        return "application/gzip"
+    guessed, _ = mimetypes.guess_type(name)
+    return guessed or "application/octet-stream"
+
+
+def readable_media(media_type: str) -> bool:
+    """Whether *media_type* is text a reader can show."""
+    return media_type.startswith("text/") or media_type in {
+        "application/json",
+        "application/xml",
+    }
+
+
+def is_previewable(head: bytes, media_type: str) -> bool:
+    """Text by its declared type, or by a head that decodes and holds no NUL."""
+    if readable_media(media_type):
+        return True
+    if b"\x00" in head:
+        return False
+    try:
+        codecs.getincrementaldecoder("utf-8")("strict").decode(head, final=False)
+    except UnicodeDecodeError:
+        return False
+    return True
+
+
+def classify(
+    name: str,
+    head: bytes,
+    size: int,
+    *,
+    media_type: str | None = None,
+    member_bytes: int = MAX_OUTPUT_MEMBER_BYTES,
+) -> tuple[bool, bool]:
+    """A file's (previewable, downloadable); a compressed container hides its
+    contents from the scrubber (PR 445 T10), so it is neither."""
+    compressed = is_compressed(name, head)
+    previewable = not compressed and is_previewable(
+        head, media_type or media_type_of(name)
+    )
+    return previewable, not compressed and (previewable or size <= member_bytes)
+
+
+def scrubbed_text_chunks(
+    chunks: Iterable[str],
+    *,
+    read_bytes: int = READ_BYTES,
+    flush_chars: int = FLUSH_CHARS,
+    max_buffer_chars: int = MAX_BUFFER_CHARS,
+) -> Iterator[str]:
+    """Keep the existing secret-safe windows bounded even for large JSON strings."""
+    buffer = ""
+    for chunk in chunks:
+        for offset in range(0, len(chunk), read_bytes):
+            buffer += chunk[offset : offset + read_bytes]
+            if len(buffer) < flush_chars:
+                continue
+            cut = _safe_cut(buffer)
+            if cut is None:
+                if len(buffer) < max_buffer_chars:
+                    continue
+                cut = len(buffer)
+            yield scrub(buffer[:cut])
+            buffer = buffer[cut:]
+    if buffer:
+        yield scrub(buffer)
+
+
+def _safe_cut(buffer: str) -> int | None:
+    """The largest newline no scrubber pattern can straddle (`bearer`, a PEM block,
+    or a key and its value across lines), or ``None``."""
+    end = len(buffer)
+    for _ in range(4):
+        index = buffer.rfind("\n", 0, end)
+        if index < 0:
+            return None
+        head = buffer[: index + 1]
+        if head.count("-----BEGIN ") != head.count("-----END "):
+            return None
+        if not _DANGLING_BEARER.search(head[-16:]) and not _splits_keyed_value(
+            buffer, index + 1
+        ):
+            return index + 1
+        end = index
+    return None
+
+
+def _splits_keyed_value(buffer: str, cut: int) -> bool:
+    """Whether *cut* falls between a JSON key, its `:` and its value, which the
+    keyed-value pass joins across whitespace (newlines included)."""
+    before = cut - 1
+    while before >= 0 and buffer[before].isspace():
+        before -= 1
+    after = cut
+    while after < len(buffer) and buffer[after].isspace():
+        after += 1
+    previous = buffer[before] if before >= 0 else ""
+    if previous == ":":
+        return True
+    # A key closed before the newline whose `:` follows after it; past the
+    # buffer's end the next character is unknown, so that is unsafe too.
+    return previous == '"' and (after == len(buffer) or buffer[after] == ":")
+
+
+def _decoded(chunks: Iterable[bytes]) -> Iterator[str]:
+    """*chunks* as text, never splitting a UTF-8 sequence."""
+    decoder = codecs.getincrementaldecoder("utf-8")("replace")
+    for chunk in chunks:
+        yield decoder.decode(chunk)
+    yield decoder.decode(b"", final=True)
+
+
+def scrubbed_run_file(
+    reader: IO[bytes], name: str, size: int
+) -> Iterator[bytes] | None:
+    """*reader*'s file as the download route serves it; None for a file it refuses.
+    Blocking, and only as much of the file is read as its class needs."""
+    head = reader.read(SNIFF_BYTES)
+    previewable, downloadable = classify(name, head, size)
+    if not downloadable:
+        return None
+    chunks = chain((head,), iter(partial(reader.read, READ_BYTES), b""))
+    if previewable:
+        return (text.encode() for text in scrubbed_text_chunks(_decoded(chunks)))
+    payload = b"".join(chunks).decode("latin-1")
+    return iter((scrub(payload).encode("latin-1"),))

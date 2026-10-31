@@ -223,8 +223,10 @@ the 30 s pause in `_legacy_pause`): the execution's `/Jobs.RunJob` audit entry o
 execution listing, a status change on its `analyses` row or the batch status sweep finding its launcher or payer gone
 sets `look_at`, and the dispatcher's wake pass or the sweep signals it. It then retries finish with its secret intact until hand-back and filing
 succeed, before deleting the secret (`okf/architectures/run-submission.md`). Staging
-heartbeats across both database transactions and input reads/uploads, with a one-minute
-heartbeat timeout and a one-hour deadline per attempt. Up to three attempts plus
+heartbeats across both database transactions and its recording of inputs, with a one-minute
+heartbeat timeout and a one-hour deadline per attempt. Since 2026-10-31 (#1320) it opens no
+stored run file: the job reads and scrubs those, so a large selection no longer shares a GIL
+with this worker's workflows, which is what stalled dispatch. Up to three attempts plus
 retry delays are allowed; no schedule-to-close deadline bounds the whole activity.
 Job and plugin activities share the independent `activity_heartbeat` helper; plugin
 imports do not initialize the job service stack.

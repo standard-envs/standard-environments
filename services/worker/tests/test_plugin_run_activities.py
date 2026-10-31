@@ -43,6 +43,7 @@ from ge_core.models.user import Role
 from ge_core.plugin_exec import (
     FINISH_RESERVE_SEC,
     ORDER_ENV,
+    STAGE_RESERVE_SEC,
     PluginOrder,
     PluginResult,
     result_name,
@@ -260,8 +261,8 @@ async def test_a_launch_hands_the_job_an_order_and_a_secret_only_it_reads(
         "api_key",
     )
     assert (order.skill, order.secret_version) == (skill, launched.secret_version)
-    # Devin (PR 827): the agent's 6 hours, plus the reserve for its check and upload.
-    assert timeout == 21600 + FINISH_RESERVE_SEC
+    # Devin (PR 827): the agent's 6 hours, plus staging, its check and upload.
+    assert timeout == 21600 + STAGE_RESERVE_SEC + FINISH_RESERVE_SEC
     async with sessions() as session:
         row = await session.get(Analysis, analysis_id)
     assert row is not None and (row.execution, launched.execution) == (
