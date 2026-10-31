@@ -451,8 +451,9 @@ def locked_queues(queues: Mapping[str, str]) -> list[str]:
     return [queue for scope, queue in queues.items() if scope == "host"]
 
 
-#: The job steps that walk a run's tree; the job queue keeps them for older histories.
-FINISH_ACTIVITIES = frozenset({"job_terminalize", "job_cancel"})
+#: The one step that only walks a run's tree. `job_cancel` stays on the job queue: it
+#: stops a paid VM, which must not wait on this worker. The job queue keeps both.
+FINISH_ACTIVITIES = frozenset({"job_terminalize"})
 
 
 def split_activities(

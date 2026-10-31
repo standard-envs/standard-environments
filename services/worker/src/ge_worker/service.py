@@ -301,7 +301,7 @@ from ge_worker.metering import (
     close_job_attempts,
     close_terminal_attempts,
 )
-from ge_worker.phases import FINISH_PHASES, PREPARE_WAIT_REASONS, JobState, phase_of
+from ge_worker.phases import PREPARE_WAIT_REASONS, JobState, phase_of
 from ge_worker.placement_observer import GroupPick, PlacementDecisionObserver
 from ge_worker.run_group_concurrency import (
     RunGroupConcurrencyAdmission,
@@ -320,7 +320,7 @@ from ge_worker.studio_admission import (
     studio_admission_for_tick,
 )
 from ge_worker.task_qa import session_revoked
-from ge_worker.workflows.payloads import JobLook
+from ge_worker.workflows.payloads import JobLook, Phase
 
 #: Prefix of a `last_error` written by a failed status poll; cleared on recovery.
 STATUS_CHECK_ERROR = "status check failed: "
@@ -5478,7 +5478,7 @@ class JobService:
                 row.wait_reason = "runner_image"
                 await session.commit()
             state = phase_of(row, datetime.now(UTC))
-            if row is None or state.phase not in FINISH_PHASES:
+            if row is None or state.phase is not Phase.TERMINALIZE:
                 return state
             return replace(
                 state,

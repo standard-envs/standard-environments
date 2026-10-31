@@ -359,18 +359,18 @@ the worker with the reason it is allowed.
 | `ge-runs-local-<id>` | workflows and activities for `host` lanes (docker, gke) | the worker on that host |
 | `ge-runs-control.<deployment>` | that deployment's dispatcher, housekeeping workflows and their activities | one process per deployment (control lease) |
 | `ge-scores.<deployment>` | the score drain workflow and its pass | the `score-worker` container on the main VM, or any process serving `scores` |
-| `ge-finish.<deployment>` | `job_terminalize` and `job_cancel` for `shared` lanes, and no workflow | the `finish-worker` container on the main VM, or any process serving `finish` |
+| `ge-finish.<deployment>` | `job_terminalize` for `shared` lanes, and no workflow | the `finish-worker` container on the main VM, or any process serving `finish` |
 | `ge-dataset-publish` | dataset workflows, image publication and retained signed receipt storage | catalog worker, without a private signing key |
 | `ge-runner-images` | runner-image workflow and signing build activity | dedicated trusted runner-build worker |
 
-A shared lane's finishing steps walk every entry of the run's tree on Python threads, so
-they run apart from the workflows that tree would stall. In the terminalize and cancel
-phases `job_state` names the finish queue (`JobState.finish_queue`, from
-`ge_core.lanes.finish_queue_for`) and `JobWorkflow` schedules the step there. A host lane
-gets None, so its step stays on the host queue, whose disk holds its tree. `job_poll_once`
-commits `terminal_status` and returns, so ingest never runs in a workflow's poll. The
-legacy `job_poll` loop of older histories still finishes in line, and the job queue keeps
-both finishing activities for them.
+A shared lane's `job_terminalize` walks every entry of the run's tree on Python threads, so
+it runs apart from the workflows that tree would stall. In the terminalize phase `job_state`
+names the finish queue (`JobState.finish_queue`, from `ge_core.lanes.finish_queue_for`) and
+`JobWorkflow` schedules the step there. A host lane gets None, so its step stays on the host
+queue, whose disk holds its tree. `job_poll_once` commits `terminal_status` and returns, so
+ingest never runs in a workflow's poll. `job_cancel` stays on the job's own queue, because it
+stops a paid VM and must not wait on another worker, so a cancelled run's ingest still runs
+beside the workflows. The legacy `job_poll` loop of older histories also finishes in line.
 
 `Settings.job_temporal` (`TemporalSettings.for_deployment`) derives the shared,
 control, score and finish queues, the dispatcher id and the score drain id from

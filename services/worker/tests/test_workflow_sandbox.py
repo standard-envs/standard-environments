@@ -47,8 +47,7 @@ def test_the_finish_worker_runs_only_the_steps_that_walk_a_run_tree(
 
     assert "workflows" not in built[0]
     assert {worker_main.activity_name(fn) for fn in built[0]["activities"]} == {
-        "job_terminalize",
-        "job_cancel",
+        "job_terminalize"
     }
 
 

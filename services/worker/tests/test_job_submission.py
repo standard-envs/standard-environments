@@ -78,6 +78,7 @@ from ge_core.harbor.provider_support import (
     installed_source_sha256,
 )
 from ge_core.harbor.trajectory_metrics import RETAINED_METRICS_KEY
+from ge_core.lanes import finish_queue_for
 from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.models.market import CredentialSource
 from ge_core.models.model_shapes import login_deployment_alias
@@ -97,6 +98,7 @@ from ge_worker import store
 from ge_worker.service import JobService
 from ge_worker.settings import WorkerSettings
 from ge_worker.testing import claim, drive, run_id_for
+from ge_worker.workflows.payloads import Phase
 
 CONTRIBUTOR = Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR)
 
@@ -6292,6 +6294,11 @@ async def test_a_workflow_poll_commits_proof_and_leaves_ingest_to_terminalize(
     assert job.status is RunStatus.RUNNING
     assert job.terminal_status is RunStatus.SUCCEEDED
     assert collected == []
+    state = await service.job_state(job.job_id, run_id)
+    assert state.phase is Phase.TERMINALIZE
+    assert state.finish_queue == finish_queue_for(
+        job.environment, service._services.settings.job_temporal
+    )
 
     await service.terminalize(job.job_id, run_id)
 

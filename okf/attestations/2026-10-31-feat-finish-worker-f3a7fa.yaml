@@ -124,3 +124,24 @@
   status: unknown
   method: "Dependency-only: Searched compute-usage-metering.md for lane queue rules; none names a queue. The note was not read in full."
   details: "Dependency only: lane-contract.md's queue paragraph gained a sentence on finishing steps; no metering rule changed."
+- note: "okf/architectures/lane-contract.md"
+  by: "claude/finish-worker"
+  at: "2026-10-31T18:10:40Z"
+  kind: reread
+  status: pass
+  method: "Re-read the finish queue row, the finish paragraph, the GE_WORKER_SERVES sentence and the lane sentence against main.py FINISH_ACTIVITIES, job_workflow.py and service.job_state after job_cancel moved back to the job queue; the rest of each note was not re-read."
+  details: "Finish worker review fix (2026-10-31): only job_terminalize runs on the finish queue; job_cancel stays on the job's own queue because it stops a paid VM."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/finish-worker"
+  at: "2026-10-31T18:10:40Z"
+  kind: reread
+  status: pass
+  method: "Re-read the finish queue row, the finish paragraph, the GE_WORKER_SERVES sentence and the lane sentence against main.py FINISH_ACTIVITIES, job_workflow.py and service.job_state after job_cancel moved back to the job queue; the rest of each note was not re-read."
+  details: "Finish worker review fix (2026-10-31): only job_terminalize runs on the finish queue; job_cancel stays on the job's own queue because it stops a paid VM."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/finish-worker"
+  at: "2026-10-31T18:10:40Z"
+  kind: reread
+  status: pass
+  method: "Re-read the finish queue row, the finish paragraph, the GE_WORKER_SERVES sentence and the lane sentence against main.py FINISH_ACTIVITIES, job_workflow.py and service.job_state after job_cancel moved back to the job queue; the rest of each note was not re-read."
+  details: "Finish worker review fix (2026-10-31): only job_terminalize runs on the finish queue; job_cancel stays on the job's own queue because it stops a paid VM."

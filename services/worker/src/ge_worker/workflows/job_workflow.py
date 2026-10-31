@@ -187,7 +187,7 @@ class JobWorkflow:
             elif phase is Phase.TERMINALIZE:
                 await self._step("job_terminalize", step, task_queue=state.finish_queue)
             elif phase is Phase.CANCEL:
-                await self._step("job_cancel", step, task_queue=state.finish_queue)
+                await self._step("job_cancel", step)
             if phase in (Phase.LAUNCH, Phase.TERMINALIZE, Phase.CANCEL):
                 after: JobState = await workflow.execute_activity(
                     "job_state",

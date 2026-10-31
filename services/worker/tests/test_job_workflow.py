@@ -492,12 +492,11 @@ async def test_cancellation_is_one_step_then_done() -> None:
     assert row.calls == ["bind", "cancel", "finish"]
 
 
-@pytest.mark.parametrize("phase", [Phase.TERMINALIZE, Phase.CANCEL])
-async def test_finishing_runs_on_the_queue_the_row_names(phase: Phase) -> None:
+async def test_finishing_runs_on_the_queue_the_row_names() -> None:
     """Walking a run's tree holds the Python lock, so it leaves the workflows' process;
     the job queue here has no finishing activity to run it on."""
-    row = FakeRow(phase)
-    finishing = [row.terminalize, row.cancel]
+    row = FakeRow(Phase.TERMINALIZE)
+    finishing = [row.terminalize]
     async with await WorkflowEnvironment.start_time_skipping() as env:
         queue = f"jobs-test-{uuid4()}"
         row.finish_queue = f"finish-test-{uuid4()}"
@@ -522,6 +521,16 @@ async def test_finishing_runs_on_the_queue_the_row_names(phase: Phase) -> None:
             )
     assert result == "done"
     assert row.finished_on == [row.finish_queue]
+
+
+async def test_a_cancel_never_waits_on_the_finish_queue() -> None:
+    """A cancel stops a paid VM, so it runs where the job runs: nothing polls this
+    finish queue, and the step still has to happen."""
+    row = FakeRow(Phase.CANCEL)
+    row.finish_queue = f"finish-test-{uuid4()}"
+    result, _ = await _run(row)
+    assert result == "done"
+    assert row.calls == ["bind", "cancel", "finish"]
 
 
 async def test_a_row_naming_no_finish_queue_finishes_on_its_own_queue() -> None:
