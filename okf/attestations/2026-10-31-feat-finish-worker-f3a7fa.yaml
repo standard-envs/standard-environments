@@ -159,3 +159,10 @@
   status: pass
   method: "Re-read the finish paragraph against _finish_cancellation, _recover_uncommitted_local_handle and claim_and_launch after the launch path stopped at the terminal proof; the rest of the note was not re-read."
   details: "Finish worker review fix (2026-10-31): job_launch and job_recover_launch stop at the terminal proof, like job_cancel and job_poll_once."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/finish-worker"
+  at: "2026-10-31T19:42:40Z"
+  kind: reread
+  status: pass
+  method: "Re-read the ingest bullet against the PR body's not-measured line and the finish plan's target table; the rest of the note was not re-read."
+  details: "Finish worker review fix (2026-10-31): the ingest bullet says unverified until a large tree finishes in production, and names the target."

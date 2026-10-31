@@ -325,6 +325,8 @@ class TemporalSettings(BaseModel):
             "control_task_queue",
             "local_task_queue",
         )
+        # Review note: `for_deployment` validates again, so this also compares scoped
+        # names: `local_task_queue="ge-finish.prod"` is refused for deployment `prod`.
         for queue, others in (
             ("import_task_queue", shared),
             ("score_task_queue", (*shared, "import_task_queue")),
