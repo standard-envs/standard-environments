@@ -1892,6 +1892,19 @@ async def _runnable_secret(
     return credential, secret, moment
 
 
+async def record_credential_use(session: AsyncSession, credential_id: UUID) -> None:
+    """Stamp `last_used_at` for a launch that reads the vault itself, in a transaction
+    holding nothing else: a revoke locks the credential and then its runs."""
+    # Review (PR 1349): stamped before the launch, as `resolve_for_run` stamps a job's
+    # key before its run starts. "Last used" means last read for a launch, so a launch
+    # that fails after this still counts, on every path alike.
+    await session.execute(
+        sa.update(UserCredential)
+        .where(UserCredential.credential_id == credential_id)
+        .values(last_used_at=datetime.now(UTC))
+    )
+
+
 async def resolve_for_run(
     session: AsyncSession,
     store: SecretStore,

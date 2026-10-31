@@ -745,8 +745,8 @@ async def read_folder(
         flagged = await _flags(session, storage, entries, key_prefix)
         await _archives_exist(storage, pointed)
         streamed = await store_listed_bundle(storage, entries, flagged=flagged)
-        # A finding on a path `[scan] allow` does not name refuses the folder; it reads
-        # the owner's own repository, so an archive a task holds is not one.
+        # A finding whose path `[scan] allow` does not name refuses the folder. This
+        # reads the owner's own repository, so an archive a task holds is no finding.
         # Review (PR 1349): a writer can allow `**`, as `ge push --allow '**'` can. The
         # scan catches mistakes, and naming a path in `ge.toml` says it was checked.
         await check_upload_secrets(

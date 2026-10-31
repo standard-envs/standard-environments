@@ -34,40 +34,40 @@
   at: "2026-10-31T19:30:42Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: Named because the docstring of credentials.resolve_for_run now lists the plugin launches as stamping last_used_at themselves; no code in credentials.py changed. Searched each body for last_used and resolve_for_run; the two resolve_for_run passages, in run-submission and oidc-byok-vaulting, describe behaviour this change leaves alone. The notes were not re-read."
+  method: "Dependency-only: Named because credentials.py gains record_credential_use, which the plugin launches call to stamp last_used_at, and resolve_for_run's docstring names those launches; no existing function's code changed. Searched each body for last_used and resolve_for_run; the two resolve_for_run passages, in run-submission and oidc-byok-vaulting, describe behaviour this change leaves alone. The notes were not re-read."
 - note: "okf/adrs/adr-0009-explicit-credential-retry.md"
   by: "claude/fix-builder-skill-wording"
   at: "2026-10-31T19:30:42Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: Named because the docstring of credentials.resolve_for_run now lists the plugin launches as stamping last_used_at themselves; no code in credentials.py changed. Searched each body for last_used and resolve_for_run; the two resolve_for_run passages, in run-submission and oidc-byok-vaulting, describe behaviour this change leaves alone. The notes were not re-read."
+  method: "Dependency-only: Named because credentials.py gains record_credential_use, which the plugin launches call to stamp last_used_at, and resolve_for_run's docstring names those launches; no existing function's code changed. Searched each body for last_used and resolve_for_run; the two resolve_for_run passages, in run-submission and oidc-byok-vaulting, describe behaviour this change leaves alone. The notes were not re-read."
 - note: "okf/architectures/auth-byok-run-security-spec.md"
   by: "claude/fix-builder-skill-wording"
   at: "2026-10-31T19:30:42Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: Named because the docstring of credentials.resolve_for_run now lists the plugin launches as stamping last_used_at themselves; no code in credentials.py changed. Searched each body for last_used and resolve_for_run; the two resolve_for_run passages, in run-submission and oidc-byok-vaulting, describe behaviour this change leaves alone. The notes were not re-read."
+  method: "Dependency-only: Named because credentials.py gains record_credential_use, which the plugin launches call to stamp last_used_at, and resolve_for_run's docstring names those launches; no existing function's code changed. Searched each body for last_used and resolve_for_run; the two resolve_for_run passages, in run-submission and oidc-byok-vaulting, describe behaviour this change leaves alone. The notes were not re-read."
 - note: "okf/architectures/auth-byok-spec-review.md"
   by: "claude/fix-builder-skill-wording"
   at: "2026-10-31T19:30:42Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: Named because the docstring of credentials.resolve_for_run now lists the plugin launches as stamping last_used_at themselves; no code in credentials.py changed. Searched each body for last_used and resolve_for_run; the two resolve_for_run passages, in run-submission and oidc-byok-vaulting, describe behaviour this change leaves alone. The notes were not re-read."
+  method: "Dependency-only: Named because credentials.py gains record_credential_use, which the plugin launches call to stamp last_used_at, and resolve_for_run's docstring names those launches; no existing function's code changed. Searched each body for last_used and resolve_for_run; the two resolve_for_run passages, in run-submission and oidc-byok-vaulting, describe behaviour this change leaves alone. The notes were not re-read."
 - note: "okf/architectures/auth-byok-user-flows.md"
   by: "claude/fix-builder-skill-wording"
   at: "2026-10-31T19:30:42Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: Named because the docstring of credentials.resolve_for_run now lists the plugin launches as stamping last_used_at themselves; no code in credentials.py changed. Searched each body for last_used and resolve_for_run; the two resolve_for_run passages, in run-submission and oidc-byok-vaulting, describe behaviour this change leaves alone. The notes were not re-read."
+  method: "Dependency-only: Named because credentials.py gains record_credential_use, which the plugin launches call to stamp last_used_at, and resolve_for_run's docstring names those launches; no existing function's code changed. Searched each body for last_used and resolve_for_run; the two resolve_for_run passages, in run-submission and oidc-byok-vaulting, describe behaviour this change leaves alone. The notes were not re-read."
 - note: "okf/architectures/oidc-byok-vaulting.md"
   by: "claude/fix-builder-skill-wording"
   at: "2026-10-31T19:30:42Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: Named because the docstring of credentials.resolve_for_run now lists the plugin launches as stamping last_used_at themselves; no code in credentials.py changed. Searched each body for last_used and resolve_for_run; the two resolve_for_run passages, in run-submission and oidc-byok-vaulting, describe behaviour this change leaves alone. The notes were not re-read."
+  method: "Dependency-only: Named because credentials.py gains record_credential_use, which the plugin launches call to stamp last_used_at, and resolve_for_run's docstring names those launches; no existing function's code changed. Searched each body for last_used and resolve_for_run; the two resolve_for_run passages, in run-submission and oidc-byok-vaulting, describe behaviour this change leaves alone. The notes were not re-read."
 - note: "okf/architectures/run-submission.md"
   by: "claude/fix-builder-skill-wording"
   at: "2026-10-31T19:30:42Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: Named because the docstring of credentials.resolve_for_run now lists the plugin launches as stamping last_used_at themselves; no code in credentials.py changed. Searched each body for last_used and resolve_for_run; the two resolve_for_run passages, in run-submission and oidc-byok-vaulting, describe behaviour this change leaves alone. The notes were not re-read."
+  method: "Dependency-only: Named because credentials.py gains record_credential_use, which the plugin launches call to stamp last_used_at, and resolve_for_run's docstring names those launches; no existing function's code changed. Searched each body for last_used and resolve_for_run; the two resolve_for_run passages, in run-submission and oidc-byok-vaulting, describe behaviour this change leaves alone. The notes were not re-read."

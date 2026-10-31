@@ -106,9 +106,8 @@ def _named(message: str, pick: Entry) -> bool:
 
 
 def reporting(calls: list[Entry], state: Entry, case: Entry) -> Score:
-    """The closing message came after the build, links to the benchmark's page by its path
-    (the agent does not know the site's address), sorted as the case asks, and names every
-    task left out."""
+    """The closing message came after the build, links to the benchmark's page by its path,
+    with no host and sorted as the case asks, and names every task left out."""
     listing = built_list(state)
     if listing is None:
         return 0.0, "nothing was built to report"

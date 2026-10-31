@@ -42,6 +42,7 @@ from ge_api.services.credentials import (
     credential_health,
     preflight_lead,
     publish_rotated_sign_in,
+    record_credential_use,
     refresh_subscription_credential_if_due,
 )
 from ge_api.services.deleted_analysis_trees import remember_deleted_analysis_trees
@@ -407,10 +408,7 @@ class PluginRunActivities:
                 )
             secret_ref = credential.secret_ref
             provider, kind = credential.provider, credential.kind
-            # Review (PR 1349): stamped before the launch, as `resolve_for_run` stamps a
-            # job's key before its run starts. "Last used" means last read for a launch,
-            # so a launch that fails after this still counts, on every path alike.
-            credential.last_used_at = datetime.now(UTC)
+            credential_id = credential.credential_id
             order_fields: dict[str, Any] = {
                 "analysis_id": analysis.analysis_id,
                 "plugin": found.name,
@@ -425,6 +423,8 @@ class PluginRunActivities:
             }
             timeout = execution_timeout(found)
         # No transaction is held across the Secret Manager and Cloud Run calls.
+        async with deps.sessions() as session, session.begin():
+            await record_credential_use(session, credential_id)
         # The CLI gets what a trial gets: grok's session without its refresh token.
         stored = await deps.store.get(secret_ref)
         secret = agent_secret(cli.run, provider, kind, stored)

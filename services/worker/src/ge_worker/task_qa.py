@@ -6,7 +6,6 @@ import hashlib
 import json
 import logging
 import secrets
-from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
@@ -21,6 +20,7 @@ from ge_api.db.tables.task_qa import TaskQaSession, TaskQaTurn
 from ge_api.services.credentials import (
     REFRESHABLE,
     preflight_lead,
+    record_credential_use,
     refresh_subscription_credential_if_due,
 )
 from ge_api.services.identity import DatabasePrincipalRepository
@@ -155,10 +155,7 @@ class TaskQaActivities:
                 )
             secret_ref = credential.secret_ref
             provider, kind = credential.provider, credential.kind
-            # Review (PR 1349): stamped before the launch, as `resolve_for_run` stamps a
-            # job's key before its run starts. "Last used" means last read for a launch,
-            # so a launch that fails after this still counts, on every path alike.
-            credential.last_used_at = datetime.now(UTC)
+            credential_id = credential.credential_id
             owner, plugin = row.owner_id, row.plugin
             row.token_hash = hashlib.sha256(token.encode()).hexdigest()
             order = SessionOrder(
@@ -183,6 +180,8 @@ class TaskQaActivities:
                 cas_project=deps.cas_project,
                 secret_version="pending",
             )
+        async with deps.sessions() as db, db.begin():
+            await record_credential_use(db, credential_id)
         secret = agent_secret(cli.run, provider, kind, await deps.store.get(secret_ref))
         version = await deps.secrets.ensure_secret(
             f"ge-task-qa-{session_id}-{generation}",
