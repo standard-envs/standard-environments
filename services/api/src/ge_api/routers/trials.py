@@ -849,7 +849,6 @@ async def retry_trial_grading(
             environment=request.environment,
             admit_version=admit_version,
             gateway_route_lifecycle=services.gateway_route_lifecycle,
-            image_liveness=image_liveness,
             estimated_tokens_per_trial=settings.job_estimated_tokens_per_trial,
             blended_usd_per_million_tokens=(
                 settings.job_blended_usd_per_million_tokens

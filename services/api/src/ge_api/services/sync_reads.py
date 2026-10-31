@@ -18,6 +18,7 @@ from ge_api.analysis_targets import AnalysisStatus
 from ge_api.db.tables import (
     Analysis,
     AnalysisFile,
+    Campaign,
     JobSubmission,
     RunGroup,
     Task,
@@ -38,7 +39,7 @@ from ge_api.services.run_groups import _evidence_readable_group_ids
 from ge_api.services.run_visibility import job_visible_to
 from ge_api.services.stored_leaderboard import PageRequest, allowed_page_ids
 from ge_api.services.task_access import visible_to
-from ge_api.services.visibility import trial_readable_to
+from ge_api.services.visibility import campaign_readable, trial_readable_to
 from ge_api.settings import ApiSettings
 from ge_core.ports.identity import Principal
 
@@ -53,6 +54,7 @@ ResourceKind = Literal[
     "analysis",
     "analysis_evidence",
     "analyze_board",
+    "campaign",
 ]
 
 
@@ -208,6 +210,13 @@ READ_KINDS: tuple[ReadKind, ...] = (
     ReadKind("run_group", ("run_group",), _run_group_loader),
     ReadKind("analysis", ("analysis", "analysis_evidence"), _analysis_loader),
     ReadKind("analyze_board", ("analyze_board",), _board_loader),
+    ReadKind(
+        "campaign",
+        ("campaign",),
+        _policy_loader(
+            "campaign", Campaign.campaign_id, lambda _viewer: campaign_readable()
+        ),
+    ),
 )
 
 

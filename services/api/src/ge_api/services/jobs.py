@@ -398,12 +398,17 @@ async def publish_hold(session: AsyncSession, source: JobSubmission) -> dict[str
     }
 
 
-def sandbox_preflight_hold(source: JobSubmission) -> dict[str, Any]:
-    """A replacement of a job still held on its deferred liveness probe (427)
-    is held too, so the worker reprobes instead of launching unverified images."""
-    if source.wait_reason != "sandbox_preflight":
-        return {}
-    return {"wait_reason": "sandbox_preflight"}
+def replacement_hold(
+    images: Sequence[JobSandboxImage], publish_hold: Mapping[str, Any] | None
+) -> dict[str, Any]:
+    """A replacement's wait: its image publish, else the worker's one probe of its
+    images at claim (427), so no retry holds its request on the registry."""
+    # Review note: a publish hold skips the probe, as on a launch, so a frozen image
+    # lost while another is unmapped would fail at the VM's pull. 0 of 8,333 jobs in 60
+    # days (2026-10-31) recorded a lost image, and cleanup only deletes runner builds.
+    if publish_hold:
+        return dict(publish_hold)
+    return {"wait_reason": "sandbox_preflight"} if images else {}
 
 
 class ActiveJobInvariantError(RuntimeError):
@@ -1356,45 +1361,6 @@ async def _regrade_source_judge_route(
     )
 
 
-#: Given registry refs (`repo@digest`), the subset no longer live in the registry.
-#: Declared here rather than imported from sandbox.py, which imports this module.
-ImageLiveness = Callable[[set[str]], Awaitable[set[str]]]
-
-
-async def dead_sandbox_image_reason(
-    session: AsyncSession,
-    source: JobSubmission,
-    images: Sequence[JobSandboxImage],
-    liveness: ImageLiveness | None,
-) -> str | None:
-    """Re-probe the images a retry/replay will run, so a since-deleted image is
-    refused at requeue, not mid-trial (179; PR 230 review)."""
-    if liveness is None:
-        return None
-    targets = {row.registry_reference for row in images if row.registry_reference}
-    if not targets:
-        return None
-    dead = await liveness(targets)
-    if not dead:
-        return None
-    refs = sorted(row.reference for row in images if row.registry_reference in dead)
-    org = None
-    if source.task_id is not None:
-        org = await session.scalar(
-            sa.select(Task.org).where(Task.task_id == source.task_id)
-        )
-    hint = (
-        f"run `ge-ingest dataset-images publish {org}`"
-        if org
-        else "republish the dataset's images"
-    )
-    named = ", ".join(repr(ref) for ref in refs)
-    return (
-        f"{source.environment} refused at retry: image(s) {named} no longer live "
-        f"in the registry; {hint}"
-    )
-
-
 async def retry_agent_job(
     session: AsyncSession,
     source_job_id: UUID,
@@ -1408,7 +1374,6 @@ async def retry_agent_job(
     credential_id: UUID | None = None,
     judge_credential_id: UUID | None = None,
     gateway_route_lifecycle: GatewayRouteLifecycle | None = None,
-    image_liveness: ImageLiveness | None = None,
     may_spend_platform: bool = True,
     lane_refusal: Callable[[str], str | None] = lambda lane: None,
 ) -> JobSubmission:
@@ -1453,7 +1418,6 @@ async def retry_agent_job(
             meter=meter,
             principal=principal,
             gateway_route_lifecycle=gateway_route_lifecycle,
-            image_liveness=image_liveness,
             may_spend_platform=may_spend_platform,
             lane_refusal=lane_refusal,
         )
@@ -1704,10 +1668,6 @@ async def retry_agent_job(
     )
 
     images, hold = await replacement_images(session, source)
-    if reason := await dead_sandbox_image_reason(
-        session, source, images, image_liveness
-    ):
-        raise JobSubmissionRefused(reason)
 
     replacement = JobSubmission(
         job_id=replacement_job_id,
@@ -1741,11 +1701,7 @@ async def retry_agent_job(
         env=_copy_job_env(source.env),
         model_route=route_row,
         sandbox_images=images,
-        **hold,
-        # Review (Codex, PR 1298): a source dead on a preflight hold and re-indexed to
-        # an unmapped image would lose its publish hold here; no terminal job has ever
-        # kept a `sandbox_preflight` wait (0 rows, 2026-10-30), so the order stands.
-        **sandbox_preflight_hold(source),
+        **replacement_hold(images, hold),
     )
     session.add(replacement)
     try:
@@ -1784,7 +1740,6 @@ async def retry_grading_job(
     environment: str | None = None,
     admit_version: AdmitTaskVersion | None = None,
     gateway_route_lifecycle: GatewayRouteLifecycle | None = None,
-    image_liveness: ImageLiveness | None = None,
     estimated_tokens_per_trial: int = DEFAULT_JOB_ESTIMATED_TOKENS_PER_TRIAL,
     blended_usd_per_million_tokens: float = (
         DEFAULT_JOB_BLENDED_USD_PER_MILLION_TOKENS
@@ -2062,16 +2017,8 @@ async def retry_grading_job(
     )
     await enforce_ceiling(meter, user_id=submitted_by, estimated_usd=grading_estimate)
     # Another version's or lane's images were admitted and probed just above.
-    if (
-        task.task_id == trial.task_id
-        and not switched
-        and (
-            reason := await dead_sandbox_image_reason(
-                session, grading, sandbox_images, image_liveness
-            )
-        )
-    ):
-        raise JobSubmissionRefused(reason)
+    if task.task_id == trial.task_id and not switched:
+        hold = replacement_hold(sandbox_images, hold)
     replacement_job_id = uuid4()
     gateway_route = (
         await _regrade_judge_route(

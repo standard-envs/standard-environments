@@ -1,0 +1,1268 @@
+"""Starting, joining, ending and reading campaigns through the real launch path."""
+
+from __future__ import annotations
+
+import asyncio
+from dataclasses import replace
+from types import SimpleNamespace
+from uuid import UUID, uuid4
+
+import pytest
+import sqlalchemy as sa
+import test_z_harbor_dataset_concurrency as concurrency
+from run_groups_api_support import (
+    USER,
+    _children,
+    _listed_codex,
+    _oauth_credential,
+    _versioned_codex_launch,
+)
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from test_dataset_reads_api import CURATOR, _member, _publication
+from test_round_completion_api import OTHER, _own_api_key
+
+from ge_api.db.tables import (
+    Campaign,
+    CampaignTask,
+    CanonicalDatasetTask,
+    Contributor,
+    JobSubmission,
+    RunGroup,
+    RunGroupJob,
+    Task,
+    User,
+    UserCredential,
+)
+from ge_api.routers import campaigns as campaigns_router
+from ge_api.schemas import RunGroupLaunchRequest
+from ge_api.services.campaigns import (
+    CampaignRefused,
+    _claim,
+    _Join,
+    _reserve,
+    contributor_ref,
+    neutral_model,
+)
+from ge_api.services.credentials import CredentialNotFound
+from ge_api.services.trial_stream import _may_read_job_stream
+from ge_api.testing import as_user
+from ge_core.models.task import TaskVisibility
+from ge_core.models.user import ContributorStatus
+from ge_core.ports.identity import Principal, Role
+from ge_core.ports.runner import RunStatus
+
+race_database = concurrency.race_database
+ADMIN = "dev-admin"
+_DRAFT = {"draft_id": str(uuid4()), "expected_revision_id": str(uuid4())}
+SETUP_FIELDS = {
+    "harness",
+    "harness_version",
+    "provider",
+    "model",
+    "reasoning_effort",
+    "options",
+    "n_attempts",
+    "judge",
+    "lane",
+    "continue_until_budget",
+}
+# Each launch field is decided here, so a new one cannot skip the lock unnoticed.
+LOCKED_LAUNCH_FIELDS = {
+    "agents",
+    "models",
+    "targets",
+    "agent_options",
+    "model_effort",
+    "continue_until_budget",
+    "n_attempts",
+    "env",
+    "sandbox",
+    "harness_versions",
+}
+REFUSED_LAUNCH_FIELDS = {"skill_overlay_id", "use_active_skill", "task_drafts"}
+# A contributor's own credential, route and spend; `compaction` lands only on a
+# self-hosted route, which a campaign refuses.
+OWN_LAUNCH_FIELDS = {
+    "automatic_retry",
+    "compaction",
+    "credential_id",
+    "estimated_usd",
+    "gateway",
+    "judge_credential_id",
+    "max_concurrency",
+    "max_spend_per_run_usd",
+}
+
+
+async def _bench(client, session, fake_catalogs, *, count: int = 6):
+    """A public benchmark, the starter's API key, and the launch both carry."""
+    request = await _versioned_codex_launch(
+        client, session, fake_catalogs, enabled=True, count=count
+    )
+    base = request("unused")
+    credential = await session.scalar(
+        sa.select(UserCredential.credential_id).where(UserCredential.user_id == USER)
+    )
+    return base["dataset_id"], {**base["run"], "credential_id": str(credential)}
+
+
+def _range(run: dict, first: int, last: int, key: str, **top: object) -> dict:
+    """A start or join body over ordinals `first` to `last`."""
+    return {
+        "from_ordinal": first,
+        "to_ordinal": last,
+        "idempotency_key": key,
+        "run": run,
+        **top,
+    }
+
+
+async def _start(client, dataset_id, run, *, first=0, last=1, key="start") -> dict:
+    """Start a campaign as the starter and hand back what it took."""
+    started = await client.post(
+        "/campaigns",
+        json=_range(run, first, last, key, dataset_id=dataset_id),
+        headers=as_user(USER),
+    )
+    assert started.status_code == 202, started.text
+    return started.json()
+
+
+async def _other_run(client, session, run: dict) -> dict:
+    """The same launch on the second contributor's own API key."""
+    return {**run, "credential_id": await _own_api_key(client, session, OTHER)}
+
+
+async def _cells(session, campaign_id) -> list[CampaignTask]:
+    """Every row of a campaign in benchmark order, read fresh."""
+    session.expire_all()
+    rows = await session.scalars(
+        sa.select(CampaignTask)
+        .where(CampaignTask.campaign_id == UUID(str(campaign_id)))
+        .order_by(CampaignTask.ordinal)
+        .execution_options(populate_existing=True)
+    )
+    return list(rows)
+
+
+async def test_start_launches_the_range_and_locks_what_resolved(
+    client, session, users, fake_catalogs
+) -> None:
+    """The campaign opens with the frozen version, and each claim points at its job."""
+    dataset_id, run = await _bench(client, session, fake_catalogs)
+
+    started = await _start(client, dataset_id, run)
+
+    session.expire_all()
+    campaign_id = UUID(started["campaign_id"])
+    group_id = UUID(started["group_id"])
+    campaign = await session.get(Campaign, campaign_id)
+    assert campaign.status == "open"
+    assert campaign.task_total == 6
+    assert (campaign.harness, campaign.provider, campaign.model) == (
+        "codex",
+        "openai",
+        "gpt-5.4-mini",
+    )
+    assert campaign.setup["harness_version"] == campaign.harness_version == "0.156.1"
+    assert started["claimed"] == 2
+    assert started["last_ordinal"] == 1
+    group = await session.get(RunGroup, group_id)
+    assert group.campaign_id == campaign_id
+    cells = await _cells(session, campaign_id)
+    jobs = dict(
+        (
+            await session.execute(
+                sa.select(RunGroupJob.task_id, RunGroupJob.job_id).where(
+                    RunGroupJob.group_id == group_id
+                )
+            )
+        ).all()
+    )
+    assert [cell.ordinal for cell in cells] == [0, 1]
+    assert {cell.state for cell in cells} == {"claimed"}
+    assert {cell.group_id for cell in cells} == {group_id}
+    assert {cell.task_id: cell.job_id for cell in cells} == jobs
+
+
+async def test_the_setup_holds_only_its_named_fields(
+    client, session, users, fake_catalogs
+) -> None:
+    """A credential id, an env value outside the judge or a sandbox field never lands
+    in a document every reader of the campaign can see."""
+    dataset_id, run = await _bench(client, session, fake_catalogs)
+
+    started = await _start(client, dataset_id, run)
+
+    session.expire_all()
+    campaign = await session.get(Campaign, UUID(started["campaign_id"]))
+    assert set(campaign.setup) == SETUP_FIELDS
+    assert run["credential_id"] not in str(campaign.setup)
+    assert campaign.setup["lane"] == "docker"
+    assert campaign.setup["n_attempts"] == 1
+
+
+async def test_a_holder_gone_by_the_lookup_is_a_refusal_not_a_crash(
+    session, users, monkeypatch
+) -> None:
+    """The index's holder can close between the failed insert and the lookup."""
+
+    async def conflict() -> None:
+        """Lose the insert to a holder that is gone before the lookup."""
+        raise IntegrityError("INSERT", {}, Exception("duplicate key"))
+
+    monkeypatch.setattr(session, "flush", conflict)
+    body = SimpleNamespace(dataset_id=uuid4(), run=None)
+
+    with pytest.raises(CampaignRefused, match="try again"):
+        await _reserve(
+            session,
+            Principal(user_id=USER, role=Role.CONTRIBUTOR),
+            body,
+            provider="openai",
+            model="gpt-5.4-mini",
+            harness="codex",
+            version="0.155.0",
+            effort=None,
+            task_total=1,
+        )
+
+
+async def test_a_start_meeting_one_still_starting_is_told_to_retry(
+    client, session, users, fake_catalogs
+) -> None:
+    """A campaign mid-start has no readable board, so a 409 cannot send anyone to it."""
+    dataset_id, run = await _bench(client, session, fake_catalogs)
+    started = await _start(client, dataset_id, run)
+    await session.execute(
+        sa.update(Campaign)
+        .where(Campaign.campaign_id == UUID(started["campaign_id"]))
+        .values(status="starting")
+    )
+    await session.commit()
+
+    second = await client.post(
+        "/campaigns",
+        json=_range(
+            await _other_run(client, session, run),
+            2,
+            3,
+            "again",
+            dataset_id=dataset_id,
+        ),
+        headers=as_user(OTHER),
+    )
+
+    assert second.status_code == 409, second.text
+    assert "try again" in second.json()["detail"]
+
+
+@pytest.mark.parametrize("field", ["credential_id", "judge_credential_id"])
+async def test_an_unknown_credential_is_refused_before_anything_is_written(
+    client, session, users, fake_catalogs, monkeypatch, field
+) -> None:
+    """A launch would refuse it too, but only after the claims had committed."""
+    dataset_id, run = await _bench(client, session, fake_catalogs)
+    launch = campaigns_router.submit_group
+    launched = []
+
+    async def recorded(*args, **kwargs):
+        """Note that the request got as far as launching."""
+        launched.append(True)
+        return await launch(*args, **kwargs)
+
+    monkeypatch.setattr(campaigns_router, "submit_group", recorded)
+
+    refused = await client.post(
+        "/campaigns",
+        json=_range({**run, field: str(uuid4())}, 0, 1, "start", dataset_id=dataset_id),
+        headers=as_user(USER),
+    )
+
+    assert refused.status_code == 404, refused.text
+    assert not launched
+
+
+async def test_a_start_names_its_effort_before_it_launches(
+    client, session, users, fake_catalogs, monkeypatch
+) -> None:
+    """Round completion matches a start's committed claims on it."""
+    dataset_id, run = await _bench(client, session, fake_catalogs)
+    launch = campaigns_router.submit_group
+    seen = []
+
+    async def peek(*args, **kwargs):
+        """Read the stored row at the moment the launch begins."""
+        seen.append(await session.scalar(sa.select(Campaign.reasoning_effort)))
+        return await launch(*args, **kwargs)
+
+    monkeypatch.setattr(campaigns_router, "submit_group", peek)
+
+    await _start(
+        client, dataset_id, {**run, "agent_options": {"reasoning_effort": "high"}}
+    )
+
+    assert seen == ["high"]
+
+
+def test_every_launch_field_is_locked_refused_or_the_contributors_own() -> None:
+    """A new launch field fails here until someone decides what a campaign does."""
+    decided = LOCKED_LAUNCH_FIELDS | REFUSED_LAUNCH_FIELDS | OWN_LAUNCH_FIELDS
+    assert set(RunGroupLaunchRequest.model_fields) == decided
+
+
+async def test_a_join_choosing_other_continuation_is_refused(
+    client, session, users, fake_catalogs
+) -> None:
+    """A launch can override each task's default, which moves the digest it lands on."""
+    dataset_id, run = await _bench(client, session, fake_catalogs)
+    started = await _start(client, dataset_id, run)
+
+    refused = await client.post(
+        f"/campaigns/{started['campaign_id']}/joins",
+        json=_range(
+            {
+                **await _other_run(client, session, run),
+                "continue_until_budget": True,
+            },
+            2,
+            3,
+            "join",
+        ),
+        headers=as_user(OTHER),
+    )
+
+    assert refused.status_code == 409, refused.text
+    assert "continue_until_budget" in refused.json()["detail"]
+
+
+async def test_a_self_hosted_judge_cannot_start_a_campaign(
+    client, session, users, fake_catalogs
+) -> None:
+    """Its trials have no evaluation config, so no task of it could ever finish."""
+    dataset_id, run = await _bench(client, session, fake_catalogs)
+    judged = {**run, "env": {"REWARDKIT_JUDGE": "openai/sh-a08ef901-judge-model"}}
+
+    refused = await client.post(
+        "/campaigns",
+        json=_range(judged, 0, 1, "start", dataset_id=dataset_id),
+        headers=as_user(USER),
+    )
+
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"] == "a campaign cannot use a self-hosted judge"
+    assert await session.scalar(sa.select(sa.func.count()).select_from(Campaign)) == 0
+
+
+async def test_a_refused_start_leaves_no_campaign(
+    client, session, users, fake_catalogs, monkeypatch
+) -> None:
+    """A launch refusal removes the reserved row and the claims it committed."""
+    dataset_id, run = await _bench(client, session, fake_catalogs)
+    claimed = []
+
+    async def refused_launch(*args, **kwargs):
+        """A credential revoked after the check, once the claims are committed."""
+        claimed.append(
+            await session.scalar(sa.select(sa.func.count()).select_from(CampaignTask))
+        )
+        raise CredentialNotFound("revoked")
+
+    monkeypatch.setattr(campaigns_router, "submit_group", refused_launch)
+
+    refused = await client.post(
+        "/campaigns",
+        json=_range(run, 0, 1, "start", dataset_id=dataset_id),
+        headers=as_user(USER),
+    )
+
+    assert refused.status_code == 404, refused.text
+    assert claimed == [2]
+    assert await session.scalar(sa.select(sa.func.count()).select_from(Campaign)) == 0
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(CampaignTask)) == 0
+    )
+
+
+async def test_a_duplicate_start_names_the_campaign_and_what_differs(
+    client, session, users, fake_catalogs
+) -> None:
+    """AE7: a start at another effort lands on the open campaign and names effort."""
+    dataset_id, run = await _bench(client, session, fake_catalogs)
+    high = {**run, "agent_options": {"reasoning_effort": "high"}}
+    started = await _start(client, dataset_id, high)
+
+    duplicate = await client.post(
+        "/campaigns",
+        json=_range(
+            {**run, "agent_options": {"reasoning_effort": "xhigh"}},
+            2,
+            3,
+            "second",
+            dataset_id=dataset_id,
+        ),
+        headers=as_user(USER),
+    )
+
+    assert duplicate.status_code == 409, duplicate.text
+    detail = duplicate.json()["detail"]
+    assert detail["campaign_id"] == started["campaign_id"]
+    assert detail["differences"] == ["reasoning_effort"]
+    assert await session.scalar(sa.select(sa.func.count()).select_from(Campaign)) == 1
+
+
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        ({"skill_overlay_id": str(uuid4())}, "skill overlay"),
+        ({"use_active_skill": True}, "skill overlay"),
+        ({"credential_id": None}, "own API key or sign-in"),
+        ({"models": ["self-hosted/unsloth/Qwen3.8-GGUF"]}, "self-hosted"),
+        ({"task_drafts": {str(uuid4()): _DRAFT}}, "task draft"),
+    ],
+    ids=("overlay", "active-skill", "platform", "self-hosted", "draft"),
+)
+async def test_a_start_refuses_what_a_campaign_cannot_lock(
+    client, session, users, fake_catalogs, change, reason
+) -> None:
+    """Each refusal names its reason and writes nothing."""
+    dataset_id, run = await _bench(client, session, fake_catalogs)
+
+    refused = await client.post(
+        "/campaigns",
+        json=_range({**run, **change}, 0, 1, "start", dataset_id=dataset_id),
+        headers=as_user(USER),
+    )
+
+    assert refused.status_code == 409, refused.text
+    assert reason in refused.json()["detail"]
+    assert await session.scalar(sa.select(sa.func.count()).select_from(Campaign)) == 0
+
+
+async def test_a_start_refuses_a_harness_it_cannot_pin(
+    client, session, users, fake_catalogs
+) -> None:
+    """Nothing can lock a harness with no versioned release to freeze."""
+    dataset_id, run = await _bench(client, session, fake_catalogs)
+    app = client._transport.app  # type: ignore[attr-defined]
+    app.state.services = replace(
+        app.state.services,
+        settings=app.state.services.settings.model_copy(
+            update={"harness_versions_enabled": False}
+        ),
+    )
+
+    refused = await client.post(
+        "/campaigns",
+        json=_range(run, 0, 1, "start", dataset_id=dataset_id),
+        headers=as_user(USER),
+    )
+
+    assert refused.status_code == 409, refused.text
+    assert "versioned release" in refused.json()["detail"]
+
+
+async def test_a_start_refuses_a_benchmark_that_is_not_public(
+    client, session, users, fake_catalogs
+) -> None:
+    """One private member keeps a benchmark out of campaigns."""
+    dataset_id, run = await _bench(client, session, fake_catalogs)
+    task_id = await session.scalar(sa.select(Task.task_id).limit(1))
+    await session.execute(
+        sa.update(Task)
+        .where(Task.task_id == task_id)
+        .values(visibility=TaskVisibility.PRIVATE)
+    )
+    await session.commit()
+
+    refused = await client.post(
+        "/campaigns",
+        json=_range(run, 0, 1, "start", dataset_id=dataset_id),
+        headers=as_user(USER),
+    )
+
+    assert refused.status_code == 409, refused.text
+    assert "public benchmark" in refused.json()["detail"]
+
+
+async def test_a_custom_benchmark_cannot_start_a_campaign(
+    client, session, users, fake_catalogs
+) -> None:
+    """The start body has no custom benchmark field, so the request cannot name one."""
+    dataset_id, run = await _bench(client, session, fake_catalogs)
+
+    refused = await client.post(
+        "/campaigns",
+        json=_range(
+            run, 0, 1, "start", dataset_id=dataset_id, custom_benchmark_id=str(uuid4())
+        ),
+        headers=as_user(USER),
+    )
+
+    assert refused.status_code == 422, refused.text
+
+
+async def test_a_launch_body_cannot_set_a_campaign(
+    client, session, users, fake_catalogs
+) -> None:
+    """Only the server sets `campaign_id`: a plain launch naming one is refused."""
+    dataset_id, run = await _bench(client, session, fake_catalogs)
+    body = {
+        "dataset_id": dataset_id,
+        "selection": {"mode": "all"},
+        "idempotency_key": "plain",
+    }
+
+    top = await client.post(
+        "/run-groups",
+        json={**body, "run": run, "campaign_id": str(uuid4())},
+        headers=as_user(USER),
+    )
+    nested = await client.post(
+        "/run-groups",
+        json={**body, "run": {**run, "campaign_id": str(uuid4())}},
+        headers=as_user(USER),
+    )
+
+    assert top.status_code == 422, top.text
+    assert nested.status_code == 422, nested.text
+
+
+async def test_a_join_over_a_partly_taken_range_claims_only_the_open_tasks(
+    client, session, users, fake_catalogs
+) -> None:
+    """AE1: taken tasks inside the range are skipped, and the reply says how many."""
+    dataset_id, run = await _bench(client, session, fake_catalogs)
+    started = await _start(client, dataset_id, run, first=0, last=2)
+    other = await _other_run(client, session, run)
+
+    joined = await client.post(
+        f"/campaigns/{started['campaign_id']}/joins",
+        json=_range(other, 1, 4, "join"),
+        headers=as_user(OTHER),
+    )
+
+    assert joined.status_code == 202, joined.text
+    assert joined.json()["claimed"] == 2
+    assert joined.json()["last_ordinal"] == 4
+    cells = await _cells(session, started["campaign_id"])
+    assert [(cell.ordinal, cell.contributor_user_id) for cell in cells] == [
+        (0, USER),
+        (1, USER),
+        (2, USER),
+        (3, OTHER),
+        (4, OTHER),
+    ]
+
+
+async def test_a_start_and_a_join_reach_the_counts_in_their_own_commit(
+    client, session, users, fake_catalogs
+) -> None:
+    """A card reads the counts, so they move before any job reports a change."""
+    dataset_id, run = await _bench(client, session, fake_catalogs)
+    started = await _start(client, dataset_id, run, first=0, last=2)
+    other = await _other_run(client, session, run)
+
+    async def counts() -> tuple[int, int]:
+        """The stored claimed tasks and team size, as committed."""
+        row = await session.scalar(
+            sa.select(Campaign)
+            .where(Campaign.campaign_id == UUID(started["campaign_id"]))
+            .execution_options(populate_existing=True)
+        )
+        return row.claimed_count, row.contributor_count
+
+    assert await counts() == (3, 1)
+
+    joined = await client.post(
+        f"/campaigns/{started['campaign_id']}/joins",
+        json=_range(other, 3, 4, "join"),
+        headers=as_user(OTHER),
+    )
+
+    assert joined.status_code == 202, joined.text
+    assert await counts() == (5, 2)
+
+
+async def test_two_joins_over_one_range_never_share_a_task(race_database) -> None:
+    """Two real connections: the second waits on the first's claim, then takes only
+    what stayed open, so no task lands with both."""
+    engine = create_async_engine(race_database, poolclass=sa.pool.NullPool)
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    seed = uuid4().hex
+    people = [
+        Principal(user_id=f"race-{seed}-{name}", role=Role.CONTRIBUTOR)
+        for name in ("first", "second")
+    ]
+    try:
+        async with sessions() as session:
+            session.add_all([User(user_id=p.user_id, role=p.role) for p in people])
+            await session.execute(
+                insert(User)
+                .values(user_id=CURATOR, role=Role.ADMIN)
+                .on_conflict_do_nothing()
+            )
+            await session.execute(
+                insert(Contributor)
+                .values(
+                    user_id=CURATOR, handle=CURATOR, status=ContributorStatus.ACTIVE
+                )
+                .on_conflict_do_nothing()
+            )
+            dataset_id = await _publication(
+                session, name=f"race-{seed}", seed=seed, task_count=5
+            )
+            for ordinal in range(5):
+                await _member(session, dataset_id, ordinal=ordinal, seed=seed)
+            # A real commit runs the deferred app binding check; these name no app.
+            await session.execute(
+                sa.update(CanonicalDatasetTask)
+                .where(CanonicalDatasetTask.dataset_id == dataset_id)
+                .values(app_identities=[])
+            )
+            campaign = Campaign(
+                dataset_id=dataset_id,
+                started_by=people[0].user_id,
+                status="open",
+                setup={},
+                harness="codex",
+                harness_version="0.156.1",
+                provider="openai",
+                model="gpt-5.4-mini",
+                task_total=5,
+            )
+            session.add(campaign)
+            await session.flush()
+            campaign_id = campaign.campaign_id
+            await session.commit()
+
+        def join(key: str, first: int, last: int) -> _Join:
+            """One range of this campaign under its own key."""
+            return _Join(
+                campaign_id=campaign_id,
+                dataset_id=dataset_id,
+                task_total=5,
+                key=key,
+                from_ordinal=first,
+                to_ordinal=last,
+                harness="codex",
+                version="0.156.1",
+                provider="openai",
+                model="gpt-5.4-mini",
+                run=None,  # type: ignore[arg-type]
+            )
+
+        async def overlapping() -> list[tuple[UUID, int]]:
+            """The second join, in its own transaction, over the first's tail."""
+            async with sessions() as session:
+                taken = await _claim(session, join("second", 1, 4), people[1])
+                await session.commit()
+                return taken
+
+        async with sessions() as session:
+            mine = await _claim(session, join("first", 0, 2), people[0])
+            waiting = asyncio.create_task(overlapping())
+            await asyncio.sleep(0.5)
+            assert not waiting.done()
+            await session.commit()
+
+        theirs = await asyncio.wait_for(waiting, timeout=10)
+
+        assert [ordinal for _, ordinal in mine] == [0, 1, 2]
+        assert [ordinal for _, ordinal in theirs] == [3, 4]
+        async with sessions() as session:
+            owners = dict(
+                (
+                    await session.execute(
+                        sa.select(
+                            CampaignTask.ordinal, CampaignTask.contributor_user_id
+                        ).where(CampaignTask.campaign_id == campaign_id)
+                    )
+                ).all()
+            )
+        assert owners == {
+            0: people[0].user_id,
+            1: people[0].user_id,
+            2: people[0].user_id,
+            3: people[1].user_id,
+            4: people[1].user_id,
+        }
+    finally:
+        await engine.dispose()
+
+
+async def test_repeating_a_join_replays_it(
+    client, session, users, fake_catalogs
+) -> None:
+    """The same key returns the same group and claims nothing more."""
+    dataset_id, run = await _bench(client, session, fake_catalogs)
+    started = await _start(client, dataset_id, run)
+    other = await _other_run(client, session, run)
+    url = f"/campaigns/{started['campaign_id']}/joins"
+    first = await client.post(
+        url, json=_range(other, 2, 3, "join"), headers=as_user(OTHER)
+    )
+    assert first.status_code == 202, first.text
+
+    repeat = await client.post(
+        url, json=_range(other, 2, 5, "join"), headers=as_user(OTHER)
+    )
+
+    assert repeat.status_code == 202, repeat.text
+    assert repeat.json() == first.json()
+    assert len(await _cells(session, started["campaign_id"])) == 4
+
+
+async def test_one_key_used_by_two_people_stays_two_joins(
+    client, session, users, fake_catalogs
+) -> None:
+    """A join key is the caller's own, so nobody can replay another person's group."""
+    dataset_id, run = await _bench(client, session, fake_catalogs)
+    started = await _start(client, dataset_id, run)
+    other = await _other_run(client, session, run)
+    url = f"/campaigns/{started['campaign_id']}/joins"
+
+    mine = await client.post(url, json=_range(run, 2, 3, "same"), headers=as_user(USER))
+    theirs = await client.post(
+        url, json=_range(other, 4, 5, "same"), headers=as_user(OTHER)
+    )
+
+    assert mine.status_code == theirs.status_code == 202, theirs.text
+    assert mine.json()["group_id"] != theirs.json()["group_id"]
+
+
+async def test_a_refused_join_gives_its_claims_back(
+    client, session, users, fake_catalogs
+) -> None:
+    """A launch refusal reopens the tasks, so the next person can claim them."""
+    dataset_id, run = await _bench(client, session, fake_catalogs)
+    started = await _start(client, dataset_id, run)
+    other = await _other_run(client, session, run)
+    url = f"/campaigns/{started['campaign_id']}/joins"
+
+    refused = await client.post(
+        url,
+        json=_range({**run, "credential_id": str(uuid4())}, 2, 3, "bad"),
+        headers=as_user(OTHER),
+    )
+
+    assert refused.status_code == 404, refused.text
+    cells = await _cells(session, started["campaign_id"])
+    held = [cell.ordinal for cell in cells if cell.state != "open"]
+    assert held == [0, 1]
+    retry = await client.post(
+        url, json=_range(other, 2, 3, "good"), headers=as_user(OTHER)
+    )
+    assert retry.status_code == 202, retry.text
+    assert retry.json()["claimed"] == 2
+
+
+async def test_a_campaign_ended_during_a_join_launches_nothing(
+    client, session, users, fake_catalogs, monkeypatch
+) -> None:
+    """An end landing between the claim and the bind refuses the join: its launch rolls
+    back and the claim goes back, so no run outlives the end's group cancel."""
+    dataset_id, run = await _bench(client, session, fake_catalogs)
+    started = await _start(client, dataset_id, run)
+    other = await _other_run(client, session, run)
+    launch = campaigns_router.submit_group
+
+    async def ended_first(*args, **kwargs):
+        """The end commits while this join's launch is still on its way."""
+        await session.execute(
+            sa.update(Campaign)
+            .where(Campaign.campaign_id == UUID(started["campaign_id"]))
+            .values(status="ended")
+        )
+        await session.commit()
+        return await launch(*args, **kwargs)
+
+    monkeypatch.setattr(campaigns_router, "submit_group", ended_first)
+
+    refused = await client.post(
+        f"/campaigns/{started['campaign_id']}/joins",
+        json=_range(other, 2, 3, "join"),
+        headers=as_user(OTHER),
+    )
+
+    assert refused.status_code == 409, refused.text
+    assert "ended" in refused.json()["detail"]
+    cells = await _cells(session, started["campaign_id"])
+    assert [cell.ordinal for cell in cells if cell.state != "open"] == [0, 1]
+    groups = await session.scalar(
+        sa.select(sa.func.count())
+        .select_from(RunGroup)
+        .where(RunGroup.submitted_by == OTHER)
+    )
+    assert groups == 0
+
+
+async def test_a_join_at_another_effort_is_refused_and_released(
+    client, session, users, fake_catalogs
+) -> None:
+    """The lock reads what resolved: the mismatch names effort and launches nothing."""
+    dataset_id, run = await _bench(client, session, fake_catalogs)
+    high = {**run, "agent_options": {"reasoning_effort": "high"}}
+    started = await _start(client, dataset_id, high)
+    other = await _other_run(client, session, run)
+
+    refused = await client.post(
+        f"/campaigns/{started['campaign_id']}/joins",
+        json=_range({**other, "agent_options": {"reasoning_effort": "low"}}, 2, 3, "x"),
+        headers=as_user(OTHER),
+    )
+
+    assert refused.status_code == 409, refused.text
+    assert "reasoning_effort" in refused.json()["detail"]
+    cells = await _cells(session, started["campaign_id"])
+    assert [cell.ordinal for cell in cells if cell.state != "open"] == [0, 1]
+    groups = await session.scalar(
+        sa.select(sa.func.count())
+        .select_from(RunGroup)
+        .where(RunGroup.submitted_by == OTHER)
+    )
+    assert groups == 0
+
+
+async def test_a_join_on_another_model_is_refused_before_any_claim(
+    client, session, users, fake_catalogs
+) -> None:
+    """A different model cannot fill this round, so nothing is claimed for it."""
+    dataset_id, run = await _bench(client, session, fake_catalogs)
+    started = await _start(client, dataset_id, run)
+    other = await _other_run(client, session, run)
+
+    refused = await client.post(
+        f"/campaigns/{started['campaign_id']}/joins",
+        json=_range({**other, "models": ["openai/gpt-5.5"]}, 2, 3, "x"),
+        headers=as_user(OTHER),
+    )
+
+    assert refused.status_code == 409, refused.text
+    assert "openai/gpt-5.4-mini" in refused.json()["detail"]
+    assert len(await _cells(session, started["campaign_id"])) == 2
+
+
+async def test_a_join_on_another_version_is_refused(
+    client, session, users, fake_catalogs
+) -> None:
+    """A pick of another release is a mismatch, never silently moved to the lock."""
+    dataset_id, run = await _bench(client, session, fake_catalogs)
+    started = await _start(client, dataset_id, run)
+    other = await _other_run(client, session, run)
+
+    refused = await client.post(
+        f"/campaigns/{started['campaign_id']}/joins",
+        json=_range({**other, "harness_versions": {"codex": "0.155.0"}}, 2, 3, "x"),
+        headers=as_user(OTHER),
+    )
+
+    assert refused.status_code == 409, refused.text
+    assert "0.156.1" in refused.json()["detail"]
+
+
+async def test_an_api_key_joins_a_campaign_started_on_a_sign_in(
+    client, session, users, fake_catalogs
+) -> None:
+    """The two routes of one model compare equal, so they fill one campaign."""
+    dataset_id, run = await _bench(client, session, fake_catalogs)
+    sign_in = _oauth_credential(label="codex subscription", default=True)
+    session.add(sign_in)
+    await session.commit()
+    await _listed_codex(
+        session,
+        str(sign_in.credential_id),
+        version="0.159.3",
+        slugs=[("gpt-5.4-mini", ["low", "medium", "high", "xhigh"])],
+    )
+    started = await _start(
+        client,
+        dataset_id,
+        {
+            **run,
+            "credential_id": str(sign_in.credential_id),
+            "harness_versions": {"codex": "0.155.0"},
+        },
+    )
+    other = await _other_run(client, session, run)
+
+    joined = await client.post(
+        f"/campaigns/{started['campaign_id']}/joins",
+        json=_range(other, 2, 3, "join"),
+        headers=as_user(OTHER),
+    )
+
+    assert joined.status_code == 202, joined.text
+    assert joined.json()["claimed"] == 2
+
+
+async def test_a_range_with_nothing_open_says_how_many_are(
+    client, session, users, fake_catalogs
+) -> None:
+    """R9: the refusal carries the number still open."""
+    dataset_id, run = await _bench(client, session, fake_catalogs)
+    started = await _start(client, dataset_id, run, first=0, last=3)
+    other = await _other_run(client, session, run)
+
+    refused = await client.post(
+        f"/campaigns/{started['campaign_id']}/joins",
+        json=_range(other, 1, 2, "join"),
+        headers=as_user(OTHER),
+    )
+
+    assert refused.status_code == 409, refused.text
+    assert "2 still open" in refused.json()["detail"]
+
+
+@pytest.mark.parametrize("status", ["ended", "complete"])
+async def test_a_finished_campaign_takes_no_join(
+    client, session, users, fake_catalogs, status
+) -> None:
+    """Only an open campaign claims tasks."""
+    dataset_id, run = await _bench(client, session, fake_catalogs)
+    started = await _start(client, dataset_id, run)
+    other = await _other_run(client, session, run)
+    await session.execute(
+        sa.update(Campaign)
+        .where(Campaign.campaign_id == UUID(started["campaign_id"]))
+        .values(status=status)
+    )
+    await session.commit()
+
+    refused = await client.post(
+        f"/campaigns/{started['campaign_id']}/joins",
+        json=_range(other, 2, 3, "join"),
+        headers=as_user(OTHER),
+    )
+
+    assert refused.status_code == 409, refused.text
+    assert status in refused.json()["detail"]
+
+
+@pytest.mark.parametrize(
+    ("harness", "model", "expected"),
+    [
+        ("codex", "openai/gpt-5.4-mini", ("openai", "gpt-5.4-mini")),
+        ("codex", "gpt-5.4-mini", ("openai", "gpt-5.4-mini")),
+        (
+            "antigravity-cli",
+            "google/gemini-3.8-flash",
+            ("antigravity", "gemini-3.8-flash"),
+        ),
+        (
+            "antigravity-cli",
+            "antigravity/gemini-3.8-flash",
+            ("antigravity", "gemini-3.8-flash"),
+        ),
+        ("codex", "deepseek/deepseek-flash", ("deepseek", "deepseek-flash")),
+        ("opencode", "deepseek/deepseek-flash", ("deepseek", "deepseek-flash")),
+    ],
+    ids=(
+        "native",
+        "bare",
+        "earlier-prefix",
+        "agy",
+        "own-key-gateway",
+        "no-provider-row",
+    ),
+)
+def test_a_model_names_one_identity_on_every_route(harness, model, expected) -> None:
+    """Fixtures are the shapes launches and stored rows carry on production."""
+    assert neutral_model(harness, model) == expected
+
+
+def test_a_contributor_ref_cannot_link_two_campaigns() -> None:
+    """One person keeps one ref on a board and a different one on the next."""
+    first, second = uuid4(), uuid4()
+    assert contributor_ref(first, USER) == contributor_ref(first, USER)
+    assert contributor_ref(first, USER) != contributor_ref(second, USER)
+    assert contributor_ref(first, USER) != contributor_ref(first, OTHER)
+
+
+async def test_a_claim_shows_the_display_name_never_the_email(
+    client, session, users, fake_catalogs
+) -> None:
+    """The cell stores the label the board shows, read from the user's own row."""
+    dataset_id, run = await _bench(client, session, fake_catalogs)
+    await session.execute(
+        sa.update(User).where(User.user_id == USER).values(display_name="Ana Ruiz")
+    )
+    await session.commit()
+
+    started = await _start(client, dataset_id, run)
+
+    [first, _] = await _cells(session, started["campaign_id"])
+    assert first.contributor_label == "Ana Ruiz"
+    assert first.contributor_ref == contributor_ref(UUID(started["campaign_id"]), USER)
+
+
+async def test_the_sole_starter_can_end_a_campaign(
+    client, session, users, fake_catalogs
+) -> None:
+    """AE6: ending stops the group's waiting jobs and the campaign takes no more."""
+    dataset_id, run = await _bench(client, session, fake_catalogs)
+    started = await _start(client, dataset_id, run)
+
+    ended = await client.post(
+        f"/campaigns/{started['campaign_id']}/end", headers=as_user(USER)
+    )
+
+    assert ended.status_code == 204, ended.text
+    session.expire_all()
+    campaign = await session.get(Campaign, UUID(started["campaign_id"]))
+    group = await session.get(RunGroup, UUID(started["group_id"]))
+    assert campaign.status == "ended"
+    assert campaign.ended_at is not None
+    assert group.cancel_requested_at is not None
+    waiting = await session.scalar(
+        sa.select(sa.func.count())
+        .select_from(JobSubmission)
+        .join(RunGroupJob, RunGroupJob.job_id == JobSubmission.job_id)
+        .where(
+            RunGroupJob.group_id == group.group_id,
+            JobSubmission.cancel_requested_at.is_(None),
+        )
+    )
+    assert waiting == 0
+
+
+async def test_nobody_but_an_admin_ends_a_campaign_someone_else_joined(
+    client, session, users, fake_catalogs
+) -> None:
+    """AE6: the starter, the joiner and any other user are refused; an admin is not."""
+    dataset_id, run = await _bench(client, session, fake_catalogs)
+    started = await _start(client, dataset_id, run)
+    other = await _other_run(client, session, run)
+    url = f"/campaigns/{started['campaign_id']}"
+    joined = await client.post(
+        f"{url}/joins", json=_range(other, 2, 3, "join"), headers=as_user(OTHER)
+    )
+    assert joined.status_code == 202, joined.text
+
+    by_starter = await client.post(f"{url}/end", headers=as_user(USER))
+    by_joiner = await client.post(f"{url}/end", headers=as_user(OTHER))
+    by_admin = await client.post(f"{url}/end", headers=as_user(ADMIN))
+
+    assert by_starter.status_code == 403, by_starter.text
+    assert by_joiner.status_code == 403, by_joiner.text
+    assert by_admin.status_code == 204, by_admin.text
+
+
+async def test_a_join_that_finished_still_blocks_the_starter(
+    client, session, users, fake_catalogs
+) -> None:
+    """AE6: a contributor whose tasks all came back still counts as having joined."""
+    dataset_id, run = await _bench(client, session, fake_catalogs)
+    started = await _start(client, dataset_id, run)
+    other = await _other_run(client, session, run)
+    url = f"/campaigns/{started['campaign_id']}"
+    joined = await client.post(
+        f"{url}/joins", json=_range(other, 2, 3, "join"), headers=as_user(OTHER)
+    )
+    assert joined.status_code == 202, joined.text
+    await session.execute(
+        sa.update(CampaignTask)
+        .where(CampaignTask.contributor_user_id == OTHER)
+        .values(
+            state="open",
+            contributor_user_id=None,
+            contributor_ref=None,
+            contributor_label=None,
+        )
+    )
+    await session.commit()
+
+    refused = await client.post(f"{url}/end", headers=as_user(USER))
+
+    assert refused.status_code == 403, refused.text
+
+
+async def test_the_list_shows_live_campaigns_first(
+    client, session, users, fake_catalogs
+) -> None:
+    """A finished campaign sorts after an open one, and a row carries no user id."""
+    dataset_id, run = await _bench(client, session, fake_catalogs)
+    started = await _start(client, dataset_id, run)
+    live = await client.post(
+        "/campaigns",
+        json=_range(
+            {**run, "harness_versions": {"codex": "0.155.0"}},
+            2,
+            3,
+            "second",
+            dataset_id=dataset_id,
+        ),
+        headers=as_user(USER),
+    )
+    assert live.status_code == 202, live.text
+    await session.execute(
+        sa.update(Campaign)
+        .where(Campaign.campaign_id == UUID(started["campaign_id"]))
+        .values(status="ended")
+    )
+    await session.commit()
+
+    listed = await client.get("/campaigns", headers=as_user(OTHER))
+
+    assert listed.status_code == 200, listed.text
+    rows = listed.json()["items"]
+    assert rows[0]["benchmark_org"]
+    assert [row["campaign_id"] for row in rows] == [
+        live.json()["campaign_id"],
+        started["campaign_id"],
+    ]
+    assert "started_by" not in rows[0]
+
+
+async def test_a_board_read_names_no_user_and_no_join_key(
+    client, session, users, fake_catalogs
+) -> None:
+    """Any signed-in viewer reads the rows, which hold only what the board shows."""
+    dataset_id, run = await _bench(client, session, fake_catalogs)
+    started = await _start(client, dataset_id, run)
+
+    tasks = await client.get(
+        f"/campaigns/{started['campaign_id']}/tasks", headers=as_user(OTHER)
+    )
+
+    assert tasks.status_code == 200, tasks.text
+    [row, _] = tasks.json()["items"]
+    assert row["ordinal"] == 0
+    assert row["contributor_ref"] == contributor_ref(UUID(started["campaign_id"]), USER)
+    assert not {"contributor_user_id", "join_key", "group_id"} & set(row)
+
+
+async def test_a_read_shows_a_viewer_only_their_own_groups(
+    client, session, users, fake_catalogs
+) -> None:
+    """A contributor gets the groups to give tasks back through, nobody else's."""
+    dataset_id, run = await _bench(client, session, fake_catalogs)
+    started = await _start(client, dataset_id, run)
+    url = f"/campaigns/{started['campaign_id']}"
+
+    mine = await client.get(url, headers=as_user(USER))
+    theirs = await client.get(url, headers=as_user(OTHER))
+
+    assert mine.status_code == theirs.status_code == 200
+    assert mine.json()["viewer_group_ids"] == [started["group_id"]]
+    assert mine.json()["viewer_can_end"] is True
+    assert theirs.json()["viewer_group_ids"] == []
+    assert theirs.json()["viewer_can_end"] is False
+    assert theirs.json()["setup"]["harness"] == "codex"
+
+
+async def test_an_unknown_campaign_is_a_404(client, session, users) -> None:
+    """Every read and write answers the same for an id that does not exist."""
+    url = f"/campaigns/{uuid4()}"
+
+    read = await client.get(url, headers=as_user(USER))
+    tasks = await client.get(f"{url}/tasks", headers=as_user(USER))
+    ended = await client.post(f"{url}/end", headers=as_user(USER))
+
+    assert read.status_code == tasks.status_code == ended.status_code == 404
+
+
+async def test_a_join_is_an_ordinary_run_group(
+    client, session, users, fake_catalogs
+) -> None:
+    """The contributor's group reads like any run, with one child per claimed task."""
+    dataset_id, run = await _bench(client, session, fake_catalogs)
+    started = await _start(client, dataset_id, run)
+
+    group = await client.get(
+        f"/run-groups/{started['group_id']}", headers=as_user(USER)
+    )
+
+    assert group.status_code == 200, group.text
+    assert len(await _children(session, group)) == 2
+
+
+async def test_a_board_opens_a_running_task_to_any_signed_in_user(
+    client, session, users, fake_catalogs
+) -> None:
+    """A teammate reads the job and its live stream; the logs stay with the owner."""
+    dataset_id, run = await _bench(client, session, fake_catalogs)
+    started = await _start(client, dataset_id, run)
+    job_id = (await _cells(session, started["campaign_id"]))[0].job_id
+    job = await session.get(JobSubmission, job_id)
+    stranger = Principal(user_id=OTHER, role=Role.CONTRIBUTOR)
+
+    read = await client.get(f"/jobs/{job_id}", headers=as_user(OTHER))
+    logs = await client.get(f"/jobs/{job_id}/logs", headers=as_user(OTHER))
+
+    assert read.status_code == 200, read.text
+    assert logs.status_code == 404
+    assert (await _may_read_job_stream(session, stranger, job, None, "trial-0"))[0]
+
+
+async def test_a_board_that_closes_takes_its_job_grant_with_it(
+    client, session, users, fake_catalogs
+) -> None:
+    """A member gone private ends the board, and with it the read of its jobs."""
+    dataset_id, run = await _bench(client, session, fake_catalogs)
+    started = await _start(client, dataset_id, run)
+    cell = (await _cells(session, started["campaign_id"]))[0]
+    job = await session.get(JobSubmission, cell.job_id)
+    await session.execute(
+        sa.update(Task)
+        .where(Task.task_id == cell.task_id)
+        .values(visibility=TaskVisibility.PRIVATE)
+    )
+    await session.commit()
+    stranger = Principal(user_id=OTHER, role=Role.CONTRIBUTOR)
+
+    read = await client.get(f"/jobs/{cell.job_id}", headers=as_user(OTHER))
+
+    assert read.status_code == 404
+    assert not (await _may_read_job_stream(session, stranger, job, None, "trial-0"))[0]
+
+
+async def test_a_board_that_closes_takes_no_more_joins(
+    client, session, users, fake_catalogs
+) -> None:
+    """A join passes the board's own read rule, so a hidden campaign answers 404."""
+    dataset_id, run = await _bench(client, session, fake_catalogs, count=3)
+    started = await _start(client, dataset_id, run, last=0)
+    [cell] = await _cells(session, started["campaign_id"])
+    await session.execute(
+        sa.update(Task)
+        .where(Task.task_id == cell.task_id)
+        .values(visibility=TaskVisibility.PRIVATE)
+    )
+    await session.commit()
+
+    joined = await client.post(
+        f"/campaigns/{started['campaign_id']}/joins",
+        json=_range(await _other_run(client, session, run), 1, 1, "join"),
+        headers=as_user(OTHER),
+    )
+
+    assert joined.status_code == 404, joined.text
+
+
+async def test_a_job_outside_a_campaign_stays_with_its_owner(
+    client, session, users, fake_catalogs
+) -> None:
+    """The board's grant follows the campaign, so a plain public run is not opened."""
+    dataset_id, run = await _bench(client, session, fake_catalogs)
+    started = await _start(client, dataset_id, run)
+    cell = (await _cells(session, started["campaign_id"]))[0]
+    plain = JobSubmission(
+        job_id=uuid4(),
+        kind="harbor_run",
+        submitted_by=USER,
+        task_id=cell.task_id,
+        status=RunStatus.RUNNING,
+        harbor_job_config={},
+        estimated_usd=None,
+    )
+    session.add(plain)
+    await session.commit()
+    stranger = Principal(user_id=OTHER, role=Role.CONTRIBUTOR)
+
+    read = await client.get(f"/jobs/{plain.job_id}", headers=as_user(OTHER))
+
+    assert read.status_code == 404
+    assert not (await _may_read_job_stream(session, stranger, plain, None, "t"))[0]

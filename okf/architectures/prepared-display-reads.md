@@ -110,8 +110,11 @@ is filtered to the answered list, and Zero asks again at its retransform interva
 (5 s), so a revocation lands within that interval plus replication lag.
 
 Zero replicates a column allowlist for metadata and prepared displays. Since 2026-10-28
-`web/src/lib/zero-reads.tsx` also exposes `useZeroBoardParts`, one Analyze board's parts
-(`okf/architectures/zero-display-sync.md`). It does not
+`web/src/lib/zero-reads.tsx` also exposes `useZeroBoardParts`, one Analyze board's parts,
+and since 2026-10-31 `useZeroCampaign` and `useZeroCampaignTasks`, a campaign's row and tiles
+(`okf/architectures/zero-display-sync.md`). The board parts and the tiles share one row hook,
+`useZeroRows`, which returns undefined until rows arrive complete, then a revocation marker if
+they go. Zero does not
 replicate raw credentials or the complete evidence store. Chunk bodies remain behind
 the bounded authenticated API. REST remains available when the replica is absent.
 A removed replica row hides cached playback and explicitly revalidates metadata. A

@@ -535,6 +535,11 @@ reachable configurations, and pages visible task links independently so a contri
 can launch only the work needed to complete that configuration. An open panel
 refreshes when its browser window regains focus, and clamps a selection whose
 round completed between refreshes so remaining incomplete rounds stay reachable.
+A completion leaves out tasks a starting or open campaign of the same round holds as claimed or
+running, matched on the campaign's digest once a task scored and on its locked harness,
+version, effort and model before that, so nobody pays for one task twice (since
+2026-10-31, on every lane). When those tasks are all that is missing, the plan answers 409
+saying a campaign is running them; a returned task or an ended campaign's task is planned.
 Both views show a round's frozen model values after its model and variant
 (`frozenSuffix`): the recorded parameters, then the load settings as the
 leaderboard publishes them, extra arguments as their fingerprint. Two rounds on one
@@ -663,7 +668,7 @@ remain unchanged.
 
 `/datasets/{id}/leaderboard/groups` (`services/dataset_groups.py`) keeps a dataset's saved groups, each a `leaderboard_groups` row of one of two kinds. Every route needs a session. These rules decide what a user sees:
 
-- **A public group is an admin's.** Every signed-in user reads it; only an admin creates, changes or removes one (403 otherwise).
+- **A public group is an admin's.** Every signed-in user reads it; only an admin creates, changes or removes one (403 otherwise). The exception is `Community`, which a finished campaign creates or extends (`publish_campaign_group`, since 2026-10-31): the sweep writes it, and an admin can still rename or change it.
 - **A custom group is its creator's alone.** Any signed-in user may create one; another user's list omits it, and their page, board, update or delete of it is a 404.
 - **A public group scores the community pool; a custom group scores that pool plus its creator's own runs on the dataset**, each attempt once.
 - **A group's kind is fixed at creation.** An update keeps the stored kind whatever the request sends; a non-admin copying a public group saves a custom one.

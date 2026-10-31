@@ -208,6 +208,14 @@ verifier retains its own network policy. These changes do not change the Harbor
 pin, wheel manifests or installed-commit proof rules.
 
 
+## 2026-10-31 pin move for stdbuf
+
+The pin moved from `7661e47a` to `e2212a50`, the head of `patched/v0.24.0` after harbor-patches PR
+66 merged. `stdbuf-at-setup`: 25 agent files pipe `run()` through `stdbuf`, only 9 agents asked for
+`coreutils`, and a busybox image has no `stdbuf`, so Antigravity failed there with exit 127.
+`setup()` now ensures `coreutils` for every agent before `install()`. It does nothing when `stdbuf`
+exists, and an install that fails is logged and setup goes on.
+
 ## 2026-10-30 pin move for long prompts and agy platforms
 
 The pin moved from `319558c5` to `7661e47a`, the head of `patched/v0.24.0` after harbor-patches

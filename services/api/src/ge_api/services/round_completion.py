@@ -15,6 +15,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, selectinload
 
 from ge_api.db.tables import (
+    Campaign,
+    CampaignTask,
     JobCredential,
     JobGatewayRoute,
     JobSubmission,
@@ -30,6 +32,7 @@ from ge_api.db.tables.run_groups import (
 )
 from ge_api.schemas import (
     RUN_GROUP_SUBSET_LIMIT,
+    DatasetLeaderboardProgressConfigurationRead,
     DatasetLeaderboardProgressRead,
     JobEnvSelectors,
     ModelTargetRequest,
@@ -40,6 +43,7 @@ from ge_api.schemas import (
 )
 from ge_api.services.agents import gateway_selection_id
 from ge_api.services.dataset_leaderboard import dataset_leaderboard
+from ge_api.services.evaluation_config import PROVIDER_DEFAULT
 from ge_api.services.harness_releases import freeze_launch_versions
 from ge_api.services.jobs import (
     grading_evidence_refusal,
@@ -151,6 +155,12 @@ async def round_completion(
         raise RoundCompletionRefused(
             "a completion of these tasks is still running (run group"
             f" {in_flight[missing[0]]}); it fills the round when it finishes"
+        )
+    claimed = await _tasks_in_campaigns(session, dataset_id, progress.configuration)
+    remaining = [task for task in remaining if task not in claimed]
+    if not remaining:
+        raise RoundCompletionRefused(
+            "an open campaign is running these tasks; it fills the round when it ends"
         )
     if judge is not None and judge.credential_id is not None:
         await _caller_credential(session, principal, judge.credential_id)
@@ -687,6 +697,51 @@ async def _tasks_in_flight(
         )
     )
     return {task: group for task, group in rows}
+
+
+async def _tasks_in_campaigns(
+    session: AsyncSession,
+    dataset_id: UUID,
+    configuration: DatasetLeaderboardProgressConfigurationRead,
+) -> set[UUID]:
+    """Tasks a starting or open campaign of this round holds, so nobody pays for one
+    twice: by its digest once a task scored, and by its setup before that."""
+    rows = await session.execute(
+        sa.select(
+            CampaignTask.task_id,
+            Campaign.config_digest,
+            Campaign.harness,
+            Campaign.harness_version,
+            Campaign.provider,
+            Campaign.model,
+            Campaign.reasoning_effort,
+        )
+        .join(Campaign, Campaign.campaign_id == CampaignTask.campaign_id)
+        .where(
+            Campaign.dataset_id == dataset_id,
+            Campaign.status.in_(("starting", "open")),
+            CampaignTask.state.in_(("claimed", "running")),
+        )
+    )
+    # Review finding shown invalid: an unscored campaign matches without provider or
+    # options. No harness, version, effort and model runs on two providers in the data,
+    # and these stored shapes differ. A false match only waits for the first score,
+    # while a false mismatch pays for that task twice.
+    return {
+        task_id
+        for task_id, digest, harness, version, provider, model, effort in rows
+        if digest == configuration.stored_digest
+        or (
+            digest is None
+            and (harness, version, effort or PROVIDER_DEFAULT)
+            == (
+                configuration.harness,
+                configuration.harness_version,
+                configuration.reasoning_effort,
+            )
+            and _is_round_model(f"{provider}/{model}", configuration.model_name)
+        )
+    }
 
 
 async def _completion_key(

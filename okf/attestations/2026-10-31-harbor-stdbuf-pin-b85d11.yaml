@@ -1,0 +1,35 @@
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/harbor-stdbuf-pin"
+  at: "2026-10-31T09:31:42Z"
+  kind: reread
+  status: pass
+  method: "Read the new pin section against harbor-patches e2212a50: BaseInstalledAgent.setup, ensure_system_dependencies and its coreutils row, and counted stdbuf and coreutils users under src/harbor/agents/installed. Did not re-read the note's older sections."
+  details: "Pin moved to e2212a50; setup() ensures coreutils for every agent."
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "claude/harbor-stdbuf-pin"
+  at: "2026-10-31T09:31:52Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because uv.lock changed. Searched: the uv.lock diff moves only the harbor and harbor-rewardkit commit references to e2212a50, with no package version change. These notes were not read."
+  details: "Harbor pin move only."
+- note: "okf/research/aikido-2026-10-23.md"
+  by: "claude/harbor-stdbuf-pin"
+  at: "2026-10-31T09:31:52Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because uv.lock changed. Searched: the uv.lock diff moves only the harbor and harbor-rewardkit commit references to e2212a50, with no package version change. These notes were not read."
+  details: "Harbor pin move only."
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "claude/harbor-stdbuf-pin"
+  at: "2026-10-31T09:31:52Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because uv.lock changed. Searched: the uv.lock diff moves only the harbor and harbor-rewardkit commit references to e2212a50, with no package version change. These notes were not read."
+  details: "Harbor pin move only."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/harbor-stdbuf-pin"
+  at: "2026-10-31T09:31:52Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because uv.lock changed. Searched: the uv.lock diff moves only the harbor and harbor-rewardkit commit references to e2212a50, with no package version change. These notes were not read."
+  details: "Harbor pin move only."

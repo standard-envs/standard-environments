@@ -1,7 +1,7 @@
 """Proposals name their kind, so a chat can store a benchmark list.
 
 Revision ID: 6d2f0b8e41c3
-Revises: a93e6b1f2c07
+Revises: c7a3e9d15f28
 Create Date: 2026-10-31
 """
 
@@ -11,7 +11,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "6d2f0b8e41c3"
-down_revision: str | Sequence[str] | None = "a93e6b1f2c07"
+down_revision: str | Sequence[str] | None = "c7a3e9d15f28"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

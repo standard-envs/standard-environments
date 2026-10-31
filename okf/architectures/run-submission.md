@@ -1098,8 +1098,11 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   text with its slot count in `skipped_details`, cut to 300 characters
   (`_refusal_text`), and logs it at warning. The text can name an image or an endpoint;
   the route admits only the group's submitter or an admin. Neither field is stored, so
-  an idempotent replay returns both empty. `dead_sandbox_image_reason` names the
-  source's own lane. The runs table reports a retry that created nothing as an alert
+  an idempotent replay returns both empty. A retry or regrade of the same task and lane
+  probes no registry in its request: a replacement with images waits on
+  `sandbox_preflight`, and the worker's one probe at claim fails a dead image before
+  launch, on every lane. A regrade onto another version or lane is admitted and probed
+  like a launch. The runs table reports a retry that created nothing as an alert
   and lists each refusal text under the counts.
 - **The operator retry has no spend limit** (principal, 2026-10-07: "that retry spend
   doesn't make sense.. we should remove it"). `RunGroupOperatorRetryRequest` has no
@@ -2066,6 +2069,19 @@ nothing, and an asked id resolves to its family only when the caller can see tha
 (`visibility.visible_to`), so a hidden id reads nothing. The batch reads each family's
 runs once however many of its versions were asked for, then pages them per asked id. Every run row carries `task_version`, and the expansion table's Version column shows it
 (`v3`) with no mark for the row's own version. Plain `GET /runs?task_id=` still reads one version.
+
+## Campaign contributions (2026-10-31)
+
+`POST /campaigns` and `POST /campaigns/{id}/joins` (`services/campaigns.py`) launch through the same `submit_group` as any run group, so a contribution is an ordinary run group on the contributor's own credential, on any lane that group may use. `run_groups.campaign_id` is set by the server, never read from a request. A join claims its range and commits, launches, then binds the tasks to the new group in one commit: losing a claim costs no launch, and a launch that fails or loses its claims gives them back. A job a readable campaign's board links to (`campaign_job` in `services/visibility.py`, a `campaign_tasks.job_id` under the board's own `campaign_readable` rule, so a board whose member task goes private closes the grant too) opens to every signed-in user on `GET /jobs/{id}` and on its live trial stream, on every lane, so a teammate can watch a running task; its `/jobs/{id}/logs` stay with the owner, and an `owner_only` job stays private. These rules refuse a start or join:
+
+- **Own credential only.** A campaign runs on the caller's API key or sign-in, one harness on one model. A platform-funded run, a self-hosted model or judge, a private skill overlay and a task draft are refused, and so is a credential the caller does not own, before anything is written.
+- **A public benchmark.** Every member must be public (`public_task_clause`); `campaign_readable()` hides the campaign from every read if that stops being true.
+- **One campaign per setup.** A start matching an open campaign's setup is a 409 naming that campaign and what the pick changes; one meeting a campaign still starting is a 409 asking it to try again, because that board reads as 404 until it opens.
+- **A locked setup.** A join compares what its launch resolved (`execution_snapshot`) with the first launch's and refuses, naming the fields that differ. An API key and a sign-in of one setup fill one round, so they may join one campaign.
+- **Free tasks only.** Two contributors never hold one task, and a range with none open says how many remain.
+- **An open campaign only.** `_hold_open` takes `FOR KEY SHARE` on the campaign at the claim and again before the bind, so an end either sees the join's group and cancels it, or the join is refused and rolled back.
+
+An admin, or the starter while nobody else has joined, may end a campaign: waiting tasks stop through group cancel and running ones finish as public trials. A claim whose launch never bound is freed by the `campaign-reconcile` sweep after 15 minutes, on an ended campaign too. `GET /campaigns/{id}/comparison` runs the same live community read as the leaderboard, so it queues behind `leaderboard_admission` too. The sweep leaves a finished job's task claimed while `score_refresh_queue` still holds that job, so a score still owed is never read as unscored. A failed row retries on that family's next change or the score worker's next start, and the task stays claimed until then. Publishing allows one digest per pair of `environment.source_build` and `continue_until_budget`, because both follow the task, through its image policy and its timeout: `terminal-bench-4` 1.1.0 mixes image kinds, so one setup lands under two digests there, and its campaign board lists the other kind as a second row. A launch's own `continue_until_budget` override is locked with the rest of the setup, so that allowance never admits a choice.
 
 ## Custom benchmark runs
 
