@@ -239,6 +239,10 @@ HARNESS_RELEASES: dict[str, HarnessRelease] = {
             self_reports_version=False,
             artifact=ReleaseArtifact(
                 member="antigravity",
+                # Sync records these digests on old releases too. Only a retry
+                # copying an older job's config lacks one: it installs unchecked
+                # and prints `no recorded digest`. Refusing would fail those
+                # retries, and digest refusals are being relaxed (2026-10-30).
                 github_assets={
                     "linux_x64": "agy_cli_linux_x64.tar.gz",
                     "linux_x64_musl": "agy_cli_linux_x64_musl.tar.gz",

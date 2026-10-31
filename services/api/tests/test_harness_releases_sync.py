@@ -7,6 +7,7 @@ import asyncio
 import copy
 import importlib.util
 import json
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -782,6 +783,59 @@ async def test_a_github_sourced_row_syncs_its_releases_and_digests(
     assert newest.source == "github"
     assert set(newest.artifact["platform_digests"]) == {"linux_x64", "linux_x64_musl"}
     assert len(rows) == 57
+
+
+async def test_a_recorded_release_gains_a_platform_its_row_now_names(
+    isolated_engine, monkeypatch
+):
+    """A row that adds an asset reaches recorded releases; a digest held never moves."""
+    from ge_api.services import harness_releases as service
+
+    live = service.HARNESS_RELEASES["antigravity-cli"]
+    glibc = {k: v for k, v in live.artifact.github_assets.items() if "musl" not in k}
+    monkeypatch.setattr(
+        service,
+        "HARNESS_RELEASES",
+        {
+            "antigravity-cli": replace(
+                live, artifact=replace(live.artifact, github_assets=glibc)
+            )
+        },
+    )
+    sessions = _sessions(isolated_engine)
+
+    async def sync(body: list) -> HarnessSyncReport:
+        async with httpx.AsyncClient(transport=_router(agy=body)) as http:
+            return await sync_harness_releases(sessions, http=http)
+
+    async def artifact() -> dict:
+        async with sessions() as session:
+            row = await session.get(HarnessReleaseRow, ("antigravity-cli", "1.2.14"))
+        return row.artifact
+
+    assert (await sync(AGY_BODY)).failed == ()
+    before = await artifact()
+    assert set(before["platform_digests"]) == {"linux_x64", "linux_arm64"}
+
+    monkeypatch.setattr(service, "HARNESS_RELEASES", {"antigravity-cli": live})
+    assert (await sync(AGY_BODY)).failed == ()
+    after = await artifact()
+
+    assert set(after["platform_digests"]) == set(live.artifact.github_assets)
+    assert before["platform_digests"].items() <= after["platform_digests"].items()
+    assert {k: v for k, v in after.items() if k != "platform_digests"} == {
+        k: v for k, v in before.items() if k != "platform_digests"
+    }
+
+    swapped = copy.deepcopy(AGY_BODY)
+    musl = next(
+        a for a in swapped[0]["assets"] if a["name"] == "agy_cli_linux_x64_musl.tar.gz"
+    )
+    musl["digest"] = "sha256:" + "0" * 64
+    report = await sync(swapped)
+
+    assert report.failed == ("antigravity-cli",)
+    assert await artifact() == after
 
 
 async def test_a_grok_release_stays_pickable_after_the_stable_pointer_moves_on(

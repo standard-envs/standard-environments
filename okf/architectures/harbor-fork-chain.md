@@ -216,7 +216,9 @@ PR 64 merged. `long-prompts`: a prompt past the 128 KiB limit on one Linux argum
 Grok reads it with `--prompt-file`, Antigravity as one `stream-json` turn on stdin, and Claude Code
 through its stdin pipe. `gemini-cli` keeps its inline prompt, because no Gemini sign-in was available
 to probe its stdin route. `agy-unrecorded-platform`: a platform with no recorded digest installs
-unchecked and prints `no recorded digest`, because a retry's frozen `version_digests` cannot gain one.
+unchecked and prints `no recorded digest`, because a group retry copies its source job's
+`version_digests` and cannot gain one. GE's sync adds the platform to a recorded release, so a
+fresh launch reads it from the stored artifact.
 
 ## 2026-10-30 pin move for regrade links
 

@@ -69,6 +69,20 @@ def _swapped(
     return any(old[key] != new[key] for key in old.keys() & new.keys())
 
 
+def _with_new_platforms(
+    recorded: Mapping[str, Any] | None, offered: Mapping[str, Any] | None
+) -> Mapping[str, Any] | None:
+    """`recorded` plus any platform digest only `offered` lists, so an asset a row
+    gains reaches recorded releases; `_swapped` has refused any changed digest."""
+    if recorded is None:
+        return offered
+    digests = (offered or {}).get("platform_digests", {})
+    if not digests:
+        return recorded
+    held = recorded.get("platform_digests", {})
+    return {**recorded, "platform_digests": {**digests, **held}}
+
+
 async def _sync_one(
     session: AsyncSession,
     *,
@@ -132,7 +146,9 @@ async def _sync_one(
             first_seen_at=now,
             last_seen_at=fetched_at,
             withdrawn_at=withdrawn_at,
-            artifact=release.artifact,
+            artifact=_with_new_platforms(
+                recorded.get(release.version), release.artifact
+            ),
         )
         stmt = stmt.on_conflict_do_update(
             index_elements=[HarnessReleaseRow.harness, HarnessReleaseRow.version],
@@ -140,10 +156,8 @@ async def _sync_one(
                 "published_at": stmt.excluded.published_at,
                 "source": stmt.excluded.source,
                 "last_seen_at": fetched_at,
-                # Recorded once; a row synced before artifacts existed is filled.
-                "artifact": sa.func.coalesce(
-                    HarnessReleaseRow.artifact, stmt.excluded.artifact
-                ),
+                # A held digest never moves; a missing artifact or platform is filled.
+                "artifact": stmt.excluded.artifact,
                 # A still-deprecated release keeps the time it was first withdrawn.
                 "withdrawn_at": (
                     sa.func.coalesce(HarnessReleaseRow.withdrawn_at, now)
