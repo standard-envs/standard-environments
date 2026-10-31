@@ -4,7 +4,7 @@ import type { QaTurn } from "@/data/task-qa-client";
 import { TurnView } from "./timeline";
 
 /** A finished turn, as the session read returns it. */
-const turn = {
+const turn: QaTurn = {
   turn_id: "turn",
   status: "succeeded",
   message: "Build it",
@@ -13,7 +13,7 @@ const turn = {
   usage: {},
   feedback: null,
   context_revision: 1,
-} as unknown as QaTurn;
+};
 
 describe("TurnView", () => {
   it("keeps the feedback buttons in a chat with no evidence", () => {

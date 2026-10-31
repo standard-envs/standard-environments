@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useTaxonomyLabels } from "@/components/custom-benchmark-cards";
 import type { QaBenchmarkList } from "@/data/task-qa-client";
 
 /** Words for a list's life; the agent asks for the go in the chat, not on the card. */
@@ -11,6 +12,14 @@ const STATUS: Record<string, string> = {
   replaced: "Replaced by a later list",
 };
 
+/** The fields a build writes beyond the name and description, in the card's words. */
+const FIELDS = [
+  ["Domains", "domain_keys"],
+  ["Capabilities", "capability_keys"],
+  ["Environments", "environment_keys"],
+  ["Tags", "tags"],
+] as const;
+
 /** The list a builder chat showed, with how far its build got. */
 export function BenchmarkPicksCard({ list, builtBenchmarkId }: {
   list: QaBenchmarkList;
@@ -18,11 +27,15 @@ export function BenchmarkPicksCard({ list, builtBenchmarkId }: {
   builtBenchmarkId?: string | null;
 }) {
   const deleted = Boolean(list.build.benchmark_id) && list.build.benchmark_id !== builtBenchmarkId;
+  const label = useTaxonomyLabels();
   return (
     <section aria-label={`Benchmark list: ${list.benchmark.name}`} className="space-y-3 rounded border border-border-soft p-3 text-sm">
       <header className="space-y-1">
         <h3 className="font-semibold">{list.benchmark.name} · {deleted ? "Benchmark deleted" : STATUS[list.status] ?? list.status}</h3>
         <p className="text-muted">{list.benchmark.description}</p>
+        {FIELDS.map(([name, field]) => (list.benchmark[field].length ? (
+          <p key={field} className="text-muted">{name}: {list.benchmark[field].map(label).join(", ")}</p>
+        ) : null))}
       </header>
       <ol className="space-y-2">
         {list.picks.map((pick) => {

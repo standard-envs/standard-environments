@@ -858,6 +858,34 @@ async def test_a_page_edit_between_chunks_survives_the_last_one(
     assert row.tags == ["from-the-page"]
 
 
+async def test_a_later_list_leaves_kept_members_in_the_page_order(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """A list orders what it picks; what it only keeps stays as the page ordered it."""
+    parents = await _parents(session, bundle_storage, tmp_path, 3)
+    chat = await _chat(session)
+    _, members = await _built(session, bundle_storage, chat, parents[:2])
+    await set_member_order(
+        session, OWNER, chat.built_benchmark_id, members[::-1], members
+    )
+    tools, later = await _replied(
+        session,
+        bundle_storage,
+        chat,
+        parents[2:],
+        keep=[str(task_id) for task_id in members],
+    )
+
+    built = await tools.call("build_benchmark", {"list_id": later})
+
+    assert built["status"] == "built"
+    assert await _member_names(session, chat) == [
+        "p-task-2-fork",
+        "p-task-1-fork",
+        "p-task-0-fork",
+    ]
+
+
 async def test_a_kept_id_named_twice_builds_once(
     session, users, bundle_storage, tmp_path
 ) -> None:

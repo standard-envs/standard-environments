@@ -285,6 +285,8 @@ class BuilderTools:
                 args,
                 {**source, "path": instruction},
             ),
+            # Review (PR 1331): no window, since the largest task.toml in a sample of
+            # 20,685 public tasks is 24,580 characters and the median is 865.
             "task_toml": (
                 await read_manifest_file(self.storage, entries, "task.toml")
             ).content,
@@ -604,9 +606,9 @@ class BuilderTools:
             for pick in listing.changes
             if statuses[pick["task_id"]]["status"] == "added"
         ]
-        kept = [UUID(item["task_id"]) for item in listing.experiment["keep"]]
+        kept = {UUID(item["task_id"]) for item in listing.experiment["keep"]}
         order += [
-            task_id for task_id in kept if task_id in live and task_id not in order
+            task_id for task_id in live if task_id in kept and task_id not in order
         ]
         # Review (PR 1331): an earlier chunk's empty benchmark outlives this rollback.
         # That needs all of 51+ checked picks to fail, the agent still reports why, and

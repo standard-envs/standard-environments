@@ -1,7 +1,11 @@
 import { render, screen, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { QaBenchmarkList } from "@/data/task-qa-client";
 import { BenchmarkPicksCard } from "./benchmark-picks-card";
+
+vi.mock("@/components/custom-benchmark-cards", () => ({
+  useTaxonomyLabels: () => (key: string) => (key === "finance_accounting" ? "Finance" : key),
+}));
 
 /** A shown two-pick list, as the session read returns it. */
 function list(overrides: Partial<QaBenchmarkList> = {}): QaBenchmarkList {
@@ -15,7 +19,14 @@ function list(overrides: Partial<QaBenchmarkList> = {}): QaBenchmarkList {
       { task_id: "two", name: "acme/audit", title: "Audit", benchmark: "office-work", reason: "Covers review", required_keys: ["HF_TOKEN"] },
     ],
     keep: [],
-    benchmark: { name: "Ledger work", description: "Quickest model on ledger tasks." },
+    benchmark: {
+      name: "Ledger work",
+      description: "Quickest model on ledger tasks.",
+      domain_keys: ["finance_accounting"],
+      capability_keys: ["data_analysis"],
+      environment_keys: [],
+      tags: ["quarterly"],
+    },
     build: {},
     ...overrides,
   };
@@ -34,6 +45,15 @@ describe("BenchmarkPicksCard", () => {
     expect(pick("acme/ledger").getByText(/finance-work/)).toBeInTheDocument();
     expect(pick("acme/ledger").getByText("Short and keyless")).toBeInTheDocument();
     expect(pick("acme/audit").getByText(/office-work/)).toBeInTheDocument();
+  });
+
+  it("shows every field a build would write, leaving out empty ones", () => {
+    render(<BenchmarkPicksCard list={list()} />);
+
+    expect(screen.getByText("Domains: Finance")).toBeInTheDocument();
+    expect(screen.getByText("Capabilities: data_analysis")).toBeInTheDocument();
+    expect(screen.getByText("Tags: quarterly")).toBeInTheDocument();
+    expect(screen.queryByText(/^Environments:/)).not.toBeInTheDocument();
   });
 
   it("names the keys a pick needs, from the task and not the agent's reason", () => {
