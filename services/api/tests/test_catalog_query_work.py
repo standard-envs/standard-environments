@@ -7,7 +7,7 @@ import sqlalchemy as sa
 from test_dataset_reads_api import _member, _publication, _scored_run
 
 from ge_api.db.tables import CanonicalDatasetTask
-from ge_api.services.dataset_reads import list_publications
+from ge_api.services.dataset_reads import list_publication_tasks, list_publications
 from ge_api.testing import drain_score_queue
 
 
@@ -70,6 +70,38 @@ async def test_publication_counts_do_not_rescan_jobs_per_publication(session, us
     ).scalar_one()[0]["Plan"]
     work = _scan_work(plan, "job_submissions")
     assert work <= 24, work
+
+
+async def test_a_member_page_counts_its_runs_in_one_statement(session, users):
+    """The counts never run per member: the page reads no reward, and one statement
+    counts every member's family together."""
+    dataset_id = await _publication(
+        session, name="member-counts", seed="member-counts", task_count=3
+    )
+    for index in range(3):
+        seed = f"member-counts-{index}"
+        task = await _member(session, dataset_id, ordinal=index, seed=seed)
+        await _scored_run(session, task, seed=seed)
+    await drain_score_queue(session)
+    statements = []
+    connection = await session.connection()
+
+    def capture(_conn, _cursor, statement, _parameters, _context, _many):
+        """Retain each statement the page runs."""
+        statements.append(statement)
+
+    sa.event.listen(connection.sync_connection, "before_cursor_execute", capture)
+    try:
+        rows, total = await list_publication_tasks(
+            session, None, dataset_id, limit=10, offset=0
+        )
+    finally:
+        sa.event.remove(connection.sync_connection, "before_cursor_execute", capture)
+
+    assert total == 3
+    assert [(row.run_count, row.graded_trial_count) for row in rows] == [(1, 1)] * 3
+    (counting,) = [sql for sql in statements if "trial_rewards" in sql]
+    assert "canonical_dataset_tasks" not in counting
 
 
 async def test_leaderboard_does_not_recount_all_attempts_per_trial(session, users):

@@ -18,8 +18,7 @@ from ge_api.db.tables import CustomBenchmark, CustomBenchmarkTask, Task
 from ge_api.services.benchmark_access import benchmark_access, benchmark_grant
 from ge_api.services.run_admission import run_readiness
 from ge_api.services.run_visibility import (
-    task_graded_run_count,
-    task_graded_trial_count,
+    task_graded_counts,
 )
 from ge_api.services.visibility import runnable_to, visible_to
 from ge_core.ports.identity import Principal
@@ -598,17 +597,21 @@ async def list_members(
     total = await session.scalar(
         sa.select(sa.func.count()).select_from(query.order_by(None).subquery())
     )
-    run_count = task_graded_run_count(principal)
-    trial_count = task_graded_trial_count(principal)
-    rows = await session.execute(
-        query.add_columns(run_count, trial_count, runnable_to(principal))
-        .limit(limit)
-        .offset(offset)
-    )
+    rows = (
+        await session.execute(
+            query.add_columns(runnable_to(principal)).limit(limit).offset(offset)
+        )
+    ).all()
+    counts = await task_graded_counts(session, principal, (row[1] for row in rows))
     return (
         [
-            MemberRow(membership, task, count, trials, bool(can_run))
-            for membership, task, count, trials, can_run in rows.all()
+            MemberRow(
+                membership,
+                task,
+                *counts.get((task.org, task.name), (0, 0)),
+                bool(can_run),
+            )
+            for membership, task, can_run in rows
         ],
         total or 0,
     )
