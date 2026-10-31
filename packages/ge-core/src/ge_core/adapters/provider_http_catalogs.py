@@ -59,7 +59,6 @@ __all__ = [
 #: The shared model-list window; `GE_API_CATALOG_REFRESH_SECONDS` overrides it.
 DEFAULT_REFRESH_SECONDS = MODEL_LIST_REFRESH_SECONDS
 _FAILURE_TTL_SECONDS = 15
-_MAX_BODY = 2 * 1024 * 1024
 _TIMEOUT_SECONDS = 10.0
 #: Total deadline per request; httpx's timeout is per-chunk inactivity only.
 _DEADLINE_SECONDS = 30.0
@@ -105,8 +104,6 @@ def _status_failure(status_code: int) -> _Failure:
 
 
 def _parse_json(body: bytes) -> Any:
-    if len(body) > _MAX_BODY:
-        raise _Failure(CatalogUnavailableReason.RESPONSE_TOO_LARGE)
     try:
         return json.loads(body)
     except (ValueError, UnicodeDecodeError, RecursionError) as exc:
@@ -301,7 +298,6 @@ class _CachedHttpCatalog:
     ) -> bytes:
         owns_client = self._transport is None
         client = self._transport or httpx.AsyncClient(timeout=_TIMEOUT_SECONDS)
-        body = bytearray()
         try:
             async with (
                 asyncio.timeout(_DEADLINE_SECONDS),
@@ -315,14 +311,10 @@ class _CachedHttpCatalog:
             ):
                 if response.status_code != 200:
                     raise _status_failure(response.status_code)
-                async for chunk in response.aiter_bytes():
-                    body.extend(chunk)
-                    if len(body) > _MAX_BODY:
-                        raise _Failure(CatalogUnavailableReason.RESPONSE_TOO_LARGE)
+                return await response.aread()
         finally:
             if owns_client:
                 await client.aclose()
-        return bytes(body)
 
     async def _fetch(
         self, secret: str, kind: CredentialKind
@@ -702,13 +694,8 @@ class CheaperInferenceModelsCatalog(_UpstreamListingCatalog):
         document = _parse_json(body)
         try:
             return normalize_cheaperinference_catalog(document, secret=secret).models
-        except ValueError as exc:
-            reason = (
-                CatalogUnavailableReason.RESPONSE_TOO_LARGE
-                if "too large" in str(exc) or "roster page limit" in str(exc)
-                else CatalogUnavailableReason.INVALID_RESPONSE
-            )
-            raise _Failure(reason) from None
+        except ValueError:
+            raise _Failure(CatalogUnavailableReason.INVALID_RESPONSE) from None
 
 
 #: Rows with their own listing adapter (191); a new direct-key provider adds one.

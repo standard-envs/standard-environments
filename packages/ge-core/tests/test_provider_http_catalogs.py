@@ -690,28 +690,28 @@ async def test_google_catalog_follows_next_page_token() -> None:
     ]
 
 
-async def test_oversized_body_fails_closed_before_it_is_fully_buffered() -> None:
-    """CodeRabbit: enforce `_MAX_BODY` while streaming, not after buffering."""
-    from ge_core.adapters import provider_http_catalogs as module
-
-    served = 0
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        async def chunks():
-            nonlocal served
-            for _ in range(8):
-                served += 1
-                yield b"x" * (module._MAX_BODY // 2)
-
-        return httpx.Response(200, content=chunks())
-
-    provider = MODEL_PROVIDERS["openai"]
-    catalog = OpenAIModelsCatalog(provider, _SecretStore(), transport=_client(handler))
-    result = await catalog.list_models(
-        _credential(CredentialProvider.OPENAI), FreshnessRequirement.DISPLAY_ALLOW_STALE
+async def test_cheaperinference_lists_a_live_sized_catalog_whole() -> None:
+    """2026-10-31: 2.7 MiB and 332 usable models came back `response_too_large`."""
+    document = json.loads(
+        _cheaperinference_body([f"model-{index}" for index in range(332)])
     )
-    assert result.reason is CatalogUnavailableReason.RESPONSE_TOO_LARGE
-    assert served < 8
+    for row in document["data"]:
+        row["pricing"]["reference_resolution_prices"] = {"1024x1024": "0.04" * 2000}
+    body = json.dumps(document).encode()
+    assert len(body) > 2 * 1024 * 1024
+
+    catalog = CheaperInferenceModelsCatalog(
+        MODEL_PROVIDERS["cheaperinference"],
+        _SecretStore(),
+        transport=_client(lambda request: httpx.Response(200, content=body)),
+    )
+    result = await catalog.list_models(
+        _credential(CredentialProvider.CHEAPERINFERENCE),
+        FreshnessRequirement.DISPLAY_ALLOW_STALE,
+    )
+
+    assert result.reason is None
+    assert len(result.models) == 332
 
 
 async def test_rejected_platform_key_is_attributed_to_the_operator() -> None:
@@ -1190,27 +1190,6 @@ async def test_cheaperinference_catalog_rejects_secret_reflection() -> None:
     assert result.models == ()
     assert result.reason is CatalogUnavailableReason.INVALID_RESPONSE
     assert secret not in repr(result)
-
-
-async def test_cheaperinference_catalog_bounds_the_usable_roster() -> None:
-    from ge_core.adapters.cheaperinference_catalog import MAX_USABLE_MODELS
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        models = [f"model-{index}" for index in range(MAX_USABLE_MODELS + 1)]
-        return httpx.Response(200, content=_cheaperinference_body(models))
-
-    catalog = CheaperInferenceModelsCatalog(
-        MODEL_PROVIDERS["cheaperinference"],
-        _SecretStore(),
-        transport=_client(handler),
-    )
-    result = await catalog.list_models(
-        _credential(CredentialProvider.CHEAPERINFERENCE),
-        FreshnessRequirement.DISPLAY_ALLOW_STALE,
-    )
-
-    assert result.models == ()
-    assert result.reason is CatalogUnavailableReason.RESPONSE_TOO_LARGE
 
 
 async def test_cheaperinference_catalog_distinguishes_auth_from_outage() -> None:

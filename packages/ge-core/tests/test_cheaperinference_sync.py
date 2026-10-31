@@ -7,10 +7,7 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
-from ge_core.adapters.cheaperinference_catalog import (
-    MAX_CATALOG_BYTES,
-    cheaperinference_price_is_fresh,
-)
+from ge_core.adapters.cheaperinference_catalog import cheaperinference_price_is_fresh
 from ge_core.adapters.cheaperinference_sync import sync_cheaperinference_catalog
 from ge_core.adapters.litellm_proxy import LiteLlmProxyClient
 
@@ -307,68 +304,44 @@ async def test_sync_rejects_an_unusable_provider_catalog() -> None:
             raise AssertionError("invalid catalog was accepted")
 
 
-async def test_sync_aborts_a_stream_above_the_catalog_byte_limit() -> None:
-    class OversizedCatalogStream(httpx.AsyncByteStream):
-        def __init__(self) -> None:
-            self.chunks_read = 0
+def _live_sized_page() -> dict:
+    """The `/v1/models` read on 2026-10-31: 640 rows, 332 usable, 2.7 MiB, most of it
+    per-row price detail the parser ignores."""
+    page = _catalog_page([f"model-{index}" for index in range(332)])
+    for row in page["data"]:
+        row["pricing"]["reference_resolution_prices"] = {"1024x1024": "0.04" * 1100}
+    image = {**page["data"][0], "type": "image", "endpoint": "/v1/images/generations"}
+    page["data"] += [{**image, "id": f"image-{index}"} for index in range(308)]
+    return page
 
-        async def __aiter__(self):
-            for chunk in (b"x" * MAX_CATALOG_BYTES, b"x", b"not-read"):
-                self.chunks_read += 1
-                yield chunk
 
-    stream = OversizedCatalogStream()
+async def test_sync_registers_every_usable_model_of_a_live_sized_catalog() -> None:
+    """The catalog outgrew 2 MiB and 200 usable models, and every run after failed."""
+    page = _live_sized_page()
+    assert len(json.dumps(page)) > 2 * 1024 * 1024
+    writes: list[httpx.Request] = []
 
-    def respond(_request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, stream=stream)
+    def proxy_response(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/model/info":
+            return httpx.Response(200, json={"data": []})
+        writes.append(request)
+        return httpx.Response(200, json={"ok": True})
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+    async with (
+        httpx.AsyncClient(
+            transport=httpx.MockTransport(lambda _: httpx.Response(200, json=page))
+        ) as provider,
+        httpx.AsyncClient(transport=httpx.MockTransport(proxy_response)) as proxy_http,
+    ):
         proxy = LiteLlmProxyClient(
-            base_url="https://gateway.test", master_key="sk-master", http=http
+            base_url="https://gateway.test", master_key="sk-master", http=proxy_http
         )
-        with pytest.raises(ValueError, match="catalog is too large"):
-            await sync_cheaperinference_catalog(
-                proxy=proxy,
-                api_key="ci-secret",
-                http=http,
-            )
-
-    assert stream.chunks_read == 2
-
-
-async def test_sync_rejects_more_models_than_the_roster_can_expose() -> None:
-    model = {
-        "id": "gpt-4.1-nano",
-        "type": "text",
-        "endpoint": "/v1/chat/completions",
-        "capabilities": {"streaming": True},
-        "pricing": {
-            "currency": "USD",
-            "input_per_million": "0.1",
-            "output_per_million": "0.2",
-        },
-    }
-
-    def respond(_request: httpx.Request) -> httpx.Response:
-        return httpx.Response(
-            200,
-            json={
-                "pricing_version": "v1",
-                "pricing_checked_at": "2026-09-10T21:01:09Z",
-                "data": [{**model, "id": f"model-{index}"} for index in range(201)],
-            },
+        result = await sync_cheaperinference_catalog(
+            proxy=proxy, api_key="ci-secret", http=provider
         )
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
-        proxy = LiteLlmProxyClient(
-            base_url="https://gateway.test", master_key="sk-master", http=http
-        )
-        with pytest.raises(ValueError, match="exceeds the roster page limit"):
-            await sync_cheaperinference_catalog(
-                proxy=proxy,
-                api_key="ci-secret",
-                http=http,
-            )
+    assert result.provider_models == result.upserted == 332
+    assert [request.url.path for request in writes] == ["/model/new"] * 332
 
 
 async def test_sync_rejects_an_empty_usable_catalog_before_gateway_writes() -> None:

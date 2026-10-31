@@ -241,7 +241,9 @@ retained separately from historical records.
 ## Bounded OpenRouter roster and combobox (ticket 169)
 
 OpenRouter's full catalog is too large to embed in every roster response, so
-the API serves it as a bounded, searchable page instead: `single_provider_catalog`
+the API serves it as a bounded, searchable page instead; it is the only provider
+with a search route, so it is the only list the roster pages, and any other
+provider's list is embedded whole: `single_provider_catalog`
 (`services/api/src/ge_api/services/model_catalogs.py`) fetches one caller's
 OpenRouter catalog on demand, and the router applies `rank_and_filter_models`
 to page and search that retained snapshot without re-hitting the provider per

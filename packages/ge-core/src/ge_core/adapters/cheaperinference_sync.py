@@ -8,7 +8,6 @@ from dataclasses import dataclass
 import httpx
 
 from ge_core.adapters.cheaperinference_catalog import (
-    MAX_CATALOG_BYTES,
     CheaperInferenceCatalog,
     normalize_cheaperinference_catalog,
 )
@@ -79,19 +78,13 @@ async def sync_cheaperinference_catalog(
     owned = http is None
     client = http or httpx.AsyncClient(timeout=10.0)
     try:
-        body = bytearray()
-        async with client.stream(
-            "GET",
+        response = await client.get(
             f"{_PROVIDER.api_base}{_PROVIDER.catalog_path}",
             headers={"Authorization": f"Bearer {api_key}"},
-        ) as response:
-            response.raise_for_status()
-            async for chunk in response.aiter_bytes():
-                body.extend(chunk)
-                if len(body) > MAX_CATALOG_BYTES:
-                    raise ValueError("CheaperInference catalog is too large")
+        )
+        response.raise_for_status()
         try:
-            payload: object = json.loads(body)
+            payload: object = json.loads(response.content)
         except (ValueError, UnicodeDecodeError, RecursionError):
             raise ValueError("CheaperInference catalog is invalid") from None
         try:

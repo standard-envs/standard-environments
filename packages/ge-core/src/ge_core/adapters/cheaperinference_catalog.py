@@ -1,4 +1,4 @@
-"""Bounded normalization shared by platform sync and credential catalogs."""
+"""Normalization shared by platform sync and credential catalogs."""
 
 from __future__ import annotations
 
@@ -12,9 +12,6 @@ from pydantic import BaseModel, ConfigDict, Field
 from ge_core.models.model_shapes import is_cheaperinference_model_id
 from ge_core.ports.model_gateway import CatalogModel, ModelPrice, bound_price
 
-MAX_CATALOG_BYTES = 2 * 1024 * 1024
-MAX_MODELS = 8192
-MAX_USABLE_MODELS = 200
 PRICE_MAX_AGE = timedelta(hours=24)
 PRICE_MAX_FUTURE_SKEW = timedelta(minutes=5)
 
@@ -47,7 +44,7 @@ class _Model(_Tolerant):
 class _Catalog(_Tolerant):
     pricing_version: Annotated[str, Field(min_length=1, max_length=200)]
     pricing_checked_at: Annotated[str, Field(min_length=1, max_length=100)]
-    data: Annotated[list[_Model], Field(max_length=MAX_MODELS)]
+    data: list[_Model]
 
 
 @dataclass(frozen=True, slots=True)
@@ -152,8 +149,6 @@ def normalize_cheaperinference_catalog(
         )
     if not models:
         raise ValueError("CheaperInference catalog has no usable models")
-    if len(models) > MAX_USABLE_MODELS:
-        raise ValueError("CheaperInference catalog exceeds the roster page limit")
     return CheaperInferenceCatalog(
         pricing_version=document.pricing_version,
         pricing_checked_at=document.pricing_checked_at,

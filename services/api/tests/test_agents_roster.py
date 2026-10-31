@@ -1179,6 +1179,71 @@ def test_gateway_catalog_marks_only_expired_registrations_unavailable() -> None:
     assert catalog.models[0].available is False
 
 
+def _listed_catalog(provider: CredentialProvider, count: int):
+    """A fresh listing of *count* models, sorted by id as the roster expects."""
+    from ge_core.ports.model_gateway import CatalogFreshness, CatalogModel, ModelCatalog
+
+    return ModelCatalog(
+        provider=provider,
+        credential_id=None,
+        endpoint="https://provider.test/models",
+        freshness=CatalogFreshness.FRESH,
+        models=tuple(
+            CatalogModel(
+                provider_model_id=f"{provider.value}/model-{index:03}",
+                harbor_model_name=f"{provider.value}/model-{index:03}",
+                display_name=f"Model {index}",
+            )
+            for index in range(count)
+        ),
+        observed_at=datetime(2026, 10, 31, tzinfo=UTC),
+        fresh_until=None,
+        stale_until=None,
+    )
+
+
+def test_a_catalog_with_no_search_route_is_embedded_whole() -> None:
+    """Only OpenRouter can reach past a page, so no other list loses rows to one."""
+    from ge_api.services.agents import _live_catalog
+
+    catalog = _listed_catalog(CredentialProvider.CHEAPERINFERENCE, 332)
+    read = _live_catalog(catalog, list(catalog.models))
+
+    assert len(read.choices) == len(read.models or []) == read.provider_total == 332
+    assert read.truncated is False
+
+
+def test_openrouter_keeps_its_searchable_page() -> None:
+    """Search reaches OpenRouter's rows past the page, so its list stays bounded."""
+    from ge_api.services.agents import _live_catalog
+
+    catalog = _listed_catalog(CredentialProvider.OPENROUTER, 452)
+    read = _live_catalog(catalog, list(catalog.models))
+
+    assert len(read.choices) == len(read.models or []) == 200
+    assert read.provider_total == 452
+    assert read.truncated is True
+
+
+def test_gateway_page_holds_every_registration_and_openrouters_own_page() -> None:
+    """The picker lists sources from embedded rows, so registrations never crowd
+    OpenRouter out: a source with no embedded row would vanish from it."""
+    from ge_api.services.agents import _platform_gateway_catalog
+
+    registered = _listed_catalog(CredentialProvider.CHEAPERINFERENCE, 332).models
+    openrouter = _listed_catalog(CredentialProvider.OPENROUTER, 452)
+
+    catalog = _platform_gateway_catalog(openrouter, registered)
+
+    assert catalog is not None
+    assert [model.provider_model_id for model in catalog.models or []] == [
+        model.provider_model_id for model in (*registered, *openrouter.models[:200])
+    ]
+    assert len(catalog.choices) == 532
+    assert catalog.provider_total == 784
+    assert catalog.truncated is True
+
+
 async def test_retained_gateway_transport_ignores_stale_byo_catalog(
     client: httpx.AsyncClient,
     api_app,
