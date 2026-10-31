@@ -707,7 +707,7 @@ def test_the_billing_job_runs_the_releases_control_plane_digest(tmp_path: Path) 
     status, calls = _point_job(
         tmp_path,
         "Point the billing job at the release",
-        {"control_plane": image},
+        {"control_plane": image, "billing_job": image},
         BILLING_JOB,
     )
 
@@ -720,19 +720,47 @@ def test_the_billing_job_refuses_anything_but_a_registry_digest(tmp_path: Path) 
     status, calls = _point_job(
         tmp_path,
         "Point the billing job at the release",
-        {"control_plane": "evil.example/control-plane:latest"},
+        {
+            "control_plane": f"{REGISTRY}/control-plane@{DIGEST}",
+            "billing_job": "evil.example/control-plane:latest",
+        },
         BILLING_JOB,
     )
 
     assert status != 0 and "run jobs update" not in calls
 
 
-def test_a_vm_naming_no_billing_job_changes_no_job(tmp_path: Path) -> None:
-    """The merge that adds the job deploys before Terraform creates it."""
+def test_a_rollback_past_the_billing_job_leaves_its_image(tmp_path: Path) -> None:
+    """A release from before the job holds no `ge_worker.billing_job`, so it names no
+    image and the job keeps the one that can run."""
     status, calls = _point_job(
         tmp_path,
         "Point the billing job at the release",
         {"control_plane": f"{REGISTRY}/control-plane@{DIGEST}"},
+        BILLING_JOB,
+    )
+
+    assert status == 0 and "run jobs update" not in calls
+
+
+def test_a_build_names_the_billing_job_image_in_its_release() -> None:
+    """Only a release built with the job carries the marker the rollback reads."""
+    (step,) = [
+        s
+        for s in _workflow(WORKFLOW)["jobs"]["build"]["steps"]
+        if s.get("name") == "Assemble the release payload"
+    ]
+
+    assert "billing_job: $control[0].ref" in step["run"]
+
+
+def test_a_vm_naming_no_billing_job_changes_no_job(tmp_path: Path) -> None:
+    """The merge that adds the job deploys before Terraform creates it."""
+    image = f"{REGISTRY}/control-plane@{DIGEST}"
+    status, calls = _point_job(
+        tmp_path,
+        "Point the billing job at the release",
+        {"control_plane": image, "billing_job": image},
         [],
     )
 

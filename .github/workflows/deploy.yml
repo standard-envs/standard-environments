@@ -107,7 +107,7 @@ jobs:
             --slurpfile control "$RUNNER_TEMP/control-plane.json" --slurpfile web "$RUNNER_TEMP/web.json" \
             --slurpfile plugin "$RUNNER_TEMP/plugin-run.json" --slurpfile zero "$RUNNER_TEMP/zero.json" \
             '{commit: $commit, control_plane: $control[0].ref, web: $web[0].ref, plugin_run: $plugin[0].ref,
-              zero: $zero[0].ref, alembic_head: $head}')"
+              zero: $zero[0].ref, billing_job: $control[0].ref, alembic_head: $head}')"
           echo "payload=$payload" >> "$GITHUB_OUTPUT"
 
   apply:
@@ -257,7 +257,11 @@ jobs:
         if: env.SUPERSEDED != 'true'
         run: |
           set -euo pipefail
-          image="$(jq -er '.control_plane' "$RUNNER_TEMP/payload.json")"
+          image="$(jq -r '.billing_job // ""' "$RUNNER_TEMP/payload.json")"
+          if [ -z "$image" ]; then
+            echo "this release has no billing job, so the job keeps its image"
+            exit 0
+          fi
           # The job runs as the runtime account, so only a digest in the registry reaches it.
           registry="${image%/control-plane@*}"
           [[ "$image" =~ ^"$registry"/control-plane@sha256:[0-9a-f]{64}$ && "$registry" == *-docker.pkg.dev/* ]] \
@@ -266,6 +270,9 @@ jobs:
           metadata="$(gcloud compute instances describe "$MAIN_VM_INSTANCE" --zone "$MAIN_VM_ZONE" --format=json)"
           job="$(jq -r '.metadata.items[] | select(.key == "ge-billing-job") | .value' <<<"$metadata")"
           region="$(jq -r '.metadata.items[] | select(.key == "ge-billing-region") | .value' <<<"$metadata")"
+          # Review finding (Codex, PR 1323, the first apply leaves the job on Terraform's
+          # placeholder) is one rollout step: apply before this release gets here, or set the
+          # image once as okf/runbooks/main-vm.md says. No later apply touches the image.
           if [ -z "$job" ]; then
             echo "::warning::this VM names no billing job, so the job keeps its image"
             exit 0
