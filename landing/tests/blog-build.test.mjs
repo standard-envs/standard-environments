@@ -103,6 +103,18 @@ describe("theme and header", () => {
       assert.match(html, /href="\/contact\/"/, page);
     }
   });
+
+  /** Checks the home link uses the shared app mark. */
+  function checkBrandMark() {
+    for (const path of ["index.html", "blog/published-post/index.html"]) {
+      const { document } = parseHTML(readBuilt(site.out, path));
+      const home = document.querySelector('a[aria-label="General Environments home"]');
+      assert.equal(home?.getAttribute("href"), "/", path);
+      assert.equal(home?.querySelector("img")?.getAttribute("src"), "/favicon.svg", path);
+      assert.equal(home?.querySelector("img")?.getAttribute("alt"), "", path);
+    }
+  }
+  test("the GE mark is part of the home link on the landing and blog pages", checkBrandMark);
 });
 
 describe("index, topics and feed", () => {
@@ -116,11 +128,24 @@ describe("index, topics and feed", () => {
     assert.equal(readBuilt(draftOnly.out, "blog/topics/evaluations/index.html"), null);
   });
 
-  test("the lead article does not appear a second time in the index", () => {
+  /** Checks the lead entry, feed discovery and responsive artwork in the built index. */
+  function checkLeadArticle() {
     const html = readBuilt(mixed.out, "blog/index.html");
     assert.equal(count(html, 'href="/blog/lead-post/"'), 1);
     assert.equal(count(html, 'href="/blog/published-post/"'), 1);
-  });
+    assert.doesNotMatch(html, /<a\b[^>]*href="\/blog\/rss\.xml"/);
+    const { document } = parseHTML(html);
+    assert.ok(document.querySelector('link[rel="alternate"][type="application/rss+xml"][href="/blog/rss.xml"]'), "the feed remains discoverable");
+    const artwork = document.querySelector(".lead img.landscape");
+    assert.equal(artwork?.getAttribute("alt"), "");
+    assert.notEqual(artwork?.getAttribute("loading"), "lazy");
+    assert.match(artwork?.getAttribute("srcset") ?? "", /480w.*960w.*1440w/);
+    assert.match(artwork?.getAttribute("sizes") ?? "", /max-width:\s*850px.*100vw.*520px/);
+    for (const width of [480, 960, 1440]) {
+      assert.ok(readBuilt(mixed.out, `assets/blog-agent-path-${width}.webp`), `the ${width}px artwork is built`);
+    }
+  }
+  test("the blog index shows one lead entry, discoverable feed and responsive artwork", checkLeadArticle);
 
   test("a post with two revisions shows Updated with the later date; one with none shows no mark", () => {
     const html = readBuilt(mixed.out, "blog/index.html");
@@ -227,11 +252,14 @@ describe("article and lab note pages", () => {
     assert.doesNotMatch(html, /class="toc"/);
   });
 
-  test("every post ends with the contact, workflow, sign-in and RSS links", () => {
+  /** Checks post actions and the absence of a visible RSS link. */
+  function checkPostActions() {
     const html = readBuilt(site.out, "blog/three-sections/index.html");
     const end = html.slice(html.indexOf('class="endBlock"'));
-    for (const href of ["/contact/", "/#how", "https://dev.general-environments.ai/auth/sign-in", "/blog/rss.xml"]) assert.ok(end.includes(`href="${href}"`), href);
-  });
+    for (const href of ["/contact/", "/#how", "https://dev.general-environments.ai/auth/sign-in"]) assert.ok(end.includes(`href="${href}"`), href);
+    assert.doesNotMatch(html, /<a\b[^>]*href="\/blog\/rss\.xml"/);
+  }
+  test("every post ends with the contact, workflow and sign-in links", checkPostActions);
 
   test("a post in a series links its previous and next parts", () => {
     const series = buildSite("pages-series", "series");
