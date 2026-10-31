@@ -56,6 +56,13 @@ describe("BenchmarkPicksCard", () => {
     expect(screen.queryByText(/^Environments:/)).not.toBeInTheDocument();
   });
 
+  it("shows a tag as stored, even one that matches a taxonomy key", () => {
+    const fields = { ...list().benchmark, tags: ["finance_accounting"] };
+    render(<BenchmarkPicksCard list={list({ benchmark: fields })} />);
+
+    expect(screen.getByText("Tags: finance_accounting")).toBeInTheDocument();
+  });
+
   it("names the keys a pick needs, from the task and not the agent's reason", () => {
     render(<BenchmarkPicksCard list={list()} />);
 

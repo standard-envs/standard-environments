@@ -954,6 +954,51 @@ async def test_a_list_keeping_an_edited_fork_does_not_fork_it_again(
     assert await _member_names(session, chat) == ["p-task-0-fork"]
 
 
+async def test_a_list_repeating_an_unfinished_lists_fields_writes_them(
+    session, users, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """A partial build wrote no fields, so the next list repeats nothing stored."""
+    parents = await _parents(session, bundle_storage, tmp_path, 3)
+    chat = await _chat(session)
+    await _built(session, bundle_storage, chat, parents[:1])
+    monkeypatch.setattr(benchmark_builder_tools, "FORK_BATCH_LIMIT", 1)
+    tools, partial = await _replied(
+        session, bundle_storage, chat, parents, description="New words."
+    )
+    first = await tools.call("build_benchmark", {"list_id": partial})
+    assert first["status"] == "building"
+    tools, later = await _replied(
+        session, bundle_storage, chat, parents, description="New words."
+    )
+
+    built = await tools.call("build_benchmark", {"list_id": later})
+
+    assert built["status"] == "built"
+    benchmark = await session.get(CustomBenchmark, chat.built_benchmark_id)
+    assert benchmark.description == "New words."
+
+
+async def test_a_list_after_an_unfinished_first_build_writes_its_fields(
+    session, users, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """Making the benchmark wrote the first list's fields, so the next list differs."""
+    parents = await _parents(session, bundle_storage, tmp_path, 2)
+    chat = await _chat(session)
+    monkeypatch.setattr(benchmark_builder_tools, "FORK_BATCH_LIMIT", 1)
+    tools, partial = await _replied(session, bundle_storage, chat, parents)
+    first = await tools.call("build_benchmark", {"list_id": partial})
+    assert first["status"] == "building"
+    tools, later = await _replied(
+        session, bundle_storage, chat, parents, description="New words."
+    )
+
+    built = await tools.call("build_benchmark", {"list_id": later})
+
+    assert built["status"] == "built"
+    benchmark = await session.get(CustomBenchmark, chat.built_benchmark_id)
+    assert benchmark.description == "New words."
+
+
 async def test_a_name_the_list_left_alone_is_not_checked(
     session, users, bundle_storage, tmp_path
 ) -> None:

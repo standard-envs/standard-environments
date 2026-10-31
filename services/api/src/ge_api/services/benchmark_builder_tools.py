@@ -585,6 +585,7 @@ class BuilderTools:
             row
             for row in lists
             if row is not listing
+            and row.result.get("fields_written")
             and row.result.get("benchmark_id") == str(benchmark_id)
         ]
         ours = listing.experiment["fields"]
@@ -659,6 +660,7 @@ class BuilderTools:
         if listing.turn_id == self.turn.turn_id:
             return _refused("not_confirmed")
         details = BenchmarkFields(**listing.experiment["fields"])
+        created = self.conversation.built_benchmark_id is None
         target = await self._target(lists, listing, details)
         if isinstance(target, dict):
             return target
@@ -719,6 +721,11 @@ class BuilderTools:
                 "benchmark_id": benchmark_id,
                 "members": list(await self._members(benchmark_id)),
                 "picks": statuses,
+                # A list's fields land when it makes the benchmark or finishes, never
+                # on a chunk between, so a later list must not read them as stored.
+                "fields_written": created
+                or not remaining
+                or listing.result.get("fields_written", False),
             }
         )
         await self.db.flush()

@@ -12,12 +12,11 @@ const STATUS: Record<string, string> = {
   replaced: "Replaced by a later list",
 };
 
-/** The fields a build writes beyond the name and description, in the card's words. */
+/** The taxonomy fields a build writes, in the card's words; tags show as stored. */
 const FIELDS = [
   ["Domains", "domain_keys"],
   ["Capabilities", "capability_keys"],
   ["Environments", "environment_keys"],
-  ["Tags", "tags"],
 ] as const;
 
 /** The list a builder chat showed, with how far its build got. */
@@ -36,6 +35,7 @@ export function BenchmarkPicksCard({ list, builtBenchmarkId }: {
         {FIELDS.map(([name, field]) => (list.benchmark[field].length ? (
           <p key={field} className="text-muted">{name}: {list.benchmark[field].map(label).join(", ")}</p>
         ) : null))}
+        {list.benchmark.tags.length ? <p className="text-muted">Tags: {list.benchmark.tags.join(", ")}</p> : null}
       </header>
       <ol className="space-y-2">
         {list.picks.map((pick) => {
