@@ -253,17 +253,20 @@ def check_attempt(text: str, execution: dict[str, Any], registry: dict[str, Any]
     if entry.get("execution_id") != execution["execution_id"]:
         problems.append(f"execution_id must be {execution['execution_id']}")
     problems += check_observations(entry, out)
-    error_type = entry.get("error_type") or None
+    error_type = entry.get("error_type")
+    if error_type == "":
+        error_type = None
     if error_type is not None and not isinstance(error_type, str):
         problems.append(f"error_type must be a string naming one cause, one of: {', '.join(registry)}")
     elif execution["passed"]:
         if error_type:
             problems.append("this execution passed, so its error_type must be empty")
-    elif error_type is None and (ra_common.is_task_score(execution) or execution["outcome"] != "scored"):
-        problems.append(
-            "this execution has no recorded pass and needs an error_type "
-            f"(unknown with an error_reason for missing grading evidence), one of: {', '.join(registry)}"
-        )
+    elif error_type is None:
+        if ra_common.is_task_score(execution) or execution["outcome"] != "scored":
+            problems.append(
+                "this execution has no recorded pass and needs an error_type "
+                f"(unknown with an error_reason for missing grading evidence), one of: {', '.join(registry)}"
+            )
     elif error_type not in registry:
         problems.append(f"error_type `{error_type}` is not one of: {', '.join(registry)}")
     elif error_type == "unknown" and not str(entry.get("error_reason") or "").strip():

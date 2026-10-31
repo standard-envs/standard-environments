@@ -97,6 +97,42 @@ def test_scored_integrity_execution_does_not_need_a_failure_category(tmp_path):
 
 
 @pytest.mark.parametrize(
+    ("error_type", "expected"),
+    [
+        ([], "error_type must be a string"),
+        ({}, "error_type must be a string"),
+        (0, "error_type must be a string"),
+        (False, "error_type must be a string"),
+        (["agent_timeout"], "error_type must be a string"),
+        ("void", "is not one of"),
+        ("unknown", "`unknown` needs an error_reason"),
+    ],
+)
+def test_scored_integrity_still_validates_supplied_failure_categories(tmp_path, error_type, expected):
+    """Optional categories still reject malformed values and unexplained unknowns."""
+    execution = {
+        "execution_id": "40000000-0000-0000-0000-000000000001",
+        "outcome": "scored",
+        "reward": 1.0,
+        "passed": None,
+        "machine_measure": {"role": "execution_integrity"},
+    }
+    attempt = {
+        "execution_id": execution["execution_id"],
+        "error_type": error_type,
+        "error_reason": "",
+        "strengths": [],
+        "weaknesses": [],
+        "failure_mode": "",
+    }
+
+    problems = ra_check.check_attempt(
+        fenced(attempt), execution, ra_common.load_config("error-types.toml"), out=tmp_path
+    )
+    assert any(expected in problem for problem in problems)
+
+
+@pytest.mark.parametrize(
     ("machine_measure", "outcome", "passed"),
     [
         ({"role": "execution_integrity"}, "failed", None),
