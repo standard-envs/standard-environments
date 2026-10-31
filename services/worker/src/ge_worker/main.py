@@ -495,6 +495,9 @@ def _worker(
         )
     if scope == "finish":
         # No workflow: the Python lock these steps hold must stall none.
+        # Review note: no cap here. A job end holds one connection, now in this process
+        # and not the worker; on 2026-10-31, 83 of 400 were in use and the 7-day peak
+        # was 41 ends a minute, so nothing measured needs one.
         return Worker(
             client,
             task_queue=queue,

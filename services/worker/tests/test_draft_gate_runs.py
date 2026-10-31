@@ -2406,7 +2406,7 @@ async def test_direct_cancelled_analysis_ack_records_history(
 
     monkeypatch.setattr(service, "_runtime_state", runtime_state)
     monkeypatch.setattr(service, "_discard_run_secrets", cleanup)
-    outcome = await service._finish_cancellation(session, job)
+    outcome = await service._finish_cancellation(session, job, finish=True)
     await session.refresh(job)
     await session.refresh(analysis)
     assert outcome.status is RunStatus.CANCELLED

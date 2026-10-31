@@ -370,7 +370,9 @@ names the finish queue (`JobState.finish_queue`, from `ge_core.lanes.finish_queu
 queue, whose disk holds its tree. `job_poll_once` commits `terminal_status` and returns, so
 ingest never runs in a workflow's poll. `job_cancel` stays on the job's own queue, because it
 stops a paid VM and must not wait on another worker, and it also stops at the terminal proof,
-so a cancelled run's ingest goes to `job_terminalize` too. `phases.phase_of` therefore ranks
+so a cancelled run's ingest goes to `job_terminalize` too. `job_launch` and
+`job_recover_launch` stop at the same proof when a cancel or a recovered handle finds the
+run already ended. `phases.phase_of` therefore ranks
 terminal proof above a cancel request: a run that ended has no VM left to stop. The legacy
 `job_poll` loop of older histories still finishes in line.
 

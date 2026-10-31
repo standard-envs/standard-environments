@@ -6269,10 +6269,14 @@ class CollectCountingRunner(FakeRunner):
 
 
 async def _running_counted_job(
-    session, ingested_task, bundle_storage, data_dir: Path
+    session,
+    ingested_task,
+    bundle_storage,
+    data_dir: Path,
+    runner_type: type[CollectCountingRunner] = CollectCountingRunner,
 ) -> tuple[CollectCountingRunner, JobService, JobSubmission, str]:
     """A launched job on a runner that counts ingest, and the run that owns it."""
-    runner = CollectCountingRunner(
+    runner = runner_type(
         job_result([rung_trial("nop", 0.0, task_name=ingested_task.qualified_name)])
     )
     runner.status_value = RunStatus.RUNNING
@@ -6348,6 +6352,77 @@ async def test_a_cancel_stops_the_run_and_leaves_ingest_to_terminalize(
 
     await session.refresh(job)
     assert job.status is RunStatus.CANCELLED
+    assert runner.collected == [job.job_id]
+
+
+async def test_a_cancel_during_submit_leaves_ingest_to_terminalize(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    """A cancel that lands while `runner.submit` runs is handled inside `job_launch`,
+    on the workflow queue, so that step stops at the terminal proof too."""
+
+    class CancelledInFlightRunner(CollectCountingRunner):
+        """A runner whose launch is cancelled before `submit` returns."""
+
+        async def submit(self, spec: JobSpec) -> RunHandle:
+            """Record the cancel request, then launch."""
+            await session.execute(
+                sa.update(JobSubmission)
+                .where(JobSubmission.job_id == spec.job_id)
+                .values(cancel_requested_at=datetime.now(UTC))
+            )
+            return await super().submit(spec)
+
+    runner, service, job, run_id = await _running_counted_job(
+        session,
+        ingested_task,
+        bundle_storage,
+        tmp_path / "submit-cancel-split",
+        CancelledInFlightRunner,
+    )
+
+    assert job.terminal_status is RunStatus.CANCELLED
+    assert runner.collected == []
+    assert (await service.job_state(job.job_id, run_id)).phase is Phase.TERMINALIZE
+
+    await service.terminalize(job.job_id, run_id)
+
+    await session.refresh(job)
+    assert job.status is RunStatus.CANCELLED
+    assert runner.collected == [job.job_id]
+
+
+async def test_a_recovered_run_that_ended_leaves_ingest_to_terminalize(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    """Launch recovery runs on the workflow queue, so a run that ended while its
+    handle was uncommitted stops at the terminal proof like any other."""
+    runner, service, job, run_id = await _running_counted_job(
+        session, ingested_task, bundle_storage, tmp_path / "recover-split"
+    )
+    durable = RunHandle(
+        job_id=job.job_id,
+        status=RunStatus.RUNNING,
+        external_ref=job.external_ref,
+        output_dir=Path(job.output_dir) if job.output_dir else None,
+    )
+    runner.read_handle = lambda job_id: durable
+    runner.status_value = RunStatus.SUCCEEDED
+    job.external_ref = None
+    await session.commit()
+
+    await service.recover_launch(job.job_id, run_id)
+
+    await session.refresh(job)
+    assert job.status is RunStatus.RUNNING
+    assert job.terminal_status is RunStatus.SUCCEEDED
+    assert runner.collected == []
+    assert (await service.job_state(job.job_id, run_id)).phase is Phase.TERMINALIZE
+
+    await service.terminalize(job.job_id, run_id)
+
+    await session.refresh(job)
+    assert job.status is RunStatus.SUCCEEDED
     assert runner.collected == [job.job_id]
 
 
@@ -6442,7 +6517,8 @@ async def test_a_suspension_committed_during_submit_cancels_the_launched_run(
     )
     await session.commit()
 
-    await drive(service)
+    await drive(service)  # the launch stops at the proof
+    await drive(service)  # terminalize
     await session.refresh(job)
 
     assert len(runner.submissions) == 1

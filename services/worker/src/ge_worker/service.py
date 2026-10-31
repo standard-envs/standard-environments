@@ -690,6 +690,9 @@ class JobService:
         self._image_publish_client: TemporalDatasetWorkflowClient | None = None
         configure_runner_publications(services)
         self._preview_tasks: dict[UUID, asyncio.Task[None]] = {}
+        # Review note: `job_terminalize` runs in another process, so it never clears
+        # this map; `_sweep_live_previews` does within 30 s, because compose gives the
+        # worker that polls the `control` scope too (`GE_WORKER_SERVES`).
         self._preview_outputs: dict[UUID, Path] = {}
         self._retiring_previews: set[UUID] = set()
         #: 233c-2 review finding 1: one background build at a time, tracked so
@@ -3522,7 +3525,7 @@ class JobService:
             external_ref=durable.external_ref,
             output_dir=str(durable.output_dir) if durable.output_dir else None,
         )
-        await self.poll(session, job)
+        await self.poll(session, job, finish=False)
         return True
 
     async def _read_valid_durable_handle(
@@ -3551,10 +3554,10 @@ class JobService:
         return durable.model_copy(update={"external_ref": external_ref.strip()}), False
 
     async def _finish_cancellation(
-        self, session: AsyncSession, job: JobSubmission, *, finish: bool = True
+        self, session: AsyncSession, job: JobSubmission, *, finish: bool = False
     ) -> PollOutcome:
-        """Prove shutdown, destroy credentials, and terminalize a request; without
-        *finish* a run that ended stops at its proof, for `job_terminalize`."""
+        """Prove shutdown, destroy credentials, and terminalize a request; a run that
+        ended stops at its proof for `job_terminalize` unless *finish* ingests here."""
         handle = RunHandle(
             job_id=job.job_id,
             status=RunStatus.RUNNING,
@@ -6090,7 +6093,7 @@ class JobService:
             job.cancellation_started_at = job.cancellation_started_at or datetime.now(
                 UTC
             )
-            outcome = await self._finish_cancellation(session, job, finish=False)
+            outcome = await self._finish_cancellation(session, job)
             self._retire_live_if_terminal(job, outcome)
             await session.commit()
 

@@ -152,3 +152,10 @@
   status: pass
   method: "Re-read the phase list and the finish paragraph against phases.phase_of, service.cancel, _finish_cancellation and activities.deliver_cancellations after a cancel moved its ingest to job_terminalize; the rest of the note was not re-read."
   details: "Finish worker review fix (2026-10-31): a cancel stops at the terminal proof, and phase_of ranks that proof above a cancel request."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/finish-worker"
+  at: "2026-10-31T19:33:55Z"
+  kind: reread
+  status: pass
+  method: "Re-read the finish paragraph against _finish_cancellation, _recover_uncommitted_local_handle and claim_and_launch after the launch path stopped at the terminal proof; the rest of the note was not re-read."
+  details: "Finish worker review fix (2026-10-31): job_launch and job_recover_launch stop at the terminal proof, like job_cancel and job_poll_once."

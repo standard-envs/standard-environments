@@ -2380,7 +2380,8 @@ output.mkdir(parents=True, exist_ok=True)
             raise AssertionError("supervisor did not finish the fast Harbor run")
         await asyncio.sleep(0.01)
 
-    await drive(service)
+    await drive(service)  # recovery stops at the proof
+    await drive(service)  # terminalize
     await session.refresh(job)
 
     assert job.status is RunStatus.SUCCEEDED
