@@ -203,6 +203,7 @@ export function CampaignBoard({
                 range={range}
                 onRange={setPicked}
                 devUserId={identity.userId}
+                stale={!live}
               />
             </div>
           ) : null}

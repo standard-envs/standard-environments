@@ -6,7 +6,7 @@ import { useState } from "react";
 import { BenchmarkRunLauncher } from "@/app/(app)/runs/benchmark-run-launcher";
 import { CampaignRangeFields } from "@/components/campaign-board/range-fields";
 import { Button } from "@/components/ui/button";
-import { launchCampaignRange, type Campaign, type CampaignTask } from "@/data/campaigns-client";
+import { fetchCampaignTasks, launchCampaignRange, type Campaign, type CampaignTask } from "@/data/campaigns-client";
 import { campaignKeys } from "@/data/campaigns-hooks";
 import { cancelRunGroup, datasetSource } from "@/data/run-groups-client";
 import { lastOpenOrdinal, openInRange, type CampaignRange } from "@/lib/campaign-range";
@@ -22,12 +22,15 @@ export function CampaignJoin({
   range,
   onRange,
   devUserId,
+  stale,
 }: {
   campaign: Campaign;
   tiles: readonly CampaignTask[];
   range: CampaignRange;
   onRange: (range: CampaignRange) => void;
   devUserId: string;
+  /** The tiles are a stored read, so tasks may have changed since the form counted them. */
+  stale: boolean;
 }) {
   const queryClient = useQueryClient();
   const [launching, setLaunching] = useState(false);
@@ -42,6 +45,14 @@ export function CampaignJoin({
   /** Bring this viewer's own fields and the stored tiles up to date. */
   function refresh() {
     return queryClient.invalidateQueries({ queryKey: campaignKeys.detail(devUserId, campaignId) });
+  }
+
+  /** A claim takes what is open now, so a count from a stored read is checked before spending. */
+  async function confirmCount() {
+    const fresh = await fetchCampaignTasks(campaignId);
+    if (openInRange(fresh, range) === open) return;
+    await refresh();
+    throw new Error("Tasks in this range changed. Check the new count, then launch again.");
   }
 
   /** Cancel the viewer's groups: started tasks finish, the rest go back to open. */
@@ -99,6 +110,7 @@ export function CampaignJoin({
               intent: `join:${campaignId}:${range.first}-${range.last}`,
               notice: PUBLIC_NAME_NOTE,
               submit: async (run, key) => {
+                if (stale) await confirmCount();
                 try {
                   const result = await launchCampaignRange({
                     target: { campaignId },
