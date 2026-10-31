@@ -1338,6 +1338,27 @@ class CampaignTaskRead(BaseModel):
     updated_at: datetime
 
 
+class CampaignComparisonRow(BaseModel):
+    """One other run group on a campaign's benchmark: its setup and mean per ordinal."""
+
+    config_digest: str
+    harness: str
+    harness_version: str
+    model_provider: str
+    model_name: str
+    reasoning_effort: str
+    task_means: dict[int, float]
+
+
+class CampaignComparisonRead(BaseModel):
+    """What a campaign's standings need beyond its own cells."""
+
+    rows: list[CampaignComparisonRow]
+    #: Pool trials under the campaign's digest from outside its groups: they count on
+    #: the leaderboard and never fill a cell, so the board says so.
+    outside_trials: int
+
+
 class RunGroupComparisonSubmitRequest(BaseModel):
     """Create every sibling group of one harness-version comparison, all or none."""
 

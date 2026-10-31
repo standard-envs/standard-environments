@@ -1,0 +1,132 @@
+"""The run groups a campaign's board compares against, read once from the pool."""
+
+from __future__ import annotations
+
+from uuid import uuid4
+
+import sqlalchemy as sa
+from run_groups_api_support import USER
+from test_campaign_cells import _campaign, _land, _plain_job
+
+from ge_api.db.tables import Task
+from ge_api.testing import as_user
+from ge_core.models.task import TaskVisibility
+
+OTHER = "sha256:" + "7" * 64
+OLDER = "sha256:" + "8" * 64
+
+
+async def _read(client, started: dict) -> dict:
+    """The comparison, as any signed-in viewer reads it."""
+    read = await client.get(
+        f"/campaigns/{started['campaign_id']}/comparison", headers=as_user(USER)
+    )
+    assert read.status_code == 200, read.text
+    return read.json()
+
+
+async def _scored(session, task_id, reward: float, **trial) -> None:
+    """One scored trial from a run outside the campaign."""
+    await _land(session, await _plain_job(session, task_id), reward=reward, **trial)
+
+
+async def test_each_other_run_group_returns_its_mean_per_task(
+    client, session, users, fake_catalogs
+) -> None:
+    """Rows carry the setup a label needs and a mean keyed by benchmark ordinal."""
+    started, jobs = await _campaign(client, session, fake_catalogs)
+    first, second = jobs[0].task_id, jobs[1].task_id
+    await _scored(session, first, 0.25, digest=OTHER)
+    await _scored(session, second, 0.75, digest=OTHER)
+    await _scored(session, first, 1.0, digest=OLDER)
+
+    body = await _read(client, started)
+
+    [one, two] = sorted(body["rows"], key=lambda row: len(row["task_means"]))
+    assert one["config_digest"] == OLDER
+    assert one["task_means"] == {"0": 1.0}
+    assert two["config_digest"] == OTHER
+    assert two["task_means"] == {"0": 0.25, "1": 0.75}
+    assert (two["harness"], two["harness_version"]) == ("codex", "0.156.1")
+    assert (two["model_provider"], two["model_name"]) == ("openai", "gpt-5.4-mini")
+    assert two["reasoning_effort"] == "high"
+
+
+async def test_two_attempts_on_a_task_are_one_mean(
+    client, session, users, fake_catalogs
+) -> None:
+    """Attempts group by task, as the leaderboard groups them."""
+    started, jobs = await _campaign(client, session, fake_catalogs)
+    await _scored(session, jobs[0].task_id, 0.5, digest=OTHER)
+    await _scored(session, jobs[0].task_id, 1.0, digest=OTHER)
+
+    body = await _read(client, started)
+
+    [row] = body["rows"]
+    assert row["task_means"] == {"0": 0.75}
+
+
+async def test_a_run_outside_the_public_pool_is_left_out(
+    client, session, users, fake_catalogs
+) -> None:
+    """A private member's score reaches nobody through this read."""
+    started, jobs = await _campaign(client, session, fake_catalogs)
+    await _scored(session, jobs[0].task_id, 0.5, digest=OTHER)
+    await session.execute(
+        sa.update(Task)
+        .where(Task.task_id == jobs[0].task_id)
+        .values(visibility=TaskVisibility.PRIVATE)
+    )
+    await session.commit()
+
+    assert (await _read(client, started))["rows"] == []
+
+
+async def test_a_campaign_is_never_compared_with_itself(
+    client, session, users, fake_catalogs
+) -> None:
+    """Its own digest drops out once known, leaving an empty list, not a self row."""
+    started, jobs = await _campaign(client, session, fake_catalogs)
+
+    assert await _read(client, started) == {"rows": [], "outside_trials": 0}
+
+    await _land(session, jobs[0], reward=0.5)
+
+    assert await _read(client, started) == {"rows": [], "outside_trials": 0}
+
+
+async def test_an_older_version_of_one_model_is_its_own_row(
+    client, session, users, fake_catalogs
+) -> None:
+    """A round's identity holds the harness version, so the two never pool."""
+    started, jobs = await _campaign(client, session, fake_catalogs)
+    await _scored(session, jobs[0].task_id, 0.5, digest=OTHER, version="0.155.0")
+    await _scored(session, jobs[0].task_id, 0.9, digest=OLDER, version="0.154.0")
+
+    body = await _read(client, started)
+
+    assert sorted(row["harness_version"] for row in body["rows"]) == [
+        "0.154.0",
+        "0.155.0",
+    ]
+
+
+async def test_a_same_digest_run_from_outside_is_counted_not_compared(
+    client, session, users, fake_catalogs
+) -> None:
+    """It counts on the leaderboard and fills no cell, so the board notes the total."""
+    started, jobs = await _campaign(client, session, fake_catalogs)
+    await _land(session, jobs[0], reward=0.5)
+    await _scored(session, jobs[0].task_id, 1.0)
+    await _scored(session, jobs[1].task_id, 1.0)
+
+    body = await _read(client, started)
+
+    assert body == {"rows": [], "outside_trials": 2}
+
+
+async def test_an_unknown_campaign_has_no_comparison(client, session, users) -> None:
+    """The read answers like every other campaign route."""
+    read = await client.get(f"/campaigns/{uuid4()}/comparison", headers=as_user(USER))
+
+    assert read.status_code == 404, read.text

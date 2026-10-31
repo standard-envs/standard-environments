@@ -20,6 +20,7 @@ from ge_api.deps import (
 )
 from ge_api.routers.run_groups import http_refusals, submit_group
 from ge_api.schemas import (
+    CampaignComparisonRead,
     CampaignJoinRead,
     CampaignRangeRequest,
     CampaignRead,
@@ -29,6 +30,7 @@ from ge_api.schemas import (
     RunGroupRead,
     RunGroupSubmitRequest,
 )
+from ge_api.services.campaign_comparison import read_campaign_comparison
 from ge_api.services.campaigns import (
     CampaignDuplicate,
     Launch,
@@ -159,6 +161,19 @@ async def list_campaign_tasks_route(
         return await list_campaign_tasks(
             session, campaign_id, limit=limit, offset=offset
         )
+
+
+@router.get(
+    "/{campaign_id}/comparison",
+    response_model=CampaignComparisonRead,
+    summary="Read the run groups a campaign is compared against",
+)
+async def read_campaign_comparison_route(
+    principal: CurrentUser, session: DbSession, campaign_id: UUID
+) -> CampaignComparisonRead:
+    """Each other run group's mean per task on this benchmark."""
+    with http_refusals():
+        return await read_campaign_comparison(session, campaign_id)
 
 
 @router.post(

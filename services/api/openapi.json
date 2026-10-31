@@ -3877,6 +3877,75 @@
         "title": "CalibrationSummaryRead",
         "type": "object"
       },
+      "CampaignComparisonRead": {
+        "description": "What a campaign's standings need beyond its own cells.",
+        "properties": {
+          "outside_trials": {
+            "title": "Outside Trials",
+            "type": "integer"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/CampaignComparisonRow"
+            },
+            "title": "Rows",
+            "type": "array"
+          }
+        },
+        "required": [
+          "rows",
+          "outside_trials"
+        ],
+        "title": "CampaignComparisonRead",
+        "type": "object"
+      },
+      "CampaignComparisonRow": {
+        "description": "One other run group on a campaign's benchmark: its setup and mean per ordinal.",
+        "properties": {
+          "config_digest": {
+            "title": "Config Digest",
+            "type": "string"
+          },
+          "harness": {
+            "title": "Harness",
+            "type": "string"
+          },
+          "harness_version": {
+            "title": "Harness Version",
+            "type": "string"
+          },
+          "model_name": {
+            "title": "Model Name",
+            "type": "string"
+          },
+          "model_provider": {
+            "title": "Model Provider",
+            "type": "string"
+          },
+          "reasoning_effort": {
+            "title": "Reasoning Effort",
+            "type": "string"
+          },
+          "task_means": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "title": "Task Means",
+            "type": "object"
+          }
+        },
+        "required": [
+          "config_digest",
+          "harness",
+          "harness_version",
+          "model_provider",
+          "model_name",
+          "reasoning_effort",
+          "task_means"
+        ],
+        "title": "CampaignComparisonRow",
+        "type": "object"
+      },
       "CampaignJoinRead": {
         "description": "What a start or join took: a range bigger than one launch continues past\n`last_ordinal` with a new key.",
         "properties": {
@@ -33252,6 +33321,50 @@
           }
         },
         "summary": "Read one campaign",
+        "tags": [
+          "campaigns"
+        ]
+      }
+    },
+    "/campaigns/{campaign_id}/comparison": {
+      "get": {
+        "description": "Each other run group's mean per task on this benchmark.",
+        "operationId": "readCampaignComparisonRoute",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "campaign_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Campaign Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CampaignComparisonRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read the run groups a campaign is compared against",
         "tags": [
           "campaigns"
         ]
