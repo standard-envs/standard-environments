@@ -56,7 +56,10 @@ every final document hash, including the host-generated complete text redline. O
 artifacts remain untouched. Renderer or scrubber changes create a new display-policy
 version. Preparation can rebuild an older ready collection from the same retained
 samples when their raw evidence still matches; it leaves the old display hashes and
-saved decisions attached to that earlier presentation.
+saved decisions attached to that earlier presentation. Every frozen source must
+remain eligible: any preparation refusal or missing source aborts the rebuild
+before a new collection is recorded. A policy change cannot publish a smaller
+ready cohort, even when two or more sources still prepare successfully.
 
 The renderer reconstructs allowlisted HTML, passive SVG and a restricted CSS subset.
 Display policy `html-revision-passive-v2` preserves scoped `data-*` attributes, intact
@@ -81,6 +84,20 @@ these bytes under the application origin or add `allow-same-origin`, scripts, fo
 popups or navigation permissions. Host controls own choices and identity revelation;
 authored markup cannot save decisions. Prepared payloads and opaque handles stay private,
 and document delivery must use private/no-store and nosniff response headers.
+Document and evidence reads retain admission through complete CAS decoding,
+encoding and actual outer response sends. JSON encoding runs in the CAS worker,
+with strings escaped in pieces of at most 16 Ki characters. The response is staged
+in a private anonymous 0600 file under the 0700 `settings.data_dir/review-delivery`
+directory, then read in 64 KiB pieces. Its encoded byte count is capped by the
+sample's complete prepared-CAS `prepared_size`; exceeding the cap refuses with 409
+before headers rather than clipping bytes. The compact UTF-8 encoding preserves
+the existing `srcdoc` and evidence envelopes; each selects a subset of the prepared
+payload with no larger enclosing JSON overhead.
+The outer delivery owner retains the spool and reservation until sends and cleanup
+finish. Actual sends share a 30-second deadline from the first admitted send;
+disconnect, timeout and repeated cancellation drain owned work before releasing
+resources. Binding, policy, reveal state and all source grants are rechecked after
+encoding, and the request transaction closes before delivery.
 
 Limits fail explicitly without clipping: 16 MiB per file, 64 MiB combined retained
 sources, 64 MiB combined document output, 256 files, 100,000 HTML nodes, depth 128,

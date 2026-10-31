@@ -1,0 +1,7 @@
+- note: "okf/architectures/run-submission.md"
+  by: "codex/repo-preference-ui"
+  at: "2026-10-31T02:23:51Z"
+  kind: reread
+  status: pass
+  method: "Read Where run files live against human_review_delivery.json_spool and the owned document read lifecycle; other historical sections were not reread. Runtime R4 verification remains pending."
+  details: "Record private anonymous response staging under configured data_dir/review-delivery, response-owned cleanup and unchanged shared CAS evidence authority."

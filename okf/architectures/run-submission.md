@@ -2427,6 +2427,11 @@ the two-VM GCP Batch note for the rehydrate order. The worker awaits a runner's
 
 ## Where run files live (2026-10-05, #710)
 
+Human-review document delivery stages complete encoded JSON in private anonymous
+files under configured `data_dir/review-delivery`, owned through response cleanup.
+These files have no retained name or recovery role; prepared review evidence stays
+in shared CAS. See [retained review documents](human-review-artifacts.md).
+
 Completed trial playback also has a derived Postgres copy: scrubbed ATIF metadata
 and ordered step fragments, each at most 128 KiB, in `trial_display_projections`
 and `trial_display_chunks`. The control worker prepares root and per-step playback

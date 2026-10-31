@@ -65,14 +65,21 @@ the next group. No current-head lookup changes an earlier group's contract.
 A collection waits for intended slots to settle, resolves current executions and
 requires compatible task/contract/baseline bytes. Target matching reuses native
 configuration mapping, including resolved model aliases and retry ordinals.
-Regrades do not add model candidates. Missing publication stays pending, while
+Failed or cancelled current jobs are unavailable even when they retained matching
+trials and valid review artifacts. This applies to every lane before artifact reads.
+The current slot job supplies this status; a successful verifier-only regrade can
+still use retained original output and its root lineage. Regrades do not add model
+candidates. Missing publication stays pending, while
 invalid final evidence remains unavailable coverage. Collections freeze when ready;
 per-reviewer presentations persist randomized opaque labels and candidate membership.
 
 `renderer_policy_version` hashes the renderer and shared credential scrubber policy
 versions together. When the policy changes, preparation creates a new collection
 from the same group's frozen trial membership and retained outputs without launching
-executions. It verifies that retained raw evidence still matches. The older
+executions. Every frozen sample must rebuild and its retained raw evidence must
+still match. Any missing or refused sample aborts the rebuild, including invalid
+JSON, completion or assets; two surviving candidates cannot replace a frozen
+three-way comparison. The older
 collection, presentation mapping and append-only decisions remain unchanged.
 Document reads refuse obsolete-policy HTML; caller-owned history lists saved
 outcomes and notes, and export returns the earlier frozen review metadata after
@@ -110,8 +117,10 @@ Prepared displays are immutable shared-CAS objects named by sample rows, with ra
 scrubbed and displayed hashes. No raw run files are copied into a new bucket or
 rewritten. Authorized purge makes covered evidence unavailable on future reads.
 
-The review migration `c4e8b2169a03` follows main's lazy-board mark migration
-`6e1b9d4a7c25`, retaining a single Alembic head. Lazy board rebuilding stores the
+The migration chain is `d4a7c19e6b52 -> 6e1b9d4a7c25 -> 8f2c6a1d9b43 -> c4e8b2169a03`.
+The unpublished review migration follows main's blog-comment quota migration
+`8f2c6a1d9b43`; runtime expects the single head `c4e8b2169a03`. This source ancestry
+does not establish a live migration. Lazy board rebuilding stores the
 same raw role coverage and excludes execution integrity from quality aggregates;
 it does not change the frozen human-review inputs or decisions.
 
@@ -132,13 +141,30 @@ Every resource-limit failure aborts initial preparation or a policy rebuild, lea
 the stored membership unchanged rather than freezing the successful subset.
 
 Document and evidence requests capture the caller's candidate binding and close the
-request session before CAS I/O. A separate committed read reservation retains its
-backend ownership through worker decoding and cancellation. After reading, a fresh
-transaction rechecks the exact binding, current policy, reveal requirement and all
-collection evidence grants before returning the document. A busy read fails explicitly
-before CAS access. Read reservations have no parent foreign key, so deleting a review
-cannot release the budget while its executor still runs. JSON decoding runs in the
-storage worker; this avoids direct event-loop decoding but makes no throughput claim.
+request session before CAS I/O. One admitted worker reads the complete CAS object,
+decodes JSON, selects the existing document or evidence envelope and encodes it in
+pieces of at most 16 Ki characters per string. The encoded response uses a private
+anonymous file in `settings.data_dir/review-delivery`, with a 0700 directory and
+0600 file. Its byte count cannot exceed the sample's `prepared_size`; exceeding
+that cap returns 409 before response headers, without clipping the output.
+
+After encoding, a fresh transaction rechecks the exact binding, current policy,
+reveal requirement and every collection evidence grant. The request session closes
+again before delivery. Middleware outside the private-cache middleware retains the
+read reservation and spool through actual outer sends, using 64 KiB file reads.
+Every outer send shares one 30-second deadline starting at the first admitted send.
+Completion, disconnect, timeout and repeated cancellation drain owned workers and
+cleanup before releasing admission and closing the spool. The existing JSON
+envelopes retain private/no-store, nosniff and a network-denying response CSP.
+A busy read fails explicitly before CAS access. Read reservations have no parent
+foreign key, so deleting a review cannot release its active budget. These source
+rules make no measured latency or throughput claim.
+
+Before a collection exists, group and task reads use the same current-slot
+inventory and settlement rule. The group read fetches that inventory once for all
+unprepared supported tasks. Missing slots, nonterminal jobs and pending automatic
+replacements report `collecting_runs`; settled slots report `awaiting_preparation`.
+These states follow each task's captured launch contract without per-task polling.
 
 Job finish triggers preparation after its execution transaction. One existing
 housekeeping schedule repairs pending work in bounded batches, ordered by each
