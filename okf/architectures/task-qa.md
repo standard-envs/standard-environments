@@ -962,16 +962,17 @@ trace proves nothing. Names are listed first so a `home/<x>` is left out when
 `home/<x>.trajectory.json` was retained; unpaired natives, `cli/*` and `.atif-status.json`
 receipts stay.
 A benchmark trial's run folder pairs the same way, for plugins that set
-`[inputs] omit_native_logs` (only `trace-to-skill`; `run-analysis` reads native logs and
-stages every file). `_paired_natives` finds each agent folder holding `trajectory.json`,
+`[inputs] omit_native_logs` (only `trace-to-skill`; `run-analysis` reads native logs).
+`_paired_natives` finds each agent folder holding `trajectory.json`,
 under a trial folder or a step, and leaves out what that harness's registry row names:
 `HarnessLiveProfile.native_files`, its live log plus `native_records`. Those rows come from a
 sweep of one clean trial per harness (2026-10-30); a harness with no row keeps every file,
 as does a folder with no ATIF, and the recorded listing names what was left out under
 `omitted_natives`. The next harness is a registry row. Sized from one Codex trial, a 250-trial
 selection's estimated packet fell from about 27.8 MiB, over the cap, to about 10.5 MiB. Container
-state snapshots
-(`steps/*/state/files/**`) are not paired and still stage.
+state snapshots (`steps/*/state/files/**`) are not paired. Since 2026-10-31 their system folders
+stay out of both run-reading plugins' inputs (`system_state_paths` in each `fetch-rules.toml`);
+the rest of a snapshot, the agent's own output included, still stages.
 Each selected execution's grader comes from the manifest it ran, so a draft arm reads its own
 tests. `_task_grader_entries` resolves `task_sources`, reads each distinct manifest once, and
 stages `is_grader_path` files by CAS reference under `task-graders/<manifest hex>/`:
