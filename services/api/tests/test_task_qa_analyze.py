@@ -526,6 +526,7 @@ async def test_small_handoff_skips_unrelated_usage(
         assert response.status_code == 200, response.text
     await session.refresh(benchmark)
     principal = Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
+    await drain_score_queue(session)
     usage_reads = []
 
     def record_read(_conn, _cursor, statement, parameters, *_args):
@@ -540,7 +541,6 @@ async def test_small_handoff_skips_unrelated_usage(
         lambda: sa.event.remove(sa.engine.Engine, "before_cursor_execute", record_read)
     )
     arguments = {"revision": None, "group_id": UUID(group["group_id"])}
-    await drain_score_queue(session)
     ordinary = await benchmark_leaderboard(
         session, benchmark, principal, limit=50, offset=0, **arguments
     )

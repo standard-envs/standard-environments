@@ -33,3 +33,10 @@
   status: unknown
   method: "Dependency-only: Searched the capacity note body for Temporal, workflow, human and review after the impact check named the temporal-orchestration dependency. This feature changes no concurrency capacity, VM sizing or measured event-rate claims. Capacity implementation and sizing experiments were not reread or rerun."
   details: "Retain upstream capacity-model measurements while the linked orchestration note documents bounded human-review repair."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/repo-preference-ui"
+  at: "2026-10-31T01:31:47Z"
+  kind: reread
+  status: pass
+  method: "Read the unchanged-on-main small-handoff fixture, its SQL listener and drain_score_queue(rebuild=True). Move only the initial setup rebuild before usage measurement; retain the strict page50, off-page and zero-handoff assertions. Production Task QA code is unchanged from the previously tested602 candidate. Literal5a reproduction and final fixture/type checks remain pending."
+  details: "Separate setup board rebuilding from the existing request-level usage-budget measurement; do not relax its assertion or change production queries."
