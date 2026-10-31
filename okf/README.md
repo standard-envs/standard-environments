@@ -191,6 +191,8 @@ Drawings of the system, kept beside the notes they are drawn from:
 - [Platform architecture](diagrams/ge-okf-architecture.png), rendered from its Excalidraw source [`ge-okf-architecture.excalidraw`](diagrams/ge-okf-architecture.excalidraw).
   It shows where each part runs, the dataset, submission, model-access and storage paths, the thirteen ADRs and the features added since 2026-10-03, with a caption on every component saying what it does (redrawn 2026-10-03, refreshed 2026-10-22).
 - [Interactive knowledge graph](diagrams/graph.html), a dated page written by `uv run ge-okf graph okf/ -o okf/diagrams --format html`. Open it from disk: pan, zoom, search, filter by domain and relation, and click a node for its record and edges.
+- [Project asset monitoring dashboard](diagrams/dashboard.json), the Cloud Monitoring config for CPU on the `ge-dev-*` VMs and Cloud SQL, and request rate and p99 latency on Cloud Run. Batch VMs are left out because they are temporary.
+  Check it with `gcloud monitoring dashboards create --config-from-file=okf/diagrams/dashboard.json --validate-only`, which prints `Created` but saves nothing and does not catch a metric name that does not exist. `create` adds a new dashboard on every run, so later edits go through `gcloud monitoring dashboards update <id>` with the current `etag` in the config.
 
 ### 8. [Strategy](strategy/)
 What the platform is for and where it is going:
