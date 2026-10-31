@@ -21,6 +21,23 @@ afterEach(() => {
   routerPush.mockReset();
 });
 
+it("names each fork's original benchmark", async () => {
+  const fork = ownTask({
+    id: "fork-0",
+    name: "widget-fork",
+    title: "Widget",
+    provenance: "benchmark_reference",
+    sourceBenchmark: "acme/suite",
+  });
+  mockTaskLists(() => EMPTY_PAGE, () => Promise.resolve({ items: [fork], total: 1, limit: 50, offset: 0 }));
+
+  renderPage();
+
+  const section = await screen.findByRole("region", { name: "Forks" });
+  expect(await within(section).findByRole("columnheader", { name: "Benchmark" })).toBeVisible();
+  expect(within(section).getByRole("cell", { name: "acme/suite" })).toBeVisible();
+});
+
 /** Forks retain paging and selection when the viewport resets for the next page. */
 it("scrolls forks after four rows and starts each page at the top", async () => {
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {

@@ -48,6 +48,27 @@ export function capabilityColumn<Row extends { task: CorpusTask }>(): TaskSetCol
   return { heading: "Capability", cell: (row) => row.task.category ?? DASH, cellClassName: CELL };
 }
 
+/** A benchmark's `org/name`, free to wrap after its slash, since many names have no hyphen to break at. */
+function BenchmarkName({ name }: { name: string }) {
+  const nameStart = name.indexOf("/") + 1;
+  return (
+    <>
+      <span>{name.slice(0, nameStart)}</span>
+      <wbr />
+      {name.slice(nameStart)}
+    </>
+  );
+}
+
+/** Benchmark column: the published benchmark a fork came from, shared by both fork lists. */
+export function benchmarkColumn<Row extends { task: CorpusTask }>(): TaskSetColumn<Row> {
+  return {
+    heading: "Benchmark",
+    cell: (row) => (row.task.sourceBenchmark ? <BenchmarkName name={row.task.sourceBenchmark} /> : DASH),
+    cellClassName: CELL,
+  };
+}
+
 /** Whether a page may select this task: the API has not reported it as unable to run. */
 export function isSelectable(task: CorpusTask): boolean {
   return blockedReason(task) === null;

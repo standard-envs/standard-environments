@@ -2,14 +2,24 @@
 
 from __future__ import annotations
 
+import hashlib
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
 
 import sqlalchemy as sa
 
-from ge_api.db.tables import CustomBenchmark, CustomBenchmarkTask, Task
+from ge_api.db.tables import (
+    CanonicalDatasetPublication,
+    CanonicalDatasetTask,
+    CustomBenchmark,
+    CustomBenchmarkTask,
+    Dataset,
+    Task,
+)
 from ge_api.services.bundles import ingest_bundle
 from ge_api.services.forks import _free_fork_name
+from ge_api.services.task_reads import task_reads
 from ge_api.testing import as_user, write_bundle
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskProvenance, TaskVisibility
@@ -55,6 +65,103 @@ async def _fork(client, task_ids, user=FORKER, **target):
 async def _task_count(session) -> int:
     """How many task rows exist."""
     return await session.scalar(sa.select(sa.func.count()).select_from(Task)) or 0
+
+
+def _digest(seed: str) -> str:
+    """A well-formed digest for a publication field no bundle backs."""
+    return f"sha256:{hashlib.sha256(seed.encode()).hexdigest()}"
+
+
+async def _publish(session, task: Task, name: str, *, age_days: int = 0) -> None:
+    """List *task* in a new publication of *name*, as a dataset import leaves it."""
+    marker = uuid4().hex
+    dataset = Dataset(
+        name=name,
+        org=name.partition("/")[0],
+        version=f"1-{marker}",
+        content_hash=_digest(f"dataset-{marker}"),
+        task_count=1,
+        harbor_payload={},
+    )
+    session.add(dataset)
+    await session.flush()
+    session.add(
+        CanonicalDatasetPublication(
+            dataset_id=dataset.dataset_id,
+            name=name,
+            version=dataset.version,
+            source_revision_kind="opaque",
+            source_revision_value=marker,
+            manifest_digest=_digest(f"manifest-{marker}"),
+            manifest_format="ge.harbor-dataset-manifest/v1",
+            converter_name="test",
+            converter_version="1",
+            converter_mapping_digest=_digest(f"mapping-{marker}"),
+            harbor_version="test",
+            source_upstream=f"urn:test:{marker}",
+            license_expression="UNKNOWN",
+            notices=[],
+            created_by=FORKER,
+            created_at=datetime.now(UTC) - timedelta(days=age_days),
+        )
+    )
+    await session.flush()
+    session.add(
+        CanonicalDatasetTask(
+            dataset_id=dataset.dataset_id,
+            ordinal=0,
+            source_task_id=f"source-{marker}",
+            harbor_name=f"example/task-{marker}",
+            bundle_path=f"tasks/{marker}",
+            task_id=task.task_id,
+            task_digest=task.digest,
+            bundle_manifest_digest=_digest(f"bundle-{marker}"),
+            step_count=1,
+            verifier_environment_mode="separate",
+            environment_type="docker",
+            criterion_count=0,
+            dimensions=[],
+            app_identities=[],
+        )
+    )
+    await session.flush()
+
+
+async def _benchmark_task(session, storage, tmp_path: Path, name: str) -> Task:
+    """An accepted task with a dataset import's provenance, in no publication yet."""
+    task = (
+        await ingest_bundle(
+            session,
+            storage,
+            Principal(user_id=FORKER, role=Role.CONTRIBUTOR),
+            write_bundle(tmp_path / name, name=f"acme/{name}"),
+            layered=True,
+            provenance=TaskProvenance.BENCHMARK_REFERENCE,
+        )
+    ).task
+    task.state = ReviewState.ACCEPTED
+    await session.flush()
+    return task
+
+
+async def _member_reads(client, benchmark_id: str) -> list[dict]:
+    """The task reads of a custom benchmark's members, in order."""
+    response = await client.get(
+        f"/custom-benchmarks/{benchmark_id}/tasks", headers=as_user(FORKER)
+    )
+    assert response.status_code == 200, response.text
+    return [item["task"] for item in response.json()["items"]]
+
+
+async def _forks_list(client) -> dict[str, str | None]:
+    """The caller's forks by name, each with its `source_benchmark`."""
+    response = await client.get(
+        "/tasks",
+        params={"contributor_id": FORKER, "forked": "true"},
+        headers=as_user(FORKER),
+    )
+    assert response.status_code == 200, response.text
+    return {task["name"]: task["source_benchmark"] for task in response.json()["items"]}
 
 
 async def test_a_fork_is_private_runnable_and_under_the_forkers_org(
@@ -325,3 +432,130 @@ async def test_my_forks_list_by_lineage_whatever_their_visibility(
     )
     assert listed.status_code == 200, listed.text
     assert [item["task_id"] for item in listed.json()["items"]] == [str(fork.task_id)]
+
+
+async def test_a_fork_names_its_benchmark_on_both_lists_of_forks(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    """A benchmark's member rows and the Forks list both name the original benchmark."""
+    parent = await _benchmark_task(session, bundle_storage, tmp_path, "widget")
+    await _publish(session, parent, "acme/suite")
+    forked = await _fork(client, [parent.task_id], new_benchmark=NEW_BENCHMARK)
+    assert forked.status_code == 201, forked.text
+
+    (member,) = await _member_reads(client, forked.json()["benchmark"]["benchmark_id"])
+    assert member["source_benchmark"] == "acme/suite"
+    assert await _forks_list(client) == {"widget-fork": "acme/suite"}
+
+
+async def test_a_fork_of_a_fork_names_the_benchmark_its_lineage_started_in(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    """Fork is offered on a benchmark's members, so the walk goes past one parent."""
+    parent = await _benchmark_task(session, bundle_storage, tmp_path, "widget")
+    await _publish(session, parent, "acme/suite")
+    first = await _fork(client, [parent.task_id])
+    assert first.status_code == 201, first.text
+    second = await _fork(client, [first.json()["forks"][0]["task_id"]])
+    assert second.status_code == 201, second.text
+
+    assert await _forks_list(client) == {
+        "widget-fork": "acme/suite",
+        "widget-fork-fork": "acme/suite",
+    }
+
+
+async def test_a_forks_next_private_version_keeps_its_benchmark(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    """A saved edit stays on the fork's line, so its row still names the benchmark."""
+    parent = await _benchmark_task(session, bundle_storage, tmp_path, "widget")
+    await _publish(session, parent, "acme/suite")
+    forked = await _fork(client, [parent.task_id], new_benchmark=NEW_BENCHMARK)
+    assert forked.status_code == 201, forked.text
+    opened = await client.post(
+        f"/tasks/{forked.json()['forks'][0]['task_id']}/drafts",
+        headers=as_user(FORKER),
+    )
+    assert opened.status_code == 200, opened.text
+    draft = opened.json()
+    written = await client.put(
+        f"/drafts/{draft['draft_id']}/files/instruction.md",
+        json={
+            "content": "Do it better.\n",
+            "expected_revision_id": draft["current"]["revision_id"],
+        },
+        headers=as_user(FORKER),
+    )
+    assert written.status_code == 200, written.text
+    saved = await client.post(
+        f"/drafts/{draft['draft_id']}/versions",
+        json={"expected_revision_id": written.json()["current"]["revision_id"]},
+        headers=as_user(FORKER),
+    )
+    assert saved.status_code == 201, saved.text
+
+    (member,) = await _member_reads(client, forked.json()["benchmark"]["benchmark_id"])
+    assert member["version"] == 2
+    assert member["source_benchmark"] == "acme/suite"
+
+
+async def test_a_task_in_two_publications_names_the_newest(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    """One task row can sit in several publications, and the answer stays stable."""
+    parent = await _benchmark_task(session, bundle_storage, tmp_path, "widget")
+    await _publish(session, parent, "acme/older", age_days=30)
+    await _publish(session, parent, "acme/newer")
+    forked = await _fork(client, [parent.task_id])
+    assert forked.status_code == 201, forked.text
+
+    assert await _forks_list(client) == {"widget-fork": "acme/newer"}
+
+
+async def test_only_a_fork_of_a_published_task_names_a_benchmark(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    """An unpublished parent's fork, and a published task itself, name none."""
+    published = await _benchmark_task(session, bundle_storage, tmp_path, "widget")
+    await _publish(session, published, "acme/suite")
+    unpublished = await _parent(session, bundle_storage, tmp_path, "gadget")
+    forked = await _fork(client, [unpublished.task_id])
+    assert forked.status_code == 201, forked.text
+
+    assert await _forks_list(client) == {"gadget-fork": None}
+    (read,) = await task_reads(session, [published])
+    assert read.source_benchmark is None
+
+
+async def test_a_page_asks_for_lineage_once_and_only_when_it_holds_a_fork(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    """Forks share one lineage query however many there are; other pages send none."""
+    parents = [
+        await _parent(session, bundle_storage, tmp_path, name)
+        for name in ("widget", "gadget")
+    ]
+    for parent in parents:
+        await _publish(session, parent, f"acme/{parent.name}")
+    forked = await _fork(client, [parent.task_id for parent in parents])
+    assert forked.status_code == 201, forked.text
+    forks = [
+        await session.get(Task, read["task_id"]) for read in forked.json()["forks"]
+    ]
+    statements: list[str] = []
+
+    def count(conn, cursor, statement, *args) -> None:
+        """Record each statement the engine sends."""
+        statements.append(statement)
+
+    engine = session.bind.sync_engine
+    sa.event.listen(engine, "before_cursor_execute", count)
+    try:
+        await task_reads(session, parents)
+        assert not [text for text in statements if "fork_lineage" in text]
+        reads = await task_reads(session, forks)
+    finally:
+        sa.event.remove(engine, "before_cursor_execute", count)
+    assert len([text for text in statements if "fork_lineage" in text]) == 1
+    assert {read.source_benchmark for read in reads} == {"acme/widget", "acme/gadget"}

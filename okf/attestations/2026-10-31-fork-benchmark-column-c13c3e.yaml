@@ -1,0 +1,84 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/fork-benchmark-column"
+  at: "2026-10-31T17:05:07Z"
+  kind: reread
+  status: pass
+  method: "Read the new paragraph against attach_source_benchmark in services/task_reads.py, benchmarkColumn in components/task-set-table.tsx and its two callers (custom-benchmark-detail.tsx, tasks/page.tsx), and the six new tests in test_forks_api.py. The rest of the note was not re-read."
+  details: "Fork Benchmark column (2026-10-31): Where it shows gains a paragraph on the Benchmark column on both fork lists and how source_benchmark is derived."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/fork-benchmark-column"
+  at: "2026-10-31T17:05:07Z"
+  kind: reread
+  status: pass
+  method: "Read that sentence against custom-benchmark-detail.tsx's leadingColumns and columns props. The rest of the note was not re-read."
+  details: "Fork Benchmark column (2026-10-31): section 6's list of the custom page's own columns names Benchmark."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fork-benchmark-column"
+  at: "2026-10-31T17:06:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because custom-benchmarks.md, openapi.json, tasks/page.tsx, client.ts or dataset-client.ts changed. Searched each body for TaskRead, task reads, CorpusTask, TaskSetTable, Forks list or table, forked_from_digest, member rows and column claims. The hits describe other fields (run_readiness, taxonomy, the Version column), and 'source benchmark' in task-qa.md is Task QA's own term. These notes were not re-read."
+  details: "TaskRead gains an optional source_benchmark, and CorpusTask its mapping."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/fork-benchmark-column"
+  at: "2026-10-31T17:06:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because custom-benchmarks.md, openapi.json, tasks/page.tsx, client.ts or dataset-client.ts changed. Searched each body for TaskRead, task reads, CorpusTask, TaskSetTable, Forks list or table, forked_from_digest, member rows and column claims. The hits describe other fields (run_readiness, taxonomy, the Version column), and 'source benchmark' in task-qa.md is Task QA's own term. These notes were not re-read."
+  details: "TaskRead gains an optional source_benchmark, and CorpusTask its mapping."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/fork-benchmark-column"
+  at: "2026-10-31T17:06:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because custom-benchmarks.md, openapi.json, tasks/page.tsx, client.ts or dataset-client.ts changed. Searched each body for TaskRead, task reads, CorpusTask, TaskSetTable, Forks list or table, forked_from_digest, member rows and column claims. The hits describe other fields (run_readiness, taxonomy, the Version column), and 'source benchmark' in task-qa.md is Task QA's own term. These notes were not re-read."
+  details: "TaskRead gains an optional source_benchmark, and CorpusTask its mapping."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/fork-benchmark-column"
+  at: "2026-10-31T17:06:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because custom-benchmarks.md, openapi.json, tasks/page.tsx, client.ts or dataset-client.ts changed. Searched each body for TaskRead, task reads, CorpusTask, TaskSetTable, Forks list or table, forked_from_digest, member rows and column claims. The hits describe other fields (run_readiness, taxonomy, the Version column), and 'source benchmark' in task-qa.md is Task QA's own term. These notes were not re-read."
+  details: "TaskRead gains an optional source_benchmark, and CorpusTask its mapping."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/fork-benchmark-column"
+  at: "2026-10-31T17:06:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because custom-benchmarks.md, openapi.json, tasks/page.tsx, client.ts or dataset-client.ts changed. Searched each body for TaskRead, task reads, CorpusTask, TaskSetTable, Forks list or table, forked_from_digest, member rows and column claims. The hits describe other fields (run_readiness, taxonomy, the Version column), and 'source benchmark' in task-qa.md is Task QA's own term. These notes were not re-read."
+  details: "TaskRead gains an optional source_benchmark, and CorpusTask its mapping."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/fork-benchmark-column"
+  at: "2026-10-31T17:06:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because custom-benchmarks.md, openapi.json, tasks/page.tsx, client.ts or dataset-client.ts changed. Searched each body for TaskRead, task reads, CorpusTask, TaskSetTable, Forks list or table, forked_from_digest, member rows and column claims. The hits describe other fields (run_readiness, taxonomy, the Version column), and 'source benchmark' in task-qa.md is Task QA's own term. These notes were not re-read."
+  details: "TaskRead gains an optional source_benchmark, and CorpusTask its mapping."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/fork-benchmark-column"
+  at: "2026-10-31T17:06:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because custom-benchmarks.md, openapi.json, tasks/page.tsx, client.ts or dataset-client.ts changed. Searched each body for TaskRead, task reads, CorpusTask, TaskSetTable, Forks list or table, forked_from_digest, member rows and column claims. The hits describe other fields (run_readiness, taxonomy, the Version column), and 'source benchmark' in task-qa.md is Task QA's own term. These notes were not re-read."
+  details: "TaskRead gains an optional source_benchmark, and CorpusTask its mapping."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/fork-benchmark-column"
+  at: "2026-10-31T17:06:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because custom-benchmarks.md, openapi.json, tasks/page.tsx, client.ts or dataset-client.ts changed. Searched each body for TaskRead, task reads, CorpusTask, TaskSetTable, Forks list or table, forked_from_digest, member rows and column claims. The hits describe other fields (run_readiness, taxonomy, the Version column), and 'source benchmark' in task-qa.md is Task QA's own term. These notes were not re-read."
+  details: "TaskRead gains an optional source_benchmark, and CorpusTask its mapping."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/fork-benchmark-column"
+  at: "2026-10-31T17:06:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because custom-benchmarks.md, openapi.json, tasks/page.tsx, client.ts or dataset-client.ts changed. Searched each body for TaskRead, task reads, CorpusTask, TaskSetTable, Forks list or table, forked_from_digest, member rows and column claims. The hits describe other fields (run_readiness, taxonomy, the Version column), and 'source benchmark' in task-qa.md is Task QA's own term. These notes were not re-read."
+  details: "TaskRead gains an optional source_benchmark, and CorpusTask its mapping."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/fork-benchmark-column"
+  at: "2026-10-31T17:06:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because custom-benchmarks.md, openapi.json, tasks/page.tsx, client.ts or dataset-client.ts changed. Searched each body for TaskRead, task reads, CorpusTask, TaskSetTable, Forks list or table, forked_from_digest, member rows and column claims. The hits describe other fields (run_readiness, taxonomy, the Version column), and 'source benchmark' in task-qa.md is Task QA's own term. These notes were not re-read."
+  details: "TaskRead gains an optional source_benchmark, and CorpusTask its mapping."

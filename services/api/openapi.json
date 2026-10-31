@@ -25995,6 +25995,17 @@
           "run_readiness": {
             "$ref": "#/components/schemas/RunReadinessRead"
           },
+          "source_benchmark": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Benchmark"
+          },
           "state": {
             "$ref": "#/components/schemas/ReviewState"
           },
@@ -26489,6 +26500,17 @@
           },
           "run_readiness": {
             "$ref": "#/components/schemas/RunReadinessRead"
+          },
+          "source_benchmark": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Benchmark"
           },
           "state": {
             "$ref": "#/components/schemas/ReviewState"

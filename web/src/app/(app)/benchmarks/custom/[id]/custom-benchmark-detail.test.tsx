@@ -354,6 +354,20 @@ it("shows why a task version cannot be deleted, and Keep closes it", async () =>
   expect(remove).not.toHaveBeenCalled();
 });
 
+it("names each fork's original benchmark beside the task", async () => {
+  const fork = member(1);
+  serve([{ ...fork, task: { ...fork.task, sourceBenchmark: "acme/suite" } }, member(2)]);
+  renderDetail();
+
+  const header = await screen.findByRole("columnheader", { name: "Benchmark" });
+  const headers = within(header.closest("tr")!).getAllByRole("columnheader");
+  const column = headers.indexOf(header);
+  const row = screen.getByRole("link", { name: /task-1-fork/ }).closest("tr")!;
+  expect(within(row).getAllByRole("cell")[column]).toHaveTextContent("acme/suite");
+  const other = screen.getByRole("link", { name: /task-2-fork/ }).closest("tr")!;
+  expect(within(other).getAllByRole("cell")[column]).toHaveTextContent("—");
+});
+
 it("blocks selecting a member the API reports as unrunnable, with its reason", async () => {
   const blocked = member(1);
   serve([

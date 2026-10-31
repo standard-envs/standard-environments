@@ -1,12 +1,19 @@
-"""Task API responses: taxonomy projection and run readiness, attached in batches."""
+"""Task API responses: taxonomy, run readiness and fork origin, attached in batches."""
 
 from collections.abc import Iterable, Sequence
 from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
-from ge_api.db.tables import Task, TaskTaxonomyAssignment, TaskTaxonomyRegistryTerm
+from ge_api.db.tables import (
+    CanonicalDatasetPublication,
+    CanonicalDatasetTask,
+    Task,
+    TaskTaxonomyAssignment,
+    TaskTaxonomyRegistryTerm,
+)
 from ge_api.schemas import TaskRead, TaskTaxonomyAssignmentRead
 from ge_api.services.run_admission import run_readiness
 from ge_core.task_taxonomy import TAXONOMY_REGISTRY, TaxonomyAxis
@@ -77,15 +84,65 @@ async def attach_run_readiness(
         read.run_readiness = readiness[read.task_id]
 
 
+async def attach_source_benchmark(
+    session: AsyncSession, reads: Sequence[TaskRead]
+) -> None:
+    """Set each fork's `source_benchmark` to the nearest publication up its lineage, in
+    one query. A task in several takes the newest, as `current_publication_ids` does."""
+    parents = {read.forked_from_digest for read in reads if read.forked_from_digest}
+    if not parents:
+        return
+    ancestor = aliased(Task)
+    lineage = (
+        sa.select(
+            Task.digest.label("seed"),
+            Task.task_id,
+            Task.forked_from_digest,
+            sa.literal(0).label("depth"),
+        )
+        .where(Task.digest.in_(parents))
+        .cte("fork_lineage", recursive=True)
+    )
+    lineage = lineage.union_all(
+        sa.select(
+            lineage.c.seed,
+            ancestor.task_id,
+            ancestor.forked_from_digest,
+            lineage.c.depth + 1,
+        ).where(ancestor.digest == lineage.c.forked_from_digest)
+    )
+    rows = await session.execute(
+        sa.select(lineage.c.seed, CanonicalDatasetPublication.name)
+        .select_from(lineage)
+        .join(CanonicalDatasetTask, CanonicalDatasetTask.task_id == lineage.c.task_id)
+        .join(
+            CanonicalDatasetPublication,
+            CanonicalDatasetPublication.dataset_id == CanonicalDatasetTask.dataset_id,
+        )
+        .distinct(lineage.c.seed)
+        .order_by(
+            lineage.c.seed,
+            lineage.c.depth,
+            CanonicalDatasetPublication.created_at.desc(),
+            CanonicalDatasetPublication.dataset_id.desc(),
+        )
+    )
+    names = dict(rows.tuples().all())
+    for read in reads:
+        if read.forked_from_digest is not None:
+            read.source_benchmark = names.get(read.forked_from_digest)
+
+
 async def task_reads(
     session: AsyncSession,
     tasks: Iterable[Task],
 ) -> list[TaskRead]:
-    """Serialize task rows with their controlled taxonomy and run readiness."""
+    """Serialize task rows with their taxonomy, run readiness and fork origin."""
     rows = list(tasks)
     reads = [TaskRead.model_validate(task) for task in rows]
     await attach_task_taxonomy(session, reads)
     await attach_run_readiness(session, rows, reads)
+    await attach_source_benchmark(session, reads)
     return reads
 
 
@@ -96,6 +153,7 @@ async def task_read(session: AsyncSession, task: Task) -> TaskRead:
 
 __all__ = [
     "attach_run_readiness",
+    "attach_source_benchmark",
     "attach_task_taxonomy",
     "task_read",
     "task_reads",

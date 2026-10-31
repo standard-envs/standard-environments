@@ -855,6 +855,19 @@ describe("fetchDatasetLeaderboard", () => {
 });
 
 describe("fetchCorpusTaskPage", () => {
+  it("maps a fork's source benchmark, and null when the API leaves it out", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        json(taskPageWire(2, [taskWire({ source_benchmark: "acme/suite" }), taskWire()])),
+      ),
+    );
+
+    const page = await fetchCorpusTaskPage({ offset: 0, limit: 50 });
+
+    expect(page.items.map((task) => task.sourceBenchmark)).toEqual(["acme/suite", null]);
+  });
+
   /** Keep creator identity independent of the task namespace. */
   it("preserves the API contributor id for author attribution", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json(taskPageWire(1, [

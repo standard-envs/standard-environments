@@ -306,7 +306,7 @@ page offers Open on every member and Fork only where the viewer can write and th
 member read's `can_run` is true, so a View grantee sees no Fork. Each page still loads its
 own rows from its own route and owns its selection, cap, launcher and extra
 columns (the dataset page's graded-run toggle and metadata columns, the custom
-page's `#`, Runs and move/remove controls), so only the rendering is shared. The
+page's `#`, Benchmark, Runs and move/remove controls), so only the rendering is shared. The
 checkbox now sits inside the Task cell on both pages; the custom page's separate
 checkbox column is gone. A row whose task read carries `run_readiness` with
 `runnable: false` shows a "not runnable: <reason>" chip and a disabled checkbox
