@@ -50,6 +50,8 @@ class WorkerSettings(BaseSettings):
     #: Reviewed MCP components mounted into this worker deployment.
     mcp_catalog_root: Path = Field(default_factory=default_mcp_catalog_root)
 
+    # Review: `scores` stays in the default: a laptop's lone worker drains what its
+    # API queues. Production's `worker` names its queues in compose, without this one.
     #: Task queues this process serves (`main`); one process may serve all five.
     serves: list[Literal["shared", "host", "control", "imports", "scores"]] = [
         "shared",
