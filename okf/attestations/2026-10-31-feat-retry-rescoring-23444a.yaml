@@ -1,0 +1,78 @@
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/feat-retry-rescoring"
+  at: "2026-10-31T01:47:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for control_task_queue, import_task_queue, GE_WORKER_SERVES, project_on_commit, project_queued, score_refresh_queue, set_rebuild_starter, TemporalSettings and the container list. The only hits are unrelated: an identity-sync mention, and TM-29 on the import queue, which this change leaves alone. The notes were not re-read in full, and capacity-model's stall text arrives with PR 1323 and is updated once that merges."
+- note: "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md"
+  by: "claude/feat-retry-rescoring"
+  at: "2026-10-31T01:47:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for control_task_queue, import_task_queue, GE_WORKER_SERVES, project_on_commit, project_queued, score_refresh_queue, set_rebuild_starter, TemporalSettings and the container list. The only hits are unrelated: an identity-sync mention, and TM-29 on the import queue, which this change leaves alone. The notes were not re-read in full, and capacity-model's stall text arrives with PR 1323 and is updated once that merges."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/feat-retry-rescoring"
+  at: "2026-10-31T01:47:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for control_task_queue, import_task_queue, GE_WORKER_SERVES, project_on_commit, project_queued, score_refresh_queue, set_rebuild_starter, TemporalSettings and the container list. The only hits are unrelated: an identity-sync mention, and TM-29 on the import queue, which this change leaves alone. The notes were not re-read in full, and capacity-model's stall text arrives with PR 1323 and is updated once that merges."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/feat-retry-rescoring"
+  at: "2026-10-31T01:47:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for control_task_queue, import_task_queue, GE_WORKER_SERVES, project_on_commit, project_queued, score_refresh_queue, set_rebuild_starter, TemporalSettings and the container list. The only hits are unrelated: an identity-sync mention, and TM-29 on the import queue, which this change leaves alone. The notes were not re-read in full, and capacity-model's stall text arrives with PR 1323 and is updated once that merges."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat-retry-rescoring"
+  at: "2026-10-31T01:47:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for control_task_queue, import_task_queue, GE_WORKER_SERVES, project_on_commit, project_queued, score_refresh_queue, set_rebuild_starter, TemporalSettings and the container list. The only hits are unrelated: an identity-sync mention, and TM-29 on the import queue, which this change leaves alone. The notes were not re-read in full, and capacity-model's stall text arrives with PR 1323 and is updated once that merges."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/feat-retry-rescoring"
+  at: "2026-10-31T01:47:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for control_task_queue, import_task_queue, GE_WORKER_SERVES, project_on_commit, project_queued, score_refresh_queue, set_rebuild_starter, TemporalSettings and the container list. The only hits are unrelated: an identity-sync mention, and TM-29 on the import queue, which this change leaves alone. The notes were not re-read in full, and capacity-model's stall text arrives with PR 1323 and is updated once that merges."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/feat-retry-rescoring"
+  at: "2026-10-31T01:47:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for control_task_queue, import_task_queue, GE_WORKER_SERVES, project_on_commit, project_queued, score_refresh_queue, set_rebuild_starter, TemporalSettings and the container list. The only hits are unrelated: an identity-sync mention, and TM-29 on the import queue, which this change leaves alone. The notes were not re-read in full, and capacity-model's stall text arrives with PR 1323 and is updated once that merges."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/feat-retry-rescoring"
+  at: "2026-10-31T01:47:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for control_task_queue, import_task_queue, GE_WORKER_SERVES, project_on_commit, project_queued, score_refresh_queue, set_rebuild_starter, TemporalSettings and the container list. The only hits are unrelated: an identity-sync mention, and TM-29 on the import queue, which this change leaves alone. The notes were not re-read in full, and capacity-model's stall text arrives with PR 1323 and is updated once that merges."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/feat-retry-rescoring"
+  at: "2026-10-31T01:47:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for control_task_queue, import_task_queue, GE_WORKER_SERVES, project_on_commit, project_queued, score_refresh_queue, set_rebuild_starter, TemporalSettings and the container list. The only hits are unrelated: an identity-sync mention, and TM-29 on the import queue, which this change leaves alone. The notes were not re-read in full, and capacity-model's stall text arrives with PR 1323 and is updated once that merges."
+- note: "okf/runbooks/platform-gateway-cloud-run.md"
+  by: "claude/feat-retry-rescoring"
+  at: "2026-10-31T01:47:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for control_task_queue, import_task_queue, GE_WORKER_SERVES, project_on_commit, project_queued, score_refresh_queue, set_rebuild_starter, TemporalSettings and the container list. The only hits are unrelated: an identity-sync mention, and TM-29 on the import queue, which this change leaves alone. The notes were not re-read in full, and capacity-model's stall text arrives with PR 1323 and is updated once that merges."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/feat-retry-rescoring"
+  at: "2026-10-31T01:47:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for control_task_queue, import_task_queue, GE_WORKER_SERVES, project_on_commit, project_queued, score_refresh_queue, set_rebuild_starter, TemporalSettings and the container list. The only hits are unrelated: an identity-sync mention, and TM-29 on the import queue, which this change leaves alone. The notes were not re-read in full, and capacity-model's stall text arrives with PR 1323 and is updated once that merges."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/feat-retry-rescoring"
+  at: "2026-10-31T01:47:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for control_task_queue, import_task_queue, GE_WORKER_SERVES, project_on_commit, project_queued, score_refresh_queue, set_rebuild_starter, TemporalSettings and the container list. The only hits are unrelated: an identity-sync mention, and TM-29 on the import queue, which this change leaves alone. The notes were not re-read in full, and capacity-model's stall text arrives with PR 1323 and is updated once that merges."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/feat-retry-rescoring"
+  at: "2026-10-31T01:47:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for control_task_queue, import_task_queue, GE_WORKER_SERVES, project_on_commit, project_queued, score_refresh_queue, set_rebuild_starter, TemporalSettings and the container list. The only hits are unrelated: an identity-sync mention, and TM-29 on the import queue, which this change leaves alone. The notes were not re-read in full, and capacity-model's stall text arrives with PR 1323 and is updated once that merges."

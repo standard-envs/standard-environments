@@ -38,6 +38,8 @@ async def lifecycle(monkeypatch, tmp_path):
     )
     service = SimpleNamespace(
         publish_runner_policy=AsyncMock(),
+        prepare_runner_images=AsyncMock(),
+        watch_supervisors=Mock(),
         close=AsyncMock(side_effect=lambda: events.append("service closed")),
         _lane_output_storage=object(),
     )
@@ -128,13 +130,16 @@ async def lifecycle(monkeypatch, tmp_path):
         "TaskQaActivities",
     ):
         monkeypatch.setattr(
-            main, name, lambda *_args, **_kwargs: SimpleNamespace(all=lambda: [])
+            main,
+            name,
+            lambda *_args, **_kwargs: SimpleNamespace(all=lambda: [], wake=Mock()),
         )
     monkeypatch.setattr(main, "github_app_config", lambda *_: None)
     monkeypatch.setattr(main, "run_reads", lambda *_: None)
     monkeypatch.setattr(main, "build_plugin_run_deps", AsyncMock())
     monkeypatch.setattr(main, "ensure_schedules", AsyncMock())
     monkeypatch.setattr(main, "_worker", worker)
+    monkeypatch.setattr(main, "_score_worker", worker)
     monkeypatch.setattr(main, "fail_fast", asyncio.Event())
     monkeypatch.setattr(main, "fail_fast_causes", [])
     monkeypatch.setattr(
@@ -306,13 +311,16 @@ async def test_the_control_worker_refreshes_stale_traces_once_at_start(
         await asyncio.gather(running, return_exceptions=True)
 
 
-@pytest.mark.parametrize(("scope", "starts"), [("control", True), ("shared", False)])
-async def test_queued_scores_are_projected_once_per_control_start(
-    lifecycle, scope, starts
+@pytest.mark.parametrize(
+    ("serves", "starts"),
+    [(["scores"], True), (["shared", "scores"], True), (["control"], False)],
+)
+async def test_queued_scores_are_projected_once_by_the_process_serving_scores(
+    lifecycle, serves, starts
 ):
-    """Only the control worker projects queue rows left by a migration or an older
-    release, once as it starts, with its own sessions."""
-    lifecycle.settings.serves = [scope]
+    """Only the process serving `scores` projects queue rows left by a migration or
+    an older release, once as it starts, with its own sessions."""
+    lifecycle.settings.serves = serves
     running = asyncio.create_task(main.run())
     try:
         await asyncio.wait_for(lifecycle.entered.wait(), 2)

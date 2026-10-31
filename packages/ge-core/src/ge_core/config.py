@@ -272,7 +272,11 @@ class TemporalSettings(BaseModel):
                 "run_task_queue": f"{self.run_task_queue}.{deployment}",
                 "control_task_queue": f"{self.control_task_queue}.{deployment}",
                 "import_task_queue": f"{self.import_task_queue}.{deployment}",
+                "score_task_queue": f"{self.score_task_queue}.{deployment}",
                 "dispatcher_workflow_id": f"{self.dispatcher_workflow_id}.{deployment}",
+                "score_drain_workflow_id": (
+                    f"{self.score_drain_workflow_id}.{deployment}"
+                ),
             }
         )
 
@@ -283,9 +287,12 @@ class TemporalSettings(BaseModel):
     control_task_queue: str = "ge-runs-control"
     #: Repository imports, apart from the control queue so they never take its slots.
     import_task_queue: str = "ge-repo-imports"
+    #: The score drain, apart from the control queue so rescoring never starves it.
+    score_task_queue: str = "ge-scores"
     #: Host-lane jobs' queue on this host; unset derives one kept in the work dir.
     local_task_queue: str | None = None
     dispatcher_workflow_id: str = "job-dispatcher"
+    score_drain_workflow_id: str = "score-drain"
     dataset_task_queue: str = "ge-dataset-publish"
     runner_image_task_queue: str = Field(default="ge-runner-images", min_length=1)
     # Off by default: auto image publish runs a dataset's build.sh on the build
@@ -306,30 +313,26 @@ class TemporalSettings(BaseModel):
         return self
 
     @model_validator(mode="after")
-    def _import_queue_is_separate(self) -> TemporalSettings:
-        """Imports get their own queue so they never take another worker's slots."""
-        for name in (
+    def _own_queues_are_separate(self) -> TemporalSettings:
+        """Imports and scores never take another worker's slots, and trusted signing
+        never shares an ordinary activity queue."""
+        shared = (
             "dataset_task_queue",
             "run_task_queue",
             "control_task_queue",
             "local_task_queue",
+        )
+        for queue, others in (
+            ("import_task_queue", shared),
+            ("score_task_queue", (*shared, "import_task_queue")),
+            (
+                "runner_image_task_queue",
+                (*shared, "import_task_queue", "score_task_queue"),
+            ),
         ):
-            if self.import_task_queue == getattr(self, name):
-                raise ValueError(f"import_task_queue must differ from {name}")
-        return self
-
-    @model_validator(mode="after")
-    def _runner_queue_is_separate(self) -> TemporalSettings:
-        """Trusted signing must not share any ordinary activity queue."""
-        for name in (
-            "dataset_task_queue",
-            "run_task_queue",
-            "control_task_queue",
-            "local_task_queue",
-            "import_task_queue",
-        ):
-            if self.runner_image_task_queue == getattr(self, name):
-                raise ValueError(f"runner_image_task_queue must differ from {name}")
+            for name in others:
+                if getattr(self, queue) == getattr(self, name):
+                    raise ValueError(f"{queue} must differ from {name}")
         return self
 
 

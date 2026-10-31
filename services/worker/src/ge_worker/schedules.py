@@ -45,6 +45,8 @@ def housekeeping(settings: WorkerSettings) -> tuple[Sweep, ...]:
         Sweep("credential-refresh", reconcile, "refresh_credentials"),
         Sweep("task-runtime-index", timedelta(minutes=5), "index_task_runtime"),
         Sweep("round-registry", timedelta(minutes=5), "register_completed_rounds"),
+        # The one timer over the score queue: a lost drain start waits for it.
+        Sweep("score-drain-ask", timedelta(minutes=5), "ask_for_score_drain"),
         Sweep(
             "image-build-progress", timedelta(minutes=1), "recover_image_build_progress"
         ),

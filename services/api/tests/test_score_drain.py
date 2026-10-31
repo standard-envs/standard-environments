@@ -1,0 +1,187 @@
+"""A change spanning several families commits with its rows queued and asks for one
+drain, and the drain writes the scores the commit would have written."""
+
+import asyncio
+
+import pytest
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import async_sessionmaker
+from test_custom_benchmark_rounds_api import OWNER, _benchmark, _group, _trial
+
+from ge_api.db.tables import JobSubmission, ScoreRefreshQueue, TrialOutcome, User
+from ge_api.services import score_projection
+from ge_api.services.score_drain import request_score_drain, set_score_drain_starter
+from ge_api.services.score_projection import (
+    drain_queued,
+    project_queued,
+    projection_differences,
+    queue_waits,
+)
+from ge_core.ports.identity import Role
+
+
+@pytest.fixture
+async def world(isolated_engine):
+    """Committed users, a two-task benchmark and its group, with nothing queued."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as seed:
+        seed.add(User(user_id=OWNER, role=Role.CONTRIBUTOR, display_name="Owner"))
+        await seed.flush()
+        benchmark, tasks = await _benchmark(seed, 2)
+        group = await _group(seed, benchmark, tasks)
+        await seed.commit()
+    return factory, tasks, group
+
+
+@pytest.fixture
+async def asks():
+    """Count drain starts; naming a starter is what lets a commit leave rows queued."""
+    started: list[int] = []
+
+    async def start() -> None:
+        """Record one start."""
+        started.append(1)
+
+    set_score_drain_starter(start)
+    yield started
+    set_score_drain_starter(None)
+
+
+async def _write_both(factory, tasks, group):
+    """One transaction writing a graded run in each of the two families."""
+    async with factory() as writer:
+        first = await _trial(writer, group, tasks[0], reward=0.3)
+        second = await _trial(writer, group, tasks[1], reward=0.6)
+        await writer.commit()
+    await asyncio.sleep(0)
+    return first, second
+
+
+async def _outcomes(factory, runs):
+    """The stored outcome rows of these (job, trial) pairs."""
+    async with factory() as check:
+        return (
+            await check.scalars(
+                sa.select(TrialOutcome).where(
+                    TrialOutcome.trial_id.in_([trial.trial_id for _, trial in runs])
+                )
+            )
+        ).all()
+
+
+async def _queue(factory):
+    """Every row left in the score queue."""
+    async with factory() as check:
+        return (await check.scalars(sa.select(ScoreRefreshQueue))).all()
+
+
+async def test_a_change_to_several_families_leaves_its_rows_for_one_drain(world, asks):
+    """The commit writes no score, keeps its queue rows and asks for one drain."""
+    factory, tasks, group = world
+
+    runs = await _write_both(factory, tasks, group)
+
+    assert await _outcomes(factory, runs) == []
+    assert await queue_waits(factory)
+    assert asks == [1]
+
+
+async def test_the_drain_writes_the_scores_the_commit_would_have(world, asks):
+    """Every family projects one per commit, and a fresh projection finds no drift."""
+    factory, tasks, group = world
+    runs = await _write_both(factory, tasks, group)
+
+    assert await drain_queued(factory) == 2
+
+    stored = await _outcomes(factory, runs)
+    assert sorted(row.score_reward for row in stored) == [0.3, 0.6]
+    assert not await queue_waits(factory)
+    async with factory() as check:
+        differences, skipped = await projection_differences(
+            check, [(task.org, task.name) for task in tasks]
+        )
+    assert differences == [] and skipped == 0
+
+
+async def test_a_change_to_one_family_still_projects_in_its_commit(world, asks):
+    """A single family's score lands with its write, as every grade does."""
+    factory, tasks, group = world
+    async with factory() as writer:
+        run = await _trial(writer, group, tasks[0], reward=0.4)
+        await writer.commit()
+
+    stored = await _outcomes(factory, [run])
+    assert [row.score_reward for row in stored] == [0.4]
+    assert await _queue(factory) == [] and asks == []
+
+
+async def test_a_process_with_no_drain_projects_every_family_in_its_commit(world):
+    """A migration or script has no starter, so nothing waits for a drain it lacks."""
+    factory, tasks, group = world
+
+    runs = await _write_both(factory, tasks, group)
+
+    assert len(await _outcomes(factory, runs)) == 2
+    assert await _queue(factory) == []
+
+
+async def test_a_removal_across_families_projects_in_its_commit(world, asks):
+    """A purge hides results, so it never waits for the drain."""
+    factory, tasks, group = world
+    runs = await _write_both(factory, tasks, group)
+    await drain_queued(factory)
+    asks.clear()
+
+    async with factory() as writer:
+        await writer.execute(
+            sa.update(JobSubmission)
+            .where(JobSubmission.job_id.in_([job.job_id for job, _ in runs]))
+            .values(purged_at=sa.func.now())
+        )
+        await writer.commit()
+
+    assert await _queue(factory) == [] and asks == []
+    assert not any(row.eligible for row in await _outcomes(factory, runs))
+
+
+async def test_a_rolled_back_transaction_asks_for_nothing(world, asks):
+    """An ask made before a rollback does not survive into the session's next commit."""
+    factory, _tasks, _group_row = world
+    async with factory() as writer:
+        await writer.execute(sa.select(1))
+        request_score_drain(writer)
+        await writer.rollback()
+        await writer.execute(sa.select(1))
+        await writer.commit()
+    await asyncio.sleep(0)
+
+    assert asks == []
+
+
+async def test_a_failed_family_keeps_its_row_and_ends_the_drain(
+    world, asks, monkeypatch
+):
+    """The drain marks the family stale and stops asking; the next start retries it."""
+    factory, tasks, group = world
+    runs = await _write_both(factory, tasks, group)
+    real = score_projection.project_family
+
+    async def fails_once(session, org, name, jobs):
+        """Refuse the first family and project the other."""
+        if name == tasks[0].name:
+            raise RuntimeError("projection refused")
+        await real(session, org, name, jobs)
+
+    monkeypatch.setattr(score_projection, "project_family", fails_once)
+
+    assert await drain_queued(factory) == 1
+    rows = await _queue(factory)
+    assert {row.task_name for row in rows} == {tasks[0].name}
+    assert all(row.failed_at is not None for row in rows)
+    assert not await queue_waits(factory)
+    assert await drain_queued(factory) == 0
+
+    monkeypatch.setattr(score_projection, "project_family", real)
+    assert await project_queued(factory) == 1
+    assert await _queue(factory) == []
+    assert len(await _outcomes(factory, runs)) == 2
