@@ -101,7 +101,7 @@ Ready collection versions use the existing text field with a tagged context revi
 The parent ID permits A-to-B-to-A credential cycles without selecting an old collection.
 The digest uses stable source coordinates and opaque certificates, not new sample IDs.
 One shared SQL selector chooses the latest code-compatible collection for each group/task;
-Detail, readiness, history, document checks and worker selection use that collection ID.
+detail, readiness, history, document checks and worker selection use that collection ID.
 Listings read database metadata and do not fetch vault material.
 
 When code policy or available live material changes, explicit preparation creates a new

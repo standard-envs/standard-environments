@@ -1,0 +1,84 @@
+- note: "okf/architectures/repository-human-review.md"
+  by: "codex/repo-preference-ui-r6-worker"
+  at: "2026-10-31T05:53:48Z"
+  kind: reread
+  status: warning
+  method: "Compared only the new worker-integration passages with the 99f75967a source diff: JobService forwards its existing secret store, prepare_reviews forwards it to canonical preparation, and the shared latest-compatible selector skips tagged ready displays for both finish events and repair. Read the three new tests and linked sample fixture plus preserved assertion audit. The remainder of each note was not reread. No after-source runtime, hosted import, browser, provider, database acceptance or new trial is claimed."
+  details: "Automatic worker preparation shares credential resolution and collection selection with the API. Runtime verification of these changes is pending; all prior source boundaries and stopped or excluded runs remain unchanged."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "codex/repo-preference-ui-r6-worker"
+  at: "2026-10-31T05:53:48Z"
+  kind: reread
+  status: warning
+  method: "Compared only the new worker-integration passages with the 99f75967a source diff: JobService forwards its existing secret store, prepare_reviews forwards it to canonical preparation, and the shared latest-compatible selector skips tagged ready displays for both finish events and repair. Read the three new tests and linked sample fixture plus preserved assertion audit. The remainder of each note was not reread. No after-source runtime, hosted import, browser, provider, database acceptance or new trial is claimed."
+  details: "Automatic worker preparation shares credential resolution and collection selection with the API. Runtime verification of these changes is pending; all prior source boundaries and stopped or excluded runs remain unchanged."
+- note: "okf/runbooks/repository-human-review.md"
+  by: "codex/repo-preference-ui-r6-worker"
+  at: "2026-10-31T05:53:48Z"
+  kind: reread
+  status: warning
+  method: "Compared only the new worker-integration passages with the 99f75967a source diff: JobService forwards its existing secret store, prepare_reviews forwards it to canonical preparation, and the shared latest-compatible selector skips tagged ready displays for both finish events and repair. Read the three new tests and linked sample fixture plus preserved assertion audit. The remainder of each note was not reread. No after-source runtime, hosted import, browser, provider, database acceptance or new trial is claimed."
+  details: "Automatic worker preparation shares credential resolution and collection selection with the API. Runtime verification of these changes is pending; all prior source boundaries and stopped or excluded runs remain unchanged."
+- note: "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md"
+  by: "codex/repo-preference-ui-r6-worker"
+  at: "2026-10-31T05:53:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Dependency only for the one added secrets forwarding argument in JobService.prepare_human_reviews. Read that source diff and its canonical review caller; searched the nine note bodies after frontmatter for human.review, prepare_human_reviews, prepare_reviews, secret.store, credential and repair. No whole-note reread or claim about gateway, refresh, submission, scoring or authoring behavior is made."
+  details: "No behavior outside automatic human-review preparation changed. The repository-human-review, human-review-artifacts and human-review runbook passages describe the implementation; other worker service dependencies retain their existing contracts."
+- note: "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
+  by: "codex/repo-preference-ui-r6-worker"
+  at: "2026-10-31T05:53:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Dependency only for the one added secrets forwarding argument in JobService.prepare_human_reviews. Read that source diff and its canonical review caller; searched the nine note bodies after frontmatter for human.review, prepare_human_reviews, prepare_reviews, secret.store, credential and repair. No whole-note reread or claim about gateway, refresh, submission, scoring or authoring behavior is made."
+  details: "No behavior outside automatic human-review preparation changed. The repository-human-review, human-review-artifacts and human-review runbook passages describe the implementation; other worker service dependencies retain their existing contracts."
+- note: "okf/architectures/auth-byok-run-security-spec.md"
+  by: "codex/repo-preference-ui-r6-worker"
+  at: "2026-10-31T05:53:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Dependency only for the one added secrets forwarding argument in JobService.prepare_human_reviews. Read that source diff and its canonical review caller; searched the nine note bodies after frontmatter for human.review, prepare_human_reviews, prepare_reviews, secret.store, credential and repair. No whole-note reread or claim about gateway, refresh, submission, scoring or authoring behavior is made."
+  details: "No behavior outside automatic human-review preparation changed. The repository-human-review, human-review-artifacts and human-review runbook passages describe the implementation; other worker service dependencies retain their existing contracts."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "codex/repo-preference-ui-r6-worker"
+  at: "2026-10-31T05:53:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Dependency only for the one added secrets forwarding argument in JobService.prepare_human_reviews. Read that source diff and its canonical review caller; searched the nine note bodies after frontmatter for human.review, prepare_human_reviews, prepare_reviews, secret.store, credential and repair. No whole-note reread or claim about gateway, refresh, submission, scoring or authoring behavior is made."
+  details: "No behavior outside automatic human-review preparation changed. The repository-human-review, human-review-artifacts and human-review runbook passages describe the implementation; other worker service dependencies retain their existing contracts."
+- note: "okf/architectures/platform-gateway.md"
+  by: "codex/repo-preference-ui-r6-worker"
+  at: "2026-10-31T05:53:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Dependency only for the one added secrets forwarding argument in JobService.prepare_human_reviews. Read that source diff and its canonical review caller; searched the nine note bodies after frontmatter for human.review, prepare_human_reviews, prepare_reviews, secret.store, credential and repair. No whole-note reread or claim about gateway, refresh, submission, scoring or authoring behavior is made."
+  details: "No behavior outside automatic human-review preparation changed. The repository-human-review, human-review-artifacts and human-review runbook passages describe the implementation; other worker service dependencies retain their existing contracts."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/repo-preference-ui-r6-worker"
+  at: "2026-10-31T05:53:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Dependency only for the one added secrets forwarding argument in JobService.prepare_human_reviews. Read that source diff and its canonical review caller; searched the nine note bodies after frontmatter for human.review, prepare_human_reviews, prepare_reviews, secret.store, credential and repair. No whole-note reread or claim about gateway, refresh, submission, scoring or authoring behavior is made."
+  details: "No behavior outside automatic human-review preparation changed. The repository-human-review, human-review-artifacts and human-review runbook passages describe the implementation; other worker service dependencies retain their existing contracts."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/repo-preference-ui-r6-worker"
+  at: "2026-10-31T05:53:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Dependency only for the one added secrets forwarding argument in JobService.prepare_human_reviews. Read that source diff and its canonical review caller; searched the nine note bodies after frontmatter for human.review, prepare_human_reviews, prepare_reviews, secret.store, credential and repair. No whole-note reread or claim about gateway, refresh, submission, scoring or authoring behavior is made."
+  details: "No behavior outside automatic human-review preparation changed. The repository-human-review, human-review-artifacts and human-review runbook passages describe the implementation; other worker service dependencies retain their existing contracts."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/repo-preference-ui-r6-worker"
+  at: "2026-10-31T05:53:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Dependency only for the one added secrets forwarding argument in JobService.prepare_human_reviews. Read that source diff and its canonical review caller; searched the nine note bodies after frontmatter for human.review, prepare_human_reviews, prepare_reviews, secret.store, credential and repair. No whole-note reread or claim about gateway, refresh, submission, scoring or authoring behavior is made."
+  details: "No behavior outside automatic human-review preparation changed. The repository-human-review, human-review-artifacts and human-review runbook passages describe the implementation; other worker service dependencies retain their existing contracts."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/repo-preference-ui-r6-worker"
+  at: "2026-10-31T05:53:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Dependency only for the one added secrets forwarding argument in JobService.prepare_human_reviews. Read that source diff and its canonical review caller; searched the nine note bodies after frontmatter for human.review, prepare_human_reviews, prepare_reviews, secret.store, credential and repair. No whole-note reread or claim about gateway, refresh, submission, scoring or authoring behavior is made."
+  details: "No behavior outside automatic human-review preparation changed. The repository-human-review, human-review-artifacts and human-review runbook passages describe the implementation; other worker service dependencies retain their existing contracts."
