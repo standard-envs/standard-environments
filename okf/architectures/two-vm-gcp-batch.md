@@ -774,9 +774,9 @@ the handle carries what the worker cannot learn from a message: `RunHandle.next_
 (`GcpBatchRunner._next_look`) is the earliest of the quota-hold ceiling or placement budget
 and the SCHEDULED placement timeout, None once RUNNING or held for preparation, and the
 worker stores it as the row's `due_at`. `RunHandle.placement_held` marks a phase holding no
-live Batch job, waiting for capacity or a runner image, including a zone hop that keeps the
-cancelled job's name while `runner_preparation_held_at` is set; no event can wake such a phase,
-so the `held_heads` sweep retries it. `PhaseRecord.events_seen` counts the status events `_merge_view` has
+live Batch job, waiting for capacity or a runner image, including a zone hop that still carries
+its ended job's name until the next job exists; no event can wake such a phase, so the
+`held_heads` sweep retries it. `PhaseRecord.events_seen` counts the status events `_merge_view` has
 read, and `batch_views()` with `batch_look(external_ref, views, settled)` reports a job whose
 listing shows events its handle has not seen, which the batch status sweep and the reconcile
 use to wake its row (`temporal-orchestration.md`, Schedules).
