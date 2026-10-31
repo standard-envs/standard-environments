@@ -1,0 +1,73 @@
+- note: "okf/architectures/task-qa.md"
+  by: "claude/fix-builder-skill-wording"
+  at: "2026-10-31T19:30:39Z"
+  kind: reread
+  status: pass
+  method: "Read the credential paragraph against the launch code in ge_worker.task_qa and ge_worker.plugin_runs, and test_a_launch_records_that_the_conversation_used_its_key and test_a_launch_records_that_the_run_used_its_key red then green. The rest of the note was not re-read."
+  details: "A conversation's launch and a plugin run's launch now set the credential's last_used_at; the credential paragraph says so."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/fix-builder-skill-wording"
+  at: "2026-10-31T19:30:40Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because ge_worker.task_qa and ge_worker.plugin_runs set last_used_at at launch. Searched the body for last_used, task_qa, plugin_runs and credential; the matching passages cover run dispatch and credential cleanup, which did not change. The note was not re-read."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/fix-builder-skill-wording"
+  at: "2026-10-31T19:30:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because schema_revision.ALEMBIC_HEAD moved for repo_imports.allow_globs, and skill2env-authoring also through security-threat-model's scan row. Searched each body for the old head value, ALEMBIC_HEAD, schema_revision and '[scan] allow'; none states the head value or the allow rule. The notes were not re-read."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/fix-builder-skill-wording"
+  at: "2026-10-31T19:30:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because schema_revision.ALEMBIC_HEAD moved for repo_imports.allow_globs, and skill2env-authoring also through security-threat-model's scan row. Searched each body for the old head value, ALEMBIC_HEAD, schema_revision and '[scan] allow'; none states the head value or the allow rule. The notes were not re-read."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "claude/fix-builder-skill-wording"
+  at: "2026-10-31T19:30:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because schema_revision.ALEMBIC_HEAD moved for repo_imports.allow_globs, and skill2env-authoring also through security-threat-model's scan row. Searched each body for the old head value, ALEMBIC_HEAD, schema_revision and '[scan] allow'; none states the head value or the allow rule. The notes were not re-read."
+- note: "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
+  by: "claude/fix-builder-skill-wording"
+  at: "2026-10-31T19:30:42Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because the docstring of credentials.resolve_for_run now lists the plugin launches as stamping last_used_at themselves; no code in credentials.py changed. Searched each body for last_used and resolve_for_run; the two resolve_for_run passages, in run-submission and oidc-byok-vaulting, describe behaviour this change leaves alone. The notes were not re-read."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/fix-builder-skill-wording"
+  at: "2026-10-31T19:30:42Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because the docstring of credentials.resolve_for_run now lists the plugin launches as stamping last_used_at themselves; no code in credentials.py changed. Searched each body for last_used and resolve_for_run; the two resolve_for_run passages, in run-submission and oidc-byok-vaulting, describe behaviour this change leaves alone. The notes were not re-read."
+- note: "okf/architectures/auth-byok-run-security-spec.md"
+  by: "claude/fix-builder-skill-wording"
+  at: "2026-10-31T19:30:42Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because the docstring of credentials.resolve_for_run now lists the plugin launches as stamping last_used_at themselves; no code in credentials.py changed. Searched each body for last_used and resolve_for_run; the two resolve_for_run passages, in run-submission and oidc-byok-vaulting, describe behaviour this change leaves alone. The notes were not re-read."
+- note: "okf/architectures/auth-byok-spec-review.md"
+  by: "claude/fix-builder-skill-wording"
+  at: "2026-10-31T19:30:42Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because the docstring of credentials.resolve_for_run now lists the plugin launches as stamping last_used_at themselves; no code in credentials.py changed. Searched each body for last_used and resolve_for_run; the two resolve_for_run passages, in run-submission and oidc-byok-vaulting, describe behaviour this change leaves alone. The notes were not re-read."
+- note: "okf/architectures/auth-byok-user-flows.md"
+  by: "claude/fix-builder-skill-wording"
+  at: "2026-10-31T19:30:42Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because the docstring of credentials.resolve_for_run now lists the plugin launches as stamping last_used_at themselves; no code in credentials.py changed. Searched each body for last_used and resolve_for_run; the two resolve_for_run passages, in run-submission and oidc-byok-vaulting, describe behaviour this change leaves alone. The notes were not re-read."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/fix-builder-skill-wording"
+  at: "2026-10-31T19:30:42Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because the docstring of credentials.resolve_for_run now lists the plugin launches as stamping last_used_at themselves; no code in credentials.py changed. Searched each body for last_used and resolve_for_run; the two resolve_for_run passages, in run-submission and oidc-byok-vaulting, describe behaviour this change leaves alone. The notes were not re-read."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/fix-builder-skill-wording"
+  at: "2026-10-31T19:30:42Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because the docstring of credentials.resolve_for_run now lists the plugin launches as stamping last_used_at themselves; no code in credentials.py changed. Searched each body for last_used and resolve_for_run; the two resolve_for_run passages, in run-submission and oidc-byok-vaulting, describe behaviour this change leaves alone. The notes were not re-read."

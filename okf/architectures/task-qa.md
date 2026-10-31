@@ -612,7 +612,8 @@ Claude subscription refresh is not implemented because the credential vault stor
 an access token, not a refresh bundle. Workers refresh only provider/kind pairs in
 `credentials.REFRESHABLE`, each with its provider's `preflight_lead`, so raw Claude tokens
 are launched without a Codex refresh. The session's secret holds `credential.agent_secret`'s
-value, which for its three CLIs is the stored secret unchanged.
+value, which for its three CLIs is the stored secret unchanged. A conversation's launch and a
+plugin run's launch each set the credential's `last_used_at`, so Settings shows the key's use.
 Antigravity 1.4.2 uses native stream input, incremental step text and SIGINT to stop
 a turn. Its custom primary agent has no built-in tools and enables only the GE MCP
 server. A PreToolUse hook denies every other native tool, server or tool name; the
