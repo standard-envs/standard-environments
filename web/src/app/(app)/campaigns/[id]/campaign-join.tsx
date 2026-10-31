@@ -1,0 +1,122 @@
+"use client";
+
+import { useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
+
+import { BenchmarkRunLauncher } from "@/app/(app)/runs/benchmark-run-launcher";
+import { CampaignRangeFields } from "@/components/campaign-board/range-fields";
+import { Button } from "@/components/ui/button";
+import { launchCampaignRange, type Campaign, type CampaignTask } from "@/data/campaigns-client";
+import { campaignKeys } from "@/data/campaigns-hooks";
+import { cancelRunGroup, datasetSource } from "@/data/run-groups-client";
+import { openInRange, type CampaignRange } from "@/lib/campaign-range";
+
+/** What every contributor agrees to by launching; the form says so before they do. */
+export const PUBLIC_NAME_NOTE =
+  "Your display name, these tasks' transcripts and their scores are public to every signed-in user. Your email never is.";
+
+/** The range form, the locked launcher, and handing back tasks that have not started. */
+export function CampaignJoin({
+  campaign,
+  tiles,
+  range,
+  onRange,
+  devUserId,
+}: {
+  campaign: Campaign;
+  tiles: readonly CampaignTask[];
+  range: CampaignRange;
+  onRange: (range: CampaignRange) => void;
+  devUserId: string;
+}) {
+  const queryClient = useQueryClient();
+  const [launching, setLaunching] = useState(false);
+  const [claimed, setClaimed] = useState<number | null>(null);
+  const [giveBackError, setGiveBackError] = useState<string | null>(null);
+  const [givingBack, setGivingBack] = useState(false);
+  const { campaignId, setup, taskTotal, viewerRef, viewerGroupIds } = campaign;
+  const waiting = tiles.filter((tile) => tile.contributorRef === viewerRef && tile.state === "claimed").length;
+  const open = openInRange(tiles, range);
+
+  /** Bring this viewer's own fields and the stored tiles up to date. */
+  function refresh() {
+    return queryClient.invalidateQueries({ queryKey: campaignKeys.detail(devUserId, campaignId) });
+  }
+
+  /** Cancel the viewer's groups: started tasks finish, the rest go back to open. */
+  async function giveBack() {
+    setGivingBack(true);
+    setGiveBackError(null);
+    try {
+      await Promise.all(viewerGroupIds.map((groupId) => cancelRunGroup(groupId)));
+      await refresh();
+    } catch (cause) {
+      setGiveBackError(cause instanceof Error ? cause.message : "Those tasks could not be given back.");
+    } finally {
+      setGivingBack(false);
+    }
+  }
+
+  return (
+    <section aria-label="Join this campaign" className="rounded-lg border border-border-soft bg-panel p-4">
+      <div className="mb-3 flex items-baseline justify-between gap-3">
+        <h2 className="section-label">Join this campaign</h2>
+        {launching ? (
+          <Button type="button" variant="ghost" size="sm" onClick={() => setLaunching(false)}>Close</Button>
+        ) : null}
+      </div>
+      <CampaignRangeFields range={range} taskTotal={taskTotal} tiles={tiles} onChange={onRange} />
+      {claimed !== null ? (
+        <p role="status" className="mt-3 font-mono text-[11px] text-ok">
+          {claimed} {claimed === 1 ? "task" : "tasks"} claimed.
+        </p>
+      ) : null}
+      {waiting > 0 ? (
+        <p className="mt-3 flex flex-wrap items-center gap-3 font-mono text-[11px] text-muted">
+          You have {waiting} {waiting === 1 ? "task" : "tasks"} that {waiting === 1 ? "has" : "have"} not started.
+          <Button type="button" variant="ghost" size="sm" disabled={givingBack} onClick={() => void giveBack()}>
+            Give them back
+          </Button>
+        </p>
+      ) : null}
+      {giveBackError ? <p role="alert" className="mt-2 font-mono text-[11px] text-err">{giveBackError}</p> : null}
+      {setup === null ? null : launching ? (
+        <div className="mt-4">
+          <BenchmarkRunLauncher
+            source={datasetSource(campaign.datasetId)}
+            devUserId={devUserId}
+            taskSelection={{ mode: "all" }}
+            selectedTaskCount={open}
+            totalTaskCount={taskTotal}
+            resultKey={`${range.first}-${range.last}`}
+            campaign={{
+              setup,
+              action: "Join campaign",
+              intent: `join:${campaignId}:${range.first}-${range.last}`,
+              notice: PUBLIC_NAME_NOTE,
+              submit: async (run, key) => {
+                const result = await launchCampaignRange({
+                  target: { campaignId },
+                  fromOrdinal: range.first - 1,
+                  toOrdinal: range.last - 1,
+                  idempotencyKey: key,
+                  run,
+                });
+                setClaimed(result.claimed);
+                setLaunching(false);
+                await refresh();
+              },
+            }}
+          />
+        </div>
+      ) : (
+        <div className="mt-4">
+          <Button type="button" variant="primary" disabled={open === 0} onClick={() => setLaunching(true)}>
+            Set up my run
+          </Button>
+          <p className="mt-2 max-w-xl font-mono text-[11px] text-muted">{PUBLIC_NAME_NOTE}</p>
+        </div>
+      )}
+    </section>
+  );
+}

@@ -1,0 +1,111 @@
+"use client";
+
+import { useQueryClient } from "@tanstack/react-query";
+import { useRouter } from "next/navigation";
+import { useState } from "react";
+
+import { CampaignRangeFields } from "@/components/campaign-board/range-fields";
+import { Button } from "@/components/ui/button";
+import { CampaignDuplicateError, launchCampaignRange } from "@/data/campaigns-client";
+import { campaignKeys } from "@/data/campaigns-hooks";
+import type { DatasetSummary } from "@/data/dataset-client";
+import { datasetSource, type SubmitRunGroupInput } from "@/data/run-groups-client";
+import { prettyBenchmarkName } from "@/lib/benchmark-name";
+import type { CampaignRange } from "@/lib/campaign-range";
+
+import { PUBLIC_NAME_NOTE } from "../campaigns/[id]/campaign-join";
+import { BenchmarkRunLauncher } from "../runs/benchmark-run-launcher";
+
+/** No campaign exists yet, so every task is open. */
+const NOTHING_HELD: readonly { ordinal: number; state: string }[] = [];
+
+/** Picks a public benchmark and launches the starter's range as a new campaign. */
+export function CampaignStart({
+  benchmarks,
+  devUserId,
+  initialDatasetId,
+  onClose,
+}: {
+  benchmarks: readonly DatasetSummary[];
+  devUserId: string;
+  initialDatasetId: string;
+  onClose: () => void;
+}) {
+  const router = useRouter();
+  const queryClient = useQueryClient();
+  const [datasetId, setDatasetId] = useState(initialDatasetId);
+  const benchmark = benchmarks.find((row) => row.id === datasetId);
+  const taskTotal = benchmark?.taskCount ?? 0;
+  const [picked, setPicked] = useState<CampaignRange | null>(null);
+  const range = picked ?? { first: 1, last: Math.max(taskTotal, 1) };
+
+  /** Launch the range; a duplicate lands on the open campaign, saying what differs. */
+  async function submit(run: SubmitRunGroupInput["run"], key: string) {
+    try {
+      const { campaignId } = await launchCampaignRange({
+        target: { datasetId },
+        fromOrdinal: range.first - 1,
+        toOrdinal: range.last - 1,
+        idempotencyKey: key,
+        run,
+      });
+      await queryClient.invalidateQueries({ queryKey: campaignKeys.all(devUserId) });
+      router.push(`/campaigns/${campaignId}`);
+    } catch (cause) {
+      if (!(cause instanceof CampaignDuplicateError)) throw cause;
+      router.push(`/campaigns/${cause.campaignId}?duplicate=${cause.differences.join(",")}`);
+    }
+  }
+
+  return (
+    <section aria-label="Start A Campaign" className="mt-4 rounded-lg border border-border-soft bg-panel p-4">
+      <div className="mb-3 flex items-baseline justify-between gap-3">
+        <h2 className="section-label">Start A Campaign</h2>
+        <Button type="button" variant="ghost" size="sm" onClick={onClose}>Close</Button>
+      </div>
+      <p className="mb-3 max-w-2xl text-[13px] leading-relaxed text-muted">
+        A campaign splits one public benchmark across everyone who joins. Each person runs a range of
+        tasks on their own API key or sign-in, and the finished campaign goes on the leaderboard.
+      </p>
+      <label className="mb-3 grid max-w-md gap-1 font-mono text-[10.5px] text-faint">
+        Benchmark
+        <select
+          className="input"
+          value={datasetId}
+          onChange={(event) => {
+            setDatasetId(event.target.value);
+            setPicked(null);
+          }}
+        >
+          <option value="">Choose a benchmark…</option>
+          {benchmarks.map((row) => (
+            <option key={row.id} value={row.id}>{prettyBenchmarkName(row)} · {row.taskCount} tasks</option>
+          ))}
+        </select>
+      </label>
+      {benchmark ? (
+        <>
+          <CampaignRangeFields range={range} taskTotal={taskTotal} tiles={NOTHING_HELD} onChange={setPicked} />
+          <div className="mt-4">
+            <BenchmarkRunLauncher
+              key={datasetId}
+              source={datasetSource(datasetId)}
+              devUserId={devUserId}
+              taskSelection={{ mode: "all" }}
+              selectedTaskCount={range.last - range.first + 1}
+              totalTaskCount={taskTotal}
+              resultKey={`${range.first}-${range.last}`}
+              campaign={{
+                setup: null,
+                action: "Start campaign",
+                intent: `start:${datasetId}:${range.first}-${range.last}`,
+                notice: PUBLIC_NAME_NOTE,
+                submit,
+              }}
+            />
+          </div>
+        </>
+      ) : null}
+    </section>
+  );
+}

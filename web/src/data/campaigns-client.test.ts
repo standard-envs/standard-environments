@@ -1,0 +1,217 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import {
+  CampaignDuplicateError,
+  CampaignRangeError,
+  fetchCampaign,
+  fetchCampaignTasks,
+  launchCampaignRange,
+} from "./campaigns-client";
+
+const CAMPAIGN = "11111111-1111-4111-8111-111111111111";
+const GROUP = "22222222-2222-4222-8222-222222222222";
+const DATASET = "33333333-3333-4333-8333-333333333333";
+const TASK = "44444444-4444-4444-8444-444444444444";
+const RUN = { agents: ["codex"], nAttempts: 1, sandbox: "docker" };
+
+/** The body each stubbed post received. */
+function bodies(fetcher: ReturnType<typeof vi.fn>): Record<string, unknown>[] {
+  return fetcher.mock.calls.map((call) => JSON.parse(String((call[1] as RequestInit).body)));
+}
+
+/** A launch route that claims up to 500 tasks from each piece's first ordinal. */
+function claimingFetch() {
+  return vi.fn(async (_url: string, init: RequestInit) => {
+    const body = JSON.parse(String(init.body)) as { from_ordinal: number; to_ordinal: number };
+    const last = Math.min(body.from_ordinal + 499, body.to_ordinal);
+    return Response.json(
+      { campaign_id: CAMPAIGN, group_id: GROUP, claimed: last - body.from_ordinal + 1, last_ordinal: last },
+      { status: 202 },
+    );
+  });
+}
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe("launchCampaignRange", () => {
+  it("posts a 1,200-task range as three joins under one key per piece", async () => {
+    const fetcher = claimingFetch();
+    vi.stubGlobal("fetch", fetcher);
+
+    const result = await launchCampaignRange({
+      target: { campaignId: CAMPAIGN },
+      fromOrdinal: 0,
+      toOrdinal: 1199,
+      idempotencyKey: "key",
+      run: RUN,
+    });
+
+    expect(result).toEqual({ campaignId: CAMPAIGN, claimed: 1200 });
+    expect(fetcher.mock.calls.map((call) => call[0])).toEqual(Array(3).fill(`/api/ge/campaigns/${CAMPAIGN}/joins`));
+    expect(bodies(fetcher).map(({ from_ordinal, to_ordinal, idempotency_key }) => [from_ordinal, to_ordinal, idempotency_key])).toEqual([
+      [0, 1199, "key:0"],
+      [500, 1199, "key:1"],
+      [1000, 1199, "key:2"],
+    ]);
+  });
+
+  it("starts with the first piece and joins with the rest", async () => {
+    const fetcher = claimingFetch();
+    vi.stubGlobal("fetch", fetcher);
+
+    await launchCampaignRange({
+      target: { datasetId: DATASET },
+      fromOrdinal: 0,
+      toOrdinal: 599,
+      idempotencyKey: "key",
+      run: RUN,
+    });
+
+    expect(fetcher.mock.calls.map((call) => call[0])).toEqual([
+      "/api/ge/campaigns",
+      `/api/ge/campaigns/${CAMPAIGN}/joins`,
+    ]);
+    expect(bodies(fetcher)[0]).toMatchObject({ dataset_id: DATASET, from_ordinal: 0 });
+  });
+
+  it("reports how far a range got when the next piece is refused", async () => {
+    const claims = claimingFetch();
+    const fetcher = vi.fn(async (url: string, init: RequestInit) =>
+      fetcher.mock.calls.length === 1
+        ? claims(url, init)
+        : Response.json({ detail: "no open task in this range" }, { status: 409 }),
+    );
+    vi.stubGlobal("fetch", fetcher);
+
+    const launch = launchCampaignRange({
+      target: { campaignId: CAMPAIGN },
+      fromOrdinal: 0,
+      toOrdinal: 1199,
+      idempotencyKey: "key",
+      run: RUN,
+    });
+
+    await expect(launch).rejects.toBeInstanceOf(CampaignRangeError);
+    await expect(launch).rejects.toMatchObject({
+      claimed: 500,
+      message: "500 tasks claimed, then: no open task in this range",
+    });
+  });
+
+  it("stops when a piece holds fewer tasks than a launch can take", async () => {
+    const fetcher = vi.fn(async () =>
+      Response.json({ campaign_id: CAMPAIGN, group_id: GROUP, claimed: 3, last_ordinal: 9 }, { status: 202 }),
+    );
+    vi.stubGlobal("fetch", fetcher);
+
+    const result = await launchCampaignRange({
+      target: { campaignId: CAMPAIGN },
+      fromOrdinal: 0,
+      toOrdinal: 1199,
+      idempotencyKey: "key",
+      run: RUN,
+    });
+
+    expect(result.claimed).toBe(3);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  it("surfaces a duplicate start with its open campaign and what differs", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json(
+          { detail: { message: "already open", campaign_id: CAMPAIGN, differences: ["reasoning_effort"] } },
+          { status: 409 },
+        ),
+      ),
+    );
+
+    const launch = launchCampaignRange({
+      target: { datasetId: DATASET },
+      fromOrdinal: 0,
+      toOrdinal: 9,
+      idempotencyKey: "key",
+      run: RUN,
+    });
+
+    await expect(launch).rejects.toBeInstanceOf(CampaignDuplicateError);
+    await expect(launch).rejects.toMatchObject({ campaignId: CAMPAIGN, differences: ["reasoning_effort"] });
+  });
+});
+
+describe("campaign reads", () => {
+  it("carries times as numbers, as the replica sends them", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json({
+          campaign_id: CAMPAIGN,
+          dataset_id: DATASET,
+          benchmark: "Apex",
+          benchmark_org: "mercor",
+          status: "open",
+          harness: "codex",
+          harness_version: "0.156.1",
+          provider: "openai",
+          model: "gpt-6-luna",
+          reasoning_effort: "high",
+          task_total: 10,
+          finished_count: 0,
+          running_count: 1,
+          claimed_count: 2,
+          contributor_count: 1,
+          score_so_far: null,
+          config_digest: null,
+          publish_error: null,
+          created_at: "2026-10-31T00:00:00Z",
+          updated_at: "2026-10-31T00:00:01Z",
+          completed_at: null,
+          ended_at: null,
+          published_at: null,
+          setup: null,
+          viewer_ref: "ref",
+          viewer_group_ids: [],
+          viewer_can_end: false,
+        }),
+      ),
+    );
+
+    const campaign = await fetchCampaign(CAMPAIGN);
+
+    expect(campaign.updatedAt).toBe(Date.parse("2026-10-31T00:00:01Z"));
+    expect(campaign.completedAt).toBeNull();
+    expect(campaign.contributorCount).toBe(1);
+  });
+
+  it("walks every page of a long board", async () => {
+    const tile = (ordinal: number) => ({
+      campaign_id: CAMPAIGN,
+      task_id: TASK,
+      ordinal,
+      task_name: `task-${ordinal}`,
+      state: "claimed",
+      contributor_ref: "ref",
+      contributor_label: "Ana",
+      job_id: null,
+      trial_id: null,
+      reward: null,
+      return_count: 0,
+      last_failure: null,
+      finished_at: null,
+      updated_at: "2026-10-31T00:00:00Z",
+    });
+    const fetcher = vi.fn(async (url: string) => {
+      const offset = Number(new URL(url, "http://api.test").searchParams.get("offset"));
+      const items = Array.from({ length: offset === 0 ? 1000 : 1 }, (_unused, index) => tile(offset + index));
+      return Response.json({ items, total: 1001, limit: 1000, offset });
+    });
+    vi.stubGlobal("fetch", fetcher);
+
+    const tiles = await fetchCampaignTasks(CAMPAIGN);
+
+    expect(tiles).toHaveLength(1001);
+    expect(tiles.at(-1)?.ordinal).toBe(1000);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+});

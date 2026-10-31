@@ -21,7 +21,7 @@ const setupWireSchema = z.object({
   provider: z.string(),
   model: z.string(),
   reasoning_effort: z.string().nullable(),
-  options: z.record(z.string(), z.unknown()),
+  options: z.record(z.string(), z.string()),
   n_attempts: z.number().int().positive(),
   judge: z.record(z.string(), z.string()),
   lane: z.string(),
@@ -31,6 +31,7 @@ const campaignWireSchema = z.object({
   campaign_id: z.string().uuid(),
   dataset_id: z.string().uuid(),
   benchmark: z.string(),
+  benchmark_org: z.string(),
   status: z.string(),
   harness: z.string(),
   harness_version: z.string(),
@@ -112,7 +113,7 @@ export interface CampaignSetup {
   readonly provider: string;
   readonly model: string;
   readonly reasoningEffort: string | null;
-  readonly options: Readonly<Record<string, unknown>>;
+  readonly options: Readonly<Record<string, string>>;
   readonly nAttempts: number;
   readonly judge: Readonly<Record<string, string>>;
   readonly lane: string;
@@ -123,6 +124,7 @@ export interface Campaign {
   readonly campaignId: string;
   readonly datasetId: string;
   readonly benchmark: string;
+  readonly benchmarkOrg: string;
   readonly status: string;
   readonly harness: string;
   readonly harnessVersion: string;
@@ -232,6 +234,7 @@ function campaignFromWire(wire: z.infer<typeof campaignWireSchema>): Campaign {
     campaignId: wire.campaign_id,
     datasetId: wire.dataset_id,
     benchmark: wire.benchmark,
+    benchmarkOrg: wire.benchmark_org,
     status: wire.status,
     harness: wire.harness,
     harnessVersion: wire.harness_version,

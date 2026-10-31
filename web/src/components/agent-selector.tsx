@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import type {
@@ -726,6 +727,9 @@ function listingExpiresAt(record: ListingRecord): number | undefined {
   return Math.max(Math.min(...deadlines), window);
 }
 
+/** The option controls of a locked target sit in a disabled fieldset, so nothing calls this. */
+function onLockedOption(): void {}
+
 function credentialRouteLabel(credential: Credential): string {
   return `${credential.label} — ${providerLabel(credential.provider)} ${KIND_LABEL[credential.kind]}`;
 }
@@ -751,6 +755,8 @@ export function AgentSelector({
   onModelSamplingPending,
   onModelSettingsReady,
   pickHarnessVersions = false,
+  ownRoutesOnly = false,
+  targetLocked = false,
   onLoadAgentModels,
   onRelist,
   rows,
@@ -813,6 +819,10 @@ export function AgentSelector({
   ) => void;
   /** Version picker and same-CLI A/B; only the benchmark launcher forwards picks. */
   pickHarnessVersions?: boolean;
+  /** A campaign's launch: the caller's own routes only, each with why it cannot be used. */
+  ownRoutesOnly?: boolean;
+  /** A join: the card stays as its host seeded it, and only the route can change. */
+  targetLocked?: boolean;
   /** Reads a picked agent in full; a target is added from the row this resolves with. */
   onLoadAgentModels: (name: string) => Promise<AgentRosterEntry>;
   /** Asks the main VM to list a card's sign-in again (`usePickerRoster.relist`). */
@@ -968,9 +978,10 @@ export function AgentSelector({
   }, [rows, targets]);
   // A card's picked release arrives after the switch; its list decides the model.
   useEffect(() => {
+    if (targetLocked) return;
     const next = targetsOnListedModels(targets, rows);
     if (next !== targets) emitTargets(next);
-  }, [targets, rows, emitTargets]);
+  }, [targets, rows, emitTargets, targetLocked]);
   // Picks of different harnesses all land; a newer pick of the same harness,
   // or any newer pick once one target fills the selector, supersedes.
   const pickSeq = useRef(new Map<string, number>());
@@ -1104,7 +1115,7 @@ export function AgentSelector({
       disabled={isLoading}
     >
       <legend className="sr-only">Ordered run targets</legend>
-      {(
+      {targetLocked ? null : (
         <div data-launch-step="harness" className="grid gap-1">
           <label
             htmlFor="add-harness"
@@ -1165,7 +1176,7 @@ export function AgentSelector({
           ) : null}
         </div>
       )}
-      {!atCap && addable.length > 0 ? (
+      {!atCap && !targetLocked && addable.length > 0 ? (
         <details className="max-w-full font-mono text-[10px] text-faint">
           <summary className="cursor-pointer">Harness compatibility</summary>
           <ul className="mt-1 grid gap-1">
@@ -1195,16 +1206,18 @@ export function AgentSelector({
                     ? `${target.harness}: ${rowError.message}`
                     : `loading ${target.harness} models…`}
                 </span>
-                <button
-                  type="button"
-                  className="font-mono text-[10px] text-faint hover:text-err"
-                  aria-label={`Remove ${target.harness} target`}
-                  onClick={() =>
-                    onTargetsChange(targets.filter((_item, itemIndex) => itemIndex !== index))
-                  }
-                >
-                  remove
-                </button>
+                {targetLocked ? null : (
+                  <button
+                    type="button"
+                    className="font-mono text-[10px] text-faint hover:text-err"
+                    aria-label={`Remove ${target.harness} target`}
+                    onClick={() =>
+                      onTargetsChange(targets.filter((_item, itemIndex) => itemIndex !== index))
+                    }
+                  >
+                    remove
+                  </button>
+                )}
               </li>
             );
           }
@@ -1384,7 +1397,7 @@ export function AgentSelector({
           // An unavailable source is not offered (Dave, 2026-09-16: "only present
           // to user when available"); only the run's current route stays, disabled.
           const offered = (value: string, refusal: string | undefined) =>
-            !refusal || value === routeValue;
+            ownRoutesOnly || !refusal || value === routeValue;
           // The fallback selects follow the route dropdown too (Codex P2, PR 413 r8).
           const showNativeRows = pickerSource === null || pickerSource === DIRECT_SOURCE;
           const showPlatformRows = pickerSource === null || pickerSource.startsWith("provider:");
@@ -1484,19 +1497,21 @@ export function AgentSelector({
                 {target.harness}
               </span>
               {pickHarnessVersions && agent.harnessVersions ? (
-                <HarnessVersionPicker
-                  harness={target.harness}
-                  index={index}
-                  versions={agent.harnessVersions}
-                  value={target.harnessVersion}
-                  onChange={(version) =>
-                    emitTargets(
-                      targets.map((item, itemIndex) =>
-                        itemIndex === index ? withHarnessVersion(item, version) : item,
-                      ),
-                    )
-                  }
-                />
+                <fieldset className="contents" disabled={targetLocked}>
+                  <HarnessVersionPicker
+                    harness={target.harness}
+                    index={index}
+                    versions={agent.harnessVersions}
+                    value={target.harnessVersion}
+                    onChange={(version) =>
+                      emitTargets(
+                        targets.map((item, itemIndex) =>
+                          itemIndex === index ? withHarnessVersion(item, version) : item,
+                        ),
+                      )
+                    }
+                  />
+                </fieldset>
               ) : null}
               <div data-launch-step="credential" className="grid min-w-0 gap-1">
                 <span className="font-mono text-[10.5px] text-faint">
@@ -1612,6 +1627,11 @@ export function AgentSelector({
                         );
                       }}
                     >
+                      {ownRoutesOnly && !routeValue.startsWith("byok:") && routeValue !== target.credentialId && routeValue !== "credential" ? (
+                        <option value={routeValue} disabled>
+                          choose your API key or sign-in…
+                        </option>
+                      ) : null}
                       {routeChoices.length > 0 ? (
                         <>
                           {currentCredentialGone || choiceMissing ? (
@@ -1660,7 +1680,7 @@ export function AgentSelector({
                           </option>
                         );
                       })}
-                      {platformProviders.map((provider) => {
+                      {(ownRoutesOnly ? [] : platformProviders).map((provider) => {
                         const refusal = platformRefusalFor(provider);
                         if (!offered(`platform:${provider}`, refusal)) return null;
                         return (
@@ -1674,7 +1694,7 @@ export function AgentSelector({
                           </option>
                         );
                       })}
-                      {selfHostedSources.map((sourceEntry) => {
+                      {(ownRoutesOnly ? [] : selfHostedSources).map((sourceEntry) => {
                         const refusal = selfHostedRefusalFor(sourceEntry.key);
                         if (!offered(`self-hosted:${sourceEntry.key}`, refusal)) return null;
                         return (
@@ -1690,6 +1710,12 @@ export function AgentSelector({
                       })}
                     </select>
                   </>
+                ) : null}
+                {ownRoutesOnly && !target.credentialId && routeChoices.length === 0 && byokRoutes.length === 0 ? (
+                  <span className="font-mono text-[11px] text-muted">
+                    No API key or sign-in for {target.harness} yet.{" "}
+                    <Link href="/settings" className="text-accent hover:underline">Add one in Settings</Link>.
+                  </span>
                 ) : null}
                 {agent.credentialChoiceOverflow ? (
                   <span className="font-mono text-[9px] text-faint">
@@ -1707,11 +1733,16 @@ export function AgentSelector({
                   </span>
                 ) : null}
               </div>
-              <div data-launch-step="model" className="grid min-w-0 gap-1">
+              <fieldset data-launch-step="model" className="grid min-w-0 gap-1" disabled={targetLocked}>
                 <span className="font-mono text-[10.5px] text-faint">
                   Model
                 </span>
-                {searchesOpenRouter &&
+                {targetLocked ? (
+                  <>
+                    <p className="font-mono text-[12px] text-text">{target.providerModelId}</p>
+                    <LaunchOptionControls agent={agent} target={target} model={selectedModel} onChange={onLockedOption} />
+                  </>
+                ) : searchesOpenRouter &&
                 (models ||
                   gatewayModels ||
                   agent.modelCatalog.choices.length > 0 ||
@@ -1939,8 +1970,8 @@ export function AgentSelector({
                     />
                   </>
                 ) : null}
-              </div>
-              {offersCompaction(agent, target) ? (
+              </fieldset>
+              {!ownRoutesOnly && offersCompaction(agent, target) ? (
                 <label
                   data-launch-step="compaction"
                   className="flex items-center gap-2 font-mono text-[10.5px] text-faint"
@@ -2045,18 +2076,20 @@ export function AgentSelector({
                 unclearable, and an empty list is a valid pre-submit state —
                 the run action refuses it with its own reason.
               */}
-              <button
-                type="button"
-                className="font-mono text-[10px] text-faint hover:text-err"
-                aria-label={`Remove ${target.harness} target`}
-                onClick={() =>
-                  onTargetsChange(
-                    targets.filter((_item, itemIndex) => itemIndex !== index),
-                  )
-                }
-              >
-                remove
-              </button>
+              {targetLocked ? null : (
+                <button
+                  type="button"
+                  className="font-mono text-[10px] text-faint hover:text-err"
+                  aria-label={`Remove ${target.harness} target`}
+                  onClick={() =>
+                    onTargetsChange(
+                      targets.filter((_item, itemIndex) => itemIndex !== index),
+                    )
+                  }
+                >
+                  remove
+                </button>
+              )}
               {shownReason ? (
                 <span role="status" className="font-mono text-[10px] text-warn">
                   {shownReason}
