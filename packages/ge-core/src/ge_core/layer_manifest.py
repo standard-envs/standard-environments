@@ -339,8 +339,6 @@ def _encode(entries: Sequence[LayerEntry], *, version: int) -> bytes:
             raise LayerManifestError(f"duplicate layer path: {path!r}")
         if any(parent.as_posix() in files for parent in PurePosixPath(path).parents):
             raise LayerManifestError(f"layer path is nested below a file: {path!r}")
-        if entry.directory and any(item.startswith(f"{path}/") for item in files):
-            raise LayerManifestError(f"directory follows a nested file: {path!r}")
         seen.add(path)
         if entry.directory:
             metadata = (entry.digest, entry.size, entry.mode, entry.link)
