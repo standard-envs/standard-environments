@@ -603,6 +603,19 @@ def test_every_generated_case_passes_the_launch_image_approval(tasks: Path) -> N
         assert any("judge-bridge" in image for image in approved.values()), folder.name
 
 
+def test_the_grader_reads_the_sidecar_logs_where_harbor_puts_them(tasks: Path) -> None:
+    """A separate verifier gets a named artifact back at its `source` path, not under
+    /logs/artifacts (`ArtifactHandler._upload_target_source`), so `finish.py` looks there."""
+    for folder in _folders(tasks):
+        declared = tomllib.loads((folder / "task.toml").read_text())["artifacts"]
+        script = (folder / "tests" / "test.sh").read_text()
+        found = re.search(r"--artifacts (\S+)", script)
+        assert found is not None, folder.name
+        assert {entry["source"] for entry in declared} == {
+            f"{found[1]}/{name}" for name in (finish.CALLS, finish.STATE)
+        }, folder.name
+
+
 def test_every_generated_case_can_be_graded(tasks: Path) -> None:
     """Each case's own file reaches every check, a case with no constraints among them."""
     for folder in _folders(tasks):

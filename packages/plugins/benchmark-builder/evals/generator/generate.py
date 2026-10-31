@@ -349,7 +349,7 @@ export LITELLM_LOCAL_MODEL_COST_MAP=True
 {RUN_ANALYSIS._code_review_generator().CODEX_LOGIN_SH}
 
 . /tests/judge_prelude.sh
-exec python3 /tests/finish.py --artifacts /logs/artifacts --tests /tests --out /logs/verifier --work {GRADE_DIR}
+exec python3 /tests/finish.py --artifacts {OUT_DIR} --tests /tests --out /logs/verifier --work {GRADE_DIR}
 """
 
 
