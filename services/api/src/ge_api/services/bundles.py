@@ -726,6 +726,8 @@ async def index_prepared_bundle(
         )
     ) or 1
     # A new version stays on its fork's line, as a saved draft's does (`review.py`).
+    # Review (#1338): a dataset publish onto a fork's name would land private here, but
+    # no fork line holds a dataset member or a canonical row (269 lines, 2026-10-31).
     lineage = forked_from_digest or await session.scalar(
         sa.select(Task.forked_from_digest).where(
             Task.org == metadata.org,
