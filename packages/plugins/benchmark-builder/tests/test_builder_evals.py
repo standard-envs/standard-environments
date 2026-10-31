@@ -27,6 +27,7 @@ from rewardkit.models import JudgeTomlConfig
 from ge_api.services.authoring_criteria import _validate_reward_toml
 from ge_core.conversation_tools import tool_spec
 from ge_core.harbor.image_sources import inspect_image_sources
+from ge_core.harbor.source_approval import approved_source_images
 from ge_core.harbor.task_env import SERVICE_CHANNEL_NAMES
 from ge_core.models.credential import AGENT_CREDENTIAL_FILES
 from ge_core.run_plugins import plugin
@@ -590,6 +591,16 @@ def test_the_conversation_keeps_a_long_call_whole() -> None:
     call = {"kind": "ge", "operation": "show_picks", "arguments": {"name": "x" * 3000}}
 
     assert "x" * 3000 in finish.conversation([call])
+
+
+def test_every_generated_case_passes_the_launch_image_approval(tasks: Path) -> None:
+    """The check a launch runs: every external image a task uses is approved by digest,
+    the sidecars' `judge-bridge` among them."""
+    for folder in _folders(tasks):
+        sources = inspect_image_sources(folder)
+        assert sources is not None, folder.name
+        approved = approved_source_images(folder, sources)
+        assert any("judge-bridge" in image for image in approved.values()), folder.name
 
 
 def test_every_generated_case_can_be_graded(tasks: Path) -> None:

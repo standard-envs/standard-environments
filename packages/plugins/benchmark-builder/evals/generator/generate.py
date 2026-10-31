@@ -294,6 +294,7 @@ allowed_hosts = {list_(sh["agent"]["build_hosts"])}
 
 [metadata.ge.source_images]
 {RUN_ANALYSIS._source_images(sh)}
+"{b["world"]["judge_bridge"]}" = "{b["world"]["judge_bridge"]}"
 
 [agent]
 timeout_sec = {found.manifest.agent_timeout_sec}.0
