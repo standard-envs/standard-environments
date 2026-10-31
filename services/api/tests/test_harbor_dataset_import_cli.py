@@ -30,6 +30,7 @@ from ge_api.services.controlled_taxonomy_rollout import (
     OpenRouterKeyMetadata,
     taxonomy_fallback_route,
 )
+from ge_api.services.fork_taxonomy_backfill import ForkTaxonomyBackfillReport
 from ge_api.services.harbor_dataset_publish import ImportAttemptRecord
 from ge_api.settings import ApiSettings
 from ge_core.adapters.dev_identity import DevHeaderIdentity
@@ -2487,6 +2488,106 @@ async def test_taxonomy_backfill_cli_refuses_non_admin_before_opening_catalog(
     )
 
     assert await cli._run_dataset_taxonomy_backfill(args) == 2
+
+
+async def test_fork_taxonomy_backfill_cli_refuses_non_admin_before_opening_state(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A non-admin operator exits 2 with no session opened."""
+
+    def forbidden(*args: object, **kwargs: object) -> object:
+        """Fail the test if the command reaches the database."""
+        pytest.fail("unauthorized fork backfill opened state")
+
+    monkeypatch.setattr(cli, "session_scope", forbidden)
+    args = cli.build_parser().parse_args(
+        ["fork-taxonomy-backfill", "--as-user", "dev-contributor"]
+    )
+
+    assert await cli._run_fork_taxonomy_backfill(args) == 2
+
+
+async def test_fork_taxonomy_backfill_cli_refuses_a_stored_non_admin_row(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The operator check passes here, so only the stored row can refuse the run."""
+
+    @asynccontextmanager
+    async def scope():
+        """Stand in for the session scope."""
+        yield object()
+
+    async def ensure_user(session, user_id):
+        """Report a stored row that is not an admin."""
+        del session, user_id
+        return type("User", (), {"is_admin": False})()
+
+    async def backfill(session, *, apply):
+        """Fail the test if the command gets past the admin check."""
+        pytest.fail("a non-admin row reached the backfill")
+
+    monkeypatch.setattr(cli, "session_scope", scope)
+    monkeypatch.setattr(cli, "_ensure_user", ensure_user)
+    monkeypatch.setattr(cli, "backfill_fork_taxonomy", backfill)
+    args = cli.build_parser().parse_args(["fork-taxonomy-backfill"])
+
+    assert await cli._run_fork_taxonomy_backfill(args) == 2
+
+
+async def test_the_fork_taxonomy_backfill_command_reaches_its_handler(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`_main` routes the documented command, flags included, to the handler."""
+    seen = []
+
+    async def handler(args):
+        """Record the parsed arguments."""
+        seen.append(args)
+        return 7
+
+    monkeypatch.setattr(cli, "_run_fork_taxonomy_backfill", handler)
+
+    assert await cli._main(["fork-taxonomy-backfill", "--apply"]) == 7
+    assert [args.apply for args in seen] == [True]
+
+
+@pytest.mark.parametrize(("flags", "applied"), [([], False), (["--apply"], True)])
+async def test_fork_taxonomy_backfill_cli_writes_only_with_apply(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    flags: list[str],
+    applied: bool,
+) -> None:
+    """`--apply` alone turns writing on, and every skipped fork is printed by id."""
+    skipped = uuid4()
+
+    @asynccontextmanager
+    async def scope():
+        """Stand in for the session scope; the backfill itself is faked below."""
+        yield object()
+
+    async def ensure_user(session, user_id):
+        """Report an admin operator."""
+        del session, user_id
+        return type("User", (), {"is_admin": True})()
+
+    async def backfill(session, *, apply):
+        """Echo the `apply` the command passed, with one fork skipped."""
+        del session
+        return ForkTaxonomyBackfillReport(apply, 2, (skipped,))
+
+    monkeypatch.setattr(cli, "session_scope", scope)
+    monkeypatch.setattr(cli, "_ensure_user", ensure_user)
+    monkeypatch.setattr(cli, "backfill_fork_taxonomy", backfill)
+    args = cli.build_parser().parse_args(["fork-taxonomy-backfill", *flags])
+
+    assert await cli._run_fork_taxonomy_backfill(args) == 0
+    assert capsys.readouterr().out.splitlines() == [
+        f"applied={applied}",
+        "selected=2",
+        "skipped=1",
+        f"skipped_task_id={skipped}",
+    ]
 
 
 def admin_report(status: str = "accepted") -> Any:

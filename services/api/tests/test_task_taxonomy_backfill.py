@@ -12,6 +12,7 @@ import pytest
 import sqlalchemy as sa
 from google.api_core.exceptions import ServiceUnavailable
 from sqlalchemy.dialects import postgresql
+from taxonomy_support import label_task, task_labels
 
 import ge_api.services.controlled_taxonomy_backfill as controlled_backfill_module
 from ge_api import cli
@@ -38,9 +39,11 @@ from ge_api.services.controlled_taxonomy_rollout import (
     OpenRouterKeyMetadata,
 )
 from ge_api.services.dataset_filters import current_publication_ids
+from ge_api.services.forks import fork_task
 from ge_api.services.task_taxonomy_backfill import backfill_task_taxonomy
 from ge_api.testing import write_bundle
 from ge_core.models.task import TaskProvenance
+from ge_core.ports.identity import Principal, Role
 from ge_core.task_taxonomy import (
     AxisDecision,
     ClassificationError,
@@ -504,6 +507,36 @@ async def test_controlled_backfill_reads_only_the_evidence_files(
     assert report.classified == 1
     assert guard.reads and set(guard.reads) <= allowed
     assert not (tmp_path / "cache").exists()
+
+
+async def test_a_labelled_fork_is_not_counted_as_published_coverage(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """A fork keeps benchmark provenance, so only its missing membership excludes it."""
+    parent = await _publish_controlled_task(
+        session,
+        users["admin"],
+        bundle_storage,
+        tmp_path,
+        dataset_name=f"example/fork-coverage-{uuid4().hex}",
+    )
+    await label_task(session, parent)
+    before = await controlled_taxonomy_status(session)
+    assert (before.reachable_total, before.reachable_pending) == (1, 0)
+
+    fork = (
+        await fork_task(
+            session,
+            bundle_storage,
+            Principal(user_id=users["contributor"], role=Role.CONTRIBUTOR),
+            parent,
+            name="coverage-fork",
+        )
+    ).task
+
+    assert fork.provenance is TaskProvenance.BENCHMARK_REFERENCE
+    assert await task_labels(session, fork.task_id)
+    assert await controlled_taxonomy_status(session) == before
 
 
 async def test_controlled_backfill_dry_run_apply_and_resume(

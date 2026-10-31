@@ -5,6 +5,7 @@ from uuid import uuid4
 import pytest
 import sqlalchemy as sa
 from pydantic import ValidationError
+from taxonomy_support import label_task, task_labels
 
 from ge_api.db.tables import Task
 from ge_api.main import create_app
@@ -131,7 +132,7 @@ async def test_opening_an_unpassed_draft_submission_never_mints_a_task(
     )
 
 
-async def approved_draft(session, tmp_path, users):
+async def approved_draft(session, tmp_path, users, base=None):
     """A source draft approved through `review.decide`, as production writes one: gate
     evidence, a promoted history, a validity result and the accepted task."""
     from datetime import UTC, datetime
@@ -170,6 +171,7 @@ async def approved_draft(session, tmp_path, users):
                 contributor_id=users["contributor"],
                 org="review",
                 name="source-draft",
+                base_task_id=base.task_id if base else None,
                 current_revision_id=revision_id,
             ),
             DraftRevision(
@@ -276,6 +278,37 @@ async def test_approved_source_draft_preserves_runtime_image_policy(
     assert task.archive_digest == archive_digest
     assert task.runtime_image_policy == "on_demand"
     assert task.runtime_image_references == []
+    assert await task_labels(session, task.task_id) == set()
+
+
+async def test_approving_an_edit_keeps_its_bases_labels(
+    session, bundle_storage, tmp_path, users
+) -> None:
+    """Approval mints as a save does, so a reviewed version inherits the same way."""
+    from ge_api.services.bundles import ingest_bundle
+    from ge_api.testing import write_bundle
+    from ge_core.ports.identity import Principal, Role
+
+    base = (
+        await ingest_bundle(
+            session,
+            bundle_storage,
+            Principal(user_id=users["contributor"], role=Role.CONTRIBUTOR),
+            write_bundle(tmp_path / "base", name="review/source-draft"),
+            layered=True,
+        )
+    ).task
+    await label_task(session, base)
+
+    _, revision_id, _ = await approved_draft(session, tmp_path, users, base=base)
+
+    task = await session.scalar(
+        sa.select(Task).where(Task.source_draft_revision_id == revision_id)
+    )
+    assert task is not None
+    assert await task_labels(session, task.task_id) == await task_labels(
+        session, base.task_id
+    )
 
 
 async def test_approving_a_new_task_draft_locks_its_identity_before_the_draft(

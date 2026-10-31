@@ -28,6 +28,7 @@ from ge_api.services.bundle_stream import UploadRefused
 # calls that writer rather than a copy; services here share underscored helpers
 # across modules (ingest and cli_run_artifacts import results._read_trial_results).
 from ge_api.services.bundles import _write_gate, lock_task_identity
+from ge_api.services.controlled_taxonomy import inherit_task_taxonomy
 from ge_api.services.custom_benchmarks import repoint_members
 from ge_api.services.review import IllegalTransition, mint_task_from_revision
 from ge_api.services.task_images import inherit_image_bindings
@@ -58,8 +59,8 @@ async def _follow(
 async def follow_pushed_version(
     session: AsyncSession, principal: Principal, pushed: Task
 ) -> None:
-    """A push's new version, followed as a saved one is when the version it superseded
-    is the pusher's own; call it in ingest's transaction, under its identity lock."""
+    """A pushed version keeps the labels of the one it superseded, and is followed as a
+    saved one is when that is the pusher's own; call it under ingest's identity lock."""
     if pushed.version <= 1:
         return
     previous = await session.scalar(
@@ -70,7 +71,10 @@ async def follow_pushed_version(
             Task.superseded_by_task_id == pushed.task_id,
         )
     )
-    if previous is not None and previous.contributor_id == principal.user_id:
+    if previous is None:
+        return
+    await inherit_task_taxonomy(session, previous.task_id, pushed)
+    if previous.contributor_id == principal.user_id:
         await _follow(session, principal, previous, pushed)
 
 

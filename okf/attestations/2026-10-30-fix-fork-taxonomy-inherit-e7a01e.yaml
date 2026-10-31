@@ -1,0 +1,27 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/fix-fork-taxonomy-inherit"
+  at: "2026-10-30T21:26:51Z"
+  kind: reread
+  status: pass
+  method: "Read each changed paragraph against forks.fork_task, review.mint_task_from_revision, private_versions.follow_pushed_version, controlled_taxonomy.inherit_task_taxonomy and backfill_fork_taxonomy on this branch; read the rest of these notes only around those paragraphs, not end to end."
+  details: "Forks, private saves, approvals and pushed versions copy controlled taxonomy labels from their source; ge-ingest fork-taxonomy-backfill labels forks made earlier; forks stay out of status, backfill selection and facets."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/fix-fork-taxonomy-inherit"
+  at: "2026-10-30T21:26:51Z"
+  kind: reread
+  status: pass
+  method: "Read each changed paragraph against forks.fork_task, review.mint_task_from_revision, private_versions.follow_pushed_version, controlled_taxonomy.inherit_task_taxonomy and backfill_fork_taxonomy on this branch; read the rest of these notes only around those paragraphs, not end to end."
+  details: "Forks, private saves, approvals and pushed versions copy controlled taxonomy labels from their source; ge-ingest fork-taxonomy-backfill labels forks made earlier; forks stay out of status, backfill selection and facets."
+- note: "okf/runbooks/controlled-taxonomy-rollout.md"
+  by: "claude/fix-fork-taxonomy-inherit"
+  at: "2026-10-30T21:26:51Z"
+  kind: reread
+  status: pass
+  method: "Read each changed paragraph against forks.fork_task, review.mint_task_from_revision, private_versions.follow_pushed_version, controlled_taxonomy.inherit_task_taxonomy and backfill_fork_taxonomy on this branch; read the rest of these notes only around those paragraphs, not end to end."
+  details: "Forks, private saves, approvals and pushed versions copy controlled taxonomy labels from their source; ge-ingest fork-taxonomy-backfill labels forks made earlier; forks stay out of status, backfill selection and facets."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix-fork-taxonomy-inherit"
+  at: "2026-10-30T21:26:52Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because it links custom-benchmarks.md. Searched the note for taxonomy, domain, capability and fork: only append_forks as a membership edit, unchanged here. The note was not re-read."

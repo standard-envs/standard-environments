@@ -169,6 +169,7 @@ from ge_api.services.docker_output_backfill import (
     remove_shipped_docker_run_outputs,
 )
 from ge_api.services.evaluation_config_backfill import backfill_evaluation_configs
+from ge_api.services.fork_taxonomy_backfill import backfill_fork_taxonomy
 from ge_api.services.forks import ForkRefused, fork_task
 from ge_api.services.gate import (
     NOP_AGENT,
@@ -942,6 +943,13 @@ def build_parser() -> argparse.ArgumentParser:
     taxonomy.add_argument("--report-json", type=Path, required=True)
     taxonomy.add_argument("--apply", action="store_true")
     taxonomy.add_argument("--as-user", default=DEFAULT_OWNER)
+
+    fork_taxonomy = sub.add_parser(
+        "fork-taxonomy-backfill",
+        help="Give unlabelled forks their parents' labels; reports unless --apply.",
+    )
+    fork_taxonomy.add_argument("--apply", action="store_true")
+    fork_taxonomy.add_argument("--as-user", default=DEFAULT_OWNER)
 
     controlled_taxonomy = sub.add_parser(
         "controlled-taxonomy-backfill",
@@ -3204,6 +3212,25 @@ async def _run_controlled_taxonomy_status(args: argparse.Namespace) -> int:
     return 0
 
 
+async def _run_fork_taxonomy_backfill(args: argparse.Namespace) -> int:
+    """Report or apply the fork backfill, one transaction, for an admin operator."""
+    principal = await _pipeline_operator(args.as_user)
+    if principal is None:
+        return 2
+    async with session_scope() as session:
+        stored = await _ensure_user(session, principal.user_id)
+        if not stored.is_admin:
+            print("fork taxonomy backfill requires an admin row", file=sys.stderr)
+            return 2
+        report = await backfill_fork_taxonomy(session, apply=args.apply)
+    print(f"applied={report.applied}")
+    print(f"selected={report.selected}")
+    print(f"skipped={len(report.skipped)}")
+    for task_id in report.skipped:
+        print(f"skipped_task_id={task_id}")
+    return 0
+
+
 async def _run_dataset_taxonomy_alias_set(args: argparse.Namespace) -> int:
     principal = await _pipeline_operator(args.as_user)
     if principal is None:
@@ -5133,6 +5160,8 @@ async def _main(argv: list[str] | None = None) -> int:
             return await _run_controlled_taxonomy_backfill(args)
         if args.command == "controlled-taxonomy-status":
             return await _run_controlled_taxonomy_status(args)
+        if args.command == "fork-taxonomy-backfill":
+            return await _run_fork_taxonomy_backfill(args)
         if args.command == "dataset-taxonomy-alias-set":
             return await _run_dataset_taxonomy_alias_set(args)
         if args.command == "dataset":
