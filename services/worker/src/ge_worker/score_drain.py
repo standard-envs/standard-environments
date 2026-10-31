@@ -9,7 +9,6 @@ from temporalio import activity
 
 from ge_api.services.score_projection import drain_queued, queue_waits
 from ge_worker.activity_heartbeat import heartbeating
-from ge_worker.workflows.score_drain import ScoreDrainInput
 
 
 class ScoreDrainActivities:
@@ -21,9 +20,8 @@ class ScoreDrainActivities:
         self.sessions = sessions
 
     @activity.defn(name="score_drain_pass")
-    async def drain(self, request: ScoreDrainInput) -> bool:
+    async def drain(self) -> bool:
         """Project what is queued; True when a change arrived during the pass."""
-        del request
         async with heartbeating():
             await drain_queued(self.sessions)
             return await queue_waits(self.sessions)

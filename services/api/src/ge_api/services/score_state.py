@@ -1,6 +1,5 @@
-"""Whether stored scores are current. One family's change projects before its
-transaction commits, so a queue row a reader can see is a bulk change or a migration's
-waiting for the drain (updating), or one whose projection failed (stale)."""
+"""Whether stored scores are current: a queue row a reader can see is a bulk change or a
+migration's waiting for the drain (updating), or one whose projection failed (stale)."""
 
 from collections.abc import Sequence
 from uuid import UUID

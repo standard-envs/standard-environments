@@ -24,7 +24,6 @@ from ge_worker.service import JobService
 from ge_worker.settings import WorkerSettings
 from ge_worker.workflows.score_drain import (
     PASSES_PER_EXECUTION,
-    ScoreDrainInput,
     ScoreDrainWorkflow,
 )
 
@@ -37,15 +36,15 @@ class Passes:
     def __init__(self, answers: list[bool]) -> None:
         """Answer each pass from *answers*, then False."""
         self.answers = list(answers)
-        self.calls: list[ScoreDrainInput] = []
+        self.calls = 0
         self.heartbeat_timeouts: list[timedelta | None] = []
         self.gate = asyncio.Event()
         self.gate.set()
 
     @activity.defn(name="score_drain_pass")
-    async def run(self, request: ScoreDrainInput) -> bool:
+    async def run(self) -> bool:
         """Record the pass, wait for the gate, and answer the next scripted value."""
-        self.calls.append(request)
+        self.calls += 1
         self.heartbeat_timeouts.append(activity.info().heartbeat_timeout)
         await self.gate.wait()
         return self.answers.pop(0) if self.answers else False
@@ -85,7 +84,7 @@ async def test_every_commit_asking_while_a_pass_runs_joins_one_drain() -> None:
             await _ask(client)
         passes.gate.set()
         await _result(client)
-    assert len(passes.calls) == 1
+    assert passes.calls == 1
 
 
 async def test_a_change_arriving_during_a_pass_runs_one_more() -> None:
@@ -94,7 +93,7 @@ async def test_a_change_arriving_during_a_pass_runs_one_more() -> None:
     async with _running(passes) as client:
         await _ask(client)
         await _result(client)
-    assert len(passes.calls) == 2
+    assert passes.calls == 2
 
 
 async def test_a_long_drain_continues_as_new() -> None:
@@ -103,7 +102,7 @@ async def test_a_long_drain_continues_as_new() -> None:
     async with _running(passes) as client:
         await _ask(client)
         await _result(client)
-    assert len(passes.calls) == PASSES_PER_EXECUTION + 2
+    assert passes.calls == PASSES_PER_EXECUTION + 2
 
 
 async def test_the_score_worker_runs_a_drain_from_a_commits_ask(monkeypatch) -> None:
@@ -139,7 +138,7 @@ async def test_a_pass_drains_and_reports_what_arrived_meanwhile(monkeypatch) -> 
     sessions = object()
 
     again = await ActivityEnvironment().run(
-        score_drain.ScoreDrainActivities(sessions).drain, ScoreDrainInput()
+        score_drain.ScoreDrainActivities(sessions).drain
     )
 
     assert again is True

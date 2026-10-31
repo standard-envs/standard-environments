@@ -1,4 +1,4 @@
-"""Starting work from a commit hook: beside the writer, and never failing it."""
+"""Starting work beside its requester, so it never holds them up or fails them."""
 
 from __future__ import annotations
 
