@@ -614,7 +614,7 @@ generation after the ten-minute idle timeout. See [Task QA](task-qa.md).
 
 ## Compute usage metering (2026-10-18)
 
-Two housekeeping Schedules join the table where `billing_sync_enabled` is set: `billing-sync` (`sync_compute_billing`) and `usage-allocate` (`allocate_compute_usage`), both every 6 hours with the usual SKIP overlap policy (`compute-usage-metering.md`).
+One housekeeping Schedule joins the table where `usage_close_enabled` is set: `usage-close` (`close_usage_attempts`), every 6 hours with the usual SKIP overlap policy. The bill import and the usage split are not Schedules: the `ge-billing` Cloud Run job runs them (`compute-usage-metering.md`).
 
 
 ## Long job steps outlast Batch's longest job

@@ -613,28 +613,34 @@ def test_a_forward_release_is_judged_against_the_database_head_too() -> None:
 
 
 def _point_plugin_job(tmp_path: Path, payload: dict[str, str]) -> tuple[int, str]:
-    """Run deploy.yml's plugin-job step on *payload* with a recording `gcloud`; its exit
+    """Run deploy.yml's plugin-job step on *payload*, on the VM's metadata as main_vm.tf
+    writes it."""
+    return _point_job(
+        tmp_path,
+        "Point the plugin-run job at the release",
+        payload,
+        [
+            {"key": "ge-plugin-run-job", "value": "ge-plugin-run-eu"},
+            {"key": "ge-plugin-run-region", "value": "europe-west4"},
+        ],
+    )
+
+
+def _point_job(
+    tmp_path: Path, name: str, payload: dict[str, str], metadata: list[dict[str, str]]
+) -> tuple[int, str]:
+    """Run deploy.yml's step *name* on *payload* with a recording `gcloud`; its exit
     status and the gcloud arguments it passed (empty when it never called gcloud)."""
     (step,) = [
         s
         for s in _workflow(WORKFLOW)["jobs"]["apply"]["steps"]
-        if s.get("name") == "Point the plugin-run job at the release"
+        if s.get("name") == name
     ]
     (tmp_path / "payload.json").write_text(json.dumps(payload))
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     calls = tmp_path / "gcloud.args"
-    # The VM's metadata as main_vm.tf writes it; `describe` answers with it.
-    described = json.dumps(
-        {
-            "metadata": {
-                "items": [
-                    {"key": "ge-plugin-run-job", "value": "ge-plugin-run-eu"},
-                    {"key": "ge-plugin-run-region", "value": "europe-west4"},
-                ]
-            }
-        }
-    )
+    described = json.dumps({"metadata": {"items": metadata}})
     (bin_dir / "gcloud").write_text(
         f'#!/bin/bash\necho "$*" >> {calls}\n'
         'if [[ "$1 $2 $3" == "compute instances describe" ]]; then '
@@ -687,6 +693,78 @@ def test_the_plugin_job_is_released_with_the_sandbox_launcher(tmp_path: Path) ->
 
     assert status == 0
     assert f"--image {image} --sandbox-launcher" in calls
+
+
+BILLING_JOB = [
+    {"key": "ge-billing-job", "value": "ge-billing"},
+    {"key": "ge-billing-region", "value": "us-east1"},
+]
+
+
+def test_the_billing_job_runs_the_releases_control_plane_digest(tmp_path: Path) -> None:
+    """Each release points the job at the image the VM just accepted."""
+    image = f"{REGISTRY}/control-plane@{DIGEST}"
+    status, calls = _point_job(
+        tmp_path,
+        "Point the billing job at the release",
+        {"control_plane": image, "billing_job": image},
+        BILLING_JOB,
+    )
+
+    assert status == 0
+    assert f"run jobs update ge-billing --region us-east1 --image {image}" in calls
+
+
+def test_the_billing_job_refuses_anything_but_a_registry_digest(tmp_path: Path) -> None:
+    """The job runs as the runtime account, so a tag or other host never reaches it."""
+    status, calls = _point_job(
+        tmp_path,
+        "Point the billing job at the release",
+        {
+            "control_plane": f"{REGISTRY}/control-plane@{DIGEST}",
+            "billing_job": "evil.example/control-plane:latest",
+        },
+        BILLING_JOB,
+    )
+
+    assert status != 0 and "run jobs update" not in calls
+
+
+def test_a_rollback_past_the_billing_job_leaves_its_image(tmp_path: Path) -> None:
+    """A release from before the job holds no `ge_worker.billing_job`, so it names no
+    image and the job keeps the one that can run."""
+    status, calls = _point_job(
+        tmp_path,
+        "Point the billing job at the release",
+        {"control_plane": f"{REGISTRY}/control-plane@{DIGEST}"},
+        BILLING_JOB,
+    )
+
+    assert status == 0 and "run jobs update" not in calls
+
+
+def test_a_build_names_the_billing_job_image_in_its_release() -> None:
+    """Only a release built with the job carries the marker the rollback reads."""
+    (step,) = [
+        s
+        for s in _workflow(WORKFLOW)["jobs"]["build"]["steps"]
+        if s.get("name") == "Assemble the release payload"
+    ]
+
+    assert "billing_job: $control[0].ref" in step["run"]
+
+
+def test_a_vm_naming_no_billing_job_changes_no_job(tmp_path: Path) -> None:
+    """The merge that adds the job deploys before Terraform creates it."""
+    image = f"{REGISTRY}/control-plane@{DIGEST}"
+    status, calls = _point_job(
+        tmp_path,
+        "Point the billing job at the release",
+        {"control_plane": image, "billing_job": image},
+        [],
+    )
+
+    assert status == 0 and "run jobs update" not in calls
 
 
 def test_a_rollback_without_a_plugin_image_leaves_the_job(tmp_path: Path) -> None:

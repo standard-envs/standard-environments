@@ -801,7 +801,9 @@ authorize a needed image build; no VM process receives the publication private k
 
 ## Compute usage metering (2026-10-18)
 
-The main VM alone sets `GE_WORKER_BILLING_SYNC_ENABLED=true`, so its worker imports the billing export and splits it every 6 hours; `GE_WORKER_BILLING_EXPORT_TABLE` and `GE_API_BILLING_EXPORT_TABLE` name the export table, and the runtime account holds dataset `READER` plus `roles/bigquery.jobUser` for it (`compute-usage-metering.md`).
+The main VM alone sets `GE_WORKER_USAGE_CLOSE_ENABLED=true`, so its worker closes finished jobs' open usage attempts every 6 hours. Half an hour later Cloud Scheduler starts the `ge-billing` Cloud Run job, which imports the billing export and splits it as the runtime account. Each release points the job at the control-plane image (`deploy.yml`). Its `GE_WORKER_BILLING_EXPORT_TABLE` comes from `var.billing_export_table`, and `GE_API_BILLING_EXPORT_TABLE` names the same table for the API. The runtime account holds dataset `READER` plus `roles/bigquery.jobUser` for it (`compute-usage-metering.md`). `gcloud run jobs executions list --job ge-billing --region us-east1` shows each pass.
+
+Each release built since the job exists names `billing_job` in its payload, and Deploy points the job at that digest. A rollback past that point names none, so the job keeps the image that can run. Terraform creates the job on a placeholder image and ignores later image changes. Apply before the first release reaches Deploy so that release sets the image; otherwise set it once with `gcloud run jobs update ge-billing --region us-east1 --image <the release's control-plane digest> --quiet`.
 
 ## Provider events (2026-10-30)
 

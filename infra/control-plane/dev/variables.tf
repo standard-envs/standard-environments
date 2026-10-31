@@ -6,6 +6,12 @@ variable "region" {
   type = string
 }
 
+# The detailed billing export the `ge-billing` job imports, `project.dataset.table`.
+# The same export GE_API_BILLING_EXPORT_TABLE names for the month close.
+variable "billing_export_table" {
+  type = string
+}
+
 variable "tier" {
   type = string
 }

@@ -438,15 +438,14 @@ async def test_a_failed_harness_sync_fails_the_sweep_after_the_rest_commit(
         assert await newest_release(read, "gemini-cli") is not None
 
 
-def test_the_billing_sync_is_scheduled_only_where_it_is_switched_on() -> None:
-    """KTD11: the main VM imports the bill every 6 hours; everywhere else, no row."""
+def test_the_worker_closes_attempts_and_never_runs_the_billing_passes() -> None:
+    """The main VM closes attempts every 6 hours; the `ge-billing` job does the rest."""
     on = {
         row.schedule_id: row
-        for row in housekeeping(WorkerSettings(billing_sync_enabled=True))
+        for row in housekeeping(WorkerSettings(usage_close_enabled=True))
     }
-    assert on["billing-sync"].every == timedelta(hours=6)
-    assert on["billing-sync"].method == "sync_compute_billing"
-    assert on["usage-allocate"].every == timedelta(hours=6)
-    assert on["usage-allocate"].method == "allocate_compute_usage"
+    assert on["usage-close"].every == timedelta(hours=6)
+    assert on["usage-close"].method == "close_usage_attempts"
+    assert not on.keys() & {"billing-sync", "usage-allocate"}
     off = {row.schedule_id for row in housekeeping(WorkerSettings())}
-    assert not off & {"billing-sync", "usage-allocate"}
+    assert "usage-close" not in off

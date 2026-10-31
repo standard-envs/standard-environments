@@ -15,6 +15,7 @@ sources:
   - resource: "services/worker/src/ge_worker/settings.py"
   - resource: "services/worker/src/ge_worker/main.py"
   - resource: "services/worker/src/ge_worker/control_lease.py"
+  - resource: "services/worker/src/ge_worker/billing_job.py"
   - resource: "services/worker/src/ge_worker/workflows/payloads.py"
   - resource: "packages/ge-core/src/ge_core/gcp_batch/placement.py"
   - resource: "okf/architectures/gcp-control-plane.md"
@@ -94,6 +95,15 @@ under `reservation-hold` in 14 days. If that holds, a burst reaches the quota we
 Cloud SQL CPU reached 100% and memory 99% in the week to 2026-10-30, and the Temporal VM ran past
 its CPU allocation. Those peaks predate PR 1311, which took board rebuilds out of job commits, so
 they do not size normal load.
+
+Two stalls sit outside the formula, because they stop the queue instead of capping it.
+
+- **Accounting on the worker, fixed.** On 2026-10-30 the bill import and usage pass ran on the
+  worker that admits jobs, and no job started from 8:07 to 8:29 PM Eastern. Both now run as the
+  `ge-billing` Cloud Run job, so a pass costs that job's time and no worker steps.
+- **Rescoring inside a commit, still open.** A transaction that touches F task families rescores
+  all F before it commits, on the API's one event loop. Retry took 494 s for 55 jobs and 356 s for
+  63 that night, and every other API request stalled with it. Cloudflare answers 524 at about 100 s.
 
 `R` adds, per region, the lowest of `N2_CPUS / 4`, free `SSD_TOTAL_GB / 50` and `INSTANCES`, for
 `n2-standard-4` on a 50 GB `pd-balanced` boot disk: us-east1 35 (2,000 GB of SSD quota, 210 in use),

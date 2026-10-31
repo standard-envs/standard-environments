@@ -224,10 +224,22 @@ export writes to, and `bigquery.googleapis.com` is a row in `required_apis`. The
 export is switched on per billing account in the console (Billing → Billing export →
 BigQuery); until then the dataset is empty. Its access list is authoritative: project
 owners and `billing-export-bigquery@system.gserviceaccount.com` (both OWNER, the role Google
-grants the export account when it is enabled) only, so
+grants the export account when it is enabled) plus the runtime account as READER, so
 BigQuery's default `projectReaders`/`projectWriters` grants never reach billing records
 (the default compute service account holds basic Editor). Costs by service and SKU are then one query over
 `billing_export.gcp_billing_export_resource_v1_*`.
+
+## Billing job (2026-10-30)
+
+`billing_job.tf` keeps the `ge-billing` Cloud Run job (one task, no retries, a 6-hour timeout,
+1 vCPU and 4 GiB) and the Cloud Scheduler job that starts it at half past every sixth hour UTC,
+half an hour after the worker's `usage-close` sweep. The job runs as the runtime account, which
+already holds the dataset `READER` grant, `roles/bigquery.jobUser` and the Cloud SQL login, so
+it adds no database identity. Terraform sets everything but the image. Each release sets the
+image to the control-plane digest (`deploy.yml`), so the deployer holds `roles/run.developer` on
+the job and `roles/iam.serviceAccountUser` on the runtime account. `ge-dev-billing-scheduler`
+holds only `roles/run.invoker` on the job. `var.billing_export_table` names the export table
+(`compute-usage-metering.md`).
 
 ## Retained CLI evidence storage
 

@@ -66,12 +66,10 @@ def housekeeping(settings: WorkerSettings) -> tuple[Sweep, ...]:
     if settings.secret_gc_interval_seconds > 0:
         gc_every = timedelta(seconds=max(settings.secret_gc_interval_seconds, 60))
         rows.append(Sweep("secret-gc", gc_every, "collect_orphaned_secrets"))
-    if settings.billing_sync_enabled:
-        # The bill exports a few times a day; one importer, on the main VM.
-        rows.append(Sweep("billing-sync", timedelta(hours=6), "sync_compute_billing"))
-        rows.append(
-            Sweep("usage-allocate", timedelta(hours=6), "allocate_compute_usage")
-        )
+    if settings.usage_close_enabled:
+        # Only the worker can read a lane's phase report; the `ge-billing` job prices
+        # what this closes, so its schedule runs after this one.
+        rows.append(Sweep("usage-close", timedelta(hours=6), "close_usage_attempts"))
     if settings.harness_release_sync_interval_seconds > 0:
         sync_every = timedelta(
             seconds=max(settings.harness_release_sync_interval_seconds, 60)

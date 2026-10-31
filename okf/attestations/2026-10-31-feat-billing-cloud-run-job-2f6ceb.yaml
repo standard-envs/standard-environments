@@ -1,0 +1,70 @@
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/billing-job"
+  at: "2026-10-31T00:57:16Z"
+  kind: reread
+  status: pass
+  method: "Read the Billing export dataset section against billing_export.tf and the new Billing job section against billing_job.tf, variables.tf and deploy.yml; did not re-read the rest of the note."
+  details: "Billing job (2026-10-30): a section on billing_job.tf, and the dataset paragraph now names the runtime account's READER grant."
+- note: "okf/runbooks/cloud-sql-database-cutover.md"
+  by: "claude/billing-job"
+  at: "2026-10-31T00:57:17Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for billing, Cloud Run, billing_export_table and variables.tf: no passage names the billing job or the new variable; the rest was not read."
+  details: "Attestation only: the dev stack gains billing_job.tf and one variable, neither part of the cutover."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/billing-job"
+  at: "2026-10-31T01:07:23Z"
+  kind: reread
+  status: pass
+  method: "Read the Compute usage metering section against billing_job.tf, deploy.yml, env.example and main_vm.tf's two new metadata keys; did not re-read the rest of the runbook."
+  details: "Compute usage metering section now describes the usage-close sweep and the ge-billing job."
+- note: "okf/adrs/adr-0011-main-vm-hosting.md"
+  by: "claude/billing-job"
+  at: "2026-10-31T01:07:47Z"
+  kind: reread
+  status: pass
+  method: "Read decision 7 against deployer.tf, billing_job.tf and deploy.yml; did not re-read the rest of the ADR."
+  details: "Decision 7 names the deployer's new right to set the ge-billing job's image."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/billing-job"
+  at: "2026-10-31T01:12:21Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for the two regenerated openapi.json descriptions (the sync authorize route and the trial regrade route): no note quotes their text; the notes were not re-read."
+  details: "Attestation only: openapi.json picks up two route docstrings from earlier merges, with no route or schema change."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/billing-job"
+  at: "2026-10-31T01:12:21Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for the two regenerated openapi.json descriptions (the sync authorize route and the trial regrade route): no note quotes their text; the notes were not re-read."
+  details: "Attestation only: openapi.json picks up two route docstrings from earlier merges, with no route or schema change."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/billing-job"
+  at: "2026-10-31T01:12:21Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for the two regenerated openapi.json descriptions (the sync authorize route and the trial regrade route): no note quotes their text; the notes were not re-read."
+  details: "Attestation only: openapi.json picks up two route docstrings from earlier merges, with no route or schema change."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/billing-job"
+  at: "2026-10-31T01:12:21Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for the two regenerated openapi.json descriptions (the sync authorize route and the trial regrade route): no note quotes their text; the notes were not re-read."
+  details: "Attestation only: openapi.json picks up two route docstrings from earlier merges, with no route or schema change."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/billing-job"
+  at: "2026-10-31T01:12:21Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for the two regenerated openapi.json descriptions (the sync authorize route and the trial regrade route): no note quotes their text; the notes were not re-read."
+  details: "Attestation only: openapi.json picks up two route docstrings from earlier merges, with no route or schema change."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/billing-job"
+  at: "2026-10-31T01:12:21Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for the two regenerated openapi.json descriptions (the sync authorize route and the trial regrade route): no note quotes their text; the notes were not re-read."
+  details: "Attestation only: openapi.json picks up two route docstrings from earlier merges, with no route or schema change."
