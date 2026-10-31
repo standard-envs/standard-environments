@@ -1,0 +1,48 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/campaigns-backend"
+  at: "2026-10-31T04:50:00Z"
+  kind: reread
+  status: pass
+  method: "Read the new campaign paragraph and the table count against schema.ts, queries.ts, kinds.ts, publication.json, campaign_readable in campaigns.py, READ_KINDS in sync_reads.py and the hooks in zero-reads.tsx. Other paragraphs not re-read."
+  details: "Campaigns and campaign_tasks publish named columns only, kind campaign follows campaign_readable, twelve published tables; the 10,000-row measurement is recorded as not run."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/campaigns-backend"
+  at: "2026-10-31T04:50:00Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentences against useZeroRows, useZeroBoardParts, useZeroCampaign and useZeroCampaignTasks in zero-reads.tsx. Rest of the note not re-read."
+  details: "Names the campaign hooks and the shared row hook."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/campaigns-backend"
+  at: "2026-10-31T04:50:01Z"
+  kind: reread
+  status: pass
+  method: "Read the Community paragraph and the drain sentence against publish_campaign_group and _community_row in dataset_groups.py, _publish in campaign_reconcile.py and drain and follow_queued_jobs in score_projection.py and campaign_cells.py. Rest of the note not re-read."
+  details: "Community is a public group a finished campaign writes, marked by the sweep; drain moves campaign tiles after its loop in its own savepoints."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/campaigns-backend"
+  at: "2026-10-31T04:50:02Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentence against the campaign-reconcile Sweep in schedules.py, JobService.reconcile_campaigns in service.py and reconcile_campaigns in campaign_reconcile.py. Rest of the note not re-read."
+  details: "Adds the five-minute campaign-reconcile sweep to the housekeeping list."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/campaigns-backend"
+  at: "2026-10-31T04:50:03Z"
+  kind: reread
+  status: pass
+  method: "Read the two changed passages against publish_campaign_group in dataset_groups.py and _tasks_in_campaigns and round_completion in round_completion.py, and the 409 in test_round_completion_api.py. Rest of the note not re-read."
+  details: "Community is the exception to public groups being admin-saved; a completion leaves out tasks an open campaign of the round holds."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/campaigns-backend"
+  at: "2026-10-31T04:50:03Z"
+  kind: reread
+  status: pass
+  method: "Read the new Campaign contributions section against start_campaign, join_campaign, _claim_launch_bind, _hold_open, _refuse_unsupported and end_campaign in campaigns.py, the 409 in routers/campaigns.py and _free_abandoned in campaign_reconcile.py. Rest of the note not re-read."
+  details: "States the refusals on a campaign start or join, the claim-launch-bind order, who may end a campaign, and the 15-minute release of unbound claims."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/campaigns-backend"
+  at: "2026-10-31T04:50:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because temporal-orchestration changed. Searched for housekeeping, sweep and schedule: no matches. Not read otherwise."

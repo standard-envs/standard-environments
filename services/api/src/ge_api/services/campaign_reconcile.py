@@ -35,7 +35,7 @@ _PUBLISH_FAILED = "the leaderboard group could not be saved"
 
 async def _repair_cells(session: AsyncSession) -> set[UUID]:
     """Recompute each live cell whose job finished, in one read across all campaigns; a
-    row a commit holds is that commit's to move."""
+    row locked by a commit is left for that commit to move."""
     stale = (
         await session.execute(
             sa.select(*CELL_COLUMNS)
