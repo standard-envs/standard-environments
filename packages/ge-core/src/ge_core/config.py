@@ -285,7 +285,7 @@ class TemporalSettings(BaseModel):
     control_task_queue: str = "ge-runs-control"
     #: Repository imports, apart from the control queue so they never take its slots.
     import_task_queue: str = "ge-repo-imports"
-    #: The score drain, apart from the control queue so rescoring never starves dispatch.
+    #: The score drain, apart from the control queue so rescoring never starves it.
     score_task_queue: str = "ge-scores"
     #: Host-lane jobs' queue on this host; unset derives one kept in the work dir.
     local_task_queue: str | None = None

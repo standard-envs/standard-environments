@@ -58,7 +58,7 @@ def compose_values() -> dict[str, str]:
     arrive with the file and win over the secret."""
     services = yaml.safe_load(PROD_COMPOSE.read_text())["services"]
     values: dict[str, str] = {}
-    # The score worker's own GE_WORKER_SERVES names its one queue (test_main_vm_compose).
+    # `score-worker`'s GE_WORKER_SERVES names its one queue (test_main_vm_compose).
     for name, service in services.items():
         if name == "score-worker":
             continue

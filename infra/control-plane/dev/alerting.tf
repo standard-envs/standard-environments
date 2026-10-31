@@ -6,7 +6,7 @@ locals {
   # gcplogs writes each container line to jsonPayload.message, with no severity set.
   control_plane_logs = join(" AND ", [
     "logName=\"projects/${var.project_id}/logs/gcplogs-docker-driver\"",
-    "jsonPayload.container.metadata.\"com.docker.compose.service\"=(\"api\" OR \"worker\" OR \"identity-sync\")",
+    "jsonPayload.container.metadata.\"com.docker.compose.service\"=(\"api\" OR \"worker\" OR \"score-worker\" OR \"identity-sync\")",
   ])
   # ge_core.process_logging puts the level third; uvicorn's own lines start with it.
   # Character classes, not backslashes: no escaping to get wrong between HCL and the filter.
@@ -93,7 +93,7 @@ resource "google_monitoring_alert_policy" "critical_lines" {
   combiner              = "OR"
   notification_channels = local.alert_channels
   conditions {
-    display_name = "CRITICAL from api, worker or identity-sync"
+    display_name = "CRITICAL from api, worker, score-worker or identity-sync"
     condition_matched_log {
       filter           = "${local.control_plane_logs} AND ${local.level_match.CRITICAL}"
       label_extractors = { service = local.service_label }

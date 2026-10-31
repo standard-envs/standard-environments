@@ -106,6 +106,21 @@ async def test_a_long_drain_continues_as_new() -> None:
     assert len(passes.calls) == PASSES_PER_EXECUTION + 2
 
 
+async def test_the_score_worker_runs_a_drain_from_a_commits_ask(monkeypatch) -> None:
+    """The real Worker, sandbox and activity serve what a commit's starter sends."""
+    drained = AsyncMock(return_value=1)
+    monkeypatch.setattr(score_drain, "drain_queued", drained)
+    monkeypatch.setattr(score_drain, "queue_waits", AsyncMock(return_value=False))
+    async with await WorkflowEnvironment.start_time_skipping() as env:
+        worker = worker_main._score_worker(
+            env.client, SETTINGS.score_task_queue, WorkerSettings(), object()
+        )
+        async with worker:
+            await _ask(env.client)
+            await _result(env.client)
+    drained.assert_awaited_once()
+
+
 async def test_a_pass_lost_with_its_worker_times_out_on_its_heartbeat() -> None:
     """A deploy kills a pass mid-run: its heartbeat timeout frees the drain, where the
     start-to-close timeout would hold every later ask for 30 minutes."""

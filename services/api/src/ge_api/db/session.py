@@ -28,6 +28,7 @@ from sqlalchemy.ext.asyncio import (
 )
 from sqlalchemy.orm import Session, SessionTransaction
 
+from ge_api.db.background import run_beside
 from ge_api.db.cloud_sql import CloudSqlCreator
 from ge_api.settings import ApiSettings, get_api_settings
 
@@ -37,7 +38,6 @@ _engine: AsyncEngine | None = None
 _cloud_sql: CloudSqlCreator | None = None
 _sessionmaker: async_sessionmaker[AsyncSession] | None = None
 _waker: Callable[[], Awaitable[None]] | None = None
-_wakes: set[asyncio.Task[None]] = set()
 #: Changes to these `job_submissions` columns are what the job dispatcher acts on.
 _WAKE_COLUMNS = frozenset(
     {"cancel_requested_at", "workflow_run_id", "status", "available_at"}
@@ -141,22 +141,8 @@ def _log_job_failures(session: Session) -> None:
 @event.listens_for(Session, "after_commit")
 def _wake_after_commit(session: Session) -> None:
     """The row is the outbox: a lost wake costs one dispatcher fallback pass."""
-    if not session.info.pop(_WAKE_KEY, False) or _waker is None:
-        return
-    try:
-        loop = asyncio.get_running_loop()
-    except RuntimeError:
-        return
-    task = loop.create_task(_wake(_waker))
-    _wakes.add(task)
-    task.add_done_callback(_wakes.discard)
-
-
-async def _wake(waker: Callable[[], Awaitable[None]]) -> None:
-    try:
-        await waker()
-    except Exception as exc:  # noqa: BLE001 -- the dispatcher's fallback pass covers it
-        logger.warning("job dispatcher wake failed: %s: %s", type(exc).__name__, exc)
+    if session.info.pop(_WAKE_KEY, False) and _waker is not None:
+        run_beside(_waker, "job dispatcher wake")
 
 
 @event.listens_for(Session, "after_commit")

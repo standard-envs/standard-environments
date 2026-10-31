@@ -649,9 +649,8 @@ def _is_bulk(queued: Sequence[Any]) -> bool:
 
 
 async def project_pending(session: AsyncSession) -> None:
-    """Project the changes this transaction queued, with any earlier rows left for the
-    same families; a failure marks its rows instead of failing the caller's commit. A
-    bulk change leaves its rows for the drain, unless it removes or hides data."""
+    """Project this transaction's changes and earlier rows of the same families; a bulk
+    change that removes nothing waits for the drain, and a failure marks its rows."""
     # `before_commit` runs before the commit's own flush, so pending writes go first.
     await session.flush()
     xact = await session.scalar(sa.select(sa.func.txid_current_if_assigned()))

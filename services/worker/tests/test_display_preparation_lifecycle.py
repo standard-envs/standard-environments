@@ -312,7 +312,8 @@ async def test_the_control_worker_refreshes_stale_traces_once_at_start(
 
 
 @pytest.mark.parametrize(
-    ("serves", "starts"), [(["shared", "scores"], True), (["control"], False)]
+    ("serves", "starts"),
+    [(["scores"], True), (["shared", "scores"], True), (["control"], False)],
 )
 async def test_queued_scores_are_projected_once_by_the_process_serving_scores(
     lifecycle, serves, starts

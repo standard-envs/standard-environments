@@ -1811,7 +1811,7 @@ The completed-runs table reads them through `POST /runs/by-tasks` totals (2026-1
 move in a later layer, after `ge-ingest score-projection-check` reports no differences.
 Each leaderboard response carries `scores_updating` and `scores_stale` for its tasks'
 families, and the page says so, as the runs table does. A family is updating while rows another
-transaction left wait for the control worker's start-up pass, and stale while a failed
+transaction left wait for the score drain or the score worker's start-up pass, and stale while a failed
 projection's rows wait for the family's next change or the next start; its writes still commit
 either way. Every reader (`score_state.py`'s
 `family_states`) reads that status before its first stored outcome, so a projection

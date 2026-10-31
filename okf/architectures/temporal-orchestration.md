@@ -431,7 +431,9 @@ harness-version freeze pins the newest npm release, and the user model listing
 lists the sign-ins users asked for with the CLI its image baked, elsewhere it
 claims nothing, and the round registry (`round-registry`, every 5 minutes), which
 runs `register_completed_rounds` to give each complete community round a stored id
-(run-outcome-classification.md). Overlap policy is skip. Startup deletes any
+(run-outcome-classification.md), and the score drain ask (`score-drain-ask`, every
+5 minutes), which runs `ask_for_score_drain` to restart a drain whose start was lost
+(`okf/runbooks/worker-loop.md`). Overlap policy is skip. Startup deletes any
 housekeeping Schedule no row names, so a sweep the settings turn off stops.
 
 The batch status sweep wakes what changes with no event, in this order: plugin runs and Task QA

@@ -3,18 +3,15 @@ commits with its rows queued, and one workflow projects them, one family per com
 
 from __future__ import annotations
 
-import asyncio
-import logging
 from collections.abc import Awaitable, Callable
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-logger = logging.getLogger(__name__)
+from ge_api.db.background import run_beside
 
 #: The session.info key a transaction sets to ask for the drain once it commits.
 DRAIN_KEY = "ge_score_drain"
 _starter: Callable[[], Awaitable[None]] | None = None
-_starts: set[asyncio.Task[None]] = set()
 
 
 def set_score_drain_starter(starter: Callable[[], Awaitable[None]] | None) -> None:
@@ -35,26 +32,15 @@ def request_score_drain(session: AsyncSession) -> None:
 
 def start_score_drain() -> None:
     """Start the drain in the background; a failed start is logged, never raised, and
-    the rows stay queued for the batched reconcile."""
-    try:
-        loop = asyncio.get_running_loop()
-    except RuntimeError:
-        return
-    task = loop.create_task(ask_score_drain())
-    _starts.add(task)
-    task.add_done_callback(_starts.discard)
+    the rows stay queued for the batched sweep."""
+    if _starter is not None:
+        run_beside(_starter, "score drain start")
 
 
 async def ask_score_drain() -> None:
-    """Run one start, keeping its failure out of the caller."""
-    if _starter is None:
-        return
-    try:
+    """Ask from the batched sweep, whose next pass asks again if this one fails."""
+    if _starter is not None:
         await _starter()
-    except Exception as exc:  # noqa: BLE001 -- the rows stay, the reconcile asks again
-        logger.warning(
-            "score drain start failed type=%s error=%s", type(exc).__name__, exc
-        )
 
 
 __all__ = [

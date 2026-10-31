@@ -171,6 +171,13 @@ def test_publication_trust_mount_is_public_only_and_read_only() -> None:
         )
 
 
+def test_every_control_plane_container_reaches_the_error_alert() -> None:
+    """A container left out of the alert's filter fails without paging anyone."""
+    alerting = (ROOT / "infra" / "control-plane" / "dev" / "alerting.tf").read_text()
+    for name in set(_services()) - {"web"}:
+        assert f'\\"{name}\\"' in alerting, name
+
+
 def test_the_score_worker_serves_one_queue_and_holds_no_signing_key() -> None:
     """Rescoring has its own process, with nothing the job worker signs with."""
     service = _services()["score-worker"]
