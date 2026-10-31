@@ -18,8 +18,8 @@ export function newModelGroup(settings: ModelGroupSettings): ModelGroup {
 }
 
 /** Save shared task membership and the complete dedicated group list using one version token. */
-export function ModelGroupEditor({ settings: liveSettings, accessGeneration, canEdit, initialGroup, benchmarkId, ownerKind, audience, onSaved, onClose, onReload }: {
-  settings: ModelGroupSettings; accessGeneration: number; canEdit: boolean; initialGroup?: ModelGroup; benchmarkId: string; ownerKind: GroupOwnerKind; audience: ModelGroupAudience;
+export function ModelGroupEditor({ settings: liveSettings, accessGeneration, evidenceGeneration, canEdit, initialGroup, benchmarkId, ownerKind, audience, onSaved, onClose, onReload }: {
+  settings: ModelGroupSettings; accessGeneration: number; evidenceGeneration: string; canEdit: boolean; initialGroup?: ModelGroup; benchmarkId: string; ownerKind: GroupOwnerKind; audience: ModelGroupAudience;
   onSaved: () => Promise<void>; onClose: () => void; onReload: () => Promise<void>;
 }) {
   const [settings] = useState(liveSettings);
@@ -29,9 +29,10 @@ export function ModelGroupEditor({ settings: liveSettings, accessGeneration, can
   const [harnessVersion, setHarnessVersion] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
-  const [preview, setPreview] = useState<{ page: BenchmarkLeaderboardPage; generation: number }>();
-  const currentGeneration = useRef(accessGeneration);
-  useEffect(/** Ignore preview responses requested before the latest access transition. */ () => { currentGeneration.current = accessGeneration; }, [accessGeneration]);
+  const previewGeneration = JSON.stringify([accessGeneration, evidenceGeneration]);
+  const [preview, setPreview] = useState<{ page: BenchmarkLeaderboardPage; generation: string }>();
+  const currentGeneration = useRef(previewGeneration);
+  useEffect(/** Ignore preview responses requested before an access transition or successful evidence refresh. */ () => { currentGeneration.current = previewGeneration; }, [previewGeneration]);
   const mounted = useRef(false);
   useEffect(/** Scope save completion to this editor's mounted lifetime, including effect replay. */ () => {
     mounted.current = true;
@@ -59,7 +60,7 @@ export function ModelGroupEditor({ settings: liveSettings, accessGeneration, can
       if (!body.task_ids.length) throw new Error("Select at least one task.");
       if (group && action !== "delete" && (!group.name.trim() || !group.model_provider || !group.model_name || group.task_version_from > group.task_version_to || !Object.values(group.harness_versions).some(/** Require an explicit allowed harness version. */ (versions) => versions.length))) throw new Error("Choose a name, exact model, inclusive task version range and at least one harness version.");
       if (action === "preview") {
-        const generation = accessGeneration;
+        const generation = previewGeneration;
         const page = await previewModelGroups(ownerKind, benchmarkId, audience, body);
         if (generation === currentGeneration.current) setPreview({ page, generation });
       }
@@ -121,6 +122,6 @@ export function ModelGroupEditor({ settings: liveSettings, accessGeneration, can
     </fieldset>
     {error && <p role="alert">{error} <button disabled={busy} onClick={/** Reload after a concurrent settings change. */ () => void onReload()}>Reload model group settings</button></p>}
     <button disabled={busy} onClick={onClose}>Close editor</button>
-    {preview?.generation === accessGeneration && <div><h4>Preview</h4><LeaderboardTable rows={preview.page.items} benchmarkId={benchmarkId} ownerKind={ownerKind} modelGroups sort={[]} setSort={/** Preview keeps backend rank order. */ () => {}} /></div>}
+    {preview?.generation === previewGeneration && <div><h4>Preview</h4><LeaderboardTable rows={preview.page.items} benchmarkId={benchmarkId} ownerKind={ownerKind} modelGroups sort={[]} setSort={/** Preview keeps backend rank order. */ () => {}} /></div>}
   </section>;
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { accessFailure, useBenchmarkQuery } from "@/lib/benchmark-cache/provider";
 import { useModelGroupFreshness } from "@/lib/leaderboard-model-group-freshness";
@@ -67,6 +67,12 @@ export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "cu
     queryKey: [...ownerKey, "page", { offset, sort: sort.join(",") }],
     queryFn: /** Aggregate matching runs for every configured model group. */ ({ signal }) => fetchModelGroupPage(ownerKind, benchmarkId, audience, offset, sort, signal),
   });
+  const pageScope = JSON.stringify([...ownerKey, "page", { offset, sort: sort.join(",") }]);
+  const evidenceSnapshot = useCallback(/** Include successful reads even when only an unsaved preview's trial visibility changed. */ () => JSON.stringify([pageScope, queryClient.getQueryState(JSON.parse(pageScope))?.dataUpdateCount ?? 0]), [pageScope, queryClient]);
+  const evidenceGeneration = useSyncExternalStore(
+    useCallback(/** Observe successful page writes without adding a refresh or polling loop. */ (listener: () => void) => queryClient.getQueryCache().subscribe(listener), [queryClient]),
+    evidenceSnapshot, evidenceSnapshot,
+  );
   useModelGroupFreshness(settingsQuery.data?.settings_id, ownerKey);
   const settings = settingsQuery.isError && accessFailure(settingsQuery.error) ? undefined : settingsQuery.data;
   const scopeUnavailable = !!settings?.unavailable || modelGroupAccessFailure(settingsQuery.error ?? settingsQuery.failureReason) || modelGroupAccessFailure(query.error ?? query.failureReason);
@@ -118,7 +124,7 @@ export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "cu
         <button disabled={!writable} aria-label={`Edit ${group.name}`} onClick={/** Edit this saved group using the current setup token. */ () => setEditing({ group, key: Date.now(), scope: editorScope })}>Edit group</button>{" "}
         <button disabled={!writable} aria-label={`Duplicate ${group.name}`} onClick={/** Copy the exact saved rules with a new independent identity. */ () => setEditing({ group: { ...group, group_id: crypto.randomUUID(), name: `${group.name} copy` }, key: Date.now(), scope: editorScope })}>Duplicate group</button>
       </div>)}</details>
-      {editing && <ModelGroupEditor key={`${audience}:${editing.key}`} settings={settings} accessGeneration={access.generation} canEdit={canEdit} initialGroup={editing.group} benchmarkId={benchmarkId} ownerKind={ownerKind} audience={audience} onSaved={refresh} onClose={/** Discard the open draft. */ () => setEditing(undefined)} onReload={reloadEditor} />}
+      {editing && <ModelGroupEditor key={`${audience}:${editing.key}`} settings={settings} accessGeneration={access.generation} evidenceGeneration={evidenceGeneration} canEdit={canEdit} initialGroup={editing.group} benchmarkId={benchmarkId} ownerKind={ownerKind} audience={audience} onSaved={refresh} onClose={/** Discard the open draft. */ () => setEditing(undefined)} onReload={reloadEditor} />}
     </>}
     {query.isPending ? <p role="status">Loading model group leaderboard…</p> : query.isError && (!query.data || accessFailure(query.error) || scopeUnavailable) ? <p role="alert">Could not load model group leaderboard: {query.error.message} <button onClick={/** Retry the aggregate read. */ () => void query.refetch()}>Retry model group leaderboard</button></p> : !scopeUnavailable && query.data && <>
       <BenchmarkFreshness query={query} />

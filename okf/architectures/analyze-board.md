@@ -87,6 +87,9 @@ because their evidence includes community trials. Family-wide changes, missing s
 and ambiguous identity changes retain conservative marking. Trial and job privacy or
 identity updates and deletes also hard-clear cached pages. Standard and Analyze marks
 keep their existing selection rules.
+Eligible private dataset admission uses one community query and one correlated settings query;
+the number of matching creators adds no serial database round trips. The correlated
+query uses the same creator scope as the page scorer and retains dataset task pins.
 Benchmark metadata is shared across readers: an eligible changed root belonging to
 one of its run groups signals that setup even when the preparer cannot see the trial.
 Per-reader evidence and prepared-page reuse still apply the normal visibility rules.

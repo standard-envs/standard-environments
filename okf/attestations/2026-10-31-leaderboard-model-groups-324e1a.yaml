@@ -278,3 +278,73 @@
   status: pass
   method: "Read the migration-lineage paragraph against resolved runtime head f34c1d9e7a62, its new e41c7d2a9b03 parent and upstream repo-import allow migration; read narrow head-contract red/green, real upgrade/downgrade preservation and schema-drift outputs. Other note sections were not reread."
   details: "Keep one Alembic head by placing the unshipped Model groups migration after the upstream repository-import migration."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/leaderboard-model-groups"
+  at: "2026-10-31T22:45:34Z"
+  kind: reread
+  status: pass
+  method: "Read the changed Model groups paragraphs against correlated creator_scope admission, shared model refresh and page-scoped successful-read preview generations. Read the six-case private batch/policy red-green measurements and nine-case metadata preview red-green plus existing component/static outputs. Other note sections were not reread."
+  details: "Batch personal admission into two queries while preserving pins/private catalogs; expire retained and late previews after successful evidence refresh while preserving drafts and failed-refresh behavior."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/leaderboard-model-groups"
+  at: "2026-10-31T22:45:34Z"
+  kind: reread
+  status: pass
+  method: "Read the changed Model groups paragraphs against correlated creator_scope admission, shared model refresh and page-scoped successful-read preview generations. Read the six-case private batch/policy red-green measurements and nine-case metadata preview red-green plus existing component/static outputs. Other note sections were not reread."
+  details: "Batch personal admission into two queries while preserving pins/private catalogs; expire retained and late previews after successful evidence refresh while preserving drafts and failed-refresh behavior."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/leaderboard-model-groups"
+  at: "2026-10-31T22:45:34Z"
+  kind: reread
+  status: pass
+  method: "Read the changed Model groups paragraphs against correlated creator_scope admission, shared model refresh and page-scoped successful-read preview generations. Read the six-case private batch/policy red-green measurements and nine-case metadata preview red-green plus existing component/static outputs. Other note sections were not reread."
+  details: "Batch personal admission into two queries while preserving pins/private catalogs; expire retained and late previews after successful evidence refresh while preserving drafts and failed-refresh behavior."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/leaderboard-model-groups"
+  at: "2026-10-31T22:54:58Z"
+  kind: reread
+  status: pass
+  method: "Read changed Model groups paragraphs against correlated creator_scope admission, shared refresh, successful-read preview generations and recursive strict schemas. Read the route pre-JSON stream guard and shared browser body-limit registry against the custom/public and WorkOS body-limit paragraphs. Read focused red-green and language-check outputs. Other note sections were not reread."
+  details: "Batch personal admission into two queries; expire retained and late previews after successful evidence refresh while preserving drafts and failed-refresh behavior; reject unknown setup/group fields and enforce the model-write request byte boundary before JSON."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/leaderboard-model-groups"
+  at: "2026-10-31T22:54:58Z"
+  kind: reread
+  status: pass
+  method: "Read changed Model groups paragraphs against correlated creator_scope admission, shared refresh, successful-read preview generations and recursive strict schemas. Read the route pre-JSON stream guard and shared browser body-limit registry against the custom/public and WorkOS body-limit paragraphs. Read focused red-green and language-check outputs. Other note sections were not reread."
+  details: "Batch personal admission into two queries; expire retained and late previews after successful evidence refresh while preserving drafts and failed-refresh behavior; reject unknown setup/group fields and enforce the model-write request byte boundary before JSON."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/leaderboard-model-groups"
+  at: "2026-10-31T22:54:58Z"
+  kind: reread
+  status: pass
+  method: "Read changed Model groups paragraphs against correlated creator_scope admission, shared refresh, successful-read preview generations and recursive strict schemas. Read the route pre-JSON stream guard and shared browser body-limit registry against the custom/public and WorkOS body-limit paragraphs. Read focused red-green and language-check outputs. Other note sections were not reread."
+  details: "Batch personal admission into two queries; expire retained and late previews after successful evidence refresh while preserving drafts and failed-refresh behavior; reject unknown setup/group fields and enforce the model-write request byte boundary before JSON."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/leaderboard-model-groups"
+  at: "2026-10-31T22:54:58Z"
+  kind: reread
+  status: pass
+  method: "Read changed Model groups paragraphs against correlated creator_scope admission, shared refresh, successful-read preview generations and recursive strict schemas. Read the route pre-JSON stream guard and shared browser body-limit registry against the custom/public and WorkOS body-limit paragraphs. Read focused red-green and language-check outputs. Other note sections were not reread."
+  details: "Batch personal admission into two queries; expire retained and late previews after successful evidence refresh while preserving drafts and failed-refresh behavior; reject unknown setup/group fields and enforce the model-write request byte boundary before JSON."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "codex/leaderboard-model-groups"
+  at: "2026-10-31T22:54:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for api-transport, bridge, body, upload and size limits. Read ADR0013 decision6 upload slots, ADR0010 decisions1-3 sign-in/profile/visitor policy, and control-plane API timing paragraphs against the model-write-only body-limit branch. Other paragraphs were not reread."
+  details: "The new model preview/save cap leaves API-key one MiB admission, upload slots, sign-in/profile policy and response-header timing unchanged."
+- note: "okf/adrs/adr-0010-invite-only-hosted-dev.md"
+  by: "codex/leaderboard-model-groups"
+  at: "2026-10-31T22:54:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for api-transport, bridge, body, upload and size limits. Read ADR0013 decision6 upload slots, ADR0010 decisions1-3 sign-in/profile/visitor policy, and control-plane API timing paragraphs against the model-write-only body-limit branch. Other paragraphs were not reread."
+  details: "The new model preview/save cap leaves API-key one MiB admission, upload slots, sign-in/profile policy and response-header timing unchanged."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "codex/leaderboard-model-groups"
+  at: "2026-10-31T22:54:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for api-transport, bridge, body, upload and size limits. Read ADR0013 decision6 upload slots, ADR0010 decisions1-3 sign-in/profile/visitor policy, and control-plane API timing paragraphs against the model-write-only body-limit branch. Other paragraphs were not reread."
+  details: "The new model preview/save cap leaves API-key one MiB admission, upload slots, sign-in/profile policy and response-header timing unchanged."

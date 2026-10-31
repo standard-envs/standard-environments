@@ -692,7 +692,9 @@ Public task and version choices include benchmark tasks and listed accepted task
 using the community scorer's visibility rule. Standard's groups and Community remain separate.
 Both audience kinds use the shared [Model groups input limits](custom-benchmarks.md),
 including 32 groups and 256 KiB of definitions; excess input returns 422 before scoring
-or saving. Empty setups and bounded future identity/version allowlists remain valid.
+or saving. Both preview and save also reject unknown fields and apply the shared
+pre-JSON request-body limit with 413. Empty setups and bounded future identity/version
+allowlists remain valid.
 Public setups survive preparer deletion and rebuild from community evidence without
 that account; personal setups and their model groups are removed with their creator.
 Ordinary trial inserts invalidate model settings only when eligible lineage evidence
@@ -703,6 +705,8 @@ ambiguous source changes retain conservative cache invalidation. A REST read of 
 saved page requests another owner rebuild after failed preparation.
 A late save from a closed audience editor cannot close a newer draft; its completed
 write still refreshes the original audience's data.
+Successful evidence refreshes clear retained or pending previews in both audiences,
+including evidence outside the saved filters, while preserving the unsaved rules.
 Pooled dataset evidence links to its Trial page; its pool id is not a run-group id,
 so the view omits the Run link. Unavailable saved task scopes return 409.
 

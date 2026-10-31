@@ -6,6 +6,7 @@ from uuid import UUID
 
 from pydantic import (
     BaseModel,
+    ConfigDict,
     Field,
     StringConstraints,
     field_validator,
@@ -20,6 +21,8 @@ from ge_api.schemas import (
 )
 
 MAX_MODEL_GROUP_BYTES = 256 * 1024
+# Preserve the 100,000-member capacity alongside the bounded group filters.
+MAX_MODEL_GROUP_REQUEST_BYTES = 5 * 1024 * 1024
 MAX_MODEL_GROUP_FAMILY_PAIRS = CUSTOM_BENCHMARK_MEMBER_LIMIT
 
 
@@ -34,6 +37,8 @@ def validate_model_group_work(task_count: int, group_count: int) -> None:
 
 class ModelIdentity(BaseModel):
     """One exact provider, model and reasoning tuple."""
+
+    model_config = ConfigDict(extra="forbid")
 
     model_provider: str = Field(min_length=1, max_length=200)
     model_name: str = Field(min_length=1, max_length=500)
@@ -58,6 +63,8 @@ class LeaderboardModelGroupDefinition(ModelIdentity):
 
 class LeaderboardModelSettingsWrite(BaseModel):
     """Replace the independent task setup and group list with optimistic concurrency."""
+
+    model_config = ConfigDict(extra="forbid")
 
     version: str = Field(max_length=200)
     task_ids: list[UUID] = Field(

@@ -923,6 +923,10 @@ group definitions. Each group allows 32 harness names (200 characters each), 256
 versions per harness (64 characters each), and a 32-character reasoning setting.
 Selections accept up to the benchmark member limit of 100,000 task ids; save tokens
 allow 200 characters. Excess input returns 422 before scoring or saving.
+Preview and save requests reject unknown fields in the setup and each group.
+The API counts the request stream before JSON parsing and refuses bodies above
+5 MiB with 413, including missing or understated Content-Length. The browser bridge
+uses the same route limit; the existing stricter API-key limit still applies.
 An empty group list and bounded future identity/version allowlists remain valid.
 Groups multiplied by selected task ids cannot exceed 100,000; this retains a
 100,000-task single group and 32 groups over RandomBench's 258 tasks.
@@ -943,6 +947,9 @@ old preview generations, including cached sort/history views; a newly authorized
 repair preview remains available.
 Finishing a save from a closed editor refreshes its saved owner's data without closing
 a newer draft, on custom benchmarks and either dataset audience.
+A successful saved-page evidence refresh clears displayed previews and rejects older
+in-flight preview responses even when task choices and settings are unchanged. Unsaved
+rules remain editable; ordinary failed refreshes retain the last known preview.
 Standard and Model groups use the shared named evidence, task-visibility and
 configuration-projection APIs in `leaderboard_groups` without separate scoring rules.
 

@@ -14552,6 +14552,7 @@
         "type": "object"
       },
       "LeaderboardModelGroupDefinition": {
+        "additionalProperties": false,
         "description": "One ordered named row and the inclusive evidence boundaries it accepts.",
         "properties": {
           "group_id": {
@@ -14872,6 +14873,7 @@
         "type": "object"
       },
       "LeaderboardModelSettingsRead": {
+        "additionalProperties": false,
         "description": "Saved setup and its visible bounded editor choices.",
         "properties": {
           "archived": {
@@ -14969,6 +14971,7 @@
         "type": "object"
       },
       "LeaderboardModelSettingsWrite": {
+        "additionalProperties": false,
         "description": "Replace the independent task setup and group list with optimistic concurrency.",
         "properties": {
           "groups": {
@@ -15319,6 +15322,7 @@
         "type": "string"
       },
       "ModelIdentity": {
+        "additionalProperties": false,
         "description": "One exact provider, model and reasoning tuple.",
         "properties": {
           "model_name": {

@@ -34,6 +34,7 @@ def _catalog_trial_insert(session, _context, _instances):
     """Insert eligible evidence for an identity absent from every configured group."""
     for row in session.new:
         if isinstance(row, Trial):
+            assert row.evaluation_config is not None
             row.evaluation_config = {
                 **row.evaluation_config,
                 "model_name": "catalog-only-model",
@@ -111,16 +112,24 @@ async def test_committed_trial_noise_preserves_unaffected_model_pages(
 
     monkeypatch.setattr(groups, "score_samples", scored)
     admissions = []
-    admission = leaderboard_model_refresh.scoped_evidence_candidates
+    admission = leaderboard_model_refresh._model_changed_settings
 
-    def admitted(scope, changed):
-        """Bound writer admission to changed roots instead of every saved setup."""
-        admissions.append(True)
-        return admission(scope, changed)
+    async def admitted(session, kind, owner_id, changes):
+        """Count executed admission SQL independently of query construction."""
 
-    monkeypatch.setattr(
-        leaderboard_model_refresh, "scoped_evidence_candidates", admitted
-    )
+        def counted(_connection, _cursor, _statement, _parameters, _context, _many):
+            """Record only statements executed while admitting this changed batch."""
+            admissions.append(True)
+
+        sa.event.listen(isolated_engine.sync_engine, "before_cursor_execute", counted)
+        try:
+            return await admission(session, kind, owner_id, changes)
+        finally:
+            sa.event.remove(
+                isolated_engine.sync_engine, "before_cursor_execute", counted
+            )
+
+    monkeypatch.setattr(leaderboard_model_refresh, "_model_changed_settings", admitted)
     samples = []
     for index in range(3):
         async with factory() as before:
@@ -220,7 +229,7 @@ async def test_committed_trial_noise_preserves_unaffected_model_pages(
         and sample["model_refreshes"] == 0
         and sample["model_scorings"] == 0
         and sample["cache_parity"]
-        and sample["model_admission_queries"] == (1 if noise == "owner_only" else 0)
+        and sample["model_admission_queries"] == (2 if noise == "owner_only" else 0)
         for sample in samples
     )
 
@@ -261,6 +270,7 @@ async def test_committed_evidence_changes_mark_only_eligible_model_audiences(
         private = await _own_round(seed, dataset, tasks, OWNER)
         if change == "public_reveal":
             trial = await seed.get(Trial, public[0][0])
+            assert trial is not None
             trial.owner_only = True
         await seed.commit()
     async with factory() as seed:
@@ -315,14 +325,17 @@ async def test_committed_evidence_changes_mark_only_eligible_model_audiences(
             )
         elif change == "public_digest":
             trial = await writer.get(Trial, public[0][0])
+            assert trial is not None
             trial.task_digest = "sha256:" + "0" * 64
         elif change == "public_job_privacy":
             from ge_api.db.tables import JobSubmission
 
             job = await writer.get(JobSubmission, public[0][1])
+            assert job is not None
             job.harbor_job_config = {"owner_only": True}
         else:
             trial = await writer.get(Trial, public[0][0])
+            assert trial is not None
             trial.owner_only = change == "public_hide"
         await writer.commit()
     async with factory() as check:
@@ -345,9 +358,10 @@ async def test_committed_evidence_changes_mark_only_eligible_model_audiences(
     await analyze_rebuild.rebuild_all_marked(factory)
     async with factory() as check:
         for user, settings_id in ids.items():
-            row = await check.get(LeaderboardModelSettings, settings_id)
-            assert not row.dirty
-            item = row.aggregate_page["items"][0]
+            settings_row = await check.get(LeaderboardModelSettings, settings_id)
+            assert settings_row is not None and not settings_row.dirty
+            assert settings_row.aggregate_page is not None
+            item = settings_row.aggregate_page["items"][0]
             if user != OWNER:
                 assert str(private[0].trial_id) not in {
                     e["trial_id"] for e in item["evidence"]

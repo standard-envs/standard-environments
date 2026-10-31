@@ -253,13 +253,20 @@ def community_scope(dataset_id: UUID) -> RoundScope:
     )
 
 
-def creator_scope(dataset_id: UUID, creator_id: str) -> RoundScope:
+def creator_scope(
+    dataset_id: UUID, creator_id: str | sa.SQLColumnExpression[str | None]
+) -> RoundScope:
     """The community pool plus the creator's own runs on this dataset, in one pool, so a
     trial both admit counts once; another user's private run is in neither."""
     community = community_scope(dataset_id)
     launched = group_job_membership(
-        group_ids=sa.select(RunGroup.group_id).where(
-            RunGroup.dataset_id == dataset_id, RunGroup.submitted_by == creator_id
+        group_ids=(
+            sa.select(RunGroup.group_id)
+            .where(
+                RunGroup.dataset_id == dataset_id, RunGroup.submitted_by == creator_id
+            )
+            # A creator column binds to its outer row; the selected group stays local.
+            .correlate_except(RunGroup)
         )
     )
 

@@ -66,26 +66,17 @@ async def _model_changed_settings(
         .join(launched, launched.c.group_id == RunGroup.group_id)
         .where(RunGroup.dataset_id == owner_id)
     )
-    personal = (
-        await session.execute(
-            sa.select(
-                LeaderboardModelSettings.id, LeaderboardModelSettings.created_by
-            ).where(
+    scope = creator_scope(owner_id, LeaderboardModelSettings.created_by)
+    return list(
+        await session.scalars(
+            sa.select(LeaderboardModelSettings.id).where(
                 LeaderboardModelSettings.dataset_id == owner_id,
                 LeaderboardModelSettings.kind == "custom",
                 LeaderboardModelSettings.created_by.in_(creators),
+                scoped_evidence_candidates(scope, changed).exists(),
             )
         )
-    ).all()
-    affected = []
-    for settings_id, creator in personal:
-        assert creator is not None
-        scope = creator_scope(owner_id, creator)
-        if await session.scalar(
-            sa.select(scoped_evidence_candidates(scope, changed).exists())
-        ):
-            affected.append(settings_id)
-    return affected
+    )
 
 
 async def mark_model_group_settings(
