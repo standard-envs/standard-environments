@@ -716,7 +716,7 @@ def test_the_billing_job_runs_the_releases_control_plane_digest(tmp_path: Path) 
 
 
 def test_the_billing_job_refuses_anything_but_a_registry_digest(tmp_path: Path) -> None:
-    """The job runs as the runtime account, so a tag or another host never reaches it."""
+    """The job runs as the runtime account, so a tag or other host never reaches it."""
     status, calls = _point_job(
         tmp_path,
         "Point the billing job at the release",
