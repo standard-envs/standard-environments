@@ -36,3 +36,17 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: uv.lock changed only the harbor and harbor-rewardkit source revisions. Searched the four notes for harbor, agy, antigravity and grok and found nothing this pin move changes; the rest of each note was not read."
+- note: "okf/architectures/harness-release-catalog.md"
+  by: "claude/agy-long-prompts"
+  at: "2026-10-31T02:00:48Z"
+  kind: reread
+  status: pass
+  method: "Reread both paragraphs against _sync_one and _with_new_platforms in services/api/src/ge_api/services/harness_releases.py, run_group_retries.py's deepcopy of harbor_job_config, and submit_task_job's release_digests call."
+  details: "The sync fills a platform a recorded release lacks; a group retry keeps its source job's version_digests."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/agy-long-prompts"
+  at: "2026-10-31T02:00:48Z"
+  kind: reread
+  status: pass
+  method: "Reread both paragraphs against _sync_one and _with_new_platforms in services/api/src/ge_api/services/harness_releases.py, run_group_retries.py's deepcopy of harbor_job_config, and submit_task_job's release_digests call."
+  details: "The sync fills a platform a recorded release lacks; a group retry keeps its source job's version_digests."
