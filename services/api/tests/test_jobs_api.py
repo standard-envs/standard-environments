@@ -2851,11 +2851,11 @@ async def test_a_non_admin_retry_waits_on_the_image_publish(
     assert replacement.wait_reason == "image_publish"
 
 
-async def test_agent_retry_refuses_a_newly_mapped_image_the_registry_lost(
+async def test_agent_retry_leaves_a_newly_mapped_image_to_the_workers_probe(
     client, api_app, session, users, task, tmp_path
 ) -> None:
-    """Codex, PR 1298: a replacement maps refs its source never froze, and those need
-    the same probe as the copied ones. Red before: only the source's rows were read."""
+    """Codex, PR 1298: a replacement maps refs its source never froze; those wait on
+    the worker's probe like the copied ones, never holding the retry's request."""
     _with_meter(api_app, tmp_path, max_job_usd=None)
     created = await client.post(
         "/jobs",
@@ -2877,7 +2877,10 @@ async def test_agent_retry_refuses_a_newly_mapped_image_the_registry_lost(
     await session.flush()
     gone = f"{repository}@{digest}"
 
+    probes: list[set[str]] = []
+
     async def liveness(refs: set[str]) -> set[str]:
+        probes.append(refs)
         return refs & {gone}
 
     previous = getattr(api_app.state, "image_liveness", None)
@@ -2889,15 +2892,20 @@ async def test_agent_retry_refuses_a_newly_mapped_image_the_registry_lost(
     finally:
         api_app.state.image_liveness = previous
 
-    assert response.status_code == 409, response.text
-    assert "collector:1" in response.text
+    assert response.status_code == 202, response.text
+    assert probes == []
+    replacement = await session.get(JobSubmission, response.json()["job_id"])
+    assert replacement is not None
+    assert replacement.wait_reason == "sandbox_preflight"
+    await session.refresh(replacement, ["sandbox_images"])
+    assert gone in {row.registry_reference for row in replacement.sandbox_images}
 
 
-async def test_agent_retry_refuses_a_copied_image_the_registry_lost(
+async def test_agent_retry_leaves_a_copied_image_to_the_workers_probe(
     client, api_app, session, users, task, tmp_path
 ) -> None:
-    # A retry copies the source job's resolved images; re-probing them refuses a
-    # since-deleted digest at requeue instead of dying mid-trial (179; PR 230).
+    """A retry never waits on the registry: its copied images hold it for the worker's
+    one probe at claim, which fails a since-deleted digest before launch (427)."""
     from ge_api.db.tables import JobSandboxImage
 
     _with_meter(api_app, tmp_path, max_job_usd=None)
@@ -2921,8 +2929,11 @@ async def test_agent_retry_refuses_a_copied_image_the_registry_lost(
     )
     await session.flush()
 
-    async def liveness(_refs: set[str]) -> set[str]:
-        return {gone}  # the registry lost this one
+    probes: list[set[str]] = []
+
+    async def liveness(refs: set[str]) -> set[str]:
+        probes.append(refs)
+        return {gone}
 
     previous = getattr(api_app.state, "image_liveness", None)
     api_app.state.image_liveness = liveness
@@ -2933,9 +2944,11 @@ async def test_agent_retry_refuses_a_copied_image_the_registry_lost(
         )
     finally:
         api_app.state.image_liveness = previous
-    assert response.status_code == 409, response.text
-    assert "no longer live in the registry" in response.text
-    assert "ds-env:1" in response.text
+    assert response.status_code == 202, response.text
+    assert probes == []
+    replacement = await session.get(JobSubmission, response.json()["job_id"])
+    assert replacement is not None
+    assert replacement.wait_reason == "sandbox_preflight"
 
 
 async def test_agent_retry_refuses_when_the_task_is_no_longer_visible(
@@ -5538,11 +5551,11 @@ async def test_the_latest_finished_grading_replacement_is_the_one_reported(
     assert detail.json()["grading_retryable"] is True
 
 
-async def test_a_remote_regrade_rechecks_the_copied_sandbox_images(
+async def test_a_remote_regrade_leaves_its_copied_images_to_the_workers_probe(
     client, api_app, session, users, task, tmp_path
 ) -> None:
-    """Codex PR 394 r1: a frozen registry image deleted since the source ran
-    is refused at requeue, as the agent and run-group retries already do."""
+    """A regrade holds for the worker's one probe at claim, as agent and run-group
+    retries do, so a frozen image deleted since the source ran fails before launch."""
     source, trial, _ = await _failed_grading_source(
         client, api_app, session, task, tmp_path, suffix="remote-dead-image"
     )
@@ -5561,7 +5574,10 @@ async def test_a_remote_regrade_rechecks_the_copied_sandbox_images(
     )
     await session.flush()
 
-    async def liveness(_refs: set[str]) -> set[str]:
+    probes: list[set[str]] = []
+
+    async def liveness(refs: set[str]) -> set[str]:
+        probes.append(refs)
         return {gone}
 
     previous = getattr(api_app.state, "image_liveness", None)
@@ -5574,9 +5590,11 @@ async def test_a_remote_regrade_rechecks_the_copied_sandbox_images(
     finally:
         api_app.state.image_liveness = previous
 
-    assert response.status_code == 409, response.text
-    assert "no longer live in the registry" in response.json()["detail"]
-    assert "ds-env:1" in response.json()["detail"]
+    assert response.status_code == 202, response.text
+    assert probes == []
+    replacement = await session.get(JobSubmission, response.json()["job_id"])
+    assert replacement is not None
+    assert replacement.wait_reason == "sandbox_preflight"
 
 
 async def test_a_dead_image_of_the_old_version_does_not_block_another_version(

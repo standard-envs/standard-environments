@@ -553,7 +553,6 @@ async def retry_agent(
     services: CoreServices,
     settings: ApiConfig,
     catalogs: ModelCatalogs,
-    image_liveness: ImageLivenessDep,
     job_id: UUID,
     body: AgentRetryRequest | None = None,
 ) -> JobSubmissionRead:
@@ -572,7 +571,6 @@ async def retry_agent(
             credential_id=request.credential_id,
             judge_credential_id=request.judge_credential_id,
             gateway_route_lifecycle=services.gateway_route_lifecycle,
-            image_liveness=image_liveness,
             may_spend_platform=may_spend_platform(principal, services.settings),
             lane_refusal=services.settings.runner.lane_refusal,
         )

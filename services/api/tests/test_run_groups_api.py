@@ -1259,12 +1259,11 @@ async def test_default_retry_authority_accepts_a_legacy_request_digest(
     assert replay.json()["group_id"] == created.json()["group_id"]
 
 
-async def test_automatic_retry_refuses_a_copied_image_the_registry_lost(
+async def test_automatic_retry_leaves_a_copied_image_to_the_workers_probe(
     client, session, users
 ) -> None:
-    # Unattended retries copy the source's resolved images; with the liveness
-    # checker wired through the scheduler, a GC'd digest is refused at requeue
-    # instead of being cloned and dying mid-trial (179; PR 230, Macroscope).
+    """An unattended retry holds its copied images for the worker's one probe at
+    claim, so a GC'd digest fails before launch and the sweep never waits on it."""
     from ge_api.db.tables import JobSandboxImage
 
     dataset_id, tasks = await _benchmark(session, count=1)
@@ -1289,13 +1288,17 @@ async def test_automatic_retry_refuses_a_copied_image_the_registry_lost(
     )
     await session.flush()
 
-    async def liveness(_refs: set[str]) -> set[str]:
-        return {gone}  # the registry lost this one
-
     result = await schedule_automatic_run_group_retries(
-        session, now=datetime.now(UTC), limit=10, image_liveness=liveness
+        session, now=datetime.now(UTC), limit=10
     )
-    assert (result.evaluated, result.created, result.refused) == (1, 0, 1)
+    assert (result.evaluated, result.created, result.refused) == (1, 1, 0)
+    replacement = await session.scalar(
+        sa.select(JobSubmission).where(
+            JobSubmission.task_id == source.task_id, JobSubmission.job_id != source_id
+        )
+    )
+    assert replacement is not None
+    assert replacement.wait_reason == "sandbox_preflight"
 
 
 @pytest.mark.parametrize(
@@ -2358,12 +2361,10 @@ def test_a_long_refusal_text_is_cut_to_the_bound_and_kept() -> None:
 
 
 async def test_an_operator_retry_returns_each_refusal_in_its_own_words(
-    client, api_app, session, users
+    client, session, users, monkeypatch
 ) -> None:
     """Two runs refused for one reason come back as that sentence once with a count
-    of two, naming the lane they ran on; a replay returns counts and no text."""
-    from ge_api.db.tables import JobSandboxImage
-
+    of two; a replay returns counts and no text."""
     dataset_id, tasks = await _benchmark(session, count=2)
     request = _request(dataset_id, tasks, key="operator-retry-refusal-text")
     run = request["run"]
@@ -2372,7 +2373,6 @@ async def test_an_operator_retry_returns_each_refusal_in_its_own_words(
     created = await client.post("/run-groups", json=request, headers=as_user(USER))
     assert created.status_code == 202, created.text
     group_id = created.json()["group_id"]
-    gone = "us-east1-docker.pkg.dev/p/ge/ds-env@sha256:" + "e" * 64
     for child in created.json()["children"]:
         source = await session.get(JobSubmission, UUID(child["job_id"]))
         assert source is not None
@@ -2381,33 +2381,25 @@ async def test_an_operator_retry_returns_each_refusal_in_its_own_words(
         source.failure_stage = "agent"
         source.failure_reason = "agent_execution"
         source.failure_retryable = False
-        await session.refresh(source, ["sandbox_images"])
-        source.sandbox_images.append(
-            JobSandboxImage(reference="ds-env:1", registry_reference=gone)
-        )
     await session.flush()
 
-    async def liveness(_refs: set[str]) -> set[str]:
-        return {gone}  # the registry lost this one
+    async def refuse(_session, _source):
+        raise RunGroupRefused("this run's images cannot be replaced")
 
-    api_app.state.image_liveness = liveness
+    monkeypatch.setattr("ge_api.services.run_group_retries.replacement_images", refuse)
     body = {"idempotency_key": "operator-retry-refusal-text-1", "max_replacements": 256}
-    try:
-        retried = await client.post(
-            f"/run-groups/{group_id}/retry", json=body, headers=as_user(USER)
-        )
-        replayed = await client.post(
-            f"/run-groups/{group_id}/retry", json=body, headers=as_user(USER)
-        )
-    finally:
-        api_app.state.image_liveness = None
+    retried = await client.post(
+        f"/run-groups/{group_id}/retry", json=body, headers=as_user(USER)
+    )
+    replayed = await client.post(
+        f"/run-groups/{group_id}/retry", json=body, headers=as_user(USER)
+    )
 
     assert retried.status_code == 202, retried.text
     assert retried.json()["created_count"] == 0
     assert retried.json()["skipped_reasons"] == {"refused": 2}
     assert retried.json()["skipped_details"] == {
-        "docker refused at retry: image(s) 'ds-env:1' no longer live in the "
-        "registry; run `ge-ingest dataset-images publish ticket-154`": 2
+        "this run's images cannot be replaced": 2
     }
     assert replayed.json()["replayed"] is True
     assert replayed.json()["skipped_count"] == 2

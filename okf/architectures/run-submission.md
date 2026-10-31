@@ -1098,8 +1098,9 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   text with its slot count in `skipped_details`, cut to 300 characters
   (`_refusal_text`), and logs it at warning. The text can name an image or an endpoint;
   the route admits only the group's submitter or an admin. Neither field is stored, so
-  an idempotent replay returns both empty. `dead_sandbox_image_reason` names the
-  source's own lane. The runs table reports a retry that created nothing as an alert
+  an idempotent replay returns both empty. No retry or regrade probes the registry in
+  its request: a replacement with images waits on `sandbox_preflight`, and the worker's
+  one probe at claim fails a dead image before launch, on every lane. The runs table reports a retry that created nothing as an alert
   and lists each refusal text under the counts.
 - **The operator retry has no spend limit** (principal, 2026-10-07: "that retry spend
   doesn't make sense.. we should remove it"). `RunGroupOperatorRetryRequest` has no
