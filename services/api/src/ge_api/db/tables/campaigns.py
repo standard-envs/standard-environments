@@ -65,6 +65,9 @@ class Campaign(Base):
     claimed_count: Mapped[int] = mapped_column(
         sa.Integer, nullable=False, server_default="0"
     )
+    contributor_count: Mapped[int] = mapped_column(
+        sa.Integer, nullable=False, server_default="0"
+    )
     score_so_far: Mapped[float | None] = mapped_column(sa.Float)
     #: From the first scored trial; publishing checks every other one matches it.
     config_digest: Mapped[str | None] = mapped_column(sa.Text)

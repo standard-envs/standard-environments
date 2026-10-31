@@ -277,6 +277,7 @@ async def recount_campaigns(
             sa.func.count().filter(finished).label("finished"),
             sa.func.count().filter(CampaignTask.state == "running").label("running"),
             sa.func.count().filter(CampaignTask.state == "claimed").label("claimed"),
+            sa.func.count(CampaignTask.contributor_ref.distinct()).label("team"),
             sa.func.avg(CampaignTask.reward).filter(finished).label("score"),
         )
         .where(CampaignTask.campaign_id == sa.any_(ids))
@@ -302,6 +303,7 @@ async def recount_campaigns(
                 Campaign.finished_count != tally.c.finished,
                 Campaign.running_count != tally.c.running,
                 Campaign.claimed_count != tally.c.claimed,
+                Campaign.contributor_count != tally.c.team,
                 Campaign.score_so_far.is_distinct_from(tally.c.score),
                 sa.and_(Campaign.config_digest.is_(None), tally.c.finished > 0),
             ),
@@ -310,6 +312,7 @@ async def recount_campaigns(
             finished_count=tally.c.finished,
             running_count=tally.c.running,
             claimed_count=tally.c.claimed,
+            contributor_count=tally.c.team,
             score_so_far=tally.c.score,
             config_digest=sa.func.coalesce(Campaign.config_digest, first_digest),
             status=sa.case((done, "complete"), else_=Campaign.status),

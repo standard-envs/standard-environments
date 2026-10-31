@@ -1302,6 +1302,7 @@ class CampaignRead(BaseModel):
     finished_count: int
     running_count: int
     claimed_count: int
+    contributor_count: int
     score_so_far: float | None
     config_digest: str | None
     publish_error: str | None

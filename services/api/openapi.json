@@ -4049,6 +4049,10 @@
             ],
             "title": "Config Digest"
           },
+          "contributor_count": {
+            "title": "Contributor Count",
+            "type": "integer"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
@@ -4204,6 +4208,7 @@
           "finished_count",
           "running_count",
           "claimed_count",
+          "contributor_count",
           "score_so_far",
           "config_digest",
           "publish_error",

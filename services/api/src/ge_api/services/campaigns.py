@@ -42,7 +42,7 @@ from ge_api.schemas import (
     RunGroupSubmitRequest,
     RunGroupSubsetSelection,
 )
-from ge_api.services.campaign_cells import open_cell
+from ge_api.services.campaign_cells import open_cell, recount_campaigns
 from ge_api.services.dataset_leaderboard import contributor_label
 from ge_api.services.harness_releases import freeze_launch_versions
 from ge_api.services.run_groups import (
@@ -466,6 +466,7 @@ async def _claim_launch_bind(
         await _hold_open(session, join)
         if await _bind(session, join, principal, group.group_id) != len(tasks):
             raise CampaignRefused("this join lost its claims; try the range again")
+        await recount_campaigns(session, {join.campaign_id})
     except Exception:
         await _release(session, join, principal)
         raise

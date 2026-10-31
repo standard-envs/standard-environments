@@ -34,6 +34,9 @@ def upgrade() -> None:
         sa.Column("finished_count", sa.Integer(), server_default="0", nullable=False),
         sa.Column("running_count", sa.Integer(), server_default="0", nullable=False),
         sa.Column("claimed_count", sa.Integer(), server_default="0", nullable=False),
+        sa.Column(
+            "contributor_count", sa.Integer(), server_default="0", nullable=False
+        ),
         sa.Column("score_so_far", sa.Float(), nullable=True),
         sa.Column("config_digest", sa.Text(), nullable=True),
         sa.Column("publish_error", sa.Text(), nullable=True),

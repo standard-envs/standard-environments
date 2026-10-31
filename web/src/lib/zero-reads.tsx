@@ -220,7 +220,7 @@ export function useZeroBoardParts(boardId: string | undefined, enabled: boolean)
 }
 
 /** One replicated campaign row: the board's header and counts. */
-export type ZeroCampaign = { campaignId: string; datasetId: string; status: string; harness: string; harnessVersion: string; provider: string; model: string; reasoningEffort: string | null; taskTotal: number; finishedCount: number; runningCount: number; claimedCount: number; scoreSoFar: number | null; publishError: string | null; createdAt: number; completedAt: number | null; endedAt: number | null; publishedAt: number | null; updatedAt: number };
+export type ZeroCampaign = { campaignId: string; datasetId: string; status: string; harness: string; harnessVersion: string; provider: string; model: string; reasoningEffort: string | null; taskTotal: number; finishedCount: number; runningCount: number; claimedCount: number; contributorCount: number; scoreSoFar: number | null; publishError: string | null; createdAt: number; completedAt: number | null; endedAt: number | null; publishedAt: number | null; updatedAt: number };
 /** One replicated tile of a campaign's board. */
 export type ZeroCampaignTask = { campaignId: string; taskId: string; ordinal: number; taskName: string; state: string; contributorRef: string | null; contributorLabel: string | null; jobId: string | null; trialId: string | null; reward: number | null; returnCount: number; lastFailure: string | null; finishedAt: number | null; updatedAt: number };
 

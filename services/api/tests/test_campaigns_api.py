@@ -361,6 +361,35 @@ async def test_a_join_over_a_partly_taken_range_claims_only_the_open_tasks(
     ]
 
 
+async def test_a_start_and_a_join_reach_the_counts_in_their_own_commit(
+    client, session, users, fake_catalogs
+) -> None:
+    """A card reads the counts, so they move before any job reports a change."""
+    dataset_id, run = await _bench(client, session, fake_catalogs)
+    started = await _start(client, dataset_id, run, first=0, last=2)
+    other = await _other_run(client, session, run)
+
+    async def counts() -> tuple[int, int]:
+        """The stored claimed tasks and team size, as committed."""
+        row = await session.scalar(
+            sa.select(Campaign)
+            .where(Campaign.campaign_id == UUID(started["campaign_id"]))
+            .execution_options(populate_existing=True)
+        )
+        return row.claimed_count, row.contributor_count
+
+    assert await counts() == (3, 1)
+
+    joined = await client.post(
+        f"/campaigns/{started['campaign_id']}/joins",
+        json=_range(other, 3, 4, "join"),
+        headers=as_user(OTHER),
+    )
+
+    assert joined.status_code == 202, joined.text
+    assert await counts() == (5, 2)
+
+
 async def test_two_joins_over_one_range_never_share_a_task(race_database) -> None:
     """Two real connections: the second waits on the first's claim, then takes only
     what stayed open, so no task lands with both."""

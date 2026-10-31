@@ -57,7 +57,7 @@ const campaigns = table('campaigns').columns({
   harness: string(), harnessVersion: string().from('harness_version'), provider: string(), model: string(),
   reasoningEffort: string().from('reasoning_effort').optional(), taskTotal: number().from('task_total'),
   finishedCount: number().from('finished_count'), runningCount: number().from('running_count'),
-  claimedCount: number().from('claimed_count'), scoreSoFar: number().from('score_so_far').optional(),
+  claimedCount: number().from('claimed_count'), contributorCount: number().from('contributor_count'), scoreSoFar: number().from('score_so_far').optional(),
   publishError: string().from('publish_error').optional(), createdAt: number().from('created_at'),
   completedAt: number().from('completed_at').optional(), endedAt: number().from('ended_at').optional(),
   publishedAt: number().from('published_at').optional(), updatedAt: number().from('updated_at'),

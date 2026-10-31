@@ -62,6 +62,7 @@
         "campaign_id",
         "claimed_count",
         "completed_at",
+        "contributor_count",
         "created_at",
         "dataset_id",
         "ended_at",
