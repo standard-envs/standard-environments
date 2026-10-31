@@ -448,6 +448,22 @@ async def test_a_fork_names_its_benchmark_on_both_lists_of_forks(
     assert await _forks_list(client) == {"widget-fork": "acme/suite"}
 
 
+async def test_a_forks_detail_read_names_its_benchmark_too(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    """`GET /tasks/{id}` builds its read directly, so it attaches the name itself."""
+    parent = await _benchmark_task(session, bundle_storage, tmp_path, "widget")
+    await _publish(session, parent, "acme/suite")
+    forked = await _fork(client, [parent.task_id])
+    assert forked.status_code == 201, forked.text
+
+    detail = await client.get(
+        f"/tasks/{forked.json()['forks'][0]['task_id']}", headers=as_user(FORKER)
+    )
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["source_benchmark"] == "acme/suite"
+
+
 async def test_a_fork_of_a_fork_names_the_benchmark_its_lineage_started_in(
     session, client, users, bundle_storage, tmp_path: Path
 ) -> None:

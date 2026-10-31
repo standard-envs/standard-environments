@@ -89,3 +89,10 @@
   status: pass
   method: "Read both sentences against attach_source_benchmark in services/task_reads.py, remove_version in services/task_deletion.py and a production read of 278 forks. The rest of the note was not re-read."
   details: "Review round (PR 1344): the Benchmark column paragraph says a deleted middle fork leaves a dash and a re-publish that drops a task keeps the name."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/fork-benchmark-column"
+  at: "2026-10-31T17:29:48Z"
+  kind: reread
+  status: pass
+  method: "Read the sentence against the detail route in routers/tasks.py; test_a_forks_detail_read_names_its_benchmark_too fails before the change and passes after. The rest of the note was not re-read."
+  details: "Review round (PR 1344): the Benchmark column paragraph says GET /tasks/{id} attaches source_benchmark too."

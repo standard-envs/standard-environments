@@ -605,8 +605,8 @@ benchmark. Task QA fills the remaining height, with room reserved for its compos
 
 Both fork lists, a custom benchmark's members and the Forks table on `/tasks`, have a Benchmark
 column: the name of the published benchmark a fork's lineage leads to. `task_reads` derives it on
-each read as `source_benchmark`. `attach_source_benchmark` sends one recursive query per page, and
-none for a page with no fork. The query walks `forked_from_digest` past forks of forks to the
+each read as `source_benchmark`, and `GET /tasks/{id}` attaches the same. `attach_source_benchmark`
+sends one recursive query per page, and none for a page with no fork. The query walks `forked_from_digest` past forks of forks to the
 nearest publication, and takes the newest when a task sits in several. Nothing is stored, so forks
 made before the column needed no backfill. A non-fork member, a fork with no published ancestor,
 a fork of a benchmark since removed, and a fork whose chain lost a deleted middle fork show a dash.
