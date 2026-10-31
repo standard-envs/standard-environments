@@ -1,0 +1,14 @@
+- note: "okf/architectures/task-qa.md"
+  by: "claude/fix-task-qa-broker-outage"
+  at: "2026-10-31T00:13:54Z"
+  kind: reread
+  status: pass
+  method: "Read the Runtime and storage paragraph against Broker.post, SessionOrder.idle_seconds and the queued status submit_message sets on a failed session. Did not re-read the chat layout, evidence or refinement sections."
+  details: "The paragraph now says the runtime retries a server error four times, waits out an API that is away for idle_seconds, and that an API away longer fails the session until the next message restarts it."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "claude/fix-task-qa-broker-outage"
+  at: "2026-10-31T00:13:55Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for broker, retry, 502, deploy and idle_seconds and found none. Did not read the rest of the note."
+  details: "Named by the impact check only because it depends on task-qa.md; this change does not touch comparisons."
