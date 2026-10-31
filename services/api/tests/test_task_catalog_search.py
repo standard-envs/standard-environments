@@ -379,6 +379,29 @@ async def test_a_search_reads_its_matches_once(session, users) -> None:
     assert (len(page.rows), page.total) == (2, 2)
 
 
+async def test_a_seed_reaches_the_rank_as_a_fixed_size_digest(session, users) -> None:
+    """Every match hashes the seed, so its length must not multiply by the catalog."""
+    await _catalog(session, 2)
+    await session.flush()
+    seed = "s" * 100_000
+    sent: list[str] = []
+
+    def record(_conn, _cursor, statement, parameters, *_rest) -> None:
+        """Note what each statement that ranks the matches is bound to."""
+        if "catalog_hits" in statement:
+            sent.append(str(parameters))
+
+    bind = session.get_bind()
+    sa.event.listen(bind, "before_cursor_execute", record)
+    try:
+        page = await _search(session, seed=seed)
+    finally:
+        sa.event.remove(bind, "before_cursor_execute", record)
+
+    assert seed not in sent[0]
+    assert page.total == 2
+
+
 async def test_a_page_past_the_end_keeps_the_counts(session, users) -> None:
     """An agent walking off the last page still reads how many tasks matched."""
     await _catalog(session, 2)

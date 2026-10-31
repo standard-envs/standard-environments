@@ -65,7 +65,7 @@ numbers and none is written in code. A limit a task does not declare is unknown,
 that task out. The exception is GPUs, where no declaration means none. `no_required_keys` leaves out a
 task with an unindexed name list as well. Search excludes tasks failing admission unless asked,
 through `admitted_by_columns`, a SQL form of `run_readiness`'s image and accepted branches that treats
-a generated task as not admitted. Order is `md5(task_id || seed)`, so a page is a fair sample of its
+a generated task as not admitted. Order is an md5 of the task id and a digest of the seed, so a page is a fair sample of its
 matches and not the newest ingest. A session's id is the default seed.
 
 ## The list and the build

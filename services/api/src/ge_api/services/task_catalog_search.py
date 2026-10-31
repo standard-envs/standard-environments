@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
@@ -186,7 +187,9 @@ async def _hits(
         .group_by(hits.c.benchmark)
         .subquery()
     )
-    rank = sa.func.md5(sa.func.concat(sa.cast(hits.c.task_id, sa.Text), seed))
+    # Every match hashes the seed, so a long one must not multiply by the catalog.
+    salt = hashlib.sha256(seed.encode()).hexdigest()
+    rank = sa.func.md5(sa.func.concat(sa.cast(hits.c.task_id, sa.Text), salt))
     page = (
         sa.select(hits.c.task_id, hits.c.benchmark, rank.label("rank"))
         .order_by(rank)
