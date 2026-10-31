@@ -472,9 +472,23 @@ async def test_publication_wait_is_durable_and_ready_membership_freezes(
         available,
     )
     _, opened = await _open(client, group_id, task_id)
-    collection = await session.scalar(sa.select(HumanReviewCollection))
+    collection = await session.scalar(
+        sa.select(HumanReviewCollection)
+        .join(
+            HumanReviewPresentation,
+            HumanReviewPresentation.collection_id
+            == HumanReviewCollection.collection_id,
+        )
+        .where(
+            HumanReviewPresentation.presentation_id == UUID(opened["presentation_id"])
+        )
+    )
     assert collection.state == "ready"
-    sample = await session.scalar(sa.select(HumanReviewSample))
+    sample = await session.scalar(
+        sa.select(HumanReviewSample).where(
+            HumanReviewSample.collection_id == collection.collection_id
+        )
+    )
     with pytest.raises(DBAPIError) as rejected:
         async with session.begin_nested():
             await session.execute(
