@@ -18,6 +18,7 @@ from ge_api.db.tables import (
     Task,
     Trial,
 )
+from ge_api.db.tables.campaigns import CampaignTask
 from ge_api.db.tables.custom_benchmarks import (
     CustomBenchmark,
     CustomBenchmarkTask,
@@ -112,6 +113,11 @@ def benchmark_evaluation_access(
     return sa.or_(
         group.submitted_by == principal.user_id, shared_group(principal, group)
     )
+
+
+def campaign_job(job_id: Any) -> sa.ColumnElement[bool]:
+    """A job a campaign board links to, whose run is public to every signed-in user."""
+    return sa.exists().where(CampaignTask.job_id == job_id)
 
 
 def shared_job(principal: Principal, job_id: Any) -> sa.ColumnElement[bool]:

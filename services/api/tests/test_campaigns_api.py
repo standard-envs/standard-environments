@@ -40,10 +40,12 @@ from ge_api.services.campaigns import (
     contributor_ref,
     neutral_model,
 )
+from ge_api.services.trial_stream import _may_read_job_stream
 from ge_api.testing import as_user
 from ge_core.models.task import TaskVisibility
 from ge_core.models.user import ContributorStatus
 from ge_core.ports.identity import Principal, Role
+from ge_core.ports.runner import RunStatus
 
 race_database = concurrency.race_database
 ADMIN = "dev-admin"
@@ -980,3 +982,47 @@ async def test_a_join_is_an_ordinary_run_group(
 
     assert group.status_code == 200, group.text
     assert len(await _children(session, group)) == 2
+
+
+async def test_a_board_opens_a_running_task_to_any_signed_in_user(
+    client, session, users, fake_catalogs
+) -> None:
+    """A teammate reads the job and its live stream; the logs stay with the owner."""
+    dataset_id, run = await _bench(client, session, fake_catalogs)
+    started = await _start(client, dataset_id, run)
+    job_id = (await _cells(session, started["campaign_id"]))[0].job_id
+    job = await session.get(JobSubmission, job_id)
+    stranger = Principal(user_id=OTHER, role=Role.CONTRIBUTOR)
+
+    read = await client.get(f"/jobs/{job_id}", headers=as_user(OTHER))
+    logs = await client.get(f"/jobs/{job_id}/logs", headers=as_user(OTHER))
+
+    assert read.status_code == 200, read.text
+    assert logs.status_code == 404
+    assert (await _may_read_job_stream(session, stranger, job, None, "trial-0"))[0]
+
+
+async def test_a_job_outside_a_campaign_stays_with_its_owner(
+    client, session, users, fake_catalogs
+) -> None:
+    """The board's grant follows the campaign, so a plain public run is not opened."""
+    dataset_id, run = await _bench(client, session, fake_catalogs)
+    started = await _start(client, dataset_id, run)
+    cell = (await _cells(session, started["campaign_id"]))[0]
+    plain = JobSubmission(
+        job_id=uuid4(),
+        kind="harbor_run",
+        submitted_by=USER,
+        task_id=cell.task_id,
+        status=RunStatus.RUNNING,
+        harbor_job_config={},
+        estimated_usd=None,
+    )
+    session.add(plain)
+    await session.commit()
+    stranger = Principal(user_id=OTHER, role=Role.CONTRIBUTOR)
+
+    read = await client.get(f"/jobs/{plain.job_id}", headers=as_user(OTHER))
+
+    assert read.status_code == 404
+    assert not (await _may_read_job_stream(session, stranger, plain, None, "t"))[0]

@@ -22,7 +22,7 @@ from ge_api.db.tables import (
     ValidityGateRun,
 )
 from ge_api.services.authoring import AuthoringNotFound, get_draft
-from ge_api.services.benchmark_access import shared_job
+from ge_api.services.benchmark_access import campaign_job, shared_job
 from ge_api.services.job_logs import (
     REMOTE_PHASE_LANES,
     credential_scrubber,
@@ -271,7 +271,10 @@ async def _may_read_job_stream(
             await session.scalar(
                 sa.select(JobSubmission.job_id).where(
                     JobSubmission.job_id == job.job_id,
-                    shared_job(principal, JobSubmission.job_id),
+                    sa.or_(
+                        shared_job(principal, JobSubmission.job_id),
+                        campaign_job(JobSubmission.job_id),
+                    ),
                 )
             )
         )
