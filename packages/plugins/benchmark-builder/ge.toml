@@ -13,6 +13,11 @@ output = "packages/plugins/benchmark-builder/evals/tasks"
 # The frozen catalog itself is left out: its pointer is hashed, and the local copy is gitignored.
 digest_command = ["python3", "-c", "import hashlib, pathlib; r = pathlib.Path('packages/plugins/benchmark-builder'); h = hashlib.sha256(); [h.update(p.relative_to(r).as_posix().encode() + b'\\0' + p.read_bytes()) for d in ('src', 'evals/generator') for p in sorted((r / d).rglob('*')) if p.is_file() and '__pycache__' not in p.parts and p.relative_to(r).parts[2:3] != ('snapshot',)]; print(h.hexdigest())"]
 
+[scan]
+# Checked 2026-10-31: no credential. SQLite stores a row's columns with no separator, so a
+# task name ending in a Slovak `-sk-` tag runs into its title and reads as an API key.
+allow = ["environment/world/snapshot/catalog.sqlite"]
+
 [prompts]
 # The prompts the app's editor changes. The skill is also baked into every task under `mirrors`,
 # so a prompt-edit pull request writes the same file there too.

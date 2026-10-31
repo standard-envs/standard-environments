@@ -301,6 +301,7 @@ async def start_import(
         # The clock, not the transaction's `now()`: imports order by when each began.
         created_at=datetime.now(UTC),
         gate_evidence=evidence,
+        allow_globs=manifest.scan.allow if manifest else [],
     )
     await _supersede_stale(session, source.source_id)
     try:
@@ -421,6 +422,7 @@ class _Source:
     github_user_id: int
     commit_sha: str
     gate_evidence: str
+    allow: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -452,6 +454,7 @@ async def _running_source(session: AsyncSession, import_id: UUID) -> _Source | N
         github_user_id=source.github_user_id,
         commit_sha=imported.commit_sha,
         gate_evidence=imported.gate_evidence,
+        allow=tuple(imported.allow_globs),
     )
 
 
@@ -739,9 +742,11 @@ async def read_folder(
         flagged = await _flags(session, storage, entries, key_prefix)
         await _archives_exist(storage, pointed)
         streamed = await store_listed_bundle(storage, entries, flagged=flagged)
-        # An import carries no `allow` globs, so any finding refuses the folder; it
-        # reads the owner's own repository, so an archive a task holds is not one.
-        await check_upload_secrets(storage, streamed, archives=False)
+        # A finding on a path `[scan] allow` does not name refuses the folder; it reads
+        # the owner's own repository, so an archive a task holds is not one.
+        await check_upload_secrets(
+            storage, streamed, allow=source.allow, archives=False
+        )
         prepared = await prepare_stored_bundle(
             storage, streamed.manifest.digest, unpacked_bytes=streamed.unpacked_bytes
         )
