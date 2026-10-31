@@ -165,7 +165,8 @@ are rechecked after encoding. Final locked checks read metadata only; no vault o
 access occurs under those locks. The request transaction closes before delivery.
 
 Current runs keep no per-run key copies. Review preparation resolves current credential
-material from the vault.
+material from the vault. API and worker callers supply their existing secret store;
+automatic preparation has no separate credential fallback.
 Explicit preparation can renew a display from frozen outputs when vault material changes.
 For a previously credential-certified sample, changed bindings may publish only when new
 document and scrubbed-file hashes match the parent. Otherwise rebuilding could expose an

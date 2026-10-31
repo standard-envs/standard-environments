@@ -6082,6 +6082,7 @@ class JobService:
                 self._sessionmaker,
                 self._services.storage,
                 self._lane_output_storage,
+                secrets=self._services.secrets,
                 deployment=self.deployment,
                 job_id=job_id,
             )

@@ -101,7 +101,7 @@ Ready collection versions use the existing text field with a tagged context revi
 The parent ID permits A-to-B-to-A credential cycles without selecting an old collection.
 The digest uses stable source coordinates and opaque certificates, not new sample IDs.
 One shared SQL selector chooses the latest code-compatible collection for each group/task;
-detail, readiness, history and document checks use that selected collection ID.
+Detail, readiness, history, document checks and worker selection use that collection ID.
 Listings read database metadata and do not fetch vault material.
 
 When code policy or available live material changes, explicit preparation creates a new
@@ -232,7 +232,10 @@ samples; a non-ready collection counts eligible entries in its coverage. The exp
 branches preserve the existing state and count rules, authorization and task row order.
 These states follow each task's captured launch contract without per-task polling.
 
-Job finish triggers preparation after its execution transaction. One existing
+Job finish triggers preparation after its execution transaction. The worker forwards
+its existing secret store to the same canonical preparation used by the API.
+Ready context revisions are excluded from repair, including when older static pending rows remain.
+One existing
 housekeeping schedule repairs pending work in bounded batches, ordered by each
 pair's last attempt. Selection locks task rows with `SKIP LOCKED`, records
 `review_last_attempted_at` for the batch and commits before preparation, so revoked

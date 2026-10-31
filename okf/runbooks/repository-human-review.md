@@ -99,6 +99,8 @@ A busy preparation reuses in-flight work or leaves
 the current state available; resource limits refuse preparation without dropping
 candidates from a saved comparison. Required-file preflight avoids repeated bulk
 reads when a declared output has not arrived.
+Finish events and batched repair use the same current-display selector and credential
+store as API preparation; an already ready context revision is not prepared again.
 Busy document reads return an explicit capacity conflict before loading the artifact.
 Each read releases its request transaction before storage access and rechecks current
 permissions before returning its result.

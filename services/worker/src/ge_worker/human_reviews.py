@@ -10,10 +10,15 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.tables import JobSubmission, RunGroup, RunGroupTask
 from ge_api.db.tables.human_reviews import HumanReviewCollection
-from ge_api.services.human_reviews import prepare_human_review, renderer_policy_version
+from ge_api.services.human_review_access import _current_collections
+from ge_api.services.human_reviews import prepare_human_review
+from ge_api.services.human_reviews import (
+    renderer_policy_version as renderer_policy_version,
+)
 from ge_api.services.run_group_membership import group_job_membership
 from ge_api.services.run_outputs import LaneOutputStorage
 from ge_core.ports.identity import Principal, Role
+from ge_core.ports.secrets import SecretStore
 from ge_core.ports.storage import ObjectStorage
 
 logger = logging.getLogger(__name__)
@@ -24,11 +29,13 @@ async def prepare_reviews(
     storage: ObjectStorage,
     lane_outputs: LaneOutputStorage,
     *,
+    secrets: SecretStore | None = None,
     deployment: str,
     job_id: UUID | None = None,
     limit: int = 25,
 ) -> int:
     """Prepare only declared pending groups; failures never change an agent outcome."""
+    current = _current_collections()
     membership = group_job_membership(job_ids=[job_id] if job_id else None)
     jobs = (
         sa.select(membership.c.group_id, membership.c.task_id)
@@ -43,13 +50,15 @@ async def prepare_reviews(
                 )
                 .join(RunGroupTask, RunGroupTask.group_id == RunGroup.group_id)
                 .outerjoin(
-                    HumanReviewCollection,
+                    current,
                     sa.and_(
-                        HumanReviewCollection.group_id == RunGroup.group_id,
-                        HumanReviewCollection.task_id == RunGroupTask.task_id,
-                        HumanReviewCollection.renderer_policy_version
-                        == renderer_policy_version(),
+                        current.c.group_id == RunGroup.group_id,
+                        current.c.task_id == RunGroupTask.task_id,
                     ),
+                )
+                .outerjoin(
+                    HumanReviewCollection,
+                    HumanReviewCollection.collection_id == current.c.collection_id,
                 )
                 .where(
                     sa.tuple_(RunGroup.group_id, RunGroupTask.task_id).in_(jobs),
@@ -97,6 +106,7 @@ async def prepare_reviews(
                     task_id,
                     storage,
                     lane_output_storage=lane_outputs,
+                    secrets=secrets,
                 )
                 await session.commit()
                 prepared += result.state == "ready"

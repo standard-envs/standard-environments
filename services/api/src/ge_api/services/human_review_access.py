@@ -78,7 +78,9 @@ def renderer_policy_version() -> str:
     return _digest(_display_policy())
 
 
-def _current_collections(group_id: UUID, task_id: UUID | None = None) -> Any:
+def _current_collections(
+    group_id: UUID | None = None, task_id: UUID | None = None
+) -> Any:
     """Select one latest code-compatible display per task without credential reads."""
     policy = renderer_policy_version()
     query = sa.select(
@@ -98,7 +100,6 @@ def _current_collections(group_id: UUID, task_id: UUID | None = None) -> Any:
         )
         .label("position"),
     ).where(
-        HumanReviewCollection.group_id == group_id,
         sa.or_(
             HumanReviewCollection.renderer_policy_version == policy,
             HumanReviewCollection.renderer_policy_version.startswith(
@@ -106,6 +107,8 @@ def _current_collections(group_id: UUID, task_id: UUID | None = None) -> Any:
             ),
         ),
     )
+    if group_id is not None:
+        query = query.where(HumanReviewCollection.group_id == group_id)
     if task_id is not None:
         query = query.where(HumanReviewCollection.task_id == task_id)
     ranked = query.subquery()
