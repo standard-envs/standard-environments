@@ -1,0 +1,7 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/reward-row-later-fork-versions"
+  at: "2026-10-31T15:23:15Z"
+  kind: reread
+  status: pass
+  method: "Read the reward map sentence against reward_rules._origins and reward_keys, and test_a_forks_later_version_keeps_its_originals_row; searched the note for fork ancestry and found no other sentence on it."
+  details: "A fork's later versions reach their original's reward row through the first version, the one holding the fork digest."
