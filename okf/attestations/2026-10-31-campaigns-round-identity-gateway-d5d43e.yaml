@@ -1,0 +1,7 @@
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/campaigns-round-identity"
+  at: "2026-10-31T03:29:05Z"
+  kind: reread
+  status: pass
+  method: "Read the Complete this round sentence against _source_job and _replayed_launch in round_completion.py. The rest of the note was not re-read."
+  details: "A round's source job now counts an own-key gateway route's key as its agent credential, and the second tier is a job naming no credential."

@@ -7854,7 +7854,14 @@
             "type": "object"
           },
           "credential_source": {
-            "$ref": "#/components/schemas/CredentialSource"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CredentialSource"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "digest": {
             "pattern": "^sha256:[0-9a-f]{64}$",
@@ -7952,8 +7959,7 @@
           "harness",
           "harness_version",
           "reasoning_effort",
-          "judges",
-          "credential_source"
+          "judges"
         ],
         "title": "DatasetLeaderboardProgressConfigurationRead",
         "type": "object"
