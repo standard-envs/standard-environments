@@ -50,12 +50,15 @@ class WorkerSettings(BaseSettings):
     #: Reviewed MCP components mounted into this worker deployment.
     mcp_catalog_root: Path = Field(default_factory=default_mcp_catalog_root)
 
-    #: Task queues this process serves (`main`); one process may serve all four.
-    serves: list[Literal["shared", "host", "control", "imports"]] = [
+    # Review: `scores` stays in the default: a laptop's lone worker drains what its
+    # API queues. Production's `worker` names its queues in compose, without this one.
+    #: Task queues this process serves (`main`); one process may serve all five.
+    serves: list[Literal["shared", "host", "control", "imports", "scores"]] = [
         "shared",
         "host",
         "control",
         "imports",
+        "scores",
     ]
     #: How often a launched job's runtime status is read by its poll activity.
     poll_interval_seconds: float = Field(default=10.0, gt=0)
@@ -106,9 +109,9 @@ class WorkerSettings(BaseSettings):
     secret_gc_interval_seconds: int = Field(default=7 * 24 * 3600, ge=0)
     #: How often the harness CLI release catalog re-syncs from npm; 0 disables.
     harness_release_sync_interval_seconds: int = Field(default=3600, ge=0)
-    #: The main VM imports the billing export into the compute usage books (KTD11).
-    billing_sync_enabled: bool = False
-    #: The detailed export table, `project.dataset.table`; jobs bill to its project.
+    #: The main VM closes finished jobs' open usage attempts for the billing job.
+    usage_close_enabled: bool = False
+    #: The `ge-billing` job's export table, `project.dataset.table`; bills that project.
     billing_export_table: str = ""
     #: CLI model listings one sweep runs at once on the main VM (KTD3).
     cli_model_listing_concurrency: int = Field(default=2, ge=1, le=8)

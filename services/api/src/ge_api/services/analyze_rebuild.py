@@ -3,20 +3,18 @@ reader asks, a workflow runs it once per owner, and no commit rebuilds."""
 
 from __future__ import annotations
 
-import asyncio
-import logging
 from collections.abc import Awaitable, Callable, Iterable
+from functools import partial
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-logger = logging.getLogger(__name__)
+from ge_api.db.background import run_beside
 
 #: Where a session keeps the owners whose rebuild its commit asks for.
 REBUILD_KEY = "ge_analyze_rebuilds"
 Owner = tuple[str, UUID]
 _starter: Callable[[str, UUID], Awaitable[None]] | None = None
-_starts: set[asyncio.Task[None]] = set()
 
 
 def set_rebuild_starter(starter: Callable[[str, UUID], Awaitable[None]] | None) -> None:
@@ -35,29 +33,10 @@ def start_rebuilds(owners: Iterable[Owner]) -> None:
     raised, and the owner's marks stay for the next read or permission pass."""
     if _starter is None:
         return
-    try:
-        loop = asyncio.get_running_loop()
-    except RuntimeError:
-        return
     for kind, owner_id in sorted(set(owners)):
-        task = loop.create_task(_start(_starter, kind, owner_id))
-        _starts.add(task)
-        task.add_done_callback(_starts.discard)
-
-
-async def _start(
-    starter: Callable[[str, UUID], Awaitable[None]], kind: str, owner_id: UUID
-) -> None:
-    """Run one start, keeping its failure out of the caller."""
-    try:
-        await starter(kind, owner_id)
-    except Exception as exc:  # noqa: BLE001 -- the mark stays, the next ask retries
-        logger.warning(
-            "analyze rebuild start failed kind=%s owner=%s type=%s error=%s",
-            kind,
-            owner_id,
-            type(exc).__name__,
-            exc,
+        run_beside(
+            partial(_starter, kind, owner_id),
+            f"analyze rebuild start kind={kind} owner={owner_id}",
         )
 
 

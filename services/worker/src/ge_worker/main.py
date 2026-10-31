@@ -37,6 +37,7 @@ from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.repo_sources import github_app_config
 from ge_api.services.run_outputs import REMOTE_PHASE_LANES
 from ge_api.services.runner_handles import PostgresHandleStore
+from ge_api.services.score_drain import set_score_drain_starter
 from ge_api.services.temporal_control import TemporalDatasetWorkflowClient
 from ge_api.settings import ApiSettings, get_api_settings
 from ge_api.temporal_client import WORKFLOW_RUNNER, connect_temporal
@@ -71,6 +72,7 @@ from ge_worker.schema_gate import (
     WorkerRestartRequired,
     assert_database_schema_current,
 )
+from ge_worker.score_drain import ScoreDrainActivities
 from ge_worker.service import JobService
 from ge_worker.settings import WorkerSettings, get_worker_settings
 from ge_worker.task_qa import TaskQaActivities
@@ -84,6 +86,7 @@ from ge_worker.workflows.payloads import DispatcherInput
 from ge_worker.workflows.plugin_run import PluginRunWorkflow
 from ge_worker.workflows.preparation_awaiter import PreparationAwaiterWorkflow
 from ge_worker.workflows.repo_import import RepoImportWorkflow
+from ge_worker.workflows.score_drain import ScoreDrainWorkflow
 from ge_worker.workflows.task_qa import TaskQaWorkflow
 
 logger = logging.getLogger("ge_worker")
@@ -109,6 +112,10 @@ async def serve(settings: WorkerSettings) -> None:
     # Job queues, the dispatcher and its sweeps are this deployment's alone.
     temporal = get_settings().job_temporal
     queues = served_queues(settings, temporal, get_settings().runner_work_dir)
+    # The score worker alone runs no job, so it builds no runner services.
+    if set(queues) == {"scores"}:
+        await serve_scores(settings, temporal, queues["scores"])
+        return
     # Before any database work: a second process on one host queue races the
     # first on its output trees.
     locks = acquire_instance_locks(
@@ -147,6 +154,9 @@ async def serve(settings: WorkerSettings) -> None:
         )
         set_rebuild_starter(
             TemporalDatasetWorkflowClient(temporal, client=client).start_analyze_rebuild
+        )
+        set_score_drain_starter(
+            TemporalDatasetWorkflowClient(temporal, client=client).start_score_drain
         )
         activities = JobActivities(
             service,
@@ -187,7 +197,9 @@ async def serve(settings: WorkerSettings) -> None:
             sessionmaker,
         )
         workers = [
-            _worker(
+            _score_worker(client, queue, settings, sessionmaker)
+            if scope == "scores"
+            else _worker(
                 client,
                 scope,
                 queue,
@@ -214,6 +226,7 @@ async def serve(settings: WorkerSettings) -> None:
             )
     except BaseException:
         # A failed start holds neither the lease nor the flocks it took.
+        set_score_drain_starter(None)
         if lease is not None:
             await lease.release()
         locks.release()
@@ -274,7 +287,7 @@ async def serve(settings: WorkerSettings) -> None:
             # queued, and failed projections a new release may now project.
             score_leftovers = (
                 asyncio.create_task(project_queued(sessionmaker))
-                if "control" in queues
+                if "scores" in queues
                 else None
             )
             # A local supervisor's exit wakes its job's workflow (KTD7).
@@ -352,12 +365,48 @@ async def serve(settings: WorkerSettings) -> None:
             # Another process, or this one restarted, retries the activity.
             raise fail_fast_causes[0]
     finally:
+        set_score_drain_starter(None)
         await service.close()
         await dispose_engine()
         if lease is not None:
             await lease.release()
         locks.release()
         logger.info("worker stopped")
+
+
+async def serve_scores(
+    settings: WorkerSettings, temporal: TemporalSettings, queue: str
+) -> None:
+    """Serve the score queue alone until stopped, after one pass over what is queued."""
+    from ge_api.services.score_projection import project_queued
+
+    sessionmaker = get_sessionmaker(database_settings(settings, get_api_settings()))
+    stop = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        loop.add_signal_handler(sig, stop.set)
+    try:
+        await assert_database_schema_current(sessionmaker)
+        client = await connect_temporal(temporal)
+        # A family it projects marks boards, and a removal starts their rebuild.
+        set_rebuild_starter(
+            TemporalDatasetWorkflowClient(temporal, client=client).start_analyze_rebuild
+        )
+        logger.info("score worker starting queue=%s", queue)
+        async with _score_worker(client, queue, settings, sessionmaker):
+            leftovers = asyncio.create_task(project_queued(sessionmaker))
+            await stop.wait()
+            leftovers.cancel()
+            finished = await asyncio.gather(leftovers, return_exceptions=True)
+            if isinstance(finished[0], Exception):
+                logger.warning(
+                    "score projection of queued changes failed type=%s",
+                    type(finished[0]).__name__,
+                )
+    finally:
+        set_rebuild_starter(None)
+        await dispose_engine()
+        logger.info("score worker stopped")
 
 
 def _stop_on(cause: WorkerFailFast) -> None:
@@ -391,6 +440,7 @@ def served_queues(
         "host": lambda: host_task_queue(temporal, work_dir),
         "control": lambda: temporal.control_task_queue,
         "imports": lambda: temporal.import_task_queue,
+        "scores": lambda: temporal.score_task_queue,
     }
     return {scope: names[scope]() for scope in settings.serves}
 
@@ -462,6 +512,22 @@ def _worker(
         activities=job,
         max_concurrent_activities=settings.max_concurrent_activities,
         graceful_shutdown_timeout=grace,
+    )
+
+
+def _score_worker(
+    client: Client, queue: str, settings: WorkerSettings, sessions: Any
+) -> Worker:
+    """The score queue's worker; the one drain workflow runs one pass at a time."""
+    return Worker(
+        client,
+        task_queue=queue,
+        workflows=[ScoreDrainWorkflow],
+        workflow_runner=WORKFLOW_RUNNER,
+        activities=ScoreDrainActivities(sessions).all(),
+        graceful_shutdown_timeout=timedelta(
+            seconds=settings.activity_heartbeat_seconds
+        ),
     )
 
 

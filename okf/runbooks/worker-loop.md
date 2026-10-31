@@ -371,10 +371,11 @@ entrypoint reads settings from the environment, not `--concurrency` or
 uv run python -m ge_worker.main
 ```
 
-It serves the task queues in `GE_WORKER_SERVES` (default all four: `ge-runs.<deployment>`,
+It serves the task queues in `GE_WORKER_SERVES` (default all five: `ge-runs.<deployment>`,
 `ge-runs-local-<id>` named by `<runner_work_dir>/.host-queue-id`, `ge-runs-control.<deployment>`,
-`ge-repo-imports.<deployment>`; the hosted VM serves `["shared","control","imports"]`, so it makes no marker
-and no work dir). Each scope is its own Temporal worker with its own activity slots: repository imports run
+`ge-repo-imports.<deployment>`, `ge-scores.<deployment>`; the hosted VM's `worker` serves
+`["shared","control","imports"]`, so it makes no marker and no work dir, and its `score-worker` serves
+`["scores"]` and builds no runner services). Each scope is its own Temporal worker with its own activity slots: repository imports run
 on the `imports` worker, capped at `GE_WORKER_MAX_CONCURRENT_IMPORTS` (default 100, raised as imports grow),
 so they never take the control worker's slots (TM-29). Settings refuse an import queue that equals the run, control, host or dataset queue, before and after the deployment suffix. The control worker still registers the import
 workflow, so an import started there before the split finishes. All of it runs on `GE_TEMPORAL__ENDPOINT` and
@@ -1116,7 +1117,7 @@ Comparison analyses wait in staging while a source is queued, without starting a
 
 ## Compute usage metering (2026-10-18)
 
-Every Batch, skill2env and Cloud Run attempt is written to the compute usage books before its machine starts, and `_ack_terminal` closes the ones still open; a failed write is logged and never refuses the launch. Where `billing_sync_enabled` is set, the `billing-sync` and `usage-allocate` sweeps run every 6 hours, and `usage-allocate` first closes the open attempts of jobs that finished without the ack. The Task QA close runs inside the finish guard so its secret is always deleted (`compute-usage-metering.md`).
+Every Batch, skill2env and Cloud Run attempt is written to the compute usage books before its machine starts, and `_ack_terminal` closes the ones still open; a failed write is logged and never refuses the launch. Where `usage_close_enabled` is set, the `usage-close` sweep runs every 6 hours and closes the open attempts of jobs that finished without the ack; the `ge-billing` Cloud Run job imports the bill and prices the books. The Task QA close runs inside the finish guard so its secret is always deleted (`compute-usage-metering.md`).
 
 ## Prepared display queue (2026-10-18)
 
@@ -1155,12 +1156,29 @@ the queue rows, along with any earlier rows left for the same family. A lock tim
 deadlock or serialization failure is retried at once, up to three tries. Any other error
 rolls back only the projection's savepoint, is logged with the family, and marks its rows
 `failed_at` and `last_error`; the write still commits, readers show the family's scores
-as stale, and the next commit touching that family retries them. There is no worker
+as stale, and the next commit touching that family retries them. There is no polling
 loop, lease or code-version table (removed 2026-10-22), so a process on older code
 affects only the scores of rows it writes itself. On production (read-only, warm,
 2026-10-22) projecting one job's lineage took 0.39 to 0.64 s median, 0.10 to 0.18 s of it
 in the database, against 3.1 to 4.5 s to recompute one of the largest families (44 to 46
 trials); a savepoint release does not project, only the outer commit.
+
+A transaction whose rows span more than one family commits without projecting when its
+process can start the drain (2026-10-30). On 2026-10-30, Retry failed held an API request
+for 494 s on 55 jobs and 356 s on 63, and other requests stalled behind it. The commit
+now leaves those rows queued and, once committed, starts `ScoreDrainWorkflow`
+(`start_score_drain`, `USE_EXISTING`, so every ask joins one run) on
+`ge-scores.<deployment>`. The `score-worker` container serves only that queue: each
+`score_drain_pass` projects one family per commit (`drain_queued`), and a change that
+arrived during a pass runs one more. Pages read the waiting rows as updating
+(`score_state.family_states`) until they leave, so a retried run group's scores can lag
+its commit by the length of the drain. The result is the one `project_family` writes in a
+commit. Three cases still project in the commit: one family, a change that removes or
+hides data (`_removes`: a family-wide row or a gone or purged job), and a process with no
+starter, such as a migration or a script. A family that fails keeps its row, marked
+stale, and no drain retries it until its next change or the next start. The `score-drain-ask`
+Schedule (every 5 minutes, across the whole queue) asks again while a change waits, so a
+start lost after a commit costs minutes.
 
 Each row the projection inserts has a foreign key to a `trials` or `job_submissions` row.
 The key check takes `FOR KEY SHARE` on that row, and only `FOR UPDATE` blocks it. So a
@@ -1175,8 +1193,8 @@ stored-score tables' own foreign keys and fails on any `FOR UPDATE` of their row
 `KEEPS_FOR_UPDATE`. That list is empty, since no site deletes a job or trial row or
 changes its key columns.
 
-Queue rows another transaction left are projected once each time a `control` worker
-starts (`project_queued`, one family per commit; it logs how many families it projected and
+Every queue row, failed ones too, is projected once each time the process serving
+`scores` starts (`project_queued`, one family per commit; it logs how many families it projected and
 how many still fail, and how many stored leaderboard pages it backfilled: the pass then
 marks each benchmark holding a board stored before pages, `backfill_stored_pages`).
 The pass marks Analyze boards and rebuilds none, and a family's queue rows leave in that

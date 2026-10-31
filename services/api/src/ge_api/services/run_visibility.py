@@ -6,9 +6,11 @@ same audience rule without creating a runs <-> dataset_reads import cycle.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import Any
 
 import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from ge_api.db.tables import JobSubmission, Task, Trial
@@ -115,48 +117,53 @@ def pinned_version_of(ran: Any, pinned: Any) -> sa.ColumnElement[bool]:
     )
 
 
-def _task_graded_job_conditions(
-    principal: Principal | None,
-) -> tuple[sa.ColumnElement[bool], ...]:
-    """Share task-family completed-job eligibility across job and trial counts."""
-    return (
-        JobSubmission.kind == HARBOR_RUN_KIND,
-        JobSubmission.task_id.in_(task_versions(Task.org, Task.name)),
-        completed_graded_run(),
-        JobSubmission.purged_at.is_(None),
-        job_visible_to(principal),
-        ~replaced_by_retry(),
-    )
-
-
-def task_graded_run_count(principal: Principal | None) -> sa.ScalarSelect[int]:
-    """Visible, completed, graded harbor runs of the outer query's `Task`, on any of
-    its versions."""
-    return (
-        sa.select(sa.func.count(JobSubmission.job_id))
-        .where(*_task_graded_job_conditions(principal))
-        .correlate(Task)
-        .scalar_subquery()
-    )
-
-
-def task_graded_trial_count(principal: Principal | None) -> sa.ScalarSelect[int]:
-    """Visible authoritative trials from the same completed graded jobs as run_count."""
-    # Review: the public-task EXISTS keeps Task local and matches the trial's task.
-    # Only these enclosing count/job selects correlate to the membership Task.
+async def task_graded_counts(
+    session: AsyncSession, principal: Principal | None, tasks: Iterable[Task]
+) -> dict[tuple[str, str], tuple[int, int]]:
+    """Visible completed graded runs and their authoritative trials per `org/name`, on
+    any version, in one statement; a family with no run is absent."""
+    families = sorted({(task.org, task.name) for task in tasks})
+    if not families:
+        return {}
+    version = aliased(Task)
     jobs = (
-        sa.select(JobSubmission.job_id)
-        .where(*_task_graded_job_conditions(principal))
-        .correlate(Task)
-    )
-    return (
-        sa.select(sa.func.count(Trial.trial_id))
+        sa.select(version.org, version.name, JobSubmission.job_id)
+        .join_from(version, JobSubmission, JobSubmission.task_id == version.task_id)
         .where(
-            Trial.job_id.in_(jobs),
+            sa.tuple_(version.org, version.name).in_(families),
+            JobSubmission.kind == HARBOR_RUN_KIND,
+            completed_graded_run(),
+            JobSubmission.purged_at.is_(None),
+            job_visible_to(principal),
+            ~replaced_by_retry(),
+        )
+        .cte("graded_jobs")
+    )
+    family = (jobs.c.org, jobs.c.name)
+    runs = (
+        sa.select(*family, sa.func.count(jobs.c.job_id).label("counted"))
+        .group_by(*family)
+        .subquery("graded_runs")
+    )
+    trials = (
+        sa.select(*family, sa.func.count(Trial.trial_id).label("counted"))
+        .join_from(jobs, Trial, Trial.job_id == jobs.c.job_id)
+        .where(
             authoritative_trial(Trial),
             counted_trial(Trial),
             trial_visible_to(principal) if principal else public_task_trial_clause(),
         )
-        .correlate(Task)
-        .scalar_subquery()
+        .group_by(*family)
+        .subquery("graded_trials")
     )
+    rows = await session.execute(
+        sa.select(
+            runs.c.org,
+            runs.c.name,
+            runs.c.counted,
+            sa.func.coalesce(trials.c.counted, 0),
+        ).outerjoin(
+            trials, sa.and_(trials.c.org == runs.c.org, trials.c.name == runs.c.name)
+        )
+    )
+    return {(org, name): (run, trial) for org, name, run, trial in rows.all()}

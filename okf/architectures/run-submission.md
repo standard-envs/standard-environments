@@ -2058,7 +2058,7 @@ summary that cannot establish the oversized inventory’s completeness.
 
 
 A task row tracks its task across versions (2026-10-12): the graded-run count
-(`task_graded_run_count`), `POST /runs/by-tasks` and `GET /runs?task_id=&all_versions=true`
+(`task_graded_counts`), `POST /runs/by-tasks` and `GET /runs?task_id=&all_versions=true`
 read the runs of every `tasks` row sharing the asked task's `org/name`, so a re-imported
 version still shows the earlier versions' scores. Each run is still filtered by
 `job_visible_to` against its own version, so another user's private version contributes

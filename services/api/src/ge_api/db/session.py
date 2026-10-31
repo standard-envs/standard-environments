@@ -28,6 +28,7 @@ from sqlalchemy.ext.asyncio import (
 )
 from sqlalchemy.orm import Session, SessionTransaction
 
+from ge_api.db.background import run_beside
 from ge_api.db.cloud_sql import CloudSqlCreator
 from ge_api.settings import ApiSettings, get_api_settings
 
@@ -37,7 +38,6 @@ _engine: AsyncEngine | None = None
 _cloud_sql: CloudSqlCreator | None = None
 _sessionmaker: async_sessionmaker[AsyncSession] | None = None
 _waker: Callable[[], Awaitable[None]] | None = None
-_wakes: set[asyncio.Task[None]] = set()
 #: Changes to these `job_submissions` columns are what the job dispatcher acts on.
 _WAKE_COLUMNS = frozenset(
     {"cancel_requested_at", "workflow_run_id", "status", "available_at"}
@@ -111,9 +111,9 @@ def _forget_job_failures(session: Session, previous: SessionTransaction) -> None
         session.info.pop(_FAILED_KEY, None)
 
 
-# Review finding (PR 1158, move projection off request commits) stands as designed: the
-# principal chose projection in the writer's commit; a task-row change re-projects its
-# family there (3.1-4.5 s for the largest), and uploads stay capped at two per user.
+# Review finding (PR 1158, move projection off request commits) stands for one family:
+# a task-row change re-projects it in the writer's commit (3.1-4.5 s for the largest).
+# A change to several families goes to the score drain (principal, 2026-10-30).
 @event.listens_for(Session, "before_commit")
 def _project_scores(session: Session) -> None:
     """Project the scores this transaction changed, so they commit with the change."""
@@ -141,22 +141,8 @@ def _log_job_failures(session: Session) -> None:
 @event.listens_for(Session, "after_commit")
 def _wake_after_commit(session: Session) -> None:
     """The row is the outbox: a lost wake costs one dispatcher fallback pass."""
-    if not session.info.pop(_WAKE_KEY, False) or _waker is None:
-        return
-    try:
-        loop = asyncio.get_running_loop()
-    except RuntimeError:
-        return
-    task = loop.create_task(_wake(_waker))
-    _wakes.add(task)
-    task.add_done_callback(_wakes.discard)
-
-
-async def _wake(waker: Callable[[], Awaitable[None]]) -> None:
-    try:
-        await waker()
-    except Exception as exc:  # noqa: BLE001 -- the dispatcher's fallback pass covers it
-        logger.warning("job dispatcher wake failed: %s: %s", type(exc).__name__, exc)
+    if session.info.pop(_WAKE_KEY, False) and _waker is not None:
+        run_beside(_waker, "job dispatcher wake")
 
 
 @event.listens_for(Session, "after_commit")
@@ -181,6 +167,26 @@ def _forget_rebuilds(session: Session) -> None:
     if session.get_nested_transaction() is not None:
         return
     session.info.pop(REBUILD_KEY, None)
+
+
+@event.listens_for(Session, "after_commit")
+def _start_score_drain_after_commit(session: Session) -> None:
+    """Start the score drain this transaction asked for, once it has committed."""
+    from ge_api.services.score_drain import DRAIN_KEY, start_score_drain
+
+    # A released savepoint also fires after_commit: the ask waits for the outermost.
+    if session.get_nested_transaction() is None and session.info.pop(DRAIN_KEY, None):
+        start_score_drain()
+
+
+@event.listens_for(Session, "after_rollback")
+def _forget_score_drain(session: Session) -> None:
+    """A rolled-back transaction queued nothing, so it asks for nothing."""
+    from ge_api.services.score_drain import DRAIN_KEY
+
+    # A rolled-back savepoint also fires after_rollback: the outer ask still stands.
+    if session.get_nested_transaction() is None:
+        session.info.pop(DRAIN_KEY, None)
 
 
 #: Where a pooled connection keeps its server backend's pid and start time.

@@ -232,6 +232,7 @@ def test_only_the_host_queue_is_locked(tmp_path: Path) -> None:
         "host": "ge-runs-local-beast",
         "control": "ge-runs-control",
         "imports": "ge-repo-imports",
+        "scores": "ge-scores",
     }
     assert worker_main.locked_queues(queues) == ["ge-runs-local-beast"]
     assert worker_main.served_queues(
@@ -445,6 +446,22 @@ def test_the_import_queue_never_shares_another_queue(queue) -> None:
     """Imports sharing a queue would take that worker's slots again (TM-29)."""
     with pytest.raises(ValueError, match="import_task_queue"):
         TemporalSettings(**{queue: "same", "import_task_queue": "same"})
+
+
+@pytest.mark.parametrize(
+    "queue",
+    [
+        "run_task_queue",
+        "control_task_queue",
+        "local_task_queue",
+        "dataset_task_queue",
+        "import_task_queue",
+    ],
+)
+def test_the_score_queue_never_shares_another_queue(queue) -> None:
+    """A worker sharing the score queue would receive work it cannot run."""
+    with pytest.raises(ValueError, match="score_task_queue"):
+        TemporalSettings(**{queue: "same", "score_task_queue": "same"})
 
 
 def test_a_deployment_suffix_cannot_merge_the_import_queue() -> None:
