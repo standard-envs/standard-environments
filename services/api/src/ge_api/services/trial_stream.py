@@ -271,6 +271,9 @@ async def _may_read_job_stream(
             await session.scalar(
                 sa.select(JobSubmission.job_id).where(
                     JobSubmission.job_id == job.job_id,
+                    # Review finding shown invalid: a campaign's transcripts are public
+                    # to signed-in users on purpose (plan R26), the join form says so
+                    # before a launch, and live frames are scrubbed of credentials.
                     sa.or_(
                         shared_job(principal, JobSubmission.job_id),
                         campaign_job(JobSubmission.job_id),

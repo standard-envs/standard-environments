@@ -229,6 +229,24 @@ async def test_a_start_meeting_one_still_starting_is_told_to_retry(
     assert "try again" in second.json()["detail"]
 
 
+async def test_a_self_hosted_judge_cannot_start_a_campaign(
+    client, session, users, fake_catalogs
+) -> None:
+    """Its trials have no evaluation config, so no task of it could ever finish."""
+    dataset_id, run = await _bench(client, session, fake_catalogs)
+    judged = {**run, "env": {"REWARDKIT_JUDGE": "openai/sh-a08ef901-judge-model"}}
+
+    refused = await client.post(
+        "/campaigns",
+        json=_range(judged, 0, 1, "start", dataset_id=dataset_id),
+        headers=as_user(USER),
+    )
+
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"] == "a campaign cannot use a self-hosted judge"
+    assert await session.scalar(sa.select(sa.func.count()).select_from(Campaign)) == 0
+
+
 async def test_a_refused_start_leaves_no_campaign(
     client, session, users, fake_catalogs
 ) -> None:

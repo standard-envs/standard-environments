@@ -56,7 +56,11 @@ from ge_api.services.run_groups import (
 from ge_api.services.visibility import campaign_readable, public_task_clause
 from ge_core.harbor.launch_options import provider_row_for_harness
 from ge_core.models.credential import CredentialKind, CredentialProvider
-from ge_core.models.model_shapes import is_self_hosted_alias, is_self_hosted_model
+from ge_core.models.model_shapes import (
+    is_self_hosted_alias,
+    is_self_hosted_judge_route,
+    is_self_hosted_model,
+)
 from ge_core.ports.identity import Principal
 
 #: Starts one run group for a campaign; the router binds the launch's dependencies.
@@ -141,9 +145,9 @@ def resolved_setup(
     harness = snapshot.targets[0][0]
     options = dict(snapshot.agent_kwargs)
     # Review finding shown invalid: sampling and sandbox fields stay out of this lock.
-    # Neither reaches the digest. A campaign refuses a self-hosted agent, a self-hosted
-    # judge's trial has no evaluation config, and the sandbox only feeds the group
-    # fingerprint: a trial's environment records its type and source build alone.
+    # Neither reaches the digest. A campaign refuses every self-hosted route, which is
+    # all that carries sampling, and the sandbox only feeds the group fingerprint: a
+    # trial's environment records its type and source build alone.
     return {
         "harness": harness,
         "harness_version": dict(snapshot.harness_versions).get(harness),
@@ -185,6 +189,8 @@ async def _refuse_unsupported(
         raise CampaignRefused("a task draft cannot join a campaign")
     if is_self_hosted_model(model) or is_self_hosted_alias(model):
         raise CampaignRefused("a campaign cannot run on a self-hosted model")
+    if is_self_hosted_judge_route(run.env.as_mapping().get("REWARDKIT_JUDGE", "")):
+        raise CampaignRefused("a campaign cannot use a self-hosted judge")
     if run.credential_id is None:
         raise CampaignRefused("a campaign runs on your own API key or sign-in")
     credential = await session.get(UserCredential, run.credential_id)

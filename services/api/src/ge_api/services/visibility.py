@@ -207,7 +207,9 @@ def campaign_readable() -> sa.ColumnElement[bool]:
     return sa.and_(Campaign.status != "starting", ~hidden_member.correlate(Campaign))
 
 
-def campaign_job(job_id: Any) -> sa.ColumnElement[bool]:
+def campaign_job(
+    job_id: UUID | sa.ColumnExpressionArgument[UUID | None],
+) -> sa.ColumnElement[bool]:
     """A job a readable campaign's board links to, open to every signed-in user."""
     return sa.exists().where(
         CampaignTask.job_id == job_id,

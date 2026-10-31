@@ -234,9 +234,8 @@ async def recompute_cells(session: AsyncSession, cells: Sequence[Any]) -> set[UU
 
 
 async def follow_jobs(session: AsyncSession, job_ids: Collection[UUID]) -> set[UUID]:
-    """Recompute the cells these jobs touch, through either a slot's execution, which
-    covers retries, or a regrade's agent job; the first read is all a plain run pays.
-    A job from a group that lost the cell finds no row, so it changes nothing."""
+    """Recompute the cells these jobs touch, through a slot's execution, which covers
+    retries, or a regrade's agent job; a group that lost the cell finds no row."""
     jobs = uuid_array(job_ids)
     executed = sa.union(
         sa.select(
@@ -295,6 +294,9 @@ async def recount_campaigns(
         .limit(1)
         .scalar_subquery()
     )
+    # Review finding shown invalid: a complete campaign stays complete when a regrade
+    # reopens a cell. The approved plan keeps it that way, and publishing only adds the
+    # model to a group that reads live trials, so the lost score still shows there.
     done = sa.and_(Campaign.status == "open", tally.c.finished >= Campaign.task_total)
     now = datetime.now(UTC)
     await session.execute(
