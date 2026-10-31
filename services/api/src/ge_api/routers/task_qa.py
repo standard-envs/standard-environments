@@ -200,8 +200,12 @@ async def runtime_tool(
     state = None
     parsed = None
     if writes_proposal and not prompt_call:
-        # A builder write appends events, which need the session row lock.
+        # A builder write appends events, which need the session row lock; Stop may
+        # have landed while this waited for it.
         row = await broker_session(db, session_id, generation, x_qa_capability)
+        turn = await db.get(TaskQaTurn, body.turn_id, populate_existing=True)
+        _active_tool_turn(turn, session_id)
+        assert turn is not None
     if prompt_call:
         from ge_api.services import prompt_workspaces as workspace
         from ge_api.services.task_qa_prompt_reads import prepare_prompt_inputs

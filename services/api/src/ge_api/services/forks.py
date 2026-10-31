@@ -386,9 +386,8 @@ async def fork_for_user(
     new_benchmark: BenchmarkFields | None = None,
     expected_task_ids: Sequence[UUID] | None = None,
 ) -> ForkBatch:
-    """Fork runnable tasks under the caller's org, optionally into a benchmark, which
-    `expected_task_ids` requires to still hold exactly those members. Ordinary forks
-    keep accepted state and lanes; generated forks start draft."""
+    """Fork runnable tasks under the caller's org, optionally into a benchmark holding
+    exactly `expected_task_ids`. Forks stay accepted; generated ones start draft."""
     sources = list(
         await session.scalars(sa.select(Task).where(Task.task_id.in_(task_ids)))
     )

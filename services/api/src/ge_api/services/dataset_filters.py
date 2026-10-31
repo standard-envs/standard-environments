@@ -154,6 +154,7 @@ def matching_members(
     principal: Principal | None,
     filters: PublicationFilters,
 ) -> sa.Select[tuple[UUID, UUID]]:
+    """Visible publication members that match *filters*, one row per pair."""
     conditions = [visible_to(principal)]
     if filters.domains:
         conditions.append(

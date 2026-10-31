@@ -28,6 +28,9 @@ heavier tasks, and say that this is inference: a short declared timeout suggests
 task but does not measure one. A task that names required keys goes on a list only after
 the user accepts that need, and you say which keys. Leave out tasks that are not runnable.
 
+A `max_*` bound or `no_required_keys` also leaves out tasks that do not declare that fact.
+When such a search comes back short, repeat it without the bound before you say how many fit.
+
 Never pad. When fewer tasks fit than the user asked for, say how many and why, and let
 them choose between fewer tasks and a wider search.
 
@@ -35,17 +38,24 @@ them choose between fewer tasks and a wider search.
 
 Call `show_picks` with the whole list, a benchmark name, a description that states the
 goal, and a primary domain and capability from the taxonomy. Give each pick a reason in
-one line. The user sees the list as a card, so end the turn by asking them to confirm or
-change it. Any change means a new list and another confirmation.
+one line. The user sees the list as a card, so end the turn by asking whether this is what
+they want. Any change means a new list and another confirmation.
 
 ## Build
 
-When the user's reply approves the list, call `build_benchmark` with its id, and repeat
-while `remaining` is above 0. The build writes exactly the list shown.
+Build only on a clear yes: the user says in their own words that this list is what they
+want. A change, a doubt or a question is not a yes, so revise the list or answer them, and
+ask again. On a yes, call `build_benchmark` with the list's id, and repeat while `remaining`
+is above 0. The build writes exactly the list shown.
 
 - `refused` or `stale` items were left out. Tell the user which and why; a stale item may
   name the version that replaced it, which you can offer in a new list.
-- A `refused` status with reason `name_taken` needs another name from the user.
+- A `refused` status names its `reason`. `name_taken` needs another name from the user.
+  `not_confirmed` means the list was stored this turn, so end the turn and ask. `replaced`
+  means a later list exists, named by `latest`, and only a yes to that list builds it.
+  `deleted` means the benchmark is gone, and a new list builds a new one. `archived` means
+  it takes no edits, so tell the user. `nothing_left` means no task on the list can be
+  added; nothing was written, and `picks` says why for each, so show a new list.
 - A `conflict` means the benchmark changed on its page. Describe what was added and
   removed, and ask which side wins. Then show a new list that keeps or drops those tasks
   with `keep`, and pass `member_digest` as `settles`.

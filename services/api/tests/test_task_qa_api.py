@@ -18,6 +18,7 @@ from ge_api.db.tables.task_qa import (
     TaskQaEvent,
     TaskQaProposal,
     TaskQaSession,
+    TaskQaTurn,
 )
 from ge_api.routers import task_qa as task_qa_router
 from ge_api.services import plugin_runs
@@ -114,7 +115,7 @@ async def chat(client, session, qa, tmp_path, monkeypatch):
         'name = "chat-demo"\ntitle = "Chat demo"\nversion = "1.0.0"\n'
         'description = "d"\nconversational = true\nagent_timeout_sec = 60\n'
         '[skill]\nname = "chat-demo"\nentry = "SKILL.md"\n'
-        '[conversation]\nevidence = false\noperations = ["taxonomy"]\n'
+        '[conversation]\nevidence = false\noperations = ["taxonomy", "show_picks"]\n'
         'tool_description = "Read the catalog."\n'
     )
     monkeypatch.setenv("GE_PLUGINS_ROOT", str(root))
@@ -252,6 +253,42 @@ async def test_broker_serves_a_builder_operation_the_plugin_lists(
 
     assert served.status_code == 200, served.text
     assert {row["axis"] for row in served.json()["axes"]} == set(TaxonomyAxis)
+
+
+async def test_stop_while_a_builder_write_waits_refuses_it(
+    client, session, chat, monkeypatch
+):
+    """A turn checked before the wait for the session row is checked again after it."""
+    sent, _ = await message(client, chat)
+    path, headers = await runtime(session, chat)
+    await client.post(path + "/next", headers=headers)
+    locked = task_qa_router.broker_session
+
+    async def stopped_in_the_wait(db, *args, **kwargs):
+        """Stop lands while this write waits for the row."""
+        if kwargs.get("lock", True):
+            turn = await session.get(TaskQaTurn, UUID(sent["turn_id"]))
+            turn.interrupt_requested = True
+            await session.commit()
+        return await locked(db, *args, **kwargs)
+
+    monkeypatch.setattr(task_qa_router, "broker_session", stopped_in_the_wait)
+    arguments = {
+        "request_id": str(uuid4()),
+        "name": "Ledger work",
+        "description": "Ledger tasks.",
+        "domain_keys": [],
+        "capability_keys": [],
+        "picks": [],
+    }
+
+    refused = await client.post(
+        path + "/tools",
+        headers=headers,
+        json={"turn_id": sent["turn_id"], "name": "show_picks", "arguments": arguments},
+    )
+
+    assert refused.status_code == 409, refused.text
 
 
 async def test_broker_refuses_a_role_an_operation_needs(
@@ -1250,7 +1287,6 @@ async def test_oversized_legacy_chat_can_reopen_and_clear_without_widening(
     """Admission limits preserve recovery and privacy checks on retained history."""
     from leaderboard_groups_support import seed_comparison_evidence
 
-    from ge_api.db.tables.task_qa import TaskQaTurn
     from ge_api.services import task_qa
     from ge_core.ports.identity import Principal, Role
 

@@ -68,8 +68,9 @@ digests, `experiment` the benchmark fields, and `result` the build record. Showi
 earlier one `replaced`. The approval and experiment routes return 404 for it.
 
 `build_benchmark` refuses a replaced list and a list stored in the active turn. Every turn is one user
-message, so an earlier turn proves the user replied after seeing it; the model judges whether that
-reply means go. A pick counts as built when a member's `forked_from_digest` equals its digest, so a
+message, so an earlier turn proves the user replied after seeing it. The server cannot read what the
+reply means, so the skill tells the model to build only when the user says in words that the list is
+what they want, and to treat a change, a doubt or a question as no. A pick counts as built when a member's `forked_from_digest` equals its digest, so a
 repeated call forks only what is missing. Each chunk re-applies the catalog check through
 `catalog_tasks`, never `runnable_to`, which is true for every task for an admin. When nothing remains,
 the members are put in the list's order with its `keep` members after them, each once, a member on
@@ -83,6 +84,7 @@ neither is dropped, and the fields are set. A dropped member's fork stays in My 
 | `refused`, `replaced` | A later list exists; `latest` names it. |
 | `refused`, `name_taken` | The owner has a live benchmark of that name. Nothing is written. |
 | `refused`, `archived` or `deleted` | The benchmark cannot take edits. |
+| `refused`, `nothing_left` | No task on the list can be added, so nothing is written; `picks` says why. |
 | `conflict` | The members moved on the page. Nothing is written. |
 
 A `conflict` returns what was added and removed since this chat last wrote, and the live set's
@@ -97,7 +99,8 @@ benchmark, and its forks take the next name (`-fork-2`), since the earlier forks
 
 ## Rules users see
 
-- A chat message can create a private benchmark and its forks, with no confirm button.
+- A chat message creates a private benchmark and its forks only after the user says in words that
+  the list is what they want; any other reply gets a revised list. There is no confirm button.
 - The list shows first, even when the first message is a complete brief.
 - A build writes the last shown list exactly; any change needs a new list and another go.
 - The agent picks public catalog tasks only, for admins too.

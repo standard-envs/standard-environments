@@ -97,12 +97,12 @@ def _admit(task: Task) -> Task:
     return task
 
 
-def _tools(session, storage=None) -> BuilderTools:
+def _tools(session, storage=None, principal=OWNER) -> BuilderTools:
     """The read operations for one chat session."""
     return BuilderTools(
         session,
         storage or Storage(),
-        OWNER,
+        principal,
         SimpleNamespace(session_id=uuid4()),
         None,
     )
@@ -237,8 +237,12 @@ async def test_read_task_refuses_a_task_outside_the_catalog(
     )
     await session.flush()
 
+    owner = Principal(user_id=task.contributor_id, role=Role.ADMIN)
+
     with pytest.raises(HTTPException) as refused:
-        await _tools(session, storage).call("read_task", {"task_id": str(task.task_id)})
+        await _tools(session, storage, owner).call(
+            "read_task", {"task_id": str(task.task_id)}
+        )
 
     assert refused.value.status_code == 404
 
@@ -597,6 +601,45 @@ async def test_a_kept_member_the_list_also_picks_lands_once(
     result = await tools.call("build_benchmark", {"list_id": list_id})
 
     assert result["status"] == "built"
+    assert await _member_names(session, chat) == ["p-task-0-fork"]
+
+
+async def test_a_kept_id_that_is_no_member_is_refused_by_name(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """A wrong id would otherwise drop the member it meant to keep, and report built."""
+    parents = await _parents(session, bundle_storage, tmp_path, 1)
+    chat = await _chat(session)
+    await _built(session, bundle_storage, chat, parents)
+    stranger = str(uuid4())
+
+    with pytest.raises(HTTPException) as refused:
+        await _show(
+            await _turn(session, bundle_storage, chat), parents, keep=[stranger]
+        )
+
+    assert refused.value.status_code == 422
+    assert stranger in refused.value.detail
+
+
+async def test_a_list_left_with_nothing_writes_nothing(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """A list whose every pick went stale must not empty the benchmark and say built."""
+    parents = await _parents(session, bundle_storage, tmp_path, 2)
+    chat = await _chat(session)
+    await _built(session, bundle_storage, chat, parents[:1])
+    tools, list_id = await _replied(session, bundle_storage, chat, parents[1:])
+    parents[1].provenance = TaskProvenance.CONTRIBUTED
+    parents[1].visibility = TaskVisibility.PRIVATE
+    pick = str(parents[1].task_id)
+    await session.commit()
+
+    result = await tools.call("build_benchmark", {"list_id": list_id})
+
+    await session.refresh(chat)
+    assert (result["status"], result["reason"]) == ("refused", "nothing_left")
+    assert result["picks"][pick]["status"] == "stale"
     assert await _member_names(session, chat) == ["p-task-0-fork"]
 
 
