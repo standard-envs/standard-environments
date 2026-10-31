@@ -62,8 +62,10 @@ group exists. The rebuild calls `refresh_model_group_settings` and commits each 
 separately; a newer update keeps the setup dirty for another pass.
 
 REST checks the saved page against the viewer's current eligible evidence and visible
-task families before reusing it. A changed definition or evidence scope requires fresh
-calculation. Zero exposes only the setup id, dirty flag and update/computation times
+task families before reusing it. PostgreSQL hashes the ordered evidence into one
+64-character SHA-256 digest; Python combines it with the task families and definitions.
+A changed definition or evidence scope requires fresh calculation.
+Zero exposes only the setup id, dirty flag and update/computation times
 to an authorized viewer, so a mounted Model groups view can invalidate its REST page.
 The metadata contains no model definitions or trial evidence. Without a connected
 replica, one batched reconcile refreshes the owner's displayed page.

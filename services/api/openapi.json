@@ -14875,6 +14875,7 @@
             "items": {
               "$ref": "#/components/schemas/LeaderboardModelGroupDefinition"
             },
+            "maxItems": 32,
             "title": "Groups",
             "type": "array"
           },
@@ -14960,6 +14961,7 @@
             "items": {
               "$ref": "#/components/schemas/LeaderboardModelGroupDefinition"
             },
+            "maxItems": 32,
             "title": "Groups",
             "type": "array"
           },

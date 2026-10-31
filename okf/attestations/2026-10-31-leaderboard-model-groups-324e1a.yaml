@@ -89,3 +89,31 @@
   status: pass
   method: "Read Model groups text against the isolated owner settings, scoring, API and shared web code; checked migration f34c1d9e7a62 now follows upstream b3e8f17a4d26 and alembic heads prints only f34c1d9e7a62; unrelated note sections were not re-read."
   details: "Preserve Standard and independent model rows; linearize the additive migration after the concurrent upstream lineage change."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/leaderboard-model-groups"
+  at: "2026-10-31T17:26:52Z"
+  kind: reread
+  status: pass
+  method: "Read the Model groups paragraphs against the shared max32 input schema, public member and version predicates, SQL SHA256 fingerprint, fixed router callers and required bodies, and dataset index editability; checked the serial regression outputs and isolated browser personal/public save flow. Unrelated note sections were not re-read."
+  details: "Bound model-group fan-out, include public listed accepted tasks, allow lab-owned custom settings, and transfer only an evidence digest on prepared reads; document the measured latency limitation in PR evidence."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/leaderboard-model-groups"
+  at: "2026-10-31T17:26:52Z"
+  kind: reread
+  status: pass
+  method: "Read the Model groups paragraphs against the shared max32 input schema, public member and version predicates, SQL SHA256 fingerprint, fixed router callers and required bodies, and dataset index editability; checked the serial regression outputs and isolated browser personal/public save flow. Unrelated note sections were not re-read."
+  details: "Bound model-group fan-out, include public listed accepted tasks, allow lab-owned custom settings, and transfer only an evidence digest on prepared reads; document the measured latency limitation in PR evidence."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/leaderboard-model-groups"
+  at: "2026-10-31T17:26:52Z"
+  kind: reread
+  status: pass
+  method: "Read the Model groups paragraphs against the shared max32 input schema, public member and version predicates, SQL SHA256 fingerprint, fixed router callers and required bodies, and dataset index editability; checked the serial regression outputs and isolated browser personal/public save flow. Unrelated note sections were not re-read."
+  details: "Bound model-group fan-out, include public listed accepted tasks, allow lab-owned custom settings, and transfer only an evidence digest on prepared reads; document the measured latency limitation in PR evidence."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/leaderboard-model-groups"
+  at: "2026-10-31T17:26:53Z"
+  kind: reread
+  status: pass
+  method: "Read the Model-group paragraph against modelGroupSettings.get and its handler/publication assertions while adding callback docstrings; no grant or replication behavior changed. Other Zero note sections were not re-read."
+  details: "Document the freshness query and test callbacks without changing replication or authorization."

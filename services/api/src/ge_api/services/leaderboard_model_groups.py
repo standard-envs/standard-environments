@@ -9,9 +9,11 @@ from typing import Any, cast
 from uuid import UUID
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import aggregate_order_by
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
+    CanonicalDatasetTask,
     CustomBenchmark,
     LeaderboardModelGroup,
     LeaderboardModelSettings,
@@ -37,7 +39,7 @@ from ge_api.services.custom_benchmarks import (
     CustomBenchmarkNotFound,
     load_owned,
 )
-from ge_api.services.dataset_groups import DatasetGroupForbidden, _members
+from ge_api.services.dataset_groups import DatasetGroupForbidden
 from ge_api.services.dataset_leaderboard import community_scope, creator_scope
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.leaderboard_groups import (
@@ -59,7 +61,7 @@ from ge_api.services.leaderboard_scoring import (
 from ge_api.services.leaderboard_sort import SortKey, order_page, sort_rows
 from ge_api.services.run_groups import canonical_run_group_digest
 from ge_api.services.score_state import scores_state
-from ge_api.services.visibility import visible_to
+from ge_api.services.visibility import public_task_clause, visible_to
 from ge_core.ports.identity import Principal
 
 
@@ -124,8 +126,20 @@ async def model_group_context(
             else creator_scope(owner.owner_id, owner.principal.user_id)
         )
         evidence = group_evidence(scope)
-        tasks = await _members(
-            session, owner.owner_id, None if owner.kind == "public" else owner.principal
+        tasks = list(
+            await session.scalars(
+                sa.select(Task)
+                .join(
+                    CanonicalDatasetTask, CanonicalDatasetTask.task_id == Task.task_id
+                )
+                .where(
+                    CanonicalDatasetTask.dataset_id == owner.owner_id,
+                    public_task_clause()
+                    if owner.kind == "public"
+                    else visible_to(owner.principal),
+                )
+                .order_by(CanonicalDatasetTask.ordinal)
+            )
         )
     row = await session.scalar(sa.select(LeaderboardModelSettings).where(owner.holds()))
     groups = (
@@ -193,7 +207,9 @@ async def read_model_settings(
         for org, name, version in await session.execute(
             sa.select(Task.org, Task.name, Task.version).where(
                 sa.tuple_(Task.org, Task.name).in_(list(families)),
-                visible_to(context.owner.principal),
+                public_task_clause()
+                if context.owner.benchmark is None and context.owner.kind == "public"
+                else visible_to(context.owner.principal),
             )
         ):
             versions[org, name].add(version)
@@ -373,10 +389,20 @@ async def write_model_settings(
 
 async def _fingerprint(session: AsyncSession, context: ModelGroupContext) -> str:
     """Prove a prepared page has exactly this viewer's current evidence and tasks."""
-    documents = list(
-        await session.scalars(
-            sa.select(sa.func.to_jsonb(context.evidence.table_valued())).order_by(
-                context.evidence.c.trial_id
+    document = sa.cast(sa.func.to_jsonb(context.evidence.table_valued()), sa.Text())
+    row_digest = sa.func.encode(
+        sa.func.sha256(sa.func.convert_to(document, "UTF8")), "hex"
+    )
+    ordered = sa.func.string_agg(
+        row_digest, aggregate_order_by(sa.literal(""), context.evidence.c.trial_id)
+    )
+    evidence_digest = await session.scalar(
+        sa.select(
+            sa.func.encode(
+                sa.func.sha256(
+                    sa.func.convert_to(sa.func.coalesce(ordered, ""), "UTF8")
+                ),
+                "hex",
             )
         )
     )
@@ -387,7 +413,7 @@ async def _fingerprint(session: AsyncSession, context: ModelGroupContext) -> str
                 (str(task.task_id), task.org, task.name, task.version)
                 for task in context.tasks
             ),
-            "evidence": documents,
+            "evidence": evidence_digest,
         }
     )
 

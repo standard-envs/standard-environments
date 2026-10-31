@@ -337,7 +337,7 @@ test('board parts take the endpoint\'s analyze_board list, and a denied board se
   requireScalar((await denied.json()).queries[0].ast, 'board_id', 'IN', []);
 });
 
-test('model-group freshness metadata requires its live settings grant', async () => {
+test('model-group freshness metadata requires its live settings grant', /** Enforce both granted and denied metadata reads. */ async () => {
   const response = await handleRequest(request('modelGroupSettings.get', {settingsId: taskId}),
     'https://api.example.test', authorize([{kind: 'model_group_settings', id: taskId}]));
   assert.equal(response.status, 200);

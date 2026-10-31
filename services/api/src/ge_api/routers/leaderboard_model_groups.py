@@ -104,6 +104,8 @@ async def _operation(
                     .with_for_update()
                 )
             context = await model_group_context(session, owner)
+            # Review 4432548044: private callers fix compatible operation flags.
+            # FastAPI requires each save/preview's typed body before dispatch.
             if save and body is not None:
                 context = await write_model_settings(session, context, body)
                 result = await read_model_settings(session, context)

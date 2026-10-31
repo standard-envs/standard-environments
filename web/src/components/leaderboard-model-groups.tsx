@@ -97,7 +97,7 @@ export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "cu
       </div>
       <details><summary>Model group rules ({settings.groups.length})</summary>{settings.groups.map(/** Show every group's saved identity and closed allowed-value choices. */ (group) => <div key={group.group_id} className="my-3 space-y-1">
         <p><strong>{group.name}</strong> · {group.model_provider} / {group.model_name} · {group.reasoning_effort ?? "No reasoning setting"}</p>
-        <p>Task versions v{group.task_version_from}–v{group.task_version_to} inclusive · {Object.entries(group.harness_versions).map(([name, versions]) => `${name}: ${versions.join(", ")}`).join(" · ")}</p>
+        <p>Task versions v{group.task_version_from}–v{group.task_version_to} inclusive · {Object.entries(group.harness_versions).map(/** Summarize the saved allowed versions for this harness. */ ([name, versions]) => `${name}: ${versions.join(", ")}`).join(" · ")}</p>
         <button disabled={!writable} aria-label={`Edit ${group.name}`} onClick={/** Edit this saved group using the current setup token. */ () => setEditing({ group, key: Date.now(), scope: editorScope })}>Edit group</button>{" "}
         <button disabled={!writable} aria-label={`Duplicate ${group.name}`} onClick={/** Copy the exact saved rules with a new independent identity. */ () => setEditing({ group: { ...group, group_id: crypto.randomUUID(), name: `${group.name} copy` }, key: Date.now(), scope: editorScope })}>Duplicate group</button>
       </div>)}</details>

@@ -887,6 +887,8 @@ ranked and sorted page. `GET` and `PUT` below `/settings` read and replace their
 setup with an optimistic save token; `POST /preview` scores an unsaved setup. The separate
 `leaderboard_model_settings` and `leaderboard_model_groups` tables keep these writes out
 of Standard's group catalog. Existing benchmark edit permissions and archive rules apply.
+Model-group previews and saves accept at most 32 groups; larger lists return 422 before
+scoring or saving. An empty group list remains valid.
 Migration `f34c1d9e7a62` follows the fork-lineage migration `b3e8f17a4d26`, keeping one head.
 Model-group navigation, sorting and caches are separate from Standard and Analyze.
 An unavailable saved model-group task scope returns 409 while its benchmark still

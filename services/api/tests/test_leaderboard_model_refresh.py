@@ -282,3 +282,92 @@ async def test_removing_a_run_task_invalidates_its_dataset_model_settings(
     )
     assert (await _current(session, settings)).dirty
     assert settings.aggregate_page is None
+
+
+@pytest.mark.parametrize("change", ["insert", "update", "delete"])
+async def test_task_share_changes_invalidate_model_settings_and_request_owner(
+    session, users, change
+):
+    """Every task-share transition clears prepared output and wakes its one owner."""
+    from ge_api.db.tables import TaskShare
+
+    benchmark, tasks = await _benchmark(session, 1)
+    unrelated, unrelated_tasks = await _benchmark(session, 1)
+    settings, _ = await _settings(session, benchmark, tasks)
+    untouched, _ = await _settings(session, unrelated, unrelated_tasks)
+    share = TaskShare(
+        task_id=tasks[0].task_id,
+        user_id=STRANGER,
+        can_edit=False,
+        granted_by=OWNER,
+    )
+    if change != "insert":
+        session.add(share)
+        await session.flush()
+    await drain_score_queue(session)
+    assert not (await _current(session, settings)).dirty
+    assert not (await _current(session, untouched)).dirty
+    untouched_page = untouched.aggregate_page
+    session.sync_session.info.pop(REBUILD_KEY, None)
+    if change == "insert":
+        session.add(share)
+    elif change == "update":
+        share.can_edit = True
+    else:
+        await session.delete(share)
+    await session.flush()
+    assert (await _current(session, settings)).dirty
+    assert settings.aggregate_page is None
+    assert not (await _current(session, untouched)).dirty
+    assert untouched.aggregate_page == untouched_page
+    await drain_score_queue(session, rebuild=False)
+    assert session.sync_session.info[REBUILD_KEY] == {
+        ("benchmark", benchmark.benchmark_id)
+    }
+    await analyze_rebuild.rebuild_all_marked(worker_sessions(session))
+    assert not (await _current(session, settings)).dirty
+    assert settings.aggregate_page is not None
+
+
+async def test_trial_owner_only_change_invalidates_and_rebuilds_creator_scope(
+    session, users
+):
+    """Trial privacy wakes the owner and removes newly private retained evidence."""
+    benchmark, tasks, _ = await _scored(session)
+    session.add(
+        CustomBenchmarkShare(
+            benchmark_id=benchmark.benchmark_id,
+            user_id=STRANGER,
+            granted_by=OWNER,
+            can_edit=False,
+        )
+    )
+    await session.flush()
+    settings, _ = await _settings(session, benchmark, tasks)
+    settings.created_by = STRANGER
+    await session.flush()
+    await drain_score_queue(session)
+    await _current(session, settings)
+    assert settings.aggregate_page["items"][0]["mean_score"] == pytest.approx(0.6)
+    trial = await session.scalar(
+        sa.select(Trial).where(
+            Trial.task_id == tasks[0].task_id,
+            Trial.evaluation_config["model_name"].astext == "model-a",
+        )
+    )
+    session.sync_session.info.pop(REBUILD_KEY, None)
+    trial.owner_only = True
+    await session.flush()
+    assert (await _current(session, settings)).dirty
+    assert settings.aggregate_page is None
+    await drain_score_queue(session, rebuild=False)
+    assert session.sync_session.info[REBUILD_KEY] == {
+        ("benchmark", benchmark.benchmark_id)
+    }
+    await analyze_rebuild.rebuild_all_marked(worker_sessions(session))
+    assert not (await _current(session, settings)).dirty
+    assert settings.aggregate_page["items"][0]["completed_rounds"] == 0
+    assert str(trial.trial_id) not in {
+        evidence["trial_id"]
+        for evidence in settings.aggregate_page["items"][0]["evidence"]
+    }

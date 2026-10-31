@@ -244,6 +244,7 @@ function BenchmarkCard({ benchmark }: { benchmark: DatasetSummary }) {
   );
 }
 
+/** Let dataset setup editability govern personal settings; public edits still require an admin. */
 function BenchmarkLeaderboard({ datasetId }: { datasetId: string }) {
   const { identity } = useIdentity();
   return (
@@ -251,7 +252,7 @@ function BenchmarkLeaderboard({ datasetId }: { datasetId: string }) {
       <p className="mb-3 text-faint">
         Each completed round uses one score per task and ranks by its mean score.
       </p>
-      <LeaderboardGrouping benchmarkId={datasetId} devUserId={identity.userId} ownerKind="dataset" isAdmin={capabilitiesFor(identity).isAdmin} canEdit={capabilitiesFor(identity).canWrite} standard={<CompleteSnapshotLeaderboard datasetId={datasetId} />} />
+      <LeaderboardGrouping benchmarkId={datasetId} devUserId={identity.userId} ownerKind="dataset" isAdmin={capabilitiesFor(identity).isAdmin} standard={<CompleteSnapshotLeaderboard datasetId={datasetId} />} />
     </div>
   );
 }

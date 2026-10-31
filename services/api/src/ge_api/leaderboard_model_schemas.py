@@ -34,7 +34,7 @@ class LeaderboardModelSettingsWrite(BaseModel):
 
     version: str
     task_ids: list[UUID]
-    groups: list[LeaderboardModelGroupDefinition]
+    groups: list[LeaderboardModelGroupDefinition] = Field(max_length=32)
 
 
 class LeaderboardModelSettingsRead(LeaderboardModelSettingsWrite):

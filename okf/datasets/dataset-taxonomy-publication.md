@@ -686,8 +686,12 @@ Its `/datasets/{id}/leaderboard/model-groups` page, `/settings` reads and writes
 `/preview` use the same shared task selection, exact model/reasoning identities,
 version boundaries and complete-round scoring as custom benchmarks. `kind=custom`
 selects the viewer's own setup and community-plus-own evidence; `kind=public` selects
-the public setup and community evidence. Every signed-in user reads the public setup,
-and only admins change it. Standard's saved groups and Community remain separate.
+the public setup and community evidence. Lab users can edit their own custom setup;
+every signed-in user reads the public setup, and only admins change it.
+Public task and version choices include benchmark tasks and listed accepted tasks,
+using the community scorer's visibility rule. Standard's groups and Community remain separate.
+Both audience kinds accept at most 32 model groups for preview and save; larger lists
+return 422 before scoring or saving. An empty group list remains valid.
 Pooled dataset evidence links to its Trial page; its pool id is not a run-group id,
 so the view omits the Run link. Unavailable saved task scopes return 409.
 
