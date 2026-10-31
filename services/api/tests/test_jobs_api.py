@@ -2880,6 +2880,7 @@ async def test_agent_retry_leaves_a_newly_mapped_image_to_the_workers_probe(
     probes: list[set[str]] = []
 
     async def liveness(refs: set[str]) -> set[str]:
+        """Records a probe; the retry must not make one."""
         probes.append(refs)
         return refs & {gone}
 
@@ -2932,6 +2933,7 @@ async def test_agent_retry_leaves_a_copied_image_to_the_workers_probe(
     probes: list[set[str]] = []
 
     async def liveness(refs: set[str]) -> set[str]:
+        """Records a probe; the retry must not make one."""
         probes.append(refs)
         return {gone}
 
@@ -5577,6 +5579,7 @@ async def test_a_remote_regrade_leaves_its_copied_images_to_the_workers_probe(
     probes: list[set[str]] = []
 
     async def liveness(refs: set[str]) -> set[str]:
+        """Records a probe; the retry must not make one."""
         probes.append(refs)
         return {gone}
 

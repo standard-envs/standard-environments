@@ -2384,6 +2384,7 @@ async def test_an_operator_retry_returns_each_refusal_in_its_own_words(
     await session.flush()
 
     async def refuse(_session, _source):
+        """Refuses every slot in one sentence."""
         raise RunGroupRefused("this run's images cannot be replaced")
 
     monkeypatch.setattr("ge_api.services.run_group_retries.replacement_images", refuse)
