@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import cProfile
 import json
 import os
-import time
+import pstats
 from pathlib import Path
 
 import pytest
@@ -117,18 +118,20 @@ def test_a_directory_entry_may_not_carry_a_link() -> None:
         encode_layer_manifest([LayerEntry(path="d", directory=True, link="target")])
 
 
-def test_a_large_tree_decodes_in_linear_time() -> None:
-    """A run tree of 70,457 files in 11,727 folders outlasted the worker's 10-minute
-    step, so its results never landed; the folders here sort after every file."""
+def _encoding_calls(size: int) -> int:
+    """Calls made encoding *size* files and *size* folders sorted after them, the worst
+    order for a scan of the files; a count, so a busy machine cannot change it."""
     files = [
         LayerEntry(path=f"a/{at}", digest=DIGEST, size=3, mode=0o644)
-        for at in range(20_000)
+        for at in range(size)
     ]
-    folders = [LayerEntry(path=f"z/{at}", directory=True) for at in range(20_000)]
-    data = encode_layer_manifest([*files, *folders])
+    folders = [LayerEntry(path=f"z/{at}", directory=True) for at in range(size)]
+    profile = cProfile.Profile()
+    profile.runcall(encode_layer_manifest, [*files, *folders])
+    return pstats.Stats(profile).total_calls
 
-    started = time.perf_counter()
-    decoded = decode_layer_manifest(data)
 
-    assert time.perf_counter() - started < 5
-    assert len(decoded) == 40_000
+def test_manifest_work_grows_with_the_tree_not_its_square() -> None:
+    """A run tree of 70,457 files in 11,727 folders outlasted the worker's 10-minute
+    step, so its results never landed."""
+    assert _encoding_calls(1_000) < 2.5 * _encoding_calls(500)
