@@ -1,0 +1,28 @@
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "codex/pr-1302-r14"
+  at: "2026-10-31T21:44:11Z"
+  kind: reread
+  status: warning
+  method: "Read changed image ownership and dialog-completion paragraphs against v6 renderer/artifact/read changes and guarded reader/group callbacks. Did not reread complete notes or establish backend/native performance/hosted acceptance."
+  details: "Extends private owner-bound image certificates to inline/external SVG, preserves owner bytes and text redline, and prevents late closed-reader completions from reopening dialogs or restoring private caches. Focused UI before1/after30 native evidence retained; backend after remains pending."
+- note: "okf/architectures/repository-human-review.md"
+  by: "codex/pr-1302-r14"
+  at: "2026-10-31T21:44:11Z"
+  kind: reread
+  status: warning
+  method: "Read changed image ownership and dialog-completion paragraphs against v6 renderer/artifact/read changes and guarded reader/group callbacks. Did not reread complete notes or establish backend/native performance/hosted acceptance."
+  details: "Extends private owner-bound image certificates to inline/external SVG, preserves owner bytes and text redline, and prevents late closed-reader completions from reopening dialogs or restoring private caches. Focused UI before1/after30 native evidence retained; backend after remains pending."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/pr-1302-r14"
+  at: "2026-10-31T21:44:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched removed trial_machine_roles wrapper and scoped existing integrity-only numeric-quality/pass-weight paragraphs through the routine worker. Did not reread either complete note; richer role/context production semantics and raw passed=None stay unchanged."
+  details: "Unused role-only wrapper removed; report capability table uses existing unknown display for missing quality pass count. One unchanged regression failed before and passed after, without changing underlying null semantics."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/pr-1302-r14"
+  at: "2026-10-31T21:44:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched removed trial_machine_roles wrapper and scoped existing integrity-only numeric-quality/pass-weight paragraphs through the routine worker. Did not reread either complete note; richer role/context production semantics and raw passed=None stay unchanged."
+  details: "Unused role-only wrapper removed; report capability table uses existing unknown display for missing quality pass count. One unchanged regression failed before and passed after, without changing underlying null semantics."

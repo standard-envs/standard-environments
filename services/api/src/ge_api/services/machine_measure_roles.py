@@ -130,18 +130,6 @@ async def trial_machine_contexts(
     }
 
 
-async def trial_machine_roles(
-    session: AsyncSession, trial_ids: Sequence[UUID]
-) -> dict[UUID, str]:
-    """Return captured roles for consumers that do not project context origins."""
-    return {
-        trial_id: context["role"]
-        for trial_id, context in (
-            await trial_machine_contexts(session, trial_ids)
-        ).items()
-    }
-
-
 def task_score_clause(samples: Any) -> Any:
     """Treat old sample CTEs without a captured role as task-score evidence."""
     role = samples.c.get("machine_result_role")

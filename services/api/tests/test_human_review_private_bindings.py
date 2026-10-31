@@ -27,7 +27,7 @@ session = credential_session
 def test_public_identity_schema_drops_private_binding():
     """Direct public model serialization excludes a retained private certificate."""
     private_evidence = _prepared().model_dump(mode="json")
-    private_evidence["raster_documents"] = ["original", "revised"]
+    private_evidence["image_documents"] = ["original", "revised"]
     for name in ("documents", "changes", "provenance", "completion"):
         private_evidence.pop(name)
     original = copy.deepcopy(private_evidence)
@@ -47,12 +47,12 @@ def test_public_identity_schema_drops_private_binding():
     public = candidate.model_dump(mode="json")
     assert private_evidence == original
     assert "scrub_context" not in public["identity"]["evidence"]
-    assert "raster_documents" not in candidate.model_dump_json()
+    assert "image_documents" not in candidate.model_dump_json()
     assert original["scrub_context"]["fingerprint"] not in candidate.model_dump_json()
     assert public["identity"]["evidence"] == {
         key: value
         for key, value in original.items()
-        if key not in {"scrub_context", "raster_documents"}
+        if key not in {"scrub_context", "image_documents"}
     }
 
 

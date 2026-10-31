@@ -137,17 +137,18 @@ complete display. Ignored head metadata and invented redline separators are excl
 from this check; existing title scrubbing stays separate. The policy version changes
 so an older cached display must be rebuilt from the same frozen source membership.
 
-A private per-document certificate marks accepted raster use, including CSS and nested
-SVG dependencies and repeated image bytes. Delivery compares it against both the frozen
-sample and verified CAS payload. Raster-bearing Original/Revised documents require the
+A private per-document certificate marks accepted raster and SVG use, including
+inline/external SVG, nested image dependencies and repeated image bytes. Delivery compares
+it against both the frozen sample and verified CAS payload.
+Image-bearing Original/Revised documents require the
 reviewer to own every contributing run; unknown owners also refuse. Same-owner images
 retain complete bytes, while text redline and evidence remain available to other authorized
 reviewers. Older policies require a rebuild. Public evidence projections omit this marker.
 This narrow ownership boundary does not prevent arbitrary covert encoding in authored
-pixels, text or structured output; protecting credentials from agent execution is separate.
+pixels, CSS, text or structured output; keeping credentials out of agent execution is separate.
 
 The renderer reconstructs allowlisted HTML, passive SVG and a restricted CSS subset.
-Display policy `html-revision-passive-v5-raster-ownership` retains the v2 scoped `data-*`
+Display policy `html-revision-passive-v6-image-ownership` retains the v2 scoped `data-*`
 attributes, intact hyphenated layout properties, child/pseudo selectors and
 media/container range queries.
 Accepted attribute keys are tracked incrementally after sanitization, preserving

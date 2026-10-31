@@ -181,10 +181,17 @@ async def test_job_materials_scrub_opaque_and_nested_auth_leaves_across_served_p
         path + f"/candidates/{editor_candidate}/documents/revised",
         headers=as_user(cohorts.EDITOR),
     )
-    assert editor_document.status_code == 200
-    assert (
-        _OPAQUE not in editor_document.text and _AUTH_LEAF not in editor_document.text
+    assert editor_document.status_code == 409
+    assert editor_document.json()["detail"] == (
+        "Images from another run owner are unavailable. "
+        "The text redline remains available."
     )
+    editor_redline = await client.get(
+        path + f"/candidates/{editor_candidate}/documents/redline",
+        headers=as_user(cohorts.EDITOR),
+    )
+    assert editor_redline.status_code == 200
+    assert _OPAQUE not in editor_redline.text and _AUTH_LEAF not in editor_redline.text
     saved = await client.put(
         path + "/decision",
         json={

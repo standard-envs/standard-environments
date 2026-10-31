@@ -59,7 +59,9 @@ export function HumanReviewGroup({ devUserId, groupId, taskNames }: {
     </details>
     {opened ? createPortal(<HumanReviewDialog key={`${groupId}/${opened.taskId}`} review={opened} devUserId={devUserId}
       taskName={taskNames.get(opened.taskId) ?? `Task ${opened.taskId.slice(0, 8)}`} onClose={() => setOpened(null)} onSaved={(next) => {
-        setOpened(next); void queryClient.invalidateQueries({ queryKey: humanReviewKeys.group(devUserId, groupId), exact: true });
+        setOpened((current) => current?.groupId === opened.groupId && current.taskId === opened.taskId
+          && current.presentationId === opened.presentationId ? next : current);
+        void queryClient.invalidateQueries({ queryKey: humanReviewKeys.group(devUserId, groupId), exact: true });
       }} />, document.body) : null}
   </section>;
 }

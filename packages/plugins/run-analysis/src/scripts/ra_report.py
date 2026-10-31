@@ -402,7 +402,8 @@ class Run:
         for capability, task_ids in self.capabilities().items():
             s = self.stats(task_ids)
             counts = " | ".join(str(s["statuses"][status]) for status in STATUSES)
-            lines.append(f"| {self.label(capability)} | {s['tasks']} | {counts} | {s['executions']} | {s['passed']} |")
+            passed = UNKNOWN if s["passed"] is None else s["passed"]
+            lines.append(f"| {self.label(capability)} | {s['tasks']} | {counts} | {s['executions']} | {passed} |")
         return "\n".join(lines)
 
     def download_line(self) -> str:

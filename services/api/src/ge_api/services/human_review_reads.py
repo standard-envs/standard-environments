@@ -259,7 +259,7 @@ class _DocumentReference:
     prepared_size: int
     renderer_policy_version: str
     scrub_context: dict[str, Any]
-    raster_documents: tuple[str, ...] | None
+    image_documents: tuple[str, ...] | None
     contexts: dict[UUID, Any] = field(compare=False, repr=False)
 
 
@@ -338,19 +338,19 @@ async def _document_reference(
         prepared_size=sample.prepared_size,
         renderer_policy_version=collection.renderer_policy_version,
         scrub_context=contexts[sample.sample_id].binding(),
-        raster_documents=_raster_documents(sample.evidence),
+        image_documents=_image_documents(sample.evidence),
         contexts=contexts,
     )
 
 
-RASTER_OWNER_MESSAGE = (
+IMAGE_OWNER_MESSAGE = (
     "Images from another run owner are unavailable. The text redline remains available."
 )
 
 
-def _raster_documents(payload: dict[str, Any]) -> tuple[str, ...] | None:
-    """Accept only the renderer's explicit private per-document raster certificate."""
-    marker = payload.get("raster_documents")
+def _image_documents(payload: dict[str, Any]) -> tuple[str, ...] | None:
+    """Accept only the renderer's explicit private per-document image certificate."""
+    marker = payload.get("image_documents")
     if (
         not isinstance(marker, list)
         or any(not isinstance(kind, str) for kind in marker)
@@ -413,17 +413,17 @@ async def read_human_review_document(
                     raise HumanReviewConflict(
                         "cached review credential context does not match"
                     )
-                marker = _raster_documents(payload)
-                if marker is None or marker != reference.raster_documents:
+                marker = _image_documents(payload)
+                if marker is None or marker != reference.image_documents:
                     raise HumanReviewConflict(
-                        "cached review raster certificate does not match"
+                        "cached review image certificate does not match"
                     )
                 context = reference.contexts[reference.sample_id]
                 if document in marker and any(
                     contributor.owner_id != principal.user_id
                     for contributor in (context.contributors or (context,))
                 ):
-                    raise HumanReviewConflict(RASTER_OWNER_MESSAGE)
+                    raise HumanReviewConflict(IMAGE_OWNER_MESSAGE)
                 selected = (
                     {
                         key: payload[key]

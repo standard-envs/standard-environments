@@ -30,7 +30,6 @@ from ge_api.services.machine_measure_roles import (
     machine_measure_projection,
     trial_machine_contexts,
     trial_machine_role_expression,
-    trial_machine_roles,
 )
 from ge_api.services.metric_registry import GRADER_PREFIXES, STORED_METRICS
 from ge_api.services.observability import indexed_snapshot, trial_set
@@ -249,7 +248,7 @@ async def test_role_requires_exact_captured_bytes_and_follows_root_job(session, 
     group = await _launch(session, benchmark, tasks, tasks)
     job, trial = await _trial(session, group, tasks[0], reward=1.0)
     await drain_score_queue(session)
-    assert await trial_machine_roles(session, [trial.trial_id]) == {}
+    assert await trial_machine_contexts(session, [trial.trial_id]) == {}
     tasks[0].review_metadata = {
         "metadata": {
             "human_review": DESCRIPTOR,
@@ -257,11 +256,12 @@ async def test_role_requires_exact_captured_bytes_and_follows_root_job(session, 
         }
     }
     await session.flush()
-    assert await trial_machine_roles(session, [trial.trial_id]) == {}
+    assert await trial_machine_contexts(session, [trial.trial_id]) == {}
     await _bind(session, group, tasks[0], digest=_digest("other-bytes"))
-    assert await trial_machine_roles(session, [trial.trial_id]) == {}
+    assert await trial_machine_contexts(session, [trial.trial_id]) == {}
     await _bind(session, group, tasks[0])
-    assert await trial_machine_roles(session, [trial.trial_id]) == {
+    contexts = await trial_machine_contexts(session, [trial.trial_id])
+    assert {trial_id: context["role"] for trial_id, context in contexts.items()} == {
         trial.trial_id: "execution_integrity"
     }
     role = await session.scalar(
@@ -322,7 +322,8 @@ async def test_changed_grading_bytes_keep_the_original_output_role(session, user
     regrade.retry_of_trial_id = original.trial_id
     await session.flush()
     await drain_score_queue(session)
-    assert await trial_machine_roles(session, [graded.trial_id]) == {
+    contexts = await trial_machine_contexts(session, [graded.trial_id])
+    assert {trial_id: context["role"] for trial_id, context in contexts.items()} == {
         graded.trial_id: "execution_integrity"
     }
     outcome = await session.get(TrialOutcome, graded.trial_id)
@@ -381,7 +382,8 @@ async def test_role_only_opt_out_matches_the_frozen_output(session, users, draft
     digest = await _slot_revision(session, group, task) if draft else task.digest
     _, trial = await _trial(session, group, task, reward=1.0, digest=digest)
     await drain_score_queue(session)
-    assert await trial_machine_roles(session, [trial.trial_id]) == {
+    contexts = await trial_machine_contexts(session, [trial.trial_id])
+    assert {trial_id: context["role"] for trial_id, context in contexts.items()} == {
         trial.trial_id: "execution_integrity"
     }
     principal = Principal(user_id=OWNER, role=Role.CONTRIBUTOR)

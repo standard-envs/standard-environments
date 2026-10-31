@@ -126,4 +126,4 @@ async def test_foreign_raster_document_refuses_without_changing_owner_bytes(
     )
     assert saved.status_code == 200, saved.text
     public = saved.json()["candidates"][0]["identity"]["evidence"]
-    assert "raster_documents" not in public and "scrub_context" not in public
+    assert "image_documents" not in public and "scrub_context" not in public

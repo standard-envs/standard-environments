@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ApiRequestError } from "@/data/client";
 import {
@@ -11,7 +11,7 @@ import {
 
 import { buttonClass, EarlierReviewHistory, RevealedReviewEvidence } from "./human-review-panels";
 
-const RASTER_DOCUMENT_UNAVAILABLE = "Images from another run owner are unavailable. The text redline remains available.";
+const IMAGE_DOCUMENT_UNAVAILABLE = "Images from another run owner are unavailable. The text redline remains available.";
 const REVIEW_REVISION_LIMIT = "This review has reached its revision limit. Your saved history remains available.";
 
 /** Recognize conflicts that require preparation rather than a saved-decision reload. */
@@ -20,10 +20,10 @@ function requiresPreparation(error: Error | null) {
     && /credential|display|prepared comparison|open your comparison/i.test(error.message);
 }
 
-/** A raster refusal affects this document, not the current review display. */
-function isRasterDocumentRefusal(error: Error | null) {
+/** An image refusal affects this document, not the current review display. */
+function isImageDocumentRefusal(error: Error | null) {
   return error instanceof ApiRequestError && error.status === 409
-    && error.message === RASTER_DOCUMENT_UNAVAILABLE;
+    && error.message === IMAGE_DOCUMENT_UNAVAILABLE;
 }
 
 /** A capped presentation cannot accept another saved revision. */
@@ -37,6 +37,14 @@ export function HumanReviewReader({ initialReview, devUserId, onSaved, onClose }
   initialReview: HumanReview; devUserId: string; onSaved: (review: HumanReview) => void; onClose: () => void;
 }) {
   const [review, setReview] = useState(initialReview);
+  const active = useRef(true);
+  useLayoutEffect(() => {
+    active.current = true;
+    return () => { active.current = false; };
+  }, []);
+  /** Close immediately without cancelling an accepted server command. */
+  function closeReview() { active.current = false; onClose(); }
+
   const queryClient = useQueryClient();
   const taskKey = humanReviewKeys.task(devUserId, review.groupId, review.taskId);
   const current = useQuery({
@@ -65,6 +73,13 @@ export function HumanReviewReader({ initialReview, devUserId, onSaved, onClose }
   const saveIntent = useRef<{ body: string; key: string } | null>(null);
   const displayGeneration = useRef(0);
   const candidate = review.candidates.find((item) => item.candidateId === candidateId);
+  /** Refresh closed completions without restoring private cache or reader state. */
+  function acceptCompletion() {
+    if (active.current) return true;
+    void queryClient.invalidateQueries({ queryKey: taskKey, exact: true });
+    void queryClient.invalidateQueries({ queryKey: humanReviewKeys.group(devUserId, review.groupId), exact: true });
+    return false;
+  }
   /** Adopt an explicit revision, retaining unsaved notes only when rebuilding its display. */
   function adopt(next: HumanReview, keepNotes = false) {
     displayGeneration.current += 1;
@@ -76,14 +91,14 @@ export function HumanReviewReader({ initialReview, devUserId, onSaved, onClose }
   }
   const save = useMutation({
     mutationFn: (input: HumanReviewSave) => saveHumanReview(review.groupId, review.taskId, input),
-    onSuccess: (next) => { adopt(next); setNotice(`Saved revision ${next.revision}. Identities are revealed.`); },
+    onSuccess: (next) => { if (!acceptCompletion()) return; adopt(next); setNotice(`Saved revision ${next.revision}. Identities are revealed.`); },
     onError: (error) => {
-      if (error instanceof ApiRequestError && error.status === 403) void current.refetch();
+      if (active.current && error instanceof ApiRequestError && error.status === 403) void current.refetch();
     },
   });
   const reload = useMutation({
     mutationFn: () => fetchHumanReview(review.groupId, review.taskId),
-    onSuccess: (next) => { adopt(next); save.reset(); setNotice("Loaded the saved decision. Local edits were replaced."); },
+    onSuccess: (next) => { if (!acceptCompletion()) return; adopt(next); save.reset(); setNotice("Loaded the saved decision. Local edits were replaced."); },
   });
   const rebuild = useMutation({
     retry: false,
@@ -95,6 +110,7 @@ export function HumanReviewReader({ initialReview, devUserId, onSaved, onClose }
       return next;
     },
     onSuccess: (next) => {
+      if (!acceptCompletion()) return;
       const keepNotes = notes !== (review.decision?.notes ?? "");
       void queryClient.resetQueries({ queryKey: [...taskKey, "document"] });
       void queryClient.resetQueries({ queryKey: [...taskKey, "history"] });
@@ -103,7 +119,7 @@ export function HumanReviewReader({ initialReview, devUserId, onSaved, onClose }
       setNotice(`Rebuilt the review display.${keepNotes ? " Unsaved notes were kept." : ""} Review the outputs before saving.`);
     },
     onError: (error) => {
-      if (error instanceof ApiRequestError && error.status === 403) void current.refetch();
+      if (active.current && error instanceof ApiRequestError && error.status === 403) void current.refetch();
     },
   });
   const compatibleDisplay = review.presentationId !== null && review.state === "ready" && review.isCurrentPolicy
@@ -134,7 +150,7 @@ export function HumanReviewReader({ initialReview, devUserId, onSaved, onClose }
   const currentExportError = exporting.variables === undefined || exporting.variables === review.collectionId ? exporting.error : null;
   const displayConflict = [current.error, reload.error, reveal.error, currentExportError]
     .some((error) => error instanceof ApiRequestError && error.status === 409)
-    || (document.error instanceof ApiRequestError && document.error.status === 409 && !isRasterDocumentRefusal(document.error))
+    || (document.error instanceof ApiRequestError && document.error.status === 409 && !isImageDocumentRefusal(document.error))
     || requiresPreparation(save.error);
   if ((!compatibleDisplay || displayConflict) && !invalidDisplay) setInvalidDisplay(true);
   const needsRebuild = !compatibleDisplay || displayConflict || invalidDisplay || rebuild.isPending || rebuild.isError;
@@ -159,7 +175,7 @@ export function HumanReviewReader({ initialReview, devUserId, onSaved, onClose }
 
   if (accessDenied) return <section aria-label="Human output review" className="mt-3 grid gap-3 p-3">
     <p role="alert" className="text-err">Access to this review is no longer available. Its documents and controls have been closed.</p>
-    <button type="button" className={buttonClass} onClick={onClose}>Close review</button>
+    <button type="button" className={buttonClass} onClick={closeReview}>Close review</button>
   </section>;
   return <section aria-label="Human output review" className="mt-3 grid gap-3 rounded border border-border bg-surface p-3 text-sm">
     <div className="flex items-start justify-between gap-3">
@@ -169,7 +185,7 @@ export function HumanReviewReader({ initialReview, devUserId, onSaved, onClose }
           ? "Identities were revealed in an earlier saved review. Saving here records a new decision for this display version."
           : "Every saved decision, including skip, reveals identities. Leaving without saving keeps them hidden."}</p>
       </div>
-      <button type="button" className={buttonClass} onClick={onClose}>Close review</button>
+      <button type="button" className={buttonClass} onClick={closeReview}>Close review</button>
     </div>
     <p className="text-xs text-muted">{review.eligibleCount} eligible / {review.intendedCount} intended · {review.unavailableCount} unavailable</p>
     <div className="flex flex-wrap items-end gap-3">

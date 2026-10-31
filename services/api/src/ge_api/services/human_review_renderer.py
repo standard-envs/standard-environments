@@ -24,8 +24,8 @@ class _ReviewEvidence(Protocol):
     notices: set[str]
     raster_hashes: set[str]
     raster_pixels: int
-    raster_uses: int
-    raster_documents: set[str]
+    image_uses: int
+    image_documents: set[str]
 
     def scrub(self, value: str) -> str:
         """Apply the submitting job's complete canonical credential policy."""
@@ -48,7 +48,7 @@ class _ReviewEvidence(Protocol):
         ...
 
 
-POLICY_VERSION = "html-revision-passive-v5-raster-ownership"
+POLICY_VERSION = "html-revision-passive-v6-image-ownership"
 MAX_DISPLAY_BYTES = 64 * 1024 * 1024
 MAX_HTML_NODES = 100_000
 MAX_HTML_DEPTH = 128
@@ -244,7 +244,7 @@ def _data_image(
         )
     prefix = f"data:{media};base64,"
     budget.require(len(prefix) + 4 * ((len(payload) + 2) // 3))
-    evidence.raster_uses += 1
+    evidence.image_uses += 1
     return prefix + base64.b64encode(payload).decode("ascii")
 
 
@@ -289,6 +289,7 @@ def _asset(
         encoded = rendered.encode()
         budget.require(len(prefix) + 4 * ((len(encoded) + 2) // 3))
         evidence.record(name, safe.encode(), encoded)
+        evidence.image_uses += 1
         return prefix + base64.b64encode(encoded).decode()
     data = _data_image(payload, evidence, budget)
     evidence.record(name, payload, payload)
@@ -516,6 +517,7 @@ class _PassiveHTML(HTMLParser):
             safe_attrs = [(key, value) for key, value in safe_attrs if key != "type"]
             safe_attrs.extend((("type", "button"), ("disabled", "")))
         if tag == "svg":
+            self.evidence.image_uses += 1
             safe_attrs.append(("xmlns", "http://www.w3.org/2000/svg"))
         self._emit(f"<{tag}")
         for key, value in safe_attrs:
@@ -620,7 +622,7 @@ def _render_documents(
         ("original", descriptor.original),
         ("revised", descriptor.revised),
     ):
-        raster_uses = evidence.raster_uses
+        image_uses = evidence.image_uses
         safe = evidence.text(name)
         parser = _PassiveHTML(evidence, name, budget)
         parser.feed(safe)
@@ -628,8 +630,8 @@ def _render_documents(
         documents[kind] = _document(
             body, budget, title=evidence.scrub("".join(parser.html_title))
         )
-        if evidence.raster_uses != raster_uses:
-            evidence.raster_documents.add(kind)
+        if evidence.image_uses != image_uses:
+            evidence.image_documents.add(kind)
         evidence.record(name, safe.encode(), documents[kind].encode())
     if sum(len(text.splitlines()) for text in texts.values()) > MAX_DIFF_LINES:
         raise ReviewArtifactError(

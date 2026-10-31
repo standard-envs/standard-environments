@@ -599,7 +599,13 @@ def test_integrity_keeps_value_and_has_no_pass_status():
     """The shared unit projection distinguishes technical completion from quality misses."""
     index = {
         "run_groups": [],
-        "tasks": {"t": {"name": "writing"}},
+        "tasks": {
+            "t": {
+                "name": "writing",
+                "capability_key": "writing",
+                "capability_label": "Writing",
+            }
+        },
         "executions": [
             {
                 "execution_id": "x",
@@ -623,11 +629,14 @@ def test_integrity_keeps_value_and_has_no_pass_status():
     assert execution["task_status"] == "no numeric quality"
     assert execution["reward"] == 1.0 and execution["passed"] is None
     run = object.__new__(ra_report.Run)
+    run.index = index
     run.by_task = {"t": [execution]}
     stats = run.stats(["t"])
+    table = run.capability_table()
     assert stats["mean_scored_reward"] is None and stats["passed"] is None
     assert stats["rounds"] == {}
     assert stats["machine_measure_coverage"] == {"execution_integrity": 1}
+    assert "| Writing | 1 | 0 | 0 | 0 | 0 | 1 | 1 | unknown |" in table
 
 
 def test_mixed_role_briefs_count_only_task_score_passes():

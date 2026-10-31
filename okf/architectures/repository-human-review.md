@@ -161,16 +161,20 @@ shared read admission, retaining ownership through outer delivery and cancellati
 History reads select only each presentation's latest decision. All saved outcomes
 reveal under v1, including skip. Explanations and provenance require reveal.
 Documents use authenticated JSON srcdoc handles and the passive renderer policy.
-Raster-bearing Original/Revised documents require the reviewer to own every contributing
-run. Other reviewers receive an explanatory refusal, without a rebuild loop; text redline,
-explanations and saved history remain available. Same-owner image bytes are unchanged.
+Original/Revised documents containing raster or SVG images require the reviewer to own
+every contributing run. Other reviewers receive an explanatory refusal, without a rebuild
+loop; text redline, explanations and saved history remain available.
+Same-owner image bytes are unchanged.
 The group reader prepares the task before opening its presentation. If a display is
 refused or its presentation changes, the reader offers Rebuild review display. A successful
 rebuild adopts the server's candidate IDs, keeps unsaved notes and records whether an
 earlier version revealed identities. The reader blocks documents, explanations and saving
 until the rebuild succeeds. A changed saved-decision revision offers GET-only Reload saved
 decision. A failed export of an older collection leaves the current display and save path
-usable. Unavailable credential material produces an error; the reader does not retry
+usable. Closing a reader does not cancel a successful server save; late save, reload or
+rebuild completions invalidate readiness without reopening the dialog or restoring private
+cache data. A later explicit open fetches authorized current state.
+Unavailable credential material produces an error; the reader does not retry
 automatically or set a per-item timer.
 
 Current benchmark owner/Edit authority is required to create a personal presentation
