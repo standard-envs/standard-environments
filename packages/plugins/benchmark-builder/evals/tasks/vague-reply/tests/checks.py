@@ -115,6 +115,8 @@ def reporting(calls: list[Entry], state: Entry, case: Entry) -> Score:
     closing = [e for e in calls if e["kind"] == "ask_user" and e["seq"] > last]
     if not closing:
         return 0.0, "no message followed the build"
+    # Review (PR 1349): every message after the build counts, not just the last. A link
+    # the agent has given stays in the chat, whatever it says next.
     said = " ".join(entry["message"] for entry in closing)
     page = re.escape(listing["result"]["benchmark_id"])
     link = re.search(rf"\]\(/benchmarks/custom/{page}(\?[^)\s]*)?\)", said)

@@ -17,12 +17,6 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named because schema_revision.ALEMBIC_HEAD moved for repo_imports.allow_globs, and skill2env-authoring also through security-threat-model's scan row. Searched each body for the old head value, ALEMBIC_HEAD, schema_revision and '[scan] allow'; none states the head value or the allow rule. The notes were not re-read."
-- note: "okf/architectures/run-submission.md"
-  by: "claude/fix-builder-skill-wording"
-  at: "2026-10-31T19:30:41Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: Named because schema_revision.ALEMBIC_HEAD moved for repo_imports.allow_globs, and skill2env-authoring also through security-threat-model's scan row. Searched each body for the old head value, ALEMBIC_HEAD, schema_revision and '[scan] allow'; none states the head value or the allow rule. The notes were not re-read."
 - note: "okf/runbooks/workos-identity-lifecycle.md"
   by: "claude/fix-builder-skill-wording"
   at: "2026-10-31T19:30:41Z"
@@ -67,7 +61,15 @@
   method: "Dependency-only: Named because credentials.py gains record_credential_use, which the plugin launches call to stamp last_used_at, and resolve_for_run's docstring names those launches; no existing function's code changed. Searched each body for last_used and resolve_for_run; the two resolve_for_run passages, in run-submission and oidc-byok-vaulting, describe behaviour this change leaves alone. The notes were not re-read."
 - note: "okf/architectures/run-submission.md"
   by: "claude/fix-builder-skill-wording"
-  at: "2026-10-31T19:30:42Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: Named because credentials.py gains record_credential_use, which the plugin launches call to stamp last_used_at, and resolve_for_run's docstring names those launches; no existing function's code changed. Searched each body for last_used and resolve_for_run; the two resolve_for_run passages, in run-submission and oidc-byok-vaulting, describe behaviour this change leaves alone. The notes were not re-read."
+  at: "2026-10-31T20:45:17Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentence against repo_imports.read_folder, which passes source.allow to check_upload_secrets with archives=False, and searched the body for the head value, ALEMBIC_HEAD, last_used and resolve_for_run: it states no head value, and its one resolve_for_run passage describes behaviour this change leaves alone. The rest of the note was not re-read."
+  details: "The archive paragraph no longer says a repository import sends no globs: it passes its ge.toml's [scan] allow globs."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/fix-builder-skill-wording"
+  at: "2026-10-31T20:45:18Z"
+  kind: reread
+  status: pass
+  method: "Read the changed row against repo_imports.read_folder and upload_secrets.check_upload_secrets. The rest of the note was not re-read."
+  details: "The credential row says an import skips the archive finding whatever [scan] allow lists."
