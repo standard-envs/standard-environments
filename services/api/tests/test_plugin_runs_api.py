@@ -650,6 +650,57 @@ async def test_only_the_launcher_or_an_admin_cancels(client, session, users) -> 
     assert admin.status_code == 202, admin.text
 
 
+async def _queued_run(client, session) -> tuple[UUID, str]:
+    """The owner's custom group, and a queued run of it."""
+    await _set_up(client)
+    group_id = (await _custom_run_group(session, OWNER)).group_id
+    return group_id, (await _launch(client, group_id=group_id)).json()["analysis_id"]
+
+
+async def test_a_cancel_tells_the_runs_workflow_at_once(
+    client, api_app, session, users
+) -> None:
+    """Marking the row alone left a stage reading trials for minutes after a cancel;
+    the workflow hears it as soon as the row says so, on both routes."""
+    cancelled: list[str] = []
+
+    async def cancel(*, workflow_id: str) -> None:
+        cancelled.append(workflow_id)
+
+    api_app.state.workflow_canceller = cancel
+    group_id, first = await _queued_run(client, session)
+    answer = await client.post(f"/analyses/{first}/cancel", headers=as_user(OWNER))
+
+    assert answer.status_code == 202, answer.text
+    assert cancelled == [f"plugin-run/{first}"]
+
+    second = (await _launch(client, group_id=group_id)).json()["analysis_id"]
+    again = await client.post(
+        f"/analyses/{second}/operator-cancel", headers=as_user(ADMIN)
+    )
+
+    assert again.status_code == 202, again.text
+    assert cancelled == [f"plugin-run/{first}", f"plugin-run/{second}"]
+
+
+async def test_a_cancel_stands_when_temporal_cannot_be_reached(
+    client, api_app, session, users
+) -> None:
+    """The row is the record: with no workflow to tell, a run stops at its next step."""
+
+    async def down(*, workflow_id: str) -> None:
+        raise ConnectionError(workflow_id)
+
+    api_app.state.workflow_canceller = down
+    _, analysis_id = await _queued_run(client, session)
+    answer = await client.post(
+        f"/analyses/{analysis_id}/cancel", headers=as_user(OWNER)
+    )
+
+    assert answer.status_code == 202, answer.text
+    assert answer.json()["status"] == "cancelled"
+
+
 async def test_a_second_plugin_launches_beside_a_running_one(
     client, api_app, session, users, tmp_path, monkeypatch
 ) -> None:

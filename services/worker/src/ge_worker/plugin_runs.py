@@ -70,7 +70,7 @@ from ge_core.plugin_exec import (
 )
 from ge_core.ports.secrets import SecretNotFound, SecretStore
 from ge_core.ports.storage import ObjectStorage
-from ge_core.run_plugins import Plugin, plugin, plugins_root
+from ge_core.run_plugins import Plugin, plugin, plugin_run_workflow_id, plugins_root
 from ge_core.scrubber import scrub
 from ge_worker.activity_heartbeat import heartbeating
 from ge_worker.metering import (
@@ -100,11 +100,6 @@ _KINDS = {
     CredentialKind.OAUTH_SUBSCRIPTION: RunCredential.SIGNIN,
     CredentialKind.API_KEY: RunCredential.API_KEY,
 }
-
-
-def plugin_run_workflow_id(analysis_id: UUID | str) -> str:
-    """The one workflow that runs an analysis's plugin."""
-    return f"plugin-run/{analysis_id}"
 
 
 class _Jobs(ExecutionListing, Protocol):
@@ -812,6 +807,7 @@ async def _publish_rotation(
 
 __all__ = [
     "SECRET_PREFIX",
+    "plugin_run_workflow_id",
     "build_plugin_run_deps",
     "Launched",
     "PluginRunActivities",

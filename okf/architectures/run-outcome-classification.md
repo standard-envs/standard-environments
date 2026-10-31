@@ -1699,6 +1699,9 @@ group has (`okf/architectures/run-submission.md`, In-app plugin runs).
 
 Admin-only `POST /analyses/{id}/operator-cancel` stops private plugin executions
 with an acknowledgment and no report metadata; ordinary reads remain owner-scoped.
+That route and the launcher's `POST /analyses/{id}/cancel` mark the row, commit, then cancel
+the `plugin-run/<id>` workflow, which files the run at once and stops a running stage at its
+next heartbeat. With Temporal unreachable the cancel stands and the run stops at its next step.
 
 Native Harbor analysis of an owner-only trial freezes a job-level `owner_only` marker
 without claiming it executes the source skill overlay. Admission and wrapper staging
