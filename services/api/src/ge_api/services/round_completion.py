@@ -15,6 +15,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, selectinload
 
 from ge_api.db.tables import (
+    Campaign,
+    CampaignTask,
     JobCredential,
     JobGatewayRoute,
     JobSubmission,
@@ -30,6 +32,7 @@ from ge_api.db.tables.run_groups import (
 )
 from ge_api.schemas import (
     RUN_GROUP_SUBSET_LIMIT,
+    DatasetLeaderboardProgressConfigurationRead,
     DatasetLeaderboardProgressRead,
     JobEnvSelectors,
     ModelTargetRequest,
@@ -151,6 +154,12 @@ async def round_completion(
         raise RoundCompletionRefused(
             "a completion of these tasks is still running (run group"
             f" {in_flight[missing[0]]}); it fills the round when it finishes"
+        )
+    claimed = await _tasks_in_campaigns(session, dataset_id, progress.configuration)
+    remaining = [task for task in remaining if task not in claimed]
+    if not remaining:
+        raise RoundCompletionRefused(
+            "an open campaign is running these tasks; it fills the round when it ends"
         )
     if judge is not None and judge.credential_id is not None:
         await _caller_credential(session, principal, judge.credential_id)
@@ -687,6 +696,47 @@ async def _tasks_in_flight(
         )
     )
     return {task: group for task, group in rows}
+
+
+async def _tasks_in_campaigns(
+    session: AsyncSession,
+    dataset_id: UUID,
+    configuration: DatasetLeaderboardProgressConfigurationRead,
+) -> set[UUID]:
+    """Tasks an open campaign of this round holds, so nobody pays for one twice: by its
+    digest once a task scored, and by its setup before that."""
+    rows = await session.execute(
+        sa.select(
+            CampaignTask.task_id,
+            Campaign.config_digest,
+            Campaign.harness,
+            Campaign.harness_version,
+            Campaign.provider,
+            Campaign.model,
+            Campaign.reasoning_effort,
+        )
+        .join(Campaign, Campaign.campaign_id == CampaignTask.campaign_id)
+        .where(
+            Campaign.dataset_id == dataset_id,
+            Campaign.status == "open",
+            CampaignTask.state.in_(("claimed", "running")),
+        )
+    )
+    return {
+        task_id
+        for task_id, digest, harness, version, provider, model, effort in rows
+        if digest == configuration.stored_digest
+        or (
+            digest is None
+            and (harness, version, effort)
+            == (
+                configuration.harness,
+                configuration.harness_version,
+                configuration.reasoning_effort,
+            )
+            and _is_round_model(f"{provider}/{model}", configuration.model_name)
+        )
+    }
 
 
 async def _completion_key(

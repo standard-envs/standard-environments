@@ -18,6 +18,8 @@ from run_groups_api_support import (
 )
 
 from ge_api.db.tables import (
+    Campaign,
+    CampaignTask,
     Job,
     JobCredential,
     JobProviderPhase,
@@ -1761,3 +1763,102 @@ async def test_a_trial_of_an_older_task_revision_is_re_run_not_regraded(
     assert body["regrades"] == []
     [request] = body["requests"]
     assert request["selection"]["task_ids"] == [str(ungraded.task_id)]
+
+
+async def _held_by_campaign(
+    session,
+    dataset_id: UUID,
+    task_id: UUID,
+    *,
+    digest: str | None = ROUND_DIGEST,
+    status: str = "open",
+    state: str = "claimed",
+    model: str = "gpt-5.4-mini",
+) -> None:
+    """A campaign on this benchmark holding `task_id` in `state`."""
+    campaign = Campaign(
+        dataset_id=dataset_id,
+        started_by=USER,
+        status=status,
+        setup={},
+        harness="codex",
+        harness_version="0.155.0",
+        provider="openai",
+        model=model,
+        reasoning_effort="high",
+        task_total=2,
+        config_digest=digest,
+    )
+    session.add(campaign)
+    await session.flush()
+    session.add(
+        CampaignTask(
+            campaign_id=campaign.campaign_id,
+            task_id=task_id,
+            ordinal=1,
+            task_name="task-1",
+            state=state,
+            **(
+                {}
+                if state == "open"
+                else {
+                    "contributor_user_id": USER,
+                    "contributor_ref": "ref",
+                    "contributor_label": "Contributor",
+                }
+            ),
+        )
+    )
+    await session.commit()
+
+
+async def test_a_task_a_matching_campaign_holds_is_not_planned(
+    client, session, users, fake_catalogs
+) -> None:
+    """R31: the two ways to finish a benchmark never pay for one task twice."""
+    dataset_id, children, _ = await _round_source(client, session, fake_catalogs)
+    await _own_api_key(client, session, OTHER)
+    await _held_by_campaign(session, dataset_id, children[1].task_id)
+
+    preview = await client.get(_completion_url(dataset_id), headers=as_user(OTHER))
+
+    assert preview.status_code == 409, preview.text
+    assert "campaign" in preview.json()["detail"]
+
+
+async def test_a_campaign_with_no_score_yet_matches_on_its_setup(
+    client, session, users, fake_catalogs
+) -> None:
+    """Before a first score it has no digest, so its locked setup names the round."""
+    dataset_id, children, _ = await _round_source(client, session, fake_catalogs)
+    await _own_api_key(client, session, OTHER)
+    await _held_by_campaign(session, dataset_id, children[1].task_id, digest=None)
+
+    preview = await client.get(_completion_url(dataset_id), headers=as_user(OTHER))
+
+    assert preview.status_code == 409, preview.text
+
+
+@pytest.mark.parametrize(
+    "held",
+    [
+        {"digest": None, "model": "gpt-5.5"},
+        {"digest": "sha256:" + "9" * 64},
+        {"status": "ended"},
+        {"state": "open"},
+    ],
+    ids=("another-setup", "another-digest", "ended", "returned"),
+)
+async def test_a_claim_that_cannot_fill_this_round_is_still_planned(
+    client, session, users, fake_catalogs, held
+) -> None:
+    """Another setup, an ended campaign or a returned task leaves the gap open."""
+    dataset_id, children, _ = await _round_source(client, session, fake_catalogs)
+    await _own_api_key(client, session, OTHER)
+    await _held_by_campaign(session, dataset_id, children[1].task_id, **held)
+
+    preview = await client.get(_completion_url(dataset_id), headers=as_user(OTHER))
+
+    assert preview.status_code == 200, preview.text
+    [request] = preview.json()["requests"]
+    assert request["selection"]["task_ids"] == [str(children[1].task_id)]
