@@ -32,7 +32,7 @@ from ge_core.scrubber import Scrubber
 
 @dataclass(frozen=True)
 class ReviewScrubContext:
-    """Keep reusable private material separate from its safe persisted certificate."""
+    """Keep reusable private material and its server-private persisted certificate."""
 
     job_id: UUID
     owner_id: str | None
@@ -51,7 +51,7 @@ class ReviewScrubContext:
         )
 
     def binding(self) -> dict[str, Any]:
-        """Persist only source ownership and the canonical opaque material digest."""
+        """Return server-private ownership, lineage and credential digests."""
         if self.contributors:
             return {
                 "lineage": [

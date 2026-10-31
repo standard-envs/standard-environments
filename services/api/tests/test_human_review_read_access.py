@@ -19,6 +19,7 @@ from ge_api.db.tables.human_reviews import (
     HumanReviewSample,
 )
 from ge_api.deps import get_session
+from ge_api.services import human_review_artifacts as artifacts
 from ge_api.services import human_review_delivery as delivery
 from ge_api.services import human_review_read_admission as admission
 from ge_api.services import human_review_reads as reads
@@ -138,10 +139,11 @@ async def test_document_reads_reauthorize_after_cas(
     suffix = "evidence" if document == "evidence" else f"documents/{document}"
 
     async def payload(storage, sample, **options):
-        """Hold bulk I/O while another committed transaction changes access."""
+        """Hold completed bulk I/O while current access changes before delivery."""
+        result = await original(storage, sample, **options)
         entered.set()
         await release.wait()
-        return await original(storage, sample, **options)
+        return result
 
     monkeypatch.setattr(reads, "_prepared_payload", payload)
     pending = asyncio.create_task(
@@ -151,12 +153,9 @@ async def test_document_reads_reauthorize_after_cas(
         await asyncio.wait_for(entered.wait(), timeout=5)
         async with factory() as changer:
             if change == "policy":
-
-                def changed_policy():
-                    """Change policy after the request captured its handle."""
-                    return "changed-display-policy"
-
-                monkeypatch.setattr(reads, "renderer_policy_version", changed_policy)
+                monkeypatch.setattr(
+                    artifacts, "POLICY_VERSION", artifacts.POLICY_VERSION + "-next"
+                )
             elif change == "grant":
                 await changer.execute(
                     sa.delete(CustomBenchmarkShare).where(

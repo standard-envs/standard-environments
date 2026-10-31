@@ -21,3 +21,35 @@ def test_unrelated_metadata_remains_compatible(tmp_path: Path) -> None:
     """Plain Harbor and unknown unrelated metadata retain existing parse behavior."""
     (tmp_path / "task.toml").write_text('[metadata]\ncustomer = "example"\n')
     assert load_task_toml(tmp_path) == {"metadata": {"customer": "example"}}
+
+
+def test_static_validation_defers_unresolved_repository_review_defaults(
+    tmp_path: Path,
+) -> None:
+    """Static profile validation defers only missing inherited repository defaults."""
+    (tmp_path / "task.toml").write_text("[metadata.ge]\nhuman_review_enabled = true\n")
+    config = load_task_toml(tmp_path)
+    assert config["metadata"]["ge"]["human_review_enabled"] is True
+    schema = next(
+        finding
+        for finding in check_profile(tmp_path)
+        if finding.name == "task.toml schema"
+    )
+    assert schema.ok
+
+
+def test_static_validation_keeps_invalid_review_metadata_strict(
+    tmp_path: Path,
+) -> None:
+    """Deferral does not accept malformed recognized review settings."""
+    (tmp_path / "task.toml").write_text(
+        '[metadata.ge]\nhuman_review_enabled = "true"\n'
+    )
+    with pytest.raises(ValueError, match="metadata.ge"):
+        load_task_toml(tmp_path)
+    schema = next(
+        finding
+        for finding in check_profile(tmp_path)
+        if finding.name == "task.toml schema"
+    )
+    assert not schema.ok

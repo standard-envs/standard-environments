@@ -41,7 +41,9 @@ def json_spool(data_dir: Path) -> Iterator[BinaryIO]:
         yield handle
 
 
-def encode_json(value: Any, handle: BinaryIO, max_bytes: int) -> int:
+def encode_json(
+    value: Any, handle: BinaryIO, max_bytes: int, *, sort_keys: bool = False
+) -> int:
     """Encode JSON-native values with bounded string escapes and an explicit cap."""
     size = 0
     encoder = json.JSONEncoder(
@@ -68,7 +70,8 @@ def encode_json(value: Any, handle: BinaryIO, max_bytes: int) -> int:
             emit(b'"')
         elif isinstance(item, dict):
             emit(b"{")
-            for index, (key, member) in enumerate(item.items()):
+            members = sorted(item.items()) if sort_keys else item.items()
+            for index, (key, member) in enumerate(members):
                 if not isinstance(key, str):
                     raise TypeError("prepared JSON object keys must be strings")
                 if index:

@@ -60,9 +60,8 @@ async def open_human_review(
     )
     await _samples_allowed(session, principal, samples, lock=True)
     await _check_scrub_revisions(session, samples, contexts)
-    # Review (PR 1302): _authorize(lock=True) already holds the exclusive RunGroup
-    # row lock for dataset and custom groups; competing opens reach this lookup
-    # after the first transaction commits and reuse its immutable mapping.
+    # _authorize(lock=True) holds the exclusive RunGroup row lock for dataset and
+    # custom groups, so competing opens reuse the first committed immutable mapping.
     existing = await session.scalar(
         sa.select(HumanReviewPresentation).where(
             HumanReviewPresentation.collection_id == collection.collection_id,

@@ -51,6 +51,10 @@ Settings import reads committed data and executes no repository command.
 Bundle validation receives the captured repository defaults, so a task can explicitly
 enable human review without repeating its descriptor. Standalone bundles still need
 a complete task-owned descriptor when they explicitly enable review.
+Static authoring, task compilation and `ge task validate` defer only unresolved
+repository defaults while validating recognized review metadata. Explicit enablement
+is retained for later captured-context resolution; malformed settings still fail.
+Import, execution, quality preparation and promotion keep strict resolution.
 
 Import stores the raw manifest digest and normalized defaults before any Prompts
 cache read. Each imported folder stores its effective review snapshot. Launch binds
@@ -126,7 +130,8 @@ nested auth.json leaves, including original agent artifacts copied into a regrad
 The caller must have trial and job evidence access for every contributor before
 preparation reads its credential material. It recertifies metadata, owners, credential
 generations and lineage before publication or delivery. Locked checks perform no vault
-or artifact I/O. Stored certificates contain no secret values. Preparation, contributor
+or artifact I/O. Certificates stay server-private; revealed metadata follows the
+[public evidence projection](human-review-artifacts.md). Preparation, contributor
 recertification and sample checks use the shared [trial access helpers](../datasets/custom-benchmarks.md),
 with full lineage fallback and no retained authorization cache.
 Revoked or unavailable material refuses renewal. A changed context for a previously

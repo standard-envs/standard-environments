@@ -46,7 +46,7 @@ class _ReviewEvidence(Protocol):
         ...
 
 
-POLICY_VERSION = "html-revision-passive-v3-job-credentials"
+POLICY_VERSION = "html-revision-passive-v4-text-credentials"
 MAX_DISPLAY_BYTES = 64 * 1024 * 1024
 MAX_HTML_NODES = 100_000
 MAX_HTML_DEPTH = 128
@@ -380,6 +380,7 @@ class _PassiveHTML(HTMLParser):
         self.budget = budget
         self.output: list[str] = []
         self.text: list[str] = []
+        self.accepted_text: list[str] = []
         self.stack: list[str] = []
         self.dropped: list[str] = []
         self.style: list[str] | None = None
@@ -469,13 +470,14 @@ class _PassiveHTML(HTMLParser):
             )
             return
         safe_attrs: list[tuple[str, str]] = []
+        seen_attrs: set[str] = set()
         for key, value in attrs:
             if value is None and (
                 key in {"hidden", "open", "reversed"}
                 or re.fullmatch(r"data-[a-z][a-z0-9-]*", key)
             ):
                 value = ""
-            if value is None or key in {item[0] for item in safe_attrs}:
+            if value is None or key in seen_attrs:
                 continue
             decoded_value = value
             value = self.evidence.scrub(value)
@@ -506,6 +508,7 @@ class _PassiveHTML(HTMLParser):
                 self.evidence.notices.add("Active SVG attributes were removed.")
                 continue
             safe_attrs.append(("viewBox" if key == "viewbox" else key, value))
+            seen_attrs.add(safe_attrs[-1][0])
         if tag == "button":
             safe_attrs = [(key, value) for key, value in safe_attrs if key != "type"]
             safe_attrs.extend((("type", "button"), ("disabled", "")))
@@ -570,12 +573,19 @@ class _PassiveHTML(HTMLParser):
         if self.in_head:
             return
         self._emit_escaped(data, quote=False)
+        self.accepted_text.append(data)
         if data.strip():
             self.text.append(data.strip())
 
     def finish(self) -> tuple[str, str]:
         """Seal balanced passive markup and its complete text projection."""
         self.close()
+        normalized = "".join(self.accepted_text)
+        if self.evidence.scrub(normalized) != normalized:
+            raise ReviewArtifactError(
+                "scrubbed_document",
+                "Review text reconstructs a credential and cannot be displayed safely",
+            )
         while self.stack:
             self._emit(f"</{self.stack.pop()}>")
         return "".join(self.output), "\n".join(self.text)

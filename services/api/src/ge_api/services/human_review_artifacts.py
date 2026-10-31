@@ -289,18 +289,18 @@ class _Evidence:
     def text(self, name: str, *, structured: bool = False) -> str:
         """Decode and scrub source bytes before any renderer or API can expose them."""
         raw = self.read(name)
-        try:
-            decoded = raw.decode("utf-8", errors="strict")
-        except UnicodeDecodeError as exc:
-            raise ReviewArtifactError(
-                "invalid_encoding", "Review text must be valid UTF-8"
-            ) from exc
         if structured:
             value = _json(raw, "Review JSON")
             sanitized = scrub_structure(value, self.scrub)
             safe = json.dumps(sanitized, ensure_ascii=False)
             changed = sanitized != value
         else:
+            try:
+                decoded = raw.decode("utf-8", errors="strict")
+            except UnicodeDecodeError as exc:
+                raise ReviewArtifactError(
+                    "invalid_encoding", "Review text must be valid UTF-8"
+                ) from exc
             safe = self.scrub(decoded)
             changed = safe != decoded
         self.record(name, safe.encode())

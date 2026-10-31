@@ -29,6 +29,7 @@ from ge_api.human_review_schemas import (
     HumanReviewCandidateRead,
     HumanReviewDecisionRead,
     HumanReviewRead,
+    public_review_evidence,
 )
 from ge_api.services.human_review_access import (
     HumanReviewConflict,
@@ -211,7 +212,7 @@ def _identity(sample: HumanReviewSample) -> dict[str, Any]:
         attempt_number=sample.attempt_number,
         configuration=sample.configuration,
         configuration_digest=sample.configuration_digest,
-        evidence=sample.evidence,
+        evidence=public_review_evidence(sample.evidence),
     )
 
 

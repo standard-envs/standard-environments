@@ -30,6 +30,9 @@ covers:
   - "services/api/tests/test_human_review_common_original.py"
   - "services/api/tests/test_human_review_metadata_io.py"
   - "services/api/tests/test_human_review_open_serialization.py"
+  - "services/api/tests/test_human_review_renderer_boundaries.py"
+  - "services/api/tests/test_human_review_private_bindings.py"
+  - "services/api/tests/test_human_review_preparation_encoding.py"
 ---
 
 `prepare_trial_review_artifacts` uses the existing trial authorization and retained-tree
@@ -42,6 +45,13 @@ begins before closing the request session, so cancellation or failure during tha
 also drains the retained reference exactly once. The neutral shared contract module
 owns the shared refusal type and input limits; artifact preparation passes its current
 limits to metadata preflight. Execution never imports the renderer.
+Initial preparation and policy rebuild close the request session before one retained
+worker converts and encodes the full private payload. The shared encoder processes
+strings in 16 Ki character pieces; preparation sorts object keys to preserve canonical
+CAS bytes, while document delivery keeps its existing insertion order and size cap.
+Cancellation drains this worker before releasing admission. Frozen evidence checks
+and configuration recertification still precede CAS publication. The entrypoints
+forward explicit original-storage, lane-storage and secret-store dependencies.
 
 The artifact service owns retained reads, final-boundary and provenance checks,
 preparation orchestration, payload models and evidence hashes. `human_review_renderer.py`
@@ -76,6 +86,9 @@ encodings and checks source structure before allocating the decoded object graph
 Its 100,000-unit budget counts container openings, colons and commas outside strings;
 the decoded walk uses iterator frames bounded by nesting depth. This applies to native
 result/collection records and authored changes, provenance and completion.
+Structured artifact display decodes the original bytes through that same authority
+decoder before scrubbing; BOM-marked UTF-16/32 records therefore share the accepted
+encoding contract. Plain text remains strict UTF-8, and source hashes retain raw bytes.
 Provenance verification and document rendering run as separate preparation phases,
 preserving the read order, complete documents and raw, scrubbed and display hashes.
 
@@ -104,8 +117,13 @@ row and refreshes existing ORM state; inherited grants retain their full lineage
 Owner, lineage, credential generation and capture metadata are checked again before
 publication or delivery. `Scrubber.combine` merges canonical registered material before
 any shape pass, preserving composite auth.json matching across contributors.
-The persisted certificate records source ownership, lineage and opaque material
-fingerprints; it contains no credential values or new per-run key copies.
+The persisted certificate records source ownership, lineage and digests of raw
+credential material. It stays private in sample rows and prepared CAS objects;
+canonical revalidation still compares those stored certificates.
+Revealed identities, historical reads and exports share the public evidence
+allowlist in `human_review_schemas.py`, including file hashes and byte counts.
+The same projection applies when constructing response models from older stored
+dictionaries, and copies public fields without mutating private records.
 
 The evidence owner supplies the scrubber to text, structured values and retained names.
 Preparation refuses credential-bearing paths and names. Text decoded from HTML entities,
@@ -113,11 +131,18 @@ combined title text and reconstructed CSS are scrubbed after transformation. SVG
 checks use the same context. The same scrubber processes changes, provenance, completion
 and revealed configuration. Unavailable, revoked or changed context withholds cached
 bytes with a fixed safe error. Every review lane uses the same credential checks.
+The shared HTML/SVG parser also checks accepted scrubbed text concatenated exactly
+across markup nodes. If it reconstructs registered material, preparation refuses the
+complete display. Ignored head metadata and invented redline separators are excluded
+from this check; existing title scrubbing stays separate. The policy version changes
+so an older cached display must be rebuilt from the same frozen source membership.
 
 The renderer reconstructs allowlisted HTML, passive SVG and a restricted CSS subset.
-Display policy `html-revision-passive-v3-job-credentials` retains the v2 scoped `data-*`
+Display policy `html-revision-passive-v4-text-credentials` retains the v2 scoped `data-*`
 attributes, intact hyphenated layout properties, child/pseudo selectors and
 media/container range queries.
+Accepted attribute keys are tracked incrementally after sanitization, preserving
+first-accepted values, attribute ordering, rejection notices and existing SVG casing.
 Anchors keep their tag for CSS matching with all navigation attributes removed; buttons
 retain passive layout as forced-disabled `type=button` elements with no form authority.
 HTML head title stays scrubbed document metadata outside body text/redlines, while SVG

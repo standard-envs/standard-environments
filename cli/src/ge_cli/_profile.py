@@ -18,7 +18,7 @@ from pathlib import Path
 
 from ge_core.harbor.scaffold import DEFAULT_VERIFIER_IMAGE, instruction_has_canary
 from ge_core.harbor.task_instruction import has_required_instruction
-from ge_core.human_review import resolve_human_review
+from ge_core.human_review import validate_human_review_metadata
 
 PROFILE_VERSION = "1"
 
@@ -51,7 +51,7 @@ def load_task_toml(task_dir: Path) -> dict:
         config = tomllib.loads(path.read_text(encoding="utf-8"))
     except tomllib.TOMLDecodeError as exc:
         raise ValueError(f"{path} is not valid TOML: {exc}") from exc
-    resolve_human_review(config)
+    validate_human_review_metadata(config, allow_unresolved_review_defaults=True)
     return config
 
 

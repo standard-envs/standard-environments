@@ -438,3 +438,42 @@ async def test_preparation_phases_preserve_complete_payload(tmp_path, shipped):
             "host execution identity is authoritative."
         ],
     }
+
+
+@pytest.mark.parametrize("record", ["edits.json", "proof.json", "finished.json"])
+@pytest.mark.parametrize(
+    "encoding",
+    [
+        "utf-16",
+        "utf-16-le",
+        "utf-16-be",
+        "utf-32",
+        "utf-32-le",
+        "utf-32-be",
+    ],
+)
+def test_structured_json_evidence_accepts_authority_encodings(
+    tmp_path, record, encoding
+):
+    """Structured artifacts retain shared UTF-16/32 decoding and raw hashes."""
+    trial = tmp_path / "trial"
+    output = bundle(trial)
+    source = resolved(trial)
+    target = output / record
+    payload = json.dumps(json.loads(target.read_bytes())).encode(encoding)
+    target.write_bytes(payload)
+    if record != "proof.json":
+        proof_path = output / "proof.json"
+        proof = json.loads(proof_path.read_bytes())
+        proof["output_sha256"][record] = digest(payload)
+        proof_path.write_bytes(json.dumps(proof).encode())
+
+    prepared = review.prepare_review_artifacts(source, descriptor())
+    assert prepared.files[record].raw_sha256 == digest(payload)
+    assert prepared.files[record].raw_bytes == len(payload)
+    if record == "edits.json":
+        assert prepared.changes == {"explanation": "why"}
+    elif record == "proof.json":
+        assert prepared.provenance["task_id"] == "generic/task"
+    else:
+        assert prepared.completion == {"state": "sealed"}

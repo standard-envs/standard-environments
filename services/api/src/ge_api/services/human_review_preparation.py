@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import sys
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from functools import partial
+from io import BytesIO
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -40,7 +43,6 @@ from ge_api.services.human_review_access import (
     _digest,
     _effective_policy_version,
     _inventory,
-    _json,
     _matches_display_policy,
     _sample_scrub_contexts,
     _samples,
@@ -52,7 +54,10 @@ from ge_api.services.human_review_artifacts import (
     PreparedReviewArtifacts,
     ReviewArtifactError,
 )
+from ge_api.services.human_review_delivery import encode_json
+from ge_api.services.human_review_execution import prepare_in_thread
 from ge_api.services.human_review_reads import read_human_review
+from ge_api.services.run_outputs import LaneOutputStorage
 from ge_api.services.runs import config_agent_entries
 from ge_api.services.visibility import trial_is_visible
 from ge_core.human_review import EffectiveHumanReview, ReviewDescriptor
@@ -61,6 +66,21 @@ from ge_core.ports.runner import RunStatus
 from ge_core.ports.secrets import SecretStore
 from ge_core.ports.storage import ObjectStorage
 from ge_core.scrubber import scrub_structure
+
+
+def _json(value: Any) -> bytes:
+    """Keep canonical preparation bytes while bounding every scalar encoding call."""
+    with BytesIO() as handle:
+        encode_json(value, handle, sys.maxsize, sort_keys=True)
+        return handle.getvalue()
+
+
+def _encode_prepared(
+    prepared: PreparedReviewArtifacts,
+) -> tuple[dict[str, Any], bytes]:
+    """Convert and encode the complete private payload within its retained worker."""
+    payload = prepared.model_dump(mode="json")
+    return payload, _json(payload)
 
 
 @dataclass(frozen=True)
@@ -157,7 +177,10 @@ async def _prepare_slot(
     candidate: _SlotCandidate,
     descriptor: ReviewDescriptor,
     storage: ObjectStorage,
-    **artifact_options: Any,
+    *,
+    original_storage: ObjectStorage | None = None,
+    lane_output_storage: LaneOutputStorage | None = None,
+    secrets: SecretStore | None = None,
 ) -> PreparedReviewArtifacts | _UnavailableSlot:
     """Prepare one candidate without owning cohort deduplication or baseline checks."""
     from ge_api.services.human_review_artifacts import prepare_trial_review_artifacts
@@ -169,7 +192,9 @@ async def _prepare_slot(
             candidate.trial_id,
             descriptor,
             storage=storage,
-            **artifact_options,
+            original_storage=original_storage,
+            lane_output_storage=lane_output_storage,
+            secrets=secrets,
         )
     except ReviewArtifactError as exc:
         if exc.code in {
@@ -199,26 +224,34 @@ async def _prepare_human_review(
     group_id: UUID,
     task_id: UUID,
     storage: ObjectStorage,
-    **artifact_options: Any,
+    *,
+    original_storage: ObjectStorage | None = None,
+    lane_output_storage: LaneOutputStorage | None = None,
+    secrets: SecretStore | None = None,
 ) -> HumanReviewRead:
     """Prepare CAS displays outside locks, then freeze the complete compatible set."""
     group, _ = await _authorize(session, principal, group_id, task_id, write=True)
     existing = await _collection(session, group_id, task_id)
     if existing is not None and existing.state == "ready":
-        contexts = await _renewal_contexts(
-            session, principal, existing, artifact_options.get("secrets")
-        )
+        contexts = await _renewal_contexts(session, principal, existing, secrets)
         if contexts is not None:
             return await read_human_review(
                 session,
                 principal,
                 group_id,
                 task_id,
-                secrets=artifact_options.get("secrets"),
+                secrets=secrets,
                 _scrub_contexts=contexts,
             )
         return await _prepare_policy_version(
-            session, principal, group, existing, storage, **artifact_options
+            session,
+            principal,
+            group,
+            existing,
+            storage,
+            original_storage=original_storage,
+            lane_output_storage=lane_output_storage,
+            secrets=secrets,
         )
     previous = await session.scalar(
         sa.select(HumanReviewCollection)
@@ -235,7 +268,14 @@ async def _prepare_human_review(
     )
     if previous is not None:
         return await _prepare_policy_version(
-            session, principal, group, previous, storage, **artifact_options
+            session,
+            principal,
+            group,
+            previous,
+            storage,
+            original_storage=original_storage,
+            lane_output_storage=lane_output_storage,
+            secrets=secrets,
         )
     task, rows, trials, identity = await _inventory(session, group, task_id)
     if not _settled(group, rows):
@@ -273,7 +313,7 @@ async def _prepare_human_review(
             trials,
             receipt_counts.get(job.job_id, 0),
             executed_digest,
-            artifact_options.get("secrets"),
+            secrets,
         )
         entry: dict[str, Any] = {"slot_id": str(slot.slot_id), "state": "unavailable"}
         coverage.append(entry)
@@ -292,7 +332,9 @@ async def _prepare_human_review(
             candidate,
             contract.descriptor,
             storage,
-            **artifact_options,
+            original_storage=original_storage,
+            lane_output_storage=lane_output_storage,
+            secrets=secrets,
         )
         if isinstance(result, _UnavailableSlot):
             entry["reason"] = result.reason
@@ -310,11 +352,9 @@ async def _prepare_human_review(
                 "candidate rendered original documents do not match"
             )
         original_display = current_original
-        payload = prepared.model_dump(mode="json")
         await session.close()
-        stored = await storage.put_bytes(
-            _json(payload), content_type="application/json"
-        )
+        payload, encoded = await prepare_in_thread(partial(_encode_prepared, prepared))
+        stored = await storage.put_bytes(encoded, content_type="application/json")
         evidence = {
             key: value
             for key, value in payload.items()
@@ -351,7 +391,7 @@ async def _prepare_human_review(
         state,
         eligible,
         coverage,
-        secrets=artifact_options.get("secrets"),
+        secrets=secrets,
     )
 
 
@@ -361,7 +401,10 @@ async def _prepare_policy_version(
     group: RunGroup,
     source: HumanReviewCollection,
     storage: ObjectStorage,
-    **artifact_options: Any,
+    *,
+    original_storage: ObjectStorage | None = None,
+    lane_output_storage: LaneOutputStorage | None = None,
+    secrets: SecretStore | None = None,
 ) -> HumanReviewRead:
     """Prepare a new display version from the prior frozen execution membership."""
     from ge_api.services.human_review_artifacts import prepare_trial_review_artifacts
@@ -393,7 +436,9 @@ async def _prepare_policy_version(
                 sample.trial_id,
                 contract.descriptor,
                 storage=storage,
-                **artifact_options,
+                original_storage=original_storage,
+                lane_output_storage=lane_output_storage,
+                secrets=secrets,
             )
         except ReviewArtifactError as exc:
             if exc.code in {
@@ -414,7 +459,6 @@ async def _prepare_policy_version(
             raise HumanReviewConflict(
                 "renderer policy changed during preparation; prepare again"
             )
-        payload = prepared.model_dump(mode="json")
         if baseline is not None and baseline != prepared.baseline_sha256:
             raise HumanReviewConflict(
                 "candidate original documents do not have the same bytes"
@@ -426,6 +470,8 @@ async def _prepare_policy_version(
                 "candidate rendered original documents do not match"
             )
         original_display = current_original
+        await session.close()
+        payload, encoded = await prepare_in_thread(partial(_encode_prepared, prepared))
         previous = sample.evidence
         if (
             payload["baseline_sha256"] != previous.get("baseline_sha256")
@@ -455,12 +501,10 @@ async def _prepare_policy_version(
                 "prior credential context cannot safely rebuild frozen content"
             )
         configuration = await _rebuild_configuration(
-            session, principal, sample, prepared, artifact_options.get("secrets")
+            session, principal, sample, prepared, secrets
         )
         await session.close()
-        stored = await storage.put_bytes(
-            _json(payload), content_type="application/json"
-        )
+        stored = await storage.put_bytes(encoded, content_type="application/json")
         eligible.append(
             dict(
                 sample_id=uuid4(),
@@ -500,7 +544,7 @@ async def _prepare_policy_version(
         eligible,
         coverage,
         source=source,
-        secrets=artifact_options.get("secrets"),
+        secrets=secrets,
     )
 
 
@@ -690,7 +734,10 @@ async def prepare_human_review(
     group_id: UUID,
     task_id: UUID,
     storage: ObjectStorage,
-    **artifact_options: Any,
+    *,
+    original_storage: ObjectStorage | None = None,
+    lane_output_storage: LaneOutputStorage | None = None,
+    secrets: SecretStore | None = None,
 ) -> HumanReviewRead:
     """Coalesce authorized callers and reserve a cohort before artifact I/O."""
     from ge_api.services.human_review_admission import preparation_reservation
@@ -702,16 +749,14 @@ async def prepare_human_review(
     await _authorize(session, principal, group_id, task_id, write=True)
     existing = await _collection(session, group_id, task_id)
     if existing is not None and existing.state == "ready":
-        contexts = await _renewal_contexts(
-            session, principal, existing, artifact_options.get("secrets")
-        )
+        contexts = await _renewal_contexts(session, principal, existing, secrets)
         if contexts is not None:
             return await read_human_review(
                 session,
                 principal,
                 group_id,
                 task_id,
-                secrets=artifact_options.get("secrets"),
+                secrets=secrets,
                 _scrub_contexts=contexts,
             )
     key = group_id, task_id, renderer_policy_version()
@@ -724,7 +769,7 @@ async def prepare_human_review(
             principal,
             group_id,
             task_id,
-            secrets=artifact_options.get("secrets"),
+            secrets=secrets,
         )
     future: asyncio.Future[None] = asyncio.get_running_loop().create_future()
     _IN_FLIGHT[key] = future
@@ -738,12 +783,19 @@ async def prepare_human_review(
                     principal,
                     group_id,
                     task_id,
-                    secrets=artifact_options.get("secrets"),
+                    secrets=secrets,
                 )
             budget_token = preparation_budget.set(PreparationBudget())
             try:
                 result = await _prepare_human_review(
-                    session, principal, group_id, task_id, storage, **artifact_options
+                    session,
+                    principal,
+                    group_id,
+                    task_id,
+                    storage,
+                    original_storage=original_storage,
+                    lane_output_storage=lane_output_storage,
+                    secrets=secrets,
                 )
                 await session.commit()
                 return result
