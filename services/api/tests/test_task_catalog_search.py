@@ -118,6 +118,39 @@ async def test_a_keyword_matches_title_summary_or_tags(
     assert other.name not in _names(page)
 
 
+async def test_two_taxonomy_filters_both_have_to_hold(session, users) -> None:
+    """A task with only one of the two labels stays out, and two labels list it once."""
+    domain = TAXONOMY_REGISTRY.terms_for(TaxonomyAxis.DOMAIN)[0]
+    first, second = TAXONOMY_REGISTRY.terms_for(TaxonomyAxis.CAPABILITY)[:2]
+    both, only_domain = await _catalog(session, 2)
+    await _classify(session, both, domain=domain.key, capability=first.key)
+    await _classify(session, only_domain, domain=domain.key, capability=second.key)
+
+    page = await _search(
+        session, CatalogFilters(domains=(domain.key,), capabilities=(first.key,))
+    )
+
+    assert _names(page) == {both.name}
+
+
+async def test_a_keyword_matches_a_label_with_a_filter_beside_it(
+    session, users
+) -> None:
+    """A label is searchable text, and a task whose two labels hold it lists once."""
+    domain, capability = (
+        TAXONOMY_REGISTRY.terms_for(TaxonomyAxis.DOMAIN)[0],
+        TAXONOMY_REGISTRY.terms_for(TaxonomyAxis.CAPABILITY)[0],
+    )
+    labelled, other = await _catalog(session, 2)
+    await _classify(session, labelled, domain=domain.key, capability=capability.key)
+    word = domain.label.split()[0]
+
+    page = await _search(session, CatalogFilters(q=word, domains=(domain.key,)))
+
+    assert [row.task.name for row in page.rows] == [labelled.name]
+    assert other.name not in _names(await _search(session, CatalogFilters(q=word)))
+
+
 async def test_old_versions_and_old_publications_stay_out(session, users) -> None:
     """Only a current publication's unsuperseded member is a pick."""
     old = await _publication(
@@ -283,6 +316,47 @@ async def test_per_benchmark_counts_add_up_to_the_total(session, users) -> None:
     assert page.by_benchmark == {"bench-a": 3, "bench-b": 2}
     assert page.total == 5
     assert len(page.rows) == 1
+
+
+async def test_a_search_reads_its_matches_once(session, users) -> None:
+    """Finding the matches is the slow part, so the counts and page share one read."""
+    await _catalog(session, 2)
+    await session.flush()
+    reads: list[str] = []
+
+    def record(_conn, _cursor, statement, *_rest) -> None:
+        """Note each statement that finds the matches."""
+        if "catalog_hits" in statement:
+            reads.append(statement)
+
+    bind = session.get_bind()
+    sa.event.listen(bind, "before_cursor_execute", record)
+    try:
+        page = await _search(session)
+    finally:
+        sa.event.remove(bind, "before_cursor_execute", record)
+
+    assert len(reads) == 1
+    assert (len(page.rows), page.total) == (2, 2)
+
+
+async def test_a_page_past_the_end_keeps_the_counts(session, users) -> None:
+    """An agent walking off the last page still reads how many tasks matched."""
+    await _catalog(session, 2)
+
+    page = await _search(session, offset=50)
+
+    assert page.rows == ()
+    assert (page.total, dict(page.by_benchmark)) == (2, {"bench-a": 2})
+
+
+async def test_a_search_with_no_match_is_empty(session, users) -> None:
+    """No hits at all reads as an empty page, not a failure."""
+    await _catalog(session, 1)
+
+    page = await _search(session, CatalogFilters(q="nothing-holds-this"))
+
+    assert (page.rows, page.total, dict(page.by_benchmark)) == ((), 0, {})
 
 
 async def test_a_task_failing_admission_needs_asking_for(session, users) -> None:

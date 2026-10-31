@@ -51,7 +51,14 @@ broker checks on every call.
 digest. It takes no principal: `public_catalog_task` requires `visibility = benchmark` and no
 successor, so an admin's own and private tasks stay out and an admin sees what an ordinary user would.
 A task in two current benchmarks counts once, under the first by name. It shares its taxonomy and
-text predicates with dataset listing (`dataset_filters`).
+text conditions with dataset listing (`dataset_filters`).
+
+Finding the matches is the slow part of a search over the whole catalog, so one statement returns both
+the per-benchmark counts and the page. Every filter is a set Postgres can join instead of a check per
+task. `taxonomy_match` is one select, because a `UNION`'s output has no statistics and two filters
+then planned past 15 seconds. `task_text_set` is `task_text_match` as a set; dataset listing keeps the
+per-row form, because it sits under an `OR` with benchmark metadata, where an `IN` that outgrows
+`hash_mem` scans the whole set once per task.
 
 Each `max_*` filter bounds a `declared_*` column, listed in `LIMIT_COLUMNS`; the bounds are the agent's
 numbers and none is written in code. A limit a task does not declare is unknown, so a bound leaves

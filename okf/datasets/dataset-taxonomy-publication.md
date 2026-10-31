@@ -423,8 +423,8 @@ bundle contents or instructions. Domain and category are exact matches and must
 hold on the same visible, publication-pinned task. A task keyword match must
 hold on that same task; a benchmark metadata match qualifies its taxonomy-matching
 tasks without requiring them to repeat the keyword. The benchmark builder's catalog
-search uses the same predicates (`taxonomy_match`, `task_text_match`;
-`okf/architectures/benchmark-builder.md`).
+search uses the same conditions: `taxonomy_match`, and `task_text_set`, which is
+`task_text_match` as a set (`okf/architectures/benchmark-builder.md`).
 
 Published task inspection uses the same immutable bundle identity pinned by the
 catalog. The tree request reads the layer manifest; a file click then retrieves

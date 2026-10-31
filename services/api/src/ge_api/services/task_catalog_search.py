@@ -9,7 +9,7 @@ from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
-from sqlalchemy.dialects.postgresql import ARRAY
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB, aggregate_order_by
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import CanonicalDatasetPublication as Publication
@@ -18,7 +18,7 @@ from ge_api.db.tables import Task, TaskTaxonomyAssignment
 from ge_api.schemas import RunReadinessRead
 from ge_api.services.dataset_filters import (
     current_publication_ids,
-    task_text_match,
+    task_text_set,
     taxonomy_match,
 )
 from ge_api.services.run_admission import admitted_by_columns, run_readiness
@@ -95,7 +95,9 @@ def _members(filters: CatalogFilters) -> sa.Select[tuple[UUID, str]]:
     if filters.benchmarks:
         conditions.append(Publication.name.in_(filters.benchmarks))
     if filters.q:
-        conditions.append(task_text_match(filters.q))
+        conditions.append(
+            Task.task_id.in_(task_text_set(filters.q).where(*public_catalog_task()))
+        )
     conditions.extend(
         LIMIT_COLUMNS[name] <= bound for name, bound in filters.limits.items()
     )
@@ -162,6 +164,49 @@ async def _labels(
     }
 
 
+async def _hits(
+    session: AsyncSession,
+    filters: CatalogFilters,
+    seed: str,
+    limit: int,
+    offset: int,
+) -> tuple[dict[str, int], dict[UUID, str]]:
+    """The count per benchmark and one page of tasks with their benchmarks, ordered by
+    *seed*, from one read of the matches: finding them is the slow part of a search."""
+    hits = _members(filters).cte("catalog_hits")
+    tally = (
+        sa.select(hits.c.benchmark, sa.func.count().label("tasks"))
+        .group_by(hits.c.benchmark)
+        .subquery()
+    )
+    rank = sa.func.md5(sa.func.concat(sa.cast(hits.c.task_id, sa.Text), seed))
+    page = (
+        sa.select(hits.c.task_id, hits.c.benchmark, rank.label("rank"))
+        .order_by(rank)
+        .limit(limit)
+        .offset(offset)
+        .subquery()
+    )
+    pair = sa.func.jsonb_build_array(page.c.task_id, page.c.benchmark)
+    counts, picked = (
+        await session.execute(
+            sa.select(
+                sa.select(
+                    sa.func.jsonb_object_agg(
+                        tally.c.benchmark, tally.c.tasks, type_=JSONB
+                    )
+                ).scalar_subquery(),
+                sa.select(
+                    sa.func.jsonb_agg(
+                        aggregate_order_by(pair, page.c.rank), type_=JSONB
+                    )
+                ).scalar_subquery(),
+            )
+        )
+    ).one()
+    return counts or {}, {UUID(task_id): name for task_id, name in picked or ()}
+
+
 async def search_catalog(
     session: AsyncSession,
     filters: CatalogFilters,
@@ -171,32 +216,25 @@ async def search_catalog(
     offset: int,
 ) -> CatalogPage:
     """A page in the order *seed* gives, so one page is a fair sample of its matches."""
-    hits = _members(filters).cte("catalog_hits")
-    counts = await session.execute(
-        sa.select(hits.c.benchmark, sa.func.count()).group_by(hits.c.benchmark)
+    by_benchmark, picked = await _hits(session, filters, seed, limit, offset)
+    found = await session.execute(
+        sa.select(Task, task_graded_trial_count(None)).where(Task.task_id.in_(picked))
     )
-    by_benchmark = dict(counts.tuples().all())
-    page = await session.execute(
-        sa.select(Task, hits.c.benchmark, task_graded_trial_count(None))
-        .join(hits, hits.c.task_id == Task.task_id)
-        .order_by(sa.func.md5(sa.func.concat(sa.cast(Task.task_id, sa.Text), seed)))
-        .limit(limit)
-        .offset(offset)
-    )
-    matched = page.tuples().all()
-    tasks = [task for task, _, _ in matched]
+    read = {task.task_id: (task, graded) for task, graded in found.tuples()}
+    matched = [read[task_id] for task_id in picked if task_id in read]
+    tasks = [task for task, _ in matched]
     labels = await _labels(session, [task.task_id for task in tasks])
     readiness = await run_readiness(session, tasks)
     return CatalogPage(
         rows=tuple(
             CatalogRow(
                 task=task,
-                benchmark=benchmark,
+                benchmark=picked[task.task_id],
                 labels=labels.get(task.task_id, {}),
                 graded_trial_count=graded,
                 readiness=readiness[task.task_id],
             )
-            for task, benchmark, graded in matched
+            for task, graded in matched
         ),
         total=sum(by_benchmark.values()),
         by_benchmark=by_benchmark,

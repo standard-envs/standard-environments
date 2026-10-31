@@ -13,7 +13,6 @@ from ge_api.db.tables import (
     Dataset,
     Task,
     TaskTaxonomyAssignment,
-    TaskTaxonomyRegistryTerm,
 )
 from ge_api.services.visibility import visible_to
 from ge_core.ports.identity import Principal
@@ -32,30 +31,12 @@ class PublicationFilters:
         return bool(self.domains or self.capabilities or (self.q and self.search_tasks))
 
 
-def _assignment_match(axis: str, keys: tuple[str, ...]) -> sa.ColumnElement[bool]:
-    return (
-        sa.select(TaskTaxonomyAssignment.task_id)
-        .where(
-            TaskTaxonomyAssignment.task_id == Task.task_id,
-            TaskTaxonomyAssignment.taxonomy_version == TAXONOMY_REGISTRY.version,
-            TaskTaxonomyAssignment.axis == axis,
-            TaskTaxonomyAssignment.term_key.in_(keys),
-        )
-        .correlate(Task)
-        .exists()
-    )
-
-
-def _has_assignment(axis: str) -> sa.ColumnElement[bool]:
-    return (
-        sa.select(TaskTaxonomyAssignment.task_id)
-        .where(
-            TaskTaxonomyAssignment.task_id == Task.task_id,
-            TaskTaxonomyAssignment.taxonomy_version == TAXONOMY_REGISTRY.version,
-            TaskTaxonomyAssignment.axis == axis,
-        )
-        .correlate(Task)
-        .exists()
+def _assigned_tasks(axis: str, keys: tuple[str, ...]) -> sa.Select[tuple[UUID]]:
+    """Tasks assigned one of *keys* on *axis*."""
+    return sa.select(TaskTaxonomyAssignment.task_id).where(
+        TaskTaxonomyAssignment.taxonomy_version == TAXONOMY_REGISTRY.version,
+        TaskTaxonomyAssignment.axis == axis,
+        TaskTaxonomyAssignment.term_key.in_(keys),
     )
 
 
@@ -100,53 +81,98 @@ def taxonomy_match(
     axis: TaxonomyAxis, values: tuple[str, ...]
 ) -> sa.ColumnElement[bool]:
     """A task assigned one of *values*; one with no assignment on the axis may still
-    match on its legacy column."""
+    match on its legacy column. A set, so Postgres joins it, not probes it per row."""
     keys = controlled_filter_keys(axis, values)
-    assigned = _assignment_match(axis.value, keys)
     legacy = LEGACY_COLUMNS.get(axis)
     if legacy is None:
-        return assigned
-    return sa.or_(
-        assigned,
-        sa.and_(~_has_assignment(axis.value), legacy.in_(_legacy_values(axis, keys))),
+        return Task.task_id.in_(_assigned_tasks(axis.value, keys))
+    # One select, not a UNION: a UNION's output has no statistics, so Postgres guesses
+    # 200 rows and picks a nested loop that ran past 15 seconds on two filters.
+    on_axis = sa.and_(
+        TaskTaxonomyAssignment.task_id == Task.task_id,
+        TaskTaxonomyAssignment.taxonomy_version == TAXONOMY_REGISTRY.version,
+        TaskTaxonomyAssignment.axis == axis.value,
+    )
+    matches = sa.or_(
+        TaskTaxonomyAssignment.term_key.in_(keys),
+        sa.and_(
+            TaskTaxonomyAssignment.task_id.is_(None),
+            legacy.in_(_legacy_values(axis, keys)),
+        ),
+    )
+    return Task.task_id.in_(
+        sa.select(Task.task_id)
+        .outerjoin(TaskTaxonomyAssignment, on_axis)
+        .where(matches)
+        .correlate(None)
+    )
+
+
+def _labelled_terms(q: str) -> list[tuple[str, str]]:
+    """The terms whose label holds *q*, read once for a search and not once per task."""
+    needle = q.casefold()
+    return [
+        (term.axis.value, term.key)
+        for term in TAXONOMY_REGISTRY.terms
+        if needle in term.label.casefold()
+    ]
+
+
+def _text_columns(q: str) -> list[sa.ColumnElement[bool]]:
+    """One condition per text column of a task that may hold *q*."""
+    return [
+        column.icontains(q, autoescape=True)
+        for column in (
+            Task.name,
+            Task.title,
+            Task.summary,
+            Task.domain,
+            Task.category,
+            sa.func.array_to_string(Task.tags, " "),
+        )
+    ]
+
+
+def _assigned_one_of(terms: list[tuple[str, str]]) -> sa.ColumnElement[bool]:
+    """An assignment, in the current taxonomy, to one of *terms*."""
+    pair = sa.tuple_(TaskTaxonomyAssignment.axis, TaskTaxonomyAssignment.term_key)
+    return sa.and_(
+        TaskTaxonomyAssignment.taxonomy_version == TAXONOMY_REGISTRY.version,
+        pair.in_(terms),
     )
 
 
 def task_text_match(q: str) -> sa.ColumnElement[bool]:
-    """A task whose name, title, summary, labels or tags hold *q*."""
-    label_match = (
-        sa.select(TaskTaxonomyAssignment.task_id)
-        .join(
-            TaskTaxonomyRegistryTerm,
+    """A task whose name, title, summary, labels or tags hold *q*, as a per-row check
+    that may sit under an OR; an `IN` there risks a scan of the whole set per row."""
+    matches = _text_columns(q)
+    terms = _labelled_terms(q)
+    if terms:
+        matches.append(
+            sa.select(TaskTaxonomyAssignment.task_id)
+            .where(
+                TaskTaxonomyAssignment.task_id == Task.task_id, _assigned_one_of(terms)
+            )
+            .correlate(Task)
+            .exists()
+        )
+    return sa.or_(*matches)
+
+
+def task_text_set(q: str) -> sa.Select[tuple[UUID]]:
+    """The tasks `task_text_match` holds for, as a set a whole-catalog scan can join."""
+    query = sa.select(Task.task_id).correlate(None)
+    matches = _text_columns(q)
+    terms = _labelled_terms(q)
+    if terms:
+        query = query.outerjoin(
+            TaskTaxonomyAssignment,
             sa.and_(
-                TaskTaxonomyRegistryTerm.taxonomy_version
-                == TaskTaxonomyAssignment.taxonomy_version,
-                TaskTaxonomyRegistryTerm.axis == TaskTaxonomyAssignment.axis,
-                TaskTaxonomyRegistryTerm.term_key == TaskTaxonomyAssignment.term_key,
+                TaskTaxonomyAssignment.task_id == Task.task_id, _assigned_one_of(terms)
             ),
         )
-        .where(
-            TaskTaxonomyAssignment.task_id == Task.task_id,
-            TaskTaxonomyAssignment.taxonomy_version == TAXONOMY_REGISTRY.version,
-            TaskTaxonomyRegistryTerm.label.icontains(q, autoescape=True),
-        )
-        .correlate(Task)
-        .exists()
-    )
-    return sa.or_(
-        *(
-            column.icontains(q, autoescape=True)
-            for column in (
-                Task.name,
-                Task.title,
-                Task.summary,
-                Task.domain,
-                Task.category,
-                sa.func.array_to_string(Task.tags, " "),
-            )
-        ),
-        label_match,
-    )
+        matches.append(TaskTaxonomyAssignment.task_id.is_not(None))
+    return query.where(sa.or_(*matches))
 
 
 def metadata_match(filters: PublicationFilters) -> sa.ColumnElement[bool]:
