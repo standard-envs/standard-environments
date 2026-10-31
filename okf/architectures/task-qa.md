@@ -979,10 +979,10 @@ selection's estimated packet fell from about 27.8 MiB, over the cap, to about 10
 state snapshots (`steps/*/state/files/**`) are not paired. Since 2026-10-31 their system folders
 stay out of both run-reading plugins' inputs (`system_state_paths` in each `fetch-rules.toml`);
 the rest of a snapshot, the agent's own output included, still stages.
-A run's recorded `/trials/{id}` bodies leave out the launcher's grading retry choices (the
-`grading_*` fields stay at their defaults, on every lane, for both run-reading plugins), since
-working them out read `task.toml` from every version of the task for every trial and neither
-plugin reads them. The trial page and the chat's trial tools keep them.
+A run's recorded `/trials/{id}` bodies leave out the launcher's grading retry choices, on every
+lane and for both run-reading plugins, so the `grading_*` fields stay at their defaults. Working
+them out read `task.toml` from every version of the task for every trial, and neither plugin
+reads them. The trial page and the chat's trial tools keep them.
 Each selected execution's grader comes from the manifest it ran, so a draft arm reads its own
 tests. `_task_grader_entries` resolves `task_sources`, reads each distinct manifest once, and
 stages `is_grader_path` files by CAS reference under `task-graders/<manifest hex>/`:
