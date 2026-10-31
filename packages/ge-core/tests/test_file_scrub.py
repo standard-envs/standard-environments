@@ -84,6 +84,7 @@ def test_an_empty_file_is_served_empty() -> None:
         ("trial/agent/renamed.bin", LZ4_FRAME),
         ("trial/agent/renamed.bin", gzip.compress(b"secret")),
     ],
+    ids=["lz4-name", "lz4-magic", "gzip-magic"],
 )
 def test_a_compressed_file_is_refused_by_name_or_by_magic(
     name: str, body: bytes
