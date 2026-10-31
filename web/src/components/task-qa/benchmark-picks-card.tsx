@@ -39,6 +39,12 @@ export function BenchmarkPicksCard({ list, builtBenchmarkId }: {
           );
         })}
       </ol>
+      {list.keep.length ? (
+        <div>
+          <p className="font-medium">Stays in the benchmark</p>
+          <ul>{list.keep.map((item) => <li key={item.task_id}>{item.name}</li>)}</ul>
+        </div>
+      ) : null}
       {list.status === "built" && !deleted && list.build.benchmark_id ? (
         <Link className="text-accent underline underline-offset-2" href={`/benchmarks/custom/${list.build.benchmark_id}`}>
           Open benchmark

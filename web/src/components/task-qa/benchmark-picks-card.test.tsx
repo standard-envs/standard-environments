@@ -14,6 +14,7 @@ function list(overrides: Partial<QaBenchmarkList> = {}): QaBenchmarkList {
       { task_id: "one", name: "acme/ledger", title: "Ledger", benchmark: "finance-work", reason: "Short and keyless" },
       { task_id: "two", name: "acme/audit", title: "Audit", benchmark: "office-work", reason: "Covers review" },
     ],
+    keep: [],
     benchmark: { name: "Ledger work", description: "Quickest model on ledger tasks." },
     build: {},
     ...overrides,
@@ -33,6 +34,13 @@ describe("BenchmarkPicksCard", () => {
     expect(pick("acme/ledger").getByText(/finance-work/)).toBeInTheDocument();
     expect(pick("acme/ledger").getByText("Short and keyless")).toBeInTheDocument();
     expect(pick("acme/audit").getByText(/office-work/)).toBeInTheDocument();
+  });
+
+  it("shows the members a settled list keeps", () => {
+    render(<BenchmarkPicksCard list={list({ keep: [{ task_id: "own", name: "me/own-task" }] })} />);
+
+    expect(screen.getByText("Stays in the benchmark")).toBeInTheDocument();
+    expect(screen.getByText("me/own-task")).toBeInTheDocument();
   });
 
   it("moves a pick from queued to added as the build proceeds", () => {

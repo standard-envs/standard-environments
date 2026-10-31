@@ -145,6 +145,7 @@ def _proposal(row: TaskQaProposal) -> dict[str, Any]:
         return {
             **read,
             "picks": row.changes,
+            "keep": row.experiment["keep"],
             "benchmark": row.experiment["fields"],
             "build": row.result,
         }

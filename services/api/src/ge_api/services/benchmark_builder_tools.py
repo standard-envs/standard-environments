@@ -44,7 +44,6 @@ from ge_api.services.task_catalog_search import (
     CatalogFilters,
     CatalogRow,
     catalog_tasks,
-    public_catalog_task,
     search_catalog,
 )
 from ge_api.services.task_qa import append_event
@@ -86,6 +85,17 @@ def _next_offset(offset: int, total: int) -> int | None:
 def _refused(reason: str, **details: Any) -> dict[str, Any]:
     """A typed refusal; nothing was written, and the agent reads why."""
     return {"status": "refused", "reason": reason, **details}
+
+
+async def lock_built_benchmark(db: AsyncSession, benchmark_id: UUID | None) -> None:
+    """Take the chat's benchmark before its session row, in the order a deletion does:
+    its `ON DELETE SET NULL` writes the session row while it holds the benchmark."""
+    if benchmark_id is not None:
+        await db.execute(
+            sa.select(CustomBenchmark.benchmark_id)
+            .where(CustomBenchmark.benchmark_id == benchmark_id)
+            .with_for_update()
+        )
 
 
 def _member_digest(task_ids: Iterable[UUID | str]) -> str:
@@ -238,11 +248,9 @@ class BuilderTools:
 
     async def read_task(self, args: dict[str, Any]) -> dict[str, Any]:
         """A public task's first instruction and `task.toml`, as untrusted text."""
-        task = await self.db.scalar(
-            sa.select(Task).where(
-                Task.task_id == UUID(args["task_id"]), *public_catalog_task()
-            )
-        )
+        task_id = UUID(args["task_id"])
+        found_task = await catalog_tasks(self.db, [task_id], include_not_runnable=True)
+        task = found_task[task_id][0] if task_id in found_task else None
         if task is None or task.archive_digest is None:
             raise HTTPException(404, "Not a public catalog task")
         async with admission_view(self.storage, task.archive_digest) as root:
@@ -304,12 +312,12 @@ class BuilderTools:
         ids = [UUID(pick["task_id"]) for pick in args["picks"]]
         if len(set(ids)) != len(ids):
             raise HTTPException(422, "A task may appear only once")
-        keep = [str(UUID(task_id)) for task_id in args.get("keep", ())]
+        keep = list(dict.fromkeys(UUID(task_id) for task_id in args.get("keep", ())))
         if not ids and not keep:
             raise HTTPException(422, "A list needs at least one task")
         built = self.conversation.built_benchmark_id
         members = await self._members(built) if keep and built else {}
-        strangers = [task_id for task_id in keep if UUID(task_id) not in members]
+        strangers = [str(task_id) for task_id in keep if task_id not in members]
         if strangers:
             raise HTTPException(422, f"Not members: {', '.join(strangers)}")
         found = await catalog_tasks(self.db, ids)
@@ -346,7 +354,10 @@ class BuilderTools:
             ],
             experiment={
                 "fields": asdict(valid),
-                "keep": keep,
+                "keep": [
+                    {"task_id": str(task_id), "name": members[task_id].name}
+                    for task_id in keep
+                ],
                 "settles": args.get("settles"),
             },
             result={},
@@ -530,7 +541,7 @@ class BuilderTools:
             for pick in listing.changes
             if statuses[pick["task_id"]]["status"] == "added"
         ]
-        kept = [UUID(task_id) for task_id in listing.experiment["keep"]]
+        kept = [UUID(item["task_id"]) for item in listing.experiment["keep"]]
         order += [
             task_id for task_id in kept if task_id in live and task_id not in order
         ]
@@ -585,6 +596,9 @@ class BuilderTools:
                 statuses[pick["task_id"]] = {"status": "added", "fork_id": fork_id}
             elif pick["task_id"] not in statuses:
                 missing.append(UUID(pick["task_id"]))
+        # Review (Codex, PR 1331): forks append before removals, so a benchmark at
+        # CUSTOM_BENCHMARK_MEMBER_LIMIT refuses a swap. That limit is 100,000 and the
+        # largest custom benchmark holds 258 (production, 2026-10-31), so it stays.
         chunk = missing[:FORK_BATCH_LIMIT]
         found = await catalog_tasks(self.db, chunk)
         stale = await self._stale([item for item in chunk if item not in found])

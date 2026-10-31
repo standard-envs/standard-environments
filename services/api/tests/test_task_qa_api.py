@@ -8,6 +8,7 @@ from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
+from sqlalchemy.engine import Engine
 from test_plugin_runs_api import ADMIN, CODEX_PICK, NATIVE_PICKS, _credential
 from test_repo_imports_api import repo as repo  # noqa: F401 -- fixture
 from test_task_tree_api import _published_task
@@ -22,13 +23,14 @@ from ge_api.db.tables.task_qa import (
 )
 from ge_api.routers import task_qa as task_qa_router
 from ge_api.services import plugin_runs
+from ge_api.services.custom_benchmarks import BenchmarkFields, create_custom_benchmark
 from ge_api.services.task_qa import digest
 from ge_api.testing import as_user
 from ge_core.conversation_tools import OPERATIONS, Operation
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal, Role
 from ge_core.run_plugins import plugins_root
-from ge_core.task_taxonomy import TaxonomyAxis
+from ge_core.task_taxonomy import TAXONOMY_REGISTRY, TaxonomyAxis
 
 
 @pytest.fixture
@@ -289,6 +291,59 @@ async def test_stop_while_a_builder_write_waits_refuses_it(
     )
 
     assert refused.status_code == 409, refused.text
+
+
+async def test_a_builder_write_locks_the_benchmark_before_the_chat(
+    client, session, chat
+):
+    """A deletion holds the benchmark and then clears the chat's link to it."""
+    sent, _ = await message(client, chat)
+    path, headers = await runtime(session, chat)
+    await client.post(path + "/next", headers=headers)
+    benchmark = await create_custom_benchmark(
+        session,
+        Principal(user_id=ADMIN, role=Role.ADMIN),
+        BenchmarkFields(
+            "Locks",
+            "",
+            (TAXONOMY_REGISTRY.terms_for(TaxonomyAxis.DOMAIN)[0].key,),
+            (TAXONOMY_REGISTRY.terms_for(TaxonomyAxis.CAPABILITY)[0].key,),
+            (),
+            (),
+        ),
+    )
+    stored = await session.get(TaskQaSession, UUID(chat["session_id"]))
+    stored.built_benchmark_id = benchmark.benchmark_id
+    await session.commit()
+    locks: list[str] = []
+
+    def record(_conn, _cursor, statement, *_rest) -> None:
+        """Note which table each row lock is on."""
+        if "FOR UPDATE" in statement:
+            locks.append(statement)
+
+    sa.event.listen(Engine, "before_cursor_execute", record)
+    try:
+        await client.post(
+            path + "/tools",
+            headers=headers,
+            json={
+                "turn_id": sent["turn_id"],
+                "name": "show_picks",
+                "arguments": {
+                    "request_id": str(uuid4()),
+                    "name": "Locks",
+                    "description": "d",
+                    "domain_keys": [],
+                    "capability_keys": [],
+                    "picks": [],
+                },
+            },
+        )
+    finally:
+        sa.event.remove(Engine, "before_cursor_execute", record)
+
+    assert "FROM custom_benchmarks" in locks[0]
 
 
 async def test_broker_refuses_a_role_an_operation_needs(

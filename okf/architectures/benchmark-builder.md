@@ -40,7 +40,7 @@ broker checks on every call.
 | `taxonomy` | The registry's axes and terms, which filters and a benchmark's fields take. |
 | `search_benchmarks` | Current public publications, with how many members match. |
 | `search_tasks` | One page of public tasks, the total, and the total per benchmark. |
-| `read_task` | The first instruction and `task.toml` of a public task, labelled untrusted. |
+| `read_task` | The first instruction and `task.toml` of a task a search can return, labelled untrusted. |
 | `show_picks` | Stores the list the user answers. |
 | `build_benchmark` | Reconciles the benchmark to that list, up to `FORK_BATCH_LIMIT` forks a call. |
 | `chat_state` | The latest list, each pick's status, and the benchmark's state. |
@@ -97,8 +97,12 @@ neither is dropped, and the fields are set. A dropped member's fork stays in My 
 A `conflict` returns what was added and removed since this chat last wrote, and the live set's
 `member_digest`. The same stale-save refusal guards `PUT /custom-benchmarks/{id}/tasks`, and
 `fork_for_user` applies it under the benchmark lock through `expected_task_ids`. The agent answers with
-a new list that keeps or drops those members and passes the digest as `settles`; a further page edit
+a new list that keeps or drops those members and passes the digest as `settles`. The list stores each
+kept member's name and the card shows it, so the user confirms everything the build leaves in; a further page edit
 is refused again.
+
+A builder write locks the benchmark before the session row, because a deletion holds the benchmark
+while that foreign key writes the session row.
 
 `task_qa_sessions.built_benchmark_id` is `ON DELETE SET NULL` and the list keeps the id it built, so a
 delete leaves the chat and its card says the benchmark was deleted. A new list then builds a new

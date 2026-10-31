@@ -23,7 +23,7 @@ function lastTurnBefore(turns: QaTurn[], at: number) {
   return index;
 }
 
-/** Order turns, revisions and prompt proposals as they happened on the server. */
+/** Order turns, revisions, and prompt and benchmark lists as they happened on the server. */
 export function timeline(turns: QaTurn[], revisions: RevisionAnchor[], proposals: (QaProposal | QaBenchmarkList)[]): TimelineItem[] {
   const after = new Map<number, TimelineItem[]>();
   /** Queue *item* to render after the turn at *index* (-1 is before every turn). */

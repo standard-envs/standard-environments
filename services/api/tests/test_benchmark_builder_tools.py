@@ -1,4 +1,4 @@
-"""The builder's catalog operations: each reads the public catalog and nothing else."""
+"""The builder's operations: catalog reads, the stored list and its chunked build."""
 
 from __future__ import annotations
 
@@ -251,6 +251,26 @@ async def test_read_task_refuses_a_task_outside_the_catalog(
         await _tools(session, storage, owner).call(
             "read_task", {"task_id": str(task.task_id)}
         )
+
+    assert refused.value.status_code == 404
+
+
+async def test_read_task_refuses_a_task_no_current_benchmark_holds(
+    session, users
+) -> None:
+    """The read reaches what a search can return, and no further."""
+    storage = Storage()
+    dataset = await _publication(session, name="bench", seed="old", task_count=1)
+    task = _bundled(await _member(session, dataset, ordinal=0, seed="old"), storage)
+    await session.execute(
+        sa.delete(CanonicalDatasetTask).where(
+            CanonicalDatasetTask.task_id == task.task_id
+        )
+    )
+    await session.flush()
+
+    with pytest.raises(HTTPException) as refused:
+        await _tools(session, storage).call("read_task", {"task_id": str(task.task_id)})
 
     assert refused.value.status_code == 404
 
@@ -713,6 +733,40 @@ async def test_a_page_edit_returns_the_difference_and_writes_nothing(
     assert built["added"] == []
     assert await _member_names(session, chat) == ["p-task-0-fork"]
     assert await _forks_held(session) == ["p-task-0-fork", "p-task-1-fork"]
+
+
+async def test_a_kept_id_named_twice_builds_once(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """A repeat in `keep` must not reach the member write as a duplicate."""
+    parents = await _parents(session, bundle_storage, tmp_path, 2)
+    chat = await _chat(session)
+    _, members = await _built(session, bundle_storage, chat, parents[:1])
+    kept = str(members[0])
+    tools, later = await _replied(
+        session, bundle_storage, chat, parents[1:], keep=[kept, kept.upper()]
+    )
+
+    built = await tools.call("build_benchmark", {"list_id": later})
+
+    assert built["status"] == "built"
+    assert await _member_names(session, chat) == ["p-task-1-fork", "p-task-0-fork"]
+
+
+async def test_a_list_names_what_it_keeps(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """The card has to show a kept member, or the user confirms less than the build."""
+    parents = await _parents(session, bundle_storage, tmp_path, 1)
+    chat = await _chat(session)
+    _, members = await _built(session, bundle_storage, chat, parents)
+    tools = await _turn(session, bundle_storage, chat)
+
+    shown = await _show(tools, parents, keep=[str(members[0])])
+
+    listing = await session.get(TaskQaProposal, UUID(shown))
+    assert [item["task_id"] for item in listing.experiment["keep"]] == [str(members[0])]
+    assert listing.experiment["keep"][0]["name"].endswith("p-task-0-fork")
 
 
 async def test_a_list_settling_an_edit_keeps_what_the_user_added(

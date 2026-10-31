@@ -40,7 +40,10 @@ from ge_api.routers.task_qa_sessions import (
 from ge_api.routers.task_qa_sessions import (
     router as sessions_router,
 )
-from ge_api.services.benchmark_builder_tools import BuilderTools
+from ge_api.services.benchmark_builder_tools import (
+    BuilderTools,
+    lock_built_benchmark,
+)
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.task_qa import (
     ACTIVE_TURNS,
@@ -203,6 +206,7 @@ async def runtime_tool(
         # A builder write appends events, which need the session row lock; Stop may
         # have landed while this waited for it. Page and event reads take no lock, so
         # only a message or Stop queues behind the chunk, for one chunk at most.
+        await lock_built_benchmark(db, row.built_benchmark_id)
         row = await broker_session(db, session_id, generation, x_qa_capability)
         turn = await db.get(TaskQaTurn, body.turn_id, populate_existing=True)
         _active_tool_turn(turn, session_id)

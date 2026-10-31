@@ -126,12 +126,19 @@ def _members(filters: CatalogFilters) -> sa.Select[tuple[UUID, str]]:
 
 
 async def catalog_tasks(
-    session: AsyncSession, task_ids: Sequence[UUID]
+    session: AsyncSession,
+    task_ids: Sequence[UUID],
+    *,
+    include_not_runnable: bool = False,
 ) -> dict[UUID, tuple[Task, str]]:
     """Of *task_ids*, those a search could return now, each with its benchmark."""
     if not task_ids:
         return {}
-    hits = _members(CatalogFilters(task_ids=tuple(task_ids))).subquery()
+    hits = _members(
+        CatalogFilters(
+            task_ids=tuple(task_ids), include_not_runnable=include_not_runnable
+        )
+    ).subquery()
     rows = await session.execute(
         sa.select(Task, hits.c.benchmark).join(hits, hits.c.task_id == Task.task_id)
     )

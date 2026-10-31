@@ -115,7 +115,8 @@ class TaskQaEvent(Base):
 
 
 class TaskQaProposal(Base):
-    """A reviewable prompt change bound to the exact base bytes and experiment."""
+    """A reviewable prompt change bound to the exact base bytes and experiment, or by
+    `kind` a builder chat's benchmark list."""
 
     __tablename__ = "task_qa_proposals"
     __table_args__ = (sa.UniqueConstraint("turn_id", "request_id"),)
@@ -126,6 +127,8 @@ class TaskQaProposal(Base):
     )
     turn_id: Mapped[UUID | None] = mapped_column(sa.ForeignKey("task_qa_turns.turn_id"))
     request_id: Mapped[UUID] = mapped_column(sa.Uuid)
+    # Review (PR 1331): no CHECK or enum. The two writers pass these constants, and no
+    # request or model text reaches this column.
     kind: Mapped[str] = mapped_column(
         sa.Text, default=PROMPT_PROPOSAL, server_default=PROMPT_PROPOSAL
     )

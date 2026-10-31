@@ -12,6 +12,7 @@ from ge_api.db.tables import (
     CanonicalDatasetPublication,
     CanonicalDatasetTask,
     Task,
+    TaskTaxonomyAssignment,
 )
 from ge_api.services.run_admission import admitted_by_columns, run_readiness
 from ge_api.services.task_catalog_search import (
@@ -116,6 +117,44 @@ async def test_a_keyword_matches_title_summary_or_tags(
 
     assert _names(page) == {match.name}
     assert other.name not in _names(page)
+
+
+async def test_a_benchmark_filter_holds_to_that_benchmark(session, users) -> None:
+    """Asking for one benchmark leaves the others' tasks out."""
+    mine = await _catalog(session, 1, name="bench-a", seed="a")
+    await _catalog(session, 1, name="bench-b", seed="b")
+
+    page = await _search(session, CatalogFilters(benchmarks=("bench-a",)))
+
+    assert _names(page) == {mine[0].name}
+
+
+async def test_an_environment_filter_reads_the_environment_axis(session, users) -> None:
+    """An axis with no legacy column matches assignments alone."""
+    domain = TAXONOMY_REGISTRY.terms_for(TaxonomyAxis.DOMAIN)[0]
+    capability = TAXONOMY_REGISTRY.terms_for(TaxonomyAxis.CAPABILITY)[0]
+    term = TAXONOMY_REGISTRY.terms_for(TaxonomyAxis.ENVIRONMENT)[0]
+    assigned, _other = await _catalog(session, 2)
+    await _classify(session, assigned, domain=domain.key, capability=capability.key)
+    session.add(
+        TaskTaxonomyAssignment(
+            task_id=assigned.task_id,
+            taxonomy_version=TAXONOMY_REGISTRY.version,
+            axis=TaxonomyAxis.ENVIRONMENT.value,
+            term_key=term.key,
+            classification_id=await session.scalar(
+                sa.select(TaskTaxonomyAssignment.classification_id).where(
+                    TaskTaxonomyAssignment.task_id == assigned.task_id
+                )
+            ),
+            confidence=0.99,
+            is_primary=False,
+        )
+    )
+
+    page = await _search(session, CatalogFilters(environments=(term.key,)))
+
+    assert _names(page) == {assigned.name}
 
 
 async def test_two_taxonomy_filters_both_have_to_hold(session, users) -> None:
