@@ -34,6 +34,11 @@ class Operation:
 _TERMS = {"type": "array", "items": {"type": "string", "minLength": 1}}
 _OFFSET = {"type": "integer", "minimum": 0}
 _BOUND = {"type": "number", "minimum": 0}
+#: A UUID in any case, so the refusal names the argument and not the parser.
+_UUID = {
+    "type": "string",
+    "pattern": "^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$",
+}
 
 
 def _arguments(*required: str, **properties: Any) -> dict[str, Any]:
@@ -98,7 +103,7 @@ OPERATIONS: dict[str, Operation] = {
         Operation(
             "read_task",
             "builder",
-            arguments=_arguments("task_id", task_id={"type": "string"}, offset=_OFFSET),
+            arguments=_arguments("task_id", task_id=_UUID, offset=_OFFSET),
         ),
         Operation(
             "show_picks",
@@ -111,7 +116,7 @@ OPERATIONS: dict[str, Operation] = {
                 "domain_keys",
                 "capability_keys",
                 "picks",
-                request_id={"type": "string"},
+                request_id=_UUID,
                 name={"type": "string"},
                 description={"type": "string"},
                 domain_keys=_TERMS,
@@ -123,11 +128,11 @@ OPERATIONS: dict[str, Operation] = {
                     "items": _arguments(
                         "task_id",
                         "reason",
-                        task_id={"type": "string"},
+                        task_id=_UUID,
                         reason={"type": "string", "minLength": 1},
                     ),
                 },
-                keep=_TERMS,
+                keep={"type": "array", "items": _UUID},
                 settles={"type": "string"},
             ),
         ),
@@ -135,7 +140,7 @@ OPERATIONS: dict[str, Operation] = {
             "build_benchmark",
             "builder",
             writes=True,
-            arguments=_arguments("list_id", list_id={"type": "string"}),
+            arguments=_arguments("list_id", list_id=_UUID),
             role=Role.CONTRIBUTOR,
         ),
         Operation("chat_state", "builder", arguments=_arguments()),

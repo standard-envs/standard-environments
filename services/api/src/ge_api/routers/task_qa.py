@@ -201,7 +201,8 @@ async def runtime_tool(
     parsed = None
     if writes_proposal and not prompt_call:
         # A builder write appends events, which need the session row lock; Stop may
-        # have landed while this waited for it.
+        # have landed while this waited for it. Page and event reads take no lock, so
+        # only a message or Stop queues behind the chunk, for one chunk at most.
         row = await broker_session(db, session_id, generation, x_qa_capability)
         turn = await db.get(TaskQaTurn, body.turn_id, populate_existing=True)
         _active_tool_turn(turn, session_id)
@@ -261,6 +262,9 @@ async def runtime_tool(
                 inputs,
             )
         elif operation.handler == "builder":
+            # A plugin over existing operations costs no edit here (plan R20); a new
+            # handler is a new tool class, so one more branch is not the cost that
+            # rule names, and a registry of constructors would add nothing to it.
             builder = BuilderTools(db, services.storage, principal, row, turn)
             result = await builder.call(body.name, body.arguments)
         else:

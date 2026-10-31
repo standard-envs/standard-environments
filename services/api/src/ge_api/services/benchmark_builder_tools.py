@@ -204,6 +204,7 @@ class BuilderTools:
             ],
             "total": listing.total,
             "next_offset": _next_offset(offset, listing.total),
+            "untrusted": UNTRUSTED,
         }
 
     async def search_tasks(self, args: dict[str, Any]) -> dict[str, Any]:
@@ -232,6 +233,7 @@ class BuilderTools:
             "by_benchmark": page.by_benchmark,
             "seed": seed,
             "next_offset": _next_offset(offset, page.total),
+            "untrusted": UNTRUSTED,
         }
 
     async def read_task(self, args: dict[str, Any]) -> dict[str, Any]:

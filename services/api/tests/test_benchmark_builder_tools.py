@@ -108,6 +108,14 @@ def _tools(session, storage=None, principal=OWNER) -> BuilderTools:
     )
 
 
+@pytest.mark.parametrize("operation", ["search_tasks", "search_benchmarks"])
+async def test_search_results_mark_author_text_as_data(session, operation) -> None:
+    """A title or description is its author's words, as a task's instruction is."""
+    found = await _tools(session).call(operation, {})
+
+    assert found["untrusted"] == UNTRUSTED
+
+
 async def test_taxonomy_offers_every_axis_with_its_terms(session) -> None:
     """Keys are what the filters and a benchmark's fields take."""
     found = await _tools(session).call("taxonomy", {})
@@ -876,17 +884,17 @@ async def test_a_superseded_pick_comes_back_stale_naming_its_successor(
     session, users, bundle_storage, tmp_path
 ) -> None:
     """The agent can offer the version that replaced it."""
-    parents = await _parents(session, bundle_storage, tmp_path, 2)
+    parents = await _parents(session, bundle_storage, tmp_path, 3)
     chat = await _chat(session)
-    tools, list_id = await _replied(session, bundle_storage, chat, parents[:1])
-    parents[0].superseded_by_task_id = parents[1].task_id
+    tools, list_id = await _replied(session, bundle_storage, chat, parents[:2])
+    parents[0].superseded_by_task_id = parents[2].task_id
     await session.flush()
 
     built = await tools.call("build_benchmark", {"list_id": list_id})
 
     stale = built["stale"][str(parents[0].task_id)]
-    assert stale["successor_id"] == str(parents[1].task_id)
-    assert stale["successor"] == parents[1].qualified_name
+    assert stale["successor_id"] == str(parents[2].task_id)
+    assert stale["successor"] == parents[2].qualified_name
 
 
 async def test_a_taken_name_is_a_typed_refusal_that_writes_nothing(

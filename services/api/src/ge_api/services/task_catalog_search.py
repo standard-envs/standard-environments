@@ -85,13 +85,9 @@ def _members(filters: CatalogFilters) -> sa.Select[tuple[UUID, str]]:
     """Each match once, under the first of its current benchmarks by name."""
     conditions = list(public_catalog_task())
     if filters.domains:
-        conditions.append(
-            taxonomy_match(TaxonomyAxis.DOMAIN, filters.domains, Task.domain)
-        )
+        conditions.append(taxonomy_match(TaxonomyAxis.DOMAIN, filters.domains))
     if filters.capabilities:
-        conditions.append(
-            taxonomy_match(TaxonomyAxis.CAPABILITY, filters.capabilities, Task.category)
-        )
+        conditions.append(taxonomy_match(TaxonomyAxis.CAPABILITY, filters.capabilities))
     if filters.environments:
         conditions.append(
             taxonomy_match(TaxonomyAxis.ENVIRONMENT, filters.environments)

@@ -1,5 +1,6 @@
 """Shared publication and membership predicates for benchmark discovery."""
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from uuid import UUID
 
@@ -88,15 +89,21 @@ def current_publication_ids() -> sa.Select[tuple[UUID]]:
     )
 
 
+#: The column each axis fell back to before tasks carried assignments.
+LEGACY_COLUMNS: Mapping[TaxonomyAxis, InstrumentedAttribute[str | None]] = {
+    TaxonomyAxis.DOMAIN: Task.domain,
+    TaxonomyAxis.CAPABILITY: Task.category,
+}
+
+
 def taxonomy_match(
-    axis: TaxonomyAxis,
-    values: tuple[str, ...],
-    legacy: InstrumentedAttribute[str | None] | None = None,
+    axis: TaxonomyAxis, values: tuple[str, ...]
 ) -> sa.ColumnElement[bool]:
     """A task assigned one of *values*; one with no assignment on the axis may still
-    match on its *legacy* column."""
+    match on its legacy column."""
     keys = controlled_filter_keys(axis, values)
     assigned = _assignment_match(axis.value, keys)
+    legacy = LEGACY_COLUMNS.get(axis)
     if legacy is None:
         return assigned
     return sa.or_(
@@ -157,13 +164,9 @@ def matching_members(
     """Visible publication members that match *filters*, one row per pair."""
     conditions = [visible_to(principal)]
     if filters.domains:
-        conditions.append(
-            taxonomy_match(TaxonomyAxis.DOMAIN, filters.domains, Task.domain)
-        )
+        conditions.append(taxonomy_match(TaxonomyAxis.DOMAIN, filters.domains))
     if filters.capabilities:
-        conditions.append(
-            taxonomy_match(TaxonomyAxis.CAPABILITY, filters.capabilities, Task.category)
-        )
+        conditions.append(taxonomy_match(TaxonomyAxis.CAPABILITY, filters.capabilities))
     if filters.q and filters.search_tasks:
         conditions.append(sa.or_(metadata_match(filters), task_text_match(filters.q)))
     return (
