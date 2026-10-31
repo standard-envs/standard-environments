@@ -27,6 +27,21 @@ class Operation:
     arguments: Mapping[str, Any] | None = None
 
 
+_TERMS = {"type": "array", "items": {"type": "string", "minLength": 1}}
+_OFFSET = {"type": "integer", "minimum": 0}
+_BOUND = {"type": "number", "minimum": 0}
+
+
+def _arguments(*required: str, **properties: Any) -> dict[str, Any]:
+    """A closed argument schema, so a mistyped filter is refused and not ignored."""
+    return {
+        "type": "object",
+        "properties": properties,
+        "required": list(required),
+        "additionalProperties": False,
+    }
+
+
 OPERATIONS: dict[str, Operation] = {
     row.name: row
     for row in (
@@ -44,6 +59,43 @@ OPERATIONS: dict[str, Operation] = {
         Operation("prompts", "prompt"),
         Operation("read_prompt", "prompt"),
         Operation("prepare_proposal", "prompt", writes=True),
+        Operation("taxonomy", "builder", arguments=_arguments()),
+        Operation(
+            "search_benchmarks",
+            "builder",
+            arguments=_arguments(
+                q={"type": "string"},
+                domains=_TERMS,
+                capabilities=_TERMS,
+                offset=_OFFSET,
+            ),
+        ),
+        Operation(
+            "search_tasks",
+            "builder",
+            arguments=_arguments(
+                q={"type": "string"},
+                domains=_TERMS,
+                capabilities=_TERMS,
+                environments=_TERMS,
+                benchmarks=_TERMS,
+                max_agent_timeout_sec=_BOUND,
+                max_cpus=_BOUND,
+                max_memory_mb=_BOUND,
+                max_gpus=_BOUND,
+                max_mcp_servers=_BOUND,
+                max_instruction_bytes=_BOUND,
+                no_required_keys={"type": "boolean"},
+                include_not_runnable={"type": "boolean"},
+                seed={"type": "string", "minLength": 1},
+                offset=_OFFSET,
+            ),
+        ),
+        Operation(
+            "read_task",
+            "builder",
+            arguments=_arguments("task_id", task_id={"type": "string"}, offset=_OFFSET),
+        ),
     )
 }
 

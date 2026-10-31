@@ -87,6 +87,60 @@ def current_publication_ids() -> sa.Select[tuple[UUID]]:
     )
 
 
+def taxonomy_match(
+    axis: TaxonomyAxis,
+    values: tuple[str, ...],
+    legacy: sa.ColumnElement[str | None] | None = None,
+) -> sa.ColumnElement[bool]:
+    """A task assigned one of *values*; one with no assignment on the axis may still
+    match on its *legacy* column."""
+    keys = controlled_filter_keys(axis, values)
+    assigned = _assignment_match(axis.value, keys)
+    if legacy is None:
+        return assigned
+    return sa.or_(
+        assigned,
+        sa.and_(~_has_assignment(axis.value), legacy.in_(_legacy_values(axis, keys))),
+    )
+
+
+def task_text_match(q: str) -> sa.ColumnElement[bool]:
+    """A task whose name, title, summary, labels or tags hold *q*."""
+    label_match = (
+        sa.select(TaskTaxonomyAssignment.task_id)
+        .join(
+            TaskTaxonomyRegistryTerm,
+            sa.and_(
+                TaskTaxonomyRegistryTerm.taxonomy_version
+                == TaskTaxonomyAssignment.taxonomy_version,
+                TaskTaxonomyRegistryTerm.axis == TaskTaxonomyAssignment.axis,
+                TaskTaxonomyRegistryTerm.term_key == TaskTaxonomyAssignment.term_key,
+            ),
+        )
+        .where(
+            TaskTaxonomyAssignment.task_id == Task.task_id,
+            TaskTaxonomyAssignment.taxonomy_version == TAXONOMY_REGISTRY.version,
+            TaskTaxonomyRegistryTerm.label.icontains(q, autoescape=True),
+        )
+        .correlate(Task)
+        .exists()
+    )
+    return sa.or_(
+        *(
+            column.icontains(q, autoescape=True)
+            for column in (
+                Task.name,
+                Task.title,
+                Task.summary,
+                Task.domain,
+                Task.category,
+                sa.func.array_to_string(Task.tags, " "),
+            )
+        ),
+        label_match,
+    )
+
+
 def metadata_match(filters: PublicationFilters) -> sa.ColumnElement[bool]:
     return sa.or_(
         Publication.name.icontains(filters.q, autoescape=True),
@@ -101,73 +155,15 @@ def matching_members(
 ) -> sa.Select[tuple[UUID, UUID]]:
     conditions = [visible_to(principal)]
     if filters.domains:
-        domain_keys = controlled_filter_keys(TaxonomyAxis.DOMAIN, filters.domains)
         conditions.append(
-            sa.or_(
-                _assignment_match(
-                    TaxonomyAxis.DOMAIN.value,
-                    domain_keys,
-                ),
-                sa.and_(
-                    ~_has_assignment(TaxonomyAxis.DOMAIN.value),
-                    Task.domain.in_(_legacy_values(TaxonomyAxis.DOMAIN, domain_keys)),
-                ),
-            )
+            taxonomy_match(TaxonomyAxis.DOMAIN, filters.domains, Task.domain)
         )
     if filters.capabilities:
-        capability_keys = controlled_filter_keys(
-            TaxonomyAxis.CAPABILITY, filters.capabilities
-        )
         conditions.append(
-            sa.or_(
-                _assignment_match(
-                    TaxonomyAxis.CAPABILITY.value,
-                    capability_keys,
-                ),
-                sa.and_(
-                    ~_has_assignment(TaxonomyAxis.CAPABILITY.value),
-                    Task.category.in_(
-                        _legacy_values(TaxonomyAxis.CAPABILITY, capability_keys)
-                    ),
-                ),
-            )
+            taxonomy_match(TaxonomyAxis.CAPABILITY, filters.capabilities, Task.category)
         )
     if filters.q and filters.search_tasks:
-        taxonomy_match = (
-            sa.select(TaskTaxonomyAssignment.task_id)
-            .join(
-                TaskTaxonomyRegistryTerm,
-                sa.and_(
-                    TaskTaxonomyRegistryTerm.taxonomy_version
-                    == TaskTaxonomyAssignment.taxonomy_version,
-                    TaskTaxonomyRegistryTerm.axis == TaskTaxonomyAssignment.axis,
-                    TaskTaxonomyRegistryTerm.term_key
-                    == TaskTaxonomyAssignment.term_key,
-                ),
-            )
-            .where(
-                TaskTaxonomyAssignment.task_id == Task.task_id,
-                TaskTaxonomyAssignment.taxonomy_version == TAXONOMY_REGISTRY.version,
-                TaskTaxonomyRegistryTerm.label.icontains(filters.q, autoescape=True),
-            )
-            .correlate(Task)
-            .exists()
-        )
-        task_match = sa.or_(
-            *(
-                column.icontains(filters.q, autoescape=True)
-                for column in (
-                    Task.name,
-                    Task.title,
-                    Task.summary,
-                    Task.domain,
-                    Task.category,
-                    sa.func.array_to_string(Task.tags, " "),
-                )
-            ),
-            taxonomy_match,
-        )
-        conditions.append(sa.or_(metadata_match(filters), task_match))
+        conditions.append(sa.or_(metadata_match(filters), task_text_match(filters.q)))
     return (
         sa.select(Membership.dataset_id, Task.task_id)
         .join(

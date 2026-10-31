@@ -39,6 +39,7 @@ from ge_api.routers.task_qa_sessions import (
 from ge_api.routers.task_qa_sessions import (
     router as sessions_router,
 )
+from ge_api.services.benchmark_builder_tools import BuilderTools
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.task_qa import (
     ACTIVE_TURNS,
@@ -249,6 +250,9 @@ async def runtime_tool(
                 parsed,
                 inputs,
             )
+        elif operation.handler == "builder":
+            builder = BuilderTools(db, services.storage, row)
+            result = await builder.call(body.name, body.arguments)
         else:
             tools = QaTools(db, principal, row, turn, run_reads(services, config))
             result = await tools.call(body.name, body.arguments)

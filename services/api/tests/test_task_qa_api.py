@@ -18,6 +18,7 @@ from ge_api.services import plugin_runs
 from ge_api.services.task_qa import digest
 from ge_api.testing import as_user
 from ge_core.conversation_tools import OPERATIONS, Operation
+from ge_core.task_taxonomy import TaxonomyAxis
 from ge_core.models.task import TaskVisibility
 from ge_core.run_plugins import plugins_root
 
@@ -106,6 +107,8 @@ async def chat(client, session, qa, tmp_path, monkeypatch):
         'name = "chat-demo"\ntitle = "Chat demo"\nversion = "1.0.0"\n'
         'description = "d"\nconversational = true\nagent_timeout_sec = 60\n'
         '[skill]\nname = "chat-demo"\nentry = "SKILL.md"\n'
+        '[conversation]\nevidence = false\noperations = ["taxonomy"]\n'
+        'tool_description = "Read the catalog."\n'
     )
     monkeypatch.setenv("GE_PLUGINS_ROOT", str(root))
     original = await session.get(TaskQaSession, UUID(qa[0]["session_id"]))
@@ -224,6 +227,24 @@ async def test_broker_refuses_an_operation_the_plugin_does_not_list(
 
     assert refused.status_code == 422, refused.text
     assert refused.json()["detail"] == "Chat demo has no context tool"
+
+
+async def test_broker_serves_a_builder_operation_the_plugin_lists(
+    client, session, chat
+):
+    """A listed row reaches its own handler, past Task QA's evidence checks."""
+    sent, _ = await message(client, chat)
+    path, headers = await runtime(session, chat)
+    await client.post(path + "/next", headers=headers)
+
+    served = await client.post(
+        path + "/tools",
+        headers=headers,
+        json={"turn_id": sent["turn_id"], "name": "taxonomy", "arguments": {}},
+    )
+
+    assert served.status_code == 200, served.text
+    assert {row["axis"] for row in served.json()["axes"]} == set(TaxonomyAxis)
 
 
 async def test_broker_names_the_argument_a_typed_operation_refuses(
