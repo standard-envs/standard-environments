@@ -2073,12 +2073,12 @@ runs once however many of its versions were asked for, then pages them per asked
 
 - **Own credential only.** A campaign runs on the caller's API key or sign-in, one harness on one model. A platform-funded run, a self-hosted model, a private skill overlay and a task draft are refused.
 - **A public benchmark.** Every member must be public (`public_task_clause`); `campaign_readable()` hides the campaign from every read if that stops being true.
-- **One campaign per setup.** A start matching an open campaign's setup is a 409 naming that campaign and what the pick changes.
+- **One campaign per setup.** A start matching an open campaign's setup is a 409 naming that campaign and what the pick changes; one meeting a campaign still starting is a 409 asking it to try again, because that board reads as 404 until it opens.
 - **A locked setup.** A join compares what its launch resolved (`execution_snapshot`) with the first launch's and refuses, naming the fields that differ. An API key and a sign-in of one setup fill one round, so they may join one campaign.
 - **Free tasks only.** Two contributors never hold one task, and a range with none open says how many remain.
 - **An open campaign only.** `_hold_open` takes `FOR KEY SHARE` on the campaign at the claim and again before the bind, so an end either sees the join's group and cancels it, or the join is refused and rolled back.
 
-An admin, or the starter while nobody else has joined, may end a campaign: waiting tasks stop through group cancel and running ones finish as public trials. A claim whose launch never bound is freed by the `campaign-reconcile` sweep after 15 minutes, on an ended campaign too.
+An admin, or the starter while nobody else has joined, may end a campaign: waiting tasks stop through group cancel and running ones finish as public trials. A claim whose launch never bound is freed by the `campaign-reconcile` sweep after 15 minutes, on an ended campaign too. The sweep leaves a finished job's task claimed while `score_refresh_queue` still holds that job, so a score still owed is never read as unscored. Publishing allows one digest per `environment.source_build` value, because that value follows each task's image policy: `terminal-bench-4` 1.1.0 mixes both kinds, so one setup lands under two digests there, and its campaign board lists the on-demand tasks as a second row.
 
 ## Custom benchmark runs
 

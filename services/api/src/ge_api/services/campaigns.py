@@ -140,6 +140,10 @@ def resolved_setup(
     credential ids and sandbox fields, so this never subtracts from it."""
     harness = snapshot.targets[0][0]
     options = dict(snapshot.agent_kwargs)
+    # Review finding shown invalid: sampling and sandbox fields stay out of this lock.
+    # Neither reaches the digest. A campaign refuses a self-hosted agent, a self-hosted
+    # judge's trial has no evaluation config, and the sandbox only feeds the group
+    # fingerprint: a trial's environment records its type and source build alone.
     return {
         "harness": harness,
         "harness_version": dict(snapshot.harness_versions).get(harness),
@@ -494,7 +498,7 @@ async def _reserve(
     task_total: int,
 ) -> UUID:
     """Write the campaign as `starting` so the unique index decides who holds the setup;
-    a loser lands on the holder, with what its pick changes."""
+    a loser lands on an open holder, with what its pick changes, or else retries."""
     campaign = Campaign(
         dataset_id=body.dataset_id,
         started_by=principal.user_id,
@@ -515,7 +519,7 @@ async def _reserve(
         await session.rollback()
         holder = (
             await session.execute(
-                sa.select(Campaign.campaign_id, Campaign.setup).where(
+                sa.select(Campaign.campaign_id, Campaign.status, Campaign.setup).where(
                     Campaign.dataset_id == body.dataset_id,
                     Campaign.harness == harness,
                     Campaign.harness_version == version,
@@ -525,13 +529,12 @@ async def _reserve(
                 )
             )
         ).one_or_none()
-        if holder is None:
+        if holder is None or holder.status == "starting":
             raise CampaignRefused(
-                "this setup's campaign just closed; try again"
+                "this setup's campaign is starting or just closed; try again"
             ) from exc
-        differ = _differences(holder.setup, _picked_setup(body.run))
         raise CampaignDuplicate(
-            holder.campaign_id, differ if holder.setup else []
+            holder.campaign_id, _differences(holder.setup, _picked_setup(body.run))
         ) from exc
     return campaign_id
 

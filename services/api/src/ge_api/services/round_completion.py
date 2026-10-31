@@ -723,6 +723,10 @@ async def _tasks_in_campaigns(
             CampaignTask.state.in_(("claimed", "running")),
         )
     )
+    # Review finding shown invalid: an unscored campaign matches without provider or
+    # options. No harness, version, effort and model runs on two providers in the data,
+    # and these stored shapes differ. A false match only waits for the first score,
+    # while a false mismatch pays for that task twice.
     return {
         task_id
         for task_id, digest, harness, version, provider, model, effort in rows

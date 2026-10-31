@@ -29,12 +29,12 @@ from ge_api.db.tables import (
     LeaderboardGroup,
     RunGroupAttemptExecution,
 )
-from ge_api.services import campaign_cells
+from ge_api.services import campaign_cells, score_projection
 from ge_api.services.campaign_reconcile import ABANDONED_AFTER, reconcile_campaigns
 from ge_api.services.completed_rounds import membership_digest
 from ge_api.services.dataset_groups import COMMUNITY_KEY
 from ge_api.services.group_owners import dataset_owner
-from ge_api.testing import as_user
+from ge_api.testing import as_user, drain_score_queue
 from ge_core.ports.runner import RunStatus
 
 OTHER_DIGEST = "sha256:" + "6" * 64
@@ -132,6 +132,33 @@ async def test_a_cell_the_drain_missed_is_repaired(
     assert (first.state, first.reward) == ("finished", 0.5)
     campaign = await _fresh_campaign(session, started)
     assert campaign.finished_count == 1
+
+
+async def test_a_failed_projection_keeps_its_task_until_the_score_lands(
+    client, session, users, fake_catalogs, monkeypatch
+) -> None:
+    """A queued score is still owed, so a finished job is not yet an unscored one."""
+    started, jobs = await _campaign(client, session, fake_catalogs)
+    [held, _] = await _cells(session, started["campaign_id"])
+    group_id = held.group_id
+
+    async def broken(*_args, **_kwargs):
+        """Fail the projection inside the job's own commit."""
+        raise RuntimeError("projection failed")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(score_projection, "project_changes", broken)
+        await _land(session, jobs[0], reward=0.5)
+        await reconcile_campaigns(session)
+
+        [waiting, _] = await _cells(session, started["campaign_id"])
+        assert (waiting.state, waiting.group_id) == ("claimed", group_id)
+
+    await drain_score_queue(session)
+    await session.commit()
+
+    [scored, _] = await _cells(session, started["campaign_id"])
+    assert (scored.state, scored.reward) == ("finished", 0.5)
 
 
 async def test_a_retry_decided_after_the_terminal_commit_returns_the_task(
@@ -428,6 +455,22 @@ async def test_a_campaign_of_two_digests_publishes_nothing(
     assert campaign.published_at is None
     assert "more than one setup" in campaign.publish_error
     assert await _community(session, await _dataset_id(session, started)) is None
+
+
+async def test_a_benchmark_of_two_image_kinds_still_publishes(
+    client, session, users, fake_catalogs
+) -> None:
+    """`source_build` follows each task's image policy, so one setup can hold two
+    digests with nobody having changed it."""
+    started, jobs = await _campaign(client, session, fake_catalogs, total=2)
+    await _land(session, jobs[0], digest=ROUND_DIGEST)
+    await _land(session, jobs[1], digest=OTHER_DIGEST, source_build=True)
+
+    assert await reconcile_campaigns(session) == 1
+
+    campaign = await _fresh_campaign(session, started)
+    assert campaign.publish_error is None
+    assert await _community(session, await _dataset_id(session, started)) is not None
 
 
 async def test_one_pass_costs_the_same_over_many_campaigns(

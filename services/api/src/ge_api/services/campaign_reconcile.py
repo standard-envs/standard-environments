@@ -12,7 +12,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.base import uuid_array
 from ge_api.db.clock import database_now
-from ge_api.db.tables import Campaign, CampaignTask, JobSubmission, RunGroup, Trial
+from ge_api.db.tables import (
+    Campaign,
+    CampaignTask,
+    JobSubmission,
+    RunGroup,
+    ScoreRefreshQueue,
+    Trial,
+)
 from ge_api.services.analyze_stats import mark_dataset_boards
 from ge_api.services.campaign_cells import (
     CELL_COLUMNS,
@@ -35,7 +42,7 @@ _PUBLISH_FAILED = "the leaderboard group could not be saved"
 
 async def _repair_cells(session: AsyncSession) -> set[UUID]:
     """Recompute each live cell whose job finished, in one read across all campaigns; a
-    row locked by a commit is left for that commit to move."""
+    queued score is still owed, and a row locked by a commit is left for that commit."""
     stale = (
         await session.execute(
             sa.select(*CELL_COLUMNS)
@@ -44,6 +51,7 @@ async def _repair_cells(session: AsyncSession) -> set[UUID]:
             .where(
                 CampaignTask.state.in_(("claimed", "running")),
                 JobSubmission.status.in_(_FINISHED_JOB),
+                ~sa.exists().where(ScoreRefreshQueue.job_id == CampaignTask.job_id),
             )
             .order_by(CampaignTask.campaign_id, CampaignTask.ordinal)
             .with_for_update(of=CampaignTask, skip_locked=True)
@@ -69,8 +77,8 @@ async def _free_abandoned(session: AsyncSession, now: datetime) -> set[UUID]:
 
 
 async def _publish(session: AsyncSession, now: datetime) -> int:
-    """Publish each complete campaign whose tasks share one digest, each in its own
-    commit; a split or a failed save is recorded for the board and tried next pass."""
+    """Publish each complete campaign of one setup, each in its own commit; a split or
+    a failed save is recorded for the board and tried next pass."""
     due = list(
         await session.scalars(
             sa.select(Campaign)
@@ -81,11 +89,20 @@ async def _publish(session: AsyncSession, now: datetime) -> int:
     if not due:
         return 0
     config = Trial.evaluation_config
-    identities: dict[UUID, set[tuple[str, tuple[str, str, str, str]]]] = {}
-    for campaign_id, digest, harness, version, provider, model in await session.execute(
+    identities: dict[UUID, set[tuple[str, str | None, tuple[str, str, str, str]]]] = {}
+    for (
+        campaign_id,
+        digest,
+        build,
+        harness,
+        version,
+        provider,
+        model_name,
+    ) in await session.execute(
         sa.select(
             CampaignTask.campaign_id,
             Trial.evaluation_config_digest,
+            config["environment"]["source_build"].astext,
             config["harness"].astext,
             config["harness_version"].astext,
             config["model_provider"].astext,
@@ -98,16 +115,18 @@ async def _publish(session: AsyncSession, now: datetime) -> int:
         .distinct()
     ):
         identities.setdefault(campaign_id, set()).add(
-            (digest, (harness, version, provider, model))
+            (digest, build, (harness, version, provider, model_name))
         )
     published = 0
     for campaign in due:
         seen = identities.get(campaign.campaign_id, set())
-        if len({digest for digest, _ in seen}) != 1:
+        models = {model for _, _, model in seen}
+        # `source_build` follows each task's image policy, so each kind holds a digest.
+        if len(models) != 1 or len({build for _, build, _ in seen}) != len(seen):
             campaign.publish_error = _NOT_PUBLISHED
             await session.commit()
             continue
-        ((_, model),) = seen
+        model = models.pop()
         try:
             async with session.begin_nested():
                 group_id = await publish_campaign_group(

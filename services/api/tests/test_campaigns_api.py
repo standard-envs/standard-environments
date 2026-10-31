@@ -200,6 +200,35 @@ async def test_a_holder_gone_by_the_lookup_is_a_refusal_not_a_crash(
         )
 
 
+async def test_a_start_meeting_one_still_starting_is_told_to_retry(
+    client, session, users, fake_catalogs
+) -> None:
+    """A campaign mid-start has no readable board, so a 409 cannot send anyone to it."""
+    dataset_id, run = await _bench(client, session, fake_catalogs)
+    started = await _start(client, dataset_id, run)
+    await session.execute(
+        sa.update(Campaign)
+        .where(Campaign.campaign_id == UUID(started["campaign_id"]))
+        .values(status="starting")
+    )
+    await session.commit()
+
+    second = await client.post(
+        "/campaigns",
+        json=_range(
+            await _other_run(client, session, run),
+            2,
+            3,
+            "again",
+            dataset_id=dataset_id,
+        ),
+        headers=as_user(OTHER),
+    )
+
+    assert second.status_code == 409, second.text
+    assert "try again" in second.json()["detail"]
+
+
 async def test_a_refused_start_leaves_no_campaign(
     client, session, users, fake_catalogs
 ) -> None:

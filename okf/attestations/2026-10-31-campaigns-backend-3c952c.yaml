@@ -94,3 +94,15 @@
   status: pass
   method: "Read the bootstrap contract paragraph against db/schema_revision.py. The rest of the note was not re-read."
   details: "Names ALEMBIC_HEAD instead of a stale head hash."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/campaigns-backend"
+  at: "2026-10-31T09:01:34Z"
+  kind: reread
+  status: pass
+  method: "read the campaign section against campaigns.py and campaign_reconcile.py after the second review round"
+- note: "okf/architectures/run-submission.md"
+  by: "claude/campaigns-backend"
+  at: "2026-10-31T09:16:28Z"
+  kind: reread
+  status: pass
+  method: "read the campaign section against campaigns.py and campaign_reconcile.py after the second review round"
