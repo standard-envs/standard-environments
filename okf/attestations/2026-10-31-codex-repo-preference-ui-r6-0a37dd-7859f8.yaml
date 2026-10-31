@@ -1,0 +1,21 @@
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "codex/repo-preference-ui-r6"
+  at: "2026-10-31T05:10:47Z"
+  kind: reread
+  status: warning
+  method: "Compared only the changed R6 passages in the three notes with frozen source 0a37dd397ebdb0861672226dc3659fd03a17c7fe: human_review_json.py; human_review_credentials.py; human_review_access.py, preparation.py, reads.py, decisions.py, artifacts.py, renderer.py and the human_reviews router; ge_core.scrubber.py Scrubber.combine; job_logs.credential_scrubber and job_log_redaction context loading; worker launch redaction flag; runs.best_reward_summary, trial_policy.counted_trial, machine_measure_roles.trial_machine_role_expression and RunRead; the human-review group component, client and reader. The rest of each note was not reread. No R6 after-source tests, application runtime, API/browser/provider flow, database, migration or CLI import check ran."
+  details: "Updated the notes for R6 JSON structure and Unicode rules, source-job credential certification and safe display renewal, current-reader recovery, and per-family Runs quality selection. Source is frozen at 0a37dd397ebdb0861672226dc3659fd03a17c7fe (tree f9246c33930706444e0f1fe428684af615bbc382); R6 after-source runtime verification remains pending. The separate JSON before-proof on original 304 recorded pytest1 with 67 matched failures and 43 controls; it is not after-source proof."
+- note: "okf/architectures/repository-human-review.md"
+  by: "codex/repo-preference-ui-r6"
+  at: "2026-10-31T05:10:47Z"
+  kind: reread
+  status: warning
+  method: "Compared only the changed R6 passages in the three notes with frozen source 0a37dd397ebdb0861672226dc3659fd03a17c7fe: human_review_json.py; human_review_credentials.py; human_review_access.py, preparation.py, reads.py, decisions.py, artifacts.py, renderer.py and the human_reviews router; ge_core.scrubber.py Scrubber.combine; job_logs.credential_scrubber and job_log_redaction context loading; worker launch redaction flag; runs.best_reward_summary, trial_policy.counted_trial, machine_measure_roles.trial_machine_role_expression and RunRead; the human-review group component, client and reader. The rest of each note was not reread. No R6 after-source tests, application runtime, API/browser/provider flow, database, migration or CLI import check ran."
+  details: "Updated the notes for R6 JSON structure and Unicode rules, source-job credential certification and safe display renewal, current-reader recovery, and per-family Runs quality selection. Source is frozen at 0a37dd397ebdb0861672226dc3659fd03a17c7fe (tree f9246c33930706444e0f1fe428684af615bbc382); R6 after-source runtime verification remains pending. The separate JSON before-proof on original 304 recorded pytest1 with 67 matched failures and 43 controls; it is not after-source proof."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/repo-preference-ui-r6"
+  at: "2026-10-31T05:10:47Z"
+  kind: reread
+  status: warning
+  method: "Compared only the changed R6 passages in the three notes with frozen source 0a37dd397ebdb0861672226dc3659fd03a17c7fe: human_review_json.py; human_review_credentials.py; human_review_access.py, preparation.py, reads.py, decisions.py, artifacts.py, renderer.py and the human_reviews router; ge_core.scrubber.py Scrubber.combine; job_logs.credential_scrubber and job_log_redaction context loading; worker launch redaction flag; runs.best_reward_summary, trial_policy.counted_trial, machine_measure_roles.trial_machine_role_expression and RunRead; the human-review group component, client and reader. The rest of each note was not reread. No R6 after-source tests, application runtime, API/browser/provider flow, database, migration or CLI import check ran."
+  details: "Updated the notes for R6 JSON structure and Unicode rules, source-job credential certification and safe display renewal, current-reader recovery, and per-family Runs quality selection. Source is frozen at 0a37dd397ebdb0861672226dc3659fd03a17c7fe (tree f9246c33930706444e0f1fe428684af615bbc382); R6 after-source runtime verification remains pending. The separate JSON before-proof on original 304 recorded pytest1 with 67 matched failures and 43 controls; it is not after-source proof."
