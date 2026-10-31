@@ -1,0 +1,111 @@
+---
+type: architecture
+title: "Benchmark builder"
+description: "A chat that picks public catalog tasks and builds a private custom benchmark on the user's go."
+resource: "services/api/src/ge_api/services/benchmark_builder_tools.py"
+status: draft
+tags: [architecture, plugins, custom-benchmarks]
+sources:
+  - "okf/architectures/task-qa.md"
+  - "okf/datasets/custom-benchmarks.md"
+depends_on: []
+covers:
+  - "services/api/src/ge_api/services/benchmark_builder_tools.py"
+  - "services/api/src/ge_api/services/task_catalog_search.py"
+  - "services/api/tests/test_benchmark_builder_tools.py"
+  - "services/api/tests/test_task_catalog_search.py"
+  - "packages/plugins/benchmark-builder/plugin.toml"
+  - "web/src/app/(app)/tasks/build/page.tsx"
+  - "web/src/components/task-qa/benchmark-picks-card.tsx"
+---
+
+# Benchmark builder
+
+The `benchmark-builder` plugin is a conversational plugin (`okf/architectures/task-qa.md`) with
+`evidence = false`. It interviews a user, picks tasks from the public catalog, shows a list, and on
+the user's reply builds a private custom benchmark of forks. It stops at a runnable benchmark: its
+tool set has no launch, publish, share or delete. Chats start from Build with agent on My tasks
+(`/tasks/build`), and only an admin who can write sees it, like Task QA. The harness, model and
+credential come from Settings → Plugins.
+
+## Operations
+
+The agent has the one `ge` tool, and the registry rows in `ge_core.conversation_tools` with handler
+`builder` go to `BuilderTools`. `Operation.arguments` closes each schema, so a mistyped filter is
+refused instead of ignored, and `Operation.role` puts Contributor on `build_benchmark`, which the
+broker checks on every call.
+
+| Operation | What it does |
+|---|---|
+| `taxonomy` | The registry's axes and terms, which filters and a benchmark's fields take. |
+| `search_benchmarks` | Current public publications, with how many members match. |
+| `search_tasks` | One page of public tasks, the total, and the total per benchmark. |
+| `read_task` | The first instruction and `task.toml` of a public task, labelled untrusted. |
+| `show_picks` | Stores the list the user answers. |
+| `build_benchmark` | Reconciles the benchmark to that list, up to `FORK_BATCH_LIMIT` forks a call. |
+| `chat_state` | The latest list, each pick's status, and the benchmark's state. |
+
+## Catalog search
+
+`task_catalog_search.search_catalog` reads members of current publications, joined on the pinned
+digest. It takes no principal: `public_catalog_task` requires `visibility = benchmark` and no
+successor, so an admin's own and private tasks stay out and an admin sees what an ordinary user would.
+A task in two current benchmarks counts once, under the first by name. It shares its taxonomy and
+text predicates with dataset listing (`dataset_filters`).
+
+Each `max_*` filter bounds a `declared_*` column, listed in `LIMIT_COLUMNS`; the bounds are the agent's
+numbers and none is written in code. A limit a task does not declare is unknown, so a bound leaves
+that task out. The exception is GPUs, where no declaration means none. `no_required_keys` leaves out a
+task with an unindexed name list as well. Search excludes tasks failing admission unless asked,
+through `admitted_by_columns`, a SQL form of `run_readiness`'s image and accepted branches that treats
+a generated task as not admitted. Order is `md5(task_id || seed)`, so a page is a fair sample of its
+matches and not the newest ingest. A session's id is the default seed.
+
+## The list and the build
+
+A list is a `task_qa_proposals` row of kind `benchmark_picks`: `changes` holds the picks with their
+digests, `experiment` the benchmark fields, and `result` the build record. Showing a list marks every
+earlier one `replaced`. The approval and experiment routes return 404 for it.
+
+`build_benchmark` refuses a replaced list and a list stored in the active turn. Every turn is one user
+message, so an earlier turn proves the user replied after seeing it; the model judges whether that
+reply means go. A pick counts as built when a member's `forked_from_digest` equals its digest, so a
+repeated call forks only what is missing. Each chunk re-applies the catalog check through
+`catalog_tasks`, never `runnable_to`, which is true for every task for an admin. When nothing remains,
+the members are put in the list's order with its `keep` members after them, a member on neither is
+dropped, and the fields are set. A dropped member's fork stays in My tasks.
+
+| Result | Meaning |
+|---|---|
+| `in progress` as `building` | `remaining` is above 0; call again. |
+| `built` | Nothing remains. `refused` and `stale` name what was left out. |
+| `refused`, `not_confirmed` | The list was stored in this turn. |
+| `refused`, `replaced` | A later list exists; `latest` names it. |
+| `refused`, `name_taken` | The owner has a live benchmark of that name. Nothing is written. |
+| `refused`, `archived` or `deleted` | The benchmark cannot take edits. |
+| `conflict` | The members moved on the page. Nothing is written. |
+
+A `conflict` returns what was added and removed since this chat last wrote, and the live set's
+`member_digest`. The same stale-save refusal guards `PUT /custom-benchmarks/{id}/tasks`, and
+`fork_for_user` applies it under the benchmark lock through `expected_task_ids`. The agent answers with
+a new list that keeps or drops those members and passes the digest as `settles`; a further page edit
+is refused again.
+
+`task_qa_sessions.built_benchmark_id` is `ON DELETE SET NULL` and the list keeps the id it built, so a
+delete leaves the chat and its card says the benchmark was deleted. A new list then builds a new
+benchmark, and its forks take the next name (`-fork-2`), since the earlier forks stay in My tasks.
+
+## Rules users see
+
+- A chat message can create a private benchmark and its forks, with no confirm button.
+- The list shows first, even when the first message is a complete brief.
+- A build writes the last shown list exactly; any change needs a new list and another go.
+- The agent picks public catalog tasks only, for admins too.
+- A task failing admission is never picked. A task naming a required key is picked only after the user
+  accepts that, which the skill asks and no server check enforces.
+- Builder chats keep their own history apart from Task QA, keyed by plugin in the session list and the
+  browser's last-conversation pointer. Every lane's harness behaves the same, since none of this reads
+  the lane.
+
+The skill's questions and the goal's link are in `packages/plugins/benchmark-builder/`. The closing link
+sets `leaderboard_sort`; results stay per run group.
