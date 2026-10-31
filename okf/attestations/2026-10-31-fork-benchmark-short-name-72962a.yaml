@@ -1,0 +1,21 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/fork-benchmark-short-name"
+  at: "2026-10-31T21:39:53Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph against benchmarkColumn in web/src/components/task-set-table.tsx and the source_benchmark field in services/task_reads.py, and compared all 258 rows of a live custom benchmark with the API. The rest of the note was not re-read."
+  details: "Benchmark column shows the part of org/name after the slash; the API keeps the full name."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fork-benchmark-short-name"
+  at: "2026-10-31T21:39:54Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched both bodies for source_benchmark, sourceBenchmark, benchmarkColumn and 'Benchmark column' and found none, so neither restates the changed sentence. These notes were not re-read."
+  details: "Named only because they depend on custom-benchmarks.md, whose Benchmark column paragraph changed."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/fork-benchmark-short-name"
+  at: "2026-10-31T21:39:54Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched both bodies for source_benchmark, sourceBenchmark, benchmarkColumn and 'Benchmark column' and found none, so neither restates the changed sentence. These notes were not re-read."
+  details: "Named only because they depend on custom-benchmarks.md, whose Benchmark column paragraph changed."
