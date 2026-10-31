@@ -109,6 +109,8 @@ def transcript() -> str:
     return "\n\n".join(f"{turn['role']}: {turn['text']}" for turn in history)
 
 
+# Review (PR 1337): a question that reaches a need and one that fishes for it look the same
+# in code, so the prompt's rule stands and the `discovery` judge reads the question.
 def user_prompt(message: str) -> str:
     """Everything the simulated user knows, and the new message to answer."""
     user = CONFIG["user"]

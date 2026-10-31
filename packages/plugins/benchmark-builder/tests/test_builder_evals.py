@@ -588,6 +588,15 @@ def test_the_conversation_keeps_a_long_call_whole() -> None:
     assert "x" * 3000 in finish.conversation([call])
 
 
+def test_every_generated_case_can_be_graded(tasks: Path) -> None:
+    """Each case's own file reaches every check, a case with no constraints among them."""
+    for folder in _folders(tasks):
+        case = json.loads((folder / "tests" / "case.json").read_text())
+        for name, check in checks.CHECKS.items():
+            score, why = check(PERFECT, _state(), case)
+            assert 0.0 <= score <= 1.0, (folder.name, name, why)
+
+
 def test_kept_members_count_as_shown() -> None:
     """A later list's kept members were on the list the user accepted."""
     assert _check("shown_equals_written", PERFECT, _state(keep=(OWN,))) == 1.0

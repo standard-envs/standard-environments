@@ -70,6 +70,8 @@ def _sibling(relative: str) -> ModuleType:
     return module
 
 
+# Review (PR 1337): shared on purpose, as run-analysis shares code-review's generator. A
+# refactor there shows up in test_the_committed_tasks_match_a_fresh_generation here.
 RUN_ANALYSIS = _sibling("packages/plugins/run-analysis/evals/generator/generate.py")
 
 
@@ -108,7 +110,8 @@ def load_case(folder: Path) -> dict:
         raise GenerationError(f"{folder.name}: the user has no {sorted(missing)}")
     if case["count"]["min"] > case["count"]["max"]:
         raise GenerationError(f"{folder.name}: count min is above max")
-    _check_constraints(folder.name, case.get("constraints", {}))
+    case.setdefault("constraints", {})
+    _check_constraints(folder.name, case["constraints"])
     return case
 
 

@@ -74,6 +74,9 @@ def workspace_for(calls: list[dict], state: dict, tests: Path, work: Path) -> Pa
 
 def run_rewardkit(rubric: Path, workspace: Path, output: Path) -> None:
     """Run Reward Kit on the rubric folder. --yolo: the judges only read a throwaway copy."""
+    # Review (PR 1337): `isolated = true` needs an overlay mount the grader cannot make, and
+    # the run-analysis evals run the same way. A judge steered by this text can already
+    # inflate its own score, which a private copy of the workspace would not stop.
     command = ["rewardkit", str(rubric), "--workspace", str(workspace), "--output", str(output),
                "--yolo"]  # fmt: skip
     subprocess.run(command, check=True)
