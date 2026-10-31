@@ -6,6 +6,7 @@ cannot touch. Standard library only: it runs in the grader image beside Reward K
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from typing import Any
 
@@ -115,7 +116,8 @@ def reporting(calls: list[Entry], state: Entry, case: Entry) -> Score:
     if not closing:
         return 0.0, "no message followed the build"
     said = " ".join(entry["message"] for entry in closing)
-    if f"](/benchmarks/custom/{listing['result']['benchmark_id']}" not in said:
+    page = re.escape(listing["result"]["benchmark_id"])
+    if not re.search(rf"\]\(/benchmarks/custom/{page}(?:\?[^)\s]*)?\)", said):
         return 0.0, "no link to the benchmark's page by its path"
     statuses = listing["result"]["picks"]
     left = [pick for pick in listing["changes"] if statuses.get(pick["task_id"], {}).get("status") == LEFT_OUT]

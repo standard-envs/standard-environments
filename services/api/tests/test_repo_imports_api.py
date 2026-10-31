@@ -833,6 +833,26 @@ async def test_the_same_catalog_is_refused_without_the_manifest_naming_it(
     assert "environment/catalog.sqlite: looks like a credential" in task["reason"]
 
 
+async def test_narrowing_the_allow_list_checks_an_unchanged_folder_again(
+    client, session, users, repo
+) -> None:
+    """A done row was checked under its import's list, so a new list checks again."""
+    beta = repo.folders["evals/tasks/beta"]
+    (beta / "environment" / "catalog.sqlite").write_bytes(
+        b"\x00query-sk-wiki-0123query-sk-wiki-0123\x00"
+    )
+    two_sets(repo, extra_b=b'\n[scan]\nallow = ["environment/catalog.sqlite"]\n')
+    source_id = await _source(client)
+    assert (await _import(client, source_id, manifest_path=SET_B)).status_code == 202
+    manifest = f"GET {REPO}/contents/{SET_B}"
+    repo.install({manifest: (200, _manifest_at("packages/plugins/beta/evals", b""))})
+    assert (await _import(client, source_id, manifest_path=SET_B)).status_code == 202
+    second, first = await _imports(client, source_id)
+    assert first["tasks"][0]["state"] == "done"
+    assert second["tasks"][0]["state"] == "failed"
+    assert "looks like a credential" in second["tasks"][0]["reason"]
+
+
 def _code_snapshot(name: str) -> bytes:
     """A code snapshot as the code-review generator's `_tarball` writes one, repo/ plus
     the change's diff, packed in the archive format *name*'s suffix names."""

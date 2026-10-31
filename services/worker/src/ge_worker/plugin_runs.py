@@ -407,6 +407,9 @@ class PluginRunActivities:
                 )
             secret_ref = credential.secret_ref
             provider, kind = credential.provider, credential.kind
+            # Review (PR 1349): stamped before the launch, as `resolve_for_run` stamps a
+            # job's key before its run starts. "Last used" means last read for a launch,
+            # so a launch that fails after this still counts, on every path alike.
             credential.last_used_at = datetime.now(UTC)
             order_fields: dict[str, Any] = {
                 "analysis_id": analysis.analysis_id,

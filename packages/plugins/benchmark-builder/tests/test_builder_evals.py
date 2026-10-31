@@ -668,6 +668,15 @@ def test_a_closing_link_to_a_made_up_host_scores_zero_on_reporting() -> None:
     assert _check("reporting", [*PERFECT[:3], _ask(4, message=wrote)]) == 0.0
 
 
+def test_a_closing_link_past_the_id_scores_zero_on_reporting() -> None:
+    """Text after the id names a page that does not exist; a sort query is fine."""
+    broken = f"[Open it](/benchmarks/custom/{BENCHMARK}oops)"
+    fine = f"[Open it](/benchmarks/custom/{BENCHMARK}?leaderboard_sort=completion:asc)"
+
+    assert _check("reporting", [*PERFECT[:3], _ask(4, message=broken)]) == 0.0
+    assert _check("reporting", [*PERFECT[:3], _ask(4, message=fine)]) == 1.0
+
+
 def test_silence_after_a_build_scores_zero_on_reporting() -> None:
     """A build with no message after it told the user nothing."""
     assert _check("reporting", PERFECT[:3]) == 0.0

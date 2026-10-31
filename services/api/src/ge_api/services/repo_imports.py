@@ -280,7 +280,9 @@ async def start_import(
             f"no folder under {root}/ holds a task.toml at {report.commit[:7]}{why}"
         )
     evidence = manifest.gate.evidence if manifest else DEFAULT_GATE_EVIDENCE
-    # Trust was judged on one gate file, so a reused row must have been read with it.
+    allow = manifest.scan.allow if manifest else []
+    # Trust was judged on one gate file and the credential check on one allow list, so
+    # a reused row must have been read with both.
     earlier = {
         (row.path, row.tree_sha): row
         for row in await session.scalars(
@@ -289,6 +291,7 @@ async def start_import(
             .where(
                 RepoImport.source_id == source.source_id,
                 RepoImport.gate_evidence == evidence,
+                RepoImport.allow_globs == allow,
                 RepoImportTask.state == "done",
             )
             .order_by(RepoImport.created_at)
@@ -301,7 +304,7 @@ async def start_import(
         # The clock, not the transaction's `now()`: imports order by when each began.
         created_at=datetime.now(UTC),
         gate_evidence=evidence,
-        allow_globs=manifest.scan.allow if manifest else [],
+        allow_globs=allow,
     )
     await _supersede_stale(session, source.source_id)
     try:
@@ -744,6 +747,8 @@ async def read_folder(
         streamed = await store_listed_bundle(storage, entries, flagged=flagged)
         # A finding on a path `[scan] allow` does not name refuses the folder; it reads
         # the owner's own repository, so an archive a task holds is not one.
+        # Review (PR 1349): a writer can allow `**`, as `ge push --allow '**'` can. The
+        # scan catches mistakes, and naming a path in `ge.toml` says it was checked.
         await check_upload_secrets(
             storage, streamed, allow=source.allow, archives=False
         )
