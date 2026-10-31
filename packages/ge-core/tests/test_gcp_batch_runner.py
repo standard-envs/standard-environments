@@ -6443,7 +6443,7 @@ async def test_preparation_pause_survives_restart_without_spending_placement_bud
 
 async def test_a_hop_waiting_on_its_runner_image_joins_the_held_sweep(tmp_path):
     """A hop keeps the cancelled job's name, but no Batch job is left to send an event,
-    so only `placement_held` brings it back. Production: cbd87596 slept from 5:14 AM."""
+    so only `placement_held` brings it back."""
     from ge_core.runner_images import (
         RunnerPreparationPending,
         runner_launch_preparation,

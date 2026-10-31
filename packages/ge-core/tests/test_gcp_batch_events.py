@@ -80,7 +80,7 @@ async def test_a_running_job_waits_only_for_its_event(tmp_path: Path) -> None:
 
 async def test_a_hop_held_by_global_quota_joins_the_held_sweep(tmp_path: Path) -> None:
     """A hop keeps its ended job's name; quota returning sends no event, so the sweep
-    must retry it. Red before: it waited out its ceiling with quota already back."""
+    must retry it."""
     h = Harness(
         tmp_path,
         settings=batch_settings(
