@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import AsyncIterator
 from dataclasses import replace
 from typing import Annotated
@@ -23,6 +24,8 @@ from ge_api.deps import (
     ModelCatalogs,
     Storage,
     UploadSlot,
+    WorkflowCanceller,
+    WorkflowCancellerDep,
     analysis_delete_slot,
 )
 from ge_api.plugin_run_files import PluginRunFiles
@@ -70,8 +73,10 @@ from ge_api.services.task_tree import (
 )
 from ge_core.bundle import MAX_BUNDLE_DECOMPRESSED_BYTES
 from ge_core.ports.identity import Principal, Role
+from ge_core.run_plugins import plugin_run_workflow_id
 from ge_core.storage_stream import TooLarge
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/analyses", tags=["datasets"])
 #: The detail and file routes under their first name, kept for readers of #783.
 legacy_router = APIRouter(prefix="/round-analyses", tags=["datasets"])
@@ -554,18 +559,40 @@ async def list_analysis_files(
     )
 
 
+async def _cancel(
+    session: DbSession,
+    row: Analysis,
+    principal: Principal,
+    cancel_workflow: WorkflowCanceller,
+) -> None:
+    """Mark *row* cancelled, then tell its workflow so a long stage stops now."""
+    try:
+        await cancel_plugin_run(session, row, principal)
+    except PluginRunRefused as exc:
+        raise _refused(exc) from exc
+    await session.commit()
+    try:
+        await cancel_workflow(workflow_id=plugin_run_workflow_id(row.analysis_id))
+    except Exception:  # noqa: BLE001 -- the row is the record; the next step reads it
+        logger.warning(
+            "could not reach the workflow of cancelled run %s",
+            row.analysis_id,
+            exc_info=True,
+        )
+
+
 @router.post("/{analysis_id}/operator-cancel", status_code=202)
 async def operator_cancel_analysis(
-    principal: Admin, session: DbSession, analysis_id: UUID
+    principal: Admin,
+    session: DbSession,
+    cancel_workflow: WorkflowCancellerDep,
+    analysis_id: UUID,
 ) -> dict[str, bool]:
     """Let operators stop spending without disclosing private analysis metadata."""
     row = await session.get(Analysis, analysis_id)
     if row is None:
         raise HTTPException(404, "no analysis")
-    try:
-        await cancel_plugin_run(session, row, principal)
-    except PluginRunRefused as exc:
-        raise _refused(exc) from exc
+    await _cancel(session, row, principal, cancel_workflow)
     return {"accepted": True}
 
 
@@ -576,14 +603,14 @@ async def operator_cancel_analysis(
     summary="Cancel the plugin run writing an analysis",
 )
 async def cancel_analysis(
-    principal: CurrentUser, session: DbSession, analysis_id: UUID
+    principal: CurrentUser,
+    session: DbSession,
+    cancel_workflow: WorkflowCancellerDep,
+    analysis_id: UUID,
 ) -> AnalysisRead:
     """Stop the run and its machine; the analysis is filed as cancelled."""
     row, facts = await _analysis(session, analysis_id, principal)
-    try:
-        await cancel_plugin_run(session, row, principal)
-    except PluginRunRefused as exc:
-        raise _refused(exc) from exc
+    await _cancel(session, row, principal, cancel_workflow)
     # The facts were read before the cancel; the analysis can no longer be cancelled.
     facts = replace(
         facts,

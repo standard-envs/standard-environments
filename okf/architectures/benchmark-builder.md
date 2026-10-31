@@ -135,4 +135,5 @@ tab.
   the lane.
 
 The skill's questions and the goal's link are in `packages/plugins/benchmark-builder/`. The closing link
-sets `leaderboard_sort`; results stay per run group.
+starts at the path, since the agent does not know the site's address, and sets `leaderboard_sort`; results
+stay per run group. The card is the only copy of the list, so the agent does not retype it in its message.

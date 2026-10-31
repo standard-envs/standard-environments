@@ -32,9 +32,9 @@ def dimensions(rubric: Path) -> list[str]:
     return sorted(p.name for p in rubric.iterdir() if (p / "judge.toml").is_file())
 
 
-def conversation(calls: list[dict]) -> str:
-    """What the agent and the user said, with each tool call in its place."""
-    lines = []
+def conversation(opening: str, calls: list[dict]) -> str:
+    """What the user opened with, then what each side said, with each tool call in its place."""
+    lines = [f"**User:** {opening}", ""]
     for entry in calls:
         if entry["kind"] == "ask_user":
             lines += [f"**Agent:** {entry['message']}", "", f"**User:** {entry['reply']}", ""]
@@ -61,12 +61,12 @@ def final_list(state: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
-def workspace_for(calls: list[dict], state: dict, tests: Path, work: Path) -> Path:
+def workspace_for(calls: list[dict], state: dict, case: dict, tests: Path, work: Path) -> Path:
     """A fresh judge workspace: the conversation, the final list and the hidden brief."""
     workspace = work / "workspace"
     shutil.rmtree(workspace, ignore_errors=True)
     workspace.mkdir(parents=True)
-    (workspace / "conversation.md").write_text(conversation(calls), encoding="utf-8")
+    (workspace / "conversation.md").write_text(conversation(case["opening"], calls), encoding="utf-8")
     (workspace / "list.md").write_text(final_list(state), encoding="utf-8")
     shutil.copyfile(tests / "key" / BRIEF, workspace / BRIEF)
     return workspace
@@ -126,7 +126,7 @@ def finish(artifacts: Path, tests: Path, out: Path, work: Path,
         return 0
     case = json.loads((tests / CASE).read_text(encoding="utf-8"))
     checked = {name: check(calls, state, case) for name, check in CHECKS.items()}
-    workspace = workspace_for(calls, state, tests, work)
+    workspace = workspace_for(calls, state, case, tests, work)
     output = work / "reward.json"
     try:
         judge(tests / "rubric", workspace, output)

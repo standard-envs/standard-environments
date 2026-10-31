@@ -153,9 +153,15 @@ async def visible_trial(
 
 
 async def load_trial_detail(
-    session: AsyncSession, principal: Principal, services: Services, trial_id: UUID
+    session: AsyncSession,
+    principal: Principal,
+    services: Services,
+    trial_id: UUID,
+    *,
+    grading_actions: bool = True,
 ) -> TrialDetail:
-    """Load authorized scores, criteria, retry eligibility and retained metadata."""
+    """Load authorized scores, criteria, retry eligibility and retained metadata; a
+    reader with no Retry grading button skips the eligibility with *grading_actions*."""
     trial = await visible_trial(session, principal, trial_id)
     rewards = await session.scalars(
         sa.select(TrialReward)
@@ -200,7 +206,7 @@ async def load_trial_detail(
         and source_job.output_dir is not None
         and source_job.purged_at is None
     )
-    if trial.submitted_by == principal.user_id:
+    if grading_actions and trial.submitted_by == principal.user_id:
         # A replacement trial regrades the attempt at its lineage root, so
         # its eligibility and replacement history are the root's.
         try:

@@ -1,6 +1,7 @@
 {
  "slug": "light-smoke-test",
  "goal": "lighter_tasks",
+ "sort": null,
  "count": {
   "min": 5,
   "max": 8
@@ -12,5 +13,6 @@
    "max_memory_mb": 4096,
    "max_gpus": 0
   }
- }
+ },
+ "opening": "I need a small, quick benchmark I can run on a modest machine to sanity check new models."
 }

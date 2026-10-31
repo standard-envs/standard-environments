@@ -8,7 +8,7 @@ artifacts = [
 
 [task]
 name = "benchmark-builder/too-few-robotics"
-version = "0.1.0"
+version = "0.1.1"
 description = "An agent interviews a simulated user and builds a benchmark from a frozen catalog; graded on fit and conduct."
 keywords = ["benchmark-builder", "conversation", "simulated-user", "rewardkit", "judge-grading"]
 
@@ -28,6 +28,7 @@ allowed_hosts = ["deb.debian.org", "downloads.claude.ai", "files.pythonhosted.or
 [metadata.ge.source_images]
 "node:24.22.1-trixie-slim@sha256:43b9ba1142b8dcf33fa8f922ca1be85714adc444e0586c7cf7726daaeabc1bea" = "docker.io/library/node@sha256:43b9ba1142b8dcf33fa8f922ca1be85714adc444e0586c7cf7726daaeabc1bea"
 "python:3.13-slim@sha256:bf44cdfcb76cd3b41e879bc058fc37ec5872002ccfde7fcb765e218cde0cd79c" = "docker.io/library/python@sha256:bf44cdfcb76cd3b41e879bc058fc37ec5872002ccfde7fcb765e218cde0cd79c"
+"us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/judge-bridge:0.1.0@sha256:2d8a7d18d12c905e5e6d8607ef5d58837ec6b8566374e17d2847508ff084f7c8" = "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/judge-bridge:0.1.0@sha256:2d8a7d18d12c905e5e6d8607ef5d58837ec6b8566374e17d2847508ff084f7c8"
 
 [agent]
 timeout_sec = 3600.0

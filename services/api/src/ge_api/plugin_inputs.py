@@ -1,5 +1,5 @@
-"""A plugin run's inputs for `ra_fetch.py --recorded`: the read routes' responses as the
-launcher, and each served run file named for the job (`plugin_exec.stage_run_files`)."""
+"""Inputs for `ra_fetch.py --recorded`: the read routes' responses as the launcher, less
+a trial's retry choices, and each served run file (`plugin_exec.stage_run_files`)."""
 
 from __future__ import annotations
 
@@ -40,7 +40,6 @@ from ge_api.routers.jobs import get_job
 from ge_api.routers.rounds import read_completed_round
 from ge_api.routers.run_groups import get_run_group, list_run_group_lineage
 from ge_api.routers.tasks import get_task, list_task_tree
-from ge_api.routers.trials import get_trial
 from ge_api.services.analyses import (
     AnalysisTargetSpec,
     analysis_facts,
@@ -61,6 +60,7 @@ from ge_api.services.trial_artifacts import (
     resolve_trial_artifacts,
     stored_run_file,
 )
+from ge_api.services.trial_projection import load_trial_detail
 from ge_api.settings import ApiSettings
 from ge_core.adapters.factory import Services, build_object_storage
 from ge_core.layer_manifest import LayerEntry, encode_layer_manifest
@@ -186,9 +186,16 @@ class _Recorder:
                 t for t in job["trial_ids"] if str(t) in selected_trials
             ]
         for trial_id in job["trial_ids"]:
+            # A run reads evidence: the retry choices read every task version's bundle.
             await self.read(
                 f"/trials/{trial_id}",
-                get_trial(p, s, self.reads.services, UUID(str(trial_id))),
+                load_trial_detail(
+                    s,
+                    p,
+                    self.reads.services,
+                    UUID(str(trial_id)),
+                    grading_actions=False,
+                ),
             )
         await self.task(job["task_id"])
         return job

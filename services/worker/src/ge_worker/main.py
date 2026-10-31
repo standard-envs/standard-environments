@@ -44,7 +44,7 @@ from ge_api.temporal_client import WORKFLOW_RUNNER, connect_temporal
 from ge_core.adapters.factory import build_services
 from ge_core.config import TemporalSettings, get_settings
 from ge_core.lanes import host_task_queue
-from ge_core.process_logging import configure_process_logging
+from ge_core.process_logging import configure_process_logging, start_cpu_line
 from ge_core.runner_code import CodeBundleUnavailable, process_wheels
 from ge_core.runner_contract import worker_runner_contract_digest
 from ge_worker.activities import (
@@ -99,9 +99,11 @@ async def run() -> None:
     # Temporal already counts this process's activities lost after the same silence.
     watchdog = LoopWatchdog(settings.activity_heartbeat_seconds)
     watchdog.start()
+    cpu_line = start_cpu_line()
     try:
         await serve(settings)
     finally:
+        cpu_line.set()
         watchdog.stop()
 
 

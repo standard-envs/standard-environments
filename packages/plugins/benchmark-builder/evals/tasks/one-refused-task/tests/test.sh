@@ -26,4 +26,4 @@ fi
   || printf 'sandbox_mode = "danger-full-access"\napproval_policy = "never"\n' > "$CODEX_HOME/config.toml"
 
 . /tests/judge_prelude.sh
-exec python3 /tests/finish.py --artifacts /logs/artifacts --tests /tests --out /logs/verifier --work /grade
+exec python3 /tests/finish.py --artifacts /var/world --tests /tests --out /logs/verifier --work /grade

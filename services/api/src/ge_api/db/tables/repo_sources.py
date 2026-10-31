@@ -123,6 +123,10 @@ class RepoImport(Base):
     review_settings: Mapped[dict[str, Any] | None] = mapped_column(
         JSONB(none_as_null=True)
     )
+    #: The `[scan] allow` globs in `ge.toml` at that commit.
+    allow_globs: Mapped[list[str]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default="[]"
+    )
     state: Mapped[str] = mapped_column(
         sa.Text, nullable=False, default="running", server_default="running"
     )

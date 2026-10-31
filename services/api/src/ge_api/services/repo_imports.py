@@ -282,7 +282,9 @@ async def start_import(
             f"no folder under {root}/ holds a task.toml at {report.commit[:7]}{why}"
         )
     evidence = manifest.gate.evidence if manifest else DEFAULT_GATE_EVIDENCE
-    # Trust was judged on one gate file, so a reused row must have been read with it.
+    allow = manifest.scan.allow if manifest else []
+    # Trust was judged on one gate file and the credential check on one allow list, so
+    # a reused row must have been read with both.
     earlier = {
         (row.path, row.tree_sha): (row, task)
         for row, task in await session.execute(
@@ -292,6 +294,7 @@ async def start_import(
             .where(
                 RepoImport.source_id == source.source_id,
                 RepoImport.gate_evidence == evidence,
+                RepoImport.allow_globs == allow,
                 RepoImportTask.state == "done",
                 Task.review_metadata.is_not(None),
             )
@@ -309,6 +312,7 @@ async def start_import(
         review_settings=(
             manifest.review.normalized_json() if manifest and manifest.review else None
         ),
+        allow_globs=allow,
     )
     await _supersede_stale(session, source.source_id)
     try:
@@ -441,6 +445,7 @@ class _Source:
     commit_sha: str
     gate_evidence: str
     review_settings: ReviewSettings | None = None
+    allow: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -475,6 +480,7 @@ async def _running_source(session: AsyncSession, import_id: UUID) -> _Source | N
         review_settings=ReviewSettings.model_validate(imported.review_settings)
         if imported.review_settings is not None
         else None,
+        allow=tuple(imported.allow_globs),
     )
 
 
@@ -762,9 +768,13 @@ async def read_folder(
         flagged = await _flags(session, storage, entries, key_prefix)
         await _archives_exist(storage, pointed)
         streamed = await store_listed_bundle(storage, entries, flagged=flagged)
-        # An import carries no `allow` globs, so any finding refuses the folder; it
-        # reads the owner's own repository, so an archive a task holds is not one.
-        await check_upload_secrets(storage, streamed, archives=False)
+        # A finding whose path `[scan] allow` does not name refuses the folder. This
+        # reads the owner's own repository, so an archive a task holds is no finding.
+        # Review (PR 1349): a writer can allow `**`, as `ge push --allow '**'` can. The
+        # scan catches mistakes, and naming a path in `ge.toml` says it was checked.
+        await check_upload_secrets(
+            storage, streamed, allow=source.allow, archives=False
+        )
         prepared = await prepare_stored_bundle(
             storage,
             streamed.manifest.digest,

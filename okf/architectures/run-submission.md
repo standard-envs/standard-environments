@@ -1713,7 +1713,7 @@ and counts every extended header against the unpacked-byte limit, never in the r
 The server opens no archive the task holds. Each `.tar`, `.tar.gz`, `.tgz`, `.tar.bz2`,
 `.tar.xz` or `.zip` is one finding ("nested archive not scanned on the server; scan locally
 with ge push or allow it"), which the glob `X!*` allows along with everything in X, so a task
-holding `environment/repo.tar.gz` pushes with `--allow 'environment/repo.tar.gz!*'`. A repository import, which reads the owner's own repository and sends no globs, does not count an archive as a finding (`check_upload_secrets(archives=False)`, `repo-imports.md`). `ge push`
+holding `environment/repo.tar.gz` pushes with `--allow 'environment/repo.tar.gz!*'`. A repository import, which reads the owner's own repository and passes only its `ge.toml`'s `[scan] allow` globs, does not count an archive as a finding (`check_upload_secrets(archives=False)`, `repo-imports.md`). `ge push`
 opens nested archives on the author's machine, under one budget per shipped archive (512 MiB,
 100,000 members, 3 levels, 120 seconds, with skipped members, headers, zip directories and
 each archive opened charged) and parsing bounds: zip directories counted and capped at 64 MiB,
@@ -3127,7 +3127,7 @@ the admin's own sign-in or API key for that CLI's provider; gateway and OpenRout
 are refused with the reason. `POST /analyses/launch` checks the settings, the credential's
 health, a live probe and the model against its catalog, then queues an analysis (status
 `queued`, no execution). A second launch of the same plugin on the same target while one is
-queued returns it. Cancel marks the analysis `cancelled`.
+queued returns it. Cancel marks the analysis `cancelled` and then cancels its workflow, so a running stage stops at its next heartbeat.
 
 Run-analysis 0.4 accepts comparison targets through `analysis_ids` and a member
 `baseline_analysis_id`. `analysis_sources` retains exact membership; queued launch

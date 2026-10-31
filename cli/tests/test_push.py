@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import shutil
 import stat
 import tarfile
 from pathlib import Path
@@ -373,6 +374,17 @@ def test_push_follows_the_next_start_cursor_across_target_pages(tmp_path, monkey
         f"/api/ge/uploads/s1/files/{ordinal}" for ordinal in range(5)
     ]
     assert [r.url.path for r in seen] == ["/api/ge/uploads/s1/finalize"]
+
+
+def test_a_structure_refusal_names_what_is_missing(tmp_path, monkeypatch, login):
+    """`refused: missing` alone leaves an author to read the checker's source."""
+    task = make_task(tmp_path / "t", "acme/t")
+    shutil.rmtree(task / "solution")
+    seen = mock_platform(monkeypatch, lambda request: httpx.Response(500))
+    result = runner.invoke(app, ["push", str(task)])
+    assert result.exit_code == 1
+    assert not seen
+    assert "dir solution/: missing" in result.output
 
 
 def test_push_refuses_a_task_with_a_secret_and_uploads_the_rest(

@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import os
 import sys
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import pytest
 
@@ -146,3 +146,75 @@ def test_decoding_twice_the_tree_takes_twice_the_work() -> None:
     """A scan per directory made one 82,000-entry tree take 30 s, so three pegged the
     worker; counted calls, so this holds on any machine."""
     assert _decode_calls(400) < 2.5 * _decode_calls(200)
+
+
+def test_a_decode_costs_a_few_calls_per_entry() -> None:
+    """Each manifest decode ran through `pathlib` twice per entry, the largest cost of
+    recording a run's trials; counted calls, so this holds on any machine."""
+    entries = 2 + 200 * 7
+    assert _decode_calls(200) < 60 * entries
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "a",
+        "a/b",
+        "a.b/c..d",
+        "...",
+        ".",
+        "..",
+        "",
+        "/",
+        "/a",
+        "//a",
+        "a/",
+        "a//b",
+        "./a",
+        "a/.",
+        "a/./b",
+        "a/../b",
+        "../a",
+        "a\\b",
+        " ",
+    ],
+)
+def test_a_path_is_judged_as_pathlib_judged_it(path: str) -> None:
+    """Stored manifests keep decoding and unsafe ones stay refused: the string check
+    gives the verdict `PurePosixPath` gave, the bare `.` included."""
+    parsed = PurePosixPath(path)
+    safe = (
+        bool(path)
+        and "\\" not in path
+        and not parsed.is_absolute()
+        and path == parsed.as_posix()
+        and not any(part in {"", ".", ".."} for part in parsed.parts)
+    )
+    entry = LayerEntry(path=path, directory=True)
+    if safe:
+        assert decode_layer_manifest(encode_layer_manifest([entry])) == (entry,)
+    else:
+        with pytest.raises(LayerManifestError):
+            encode_layer_manifest([entry])
+
+
+@pytest.mark.parametrize(
+    ("file", "nested", "refused"),
+    [
+        ("a", "a/b", True),
+        ("a/b", "a/b/c/d", True),
+        (".", "a", True),
+        ("a", "ab/c", False),
+        ("a/b", "a/c", False),
+    ],
+)
+def test_a_path_below_a_file_is_found_at_any_depth(
+    file: str, nested: str, refused: bool
+) -> None:
+    """Every folder above a path is checked, up to the root `.` `pathlib` also named."""
+    entries = [_file(file), _file(nested)]
+    if refused:
+        with pytest.raises(LayerManifestError, match="nested below a file"):
+            encode_layer_manifest(entries)
+    else:
+        assert decode_layer_manifest(encode_layer_manifest(entries))
