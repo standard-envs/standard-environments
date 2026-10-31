@@ -15,14 +15,12 @@ from ge_api.db.tables import (
     JobGatewayRoute,
     JobLogRedactionContext,
     JobSubmission,
-    Trial,
 )
 from ge_api.services import job_logs
 from ge_api.services.display_scrub import scrub_generation
 from ge_api.services.human_review_contract import ReviewArtifactError
 from ge_api.services.job_log_redaction import MAX_CONTEXTS, _revoked_context
-from ge_api.services.trial_artifacts import trial_traces_visible_to
-from ge_api.services.visibility import job_evidence_allowed
+from ge_api.services.visibility import job_evidence_allowed, readable_trial
 from ge_core.layer_manifest import digest_bytes
 from ge_core.ports.identity import Principal
 from ge_core.ports.secrets import SecretStore
@@ -109,10 +107,8 @@ async def _contributing_jobs(
     from ge_api.services.jobs import regrade_root_trial
 
     try:
-        trial = await session.scalar(
-            sa.select(Trial)
-            .where(Trial.trial_id == trial_id, trial_traces_visible_to(principal))
-            .execution_options(populate_existing=True)
+        trial = await readable_trial(
+            session, principal, trial_id, populate_existing=True
         )
         if trial is None or trial.job_id != job_id:
             raise ValueError("source association unavailable")
@@ -120,13 +116,8 @@ async def _contributing_jobs(
         if current is None:
             raise ValueError("source job unavailable")
         root_trial = await regrade_root_trial(session, trial)
-        root = await session.scalar(
-            sa.select(Trial)
-            .where(
-                Trial.trial_id == root_trial.trial_id,
-                trial_traces_visible_to(principal),
-            )
-            .execution_options(populate_existing=True)
+        root = await readable_trial(
+            session, principal, root_trial.trial_id, populate_existing=True
         )
         if root is None or root.job_id is None:
             raise ValueError("root evidence unavailable")
@@ -290,11 +281,7 @@ async def authorized_review_scrub_context(
     expected_job_id: UUID | None = None,
 ) -> ReviewScrubContext | None:
     """Authorize exact trial evidence before reading the submitting job's material."""
-    trial = await session.scalar(
-        sa.select(Trial).where(
-            Trial.trial_id == trial_id, trial_traces_visible_to(principal)
-        )
-    )
+    trial = await readable_trial(session, principal, trial_id)
     if trial is None:
         return None
     if trial.job_id is None or (

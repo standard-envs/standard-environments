@@ -114,12 +114,9 @@ def benchmark_evaluation_access(
     )
 
 
-def shared_job(principal: Principal, job_id: Any) -> sa.ColumnElement[bool]:
-    """Share pinned retries; a changed task version requires independent read access."""
-    # Review premise disproved: lineage is not evaluated per visible result row.
-    # Local EXPLAIN with 5,002 seed jobs, 500 descendants and 500 job reports
-    # kept Recursive Union and CTE Scan loops=1 for job and report reads.
-    initial = sa.union(
+def _shared_job_seeds(principal: Principal) -> sa.Subquery:
+    """Return the canonical legacy and attempt execution grants before lineage."""
+    return sa.union(
         sa.select(RunGroupJob.job_id, JobSubmission.task_id)
         .select_from(RunGroupJob)
         .join(JobSubmission, JobSubmission.job_id == RunGroupJob.job_id)
@@ -131,6 +128,20 @@ def shared_job(principal: Principal, job_id: Any) -> sa.ColumnElement[bool]:
         .join(RunGroup, RunGroup.group_id == RunGroupAttemptExecution.group_id)
         .where(shared_group(principal)),
     ).subquery()
+
+
+def directly_shared_job(principal: Principal, job_id: Any) -> sa.ColumnElement[bool]:
+    """Authorize jobs in the canonical shared execution seed without descendants."""
+    initial = _shared_job_seeds(principal)
+    return job_id.in_(sa.select(initial.c.job_id))
+
+
+def shared_job(principal: Principal, job_id: Any) -> sa.ColumnElement[bool]:
+    """Share pinned retries; a changed task version requires independent read access."""
+    # Review premise disproved: lineage is not evaluated per visible result row.
+    # Local EXPLAIN with 5,002 seed jobs, 500 descendants and 500 job reports
+    # kept Recursive Union and CTE Scan loops=1 for job and report reads.
+    initial = _shared_job_seeds(principal)
     lineage = sa.select(initial.c.job_id, initial.c.task_id).cte(recursive=True)
     child = aliased(JobSubmission)
     source_trial = aliased(Trial)

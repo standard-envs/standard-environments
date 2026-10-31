@@ -20,7 +20,7 @@ from ge_api.db.tables import (
     Trial,
 )
 from ge_api.db.tables.skill2env import Skill2EnvTaskOrigin
-from ge_api.services.benchmark_access import shared_job
+from ge_api.services.benchmark_access import directly_shared_job, shared_job
 from ge_api.services.task_access import (
     runnable_to as runnable_to,
 )
@@ -124,19 +124,46 @@ def _own_or_public(principal: Principal) -> tuple[sa.ColumnElement[bool], ...]:
     return Trial.submitted_by == principal.user_id, public_task_trial_clause()
 
 
-def trial_readable_to(principal: Principal) -> sa.ColumnElement[bool]:
-    """Authorize retained trial access independently of whether its job was purged."""
+def _trial_readable_to(principal: Principal, *, direct: bool) -> sa.ColumnElement[bool]:
+    """Compose retained evidence grants with canonical direct or inherited jobs."""
     allowed = trial_evidence_allowed(principal)
     if principal.is_admin:
         return allowed
+    shared = directly_shared_job if direct else shared_job
     return sa.and_(
         allowed,
         sa.or_(
             *_own_or_public(principal),
-            shared_job(principal, Trial.job_id),
+            shared(principal, Trial.job_id),
             grades_own_run(principal),
         ),
     )
+
+
+def trial_readable_to(principal: Principal) -> sa.ColumnElement[bool]:
+    """Authorize retained trial access independently of whether its job was purged."""
+    return _trial_readable_to(principal, direct=False)
+
+
+async def readable_trial(
+    session: AsyncSession,
+    principal: Principal,
+    trial_id: UUID,
+    *,
+    populate_existing: bool = False,
+) -> Trial | None:
+    """Read one atomically authorized row, falling back for inherited grants."""
+    query = (
+        sa.select(Trial)
+        .where(Trial.trial_id == trial_id)
+        .execution_options(populate_existing=populate_existing)
+    )
+    trial = await session.scalar(
+        query.where(_trial_readable_to(principal, direct=True))
+    )
+    if trial is not None:
+        return trial
+    return await session.scalar(query.where(trial_readable_to(principal)))
 
 
 def grades_own_run(principal: Principal) -> sa.Exists:
@@ -167,6 +194,51 @@ def trial_visible_to(principal: Principal) -> sa.ColumnElement[bool]:
     if principal.is_admin:
         return trial_readable_to(principal)
     return sa.and_(_unpurged(), trial_readable_to(principal))
+
+
+def _trial_directly_visible_to(principal: Principal) -> sa.ColumnElement[bool]:
+    """Keep the nonrecursive grant subset subject to the original purge rules."""
+    readable = _trial_readable_to(principal, direct=True)
+    return readable if principal.is_admin else sa.and_(_unpurged(), readable)
+
+
+async def trial_is_visible(
+    session: AsyncSession, principal: Principal, trial_id: UUID
+) -> bool:
+    """Check one visible trial with the original EXISTS fallback for inherited grants."""
+    if await session.scalar(
+        sa.select(
+            sa.exists().where(
+                Trial.trial_id == trial_id, _trial_directly_visible_to(principal)
+            )
+        )
+    ):
+        return True
+    return bool(
+        await session.scalar(
+            sa.select(
+                sa.exists().where(
+                    Trial.trial_id == trial_id, trial_visible_to(principal)
+                )
+            )
+        )
+    )
+
+
+async def visible_trial_ids(
+    session: AsyncSession, principal: Principal, trial_ids: set[UUID]
+) -> set[UUID]:
+    """Authorize the entire requested population in one sufficient or full snapshot."""
+    if not trial_ids:
+        return set()
+    query = sa.select(Trial.trial_id).where(Trial.trial_id.in_(trial_ids))
+    allowed = set(
+        await session.scalars(query.where(_trial_directly_visible_to(principal)))
+    )
+    if allowed == trial_ids:
+        return allowed
+    # A fallback must replace the whole snapshot: grants may change between reads.
+    return set(await session.scalars(query.where(trial_visible_to(principal))))
 
 
 def trial_plainly_visible_to(principal: Principal) -> sa.ColumnElement[bool]:

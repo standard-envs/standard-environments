@@ -31,7 +31,7 @@ from ge_api.db.tables.run_groups import (
 )
 from ge_api.services.benchmark_access import benchmark_grant
 from ge_api.services.run_groups import can_see_run_group
-from ge_api.services.visibility import trial_visible_to, visible_to
+from ge_api.services.visibility import visible_to, visible_trial_ids
 from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
 from ge_core.ports.secrets import SecretStore
@@ -273,13 +273,7 @@ async def _samples_allowed(
             .order_by(Trial.trial_id)
             .with_for_update(read=True)
         )
-    allowed = set(
-        await session.scalars(
-            sa.select(Trial.trial_id).where(
-                Trial.trial_id.in_(ids), trial_visible_to(principal)
-            )
-        )
-    )
+    allowed = await visible_trial_ids(session, principal, ids)
     if allowed != ids:
         raise HumanReviewNotFound("review evidence is unavailable")
 

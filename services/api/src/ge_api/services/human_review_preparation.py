@@ -54,7 +54,7 @@ from ge_api.services.human_review_artifacts import (
 )
 from ge_api.services.human_review_reads import read_human_review
 from ge_api.services.runs import config_agent_entries
-from ge_api.services.visibility import trial_visible_to
+from ge_api.services.visibility import trial_is_visible
 from ge_core.human_review import EffectiveHumanReview, ReviewDescriptor
 from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
@@ -123,13 +123,7 @@ async def _match_slot(
             "slot evidence does not identify one exact executed task version"
         )
     trial = matches[0]
-    if not await session.scalar(
-        sa.select(
-            sa.exists().where(
-                Trial.trial_id == trial.trial_id, trial_visible_to(principal)
-            )
-        )
-    ):
+    if not await trial_is_visible(session, principal, trial.trial_id):
         raise HumanReviewNotFound("review evidence is unavailable")
     from ge_api.services.human_review_credentials import authorized_review_scrub_context
 
