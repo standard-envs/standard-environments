@@ -105,7 +105,10 @@ if _KEY_POLICY.get("key_normalization") != _KEY_NORMALIZATION_CONTRACT:
 #: Order is load-bearing: `sk-ant-...` also matches the generic `sk-...`
 #: pattern, and the first match wins, so the more specific label survives.
 SHAPES: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
-    (shape["name"], re.compile(shape["pattern"])) for shape in _KEY_POLICY["shapes"]
+    # ASCII: a binary file decodes as latin-1, where a `\b` before a key would not fall
+    # after a byte that happens to read as a letter.
+    (shape["name"], re.compile(shape["pattern"], re.ASCII))
+    for shape in _KEY_POLICY["shapes"]
 )
 
 

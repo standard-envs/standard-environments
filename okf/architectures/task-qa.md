@@ -946,10 +946,15 @@ After opening, it measures the file size and checks the resulting metadata befor
 refusal closes the stream and named-object store.
 The agent selects staged files to read and cites their packet source IDs. Empty and large files
 remain in the inventory; empty `text` means content was not preloaded. Citation reads fetch a
-16,000-byte prefix on demand from the authorized source digest and report omitted bytes.
+64 KiB prefix on demand from the authorized source digest, scrub it, show its first 16,000
+bytes and report omitted bytes; the scrub reads past the cut so a key block it would split
+is still masked. Since 2026-10-31 a run file's source digest names the trial tree's raw object
+(#1320), so this scrub is what keeps a citation clean; a packet from before then points at text
+scrubbed once already, which a second scrub leaves unchanged.
 Missing objects and provider prefix-integrity failures return unavailable evidence (HTTP 409).
-Existing packets keep their stored excerpts. Full files still stage before agent launch;
-this change does not make cloud artifact downloads lazy.
+Existing packets keep their stored excerpts. Full files still stage before the agent starts,
+now in the job rather than the worker, so a large selection holds no worker CPU and cannot
+stall dispatch; the job's execution timeout gained the hour staging was allowed.
 Analyst trace files stream from their named objects into CAS. Oversized packets refuse staging.
 A selected analysis with no retained traces (an uploaded report, an older run, or no trace
 storage) stages its report alone and never refuses; the skill tells the refiner an absent

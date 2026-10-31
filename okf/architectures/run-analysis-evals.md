@@ -30,7 +30,7 @@ covers:
 A case is a folder under `evals/generator/cases/<slug>/` holding:
 
 - `case.toml`: the target (run group, round, jobs or comparison), an earlier analysis whose recommendations are staged, and the recorded analysis with the skill version that wrote it (`report_producer`);
-- `inputs.cas.toml`: a pointer to the files the app staged for that target, a layer manifest in the content store, by digest and prefix;
+- `inputs.cas.toml`: a pointer to the files the app staged for that target, a layer manifest in the content store, by digest and prefix (since 2026-10-31 a new snapshot's manifest lists run files for the job, so `snapshot.py` runs the job's own `stage_run_files` when it fetches them);
 - `scan.json`: what those files hold that the grader needs, namely the hidden judge criteria found in each `reward-details.json`, whether any trial is multi-step, and the integrity digest of a declared input;
 - `plan.json`: the skill's own plan for those files (`ra_plan.py` after the app's fetch, and `ra_previous.py` when recommendations are staged): its capability groups, its `helpers` (each a brief and the groups whose reports it writes) and its agent counts, `helper_agents + master_agents` with no master for one job. A comparison records one agent. It names the skill version that planned it (`plan_producer`) and the inputs manifest it was planned from (`plan_inputs`), and generation stops on a plan from another version or other inputs, since the steps follow this plan while a trial runs the live one;
 - optionally `criteria.toml`: the owner's notes on what the recorded report got wrong, as rows in the shared rubric's schema plus a `source` (note, date, analysis). The owner writes or confirms every row; an agent never adds one;

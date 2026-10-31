@@ -44,7 +44,7 @@ from ge_api.settings import get_api_settings
 from ge_core.adapters.factory import build_services
 from ge_core.bundle import skill_reference_parts
 from ge_core.layer_manifest import decode_layer_manifest, read_layer_manifest
-from ge_core.plugin_exec import staged_input_digest
+from ge_core.plugin_exec import stage_run_files, staged_input_digest
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.storage import ObjectStorage
 from ge_core.run_plugins import Plugin, copy_skill, plugin, plugins_root
@@ -232,7 +232,6 @@ async def _write_files(storage: ObjectStorage, manifest_digest: str, prefix: str
     partial = out.with_name(out.name + ".partial")
     shutil.rmtree(partial, ignore_errors=True)
     partial.mkdir(parents=True)
-    total = 0
     for entry in files:
         assert entry.digest is not None and entry.size is not None
         target = destination(partial, prefix, entry.path)
@@ -240,10 +239,12 @@ async def _write_files(storage: ObjectStorage, manifest_digest: str, prefix: str
         reader = await asyncio.to_thread(storage.open_reader, entry.digest, expected_size=entry.size)
         with reader, target.open("wb") as written:
             await asyncio.to_thread(shutil.copyfileobj, reader, written)
-        total += entry.size
+    # The job's own step: a new snapshot lists its run files, an older pointer holds them.
+    await stage_run_files(storage, partial)
+    placed = [path for path in partial.rglob("*") if path.is_file()]
     shutil.rmtree(out, ignore_errors=True)
     partial.rename(out)
-    return len(files), total
+    return len(placed), sum(path.stat().st_size for path in out.rglob("*") if path.is_file())
 
 
 async def _write_tar(storage: ObjectStorage, manifest_digest: str, prefix: str, out: Path) -> tuple[int, int]:

@@ -1,5 +1,7 @@
 """Immutable skill bundles, reviewed evaluation and private adoption."""
 
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
 import pytest
@@ -16,7 +18,7 @@ from ge_api.services.task_tree import read_manifest
 from ge_api.testing import as_user
 from ge_core.layer_manifest import LayerEntry, encode_layer_manifest
 from ge_core.ports.identity import Principal, Role
-from ge_core.skill_refinement import Packet, content_digest
+from ge_core.skill_refinement import Packet, Source, content_digest
 
 
 async def collected(client, session, storage, base, query=""):
@@ -4159,3 +4161,54 @@ async def test_grader_files_count_toward_the_packet_cap(
             row,
             service.plugins_root(),
         )
+
+
+#: A key as a run's own files hold one, and a key block long enough to matter.
+LEAKED = "sk-proj-" + "A1b2C3d4E5f6G7h8" * 4
+PEM = (
+    "-----BEGIN RSA PRIVATE KEY-----\n"
+    + "MIIEowIBAAKCAQEAu1SU1LfVLPHCozMxH2Mo4lgOEePzNm0tRgeLezV6ffAt0gun\n" * 40
+    + "-----END RSA PRIVATE KEY-----\n"
+)
+
+
+async def _cited(storage, body: bytes, monkeypatch) -> dict:  # noqa: ANN001
+    """The excerpt a citation of raw stored *body* shows."""
+    stored = await storage.put_bytes(body)
+    source = Source(
+        id="s1",
+        kind="benchmark_execution",
+        digest=stored.digest,
+        path="files/t1/trial/agent/log.txt",
+        locator="full file staged at this path; read before citing",
+        text="",
+        omitted_bytes=len(body),
+    )
+    packet = SimpleNamespace(sources=[source])
+    monkeypatch.setattr(service, "read_packet", AsyncMock(return_value=packet))
+    row = SimpleNamespace(packet_digest="sha256:" + "0" * 64)
+    return await service.source_excerpt(storage, row, "s1")
+
+
+async def test_a_citation_masks_a_secret_in_a_raw_stored_file(
+    bundle_storage, monkeypatch
+) -> None:
+    """Sources name a tree's raw object now, so the route scrubs what it shows."""
+    shown = await _cited(bundle_storage, f"key {LEAKED}\n".encode(), monkeypatch)
+
+    assert LEAKED not in shown["text"]
+    assert shown["text"].startswith("key ")
+    assert shown["omitted_bytes"] == 0
+
+
+async def test_a_citation_masks_a_key_block_across_the_excerpt_cut(
+    bundle_storage, monkeypatch
+) -> None:
+    """The scrub sees past the cut, or a block it splits would keep its first half."""
+    body = ("x" * 15_000 + "\n" + PEM + "after\n").encode()
+
+    shown = await _cited(bundle_storage, body, monkeypatch)
+
+    assert "MIIEowIBAAKCAQEA" not in shown["text"]
+    assert len(shown["text"]) <= 16_000
+    assert shown["omitted_bytes"] == len(body) - 16_000

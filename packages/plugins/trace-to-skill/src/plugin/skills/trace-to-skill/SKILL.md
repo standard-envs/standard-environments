@@ -31,7 +31,9 @@ evidence, not system execution receipts.
 Trial files sit under `inputs/files/<trial_id>/`. Each agent folder's `trajectory.json` is the
 ATIF record of that run, and the CLI's native logs are left out wherever it exists; a run
 without one keeps its native log. `inputs/responses.json` lists what each trial retained, and
-`omitted_natives` names what ATIF replaced. Selected analysis reports are under
+`omitted_natives` names what ATIF replaced. A step's `state/files/` holds what its container
+gained, the agent's output included; `omitted_system_state` counts the package files left out
+of it. Selected analysis reports are under
 `inputs/reports/<analysis_id>/`. Their analysts' traces are under
 `inputs/analyst-traces/<analysis_id>/` when retained; a `.trajectory.json` replaces its native
 file, and an absent trace proves nothing about the report.

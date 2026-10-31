@@ -43,6 +43,8 @@ DOWNLOAD_WORKERS = 8
 SIGNAL_FIELDS = ("failure_stage", "failure_reason", "exception_type", "attempt_failure", "score_reason")
 #: Entries per page of a task's file tree, the most the route serves.
 TREE_PAGE = 500
+#: A container state record's files, in a trial folder or one of its steps.
+STATE_FILES = re.compile(r"[^/]+/(?:steps/[^/]+/)?state/files/")
 
 
 def uid(value: Any, what: str) -> str:
@@ -507,23 +509,34 @@ def list_files(api: Api, trial_id: str) -> tuple[list[dict[str, Any]], list[dict
     return rows, cut
 
 
-def omit_reason(row: dict[str, Any], archive_suffixes: tuple[str, ...]) -> str | None:
+def omit_reason(
+    row: dict[str, Any], archive_suffixes: tuple[str, ...], system_state: tuple[str, ...] = ()
+) -> str | None:
     """Why a listed file is left on the platform, or None when it is downloaded."""
     parts = PurePosixPath(row["path"]).parts
     if not parts or row["path"].startswith("/") or ".." in parts:
         return "unsafe_path"
     if parts[-1].lower().endswith(archive_suffixes):
         return "archive"
+    state = STATE_FILES.match(row["path"])
+    if state and row["path"][state.end() :].startswith(system_state):
+        return "system_state"
     return None if row["downloadable"] else "not_downloadable"
 
 
-def fetch_trial(api: Api, trial_id: str, dest: Path, archive_suffixes: tuple[str, ...]) -> tuple[dict[str, Any], int]:
+def fetch_trial(
+    api: Api,
+    trial_id: str,
+    dest: Path,
+    archive_suffixes: tuple[str, ...],
+    system_state: tuple[str, ...] = (),
+) -> tuple[dict[str, Any], int]:
     """Download one trial's files into its folder; returns the files record and how many were fetched now."""
     rows, omitted = list_files(api, trial_id)
     count = size = 0
     missing: list[str] = []
     for row in rows:
-        reason = omit_reason(row, archive_suffixes)
+        reason = omit_reason(row, archive_suffixes, system_state)
         if reason:
             omitted.append({"path": row["path"], "size_bytes": row["size_bytes"], "reason": reason})
             continue
@@ -605,7 +618,9 @@ def main(argv: list[str] | None = None) -> int:
             execution["files"] = done[execution["execution_id"]]
     write_json(index_path, index)
 
-    archive_suffixes = tuple(load_config("fetch-rules.toml")["archive_suffixes"])
+    rules = load_config("fetch-rules.toml")
+    archive_suffixes = tuple(rules["archive_suffixes"])
+    system_state = tuple(rules["system_state_folders"])
     fetched = 0
     incomplete: list[str] = []
     for execution in index["executions"]:
@@ -613,7 +628,7 @@ def main(argv: list[str] | None = None) -> int:
             continue
         try:
             record, now = fetch_trial(
-                api, execution["trial_id"], args.out / execution["files"]["dir"], archive_suffixes
+                api, execution["trial_id"], args.out / execution["files"]["dir"], archive_suffixes, system_state
             )
         except NotFound:
             # Another contributor's round member, or a run whose files were purged: its facts still count.

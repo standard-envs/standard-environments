@@ -1,12 +1,13 @@
-"""A plugin run's inputs: the read routes' responses for its target, recorded as the
-launcher, and each served run file staged in the CAS, for `ra_fetch.py --recorded`."""
+"""A plugin run's inputs for `ra_fetch.py --recorded`: the read routes' responses as the
+launcher, and each served run file named for the job (`plugin_exec.stage_run_files`)."""
 
 from __future__ import annotations
 
 import asyncio
 import io
 import json
-from collections.abc import Awaitable, Iterator
+import re
+from collections.abc import Awaitable, Iterator, Sequence
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 from typing import Any
@@ -58,22 +59,28 @@ from ge_api.services.trial_artifacts import (
     list_run_files,
     open_run_file_download,
     resolve_trial_artifacts,
+    stored_run_file,
 )
 from ge_api.settings import ApiSettings
 from ge_core.adapters.factory import Services, build_object_storage
-from ge_core.layer_manifest import LayerEntry
+from ge_core.layer_manifest import LayerEntry, encode_layer_manifest
 from ge_core.native_projection_registry import live_profile_for
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.storage import ObjectStorage
 from ge_core.run_plugins import (
+    RUN_FILES_LIST,
+    STAGE_CONCURRENCY,
     Plugin,
     publish_skill,
 )
 
 #: The recorded responses' file name inside the inputs folder (`ra_fetch.RecordedApi`).
 RESPONSES_FILE = "responses.json"
-#: A trial's files stream into the CAS this many at a time (each read once to size it).
-STAGE_CONCURRENCY = 16
+#: Where a run's files sit inside the inputs folder.
+_RUN_FILES = "files/"
+#: A container state record's files, in a trial folder or one of its steps
+#: (`ra_fetch.STATE_FILES`, `harbor.trial.container_state`).
+_STATE_FILES = re.compile(r"[^/]+/(?:steps/[^/]+/)?state/files/")
 #: An agent folder's ATIF copy of the run.
 ATIF_FILE = "trajectory.json"
 #: Lineage rows read per call while recording a run group's whole lineage.
@@ -269,7 +276,7 @@ async def record_inputs(
     selected_trials: set[str] | None = None,
 ) -> list[LayerEntry]:
     """Record *spec*'s responses as *principal* (copied into *seen* when given) and
-    stage each served run file; returns the inputs folder's entries, all in the CAS."""
+    name each served run file; returns the inputs folder's entries, all in the CAS."""
     if spec.kind == AnalysisTarget.REFINEMENT:
         from ge_api.services.skill_refinement import refinement_inputs
 
@@ -305,6 +312,7 @@ async def record_inputs(
             UUID(trial_id),
             found.omit_suffixes,
             omit_natives=found.inputs.omit_native_logs,
+            system_state=found.system_state_folders,
         )
     if seen is not None:
         seen.update(recorder.responses)
@@ -320,10 +328,10 @@ async def _stage_trial(
     omit_suffixes: tuple[str, ...],
     *,
     omit_natives: bool = False,
+    system_state: tuple[str, ...] = (),
 ) -> list[LayerEntry]:
-    """Record a trial's run-folder listing and stage each file the plugin would
-    download, scrubbed as the download route serves it, under files/<trial_id>/;
-    *omit_natives* leaves out each native record its agent folder's ATIF replaces."""
+    """Record a trial's listing and name each file the plugin would download under
+    files/<trial_id>/: its stored object, or a scrubbed copy of a local lane's file."""
     reads = recorder.reads
     resolved = await resolve_trial_artifacts(
         recorder.session,
@@ -351,6 +359,17 @@ async def _stage_trial(
             natives = _paired_natives(paths, resolved.agent_name)
             listing["omitted_natives"] = sorted(natives)
             paths = [path for path in paths if path not in natives]
+        if system_state:
+            kept = [path for path in paths if not _system_state(path, system_state)]
+            listing["omitted_system_state"] = len(paths) - len(kept)
+            paths = kept
+        if resolved.tree is not None:
+            stored = ((path, stored_run_file(resolved, path)) for path in paths)
+            return [
+                LayerEntry(f"files/{trial_id}/{path}", entry.digest, entry.size)
+                for path, entry in stored
+                if entry is not None
+            ]
         pool = asyncio.Semaphore(STAGE_CONCURRENCY)
         failed = asyncio.Event()
 
@@ -439,6 +458,30 @@ def _omitted(path: str, omit_suffixes: tuple[str, ...]) -> bool:
     parts = PurePosixPath(path).parts
     unsafe = not parts or path.startswith("/") or ".." in parts
     return unsafe or parts[-1].lower().endswith(omit_suffixes)
+
+
+def _system_state(path: str, folders: tuple[str, ...]) -> bool:
+    """Whether *path* is in a system folder of a state record (`ra_fetch.omit_reason`);
+    a regrade still reads it, and an agent's own files in the record stay evidence."""
+    state = _STATE_FILES.match(path)
+    return state is not None and path[state.end() :].startswith(folders)
+
+
+async def listed_run_files(
+    storage: ObjectStorage, entries: Sequence[LayerEntry]
+) -> list[LayerEntry]:
+    """*entries* with the run files replaced by one list, so their raw bytes never
+    reach the agent's overlay; frozen inputs' scrubbed copies survive a second scrub."""
+    files: list[LayerEntry] = []
+    others: list[LayerEntry] = []
+    for entry in entries:
+        run_file = entry.path.startswith(_RUN_FILES) and not entry.directory
+        (files if run_file else others).append(entry)
+    if not files:
+        return others
+    body = await asyncio.to_thread(encode_layer_manifest, files)
+    stored = await storage.put_bytes(body)
+    return [*others, LayerEntry(RUN_FILES_LIST, stored.digest, len(body))]
 
 
 async def _stage_file(
@@ -674,6 +717,7 @@ async def stage_plugin_run(
         entries.append(
             LayerEntry("previous-recommendations.json", stored.digest, len(body))
         )
+    entries = await listed_run_files(reads.services.storage, entries)
     if target.skill_overlay_id is not None:
         from ge_api.services.skill_refinement import publish_override
 

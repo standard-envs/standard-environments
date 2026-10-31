@@ -30,6 +30,11 @@ from ge_core.ports.storage import ObjectStorage
 from ge_core.skill_refinement import EDITABLE_PROSE_SUFFIXES, is_normalized_relative
 
 MANIFEST_NAME = "plugin.toml"
+#: The worker's list of a run's stored files, inside the inputs folder; the job reads
+#: and scrubs each one (`plugin_exec.stage_run_files`) and removes the list.
+RUN_FILES_LIST = "run-files.json"
+#: Run files read and scrubbed at once.
+STAGE_CONCURRENCY = 16
 
 #: Where `plugins_root` looks below a checkout or the image's `/app`.
 _PLUGINS_RELATIVE = Path("packages") / "plugins"
@@ -213,6 +218,8 @@ class Plugin:
     skill_folders: tuple[Path, ...]
     omit_suffixes: tuple[str, ...]
     template: str
+    #: A container state record's folders that stay on the platform.
+    system_state_folders: tuple[str, ...] = ()
 
     @property
     def name(self) -> str:
@@ -335,7 +342,8 @@ def _load(folder: Path) -> Plugin:
         return Plugin(manifest, folder, entry, folders, (), "")
     rules = _inside(folder, manifest.inputs.omit_suffixes_from, name)
     try:
-        suffixes = tomllib.loads(rules.read_text(encoding="utf-8"))["archive_suffixes"]
+        fetch_rules = tomllib.loads(rules.read_text(encoding="utf-8"))
+        suffixes = fetch_rules["archive_suffixes"]
     except (OSError, tomllib.TOMLDecodeError, KeyError) as exc:
         raise PluginManifestError(
             f"{name}: no archive_suffixes in {rules.name}"
@@ -351,7 +359,8 @@ def _load(folder: Path) -> Plugin:
     except OSError as exc:
         raise PluginManifestError(f"{name}: no instruction template: {exc}") from exc
     suffixes = tuple(str(suffix) for suffix in suffixes)
-    return Plugin(manifest, folder, entry, folders, suffixes, text)
+    state = tuple(str(path) for path in fetch_rules.get("system_state_folders", ()))
+    return Plugin(manifest, folder, entry, folders, suffixes, text, state)
 
 
 def load_plugins(root: Path) -> tuple[Plugin, ...]:

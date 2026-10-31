@@ -20,7 +20,7 @@ with workflow.unsafe.imports_passed_through():
         Seen,
     )
 
-#: Staging reads every trial's files; a run of a whole round takes minutes.
+#: Staging authorizes and lists every trial; a run of a whole round takes minutes.
 _STAGE_TIMEOUT = timedelta(hours=1)
 _STEP_TIMEOUT = timedelta(minutes=5)
 _LOOK_EVERY = timedelta(seconds=30)

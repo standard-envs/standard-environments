@@ -773,3 +773,38 @@ def test_a_task_whose_file_list_is_not_served_is_its_own_problem(api, out, capsy
     assert problems[TASK_PASSED_ONCE] == expected
     assert problems[TASK_NEVER_PASSED] is None
     assert all(problems[t] is None for t in problems if t != TASK_PASSED_ONCE)
+
+
+SYSTEM_STATE = ("usr/", "var/cache/", "var/lib/", "var/log/")
+TRIAL_FOLDER = "sha256-877351a28a67464d9df02ae4c__Xz47WCp"
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        f"{TRIAL_FOLDER}/steps/tests/state/files/var/lib/apt/lists/x_Packages",
+        f"{TRIAL_FOLDER}/state/files/usr/local/lib/python3.13/copyreg.pyc",
+    ],
+)
+def test_a_state_records_system_files_are_left_on_the_platform(path):
+    """A container state record's package trees are named, not downloaded."""
+    row = {"path": path, "downloadable": True}
+
+    assert ra_fetch.omit_reason(row, ARCHIVE_SUFFIXES, SYSTEM_STATE) == "system_state"
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        f"{TRIAL_FOLDER}/steps/review/state/files/workspace/review/findings.json",
+        f"{TRIAL_FOLDER}/steps/review/state/files/var/www/index.html",
+        f"{TRIAL_FOLDER}/steps/review/state/files/etc/app.conf",
+        f"{TRIAL_FOLDER}/steps/review/state/manifest.json",
+        f"{TRIAL_FOLDER}/steps/review/agent/usr/notes.txt",
+    ],
+)
+def test_the_agents_own_state_files_are_downloaded(path):
+    """What the agent wrote stays evidence, in or out of a state record."""
+    row = {"path": path, "downloadable": True}
+
+    assert ra_fetch.omit_reason(row, ARCHIVE_SUFFIXES, SYSTEM_STATE) is None
