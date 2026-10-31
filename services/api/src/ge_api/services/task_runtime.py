@@ -12,6 +12,7 @@ from harbor.models.task.config import TaskConfig
 from pydantic import ValidationError
 
 from ge_core.bundle import COMPOSE_FILENAMES, COMPOSE_FILES
+from ge_core.gcp_batch.shape import declared_task
 from ge_core.harbor.image_sources import (
     EXECUTED_COMPOSE_FILE,
     MAX_IMAGE_REFS,
@@ -55,6 +56,8 @@ class DeclaredLimits:
 
 @dataclass(frozen=True, slots=True)
 class TaskRuntimeRequirements:
+    """What a bundle needs to run: its verifier mode, images and declared limits."""
+
     verifier_environment_mode: str
     has_explicit_steps: bool
     image_references: tuple[str, ...]
@@ -363,7 +366,7 @@ def declared_limits(
         return known
     return replace(
         known,
-        declared_agent_timeout_sec=task.agent.timeout_sec,
+        declared_agent_timeout_sec=declared_task(raw).agent_sec or None,
         declared_cpus=task.environment.cpus,
         declared_memory_mb=task.environment.memory_mb,
         declared_gpus=task.environment.gpus,

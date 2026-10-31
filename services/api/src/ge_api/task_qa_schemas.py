@@ -7,7 +7,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from ge_api.db.tables.task_qa import DEFAULT_PLUGIN
+from ge_core.conversation_tools import DEFAULT_PLUGIN
 
 MAX_SELECTED_RUNS = 100
 MAX_SELECTED_EXECUTION_IDENTITIES = 500

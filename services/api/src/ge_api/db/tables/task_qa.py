@@ -12,9 +12,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from ge_api.db.base import Base, current_deployment, digest_check
 from ge_api.db.base import created_at as timestamp_column
-
-#: The plugin of a session that names none: every session before the column existed.
-DEFAULT_PLUGIN = "task-qa"
+from ge_core.conversation_tools import DEFAULT_PLUGIN
 
 
 class TaskQaSession(Base):

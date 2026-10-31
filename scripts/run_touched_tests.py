@@ -47,6 +47,10 @@ CODE_SUFFIXES = frozenset({".py", ".ts", ".tsx", ".js", ".mjs", ".cjs", ".sh"})
 SHARED_MAKEFILE = Path(__file__).resolve().parents[1] / "Makefile"
 # Slash-free guard patterns match basenames, as the repository-wide scans do.
 SHARED_GUARD_INPUTS = {
+    # A new revision is named by no test, and the head constant is written by hand.
+    "services/api/tests/test_migrations_report.py": (
+        "services/api/migrations/versions/*",
+    ),
     # Lists every tracked image definition, so no test names the one that changed.
     "cli/tests/test_aikido_dependency_floors.py": (
         "*Dockerfile*",

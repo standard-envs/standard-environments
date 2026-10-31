@@ -61,6 +61,8 @@ class RequiredVar:
 
 def _declared_vars(task_toml: str) -> Iterator[tuple[str, str, str, str | None]]:
     """Section, key, variable and default of each `${VAR}` in the two env sections."""
+    # Review (PR 1328): a step verifier's env stays out. All 3,025 multi-step public
+    # tasks, read 2026-10-30, set literals there and no `${VAR}`.
     try:
         document = tomllib.loads(task_toml)
     except tomllib.TOMLDecodeError:

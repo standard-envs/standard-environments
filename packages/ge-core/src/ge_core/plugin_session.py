@@ -21,7 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from ge_core.cli_listing import listing_row, rotated_signin
 from ge_core.conversation import CONVERSATION_HARNESSES
 from ge_core.conversation_harness import ConversationHarness
-from ge_core.conversation_tools import tool_spec
+from ge_core.conversation_tools import DEFAULT_PLUGIN, tool_spec
 from ge_core.native_trace import mask_text as _masked
 from ge_core.pinned_clis import (
     PinnedCli,
@@ -58,7 +58,7 @@ class SessionOrder(BaseModel):
     session_id: UUID
     generation: int = Field(ge=1)
     api_url: str
-    plugin: str = "task-qa"
+    plugin: str = DEFAULT_PLUGIN
     cli: str = "codex"
     model: str
     effort: str | None = None

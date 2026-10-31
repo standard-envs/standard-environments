@@ -5,6 +5,8 @@ from __future__ import annotations
 import hashlib
 from pathlib import Path
 
+import pytest
+
 from ge_api.db.tables import Task
 from ge_api.services.task_runtime import (
     RUNTIME_INDEX_REVISION,
@@ -270,6 +272,32 @@ def test_a_bundle_yields_what_it_declares(tmp_path: Path) -> None:
         declared_mcp_servers=2,
         declared_env_names=["E2B_API_KEY"],
         declared_instruction_bytes=7,
+    )
+
+
+@pytest.mark.parametrize(
+    ("steps", "total"),
+    [
+        (
+            '[[steps]]\nname = "turn1"\n[steps.verifier.env]\nTURN = "turn1"\n'
+            '[[steps]]\nname = "turn2"\n[steps.verifier.env]\nTURN = "turn2"\n',
+            1200,
+        ),
+        (
+            '[[steps]]\nname = "a"\n[steps.agent]\ntimeout_sec = 100\n'
+            '[[steps]]\nname = "b"\n',
+            700,
+        ),
+    ],
+)
+def test_a_multi_step_task_declares_its_total_agent_seconds(
+    tmp_path: Path, steps: str, total: int
+) -> None:
+    """Harbor runs steps in turn, each on its own clock or the root's."""
+    root = _bundle(tmp_path / "task", f"[agent]\ntimeout_sec = 600\n{steps}")
+
+    assert (
+        inspect_task_runtime(root).declared_limits.declared_agent_timeout_sec == total
     )
 
 

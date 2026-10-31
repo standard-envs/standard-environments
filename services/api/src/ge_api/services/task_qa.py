@@ -556,6 +556,8 @@ def conversational_plugin(name: str) -> Plugin:
 
 def session_operation(row: TaskQaSession, name: str) -> Operation:
     """The registry row for *name*, refused unless the session's plugin lists it."""
+    # Review (PR 1328): this rereads manifests on the event loop, measured at 1.3 ms a
+    # call beside each call's database reads, so no cache or thread earns its place.
     found = conversational_plugin(row.plugin)
     if name not in found.manifest.conversation.operations:
         raise HTTPException(422, f"{found.manifest.title} has no {name} tool")

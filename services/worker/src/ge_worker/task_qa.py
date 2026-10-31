@@ -160,6 +160,8 @@ class TaskQaActivities:
                 session_id=UUID(session_id),
                 generation=generation,
                 api_url=self.api_url,
+                # Review (PR 1328): this PR ships the field before a second chat
+                # plugin exists, so no order naming one meets an image without it.
                 plugin=plugin,
                 model=row.model,
                 effort=row.effort,

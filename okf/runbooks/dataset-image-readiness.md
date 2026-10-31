@@ -300,8 +300,9 @@ task was indexed under; the worker's sweep re-inspects rows stamped with another
 catalog search. Agent timeout, CPUs, memory, GPUs and the MCP server count are read as Harbor
 reads them (`TaskConfig`), and a task Harbor would refuse keeps its other facts and null limits,
 so indexing never fails an upload over them. A limit a bundle does not declare stays null, while
-`declared_mcp_servers = 0` and `declared_env_names = []` are facts. Multi-step tasks report the
-root `[agent] timeout_sec` only.
+`declared_mcp_servers = 0` and `declared_env_names = []` are facts. A multi-step task reports its
+total agent seconds, each step's `timeout_sec` or `[agent]`'s where a step names none, the sum
+`declared_task` also takes for a Batch VM's run limit.
 
 `declared_instruction_bytes` comes from the bundle manifest with no file read, so an instruction
 past the 2 MiB read limit still indexes. A multi-step task reports its first declared step's

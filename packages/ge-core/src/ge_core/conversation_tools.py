@@ -12,6 +12,9 @@ from jsonschema.exceptions import best_match
 if TYPE_CHECKING:
     from ge_core.run_plugins import ConversationSpec
 
+#: The plugin of a session that names none: every session before the column existed.
+DEFAULT_PLUGIN = "task-qa"
+
 
 @dataclass(frozen=True, slots=True)
 class Operation:

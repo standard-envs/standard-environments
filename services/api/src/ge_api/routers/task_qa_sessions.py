@@ -17,7 +17,6 @@ from fastapi.routing import APIRoute
 
 from ge_api.db.session import get_sessionmaker
 from ge_api.db.tables.task_qa import (
-    DEFAULT_PLUGIN,
     TaskQaEvent,
     TaskQaProposal,
     TaskQaSession,
@@ -47,6 +46,7 @@ from ge_api.services.task_qa import (
 from ge_api.services.task_qa_wakes import task_qa_wakes
 from ge_api.task_qa_schemas import QaContextUpdate, QaCreate, QaFeedback, QaMessage
 from ge_api.workspace_errors import WORKSPACE_FAILURES, workspace_error
+from ge_core.conversation_tools import DEFAULT_PLUGIN
 
 # After an empty read the next batch waits out this long since the last: a check
 # measured 59 queries and events peaked at 12 a second.
