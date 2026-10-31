@@ -17,6 +17,7 @@ from ge_api.db.tables import (
     RunGroupTask,
     Task,
     Trial,
+    User,
 )
 from ge_api.db.tables.custom_benchmarks import CustomBenchmark
 from ge_api.db.tables.human_reviews import (
@@ -33,6 +34,7 @@ from ge_api.services.run_groups import can_see_run_group
 from ge_api.services.visibility import trial_visible_to, visible_to
 from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
+from ge_core.ports.secrets import SecretStore
 
 MAX_REVIEW_CANDIDATES = 32
 PRESENTATION_POLICY = "ge-blind-html-v1"
@@ -74,6 +76,67 @@ def _display_policy() -> dict[str, str]:
 def renderer_policy_version() -> str:
     """Address both policies so scrubber changes also create a new collection."""
     return _digest(_display_policy())
+
+
+def _current_collections(group_id: UUID, task_id: UUID | None = None) -> Any:
+    """Select one latest code-compatible display per task without credential reads."""
+    policy = renderer_policy_version()
+    query = sa.select(
+        HumanReviewCollection.collection_id,
+        HumanReviewCollection.group_id,
+        HumanReviewCollection.task_id,
+        sa.func.row_number()
+        .over(
+            partition_by=(
+                HumanReviewCollection.group_id,
+                HumanReviewCollection.task_id,
+            ),
+            order_by=(
+                HumanReviewCollection.created_at.desc(),
+                HumanReviewCollection.collection_id.desc(),
+            ),
+        )
+        .label("position"),
+    ).where(
+        HumanReviewCollection.group_id == group_id,
+        sa.or_(
+            HumanReviewCollection.renderer_policy_version == policy,
+            HumanReviewCollection.renderer_policy_version.startswith(
+                policy + ":context:"
+            ),
+        ),
+    )
+    if task_id is not None:
+        query = query.where(HumanReviewCollection.task_id == task_id)
+    ranked = query.subquery()
+    return (
+        sa.select(ranked.c.collection_id, ranked.c.group_id, ranked.c.task_id)
+        .where(ranked.c.position == 1)
+        .subquery()
+    )
+
+
+def _effective_policy_version(
+    parent_id: UUID | None,
+    samples: list[HumanReviewSample],
+    contexts: dict[UUID, Any],
+) -> str:
+    """Address a context revision by its parent and stable frozen execution inputs."""
+    bindings = sorted(
+        (
+            {
+                "trial_id": str(sample.trial_id),
+                "job_id": str(sample.job_id),
+                "context": contexts[sample.sample_id].binding(),
+            }
+            for sample in samples
+        ),
+        key=lambda item: (item["trial_id"], item["job_id"]),
+    )
+    revision = _digest(
+        {"parent_id": str(parent_id) if parent_id else None, "bindings": bindings}
+    )
+    return renderer_policy_version() + ":context:" + revision.removeprefix("sha256:")
 
 
 def _matches_display_policy(renderer: str | None, scrubber: str | None) -> bool:
@@ -218,24 +281,145 @@ async def _samples_allowed(
         raise HumanReviewNotFound("review evidence is unavailable")
 
 
+async def _sample_scrub_contexts(
+    session: AsyncSession,
+    secrets: SecretStore | None,
+    samples: list[HumanReviewSample],
+    *,
+    principal: Principal,
+    prepared: dict[UUID, Any] | None = None,
+    require_binding: bool = True,
+) -> dict[UUID, Any]:
+    """Recertify every frozen sample before exposing cached evidence or identity."""
+    from ge_api.services.human_review_contract import ReviewArtifactError
+    from ge_api.services.human_review_credentials import (
+        load_review_scrub_context,
+        validate_review_scrub_context,
+    )
+
+    contexts = {}
+    for sample in samples:
+        try:
+            if prepared is None:
+                if require_binding:
+                    context = await validate_review_scrub_context(
+                        session,
+                        secrets,
+                        sample.job_id,
+                        sample.trial_id,
+                        sample.evidence.get("scrub_context"),
+                        principal=principal,
+                    )
+                else:
+                    context = await load_review_scrub_context(
+                        session,
+                        secrets,
+                        sample.job_id,
+                        trial_id=sample.trial_id,
+                        principal=principal,
+                    )
+            else:
+                context = prepared.get(sample.sample_id)
+                if context is None:
+                    context = next(
+                        (
+                            value
+                            for value in prepared.values()
+                            if value.matches_trial(sample.trial_id, sample.job_id)
+                        ),
+                        None,
+                    )
+                if (
+                    context is None
+                    or not context.matches_trial(sample.trial_id, sample.job_id)
+                    or context.binding() != sample.evidence.get("scrub_context")
+                ):
+                    raise HumanReviewConflict("review credential binding changed")
+            contexts[sample.sample_id] = context
+        except ReviewArtifactError as exc:
+            raise HumanReviewConflict(str(exc)) from None
+    return contexts
+
+
+async def _check_scrub_revisions(
+    session: AsyncSession,
+    samples: list[HumanReviewSample],
+    contexts: dict[UUID, Any],
+) -> None:
+    """Check certificates under final authorization locks using metadata only."""
+    from ge_api.services.human_review_contract import ReviewArtifactError
+    from ge_api.services.human_review_credentials import validate_review_scrub_revision
+
+    jobs = {
+        item.job_id
+        for context in contexts.values()
+        for item in context.contributors or (context,)
+    }
+    if jobs:
+        await session.execute(
+            sa.select(JobSubmission.job_id)
+            .where(JobSubmission.job_id.in_(jobs))
+            .order_by(JobSubmission.job_id)
+            .with_for_update(read=True)
+        )
+    owners = {
+        item.owner_id
+        for context in contexts.values()
+        for item in context.contributors or (context,)
+        if item.owner_id is not None
+    }
+    if owners:
+        await session.execute(
+            sa.select(User.user_id)
+            .where(User.user_id.in_(owners))
+            .order_by(User.user_id)
+            .with_for_update(read=True)
+        )
+    for sample in samples:
+        try:
+            await validate_review_scrub_revision(
+                session, contexts[sample.sample_id], sample.trial_id
+            )
+        except ReviewArtifactError as exc:
+            raise HumanReviewConflict(str(exc)) from None
+
+
 async def _collection(
     session: AsyncSession,
     group_id: UUID,
     task_id: UUID,
     *,
     collection_id: UUID | None = None,
+    policy_version: str | None = None,
 ) -> HumanReviewCollection | None:
     """Find the frozen review child without introducing a second group hierarchy."""
-    return await session.scalar(
-        sa.select(HumanReviewCollection).where(
-            HumanReviewCollection.group_id == group_id,
-            HumanReviewCollection.task_id == task_id,
-            HumanReviewCollection.collection_id == collection_id
-            if collection_id is not None
-            else HumanReviewCollection.renderer_policy_version
-            == renderer_policy_version(),
-        )
+    query = sa.select(HumanReviewCollection).where(
+        HumanReviewCollection.group_id == group_id,
+        HumanReviewCollection.task_id == task_id,
     )
+    if collection_id is not None:
+        query = query.where(HumanReviewCollection.collection_id == collection_id)
+    elif policy_version is not None:
+        query = query.where(
+            HumanReviewCollection.renderer_policy_version == policy_version
+        )
+    else:
+        current = _current_collections(group_id, task_id)
+        query = query.where(
+            HumanReviewCollection.collection_id.in_(sa.select(current.c.collection_id))
+        )
+    return await session.scalar(query)
+
+
+async def _require_current_collection(
+    session: AsyncSession, group_id: UUID, task_id: UUID, collection_id: UUID
+) -> None:
+    """Reject a handle superseded before the final authorized operation."""
+    current = await _collection(session, group_id, task_id)
+    if current is None or current.collection_id != collection_id:
+        raise HumanReviewConflict(
+            "this saved display is obsolete; prepare the current review"
+        )
 
 
 async def _samples(

@@ -6,8 +6,8 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
-import math
 import re
+from collections.abc import Callable
 from functools import lru_cache
 from importlib.resources import files
 from pathlib import PurePosixPath
@@ -29,6 +29,7 @@ from ge_api.services.human_review_execution import (
     prepare_in_thread,
     require_review_members,
 )
+from ge_api.services.human_review_json import decode_review_json
 from ge_api.services.human_review_renderer import CSP as CSP
 from ge_api.services.human_review_renderer import POLICY_VERSION as POLICY_VERSION
 from ge_api.services.human_review_renderer import _render_documents
@@ -42,11 +43,12 @@ from ge_api.services.trial_artifacts import (
 )
 from ge_core.human_review import ReviewDescriptor
 from ge_core.ports.identity import Principal
+from ge_core.ports.secrets import SecretStore
 from ge_core.ports.storage import ObjectStorage
 from ge_core.scrubber import scrub, scrub_structure
 
 MAX_FILES = 256
-MAX_JSON_DEPTH = 64
+MAX_JSON_STRUCTURE = 100_000
 _HASH = re.compile(r"[0-9a-f]{64}\Z")
 
 
@@ -66,6 +68,7 @@ class PreparedReviewArtifacts(BaseModel):
     model_config = ConfigDict(frozen=True)
     policy_version: str
     scrub_version: str
+    scrub_context: dict[str, Any] | None = None
     boundary: str
     boundary_evidence: dict[str, str]
     baseline_sha256: str
@@ -94,40 +97,8 @@ def scrub_policy_version() -> str:
 
 
 def _json(payload: bytes, label: str) -> Any:
-    """Decode a bounded JSON value and reject duplicate object members and deep
-    nesting."""
-
-    def pairs(items: list[tuple[str, Any]]) -> dict[str, Any]:
-        """Refuse ambiguous duplicate keys in authoritative records."""
-        result: dict[str, Any] = {}
-        for key, value in items:
-            if key in result:
-                raise ReviewArtifactError("invalid_json", f"{label} has duplicate keys")
-            result[key] = value
-        return result
-
-    def constant(value: str) -> Any:
-        """Reject JavaScript numeric constants outside the JSON grammar."""
-        raise ValueError(f"non-finite JSON constant: {value}")
-
-    try:
-        value = json.loads(payload, object_pairs_hook=pairs, parse_constant=constant)
-    except (ValueError, RecursionError, UnicodeDecodeError) as exc:
-        raise ReviewArtifactError("invalid_json", f"{label} is not valid JSON") from exc
-    stack = [(value, 0)]
-    while stack:
-        item, depth = stack.pop()
-        if isinstance(item, float) and not math.isfinite(item):
-            raise ReviewArtifactError("invalid_json", f"{label} has non-finite numbers")
-        if depth > MAX_JSON_DEPTH:
-            raise ReviewArtifactError(
-                "resource_limit", f"{label} exceeds JSON nesting limit"
-            )
-        if isinstance(item, dict):
-            stack.extend((child, depth + 1) for child in item.values())
-        elif isinstance(item, list):
-            stack.extend((child, depth + 1) for child in item)
-    return value
+    """Decode authority records under one scalar-Unicode and structure budget."""
+    return decode_review_json(payload, label, structure_limit=MAX_JSON_STRUCTURE)
 
 
 def _read(resolved: ResolvedTrialArtifacts, path: PurePosixPath) -> bytes:
@@ -172,7 +143,9 @@ def _read(resolved: ResolvedTrialArtifacts, path: PurePosixPath) -> bytes:
     return payload
 
 
-def _final_boundary(resolved: ResolvedTrialArtifacts) -> tuple[PurePosixPath, bytes]:
+def _final_boundary(
+    resolved: ResolvedTrialArtifacts, scrubber: Callable[[str], str]
+) -> tuple[PurePosixPath, bytes]:
     """Use Harbor's recorded execution order; never recover an earlier successful
     snapshot."""
     raw_result = _read(resolved, PurePosixPath("result.json"))
@@ -192,6 +165,7 @@ def _final_boundary(resolved: ResolvedTrialArtifacts) -> tuple[PurePosixPath, by
                     "invalid_boundary", "Trial step order is malformed"
                 )
             name = _relative(step["step_name"])
+            _require_safe_name(step["step_name"], scrubber)
             if len(name.parts) != 1 or str(name) in names:
                 raise ReviewArtifactError(
                     "invalid_boundary", "Trial step order is ambiguous"
@@ -210,7 +184,10 @@ def _final_boundary(resolved: ResolvedTrialArtifacts) -> tuple[PurePosixPath, by
 
 
 def _retained_root(
-    resolved: ResolvedTrialArtifacts, boundary: PurePosixPath, artifact_root: str
+    resolved: ResolvedTrialArtifacts,
+    boundary: PurePosixPath,
+    artifact_root: str,
+    scrubber: Callable[[str], str],
 ) -> tuple[PurePosixPath, bytes]:
     """Resolve a container path only through its exact Harbor collection records."""
     raw_manifest = _read(resolved, boundary / "artifacts/manifest.json")
@@ -220,6 +197,7 @@ def _retained_root(
             "invalid_mapping", "Artifact collection manifest is malformed"
         )
     requested = PurePosixPath(artifact_root)
+    _require_safe_name(artifact_root, scrubber)
     matches: set[str] = set()
     for record in manifest:
         if not isinstance(record, dict) or record.get("service") not in {None, "main"}:
@@ -244,6 +222,7 @@ def _retained_root(
                 "invalid_mapping", "Final artifact collection did not succeed"
             )
         target = _relative(destination)
+        _require_safe_name(destination, scrubber)
         if target.parts[0] != "artifacts" or len(target.parts) < 2:
             raise ReviewArtifactError(
                 "invalid_mapping", "Artifact destination is outside retained outputs"
@@ -256,12 +235,26 @@ def _retained_root(
     return PurePosixPath(matches.pop()), raw_manifest
 
 
+def _require_safe_name(name: str, scrubber: Callable[[str], str]) -> None:
+    """Refuse credential-bearing identity instead of rewriting a retained path."""
+    if scrubber(name) != name:
+        raise ReviewArtifactError(
+            "unsafe_path", "Review evidence contains an unsafe path"
+        )
+
+
 class _Evidence:
     """A bounded preparation-local byte ledger; it never holds a database lock."""
 
-    def __init__(self, resolved: ResolvedTrialArtifacts, root: PurePosixPath) -> None:
+    def __init__(
+        self,
+        resolved: ResolvedTrialArtifacts,
+        root: PurePosixPath,
+        scrubber: Callable[[str], str] = scrub,
+    ) -> None:
         """Bind reads to one authorized trial and its final retained directory."""
         self.resolved, self.root = resolved, root
+        self.scrub = scrubber
         self.raw: dict[str, bytes] = {}
         self.evidence: dict[str, ReviewFileEvidence] = {}
         self.notices: set[str] = set()
@@ -272,7 +265,7 @@ class _Evidence:
     def read(self, name: str) -> bytes:
         """Read a complete safe member once and account for the combined evidence
         budget."""
-        path = _relative(name)
+        path = self.relative(name)
         if name not in self.raw:
             if len(self.raw) >= MAX_FILES:
                 raise ReviewArtifactError(
@@ -287,6 +280,12 @@ class _Evidence:
             self.raw[name] = payload
         return self.raw[name]
 
+    def relative(self, name: str) -> PurePosixPath:
+        """Check both common path syntax and the source job's exact material."""
+        path = _relative(name)
+        _require_safe_name(name, self.scrub)
+        return path
+
     def text(self, name: str, *, structured: bool = False) -> str:
         """Decode and scrub source bytes before any renderer or API can expose them."""
         raw = self.read(name)
@@ -296,20 +295,15 @@ class _Evidence:
             raise ReviewArtifactError(
                 "invalid_encoding", "Review text must be valid UTF-8"
             ) from exc
-        safe = (
-            json.dumps(
-                scrub_structure(_json(raw, "Review JSON"), scrub), ensure_ascii=False
-            )
-            if structured
-            else scrub(decoded)
-        )
+        if structured:
+            value = _json(raw, "Review JSON")
+            sanitized = scrub_structure(value, self.scrub)
+            safe = json.dumps(sanitized, ensure_ascii=False)
+            changed = sanitized != value
+        else:
+            safe = self.scrub(decoded)
+            changed = safe != decoded
         self.record(name, safe.encode())
-        changed = (
-            safe != decoded
-            if not structured
-            else scrub_structure(_json(raw, "Review JSON"), scrub)
-            != _json(raw, "Review JSON")
-        )
         if changed:
             self.notices.add(
                 "Credential scrubbing changed displayed evidence; "
@@ -385,21 +379,27 @@ def _verify_provenance(
             )
         payload = evidence.read(name)
         try:
-            safe_payload = scrub(payload.decode("utf-8")).encode()
+            safe_payload = evidence.scrub(payload.decode("utf-8")).encode()
         except UnicodeDecodeError:
-            safe_payload = scrub(payload.decode("latin-1")).encode("latin-1")
+            safe_payload = evidence.scrub(payload.decode("latin-1")).encode("latin-1")
         evidence.record(name, safe_payload)
     return baseline
 
 
 def prepare_review_artifacts(
-    resolved: ResolvedTrialArtifacts, descriptor: ReviewDescriptor
+    resolved: ResolvedTrialArtifacts,
+    descriptor: ReviewDescriptor,
+    *,
+    scrubber: Callable[[str], str] = scrub,
+    scrub_context: dict[str, Any] | None = None,
 ) -> PreparedReviewArtifacts:
     """Prepare a complete immutable display from one already-authorized retained
     trial; blocking."""
-    boundary, raw_result = _final_boundary(resolved)
-    root, raw_manifest = _retained_root(resolved, boundary, descriptor.artifact_root)
-    evidence = _Evidence(resolved, root)
+    boundary, raw_result = _final_boundary(resolved, scrubber)
+    root, raw_manifest = _retained_root(
+        resolved, boundary, descriptor.artifact_root, scrubber
+    )
+    evidence = _Evidence(resolved, root, scrubber)
     required = (
         descriptor.original,
         descriptor.revised,
@@ -410,7 +410,7 @@ def prepare_review_artifacts(
     require_review_members(
         resolved,
         root,
-        tuple(_relative(name) for name in required),
+        tuple(evidence.relative(name) for name in required),
         max_file_bytes=MAX_FILE_BYTES,
         max_total_bytes=MAX_TOTAL_BYTES,
     )
@@ -438,6 +438,7 @@ def prepare_review_artifacts(
     return PreparedReviewArtifacts(
         policy_version=POLICY_VERSION,
         scrub_version=scrub_policy_version(),
+        scrub_context=scrub_context,
         boundary=boundary.as_posix(),
         boundary_evidence={
             "result_sha256": _digest(raw_result),
@@ -465,9 +466,20 @@ async def prepare_trial_review_artifacts(
     storage: ObjectStorage | None = None,
     original_storage: ObjectStorage | None = None,
     lane_output_storage: LaneOutputStorage | None = None,
+    secrets: SecretStore | None = None,
 ) -> PreparedReviewArtifacts | None:
     """Authorize via the existing trial reader, then prepare outside transactions
     and close storage."""
+    from ge_api.services.human_review_credentials import (
+        authorized_review_scrub_context,
+        validate_review_scrub_context,
+    )
+
+    context = await authorized_review_scrub_context(
+        session, principal, trial_id, secrets
+    )
+    if context is None:
+        return None
     try:
         resolved = await resolve_trial_artifacts(
             session,
@@ -485,8 +497,23 @@ async def prepare_trial_review_artifacts(
         return None
     try:
         await session.close()
-        return await prepare_in_thread(
-            lambda: prepare_review_artifacts(resolved, descriptor)
+        prepared = await prepare_in_thread(
+            lambda: prepare_review_artifacts(
+                resolved,
+                descriptor,
+                scrubber=context.scrubber,
+                scrub_context=context.binding(),
+            )
         )
+        await validate_review_scrub_context(
+            session,
+            secrets,
+            context.job_id,
+            trial_id,
+            context.binding(),
+            principal=principal,
+        )
+        await session.close()
+        return prepared
     finally:
         await complete_owned_work(asyncio.create_task(resolved.aclose()))

@@ -4201,10 +4201,10 @@ class RunRead(BaseModel):
     n_pending_trials: int | None = None
     n_cancelled_trials: int | None = None
 
-    #: The best grade any of this run's trials scored, read through the task's reward
-    #: map row and stored in `job_outcomes`: a display and sort value, not pass@k (D11).
+    #: Best authoritative task-score grade, preferring counted trials per family.
+    #: Uses mapped TrialOutcome grades for display and sorting, not pass@k (D11).
     best_reward: float | None = None
-    #: Whether any trial `best_reward` is drawn from is solved by its pass measure.
+    #: Whether any grade in that quality pool satisfies its task's pass measure.
     solved: bool | None = None
 
     #: Ingested trials, in start order. Ids only -- whether one of them opens

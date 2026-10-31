@@ -8,6 +8,27 @@ from human_review_artifact_fixtures import _owned_resolved, descriptor
 from ge_api.services import human_review_artifacts as review
 
 
+@pytest.fixture(autouse=True)
+def _captured_context(monkeypatch):
+    """Keep lifecycle tests on an empty canonical context without adding a database."""
+    from ge_api.services import human_review_credentials as credentials
+    from ge_api.services.job_logs import scrubber_for_materials
+
+    scrubber, fingerprint = scrubber_for_materials([])
+    context = credentials.ReviewScrubContext(uuid4(), None, 0, fingerprint, scrubber)
+
+    async def authorized(*_args, **_kwargs):
+        """Supply the same captured certificate before retained storage is acquired."""
+        return context
+
+    async def validate(*_args, **_kwargs):
+        """Keep this unit seam independent of source-job SQL and material loading."""
+        return context
+
+    monkeypatch.setattr(credentials, "authorized_review_scrub_context", authorized)
+    monkeypatch.setattr(credentials, "validate_review_scrub_context", validate)
+
+
 async def test_cancelled_executor_keeps_retained_storage_until_thread_exits(
     monkeypatch,
 ):
@@ -31,7 +52,7 @@ async def test_cancelled_executor_keeps_retained_storage_until_thread_exits(
     async def close_session():
         """Match the transaction-free artifact wrapper's session boundary."""
 
-    def prepare(*_args):
+    def prepare(*_args, **_kwargs):
         """Block inside a worker thread until the test permits the read to end."""
         started.set()
         try:
@@ -95,7 +116,7 @@ async def test_cancellation_during_session_close_releases_owned_storage_once(
         session_closing.set()
         await asyncio.Future()
 
-    def prepare(*_args):
+    def prepare(*_args, **_kwargs):
         """Refuse to start bulk I/O after transaction closure was interrupted."""
         raise AssertionError("cancelled session close started artifact work")
 
@@ -155,7 +176,7 @@ async def test_resolved_storage_closes_once_on_every_preparation_exit(
         if failure == "session":
             raise RuntimeError("synthetic transaction close failure")
 
-    def prepare(*_args):
+    def prepare(*_args, **_kwargs):
         """Fail only inside the drained worker for its parameter case."""
         if failure == "preparation":
             raise RuntimeError("synthetic artifact preparation failure")

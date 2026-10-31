@@ -66,10 +66,12 @@ def _prepared(marker: str = "synthetic") -> PreparedReviewArtifacts:
         POLICY_VERSION,
         scrub_policy_version,
     )
+    from ge_api.services.job_logs import scrubber_for_materials
 
     return PreparedReviewArtifacts(
         policy_version=POLICY_VERSION,
         scrub_version=scrub_policy_version(),
+        scrub_context={"owner_id": OWNER, "fingerprint": scrubber_for_materials([])[1]},
         boundary="steps/1",
         boundary_evidence={"result_sha256": "d" * 64, "manifest_sha256": "e" * 64},
         baseline_sha256="a" * 64,
@@ -141,6 +143,17 @@ async def _cohort(
             .where(RunGroupAttemptSlot.group_id == group_id)
         )
     ).all()
+    for job_id in {current.job_id for _slot, current, _target in rows}:
+        job = await session.get(JobSubmission, job_id)
+        job.log_redaction_by_pattern = False
+
+    async def captured(_session, _store, _job_id):
+        """Use a complete empty capture through the canonical scrubber contract."""
+        return []
+
+    monkeypatch.setattr(
+        "ge_api.services.job_logs.load_job_log_redaction_materials", captured
+    )
     if finish:
         retained_jobs = set()
         for slot, current, target in rows:
@@ -564,7 +577,14 @@ async def test_share_revocation_serializes_with_saving_personal_decision(
     async with factory() as writer, factory() as changer, factory() as observer:
         try:
             if save_first:
-                await save_human_review(writer, editor, group_id, task_id, body)
+                await save_human_review(
+                    writer,
+                    editor,
+                    group_id,
+                    task_id,
+                    body,
+                    secret_store=api_app.state.services.secrets,
+                )
                 pid = await changer.scalar(sa.text("SELECT pg_backend_pid()"))
                 pending = asyncio.create_task(revoke(changer))
                 await _wait_locked(observer, pid, pending)
@@ -575,7 +595,14 @@ async def test_share_revocation_serializes_with_saving_personal_decision(
                 await revoke(changer)
                 pid = await writer.scalar(sa.text("SELECT pg_backend_pid()"))
                 pending = asyncio.create_task(
-                    save_human_review(writer, editor, group_id, task_id, body)
+                    save_human_review(
+                        writer,
+                        editor,
+                        group_id,
+                        task_id,
+                        body,
+                        secret_store=api_app.state.services.secrets,
+                    )
                 )
                 await _wait_locked(observer, pid, pending)
                 await changer.commit()

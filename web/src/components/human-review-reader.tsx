@@ -4,12 +4,18 @@ import { useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ApiRequestError } from "@/data/client";
 import {
-  fetchHumanReview, fetchHumanReviewHistory, fetchHumanReviewDocument, fetchHumanReviewEvidence, fetchHumanReviewCandidateEvidence, saveHumanReview,
+  fetchHumanReview, fetchHumanReviewHistory, fetchHumanReviewDocument, fetchHumanReviewEvidence, fetchHumanReviewCandidateEvidence, openHumanReview, saveHumanReview,
   humanReviewKeys, type HumanReview, type HumanReviewDocument, type HumanReviewOutcome,
   type HumanReviewSave,
 } from "@/data/human-reviews-client";
 
 import { buttonClass, EarlierReviewHistory, RevealedReviewEvidence } from "./human-review-panels";
+
+/** Recognize conflicts that require preparation rather than a saved-decision reload. */
+function requiresPreparation(error: Error | null) {
+  return error instanceof ApiRequestError && error.status === 409
+    && /credential|display|prepared comparison|open your comparison/i.test(error.message);
+}
 
 /** Display complete passive documents alongside host-owned categorical review controls. */
 export function HumanReviewReader({ initialReview, devUserId, onSaved, onClose }: {
@@ -33,6 +39,7 @@ export function HumanReviewReader({ initialReview, devUserId, onSaved, onClose }
   );
   const [notes, setNotes] = useState(initialReview.decision?.notes ?? "");
   const [notice, setNotice] = useState("");
+  const [invalidDisplay, setInvalidDisplay] = useState(false);
   const [evidence, setEvidence] = useState<unknown>(null);
   const [showHistory, setShowHistory] = useState(false);
   const history = useQuery({
@@ -41,18 +48,16 @@ export function HumanReviewReader({ initialReview, devUserId, onSaved, onClose }
     enabled: showHistory, retry: false, gcTime: 0, refetchOnWindowFocus: false,
   });
   const saveIntent = useRef<{ body: string; key: string } | null>(null);
+  const displayGeneration = useRef(0);
   const candidate = review.candidates.find((item) => item.candidateId === candidateId);
-  const document = useQuery({
-    queryKey: [...humanReviewKeys.task(devUserId, review.groupId, review.taskId), "document", candidateId, view],
-    queryFn: ({ signal }) => fetchHumanReviewDocument(review.groupId, review.taskId, candidateId, view, signal),
-    enabled: candidate !== undefined, retry: false, gcTime: 0, refetchOnWindowFocus: false,
-  });
-  /** Adopt the authoritative revision only after a save or an explicit reload. */
-  function adopt(next: HumanReview) {
+  /** Adopt an explicit revision, retaining unsaved notes only when rebuilding its display. */
+  function adopt(next: HumanReview, keepNotes = false) {
+    displayGeneration.current += 1;
     queryClient.setQueryData(taskKey, next);
     setReview(next); setCandidateId((previous) => next.candidates.some((item) => item.candidateId === previous) ? previous : next.candidates[0]?.candidateId ?? ""); setSelected(next.decision?.selectedCandidateIds ?? []);
     setOutcome(next.decision?.outcome === "none" || next.decision?.outcome === "skip" ? next.decision.outcome : "preferred");
-    setNotes(next.decision?.notes ?? ""); setEvidence(null); saveIntent.current = null; onSaved(next);
+    if (!keepNotes) setNotes(next.decision?.notes ?? "");
+    setEvidence(null); saveIntent.current = null; onSaved(next);
   }
   const save = useMutation({
     mutationFn: (input: HumanReviewSave) => saveHumanReview(review.groupId, review.taskId, input),
@@ -65,9 +70,39 @@ export function HumanReviewReader({ initialReview, devUserId, onSaved, onClose }
     mutationFn: () => fetchHumanReview(review.groupId, review.taskId),
     onSuccess: (next) => { adopt(next); save.reset(); setNotice("Loaded the saved decision. Local edits were replaced."); },
   });
+  const rebuild = useMutation({
+    retry: false,
+    mutationFn: async () => {
+      const next = await openHumanReview(review.groupId, review.taskId);
+      if (next.state !== "ready" || !next.presentationId || !next.isCurrentPolicy) {
+        throw new Error(`Review display is unavailable (${next.state.replaceAll("_", " ")}).`);
+      }
+      return next;
+    },
+    onSuccess: (next) => {
+      const keepNotes = notes !== (review.decision?.notes ?? "");
+      void queryClient.resetQueries({ queryKey: [...taskKey, "document"] });
+      void queryClient.resetQueries({ queryKey: [...taskKey, "history"] });
+      adopt(next, keepNotes); save.reset(); reload.reset(); reveal.reset(); exporting.reset();
+      setInvalidDisplay(false);
+      setNotice(`Rebuilt the review display.${keepNotes ? " Unsaved notes were kept." : ""} Review the outputs before saving.`);
+    },
+    onError: (error) => {
+      if (error instanceof ApiRequestError && error.status === 403) void current.refetch();
+    },
+  });
+  const compatibleDisplay = review.presentationId !== null && review.state === "ready" && review.isCurrentPolicy
+    && current.data.state === "ready" && current.data.isCurrentPolicy
+    && review.collectionId === current.data.collectionId && review.presentationId === current.data.presentationId;
+  const document = useQuery({
+    queryKey: [...taskKey, "document", review.collectionId, review.presentationId, candidateId, view],
+    queryFn: ({ signal }) => fetchHumanReviewDocument(review.groupId, review.taskId, candidateId, view, signal),
+    enabled: candidate !== undefined && compatibleDisplay && !invalidDisplay && !rebuild.isPending && !rebuild.error && !requiresPreparation(current.error) && !requiresPreparation(save.error),
+    retry: false, gcTime: 0, refetchOnWindowFocus: false,
+  });
   const reveal = useMutation({
-    mutationFn: (id: string) => fetchHumanReviewCandidateEvidence(review.groupId, review.taskId, id),
-    onSuccess: (payload, id) => { if (id === candidateId) setEvidence(payload); },
+    mutationFn: ({ id }: { id: string; generation: number }) => fetchHumanReviewCandidateEvidence(review.groupId, review.taskId, id),
+    onSuccess: (payload, { id, generation }) => { if (id === candidateId && generation === displayGeneration.current) setEvidence(payload); },
   });
   const exporting = useMutation({
     mutationFn: (collectionId?: string) => fetchHumanReviewEvidence(review.groupId, review.taskId, "export", undefined, collectionId),
@@ -80,9 +115,14 @@ export function HumanReviewReader({ initialReview, devUserId, onSaved, onClose }
   });
   const accessDenied = [current.error, document.error, reload.error, reveal.error, exporting.error, history.error]
     .some((error) => error instanceof ApiRequestError && [403, 404].includes(error.status))
-    || (save.error instanceof ApiRequestError && save.error.status === 404);
-  const conflict = save.error instanceof ApiRequestError && save.error.status === 409;
-  const canSave = review.presentationId !== null && review.state === "ready" && canReview && !save.isPending && !reload.isPending && !current.isFetching && !conflict
+    || [save.error, rebuild.error].some((error) => error instanceof ApiRequestError && error.status === 404);
+  const currentExportError = exporting.variables === undefined || exporting.variables === review.collectionId ? exporting.error : null;
+  const displayConflict = [current.error, document.error, reload.error, reveal.error, currentExportError]
+    .some((error) => error instanceof ApiRequestError && error.status === 409) || requiresPreparation(save.error);
+  if ((!compatibleDisplay || displayConflict) && !invalidDisplay) setInvalidDisplay(true);
+  const needsRebuild = !compatibleDisplay || displayConflict || invalidDisplay || rebuild.isPending || rebuild.isError;
+  const conflict = !needsRebuild && save.error instanceof ApiRequestError && save.error.status === 409;
+  const canSave = review.presentationId !== null && !needsRebuild && canReview && !save.isPending && !reload.isPending && !current.isFetching && !conflict
     && (outcome !== "preferred" || selected.length > 0);
   /** Reuse the same idempotency key when an identical save is retried after a transport failure. */
   function record() {
@@ -127,12 +167,18 @@ export function HumanReviewReader({ initialReview, devUserId, onSaved, onClose }
     </div>
     {candidate?.notices.map((text, index) => <p key={index} className="text-xs text-warn">{text}</p>)}
     <p className="text-xs text-muted">Passive document display: scripts, external resources and navigation are blocked. Artifact text may itself disclose identity.</p>
-    {document.isPending ? <p role="status">Loading complete document…</p> : null}
+    {needsRebuild ? <div className="grid gap-2">
+      <p role="status">This review display needs to be rebuilt before viewing documents or saving. Your unsaved notes remain here.</p>
+      <button type="button" disabled={!canReview || rebuild.isPending || save.isPending || reload.isPending || current.isFetching}
+        className={`${buttonClass} w-fit`} onClick={() => rebuild.mutate()}>{rebuild.isPending ? "Rebuilding review display…" : "Rebuild review display"}</button>
+    </div> : null}
+    {!needsRebuild && document.isPending ? <p role="status">Loading complete document…</p> : null}
+    {current.error ? <p role="alert" className="text-err">{current.error.message}</p> : null}
     {document.error ? <p role="alert" className="text-err">{document.error.message}</p> : null}
-    {document.data !== undefined && !document.error ? <iframe key={`${candidateId}/${view}`} title={`Candidate ${candidate?.label} ${view} document`}
+    {document.data !== undefined && !document.error && !needsRebuild ? <iframe key={`${review.presentationId}/${candidateId}/${view}`} title={`Candidate ${candidate?.label} ${view} document`}
       srcDoc={document.data} sandbox="" referrerPolicy="no-referrer" className="h-[65vh] min-h-80 w-full rounded border border-border bg-white" /> : null}
     {!canReview ? <p role="status" className="text-muted">View access: documents are read-only. Edit access is required to save your own decision.</p> : null}
-    <fieldset disabled={!canReview || save.isPending || reload.isPending || current.isFetching} className="grid gap-2 border-t border-border pt-3">
+    <fieldset disabled={!canReview || needsRebuild || save.isPending || reload.isPending || current.isFetching} className="grid gap-2 border-t border-border pt-3">
       <legend className="px-1 font-medium">Your preference</legend>
       <div className="flex flex-wrap gap-3">
         {review.candidates.map((item) => <label key={item.candidateId} className="flex items-center gap-1.5">
@@ -154,10 +200,10 @@ export function HumanReviewReader({ initialReview, devUserId, onSaved, onClose }
     </fieldset>
     {save.error ? <p role="alert" className="text-err">{conflict ? "This review changed elsewhere. Your edits remain here. Reload the saved decision before saving again." : save.error.message}</p> : null}
     {conflict ? <button type="button" disabled={reload.isPending} className={`${buttonClass} w-fit`} onClick={() => reload.mutate()}>Reload saved decision</button> : null}
-    {reload.error || reveal.error || exporting.error ? <p role="alert" className="text-err">{(reload.error ?? reveal.error ?? exporting.error)?.message}</p> : null}
+    {reload.error || rebuild.error || reveal.error || exporting.error ? <p role="alert" className="text-err">{(rebuild.error ?? reload.error ?? reveal.error ?? exporting.error)?.message}</p> : null}
     {notice ? <p role="status">{notice}</p> : null}
-    <RevealedReviewEvidence review={review} evidence={evidence} revealing={reveal.isPending} exporting={exporting.isPending}
-      onReveal={() => reveal.mutate(candidateId)} onExport={() => exporting.mutate(undefined)} />
+    {!needsRebuild ? <RevealedReviewEvidence review={review} evidence={evidence} revealing={reveal.isPending} exporting={exporting.isPending}
+      onReveal={() => reveal.mutate({ id: candidateId, generation: displayGeneration.current })} onExport={() => exporting.mutate(undefined)} /> : null}
     <EarlierReviewHistory showHistory={showHistory} pending={history.isPending} error={history.error} data={history.data}
       exporting={exporting.isPending} onToggle={() => setShowHistory(!showHistory)} onExport={(collectionId) => exporting.mutate(collectionId)} />
   </section>;

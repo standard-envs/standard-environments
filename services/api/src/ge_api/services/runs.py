@@ -3,10 +3,10 @@
 A *run* is one `job_submissions` row of kind `harbor_run`, read together with
 the things that make it legible after the fact: the Harbor `jobs` stats row it
 produced, the task it aimed at, the canonical dataset that task belongs to, and
-the best reward any of its trials scored. Nothing here is a new table and
-nothing here recomputes a Harbor metric -- `best_reward` is the stored
-`job_outcomes` grade for display and sorting, in the same spirit as `/trials`'
-`min_reward`/`max_reward` filters, not a scoring rule (D11, SPEC 8.7).
+the best quality reward any of its trials scored. Nothing here is a new table and
+nothing here recomputes a Harbor metric -- `best_reward` selects stored trial
+grades with captured task-score roles for display and sorting, in the same spirit
+as `/trials`' `min_reward`/`max_reward` filters, not a scoring rule (D11, SPEC 8.7).
 
 **Why a module rather than more route code.** Three things had to stop being
 imperative `if`s inside handlers:
@@ -54,12 +54,12 @@ from ge_api.db.tables import (
     DraftRevisionRun,
     Job,
     JobGatewayRoute,
-    JobOutcome,
     JobSubmission,
     RunGroupAttemptExecution,
     Task,
     TaskDraft,
     Trial,
+    TrialOutcome,
     TrialReward,
 )
 from ge_api.schemas import (
@@ -83,6 +83,7 @@ from ge_api.services.evaluation_config import (
 from ge_api.services.machine_measure_roles import (
     machine_measure_projection,
     trial_machine_contexts,
+    trial_machine_role_expression,
 )
 from ge_api.services.retained_metrics import (
     combine_trial_summaries,
@@ -99,6 +100,7 @@ from ge_api.services.sandbox_stage import sandbox_stage
 from ge_api.services.trial_policy import (
     authoritative_trial,
     completed_graded_run,
+    counted_trial,
 )
 from ge_api.services.visibility import (
     public_task_trial_clause,
@@ -252,19 +254,64 @@ def viewer_owns(job: JobSubmission, principal: Principal | None) -> bool:
 def best_reward_summary(
     job_ids: Select[tuple[UUID]] | None = None,
 ) -> Subquery:
-    """Each job's stored best grade and solved flag from `job_outcomes`, which the score
-    projection writes through the reward map; a multi-family import gets its top row."""
-    # Review (#1265): the grade's own commit projects its family (`project_on_commit`),
-    # so a graded job has its row; only a failed projection leaves one out, and none
-    # was queued failed on 2026-10-28. The leaderboards' updating hint covers the rest.
-    statement = sa.select(
-        JobOutcome.job_id.label("job_id"),
-        sa.func.max(JobOutcome.best_display_reward).label("best_reward"),
-        sa.func.bool_or(JobOutcome.solved).label("solved"),
-    ).group_by(JobOutcome.job_id)
+    """Prefer counted authoritative task-score grades within each job's task family.
+    Reward sorting and run projections share this quality and solved pool."""
+    role = trial_machine_role_expression(
+        sa.func.coalesce(TrialOutcome.root_agent_job_id, Trial.job_id),
+        Trial.task_id,
+        Trial.task_digest,
+        root_trial_id=TrialOutcome.root_trial_id,
+    )
+    statement = (
+        sa.select(
+            TrialOutcome.job_id,
+            TrialOutcome.task_org,
+            TrialOutcome.task_name,
+            TrialOutcome.display_reward,
+            TrialOutcome.solved,
+            counted_trial(Trial).label("counted"),
+        )
+        .join(Trial, Trial.trial_id == TrialOutcome.trial_id)
+        .where(
+            TrialOutcome.authoritative,
+            TrialOutcome.display_reward.is_not(None),
+            role == "task_score",
+        )
+    )
     if job_ids is not None:
-        statement = statement.where(JobOutcome.job_id.in_(job_ids))
-    return statement.subquery("run_reward")
+        statement = statement.where(TrialOutcome.job_id.in_(job_ids))
+    grades = statement.subquery("run_quality_trial")
+    has_counted = sa.func.bool_or(grades.c.counted)
+    families = (
+        sa.select(
+            grades.c.job_id,
+            sa.case(
+                (
+                    has_counted,
+                    sa.func.max(grades.c.display_reward).filter(grades.c.counted),
+                ),
+                else_=sa.func.max(grades.c.display_reward),
+            ).label("best_reward"),
+            sa.case(
+                (
+                    has_counted,
+                    sa.func.bool_or(grades.c.solved).filter(grades.c.counted),
+                ),
+                else_=sa.func.bool_or(grades.c.solved),
+            ).label("solved"),
+        )
+        .group_by(grades.c.job_id, grades.c.task_org, grades.c.task_name)
+        .subquery("run_quality_family")
+    )
+    return (
+        sa.select(
+            families.c.job_id,
+            sa.func.max(families.c.best_reward).label("best_reward"),
+            sa.func.bool_or(families.c.solved).label("solved"),
+        )
+        .group_by(families.c.job_id)
+        .subquery("run_reward")
+    )
 
 
 async def trial_reward_summaries(

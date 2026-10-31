@@ -14,10 +14,8 @@ from pathlib import PurePosixPath
 from typing import Protocol
 
 from ge_api.services.human_review_contract import MAX_FILE_BYTES, ReviewArtifactError
-from ge_api.services.human_review_contract import review_relative_path as _relative
 from ge_api.services.human_review_images import raster_dimensions
 from ge_core.human_review import ReviewDescriptor
-from ge_core.scrubber import scrub
 
 
 class _ReviewEvidence(Protocol):
@@ -26,6 +24,14 @@ class _ReviewEvidence(Protocol):
     notices: set[str]
     raster_hashes: set[str]
     raster_pixels: int
+
+    def scrub(self, value: str) -> str:
+        """Apply the submitting job's complete canonical credential policy."""
+        ...
+
+    def relative(self, name: str) -> PurePosixPath:
+        """Refuse unsafe retained identity, including exact job material."""
+        ...
 
     def read(self, name: str) -> bytes:
         """Read one complete retained asset through the authorized evidence owner."""
@@ -40,7 +46,7 @@ class _ReviewEvidence(Protocol):
         ...
 
 
-POLICY_VERSION = "html-revision-passive-v2"
+POLICY_VERSION = "html-revision-passive-v3-job-credentials"
 MAX_DISPLAY_BYTES = 64 * 1024 * 1024
 MAX_HTML_NODES = 100_000
 MAX_HTML_DEPTH = 128
@@ -229,7 +235,7 @@ def _data_image(
         raise ReviewArtifactError(
             "resource_limit", "Review exceeds raster pixel budget"
         )
-    if scrub(payload.decode("latin-1")).encode("latin-1") != payload:
+    if evidence.scrub(payload.decode("latin-1")).encode("latin-1") != payload:
         raise ReviewArtifactError(
             "scrubbed_asset",
             "Image contains a credential and cannot be displayed safely",
@@ -262,7 +268,9 @@ def _asset(
             ) from exc
         return _data_image(payload, evidence, budget)
     try:
-        name = (PurePosixPath(document).parent / _relative(reference)).as_posix()
+        name = (
+            PurePosixPath(document).parent / evidence.relative(reference)
+        ).as_posix()
     except ReviewArtifactError:
         evidence.notices.add("Remote or unsafe asset reference was removed.")
         return None
@@ -433,7 +441,8 @@ class _PassiveHTML(HTMLParser):
             if attributes.get("rel") == "stylesheet" and reference:
                 try:
                     name = (
-                        PurePosixPath(self.document).parent / _relative(reference)
+                        PurePosixPath(self.document).parent
+                        / self.evidence.relative(reference)
                     ).as_posix()
                 except ReviewArtifactError:
                     self.evidence.notices.add(
@@ -441,7 +450,7 @@ class _PassiveHTML(HTMLParser):
                     )
                     return
                 safe = self.evidence.text(name)
-                rendered = _css(safe, self.evidence.notices)
+                rendered = self.evidence.scrub(_css(safe, self.evidence.notices))
                 self.evidence.record(name, safe.encode(), rendered.encode())
                 self._emit("<style>")
                 self._emit(rendered)
@@ -469,11 +478,13 @@ class _PassiveHTML(HTMLParser):
             if value is None or key in {item[0] for item in safe_attrs}:
                 continue
             decoded_value = value
-            value = scrub(value)
+            value = self.evidence.scrub(value)
             if value != decoded_value:
                 self.evidence.notices.add("Decoded HTML credentials were scrubbed.")
             if key == "style":
-                value = _css_declarations(value, self.evidence.notices)
+                value = self.evidence.scrub(
+                    _css_declarations(value, self.evidence.notices)
+                )
             elif tag == "img" and key == "src":
                 value = _asset(self.evidence, self.document, value, self.budget)
                 if value is None:
@@ -528,7 +539,9 @@ class _PassiveHTML(HTMLParser):
             return
         if tag == "style" and self.style is not None:
             self._emit("<style>")
-            self._emit(_css("".join(self.style), self.evidence.notices))
+            self._emit(
+                self.evidence.scrub(_css("".join(self.style), self.evidence.notices))
+            )
             self._emit("</style>")
             self.style = None
             return
@@ -548,7 +561,7 @@ class _PassiveHTML(HTMLParser):
             self.style.append(data)
             return
         decoded_data = data
-        data = scrub(data)
+        data = self.evidence.scrub(data)
         if data != decoded_data:
             self.evidence.notices.add("Decoded HTML credentials were scrubbed.")
         if self.in_html_title:
@@ -570,7 +583,6 @@ class _PassiveHTML(HTMLParser):
 
 def _document(body: str, budget: _DisplayBudget, *, title: str = "") -> str:
     """Wrap passive markup after accounting for final escaped HTML metadata."""
-    title = scrub(title)
     if title:
         budget.consume(len("<title></title>") + _escaped_size(title))
     return (
@@ -599,7 +611,9 @@ def _render_documents(
         parser = _PassiveHTML(evidence, name, budget)
         parser.feed(safe)
         body, texts[kind] = parser.finish()
-        documents[kind] = _document(body, budget, title="".join(parser.html_title))
+        documents[kind] = _document(
+            body, budget, title=evidence.scrub("".join(parser.html_title))
+        )
         evidence.record(name, safe.encode(), documents[kind].encode())
     if sum(len(text.splitlines()) for text in texts.values()) > MAX_DIFF_LINES:
         raise ReviewArtifactError(

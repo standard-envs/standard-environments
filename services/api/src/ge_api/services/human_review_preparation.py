@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -35,11 +35,14 @@ from ge_api.services.human_review_access import (
     HumanReviewConflict,
     HumanReviewNotFound,
     _authorize,
+    _check_scrub_revisions,
     _collection,
     _digest,
+    _effective_policy_version,
     _inventory,
     _json,
     _matches_display_policy,
+    _sample_scrub_contexts,
     _samples,
     _samples_allowed,
     _settled,
@@ -55,8 +58,9 @@ from ge_api.services.visibility import trial_visible_to
 from ge_core.human_review import EffectiveHumanReview, ReviewDescriptor
 from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
+from ge_core.ports.secrets import SecretStore
 from ge_core.ports.storage import ObjectStorage
-from ge_core.scrubber import scrub, scrub_structure
+from ge_core.scrubber import scrub_structure
 
 
 @dataclass(frozen=True)
@@ -73,6 +77,7 @@ class _SlotCandidate:
     trial_id: UUID
     configuration: dict[str, Any]
     configuration_digest: str
+    scrub_context: dict[str, Any]
 
 
 async def _match_slot(
@@ -85,6 +90,7 @@ async def _match_slot(
     trials: list[Trial],
     receipt_count: int,
     executed_digest: str,
+    secrets: SecretStore | None,
 ) -> _SlotCandidate | _UnavailableSlot:
     """Resolve one native target coordinate and authorize its exact task evidence."""
     from ge_api.services.run_group_retries import _agent_indices
@@ -125,17 +131,30 @@ async def _match_slot(
         )
     ):
         raise HumanReviewNotFound("review evidence is unavailable")
-    config = {
-        "harness": target.harness,
-        "harness_version": target.harness_version,
-        "model_name": target.model_name,
-        "model_provider": trial.model_provider,
-        "resolved_model_name": trial.resolved_model_name,
-        "evaluation_config": trial.evaluation_config,
-        "evaluation_config_digest": trial.evaluation_config_digest,
-        "launch_agent": scrub_structure(entries[target_index], scrub),
-    }
-    return _SlotCandidate(trial.trial_id, config, _digest(config))
+    from ge_api.services.human_review_credentials import authorized_review_scrub_context
+
+    try:
+        context = await authorized_review_scrub_context(
+            session, principal, trial.trial_id, secrets, expected_job_id=job.job_id
+        )
+    except ReviewArtifactError as exc:
+        raise HumanReviewConflict(str(exc)) from None
+    if context is None:
+        raise HumanReviewNotFound("review evidence is unavailable")
+    config = scrub_structure(
+        {
+            "harness": target.harness,
+            "harness_version": target.harness_version,
+            "model_name": target.model_name,
+            "model_provider": trial.model_provider,
+            "resolved_model_name": trial.resolved_model_name,
+            "evaluation_config": trial.evaluation_config,
+            "evaluation_config_digest": trial.evaluation_config_digest,
+            "launch_agent": entries[target_index],
+        },
+        context.scrubber,
+    )
+    return _SlotCandidate(trial.trial_id, config, _digest(config), context.binding())
 
 
 async def _prepare_slot(
@@ -159,11 +178,20 @@ async def _prepare_slot(
             **artifact_options,
         )
     except ReviewArtifactError as exc:
-        if exc.code in {"resource_limit", "cohort_resource_limit"}:
+        if exc.code in {
+            "resource_limit",
+            "cohort_resource_limit",
+            "unavailable_credentials",
+            "changed_credentials",
+        }:
             raise HumanReviewConflict(str(exc)) from exc
         return _UnavailableSlot(exc.code)
     if prepared is None:
         return _UnavailableSlot("waiting_for_artifacts")
+    if prepared.scrub_context != candidate.scrub_context:
+        raise HumanReviewConflict(
+            "review credential context changed during preparation"
+        )
     if not _matches_display_policy(prepared.policy_version, prepared.scrub_version):
         raise HumanReviewConflict(
             "renderer policy changed during preparation; prepare again"
@@ -183,16 +211,32 @@ async def _prepare_human_review(
     group, _ = await _authorize(session, principal, group_id, task_id, write=True)
     existing = await _collection(session, group_id, task_id)
     if existing is not None and existing.state == "ready":
-        return await read_human_review(session, principal, group_id, task_id)
+        contexts = await _renewal_contexts(
+            session, principal, existing, artifact_options.get("secrets")
+        )
+        if contexts is not None:
+            return await read_human_review(
+                session,
+                principal,
+                group_id,
+                task_id,
+                secrets=artifact_options.get("secrets"),
+                _scrub_contexts=contexts,
+            )
+        return await _prepare_policy_version(
+            session, principal, group, existing, storage, **artifact_options
+        )
     previous = await session.scalar(
         sa.select(HumanReviewCollection)
         .where(
             HumanReviewCollection.group_id == group_id,
             HumanReviewCollection.task_id == task_id,
             HumanReviewCollection.state == "ready",
-            HumanReviewCollection.renderer_policy_version != renderer_policy_version(),
         )
-        .order_by(HumanReviewCollection.created_at.desc())
+        .order_by(
+            HumanReviewCollection.created_at.desc(),
+            HumanReviewCollection.collection_id.desc(),
+        )
         .limit(1)
     )
     if previous is not None:
@@ -215,6 +259,7 @@ async def _prepare_human_review(
     waiting = False
     configurations: set[str] = set()
     baseline: str | None = None
+    original_display: str | None = None
     receipt_counts = {
         job_id: count
         for job_id, count in await session.execute(
@@ -234,6 +279,7 @@ async def _prepare_human_review(
             trials,
             receipt_counts.get(job.job_id, 0),
             executed_digest,
+            artifact_options.get("secrets"),
         )
         entry: dict[str, Any] = {"slot_id": str(slot.slot_id), "state": "unavailable"}
         coverage.append(entry)
@@ -264,7 +310,14 @@ async def _prepare_human_review(
                 "candidate original documents do not have the same bytes"
             )
         baseline = prepared.baseline_sha256
+        current_original = prepared.document_sha256["original"]
+        if original_display is not None and original_display != current_original:
+            raise HumanReviewConflict(
+                "candidate rendered original documents do not match"
+            )
+        original_display = current_original
         payload = prepared.model_dump(mode="json")
+        await session.close()
         stored = await storage.put_bytes(
             _json(payload), content_type="application/json"
         )
@@ -296,7 +349,15 @@ async def _prepare_human_review(
         else "ready"
     )
     return await _record_preparation(
-        session, principal, group, task, identity, state, eligible, coverage
+        session,
+        principal,
+        group,
+        task,
+        identity,
+        state,
+        eligible,
+        coverage,
+        secrets=artifact_options.get("secrets"),
     )
 
 
@@ -325,6 +386,8 @@ async def _prepare_policy_version(
     coverage = [dict(entry) for entry in source.coverage]
     eligible = []
     waiting = False
+    baseline: str | None = None
+    original_display: str | None = None
     for sample in samples:
         entry = next(
             item for item in coverage if item["slot_id"] == str(sample.slot_id)
@@ -339,7 +402,12 @@ async def _prepare_policy_version(
                 **artifact_options,
             )
         except ReviewArtifactError as exc:
-            if exc.code in {"resource_limit", "cohort_resource_limit"}:
+            if exc.code in {
+                "resource_limit",
+                "cohort_resource_limit",
+                "unavailable_credentials",
+                "changed_credentials",
+            }:
                 raise HumanReviewConflict(str(exc)) from exc
             entry.update(state="unavailable", reason=exc.code)
             waiting = waiting or exc.code in _WAITING_ARTIFACT_CODES
@@ -353,6 +421,17 @@ async def _prepare_policy_version(
                 "renderer policy changed during preparation; prepare again"
             )
         payload = prepared.model_dump(mode="json")
+        if baseline is not None and baseline != prepared.baseline_sha256:
+            raise HumanReviewConflict(
+                "candidate original documents do not have the same bytes"
+            )
+        baseline = prepared.baseline_sha256
+        current_original = prepared.document_sha256["original"]
+        if original_display is not None and original_display != current_original:
+            raise HumanReviewConflict(
+                "candidate rendered original documents do not match"
+            )
+        original_display = current_original
         previous = sample.evidence
         if (
             payload["baseline_sha256"] != previous.get("baseline_sha256")
@@ -366,6 +445,25 @@ async def _prepare_policy_version(
             raise HumanReviewConflict(
                 "retained raw evidence changed; saved comparisons cannot be rewritten"
             )
+        if (
+            previous.get("scrub_context") is not None
+            and payload.get("scrub_context") != previous.get("scrub_context")
+            and (
+                payload["document_sha256"] != previous.get("document_sha256")
+                or any(
+                    payload["files"].get(path, {}).get("scrubbed_sha256")
+                    != evidence.get("scrubbed_sha256")
+                    for path, evidence in previous.get("files", {}).items()
+                )
+            )
+        ):
+            raise HumanReviewConflict(
+                "prior credential context cannot safely rebuild frozen content"
+            )
+        configuration = await _rebuild_configuration(
+            session, principal, sample, prepared, artifact_options.get("secrets")
+        )
+        await session.close()
         stored = await storage.put_bytes(
             _json(payload), content_type="application/json"
         )
@@ -376,8 +474,8 @@ async def _prepare_policy_version(
                 trial_id=sample.trial_id,
                 job_id=sample.job_id,
                 attempt_number=sample.attempt_number,
-                configuration=sample.configuration,
-                configuration_digest=sample.configuration_digest,
+                configuration=configuration,
+                configuration_digest=_digest(configuration),
                 prepared_digest=stored.digest,
                 prepared_size=stored.size_bytes,
                 evidence={
@@ -408,7 +506,52 @@ async def _prepare_policy_version(
         eligible,
         coverage,
         source=source,
+        secrets=artifact_options.get("secrets"),
     )
+
+
+async def _rebuild_configuration(
+    session: AsyncSession,
+    principal: Principal,
+    sample: HumanReviewSample,
+    prepared: PreparedReviewArtifacts,
+    secrets: SecretStore | None,
+) -> dict[str, Any]:
+    """Rescrub captured configuration without changing frozen execution coordinates."""
+    from ge_api.services.human_review_credentials import validate_review_scrub_context
+
+    try:
+        context = await validate_review_scrub_context(
+            session,
+            secrets,
+            sample.job_id,
+            sample.trial_id,
+            prepared.scrub_context,
+            principal=principal,
+        )
+    except ReviewArtifactError as exc:
+        raise HumanReviewConflict(str(exc)) from None
+    return scrub_structure(sample.configuration, context.scrubber)
+
+
+async def _renewal_contexts(
+    session: AsyncSession,
+    principal: Principal,
+    collection: HumanReviewCollection,
+    secrets: SecretStore | None,
+) -> dict[UUID, Any] | None:
+    """Distinguish available changed material from unavailable source credentials."""
+    samples = await _samples(session, collection.collection_id)
+    await _samples_allowed(session, principal, samples)
+    contexts = await _sample_scrub_contexts(
+        session, secrets, samples, principal=principal, require_binding=False
+    )
+    if any(
+        sample.evidence.get("scrub_context") != contexts[sample.sample_id].binding()
+        for sample in samples
+    ):
+        return None
+    return contexts
 
 
 async def _record_preparation(
@@ -422,13 +565,59 @@ async def _record_preparation(
     coverage: list[dict[str, Any]],
     *,
     source: HumanReviewCollection | None = None,
+    secrets: SecretStore | None = None,
 ) -> HumanReviewRead:
     """Serialize the final identity/ACL check after all artifact work has finished."""
     group_id, task_id = group.group_id, task.task_id
+    samples = (
+        [HumanReviewSample(collection_id=uuid4(), **member) for member in eligible]
+        if state == "ready"
+        else []
+    )
+    contexts = await _sample_scrub_contexts(
+        session, secrets, samples, principal=principal
+    )
+    version = (
+        _effective_policy_version(
+            source.collection_id if source is not None else None, samples, contexts
+        )
+        if state == "ready"
+        else renderer_policy_version()
+    )
+    await session.close()
     await _authorize(session, principal, group_id, task_id, lock=True, write=True)
-    collection = await _collection(session, group_id, task_id)
+    collection = await _collection(session, group_id, task_id, policy_version=version)
     if collection is not None and collection.state == "ready":
-        return await read_human_review(session, principal, group_id, task_id)
+        current = await _collection(session, group_id, task_id)
+        if current is None or current.collection_id != collection.collection_id:
+            raise HumanReviewConflict(
+                "display parent changed during preparation; retry"
+            )
+        return await read_human_review(
+            session,
+            principal,
+            group_id,
+            task_id,
+            secrets=secrets,
+            _scrub_contexts=contexts,
+        )
+    latest_ready = await session.scalar(
+        sa.select(HumanReviewCollection)
+        .where(
+            HumanReviewCollection.group_id == group_id,
+            HumanReviewCollection.task_id == task_id,
+            HumanReviewCollection.state == "ready",
+        )
+        .order_by(
+            HumanReviewCollection.created_at.desc(),
+            HumanReviewCollection.collection_id.desc(),
+        )
+        .limit(1)
+    )
+    if (latest_ready.collection_id if latest_ready is not None else None) != (
+        source.collection_id if source is not None else None
+    ):
+        raise HumanReviewConflict("display parent changed during preparation; retry")
     if source is None:
         latest_task, _, _, latest_identity = await _inventory(session, group, task_id)
         if latest_identity != identity:
@@ -450,6 +639,12 @@ async def _record_preparation(
         for member in eligible
     ]
     if collection is None:
+        created = datetime.now(UTC)
+        selected = await _collection(session, group_id, task_id)
+        if selected is not None:
+            created = max(created, selected.created_at + timedelta(microseconds=1))
+        if source is not None:
+            created = max(created, source.created_at + timedelta(microseconds=1))
         collection = HumanReviewCollection(
             collection_id=uuid4(),
             group_id=group_id,
@@ -463,9 +658,10 @@ async def _record_preparation(
             intended_count=source.intended_count
             if source is not None
             else group.target_count,
-            renderer_policy_version=renderer_policy_version(),
+            renderer_policy_version=version,
             state=state,
             coverage=coverage,
+            created_at=created,
         )
         session.add(collection)
     else:
@@ -475,14 +671,20 @@ async def _record_preparation(
         collection.membership_digest = _digest(members)
     await session.flush()
     if state == "ready":
-        samples = [
-            HumanReviewSample(collection_id=collection.collection_id, **member)
-            for member in eligible
-        ]
+        for sample in samples:
+            sample.collection_id = collection.collection_id
         session.add_all(samples)
         await session.flush()
         await _samples_allowed(session, principal, samples, lock=True)
-    return await read_human_review(session, principal, group_id, task_id)
+        await _check_scrub_revisions(session, samples, contexts)
+    return await read_human_review(
+        session,
+        principal,
+        group_id,
+        task_id,
+        secrets=secrets,
+        _scrub_contexts=contexts,
+    )
 
 
 _IN_FLIGHT: dict[tuple[UUID, UUID, str], asyncio.Future[None]] = {}
@@ -506,13 +708,30 @@ async def prepare_human_review(
     await _authorize(session, principal, group_id, task_id, write=True)
     existing = await _collection(session, group_id, task_id)
     if existing is not None and existing.state == "ready":
-        return await read_human_review(session, principal, group_id, task_id)
+        contexts = await _renewal_contexts(
+            session, principal, existing, artifact_options.get("secrets")
+        )
+        if contexts is not None:
+            return await read_human_review(
+                session,
+                principal,
+                group_id,
+                task_id,
+                secrets=artifact_options.get("secrets"),
+                _scrub_contexts=contexts,
+            )
     key = group_id, task_id, renderer_policy_version()
     await session.close()
     pending = _IN_FLIGHT.get(key)
     if pending is not None:
         await asyncio.shield(pending)
-        return await read_human_review(session, principal, group_id, task_id)
+        return await read_human_review(
+            session,
+            principal,
+            group_id,
+            task_id,
+            secrets=artifact_options.get("secrets"),
+        )
     future: asyncio.Future[None] = asyncio.get_running_loop().create_future()
     _IN_FLIGHT[key] = future
     try:
@@ -520,7 +739,13 @@ async def prepare_human_review(
             session, principal.user_id, *key
         ) as admitted:
             if not admitted:
-                return await read_human_review(session, principal, group_id, task_id)
+                return await read_human_review(
+                    session,
+                    principal,
+                    group_id,
+                    task_id,
+                    secrets=artifact_options.get("secrets"),
+                )
             budget_token = preparation_budget.set(PreparationBudget())
             try:
                 result = await _prepare_human_review(

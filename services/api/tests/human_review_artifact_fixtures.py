@@ -7,10 +7,40 @@ import zlib
 from pathlib import PurePosixPath
 from uuid import uuid4
 
+from sqlalchemy.ext.asyncio import async_sessionmaker
+
+from ge_api.deps import get_session
 from ge_api.services.run_outputs import JobOutputReference
 from ge_api.services.trial_artifacts import ResolvedTrialArtifacts
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.human_review import ReviewDescriptor
+
+
+def review_session_factory(engine):
+    """Create committed sessions within the fixture's owned physical database."""
+    return async_sessionmaker(engine, expire_on_commit=False, autoflush=False)
+
+
+def use_review_request_sessions(api_app, writer):
+    """Replace SuiteSession with real request lifetimes and expose active requests."""
+    factory = review_session_factory(writer.bind)
+    active = []
+
+    async def dependency():
+        """Commit successful requests and always release their actual session."""
+        async with factory() as request_session:
+            active.append(request_session)
+            try:
+                yield request_session
+                await request_session.commit()
+            except BaseException:
+                await request_session.rollback()
+                raise
+            finally:
+                active.remove(request_session)
+
+    api_app.dependency_overrides[get_session] = dependency
+    return active
 
 
 def descriptor() -> ReviewDescriptor:

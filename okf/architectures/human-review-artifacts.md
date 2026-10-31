@@ -14,11 +14,17 @@ covers:
   - "services/api/src/ge_api/services/human_review_images.py"
   - "services/api/src/ge_api/services/human_review_execution.py"
   - "services/api/src/ge_api/services/human_review_contract.py"
+  - "services/api/src/ge_api/services/human_review_json.py"
+  - "services/api/src/ge_api/services/human_review_credentials.py"
   - "services/api/tests/test_human_review_artifacts.py"
   - "services/api/tests/test_human_review_renderer.py"
   - "services/api/tests/test_human_review_assets.py"
   - "services/api/tests/test_human_review_artifact_lifecycle.py"
   - "services/api/tests/human_review_artifact_fixtures.py"
+  - "services/api/tests/test_human_review_json_security.py"
+  - "services/api/tests/test_human_review_credential_security.py"
+  - "services/api/tests/test_human_review_credential_renewal.py"
+  - "services/api/tests/test_human_review_common_original.py"
 ---
 
 `prepare_trial_review_artifacts` uses the existing trial authorization and retained-tree
@@ -28,7 +34,7 @@ sample's access when fetching prepared documents; preparation grants no durable 
 Cancellation waits for the executor thread to finish before closing the retained
 storage reference, including when a caller is cancelled repeatedly. Storage ownership
 begins before closing the request session, so cancellation or failure during that close
-also drains the retained reference exactly once. The dependency-free contract module
+also drains the retained reference exactly once. The neutral shared contract module
 owns the shared refusal type and input limits; artifact preparation passes its current
 limits to metadata preflight. Execution never imports the renderer.
 
@@ -58,17 +64,26 @@ also checked. Authored source/task labels remain claims, with an explicit notice
 renderer v1 has no descriptor binding them to immutable task source files. Host execution
 identity remains authoritative. Completion must match the descriptor's exact top-level
 field and accepted marker values. Missing evidence is distinct from invalid completion.
-Authored JSON rejects non-finite constants and overflowing numbers at every depth,
-so preparation cannot retain values that strict HTTP JSON serialization would reject.
+Every authority JSON record rejects non-finite numbers, duplicate keys and lone
+surrogate keys or values. Valid escaped pairs and literal backslash-u prose remain
+valid. `human_review_json.py` preserves the standard decoder's accepted UTF-8/16/32
+encodings and checks source structure before allocating the decoded object graph.
+Its 100,000-unit budget counts container openings, colons and commas outside strings;
+the decoded walk uses iterator frames bounded by nesting depth. This applies to native
+result/collection records and authored changes, provenance and completion.
 Provenance verification and document rendering run as separate preparation phases,
 preserving the read order, complete documents and raw, scrubbed and display hashes.
 
 Source hashes bind full retained raw bytes before scrubbing. Scrubbed hashes bind bytes
-after the shared credential scrubber; rendered hashes bind the exact final srcdoc or
-sanitized asset bytes. The scrub policy fingerprint includes its Python implementation
-and shared sensitive-key policy. The renderer records native result/manifest hashes and
+after the source job's canonical credential scrubber. Rendered hashes bind the final
+srcdoc or sanitized asset bytes. The scrub policy fingerprint includes its Python
+implementation and shared sensitive-key policy. The renderer records native result/manifest hashes and
 every final document hash, including the host-generated complete text redline. Original
-artifacts remain untouched. Renderer or scrubber changes create a new display-policy
+artifacts remain untouched. Candidates share both the raw baseline hash and complete
+rendered Original hash, including embedded CSS/SVG/raster dependencies. Initial
+preparation and display rebuilds compare both hashes across candidates. Revised-only
+assets may differ.
+Renderer or scrubber changes create a new display-policy
 version. Preparation can rebuild an older ready collection from the same retained
 samples when their raw evidence still matches; it leaves the old display hashes and
 saved decisions attached to that earlier presentation. Every frozen source must
@@ -76,9 +91,26 @@ remain eligible: any preparation refusal or missing source aborts the rebuild
 before a new collection is recorded. A policy change cannot publish a smaller
 ready cohort, even when two or more sources still prepare successfully.
 
+`human_review_credentials.py` loads canonical job materials before artifact I/O.
+The context includes the current job and an original agent job contributing copied
+artifacts through regrade lineage. The caller must have trial and job evidence access for
+each contributor before vault reads. Owner, lineage, credential generation and capture
+metadata are checked again before publication or delivery. `Scrubber.combine` merges canonical registered material before
+any shape pass, preserving composite auth.json matching across contributors.
+The persisted certificate records source ownership, lineage and opaque material
+fingerprints; it contains no credential values or new per-run key copies.
+
+The evidence owner supplies the scrubber to text, structured values and retained names.
+Preparation refuses credential-bearing paths and names. Text decoded from HTML entities,
+combined title text and reconstructed CSS are scrubbed after transformation. SVG and raster
+checks use the same context. The same scrubber processes changes, provenance, completion
+and revealed configuration. Unavailable, revoked or changed context withholds cached
+bytes with a fixed safe error. Every review lane uses the same credential checks.
+
 The renderer reconstructs allowlisted HTML, passive SVG and a restricted CSS subset.
-Display policy `html-revision-passive-v2` preserves scoped `data-*` attributes, intact
-hyphenated layout properties, child/pseudo selectors and media/container range queries.
+Display policy `html-revision-passive-v3-job-credentials` retains the v2 scoped `data-*`
+attributes, intact hyphenated layout properties, child/pseudo selectors and
+media/container range queries.
 Anchors keep their tag for CSS matching with all navigation attributes removed; buttons
 retain passive layout as forced-disabled `type=button` elements with no form authority.
 HTML head title stays scrubbed document metadata outside body text/redlines, while SVG
@@ -104,8 +136,9 @@ Raster data URIs preflight their exact base64 size; SVG parsing gets
 scratch capacity derived from the parent's remaining allowance, and the finished SVG
 URI is charged once when emitted in the outer document. Repeated asset references each
 consume output bytes, while the raster pixel ledger deduplicates source digests. An
-overflow refuses the complete result; output is never truncated. Inputs that fit retain
-their document bytes and raw, scrubbed, display and policy hashes. The budget bounds accepted rendered output; it does not cap peak process memory. Raw
+overflow refuses the complete result; output is never truncated. The R5 budget refactor
+preserved fitting documents and hashes under its unchanged policy. The budget bounds
+accepted rendered output; it does not cap peak process memory. Raw
 and scrubbed sources, text projections, CSS/JSON transformations, scratch buffers and
 final joins may coexist.
 
@@ -127,12 +160,23 @@ payload with no larger enclosing JSON overhead.
 The outer delivery owner retains the spool and reservation until sends and cleanup
 finish. Actual sends share a 30-second deadline from the first admitted send;
 disconnect, timeout and repeated cancellation drain owned work before releasing
-resources. Binding, policy, reveal state and all source grants are rechecked after
-encoding, and the request transaction closes before delivery.
+resources. Binding, policy, reveal state, source grants and canonical credential context
+are rechecked after encoding. Final locked checks read metadata only; no vault or CAS
+access occurs under those locks. The request transaction closes before delivery.
+
+Current runs keep no per-run key copies. Review preparation resolves current credential
+material from the vault.
+Explicit preparation can renew a display from frozen outputs when vault material changes.
+For a previously credential-certified sample, changed bindings may publish only when new
+document and scrubbed-file hashes match the parent. Otherwise rebuilding could expose an
+older opaque value whose material is gone, so preparation refuses without a new row.
+A legacy sample with no credential certificate can be rebuilt under the current
+canonical policy. The repository-review note defines version selection and history.
 
 Limits fail explicitly without clipping: 16 MiB per file, 64 MiB combined retained
 sources, 64 MiB combined document output, 256 files, 100,000 HTML nodes, depth 128,
-40,000 redline input lines, JSON depth 64 and CSS media depth 8. Raster headers allow
+40,000 redline input lines, JSON depth 64, the 100,000-unit JSON structure budget and
+CSS media depth 8. Raster headers allow
 at most 8,192 pixels per dimension, 16 million pixels per image, 64 million pixels
 across distinct image bytes and 4,096 container chunks/segments/sub-blocks. A retained article
 inspection found approximately 3.86 MB each for original/revised and 10.56 MB for its
@@ -150,5 +194,7 @@ described in [repository human review](repository-human-review.md).
 Browser sandbox/network acceptance, remote lane publication and complete authorized CLI
 import acceptance remain required before public activation. The R5 cap regression
 reproduced on original `59dd42c` with 8,414 emitted bytes under an 8,192-byte scaled
-cap. R4 checks retain their recorded source boundary; frozen candidate runtime
-verification remains pending.
+cap. R5 at `3041f74` passed 121 focused cases and two complete-payload byte comparisons.
+The original R4 60% loop-lag reduction target remains failed. R6 JSON before-proof on304
+retains pytest1 with 67 matched failures and 43 controls; R6 after-fix verification remains
+pending. These records do not establish browser, provider, migration or release acceptance.

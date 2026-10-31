@@ -12,6 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.deps import (
+    CoreServices,
     CurrentUser,
     DbSession,
     LaneOutputs,
@@ -40,6 +41,7 @@ from ge_api.services.human_reviews import (
 )
 from ge_core.config import Settings
 from ge_core.ports.identity import Principal
+from ge_core.ports.secrets import SecretStore
 from ge_core.ports.storage import ObjectStorage
 
 router = APIRouter(prefix="/run-groups", tags=["human-review"])
@@ -90,6 +92,7 @@ def _document_response(
     document: str,
     storage: ObjectStorage,
     data_dir: Path,
+    secrets: SecretStore,
 ) -> HumanReviewJSONResponse:
     """Defer owned work until ASGI execution beneath the full delivery boundary."""
 
@@ -106,6 +109,7 @@ def _document_response(
                 document,
                 storage,
                 data_dir=data_dir,
+                secrets=secrets,
             ) as encoded:
                 yield encoded
 
@@ -135,10 +139,13 @@ async def human_review(
     principal: CurrentUser,
     session: DbSession,
     response: Response,
+    services: CoreServices,
 ) -> HumanReviewRead:
     """Read this caller's frozen task presentation without preparing artifacts."""
     with _refusals():
-        result = await read_human_review(session, principal, group_id, task_id)
+        result = await read_human_review(
+            session, principal, group_id, task_id, secrets=services.secrets
+        )
     _private(response, result)
     return result
 
@@ -155,6 +162,7 @@ async def prepare_review(
     storage: Storage,
     original_storage: OriginalArtifactStorage,
     lane_output_storage: LaneOutputs,
+    services: CoreServices,
 ) -> HumanReviewRead:
     """Idempotently freeze one complete task comparison from retained evidence."""
     with _refusals():
@@ -166,6 +174,7 @@ async def prepare_review(
             storage,
             original_storage=original_storage,
             lane_output_storage=lane_output_storage,
+            secrets=services.secrets,
         )
     _private(response, result)
     return result
@@ -178,10 +187,13 @@ async def open_review(
     principal: CurrentUser,
     session: DbSession,
     response: Response,
+    services: CoreServices,
 ) -> HumanReviewRead:
     """Open or reuse the caller's one randomly labelled presentation."""
     with _refusals():
-        result = await open_human_review(session, principal, group_id, task_id)
+        result = await open_human_review(
+            session, principal, group_id, task_id, secret_store=services.secrets
+        )
     _private(response, result)
     return result
 
@@ -196,10 +208,13 @@ async def save_review(
     principal: CurrentUser,
     session: DbSession,
     response: Response,
+    services: CoreServices,
 ) -> HumanReviewRead:
     """Save only the authenticated caller's personal categorical revision."""
     with _refusals():
-        result = await save_human_review(session, principal, group_id, task_id, body)
+        result = await save_human_review(
+            session, principal, group_id, task_id, body, secret_store=services.secrets
+        )
     _private(response, result)
     return result
 
@@ -217,6 +232,7 @@ async def review_document(
     session: _DocumentSession,
     storage: Storage,
     settings: _ReadSettings,
+    services: CoreServices,
 ) -> Response:
     """Return complete safe srcdoc JSON for an opaque-origin sandboxed iframe."""
     return _document_response(
@@ -228,6 +244,7 @@ async def review_document(
         document,
         storage,
         settings.data_dir,
+        services.secrets,
     )
 
 
@@ -243,12 +260,18 @@ async def reveal_review(
     principal: CurrentUser,
     session: DbSession,
     response: Response,
+    services: CoreServices,
     collection_id: UUID | None = None,
 ) -> dict[str, Any]:
     """Reveal/export the caller's history with frozen execution identities."""
     with _refusals():
         result = await export_human_review(
-            session, principal, group_id, task_id, collection_id=collection_id
+            session,
+            principal,
+            group_id,
+            task_id,
+            collection_id=collection_id,
+            secrets=services.secrets,
         )
     _private(response)
     return result
@@ -266,6 +289,7 @@ async def review_evidence(
     session: _DocumentSession,
     storage: Storage,
     settings: _ReadSettings,
+    services: CoreServices,
 ) -> Response:
     """Read scrubbed explanations and provenance after a saved outcome."""
     return _document_response(
@@ -277,6 +301,7 @@ async def review_evidence(
         "evidence",
         storage,
         settings.data_dir,
+        services.secrets,
     )
 
 

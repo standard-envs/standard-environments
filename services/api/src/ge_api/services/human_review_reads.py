@@ -6,7 +6,7 @@ import asyncio
 import json
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -35,10 +35,13 @@ from ge_api.services.human_review_access import (
     HumanReviewNotFound,
     _authorize,
     _blind_coverage,
+    _check_scrub_revisions,
     _collection,
+    _current_collections,
     _inventory,
     _inventory_rows,
     _matches_display_policy,
+    _sample_scrub_contexts,
     _samples,
     _samples_allowed,
     _settled,
@@ -51,7 +54,9 @@ from ge_api.services.human_review_delivery import (
     json_spool,
 )
 from ge_core.ports.identity import Principal
+from ge_core.ports.secrets import SecretStore
 from ge_core.ports.storage import ObjectStorage
+from ge_core.scrubber import scrub_structure
 
 
 async def read_human_review(
@@ -61,11 +66,16 @@ async def read_human_review(
     task_id: UUID,
     *,
     collection_id: UUID | None = None,
+    secrets: SecretStore | None = None,
+    _scrub_contexts: dict[UUID, Any] | None = None,
 ) -> HumanReviewRead:
     """Read only the caller's personal presentation and reveal state."""
-    group, writable = await _authorize(session, principal, group_id, task_id, lock=True)
-    collection = await _collection(
-        session, group_id, task_id, collection_id=collection_id
+    group, writable = await _authorize(session, principal, group_id, task_id)
+    current = await _collection(session, group_id, task_id)
+    collection = (
+        current
+        if collection_id is None
+        else await _collection(session, group_id, task_id, collection_id=collection_id)
     )
     if collection_id is not None and collection is None:
         raise HumanReviewNotFound("no human review collection")
@@ -78,8 +88,9 @@ async def read_human_review(
                 == HumanReviewPresentation.collection_id,
                 HumanReviewPresentation.reviewer_id == principal.user_id,
                 HumanReviewPresentation.revealed_at.is_not(None),
-                HumanReviewCollection.renderer_policy_version
-                != renderer_policy_version(),
+                HumanReviewCollection.collection_id != current.collection_id
+                if current is not None
+                else sa.true(),
             )
         )
     )
@@ -99,7 +110,20 @@ async def read_human_review(
             previously_revealed=bool(previously_revealed),
         )
     samples = await _samples(session, collection.collection_id)
+    await _samples_allowed(session, principal, samples)
+    contexts = await _sample_scrub_contexts(
+        session, secrets, samples, principal=principal, prepared=_scrub_contexts
+    )
+    await _authorize(session, principal, group_id, task_id, lock=True)
     await _samples_allowed(session, principal, samples, lock=True)
+    await _check_scrub_revisions(session, samples, contexts)
+    current = await _collection(session, group_id, task_id)
+    if collection_id is None and (
+        current is None or current.collection_id != collection.collection_id
+    ):
+        raise HumanReviewConflict(
+            "this saved display is obsolete; prepare the current review"
+        )
     presentation = await session.scalar(
         sa.select(HumanReviewPresentation).where(
             HumanReviewPresentation.collection_id == collection.collection_id,
@@ -112,8 +136,8 @@ async def read_human_review(
         state=collection.state,
         collection_id=collection.collection_id,
         renderer_policy_version=collection.renderer_policy_version,
-        is_current_policy=collection.renderer_policy_version
-        == renderer_policy_version(),
+        is_current_policy=current is not None
+        and collection.collection_id == current.collection_id,
         previously_revealed=bool(previously_revealed),
         intended_count=collection.intended_count,
         eligible_count=len(samples)
@@ -141,7 +165,10 @@ async def read_human_review(
             candidate_id=candidate.candidate_id,
             label=candidate.label,
             notices=members[candidate.sample_id].evidence.get("notices", []),
-            identity=_identity(members[candidate.sample_id])
+            identity=scrub_structure(
+                _identity(members[candidate.sample_id]),
+                contexts[candidate.sample_id].scrubber,
+            )
             if result.revealed
             else None,
         )
@@ -207,6 +234,8 @@ class _DocumentReference:
     prepared_digest: str
     prepared_size: int
     renderer_policy_version: str
+    scrub_context: dict[str, Any]
+    contexts: dict[UUID, Any] = field(compare=False, repr=False)
 
 
 async def _document_reference(
@@ -218,6 +247,8 @@ async def _document_reference(
     document: str,
     *,
     lock: bool = False,
+    secrets: SecretStore | None = None,
+    contexts: dict[UUID, Any] | None = None,
 ) -> _DocumentReference:
     """Resolve the caller's candidate and require every collection evidence grant."""
     await _authorize(session, principal, group_id, task_id, lock=lock)
@@ -250,15 +281,24 @@ async def _document_reference(
     if record is None:
         raise HumanReviewNotFound("no review document")
     sample, collection, presentation = record
-    await _samples_allowed(
-        session, principal, await _samples(session, collection.collection_id), lock=lock
-    )
-    if collection.renderer_policy_version != renderer_policy_version():
+    samples = await _samples(session, collection.collection_id)
+    await _samples_allowed(session, principal, samples, lock=lock)
+    current = await _collection(session, group_id, task_id)
+    if current is None or collection.collection_id != current.collection_id:
         raise HumanReviewConflict(
-            "this saved display uses an older renderer policy; open the current review"
+            "this saved display is obsolete; prepare the current review"
         )
     if document == "evidence" and presentation.revealed_at is None:
         raise HumanReviewConflict("record a decision before revealing explanations")
+    if lock and contexts is None:
+        raise HumanReviewConflict(
+            "review credential context must be loaded before locking"
+        )
+    contexts = await _sample_scrub_contexts(
+        session, secrets, samples, principal=principal, prepared=contexts
+    )
+    if lock:
+        await _check_scrub_revisions(session, samples, contexts)
     return _DocumentReference(
         sample_id=sample.sample_id,
         collection_id=collection.collection_id,
@@ -272,6 +312,8 @@ async def _document_reference(
         prepared_digest=sample.prepared_digest,
         prepared_size=sample.prepared_size,
         renderer_policy_version=collection.renderer_policy_version,
+        scrub_context=contexts[sample.sample_id].binding(),
+        contexts=contexts,
     )
 
 
@@ -286,6 +328,7 @@ async def read_human_review_document(
     storage: ObjectStorage,
     *,
     data_dir: Path,
+    secrets: SecretStore | None = None,
 ) -> AsyncIterator[EncodedReviewJSON]:
     """Own complete encoding and delivery without request transactions during I/O."""
     from ge_api.services.human_review_read_admission import (
@@ -296,7 +339,7 @@ async def read_human_review_document(
     if document not in {"original", "revised", "redline", "evidence"}:
         raise HumanReviewNotFound("no review document")
     reference = await _document_reference(
-        session, principal, group_id, task_id, candidate_id, document
+        session, principal, group_id, task_id, candidate_id, document, secrets=secrets
     )
     await session.close()
     async with read_reservation(session, principal.user_id) as admitted:
@@ -314,6 +357,10 @@ async def read_human_review_document(
                     raise HumanReviewConflict(
                         "cached display policy is obsolete; prepare the current review"
                     )
+                if payload.get("scrub_context") != reference.scrub_context:
+                    raise HumanReviewConflict(
+                        "cached review credential context does not match"
+                    )
                 selected = (
                     {
                         key: payload[key]
@@ -330,8 +377,26 @@ async def read_human_review_document(
                 )
             )
             assert isinstance(size, int)
+            refreshed = await _document_reference(
+                session,
+                principal,
+                group_id,
+                task_id,
+                candidate_id,
+                document,
+                secrets=secrets,
+            )
+            await session.close()
             current = await _document_reference(
-                session, principal, group_id, task_id, candidate_id, document, lock=True
+                session,
+                principal,
+                group_id,
+                task_id,
+                candidate_id,
+                document,
+                lock=True,
+                secrets=secrets,
+                contexts=refreshed.contexts,
             )
             if current != reference:
                 raise HumanReviewConflict("review document binding changed during read")
@@ -346,11 +411,17 @@ async def export_human_review(
     task_id: UUID,
     *,
     collection_id: UUID | None = None,
+    secrets: SecretStore | None = None,
 ) -> dict[str, Any]:
     """Export exact categorical history and provenance only after identities reveal."""
-    await _authorize(session, principal, group_id, task_id, lock=True)
+    await _authorize(session, principal, group_id, task_id)
     current = await read_human_review(
-        session, principal, group_id, task_id, collection_id=collection_id
+        session,
+        principal,
+        group_id,
+        task_id,
+        collection_id=collection_id,
+        secrets=secrets,
     )
     if not current.revealed:
         raise HumanReviewConflict("record a decision before revealing identities")
@@ -440,6 +511,7 @@ async def read_human_review_history(
 ) -> dict[str, Any]:
     """List the caller's immutable display versions without serving obsolete HTML."""
     await _authorize(session, principal, group_id, task_id, lock=True)
+    current = await _collection(session, group_id, task_id)
     rows = (
         await session.execute(
             sa.select(HumanReviewCollection, HumanReviewPresentation)
@@ -486,8 +558,8 @@ async def read_human_review_history(
             dict(
                 collection_id=str(collection.collection_id),
                 renderer_policy_version=collection.renderer_policy_version,
-                is_current_policy=collection.renderer_policy_version
-                == renderer_policy_version(),
+                is_current_policy=current is not None
+                and collection.collection_id == current.collection_id,
                 presentation_id=str(presentation.presentation_id),
                 revision=presentation.revision,
                 revealed=presentation.revealed_at is not None,
@@ -510,6 +582,7 @@ async def read_group_human_reviews(
 ) -> dict[str, Any]:
     """Batch supported task readiness beneath the existing visible group identity."""
     group, writable = await _authorize(session, principal, group_id, None, lock=True)
+    current = _current_collections(group_id)
     all_samples = list(
         await session.scalars(
             sa.select(HumanReviewSample)
@@ -519,8 +592,9 @@ async def read_group_human_reviews(
             )
             .where(
                 HumanReviewCollection.group_id == group_id,
-                HumanReviewCollection.renderer_policy_version
-                == renderer_policy_version(),
+                HumanReviewCollection.collection_id.in_(
+                    sa.select(current.c.collection_id)
+                ),
             )
         )
     )
@@ -538,14 +612,17 @@ async def read_group_human_reviews(
                 sample_counts.c.count,
                 HumanReviewPresentation.revision,
             )
+            .select_from(RunGroupTask)
+            .outerjoin(
+                current,
+                sa.and_(
+                    current.c.group_id == RunGroupTask.group_id,
+                    current.c.task_id == RunGroupTask.task_id,
+                ),
+            )
             .outerjoin(
                 HumanReviewCollection,
-                sa.and_(
-                    HumanReviewCollection.group_id == RunGroupTask.group_id,
-                    HumanReviewCollection.task_id == RunGroupTask.task_id,
-                    HumanReviewCollection.renderer_policy_version
-                    == renderer_policy_version(),
-                ),
+                HumanReviewCollection.collection_id == current.c.collection_id,
             )
             .outerjoin(
                 sample_counts,

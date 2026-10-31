@@ -22,14 +22,18 @@ from ge_api.services.human_review_access import (
     PRESENTATION_POLICY,
     HumanReviewConflict,
     _authorize,
+    _check_scrub_revisions,
     _collection,
     _digest,
     _label,
+    _require_current_collection,
+    _sample_scrub_contexts,
     _samples,
     _samples_allowed,
 )
 from ge_api.services.human_review_reads import read_human_review
 from ge_core.ports.identity import Principal
+from ge_core.ports.secrets import SecretStore
 
 
 async def open_human_review(
@@ -37,14 +41,25 @@ async def open_human_review(
     principal: Principal,
     group_id: UUID,
     task_id: UUID,
+    *,
+    secret_store: SecretStore | None = None,
 ) -> HumanReviewRead:
     """Randomize once per reviewer and reuse that immutable opaque mapping forever."""
-    await _authorize(session, principal, group_id, task_id, lock=True, write=True)
+    await _authorize(session, principal, group_id, task_id, write=True)
     collection = await _collection(session, group_id, task_id)
     if collection is None or collection.state != "ready":
         raise HumanReviewConflict("prepare the complete comparison before opening it")
     samples = await _samples(session, collection.collection_id)
+    await _samples_allowed(session, principal, samples)
+    contexts = await _sample_scrub_contexts(
+        session, secret_store, samples, principal=principal
+    )
+    await _authorize(session, principal, group_id, task_id, lock=True, write=True)
+    await _require_current_collection(
+        session, group_id, task_id, collection.collection_id
+    )
     await _samples_allowed(session, principal, samples, lock=True)
+    await _check_scrub_revisions(session, samples, contexts)
     existing = await session.scalar(
         sa.select(HumanReviewPresentation).where(
             HumanReviewPresentation.collection_id == collection.collection_id,
@@ -74,7 +89,14 @@ async def open_human_review(
             for index, sample in enumerate(samples)
         )
         await session.flush()
-    return await read_human_review(session, principal, group_id, task_id)
+    return await read_human_review(
+        session,
+        principal,
+        group_id,
+        task_id,
+        secrets=secret_store,
+        _scrub_contexts=contexts,
+    )
 
 
 async def save_human_review(
@@ -83,15 +105,25 @@ async def save_human_review(
     group_id: UUID,
     task_id: UUID,
     body: HumanReviewSave,
+    *,
+    secret_store: SecretStore | None = None,
 ) -> HumanReviewRead:
     """Append a revision atomically, rejecting stale edits and changed-body replays."""
-    await _authorize(session, principal, group_id, task_id, lock=True, write=True)
+    await _authorize(session, principal, group_id, task_id, write=True)
     collection = await _collection(session, group_id, task_id)
     if collection is None:
         raise HumanReviewConflict("no prepared comparison")
-    await _samples_allowed(
-        session, principal, await _samples(session, collection.collection_id), lock=True
+    samples = await _samples(session, collection.collection_id)
+    await _samples_allowed(session, principal, samples)
+    contexts = await _sample_scrub_contexts(
+        session, secret_store, samples, principal=principal
     )
+    await _authorize(session, principal, group_id, task_id, lock=True, write=True)
+    await _require_current_collection(
+        session, group_id, task_id, collection.collection_id
+    )
+    await _samples_allowed(session, principal, samples, lock=True)
+    await _check_scrub_revisions(session, samples, contexts)
     presentation = await session.scalar(
         sa.select(HumanReviewPresentation)
         .where(
@@ -117,7 +149,14 @@ async def save_human_review(
             raise HumanReviewConflict(
                 "idempotency key was already used for a different decision"
             )
-        return await read_human_review(session, principal, group_id, task_id)
+        return await read_human_review(
+            session,
+            principal,
+            group_id,
+            task_id,
+            secrets=secret_store,
+            _scrub_contexts=contexts,
+        )
     if presentation.revision != body.expected_revision:
         raise HumanReviewConflict("review revision changed; reload before saving")
     members = set(
@@ -143,4 +182,11 @@ async def save_human_review(
         )
     )
     await session.flush()
-    return await read_human_review(session, principal, group_id, task_id)
+    return await read_human_review(
+        session,
+        principal,
+        group_id,
+        task_id,
+        secrets=secret_store,
+        _scrub_contexts=contexts,
+    )

@@ -418,6 +418,7 @@ async def test_preparation_phases_preserve_complete_payload(tmp_path, shipped):
     assert prepared.model_dump(mode="json") == {
         "policy_version": review.POLICY_VERSION,
         "scrub_version": review.scrub_policy_version(),
+        "scrub_context": None,
         "boundary": ".",
         "boundary_evidence": {
             "result_sha256": digest(raw_result),

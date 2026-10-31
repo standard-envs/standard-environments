@@ -1802,7 +1802,16 @@ decides. A job's `best_display_reward` is the best `display_reward` among its au
 trials, taken from counted trials when any have a grade. Its `solved` says whether one of
 those trials is solved. Since 2026-10-28 the runs table reads both through
 `best_reward_summary`, so its Reward column and sort show the reward map's grade, not the
-literal `reward` key. An agent rerun is a new run
+literal `reward` key. Since 2026-10-31, `best_reward_summary` filters to authoritative
+trials with a non-null display reward whose canonical machine-role expression resolves
+to `task_score`. It
+groups grades by job and task family, preferring counted grades within each family and
+using that family's legacy fallback only when none count. The job's reward is the highest
+selected family reward; its solved value is true when any selected family pool has a
+solved trial. Run-list reward sorting applies this summary before SQL pagination. The
+The separate `JobOutcome` projection remains unchanged. Run reads still expose per-trial
+rewards and machine measures. Integrity-only runs have null quality reward and solved
+fields; mixed jobs retain their task-score grades. An agent rerun is a new run
 with its own root. The evaluation configuration and judge stay on `trials` and are read
 from there by trial id.
 

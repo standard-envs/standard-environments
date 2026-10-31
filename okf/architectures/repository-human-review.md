@@ -10,6 +10,7 @@ sources:
   - resource: "services/api/src/ge_api/services/human_review_admission.py"
   - resource: "services/api/src/ge_api/services/human_review_execution.py"
   - resource: "services/api/src/ge_api/services/human_review_reads.py"
+  - resource: "services/api/src/ge_api/services/human_review_credentials.py"
   - resource: "services/api/src/ge_api/services/async_owned_work.py"
   - resource: "services/api/src/ge_api/services/machine_measure_roles.py"
   - resource: "services/api/src/ge_api/services/dataset_leaderboard.py"
@@ -70,6 +71,13 @@ exclusion, and use the communal pool. Results retain each captured machine role 
 raw reward. Dataset quality averages reward only when every row has the `task_score`
 role. Execution-integrity rows remain in role coverage and do not contribute to the
 quality mean; legacy rows keep their numeric task-score quality.
+`best_reward_summary` supplies Runs reward/solved fields and reward sorting from
+authoritative trials whose canonical machine-role expression resolves to `task_score`.
+Within each task family, the query prefers counted grades and keeps the legacy fallback
+when none count. Reward sorting uses this summary before SQL pagination. The separate
+`JobOutcome` projection remains unchanged. Run reads retain per-trial rewards and
+machine measures. Integrity-only runs have null quality reward and solved fields; mixed
+jobs retain their task-score grades.
 
 One refinement iteration is one group, with one execution per target and task.
 The preference path refuses repeated attempts; unrelated benchmarks retain repeat
@@ -87,17 +95,46 @@ candidates. Missing publication stays pending, while
 invalid final evidence remains unavailable coverage. Collections freeze when ready;
 per-reviewer presentations persist randomized opaque labels and candidate membership.
 
-`renderer_policy_version` hashes the renderer and shared credential scrubber policy
-versions together. When the policy changes, preparation creates a new collection
-from the same group's frozen trial membership and retained outputs without launching
-executions. Every frozen sample must rebuild and its retained raw evidence must
-still match. Any missing or refused sample aborts the rebuild, including invalid
-JSON, completion or assets; two surviving candidates cannot replace a frozen
-three-way comparison. The older
-collection, presentation mapping and append-only decisions remain unchanged.
+`renderer_policy_version()` hashes the static renderer and shared scrubber code policies.
+Ready collection versions use the existing text field with a tagged context revision:
+`<code-policy>:context:<digest(parent collection ID, sorted trial/job context bindings)>`.
+The parent ID permits A-to-B-to-A credential cycles without selecting an old collection.
+The digest uses stable source coordinates and opaque certificates, not new sample IDs.
+One shared SQL selector chooses the latest code-compatible collection for each group/task;
+detail, readiness, history and document checks use that selected collection ID.
+Listings read database metadata and do not fetch vault material.
+
+When code policy or available live material changes, explicit preparation creates a new
+collection from the same group's frozen trial membership and retained outputs without
+launching executions. Every frozen sample must rebuild and its retained raw evidence must
+still match. Any missing or refused sample aborts the rebuild, including invalid JSON,
+completion or assets; two surviving candidates cannot replace a frozen three-way
+comparison. The older collection, presentation mapping and append-only decisions remain
+unchanged. The new
+row follows both its parent and any pending row in creation order; publishing does not
+change a pending row's immutable version. Matching preparation reuses the existing
+collection. Concurrent publication rechecks its parent under the group lock and either
+reuses the identical revision or refuses a superseded source.
+
+Current runs keep no per-run key copies. Human review resolves current credential
+material from the vault.
+Review preparation uses each contributing job's canonical live/captured scrubber and
+nested auth.json leaves, including original agent artifacts copied into a regrade.
+The caller must have trial and job evidence access for every contributor before
+preparation reads its credential material. It recertifies metadata, owners, credential
+generations and lineage before publication or delivery. Locked checks perform no vault
+or artifact I/O. Stored certificates contain no secret values.
+Revoked or unavailable material refuses renewal. A changed context for a previously
+certified sample must reproduce its document and scrubbed-file hashes. Otherwise
+preparation refuses to avoid exposing an older masked value whose material is gone.
+Every lane uses this policy. Review renewal never launches replacement trials or rewrites
+old rows.
+
 Document reads refuse obsolete-policy HTML; caller-owned history lists saved
 outcomes and notes, and export returns the earlier frozen review metadata after
-checking current group and evidence access.
+checking current group, evidence access and credential certificates. A legacy collection
+with no credential certificate has its cached identity and artifact export withheld until
+a safe current-policy rebuild. Categorical history remains available.
 
 Version 1 automatically compares only configurations and tasks captured for one
 group launch. It has no path to attach historical executions, combine selections
@@ -108,6 +145,14 @@ expected revision and idempotency key. Candidate membership and outcome shape ha
 DB constraints/triggers; decision revisions are append-only. All saved outcomes
 reveal under v1, including skip. Explanations and provenance require reveal.
 Documents use authenticated JSON srcdoc handles and the passive renderer policy.
+The group reader prepares the task before opening its presentation. If a display is
+refused or its presentation changes, the reader offers Rebuild review display. A successful
+rebuild adopts the server's candidate IDs, keeps unsaved notes and records whether an
+earlier version revealed identities. The reader blocks documents, explanations and saving
+until the rebuild succeeds. A changed saved-decision revision offers GET-only Reload saved
+decision. A failed export of an older collection leaves the current display and save path
+usable. Unavailable credential material produces an error; the reader does not retry
+automatically or set a per-item timer.
 
 Current benchmark owner/Edit authority is required to create a personal presentation
 or decision. View is read-only. Authorization intersects group, task and every sample
@@ -152,7 +197,7 @@ name for existing callers. The helper shields owned work, drains it through repe
 cancellation, consumes any completed task exception and then propagates caller
 cancellation. Cancellation therefore drains executor work before closing its retained
 storage reference, including cancellation while the request session is closing. A
-dependency-free contract supplies the shared artifact
+neutral shared contract supplies the artifact
 refusal and input limits. Missing required entries are
 detected from retained metadata before bulk document reads.
 Every resource-limit failure aborts initial preparation or a policy rebuild, leaving

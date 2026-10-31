@@ -3,13 +3,13 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { ApiRequestError } from "@/data/client";
 import { fetchHumanReview, fetchHumanReviewHistory, fetchHumanReviewCandidateEvidence, fetchHumanReviewDocument,
-  fetchHumanReviewEvidence, saveHumanReview, type HumanReview } from "@/data/human-reviews-client";
+  fetchHumanReviewEvidence, humanReviewKeys, openHumanReview, saveHumanReview, type HumanReview } from "@/data/human-reviews-client";
 import { HumanReviewReader } from "./human-review-reader";
 
 vi.mock("@/data/human-reviews-client", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/data/human-reviews-client")>(),
   fetchHumanReview: vi.fn(), fetchHumanReviewHistory: vi.fn(), fetchHumanReviewDocument: vi.fn(), fetchHumanReviewCandidateEvidence: vi.fn(),
-  fetchHumanReviewEvidence: vi.fn(), saveHumanReview: vi.fn(),
+  fetchHumanReviewEvidence: vi.fn(), openHumanReview: vi.fn(), saveHumanReview: vi.fn(),
 }));
 const GROUP = "63e9790c-66c5-489b-90de-09fe18ed07fa";
 const TASK = "138920ac-ccea-4887-b7f7-d8e53cd0d2f3";
@@ -40,6 +40,7 @@ function show(initialReview = review()) {
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(fetchHumanReview).mockResolvedValue(review());
+  vi.mocked(openHumanReview).mockResolvedValue(review());
   vi.mocked(fetchHumanReviewHistory).mockResolvedValue({ previouslyRevealed: false, presentations: [] });
   vi.mocked(fetchHumanReviewDocument).mockResolvedValue("<!doctype html><p>Whole document</p>");
 });
@@ -166,10 +167,13 @@ it("preserves edits on conflict until the reviewer explicitly loads the remote s
   expect(screen.getByLabelText("Notes (optional)")).toHaveValue("My unsaved notes");
   expect(screen.getByRole("button", { name: "Save decision and reveal identities" })).toBeDisabled();
   expect(fetchHumanReview).not.toHaveBeenCalled();
+  expect(openHumanReview).not.toHaveBeenCalled();
+  expect(screen.queryByRole("button", { name: "Rebuild review display" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Reload saved decision" }));
   await waitFor(() => expect(screen.getByLabelText("Notes (optional)")).toHaveValue("Saved in another tab"));
   expect(screen.getByRole("radio", { name: "None acceptable" })).toBeChecked();
   expect(screen.getByRole("button", { name: "Save updated decision" })).toBeEnabled();
+  expect(openHumanReview).not.toHaveBeenCalled();
 });
 
 it("reuses an idempotency key for the same decision after a transport error", async () => {
@@ -236,6 +240,34 @@ it("shows prior exposure and earlier saved choices without loading obsolete docu
   await waitFor(() => expect(fetchHumanReviewEvidence).toHaveBeenCalledWith(GROUP, TASK, "export", undefined, IDS[1]));
 });
 
+it("keeps the current display and saving available when an earlier collection export refuses stale credentials", async () => {
+  vi.mocked(fetchHumanReviewHistory).mockResolvedValue({ previouslyRevealed: true, presentations: [{
+    collectionId: IDS[1], rendererPolicyVersion: "old-policy", isCurrentPolicy: false, presentationId: IDS[2],
+    revision: 1, revealed: true, createdAt: "2026-10-30T12:00:00Z", decision: { revision: 1, outcome: "skip",
+      selected_candidate_ids: [], notes: "Earlier notes", created_at: "2026-10-30T12:00:00Z" },
+  }] });
+  vi.mocked(fetchHumanReviewEvidence).mockRejectedValue(new ApiRequestError("Review credential context changed; cached evidence is withheld", 409));
+  vi.mocked(saveHumanReview).mockResolvedValue(review({ revealed: true, revision: 1, previouslyRevealed: true, decision: {
+    revision: 1, outcome: "skip", selectedCandidateIds: [], notes: "Current notes", createdAt: "2026-10-30T12:00:00Z" } }));
+  show(review({ previouslyRevealed: true }));
+  const frame = await screen.findByTitle("Candidate C revised document");
+  fireEvent.click(screen.getByRole("radio", { name: "Skip" }));
+  fireEvent.change(screen.getByLabelText("Notes (optional)"), { target: { value: "Current notes" } });
+  fireEvent.click(screen.getByRole("button", { name: "Earlier reviews" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Export earlier review JSON" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Review credential context changed; cached evidence is withheld");
+  expect(fetchHumanReviewEvidence).toHaveBeenCalledExactlyOnceWith(GROUP, TASK, "export", undefined, IDS[1]);
+  expect(screen.getByTitle("Candidate C revised document")).toBe(frame);
+  expect(screen.getByLabelText("Notes (optional)")).toHaveValue("Current notes");
+  expect(screen.queryByRole("button", { name: "Rebuild review display" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Save decision and reveal identities" })).toBeEnabled();
+  fireEvent.click(screen.getByRole("button", { name: "Save decision and reveal identities" }));
+  await waitFor(() => expect(saveHumanReview).toHaveBeenCalledWith(GROUP, TASK, expect.objectContaining({
+    presentationId: GROUP, expectedRevision: 0, outcome: "skip", selectedCandidateIds: [], notes: "Current notes",
+  })));
+  expect(openHumanReview).not.toHaveBeenCalled();
+});
+
 it("removes previously loaded iframe bytes when the server rejects an obsolete display policy", async () => {
   const view = show();
   await screen.findByTitle("Candidate C revised document");
@@ -243,4 +275,176 @@ it("removes previously loaded iframe bytes when the server rejects an obsolete d
   await act(async () => { await view.client.invalidateQueries(); });
   await screen.findByText("Obsolete renderer policy");
   expect(screen.queryByTitle("Candidate C revised document")).toBeNull();
+});
+
+it.each<[string, Partial<HumanReview>]>([
+  ["obsolete policy", { isCurrentPolicy: false }],
+  ["preparation readiness", { state: "awaiting_preparation", presentationId: null, candidates: [] }],
+])("requires an explicit rebuild for %s without loading stale documents", async (_label, overrides) => {
+  show(review(overrides));
+  expect(screen.getByRole("button", { name: "Rebuild review display" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Save decision and reveal identities" })).toBeDisabled();
+  expect(fetchHumanReviewDocument).not.toHaveBeenCalled();
+  expect(openHumanReview).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Rebuild review display" }));
+  await screen.findByTitle("Candidate C revised document");
+  expect(openHumanReview).toHaveBeenCalledExactlyOnceWith(GROUP, TASK);
+  expect(screen.queryByRole("button", { name: "Rebuild review display" })).toBeNull();
+});
+
+it("rebuilds a refused display explicitly, keeping unsaved notes and earlier history while resetting candidate evidence", async () => {
+  const initial = review({ revealed: true, revision: 1, decision: { revision: 1, outcome: "skip",
+    selectedCandidateIds: [], notes: "Saved editorial note", createdAt: "2026-10-30T12:00:00Z" } });
+  vi.mocked(fetchHumanReviewCandidateEvidence).mockResolvedValue({ changes: "Old explanation", provenance: {}, completion: {} });
+  vi.mocked(fetchHumanReviewHistory).mockResolvedValue({ previouslyRevealed: true, presentations: [{
+    collectionId: GROUP, rendererPolicyVersion: "old-policy", isCurrentPolicy: false, presentationId: GROUP,
+    revision: 1, revealed: true, createdAt: "2026-10-30T12:00:00Z", decision: { revision: 1, outcome: "skip",
+      selected_candidate_ids: [], notes: "Saved editorial note", created_at: "2026-10-30T12:00:00Z" },
+  }] });
+  let finish: (next: HumanReview) => void = () => {};
+  vi.mocked(openHumanReview).mockImplementation(() => new Promise<HumanReview>((resolve) => { finish = resolve; }));
+  const view = show(initial);
+  await screen.findByTitle("Candidate C revised document");
+  fireEvent.click(screen.getByRole("button", { name: "Show explanations and provenance" }));
+  await screen.findByText("Explanation and provenance details");
+  fireEvent.click(screen.getByRole("button", { name: "Earlier reviews" }));
+  await screen.findByText("Saved skip · revision 1 · earlier display version");
+  fireEvent.click(screen.getByRole("checkbox", { name: "Candidate A" }));
+  fireEvent.change(screen.getByLabelText("Notes (optional)"), { target: { value: "Keep my unsaved notes" } });
+  vi.mocked(fetchHumanReviewDocument).mockRejectedValueOnce(new ApiRequestError("Review credential context changed; cached evidence is withheld", 409));
+  await act(async () => { await view.client.invalidateQueries({ queryKey: [...humanReviewKeys.task("reviewer", GROUP, TASK), "document"] }); });
+  expect(await screen.findByRole("button", { name: "Rebuild review display" })).toBeEnabled();
+  expect(screen.queryByTitle("Candidate C revised document")).toBeNull();
+  expect(screen.queryByText("Explanation and provenance details")).toBeNull();
+  expect(screen.queryByText(/Model: openai\/secret-model/)).toBeNull();
+  expect(screen.getByRole("button", { name: "Save updated decision" })).toBeDisabled();
+  expect(openHumanReview).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Rebuild review display" }));
+  expect(screen.getByRole("button", { name: "Rebuilding review display…" })).toBeDisabled();
+  expect(screen.getByLabelText("Notes (optional)")).toHaveValue("Keep my unsaved notes");
+  const next = review({ collectionId: IDS[1], presentationId: IDS[2], previouslyRevealed: true,
+    candidates: [{ candidateId: TASK, label: "D", notices: [], identity: null },
+      { candidateId: GROUP, label: "E", notices: [], identity: null }] });
+  await act(async () => { finish(next); });
+  await screen.findByTitle("Candidate D revised document");
+  expect(openHumanReview).toHaveBeenCalledExactlyOnceWith(GROUP, TASK);
+  expect(view.onSaved).toHaveBeenCalledWith(next);
+  expect(screen.getByLabelText("Notes (optional)")).toHaveValue("Keep my unsaved notes");
+  expect(screen.getAllByRole("checkbox").every((checkbox) => !(checkbox as HTMLInputElement).checked)).toBe(true);
+  expect(screen.queryByText("Explanation and provenance details")).toBeNull();
+  expect(screen.getByText(/Identities were revealed in an earlier saved review/)).toBeInTheDocument();
+  expect(await screen.findByText("Saved skip · revision 1 · earlier display version")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("checkbox", { name: "Candidate E" }));
+  vi.mocked(saveHumanReview).mockResolvedValue(next);
+  fireEvent.click(screen.getByRole("button", { name: "Save decision and reveal identities" }));
+  await waitFor(() => expect(saveHumanReview).toHaveBeenCalledWith(GROUP, TASK, expect.objectContaining({
+    presentationId: IDS[2], expectedRevision: 0, selectedCandidateIds: [GROUP], notes: "Keep my unsaved notes",
+  })));
+});
+
+it("keeps a display refusal latched across document tabs until an explicit rebuild succeeds", async () => {
+  const view = show();
+  await screen.findByTitle("Candidate C revised document");
+  vi.mocked(fetchHumanReviewDocument).mockRejectedValueOnce(new ApiRequestError("cached display policy is obsolete; prepare the current review", 409));
+  await act(async () => { await view.client.invalidateQueries({ queryKey: [...humanReviewKeys.task("reviewer", GROUP, TASK), "document"] }); });
+  await screen.findByRole("button", { name: "Rebuild review display" });
+  fireEvent.click(screen.getByRole("tab", { name: "Original" }));
+  expect(screen.queryByTitle("Candidate C original document")).toBeNull();
+  expect(screen.getByRole("button", { name: "Save decision and reveal identities" })).toBeDisabled();
+  expect(fetchHumanReviewDocument).toHaveBeenCalledTimes(2);
+  fireEvent.click(screen.getByRole("button", { name: "Rebuild review display" }));
+  await screen.findByTitle("Candidate C original document");
+  expect(openHumanReview).toHaveBeenCalledExactlyOnceWith(GROUP, TASK);
+});
+
+it("does not attach a late explanation from the previous display to a rebuilt presentation", async () => {
+  const initial = review({ revealed: true, revision: 1, decision: { revision: 1, outcome: "skip",
+    selectedCandidateIds: [], notes: "", createdAt: "2026-10-30T12:00:00Z" } });
+  let finish: (payload: Awaited<ReturnType<typeof fetchHumanReviewCandidateEvidence>>) => void = () => {};
+  vi.mocked(fetchHumanReviewCandidateEvidence).mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
+  vi.mocked(openHumanReview).mockResolvedValue({ ...initial, collectionId: IDS[1], presentationId: IDS[2], previouslyRevealed: true });
+  const view = show(initial);
+  await screen.findByTitle("Candidate C revised document");
+  fireEvent.click(screen.getByRole("button", { name: "Show explanations and provenance" }));
+  vi.mocked(fetchHumanReviewDocument).mockRejectedValueOnce(new ApiRequestError("Review credential context changed; cached evidence is withheld", 409));
+  await act(async () => { await view.client.invalidateQueries({ queryKey: [...humanReviewKeys.task("reviewer", GROUP, TASK), "document"] }); });
+  vi.mocked(fetchHumanReviewDocument).mockResolvedValue("<p>Renewed display</p>");
+  fireEvent.click(await screen.findByRole("button", { name: "Rebuild review display" }));
+  expect(await screen.findByTitle("Candidate C revised document")).toHaveAttribute("srcdoc", "<p>Renewed display</p>");
+  await act(async () => { finish({ changes: "Old display explanation", provenance: {}, completion: {} }); });
+  expect(screen.queryByText("Explanation and provenance details")).toBeNull();
+  expect(screen.getByRole("button", { name: "Show explanations and provenance" })).toBeEnabled();
+});
+
+it.each([
+  "Review credential context changed; cached evidence is withheld",
+  "display presentation changed; reload before saving",
+])("requires rebuilding instead of decision reload after save refusal: %s", async (message) => {
+  vi.mocked(saveHumanReview).mockRejectedValue(new ApiRequestError(message, 409));
+  show();
+  await screen.findByTitle("Candidate C revised document");
+  fireEvent.click(screen.getByRole("radio", { name: "Skip" }));
+  fireEvent.change(screen.getByLabelText("Notes (optional)"), { target: { value: "Keep local notes" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save decision and reveal identities" }));
+  expect(await screen.findByRole("button", { name: "Rebuild review display" })).toBeEnabled();
+  expect(screen.getByRole("alert")).toHaveTextContent(message);
+  expect(screen.queryByRole("button", { name: "Reload saved decision" })).toBeNull();
+  expect(screen.queryByTitle("Candidate C revised document")).toBeNull();
+  expect(screen.getByLabelText("Notes (optional)")).toHaveValue("Keep local notes");
+  expect(fetchHumanReview).not.toHaveBeenCalled();
+  expect(openHumanReview).not.toHaveBeenCalled();
+});
+
+it("withholds local document bytes and saving when a current read switches presentations", async () => {
+  const view = show();
+  await screen.findByTitle("Candidate C revised document");
+  fireEvent.click(screen.getByRole("checkbox", { name: "Candidate C" }));
+  fireEvent.change(screen.getByLabelText("Notes (optional)"), { target: { value: "Local comparison notes" } });
+  vi.mocked(fetchHumanReview).mockResolvedValue(review({ collectionId: IDS[1], presentationId: IDS[2] }));
+  await act(async () => { await view.client.invalidateQueries({ queryKey: humanReviewKeys.task("reviewer", GROUP, TASK), exact: true }); });
+  expect(screen.queryByTitle("Candidate C revised document")).toBeNull();
+  expect(screen.getByRole("button", { name: "Save decision and reveal identities" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Rebuild review display" })).toBeEnabled();
+  expect(screen.getByLabelText("Notes (optional)")).toHaveValue("Local comparison notes");
+  expect(screen.getByRole("checkbox", { name: "Candidate C" })).toBeChecked();
+  expect(openHumanReview).not.toHaveBeenCalled();
+  expect(saveHumanReview).not.toHaveBeenCalled();
+});
+
+it.each(["unavailable", "revoked"])("keeps %s credential rebuild failures explicit without retrying or discarding local notes", async (reason) => {
+  vi.mocked(openHumanReview).mockRejectedValue(new ApiRequestError(`Review credential context is ${reason}`, 409));
+  show(review({ isCurrentPolicy: false, decision: { revision: 1, outcome: "skip", selectedCandidateIds: [],
+    notes: "Retain these notes", createdAt: "2026-10-30T12:00:00Z" } }));
+  fireEvent.click(screen.getByRole("button", { name: "Rebuild review display" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(`Review credential context is ${reason}`);
+  expect(screen.getByLabelText("Notes (optional)")).toHaveValue("Retain these notes");
+  expect(screen.getByRole("button", { name: "Save updated decision" })).toBeDisabled();
+  expect(screen.queryByTitle("Candidate C revised document")).toBeNull();
+  expect(openHumanReview).toHaveBeenCalledExactlyOnceWith(GROUP, TASK);
+  expect(fetchHumanReview).not.toHaveBeenCalled();
+  expect(fetchHumanReviewDocument).not.toHaveBeenCalled();
+});
+
+it("reports a nonready preparation response without adopting it or loading documents", async () => {
+  vi.mocked(openHumanReview).mockResolvedValue(review({ state: "invalid_evidence", presentationId: null, candidates: [] }));
+  const view = show(review({ isCurrentPolicy: false }));
+  fireEvent.click(screen.getByRole("button", { name: "Rebuild review display" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Review display is unavailable (invalid evidence).");
+  expect(view.onSaved).not.toHaveBeenCalled();
+  expect(fetchHumanReviewDocument).not.toHaveBeenCalled();
+  expect(openHumanReview).toHaveBeenCalledExactlyOnceWith(GROUP, TASK);
+});
+
+it("preserves local notes when a rebuild loses only Edit access", async () => {
+  vi.mocked(openHumanReview).mockRejectedValue(new ApiRequestError("Edit access required", 403));
+  vi.mocked(fetchHumanReview).mockResolvedValue(review({ canReview: false, isCurrentPolicy: false }));
+  show(review({ isCurrentPolicy: false, decision: { revision: 1, outcome: "skip", selectedCandidateIds: [],
+    notes: "Keep my local notes", createdAt: "2026-10-30T12:00:00Z" } }));
+  fireEvent.click(screen.getByRole("button", { name: "Rebuild review display" }));
+  await screen.findByText(/View access: documents are read-only/);
+  expect(screen.getByLabelText("Notes (optional)")).toHaveValue("Keep my local notes");
+  expect(screen.getByRole("button", { name: "Rebuild review display" })).toBeDisabled();
+  expect(screen.queryByText(/documents and controls have been closed/)).toBeNull();
+  expect(screen.queryByTitle("Candidate C revised document")).toBeNull();
+  expect(openHumanReview).toHaveBeenCalledExactlyOnceWith(GROUP, TASK);
 });
