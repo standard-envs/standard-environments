@@ -40,7 +40,12 @@ export function CampaignStart({
   const router = useRouter();
   const queryClient = useQueryClient();
   const [datasetId, setDatasetId] = useState(initialDatasetId);
-  const benchmark = benchmarks.find((row) => row.id === datasetId);
+  const listed = benchmarks.find((row) => row.id === datasetId);
+  // The list follows the page's filters; a pick and its launcher outlive a filter that drops it.
+  const [kept, setKept] = useState(listed);
+  if (listed && listed !== kept) setKept(listed);
+  const benchmark = listed ?? (kept?.id === datasetId ? kept : undefined);
+  const options = listed || !benchmark ? benchmarks : [benchmark, ...benchmarks];
   const taskTotal = benchmark?.taskCount ?? 0;
   const [picked, setPicked] = useState<CampaignRange | null>(null);
   const [stopped, setStopped] = useState<CampaignRangeError | null>(null);
@@ -97,7 +102,7 @@ export function CampaignStart({
             }}
           >
             <option value="">Choose a benchmark…</option>
-            {benchmarks.map((row) => (
+            {options.map((row) => (
               <option key={row.id} value={row.id}>{prettyBenchmarkName(row)} · {row.taskCount} tasks</option>
             ))}
           </select>

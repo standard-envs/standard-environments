@@ -57,11 +57,17 @@ function Wrapper({ children }: { children: ReactNode }) {
 }
 
 /** The form with the in-flight state its screen holds. */
-function StartForm({ initialDatasetId }: { initialDatasetId: string }) {
+function StartForm({
+  initialDatasetId,
+  benchmarks = [APEX],
+}: {
+  initialDatasetId: string;
+  benchmarks?: readonly DatasetSummary[];
+}) {
   const [launching, setLaunching] = useState(false);
   return (
     <CampaignStart
-      benchmarks={[APEX]}
+      benchmarks={benchmarks}
       devUserId="dev-contributor"
       initialDatasetId={initialDatasetId}
       onClose={() => undefined}
@@ -138,6 +144,27 @@ describe("CampaignStart", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("500 tasks claimed, then: refused");
     expect(screen.getByRole("link", { name: "Open the campaign" })).toHaveAttribute("href", "/campaigns/c3");
     expect(push).not.toHaveBeenCalled();
+  });
+
+  it("keeps the picked benchmark and its launcher when a filter drops it from the list", async () => {
+    const { rerender } = renderStart();
+    expect(screen.getByText("launching 10 of 63")).toBeInTheDocument();
+
+    rerender(<StartForm initialDatasetId={APEX.id} benchmarks={[]} />);
+
+    expect(screen.getByText("launching 10 of 63")).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Benchmark" })).toHaveValue(APEX.id);
+  });
+
+  it("holds the launch when a filter drops its benchmark while it is in flight", async () => {
+    vi.spyOn(campaignsApi, "launchCampaignRange").mockReturnValue(new Promise(() => undefined));
+    const { rerender } = renderStart();
+    await userEvent.setup().click(screen.getByRole("button", { name: "Start campaign" }));
+
+    rerender(<StartForm initialDatasetId={APEX.id} benchmarks={[]} />);
+
+    expect(screen.getByRole("button", { name: "Start campaign" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Close" })).toBeDisabled();
   });
 
   it("holds the benchmark, the range and Close while a start is in flight", async () => {

@@ -4,6 +4,7 @@ import { ArrowDown, ArrowUp } from "lucide-react";
 import { useState } from "react";
 
 import type { CampaignComparisonRow } from "@/data/campaigns-client";
+import { campaignSetupLine } from "@/lib/campaign-copy";
 import type { CampaignStanding } from "@/lib/campaign-standing";
 import { cn } from "@/lib/utils";
 
@@ -15,8 +16,7 @@ export function placeLabel(place: number): string {
 
 /** A run group's setup as one line. */
 function runName(run: CampaignComparisonRow): string {
-  const effort = run.reasoningEffort ? ` · ${run.reasoningEffort}` : "";
-  return `${run.modelProvider}/${run.modelName} · ${run.harness} ${run.harnessVersion}${effort}`;
+  return campaignSetupLine({ ...run, provider: run.modelProvider, model: run.modelName });
 }
 
 /** The team's move on the ladder since the last tile landed. */
