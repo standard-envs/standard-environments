@@ -274,7 +274,9 @@ function BenchmarkRunLauncherIntent({
   // `undefined` while the Settings number is unread, so the form never claims "no limit".
   const settingsSpendLimit = useSpendLimit(devUserId).data?.maxSpendPerRunUsd;
   // "" keeps each task's own default; "on"/"off" applies to every task.
-  const [continuation, setContinuation] = useState<"" | "on" | "off">("");
+  const [continuation, setContinuation] = useState<"" | "on" | "off">(
+    !locked || locked.continueUntilBudget === null ? "" : locked.continueUntilBudget ? "on" : "off",
+  );
   // "" runs each task image's own skills; an id injects that uploaded overlay.
   const [useActiveSkill, setUseActiveSkill] = useState(false);
   const [skillOverlay, setSkillOverlay] = useState({ overlayId: "", compare: false });
@@ -1081,7 +1083,6 @@ function BenchmarkRunLauncherIntent({
           </label>
           <div
             data-launch-step="automatic-retries"
-            hidden={Boolean(locked)}
             className="grid justify-items-start gap-1"
           >
             <label className="grid gap-1 font-mono text-[11px] text-faint">

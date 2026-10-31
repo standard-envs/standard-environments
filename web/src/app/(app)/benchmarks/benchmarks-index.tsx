@@ -81,6 +81,7 @@ export function BenchmarksIndex() {
   const linkedStart = useSyncExternalStore(noSubscription, startLinked, () => false);
   const [startFor, setStartFor] = useState<string | null>(null);
   const [startClosed, setStartClosed] = useState(false);
+  const [startLaunching, setStartLaunching] = useState(false);
   const startOpen = startFor !== null || (linkedStart && !startClosed);
 
   return (
@@ -108,6 +109,8 @@ export function BenchmarksIndex() {
             benchmarks={startable}
             devUserId={identity.userId}
             initialDatasetId={startFor ?? ""}
+            launching={startLaunching}
+            onLaunchingChange={setStartLaunching}
             onClose={() => {
               setStartFor(null);
               setStartClosed(true);
@@ -136,7 +139,12 @@ export function BenchmarksIndex() {
         ) : (
           <div className="mt-5 flex flex-col gap-3">
             {rows.map((benchmark) => (
-              <BenchmarkCard key={benchmark.id} benchmark={benchmark} onStartCampaign={setStartFor} />
+              <BenchmarkCard
+                key={benchmark.id}
+                benchmark={benchmark}
+                onStartCampaign={setStartFor}
+                startHeld={startLaunching}
+              />
             ))}
           </div>
         )}
@@ -179,9 +187,11 @@ export function publishedLine(value: string, timeZone?: string): string {
 function BenchmarkCard({
   benchmark,
   onStartCampaign,
+  startHeld,
 }: {
   benchmark: DatasetSummary;
   onStartCampaign: (datasetId: string) => void;
+  startHeld: boolean;
 }) {
   const license = knownLicense(benchmark.licenseExpression);
   const [showLeaderboard, setShowLeaderboard] = useState(false);
@@ -233,6 +243,7 @@ function BenchmarkCard({
             <button
               type="button"
               className="w-full border-t border-border-soft px-6 py-2 text-left font-mono text-[11px] font-medium text-muted hover:bg-elev"
+              disabled={startHeld}
               onClick={() => onStartCampaign(benchmark.id)}
             >
               Start A Campaign

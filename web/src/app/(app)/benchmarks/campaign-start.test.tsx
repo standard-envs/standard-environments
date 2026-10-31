@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import * as campaignsApi from "@/data/campaigns-client";
@@ -19,11 +19,19 @@ const RUN = { agents: ["codex"], nAttempts: 1, sandbox: "docker" };
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }));
 vi.mock("@/app/(app)/runs/benchmark-run-launcher", () => ({
-  BenchmarkRunLauncher: ({ campaign, selectedTaskCount, totalTaskCount }: { campaign: { action: string; notice: ReactNode; submit: (run: unknown, key: string) => Promise<void> }; selectedTaskCount: number; totalTaskCount: number }) => (
+  BenchmarkRunLauncher: ({ campaign, selectedTaskCount, totalTaskCount, onLaunchingChange }: { campaign: { action: string; notice: ReactNode; submit: (run: unknown, key: string) => Promise<void> }; selectedTaskCount: number; totalTaskCount: number; onLaunchingChange: (launching: boolean) => void }) => (
     <div>
       <p>launching {selectedTaskCount} of {totalTaskCount}</p>
       <p>{campaign.notice}</p>
-      <button type="button" onClick={() => void campaign.submit(RUN, "key")}>{campaign.action}</button>
+      <button
+        type="button"
+        onClick={() => {
+          onLaunchingChange(true);
+          void campaign.submit(RUN, "key").catch(() => undefined).finally(() => onLaunchingChange(false));
+        }}
+      >
+        {campaign.action}
+      </button>
     </div>
   ),
 }));
@@ -48,12 +56,24 @@ function Wrapper({ children }: { children: ReactNode }) {
   return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
 }
 
+/** The form with the in-flight state its screen holds. */
+function StartForm({ initialDatasetId }: { initialDatasetId: string }) {
+  const [launching, setLaunching] = useState(false);
+  return (
+    <CampaignStart
+      benchmarks={[APEX]}
+      devUserId="dev-contributor"
+      initialDatasetId={initialDatasetId}
+      onClose={() => undefined}
+      launching={launching}
+      onLaunchingChange={setLaunching}
+    />
+  );
+}
+
 /** Render the form opened on Apex. */
 function renderStart(initialDatasetId = APEX.id) {
-  return render(
-    <CampaignStart benchmarks={[APEX]} devUserId="dev-contributor" initialDatasetId={initialDatasetId} onClose={() => undefined} />,
-    { wrapper: Wrapper },
-  );
+  return render(<StartForm initialDatasetId={initialDatasetId} />, { wrapper: Wrapper });
 }
 
 beforeEach(() => {
@@ -118,6 +138,17 @@ describe("CampaignStart", () => {
     await waitFor(() => expect(push).toHaveBeenCalledWith("/campaigns/c3"));
   });
 
+  it("holds the benchmark, the range and Close while a start is in flight", async () => {
+    vi.spyOn(campaignsApi, "launchCampaignRange").mockReturnValue(new Promise(() => undefined));
+    renderStart();
+
+    await userEvent.setup().click(screen.getByRole("button", { name: "Start campaign" }));
+
+    expect(screen.getByRole("combobox", { name: "Benchmark" })).toBeDisabled();
+    expect(screen.getByRole("spinbutton", { name: "To" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Close" })).toBeDisabled();
+  });
+
   it("states the name rule before anything launches", () => {
     renderStart();
 
@@ -159,6 +190,18 @@ describe("the Benchmarks screen", () => {
     await userEvent.setup().click(screen.getAllByRole("button", { name: "Start A Campaign" })[1]!);
 
     expect(await screen.findByRole("combobox", { name: "Benchmark" })).toHaveValue(APEX.id);
+  });
+
+  it("holds every card's start while a start is in flight, so the form cannot remount", async () => {
+    vi.spyOn(campaignsApi, "launchCampaignRange").mockReturnValue(new Promise(() => undefined));
+    render(<BenchmarksPage />, { wrapper: Wrapper });
+    await screen.findByText("apex-agents", { exact: false });
+    const user = userEvent.setup();
+
+    await user.click(screen.getAllByRole("button", { name: "Start A Campaign" })[1]!);
+    await user.click(await screen.findByRole("button", { name: "Start campaign" }));
+
+    expect(screen.getByRole("button", { name: "Start A Campaign" })).toBeDisabled();
   });
 
   it("opens straight on the form from the Campaigns tab's link", async () => {

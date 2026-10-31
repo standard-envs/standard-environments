@@ -29,11 +29,19 @@ vi.mock("@/lib/zero-reads", () => ({
   useZeroCampaignTasks: () => zero.tiles,
 }));
 vi.mock("@/app/(app)/runs/benchmark-run-launcher", () => ({
-  BenchmarkRunLauncher: ({ campaign, selectedTaskCount, totalTaskCount }: { campaign: { action: string; notice: ReactNode; submit: (run: unknown, key: string) => Promise<void> }; selectedTaskCount: number; totalTaskCount: number }) => (
+  BenchmarkRunLauncher: ({ campaign, selectedTaskCount, totalTaskCount, onLaunchingChange }: { campaign: { action: string; notice: ReactNode; submit: (run: unknown, key: string) => Promise<void> }; selectedTaskCount: number; totalTaskCount: number; onLaunchingChange: (launching: boolean) => void }) => (
     <div>
       <p>launching {selectedTaskCount} of {totalTaskCount}</p>
       <p>{campaign.notice}</p>
-      <button type="button" onClick={() => void campaign.submit(RUN, "key").catch(() => undefined)}>{campaign.action}</button>
+      <button
+        type="button"
+        onClick={() => {
+          onLaunchingChange(true);
+          void campaign.submit(RUN, "key").catch(() => undefined).finally(() => onLaunchingChange(false));
+        }}
+      >
+        {campaign.action}
+      </button>
     </div>
   ),
 }));
@@ -73,6 +81,7 @@ function campaign(overrides: Partial<Campaign> = {}): Campaign {
       nAttempts: 1,
       judge: {},
       lane: "gcpbatch",
+      continueUntilBudget: null,
     },
     viewerRef: ME,
     viewerGroupIds: [],
@@ -525,6 +534,18 @@ describe("joining", () => {
 
     await waitFor(() => expect(launch).toHaveBeenCalled());
     expect(launch.mock.calls[0]?.[0]).toMatchObject({ fromOrdinal: 0, toOrdinal: 7 });
+  });
+
+  it("holds the range and the form while a join is in flight", async () => {
+    vi.spyOn(campaignsApi, "launchCampaignRange").mockReturnValue(new Promise(() => undefined));
+    renderBoard(campaign(), [tile(0)]);
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole("button", { name: "Set up my run" }));
+    await user.click(screen.getByRole("button", { name: "Join campaign" }));
+
+    expect(screen.getByRole("spinbutton", { name: "To" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Close" })).toBeDisabled();
   });
 
   it("reloads the viewer's groups when a later piece is refused", async () => {

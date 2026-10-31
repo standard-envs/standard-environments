@@ -147,42 +147,62 @@ describe("launchCampaignRange", () => {
   });
 });
 
+/** A campaign as its read route serves it, with *setup*. */
+function wireCampaign(setup: Record<string, unknown> | null) {
+  return {
+    campaign_id: CAMPAIGN,
+    dataset_id: DATASET,
+    benchmark: "Apex",
+    benchmark_org: "mercor",
+    status: "open",
+    harness: "codex",
+    harness_version: "0.156.1",
+    provider: "openai",
+    model: "gpt-6-luna",
+    reasoning_effort: "high",
+    task_total: 10,
+    finished_count: 0,
+    running_count: 1,
+    claimed_count: 2,
+    contributor_count: 1,
+    score_so_far: null,
+    config_digest: null,
+    publish_error: null,
+    created_at: "2026-10-31T00:00:00Z",
+    updated_at: "2026-10-31T00:00:01Z",
+    completed_at: null,
+    ended_at: null,
+    published_at: null,
+    setup,
+    viewer_ref: "ref",
+    viewer_group_ids: [],
+    viewer_can_end: false,
+  };
+}
+
 describe("campaign reads", () => {
+  it("keeps the continuation a campaign locked, so a join can send it back", async () => {
+    const setup = {
+      harness: "codex",
+      harness_version: "0.156.1",
+      provider: "openai",
+      model: "gpt-6-luna",
+      reasoning_effort: "high",
+      options: {},
+      n_attempts: 1,
+      judge: {},
+      lane: "gcpbatch",
+      continue_until_budget: false,
+    };
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json(wireCampaign(setup))));
+
+    const campaign = await fetchCampaign(CAMPAIGN);
+
+    expect(campaign.setup?.continueUntilBudget).toBe(false);
+  });
+
   it("carries times as numbers, as the replica sends them", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () =>
-        Response.json({
-          campaign_id: CAMPAIGN,
-          dataset_id: DATASET,
-          benchmark: "Apex",
-          benchmark_org: "mercor",
-          status: "open",
-          harness: "codex",
-          harness_version: "0.156.1",
-          provider: "openai",
-          model: "gpt-6-luna",
-          reasoning_effort: "high",
-          task_total: 10,
-          finished_count: 0,
-          running_count: 1,
-          claimed_count: 2,
-          contributor_count: 1,
-          score_so_far: null,
-          config_digest: null,
-          publish_error: null,
-          created_at: "2026-10-31T00:00:00Z",
-          updated_at: "2026-10-31T00:00:01Z",
-          completed_at: null,
-          ended_at: null,
-          published_at: null,
-          setup: null,
-          viewer_ref: "ref",
-          viewer_group_ids: [],
-          viewer_can_end: false,
-        }),
-      ),
-    );
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json(wireCampaign(null))));
 
     const campaign = await fetchCampaign(CAMPAIGN);
 

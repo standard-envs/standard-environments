@@ -31,6 +31,7 @@ export function CampaignJoin({
 }) {
   const queryClient = useQueryClient();
   const [launching, setLaunching] = useState(false);
+  const [inFlight, setInFlight] = useState(false);
   const [claimed, setClaimed] = useState<number | null>(null);
   const [giveBackError, setGiveBackError] = useState<string | null>(null);
   const [givingBack, setGivingBack] = useState(false);
@@ -62,10 +63,12 @@ export function CampaignJoin({
       <div className="mb-3 flex items-baseline justify-between gap-3">
         <h2 className="section-label">Join this campaign</h2>
         {launching ? (
-          <Button type="button" variant="ghost" size="sm" onClick={() => setLaunching(false)}>Close</Button>
+          <Button type="button" variant="ghost" size="sm" disabled={inFlight} onClick={() => setLaunching(false)}>Close</Button>
         ) : null}
       </div>
-      <CampaignRangeFields range={range} taskTotal={taskTotal} tiles={tiles} onChange={onRange} />
+      <fieldset disabled={inFlight} className="contents">
+        <CampaignRangeFields range={range} taskTotal={taskTotal} tiles={tiles} onChange={onRange} />
+      </fieldset>
       {claimed !== null ? (
         <p role="status" className="mt-3 font-mono text-[11px] text-ok">
           {claimed} {claimed === 1 ? "task" : "tasks"} claimed.
@@ -89,6 +92,7 @@ export function CampaignJoin({
             selectedTaskCount={open}
             totalTaskCount={taskTotal}
             resultKey={`${range.first}-${range.last}`}
+            onLaunchingChange={setInFlight}
             campaign={{
               setup,
               action: "Join campaign",

@@ -25,11 +25,16 @@ export function CampaignStart({
   devUserId,
   initialDatasetId,
   onClose,
+  launching,
+  onLaunchingChange,
 }: {
   benchmarks: readonly DatasetSummary[];
   devUserId: string;
   initialDatasetId: string;
   onClose: () => void;
+  /** A launch is in flight: the screen holds it, because its cards can remount this form. */
+  launching: boolean;
+  onLaunchingChange: (launching: boolean) => void;
 }) {
   const router = useRouter();
   const queryClient = useQueryClient();
@@ -69,50 +74,53 @@ export function CampaignStart({
     <section aria-label="Start A Campaign" className="mt-4 rounded-lg border border-border-soft bg-panel p-4">
       <div className="mb-3 flex items-baseline justify-between gap-3">
         <h2 className="section-label">Start A Campaign</h2>
-        <Button type="button" variant="ghost" size="sm" onClick={onClose}>Close</Button>
+        <Button type="button" variant="ghost" size="sm" disabled={launching} onClick={onClose}>Close</Button>
       </div>
       <p className="mb-3 max-w-2xl text-[13px] leading-relaxed text-muted">
         A campaign splits one public benchmark across everyone who joins. Each person runs a range of
         tasks on their own API key or sign-in, and the finished campaign goes on the leaderboard.
       </p>
-      <label className="mb-3 grid max-w-md gap-1 font-mono text-[10.5px] text-faint">
-        Benchmark
-        <select
-          className="input"
-          value={datasetId}
-          onChange={(event) => {
-            setDatasetId(event.target.value);
-            setPicked(null);
-          }}
-        >
-          <option value="">Choose a benchmark…</option>
-          {benchmarks.map((row) => (
-            <option key={row.id} value={row.id}>{prettyBenchmarkName(row)} · {row.taskCount} tasks</option>
-          ))}
-        </select>
-      </label>
-      {benchmark ? (
-        <>
+      <fieldset disabled={launching} className="contents">
+        <label className="mb-3 grid max-w-md gap-1 font-mono text-[10.5px] text-faint">
+          Benchmark
+          <select
+            className="input"
+            value={datasetId}
+            onChange={(event) => {
+              setDatasetId(event.target.value);
+              setPicked(null);
+            }}
+          >
+            <option value="">Choose a benchmark…</option>
+            {benchmarks.map((row) => (
+              <option key={row.id} value={row.id}>{prettyBenchmarkName(row)} · {row.taskCount} tasks</option>
+            ))}
+          </select>
+        </label>
+        {benchmark ? (
           <CampaignRangeFields range={range} taskTotal={taskTotal} tiles={NOTHING_HELD} onChange={setPicked} />
-          <div className="mt-4">
-            <BenchmarkRunLauncher
-              key={datasetId}
-              source={datasetSource(datasetId)}
-              devUserId={devUserId}
-              taskSelection={{ mode: "all" }}
-              selectedTaskCount={range.last - range.first + 1}
-              totalTaskCount={taskTotal}
-              resultKey={`${range.first}-${range.last}`}
-              campaign={{
-                setup: null,
-                action: "Start campaign",
-                intent: `start:${datasetId}:${range.first}-${range.last}`,
-                notice: PUBLIC_NAME_NOTE,
-                submit,
-              }}
-            />
-          </div>
-        </>
+        ) : null}
+      </fieldset>
+      {benchmark ? (
+        <div className="mt-4">
+          <BenchmarkRunLauncher
+            key={datasetId}
+            source={datasetSource(datasetId)}
+            devUserId={devUserId}
+            taskSelection={{ mode: "all" }}
+            selectedTaskCount={range.last - range.first + 1}
+            totalTaskCount={taskTotal}
+            resultKey={`${range.first}-${range.last}`}
+            onLaunchingChange={onLaunchingChange}
+            campaign={{
+              setup: null,
+              action: "Start campaign",
+              intent: `start:${datasetId}:${range.first}-${range.last}`,
+              notice: PUBLIC_NAME_NOTE,
+              submit,
+            }}
+          />
+        </div>
       ) : null}
     </section>
   );
