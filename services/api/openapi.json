@@ -3979,7 +3979,7 @@
       },
       "CampaignJoinRequest": {
         "additionalProperties": false,
-        "description": "Join a campaign; *max_tasks* is the count the form showed, so tasks given back\njust before the click stay open instead of spending on the joiner's key.",
+        "description": "Join a campaign; *max_tasks* is the count the form showed, so tasks given back\njust before the click cannot raise what the joiner's key spends.",
         "properties": {
           "from_ordinal": {
             "minimum": 0.0,

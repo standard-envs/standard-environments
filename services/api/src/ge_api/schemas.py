@@ -1283,7 +1283,7 @@ class CampaignStartRequest(CampaignRangeRequest):
 
 class CampaignJoinRequest(CampaignRangeRequest):
     """Join a campaign; *max_tasks* is the count the form showed, so tasks given back
-    just before the click stay open instead of spending on the joiner's key."""
+    just before the click cannot raise what the joiner's key spends."""
 
     max_tasks: int | None = Field(default=None, ge=1)
 

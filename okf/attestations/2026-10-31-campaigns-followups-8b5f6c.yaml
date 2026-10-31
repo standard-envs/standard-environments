@@ -63,3 +63,17 @@
   status: pass
   method: "Re-read the Claims rule against campaign-join.tsx submit and launchCampaignRange."
   details: "A join sends the picked range and a retry keeps the first count."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/campaigns-followups"
+  at: "2026-10-31T23:01:17Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Locked at start and Claims rules against campaign_regrade_refusal and CampaignJoinRequest."
+  details: "The lock stops at cells a group still holds; the cap is stated as a limit on spend, not on which tasks."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/campaigns-followups"
+  at: "2026-10-31T23:01:18Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Campaign contributions section against campaign_regrade_refusal."
+  details: "Names the cell the agent job's run group still holds."

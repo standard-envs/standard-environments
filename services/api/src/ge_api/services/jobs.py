@@ -51,6 +51,7 @@ from ge_api.db.tables import (
     ADDITIONAL_GRADING,
     REPLACE_GRADING,
     Campaign,
+    CampaignTask,
     DraftRevision,
     DraftRevisionRun,
     JobCredential,
@@ -61,7 +62,6 @@ from ge_api.db.tables import (
     JobSandboxGpu,
     JobSandboxImage,
     JobSubmission,
-    RunGroup,
     RunGroupAttemptExecution,
     RunGroupJob,
     Task,
@@ -1738,13 +1738,16 @@ async def campaign_regrade_refusal(
     lane: str | None,
 ) -> str | None:
     """Why a counted regrade of *agent_job_id* under *judge* on *lane* cannot run: a
-    campaign that can still publish keeps its lock, so no regrade holds its result."""
+    cell its run group still holds stays locked while the campaign can still publish."""
     setup = await session.scalar(
         sa.select(Campaign.setup)
-        .join(RunGroup, RunGroup.campaign_id == Campaign.campaign_id)
+        .join(CampaignTask, CampaignTask.campaign_id == Campaign.campaign_id)
         .join(
             RunGroupAttemptExecution,
-            RunGroupAttemptExecution.group_id == RunGroup.group_id,
+            sa.and_(
+                RunGroupAttemptExecution.group_id == CampaignTask.group_id,
+                RunGroupAttemptExecution.task_id == CampaignTask.task_id,
+            ),
         )
         .where(
             RunGroupAttemptExecution.job_id == agent_job_id,

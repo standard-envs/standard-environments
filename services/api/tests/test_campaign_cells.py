@@ -378,6 +378,25 @@ async def test_a_regrade_of_an_added_grade_cannot_make_its_judge_count(
     assert refused.json()["detail"] == CAMPAIGN_REGRADE_LOCKED
 
 
+async def test_a_regrade_of_a_trial_its_cell_gave_back_is_not_locked(
+    client, session, users, fake_catalogs
+) -> None:
+    """A returned task no longer rests on that trial, so regrading it cannot hold the
+    campaign's result, and nothing locks it."""
+    started, jobs = await _campaign(client, session, fake_catalogs)
+    trial = await _land(session, jobs[0], reward=0.25, configured=False)
+    [first, _] = await _cells(session, started["campaign_id"])
+    assert (first.state, first.group_id) == ("open", None)
+
+    response = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading",
+        json=OTHER_JUDGE,
+        headers=as_user(USER),
+    )
+
+    assert response.json().get("detail") != CAMPAIGN_REGRADE_LOCKED
+
+
 async def test_a_regrade_naming_the_judge_alone_drops_the_locked_model(
     client, session, users, fake_catalogs
 ) -> None:
