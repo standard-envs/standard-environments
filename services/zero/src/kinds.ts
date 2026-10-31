@@ -11,4 +11,5 @@ export const READ_KINDS: ReadKind[] = [
   {kind: 'job', prefix: 'jobs', ids: ['jobId', 'jobIds'], context: 'allowedJobs'},
   {kind: 'run_group', prefix: 'runGroups', ids: ['groupId', 'groupIds'], context: 'allowedGroups'},
   {kind: 'analyze_board', prefix: 'analyzeBoards', ids: ['boardId'], context: 'allowedBoards'},
+  {kind: 'campaign', prefix: 'campaigns', ids: ['campaignId', 'campaignIds'], context: 'allowedCampaigns'},
 ];

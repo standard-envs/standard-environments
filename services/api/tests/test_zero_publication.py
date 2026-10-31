@@ -174,6 +174,31 @@ def test_a_converge_failure_warns_and_the_migration_still_succeeds(
     assert "ge-dev-zero@x.iam does not exist" in out
 
 
+def test_a_campaign_publishes_its_named_columns_only() -> None:
+    """A user id, a replay key and the setup document never reach a browser."""
+    tables = {
+        item["table"]: set(item["columns"])
+        for item in zero_publication.load_document()["tables"]
+    }
+    assert tables["campaign_tasks"] == {
+        "campaign_id",
+        "task_id",
+        "ordinal",
+        "task_name",
+        "state",
+        "contributor_ref",
+        "contributor_label",
+        "job_id",
+        "trial_id",
+        "reward",
+        "return_count",
+        "last_failure",
+        "finished_at",
+        "updated_at",
+    }
+    assert not tables["campaigns"] & {"started_by", "setup", "config_digest"}
+
+
 def test_publication_json_is_valid_json_with_the_login() -> None:
     """The login is named once, beside the list."""
     data = json.loads(zero_publication.PUBLICATION_FILE.read_text())

@@ -1039,6 +1039,7 @@ async def finalize_run_group(
     jobs: list[JobSubmission],
     *,
     comparison_id: UUID | None = None,
+    campaign_id: UUID | None = None,
 ) -> RunGroup:
     """Persist one group only after every child agrees on resolved identity."""
     if prepared.replayed or prepared.source_digest is None:
@@ -1170,6 +1171,7 @@ async def finalize_run_group(
         max_concurrency=body.run.max_concurrency,
         max_spend_per_run_usd=body.run.max_spend_per_run_usd,
         comparison_id=comparison_id,
+        campaign_id=campaign_id,
         selected_task_count=len(prepared.tasks),
         total_task_count=prepared.total_task_count,
         target_count=len(snapshot.targets),

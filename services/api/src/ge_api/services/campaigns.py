@@ -1,0 +1,853 @@
+"""Community campaigns: start, join, end and read them. A join is an ordinary run group
+with a server-set `campaign_id`, so every launch rule comes along unchanged."""
+
+from __future__ import annotations
+
+import hashlib
+from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import Any, get_args
+from uuid import UUID
+
+import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
+
+from ge_api.db.tables import (
+    Campaign,
+    CampaignTask,
+    CanonicalDatasetTask,
+    Dataset,
+    JobSubmission,
+    RunGroup,
+    RunGroupJob,
+    Task,
+    User,
+)
+from ge_api.schemas import (
+    RUN_GROUP_SUBSET_LIMIT,
+    CampaignJoinRead,
+    CampaignRangeRequest,
+    CampaignRead,
+    CampaignStartRequest,
+    CampaignTaskRead,
+    JobEnvSelectorVariant,
+    Page,
+    RunGroupLaunchRequest,
+    RunGroupRead,
+    RunGroupSubmitRequest,
+    RunGroupSubsetSelection,
+)
+from ge_api.services.campaign_cells import open_cell, recount_campaigns
+from ge_api.services.credentials import read_credential
+from ge_api.services.dataset_leaderboard import contributor_label
+from ge_api.services.harness_releases import freeze_launch_versions
+from ge_api.services.run_groups import (
+    ExecutionSnapshot,
+    RunGroupForbidden,
+    RunGroupNotFound,
+    RunGroupRefused,
+    execution_snapshot,
+    request_group_cancel,
+)
+from ge_api.services.visibility import campaign_readable, public_task_clause
+from ge_core.harbor.launch_options import provider_row_for_harness
+from ge_core.models.credential import CredentialKind, CredentialProvider
+from ge_core.models.model_shapes import (
+    is_self_hosted_alias,
+    is_self_hosted_judge_route,
+    is_self_hosted_model,
+)
+from ge_core.ports.identity import Principal
+
+#: Starts one run group for a campaign; the router binds the launch's dependencies.
+Launch = Callable[[RunGroupSubmitRequest, UUID], Awaitable[RunGroupRead]]
+
+#: Every judge selector a launch can carry, read from the accepted selector shapes.
+_JUDGE_SELECTORS = frozenset(
+    name
+    for variant in get_args(JobEnvSelectorVariant.__value__)
+    for name in variant.model_fields
+)
+
+
+class CampaignRefused(RunGroupRefused):
+    """A campaign rule refused the request; it answers as any launch refusal does."""
+
+
+class CampaignNotFound(RunGroupNotFound):
+    """No such campaign or benchmark."""
+
+
+class CampaignDuplicate(Exception):
+    """An open campaign already holds this setup: it, and what the pick changes."""
+
+    def __init__(self, campaign_id: UUID, differences: list[str]) -> None:
+        """Keep the campaign to land on and the setup fields that differ from it."""
+        super().__init__("an open campaign already runs this model and version")
+        self.campaign_id = campaign_id
+        self.differences = differences
+
+
+@dataclass(frozen=True, slots=True)
+class _Join:
+    """One range landing on one campaign, with the identity its launch must match."""
+
+    campaign_id: UUID
+    dataset_id: UUID
+    task_total: int
+    key: str
+    from_ordinal: int
+    to_ordinal: int
+    harness: str
+    version: str
+    provider: str
+    model: str
+    run: RunGroupLaunchRequest
+
+
+def _launch_target(run: RunGroupLaunchRequest) -> tuple[str, str]:
+    """The one harness and model a campaign launch names, or a refusal."""
+    if run.targets is not None and len(run.targets) == 1:
+        return run.targets[0].harness, run.targets[0].provider_model_id
+    if not run.targets and len(run.agents) == 1 and len(run.models or []) == 1:
+        return run.agents[0], (run.models or [])[0]
+    raise CampaignRefused("a campaign runs one harness on one model")
+
+
+def neutral_model(harness: str, model: str) -> tuple[str, str]:
+    """The provider and model a launch names, the same on an API key and a sign-in; a
+    stored job's string differs by route, so the launch's own target is what is read."""
+    row = provider_row_for_harness(harness)
+    prefix, separator, name = model.partition("/")
+    if row is not None and (
+        not separator or prefix in (row.harbor_model_prefix, *row.earlier_prefixes)
+    ):
+        return row.harbor_model_prefix, name if separator else prefix
+    if not separator:
+        raise CampaignRefused(f"{model} does not name its provider")
+    return prefix, name
+
+
+def contributor_ref(campaign_id: UUID, user_id: str) -> str:
+    """Tells contributors apart on one board and cannot link them across campaigns."""
+    return hashlib.sha256(f"{campaign_id}:{user_id}".encode()).hexdigest()[:16]
+
+
+def resolved_setup(
+    snapshot: ExecutionSnapshot,
+    *,
+    provider: str,
+    model: str,
+    continues: bool | None,
+) -> dict[str, Any]:
+    """What a launched job resolved to, as a named list, since a snapshot also holds
+    credential ids and sandbox fields; *continues* is the launch's own override."""
+    harness = snapshot.targets[0][0]
+    options = dict(snapshot.agent_kwargs)
+    # Review finding shown invalid: sampling, compaction and sandbox fields stay out of
+    # this lock. Sampling and compaction reach only a self-hosted route, which a
+    # campaign refuses, and the sandbox only feeds the group fingerprint: a trial's
+    # environment records its type and source build alone.
+    return {
+        "harness": harness,
+        "harness_version": dict(snapshot.harness_versions).get(harness),
+        "provider": provider,
+        "model": model,
+        "reasoning_effort": options.pop("reasoning_effort", None),
+        "options": options,
+        "n_attempts": snapshot.n_attempts,
+        "judge": {k: v for k, v in snapshot.env if k in _JUDGE_SELECTORS},
+        "lane": snapshot.environment,
+        "continue_until_budget": continues,
+    }
+
+
+def _picked_setup(run: RunGroupLaunchRequest) -> dict[str, Any]:
+    """The lockable fields of a start before it launches, to say how it differs."""
+    options = {name: str(value) for name, value in run.agent_options.items()}
+    effort = options.pop("reasoning_effort", None) or run.model_effort
+    return {
+        "reasoning_effort": effort,
+        "options": options,
+        "n_attempts": run.n_attempts,
+        "judge": run.env.as_mapping(),
+        "lane": run.sandbox.provider,
+        "continue_until_budget": run.continue_until_budget,
+    }
+
+
+def _differences(locked: Mapping[str, Any], other: Mapping[str, Any]) -> list[str]:
+    """The setup fields, of those `other` has, whose values are not the locked ones."""
+    return sorted(name for name in other if locked.get(name) != other[name])
+
+
+async def _refuse_unsupported(
+    session: AsyncSession, principal: Principal, run: RunGroupLaunchRequest, model: str
+) -> None:
+    """Refuse what a campaign cannot lock or publish, before anything is written."""
+    if run.skill_overlay_id is not None or run.use_active_skill:
+        raise CampaignRefused("a private skill overlay cannot join a campaign")
+    if run.task_drafts:
+        raise CampaignRefused("a task draft cannot join a campaign")
+    if is_self_hosted_model(model) or is_self_hosted_alias(model):
+        raise CampaignRefused("a campaign cannot run on a self-hosted model")
+    if is_self_hosted_judge_route(run.env.as_mapping().get("REWARDKIT_JUDGE", "")):
+        raise CampaignRefused("a campaign cannot use a self-hosted judge")
+    if run.credential_id is None:
+        raise CampaignRefused("a campaign runs on your own API key or sign-in")
+    # Review finding shown invalid: this reads ownership, not a credential's health. The
+    # launch still refuses a dead one and its claims go back, which handles a mistake
+    # and is no rate limit: a healthy key churns the same rows by joining and giving
+    # back, and no incident asks for more.
+    credential = await read_credential(
+        session, credential_id=run.credential_id, user_id=principal.user_id
+    )
+    if credential.provider is CredentialProvider.SELF_HOSTED or credential.kind not in (
+        CredentialKind.API_KEY,
+        CredentialKind.OAUTH_SUBSCRIPTION,
+    ):
+        raise CampaignRefused("a campaign runs on an API key or a sign-in")
+    if run.judge_credential_id is not None:
+        await read_credential(
+            session, credential_id=run.judge_credential_id, user_id=principal.user_id
+        )
+
+
+async def _public_task_total(session: AsyncSession, dataset_id: UUID) -> int:
+    """The benchmark's task count; a member that is not public refuses a campaign."""
+    total, public = (
+        await session.execute(
+            sa.select(sa.func.count(), sa.func.count().filter(public_task_clause()))
+            .select_from(CanonicalDatasetTask)
+            .join(
+                Task,
+                sa.and_(
+                    Task.task_id == CanonicalDatasetTask.task_id,
+                    Task.digest == CanonicalDatasetTask.task_digest,
+                ),
+            )
+            .where(CanonicalDatasetTask.dataset_id == dataset_id)
+        )
+    ).one()
+    if total == 0:
+        raise CampaignNotFound(f"no benchmark {dataset_id}")
+    if public != total:
+        raise CampaignRefused("only a public benchmark can have a campaign")
+    return total
+
+
+def _this_join(join: _Join, user_id: str) -> tuple[sa.ColumnElement[bool], ...]:
+    """The claims one person's join key holds on one campaign."""
+    return (
+        CampaignTask.campaign_id == join.campaign_id,
+        CampaignTask.join_key == join.key,
+        CampaignTask.contributor_user_id == user_id,
+    )
+
+
+def _launch_key(join: _Join) -> str:
+    """The run group's key, so a repeat of a join replays the group it made."""
+    return f"campaign:{join.campaign_id}:{join.key}"
+
+
+async def _replay(
+    session: AsyncSession, join: _Join, principal: Principal
+) -> CampaignJoinRead | None:
+    """What this join already launched, when its group exists."""
+    group_id = await session.scalar(
+        sa.select(RunGroup.group_id).where(
+            RunGroup.campaign_id == join.campaign_id,
+            RunGroup.submitted_by == principal.user_id,
+            RunGroup.idempotency_key == _launch_key(join),
+        )
+    )
+    if group_id is None:
+        return None
+    claimed, last = (
+        await session.execute(
+            sa.select(
+                sa.func.count(RunGroupJob.task_id),
+                sa.func.max(CanonicalDatasetTask.ordinal),
+            )
+            .join(
+                CanonicalDatasetTask,
+                sa.and_(
+                    CanonicalDatasetTask.task_id == RunGroupJob.task_id,
+                    CanonicalDatasetTask.dataset_id == join.dataset_id,
+                ),
+            )
+            .where(RunGroupJob.group_id == group_id)
+        )
+    ).one()
+    return CampaignJoinRead(
+        campaign_id=join.campaign_id,
+        group_id=group_id,
+        claimed=claimed,
+        last_ordinal=last,
+    )
+
+
+async def _held_claims(
+    session: AsyncSession, join: _Join, principal: Principal
+) -> list[tuple[UUID, int]]:
+    """Tasks this join claimed in an earlier try, so a repeat replays the same tasks."""
+    rows = await session.execute(
+        sa.select(CampaignTask.task_id, CampaignTask.ordinal)
+        .where(*_this_join(join, principal.user_id))
+        .order_by(CampaignTask.ordinal)
+    )
+    return [(task_id, ordinal) for task_id, ordinal in rows]
+
+
+async def _hold_open(session: AsyncSession, join: _Join) -> None:
+    """Refuse a closed campaign and hold it open until this commit: a key share blocks
+    an end's row lock and lets a recount through, so a big join never holds one up."""
+    status = await session.scalar(
+        sa.select(Campaign.status)
+        .where(Campaign.campaign_id == join.campaign_id)
+        .with_for_update(read=True, key_share=True)
+    )
+    if status not in ("starting", "open"):
+        raise CampaignRefused(f"this campaign is {status}")
+
+
+async def _claim(
+    session: AsyncSession, join: _Join, principal: Principal
+) -> list[tuple[UUID, int]]:
+    """Claim the open tasks of the range in benchmark order, up to one launch's worth.
+    An overlapping join waits on the key, then finds the row no longer open."""
+    await _hold_open(session, join)
+    display_name = await session.scalar(
+        sa.select(User.display_name).where(User.user_id == principal.user_id)
+    )
+    now = datetime.now(UTC)
+    taken = sa.exists().where(
+        CampaignTask.campaign_id == join.campaign_id,
+        CampaignTask.task_id == CanonicalDatasetTask.task_id,
+        CampaignTask.state != "open",
+    )
+    fields = {
+        "campaign_id": sa.literal(join.campaign_id, sa.Uuid),
+        "task_id": CanonicalDatasetTask.task_id,
+        "ordinal": CanonicalDatasetTask.ordinal,
+        "task_name": CanonicalDatasetTask.harbor_name,
+        "state": sa.literal("claimed"),
+        "contributor_user_id": sa.literal(principal.user_id),
+        "contributor_ref": sa.literal(
+            contributor_ref(join.campaign_id, principal.user_id)
+        ),
+        "contributor_label": sa.literal(
+            contributor_label(display_name, attributed=True)
+        ),
+        "join_key": sa.literal(join.key),
+        "claimed_at": sa.literal(now, sa.DateTime(timezone=True)),
+    }
+    open_tasks = (
+        sa.select(*fields.values())
+        .where(
+            CanonicalDatasetTask.dataset_id == join.dataset_id,
+            CanonicalDatasetTask.ordinal.between(join.from_ordinal, join.to_ordinal),
+            ~taken,
+        )
+        .order_by(CanonicalDatasetTask.ordinal)
+        .limit(RUN_GROUP_SUBSET_LIMIT)
+    )
+    statement = insert(CampaignTask).from_select(list(fields), open_tasks)
+    rows = await session.execute(
+        statement.on_conflict_do_update(
+            index_elements=[CampaignTask.campaign_id, CampaignTask.task_id],
+            set_={
+                **{
+                    name: statement.excluded[name]
+                    for name in (
+                        "state",
+                        "contributor_user_id",
+                        "contributor_ref",
+                        "contributor_label",
+                        "join_key",
+                        "claimed_at",
+                    )
+                },
+                "updated_at": now,
+            },
+            where=CampaignTask.state == "open",
+        ).returning(CampaignTask.task_id, CampaignTask.ordinal)
+    )
+    return sorted(((task_id, ordinal) for task_id, ordinal in rows), key=lambda r: r[1])
+
+
+async def _open_count(session: AsyncSession, join: _Join) -> int:
+    """How many of the benchmark's tasks nobody holds, for a refused range."""
+    held = await session.scalar(
+        sa.select(sa.func.count())
+        .select_from(CampaignTask)
+        .where(
+            CampaignTask.campaign_id == join.campaign_id, CampaignTask.state != "open"
+        )
+    )
+    return join.task_total - (held or 0)
+
+
+async def _release(session: AsyncSession, join: _Join, principal: Principal) -> None:
+    """Give a refused join's unbound claims back, in a transaction of their own."""
+    await session.rollback()
+    await session.execute(
+        sa.update(CampaignTask)
+        .where(
+            *_this_join(join, principal.user_id),
+            CampaignTask.state == "claimed",
+            CampaignTask.group_id.is_(None),
+        )
+        .values(**open_cell(datetime.now(UTC)))
+    )
+    await session.commit()
+
+
+async def _launched_snapshot(
+    session: AsyncSession, group: RunGroupRead
+) -> ExecutionSnapshot:
+    """What the group's jobs resolved to; `finalize_run_group` proved they all agree."""
+    job = await session.scalar(
+        sa.select(JobSubmission)
+        .where(JobSubmission.job_id == group.children[0].job_id)
+        .options(
+            selectinload(JobSubmission.env),
+            selectinload(JobSubmission.credentials),
+            selectinload(JobSubmission.gateway_route),
+        )
+        .execution_options(populate_existing=True)
+    )
+    if job is None:
+        raise CampaignRefused("the launch left no job to read its setup from")
+    return execution_snapshot(job)
+
+
+async def _bind(
+    session: AsyncSession, join: _Join, principal: Principal, group_id: UUID
+) -> int:
+    """Point this join's claims at its run group."""
+    bound = await session.execute(
+        sa.update(CampaignTask)
+        .where(
+            *_this_join(join, principal.user_id),
+            CampaignTask.state == "claimed",
+            CampaignTask.task_id == RunGroupJob.task_id,
+            RunGroupJob.group_id == group_id,
+        )
+        .values(
+            group_id=group_id,
+            job_id=RunGroupJob.job_id,
+            updated_at=datetime.now(UTC),
+        )
+        .execution_options(synchronize_session=False)
+    )
+    return int(bound.rowcount)  # type: ignore[attr-defined]
+
+
+async def _claim_launch_bind(
+    session: AsyncSession,
+    join: _Join,
+    principal: Principal,
+    launch: Launch,
+    locked: Mapping[str, Any] | None,
+) -> tuple[CampaignJoinRead, dict[str, Any]]:
+    """Claim and commit first, so overlapping joiners never wait on a long launch, then
+    launch and bind in one commit. A refusal gives the claims back and re-raises."""
+    tasks = await _held_claims(session, join, principal) or await _claim(
+        session, join, principal
+    )
+    if not tasks:
+        raise CampaignRefused(
+            f"no open task in this range; {await _open_count(session, join)} still open"
+        )
+    await session.commit()
+    try:
+        group = await launch(
+            RunGroupSubmitRequest(
+                dataset_id=join.dataset_id,
+                selection=RunGroupSubsetSelection(
+                    mode="subset", task_ids=[task_id for task_id, _ in tasks]
+                ),
+                idempotency_key=_launch_key(join),
+                run=join.run.model_copy(
+                    update={"harness_versions": {join.harness: join.version}}
+                ),
+            ),
+            join.campaign_id,
+        )
+        # Review finding shown invalid: a refusal below leaves no run behind.
+        # `submit_group` commits nothing and jobs dispatch on commit, so `_release`'s
+        # rollback removes the group and its jobs, as the refused-join tests assert.
+        setup = resolved_setup(
+            await _launched_snapshot(session, group),
+            provider=join.provider,
+            model=join.model,
+            continues=join.run.continue_until_budget,
+        )
+        if locked is not None and (differ := _differences(locked, setup)):
+            raise CampaignRefused(
+                f"this campaign's setup is locked; {', '.join(differ)} differ"
+            )
+        await _hold_open(session, join)
+        if await _bind(session, join, principal, group.group_id) != len(tasks):
+            raise CampaignRefused("this join lost its claims; try the range again")
+        await recount_campaigns(session, {join.campaign_id})
+    except Exception:
+        await _release(session, join, principal)
+        raise
+    result = CampaignJoinRead(
+        campaign_id=join.campaign_id,
+        group_id=group.group_id,
+        claimed=len(tasks),
+        last_ordinal=tasks[-1][1],
+    )
+    return result, setup
+
+
+async def _reserve(
+    session: AsyncSession,
+    principal: Principal,
+    body: CampaignStartRequest,
+    *,
+    provider: str,
+    model: str,
+    harness: str,
+    version: str,
+    effort: str | None,
+    task_total: int,
+) -> UUID:
+    """Write the campaign as `starting` so the unique index decides who holds the setup;
+    a loser lands on an open holder, with what its pick changes, or else retries."""
+    campaign = Campaign(
+        dataset_id=body.dataset_id,
+        started_by=principal.user_id,
+        status="starting",
+        setup={},
+        harness=harness,
+        harness_version=version,
+        provider=provider,
+        model=model,
+        reasoning_effort=effort,
+        task_total=task_total,
+    )
+    session.add(campaign)
+    try:
+        await session.flush()
+        campaign_id = campaign.campaign_id
+        await session.commit()
+    except IntegrityError as exc:
+        await session.rollback()
+        holder = (
+            await session.execute(
+                sa.select(Campaign.campaign_id, Campaign.status, Campaign.setup).where(
+                    Campaign.dataset_id == body.dataset_id,
+                    Campaign.harness == harness,
+                    Campaign.harness_version == version,
+                    Campaign.provider == provider,
+                    Campaign.model == model,
+                    Campaign.status.in_(("starting", "open")),
+                )
+            )
+        ).one_or_none()
+        if holder is None or holder.status == "starting":
+            raise CampaignRefused(
+                "this setup's campaign is starting or just closed; try again"
+            ) from exc
+        raise CampaignDuplicate(
+            holder.campaign_id, _differences(holder.setup, _picked_setup(body.run))
+        ) from exc
+    return campaign_id
+
+
+async def start_campaign(
+    session: AsyncSession,
+    principal: Principal,
+    body: CampaignStartRequest,
+    *,
+    harness_versions_enabled: bool,
+    launch: Launch,
+) -> CampaignJoinRead:
+    """Create the campaign and launch the starter's range as one action: the setup is
+    locked from what resolved, and a refused launch leaves no campaign behind."""
+    harness, target = _launch_target(body.run)
+    await _refuse_unsupported(session, principal, body.run, target)
+    task_total = await _public_task_total(session, body.dataset_id)
+    provider, model = neutral_model(harness, target)
+    frozen = await freeze_launch_versions(
+        session,
+        targets=[harness],
+        agents=[],
+        requested=body.run.harness_versions,
+        enabled=harness_versions_enabled,
+        refusal=CampaignRefused,
+    )
+    version = frozen.get(harness)
+    if version is None:
+        raise CampaignRefused(f"{harness} has no versioned release to lock")
+    campaign_id = await _reserve(
+        session,
+        principal,
+        body,
+        provider=provider,
+        model=model,
+        harness=harness,
+        version=version,
+        effort=_picked_setup(body.run)["reasoning_effort"],
+        task_total=task_total,
+    )
+    join = _Join(
+        campaign_id=campaign_id,
+        dataset_id=body.dataset_id,
+        task_total=task_total,
+        key=body.idempotency_key,
+        from_ordinal=body.from_ordinal,
+        to_ordinal=body.to_ordinal,
+        harness=harness,
+        version=version,
+        provider=provider,
+        model=model,
+        run=body.run,
+    )
+    try:
+        result, setup = await _claim_launch_bind(session, join, principal, launch, None)
+        await session.execute(
+            sa.update(Campaign)
+            .where(Campaign.campaign_id == campaign_id)
+            .values(
+                status="open",
+                setup=setup,
+                reasoning_effort=setup["reasoning_effort"],
+                updated_at=datetime.now(UTC),
+            )
+        )
+        await session.commit()
+    except Exception:
+        await session.rollback()
+        await session.execute(
+            sa.delete(Campaign).where(Campaign.campaign_id == campaign_id)
+        )
+        await session.commit()
+        raise
+    return result
+
+
+async def join_campaign(
+    session: AsyncSession,
+    principal: Principal,
+    campaign_id: UUID,
+    body: CampaignRangeRequest,
+    *,
+    launch: Launch,
+) -> CampaignJoinRead:
+    """Claim what is open in a range and launch it on the caller's credential, refusing
+    anything that would not fill the same round."""
+    campaign = await session.scalar(
+        sa.select(Campaign).where(
+            Campaign.campaign_id == campaign_id, campaign_readable()
+        )
+    )
+    if campaign is None:
+        raise CampaignNotFound(f"no campaign {campaign_id}")
+    join = _Join(
+        campaign_id=campaign_id,
+        dataset_id=campaign.dataset_id,
+        task_total=campaign.task_total,
+        key=body.idempotency_key,
+        from_ordinal=body.from_ordinal,
+        to_ordinal=body.to_ordinal,
+        harness=campaign.harness,
+        version=campaign.harness_version,
+        provider=campaign.provider,
+        model=campaign.model,
+        run=body.run,
+    )
+    if (replayed := await _replay(session, join, principal)) is not None:
+        return replayed
+    if campaign.status != "open":
+        raise CampaignRefused(f"this campaign is {campaign.status}")
+    harness, target = _launch_target(body.run)
+    await _refuse_unsupported(session, principal, body.run, target)
+    named = (harness, *neutral_model(harness, target))
+    if named != (join.harness, join.provider, join.model):
+        raise CampaignRefused(
+            f"this campaign runs {join.harness} on {join.provider}/{join.model}"
+        )
+    picked = body.run.harness_versions.get(harness, join.version)
+    if picked != join.version:
+        raise CampaignRefused(f"this campaign is locked to {harness} {join.version}")
+    result, _ = await _claim_launch_bind(
+        session, join, principal, launch, campaign.setup
+    )
+    await session.commit()
+    return result
+
+
+async def end_campaign(
+    session: AsyncSession, principal: Principal, campaign_id: UUID
+) -> None:
+    """End an open campaign for an admin, or its starter while nobody else has joined;
+    waiting tasks stop through group cancel and running ones finish as public trials."""
+    campaign = await session.scalar(
+        sa.select(Campaign).where(Campaign.campaign_id == campaign_id).with_for_update()
+    )
+    if campaign is None:
+        raise CampaignNotFound(f"no campaign {campaign_id}")
+    if not principal.is_admin and not await _alone_in(session, campaign, principal):
+        raise RunGroupForbidden(
+            "only an admin, or the starter while they are its only contributor, "
+            "can end a campaign"
+        )
+    if campaign.status != "open":
+        raise CampaignRefused(f"this campaign is {campaign.status}")
+    now = datetime.now(UTC)
+    campaign.status = "ended"
+    campaign.ended_at = now
+    campaign.updated_at = now
+    groups = await session.scalars(
+        sa.select(RunGroup)
+        .where(RunGroup.campaign_id == campaign_id)
+        .order_by(RunGroup.group_id)
+        .with_for_update()
+    )
+    for group in groups:
+        await request_group_cancel(session, group)
+
+
+async def _alone_in(
+    session: AsyncSession, campaign: Campaign, principal: Principal
+) -> bool:
+    """Whether the caller started this campaign and nobody else ever joined it; a group
+    outlives its cells, so a finished or returned contributor still counts."""
+    if campaign.started_by != principal.user_id:
+        return False
+    other_group = sa.exists().where(
+        RunGroup.campaign_id == campaign.campaign_id,
+        RunGroup.submitted_by != principal.user_id,
+    )
+    other_claim = sa.exists().where(
+        CampaignTask.campaign_id == campaign.campaign_id,
+        CampaignTask.contributor_user_id != principal.user_id,
+    )
+    return not await session.scalar(sa.select(sa.or_(other_group, other_claim)))
+
+
+def _read(
+    campaign: Campaign,
+    benchmark: str,
+    org: str,
+    *,
+    viewer: Principal | None = None,
+) -> CampaignRead:
+    """The stored campaign as a reader sees it, with no user id on it."""
+    return CampaignRead.model_validate(
+        {
+            **{
+                name: getattr(campaign, name)
+                for name in CampaignRead.model_fields
+                if hasattr(campaign, name)
+            },
+            "benchmark": benchmark,
+            "benchmark_org": org,
+            "viewer_ref": (
+                contributor_ref(campaign.campaign_id, viewer.user_id)
+                if viewer is not None
+                else None
+            ),
+        }
+    )
+
+
+async def list_campaigns(
+    session: AsyncSession, *, limit: int, offset: int
+) -> Page[CampaignRead]:
+    """Live campaigns, then finished ones, newest first in each."""
+    listed = campaign_readable()
+    total = await session.scalar(
+        sa.select(sa.func.count()).select_from(Campaign).where(listed)
+    )
+    rows = await session.execute(
+        sa.select(Campaign, Dataset.name, Dataset.org)
+        .join(Dataset, Dataset.dataset_id == Campaign.dataset_id)
+        .where(listed)
+        .order_by(
+            sa.case((Campaign.status == "open", 0), else_=1),
+            Campaign.created_at.desc(),
+            Campaign.campaign_id,
+        )
+        .limit(limit)
+        .offset(offset)
+    )
+    return Page(
+        items=[_read(campaign, name, org) for campaign, name, org in rows],
+        total=total or 0,
+        limit=limit,
+        offset=offset,
+    )
+
+
+async def read_campaign(
+    session: AsyncSession, principal: Principal, campaign_id: UUID
+) -> CampaignRead:
+    """One campaign for any signed-in viewer, with what only that viewer can act on: its
+    own groups to give tasks back through, and whether it may end the campaign."""
+    row = (
+        await session.execute(
+            sa.select(Campaign, Dataset.name, Dataset.org)
+            .join(Dataset, Dataset.dataset_id == Campaign.dataset_id)
+            .where(Campaign.campaign_id == campaign_id, campaign_readable())
+        )
+    ).one_or_none()
+    if row is None:
+        raise CampaignNotFound(f"no campaign {campaign_id}")
+    campaign, benchmark, org = row
+    groups = await session.scalars(
+        sa.select(RunGroup.group_id).where(
+            RunGroup.campaign_id == campaign_id,
+            RunGroup.submitted_by == principal.user_id,
+        )
+    )
+    alone = campaign.status == "open" and await _alone_in(session, campaign, principal)
+    return _read(campaign, benchmark, org, viewer=principal).model_copy(
+        update={
+            "viewer_group_ids": list(groups),
+            "viewer_can_end": campaign.status == "open"
+            and (principal.is_admin or alone),
+        }
+    )
+
+
+async def list_campaign_tasks(
+    session: AsyncSession, campaign_id: UUID, *, limit: int, offset: int
+) -> Page[CampaignTaskRead]:
+    """The claimed tasks of one campaign in benchmark order, as Zero publishes them."""
+    found = await session.scalar(
+        sa.select(Campaign.campaign_id).where(
+            Campaign.campaign_id == campaign_id, campaign_readable()
+        )
+    )
+    if found is None:
+        raise CampaignNotFound(f"no campaign {campaign_id}")
+    total = await session.scalar(
+        sa.select(sa.func.count())
+        .select_from(CampaignTask)
+        .where(CampaignTask.campaign_id == campaign_id)
+    )
+    rows = await session.scalars(
+        sa.select(CampaignTask)
+        .where(CampaignTask.campaign_id == campaign_id)
+        .order_by(CampaignTask.ordinal)
+        .limit(limit)
+        .offset(offset)
+    )
+    return Page(
+        items=[
+            CampaignTaskRead.model_validate(row, from_attributes=True) for row in rows
+        ],
+        total=total or 0,
+        limit=limit,
+        offset=offset,
+    )

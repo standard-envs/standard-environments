@@ -1,12 +1,12 @@
 import { act, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
-import { ZeroReadProvider, useInvalidateZeroReadClient, useZeroAnalysisFiles, useZeroBoardParts, useZeroReadClient, useZeroTaskDisplay, useZeroTrialDisplay } from "./zero-reads";
+import { ZeroReadProvider, useInvalidateZeroReadClient, useZeroAnalysisFiles, useZeroBoardParts, useZeroCampaignTasks, useZeroReadClient, useZeroTaskDisplay, useZeroTrialDisplay } from "./zero-reads";
 
 const sync = vi.hoisted(() => ({ userId: "alice", options: [] as Record<string, unknown>[], close: vi.fn(), connect: vi.fn(), listeners: [] as ((...args: unknown[]) => void)[], queries: [] as unknown[], unsubscribe: vi.fn(), destroy: vi.fn() }));
 vi.mock("@/lib/identity", () => ({ useIdentity: () => ({ identity: { userId: sync.userId } }) }));
 vi.mock("../../../services/zero/src/schema", () => ({ schema: {} }));
-vi.mock("../../../services/zero/src/queries", () => ({ ANALYSIS_FILE_PAGE: 2, queries: { analyses: { files: vi.fn((args) => args) }, analyzeBoards: { parts: vi.fn((args) => args) }, tasks: { display: vi.fn((args) => args) }, trials: { display: vi.fn((args) => args) } } }));
+vi.mock("../../../services/zero/src/queries", () => ({ ANALYSIS_FILE_PAGE: 2, queries: { campaigns: { tasks: vi.fn((args) => args) }, analyses: { files: vi.fn((args) => args) }, analyzeBoards: { parts: vi.fn((args) => args) }, tasks: { display: vi.fn((args) => args) }, trials: { display: vi.fn((args) => args) } } }));
 vi.mock("@rocicorp/zero", () => ({
   Zero: class {
     connection = { connect: sync.connect };
@@ -166,6 +166,33 @@ it("returns a board's parts once they arrive complete, and a revocation when the
   // Measured cold start: an empty "complete" comes before the grant replicates; still pending.
   act(() => sync.listeners[1]([], "complete"));
   expect(screen.getByTestId("parts")).toHaveTextContent("pending");
+});
+
+it("returns a campaign's tiles once they arrive complete, and a revocation when they go", async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt", expires_at: 9999999999 })));
+  /** Show what the hook returns for one campaign. */
+  function Probe() {
+    const tiles = useZeroCampaignTasks("c1", true);
+    return <span data-testid="tiles">{tiles === undefined ? "pending" : Array.isArray(tiles) ? tiles.map((tile) => `${tile.ordinal}:${tile.state}`).join(",") : "revoked"}</span>;
+  }
+  /** A tile with only the fields this probe reads. */
+  const tile = (ordinal: number, state: string) => ({ campaignId: "c1", taskId: `t${ordinal}`, ordinal, state });
+  render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
+  await waitFor(() => expect(sync.listeners).toHaveLength(1));
+  expect(sync.queries[0]).toEqual({ campaignId: "c1" });
+  expect(screen.getByTestId("tiles")).toHaveTextContent("pending");
+  act(() => sync.listeners[0]([tile(0, "open")], "unknown"));
+  expect(screen.getByTestId("tiles")).toHaveTextContent("pending");
+  // An empty read that has not finished proves nothing was removed.
+  act(() => sync.listeners[0]([], "unknown"));
+  expect(screen.getByTestId("tiles")).toHaveTextContent("pending");
+  act(() => sync.listeners[0]([tile(0, "open"), tile(1, "running")], "complete"));
+  expect(screen.getByTestId("tiles")).toHaveTextContent("0:open,1:running");
+  act(() => sync.listeners[0]([tile(0, "finished"), tile(1, "running")], "complete"));
+  expect(screen.getByTestId("tiles")).toHaveTextContent("0:finished,1:running");
+  act(() => sync.listeners[0]([], "complete"));
+  expect(screen.getByTestId("tiles")).toHaveTextContent("revoked");
 });
 
 it("reopens later file pages when an earlier page's last path moves", async () => {

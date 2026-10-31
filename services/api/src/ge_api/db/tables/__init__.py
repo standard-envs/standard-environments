@@ -50,6 +50,7 @@ from ge_api.db.tables.blog_reviews import (
     BlogReviewRoundBlock,
     BlogReviewRoundMember,
 )
+from ge_api.db.tables.campaigns import Campaign, CampaignTask
 from ge_api.db.tables.canonical_datasets import (
     CanonicalDatasetComponent,
     CanonicalDatasetPublication,
@@ -233,6 +234,8 @@ from ge_api.db.tables.tasks import (
 from ge_api.db.tables.user_cli_models import UserCliModels
 
 __all__ = [
+    "Campaign",
+    "CampaignTask",
     "ADDITIONAL_GRADING",
     "REPLACE_GRADING",
     "AnalyzeDatasetJudgeStats",

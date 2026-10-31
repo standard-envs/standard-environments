@@ -28,6 +28,13 @@ class LeaderboardGroup(Base):
         ),
         sa.UniqueConstraint("custom_benchmark_id", "group_id"),
         sa.UniqueConstraint("dataset_id", "group_id"),
+        sa.Index(
+            "uq_leaderboard_groups_system_key",
+            "dataset_id",
+            "system_key",
+            unique=True,
+            postgresql_where=sa.text("system_key IS NOT NULL"),
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(
@@ -46,4 +53,6 @@ class LeaderboardGroup(Base):
     )
     position: Mapped[int] = mapped_column(sa.Integer, nullable=False)
     definition: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    #: Names a group the platform keeps, so an admin's rename never makes a second one.
+    system_key: Mapped[str | None] = mapped_column(sa.Text)
     created_at: Mapped[datetime] = created_at()
