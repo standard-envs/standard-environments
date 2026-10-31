@@ -38,6 +38,49 @@
       ]
     },
     {
+      "table": "campaign_tasks",
+      "columns": [
+        "campaign_id",
+        "contributor_label",
+        "contributor_ref",
+        "finished_at",
+        "job_id",
+        "last_failure",
+        "ordinal",
+        "return_count",
+        "reward",
+        "state",
+        "task_id",
+        "task_name",
+        "trial_id",
+        "updated_at"
+      ]
+    },
+    {
+      "table": "campaigns",
+      "columns": [
+        "campaign_id",
+        "claimed_count",
+        "completed_at",
+        "created_at",
+        "dataset_id",
+        "ended_at",
+        "finished_count",
+        "harness",
+        "harness_version",
+        "model",
+        "provider",
+        "publish_error",
+        "published_at",
+        "reasoning_effort",
+        "running_count",
+        "score_so_far",
+        "status",
+        "task_total",
+        "updated_at"
+      ]
+    },
+    {
       "table": "job_submissions",
       "columns": [
         "finished_at",

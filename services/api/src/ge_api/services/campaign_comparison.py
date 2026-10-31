@@ -15,7 +15,7 @@ from ge_api.db.tables import (
     TrialOutcome,
 )
 from ge_api.schemas import CampaignComparisonRead, CampaignComparisonRow
-from ge_api.services.campaigns import CampaignNotFound
+from ge_api.services.campaigns import CampaignNotFound, campaign_readable
 from ge_api.services.dataset_leaderboard import community_scope, eligible_round_trials
 from ge_api.services.run_group_membership import group_job_membership
 
@@ -25,7 +25,11 @@ async def read_campaign_comparison(
 ) -> CampaignComparisonRead:
     """Each other identity's mean per ordinal, in one read of the community pool, and
     how many pool trials share the campaign's digest from outside its groups."""
-    campaign = await session.get(Campaign, campaign_id)
+    campaign = await session.scalar(
+        sa.select(Campaign).where(
+            Campaign.campaign_id == campaign_id, campaign_readable()
+        )
+    )
     if campaign is None:
         raise CampaignNotFound(f"no campaign {campaign_id}")
     eligible = eligible_round_trials(

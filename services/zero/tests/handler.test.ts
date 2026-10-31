@@ -250,6 +250,16 @@ test('no exported query reads a grant or epoch table, and each kind takes its li
   }
 });
 
+test('a campaign board requires the read grant', async () => {
+  const response = await handleRequest(request('campaigns.tasks', {campaignId: taskId}),
+    'https://api.example.test', authorize([{kind: 'campaign', id: taskId}]));
+  assert.equal(response.status, 200);
+  const ast: QueryAST = (await response.json()).queries[0].ast;
+  assert.equal(ast.table, 'campaign_tasks');
+  requireScalar(ast, 'campaign_id', '=', taskId);
+  requireAuthorization(ast, 'campaign_id', 'campaign');
+});
+
 test('analysis files require the read grant, and evidence rows its evidence grant', async () => {
   const response = await handleRequest(request('analyses.files', {analysisId: taskId, after: 'SUMMARY.md'}),
     'https://api.example.test', authorize([{kind: 'analysis', id: taskId}]));

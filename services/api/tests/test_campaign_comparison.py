@@ -8,7 +8,7 @@ import sqlalchemy as sa
 from run_groups_api_support import USER
 from test_campaign_cells import _campaign, _land, _plain_job
 
-from ge_api.db.tables import Task
+from ge_api.db.tables import Task, Trial
 from ge_api.testing import as_user
 from ge_core.models.task import TaskVisibility
 
@@ -25,9 +25,10 @@ async def _read(client, started: dict) -> dict:
     return read.json()
 
 
-async def _scored(session, task_id, reward: float, **trial) -> None:
+async def _scored(session, task_id, reward: float, **trial) -> Trial:
     """One scored trial from a run outside the campaign."""
-    await _land(session, await _plain_job(session, task_id), reward=reward, **trial)
+    job = await _plain_job(session, task_id)
+    return await _land(session, job, reward=reward, **trial)
 
 
 async def test_each_other_run_group_returns_its_mean_per_task(
@@ -66,12 +67,25 @@ async def test_two_attempts_on_a_task_are_one_mean(
     assert row["task_means"] == {"0": 0.75}
 
 
-async def test_a_run_outside_the_public_pool_is_left_out(
+async def test_an_owner_only_run_is_left_out(
     client, session, users, fake_catalogs
 ) -> None:
-    """A private member's score reaches nobody through this read."""
+    """A private run's score reaches nobody through this read."""
     started, jobs = await _campaign(client, session, fake_catalogs)
-    await _scored(session, jobs[0].task_id, 0.5, digest=OTHER)
+    trial = await _scored(session, jobs[0].task_id, 0.5, digest=OTHER)
+    await session.execute(
+        sa.update(Trial).where(Trial.trial_id == trial.trial_id).values(owner_only=True)
+    )
+    await session.commit()
+
+    assert (await _read(client, started))["rows"] == []
+
+
+async def test_a_benchmark_that_stopped_being_public_has_no_comparison(
+    client, session, users, fake_catalogs
+) -> None:
+    """The campaign's reads all follow one rule, so none outlives its benchmark."""
+    started, jobs = await _campaign(client, session, fake_catalogs)
     await session.execute(
         sa.update(Task)
         .where(Task.task_id == jobs[0].task_id)
@@ -79,7 +93,11 @@ async def test_a_run_outside_the_public_pool_is_left_out(
     )
     await session.commit()
 
-    assert (await _read(client, started))["rows"] == []
+    read = await client.get(
+        f"/campaigns/{started['campaign_id']}/comparison", headers=as_user(USER)
+    )
+
+    assert read.status_code == 404, read.text
 
 
 async def test_a_campaign_is_never_compared_with_itself(

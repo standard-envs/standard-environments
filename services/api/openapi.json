@@ -25646,7 +25646,8 @@
               "run_group",
               "analysis",
               "analysis_evidence",
-              "analyze_board"
+              "analyze_board",
+              "campaign"
             ],
             "title": "Kind",
             "type": "string"

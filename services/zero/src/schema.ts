@@ -51,14 +51,33 @@ const analysisFiles = table('analysisFiles').from('analysis_files').columns({
 const analyzeBoardParts = table('analyzeBoardParts').from('analyze_board_parts').columns({
   boardId: string().from('board_id'), part: string(), digest: string(), content: json().from('value'),
 }).primaryKey('boardId', 'part');
+// Named columns only: a board shows no user id, no join key, no group and no setup document.
+const campaigns = table('campaigns').columns({
+  campaignId: string().from('campaign_id'), datasetId: string().from('dataset_id'), status: string(),
+  harness: string(), harnessVersion: string().from('harness_version'), provider: string(), model: string(),
+  reasoningEffort: string().from('reasoning_effort').optional(), taskTotal: number().from('task_total'),
+  finishedCount: number().from('finished_count'), runningCount: number().from('running_count'),
+  claimedCount: number().from('claimed_count'), scoreSoFar: number().from('score_so_far').optional(),
+  publishError: string().from('publish_error').optional(), createdAt: number().from('created_at'),
+  completedAt: number().from('completed_at').optional(), endedAt: number().from('ended_at').optional(),
+  publishedAt: number().from('published_at').optional(), updatedAt: number().from('updated_at'),
+}).primaryKey('campaignId');
+const campaignTasks = table('campaignTasks').from('campaign_tasks').columns({
+  campaignId: string().from('campaign_id'), taskId: string().from('task_id'), ordinal: number(),
+  taskName: string().from('task_name'), state: string(), contributorRef: string().from('contributor_ref').optional(),
+  contributorLabel: string().from('contributor_label').optional(), jobId: string().from('job_id').optional(),
+  trialId: string().from('trial_id').optional(), reward: number().optional(), returnCount: number().from('return_count'),
+  lastFailure: string().from('last_failure').optional(), finishedAt: number().from('finished_at').optional(),
+  updatedAt: number().from('updated_at'),
+}).primaryKey('campaignId', 'taskId');
 const trialDisplayRelations = relationships(trialDisplay, ({many}) => ({
   currentScrubOwner: many({sourceField: ['scrubOwnerId', 'scrubGeneration'], destField: ['userId', 'displayScrubGeneration'], destSchema: scrubOwners}),
 }));
 
-export const schema = createSchema({enableLegacyQueries: false, enableLegacyMutators: false, tables: [scrubOwners, tasks, taskDisplay, trials, trialDisplay, jobs, runGroups, leaderboardPages, analysisFiles, analyzeBoardParts],
+export const schema = createSchema({enableLegacyQueries: false, enableLegacyMutators: false, tables: [scrubOwners, tasks, taskDisplay, trials, trialDisplay, jobs, runGroups, leaderboardPages, analysisFiles, analyzeBoardParts, campaigns, campaignTasks],
   relationships: [trialDisplayRelations]});
 export type Schema = typeof schema;
-export type SyncContext = {userId: string; allowedTasks?: string[]; allowedTrials?: string[]; allowedJobs?: string[]; allowedGroups?: string[]; allowedLeaderboardPages?: string[]; allowedAnalyses?: string[]; evidenceAnalyses?: string[]; allowedBoards?: string[]};
+export type SyncContext = {userId: string; allowedTasks?: string[]; allowedTrials?: string[]; allowedJobs?: string[]; allowedGroups?: string[]; allowedLeaderboardPages?: string[]; allowedAnalyses?: string[]; evidenceAnalyses?: string[]; allowedBoards?: string[]; allowedCampaigns?: string[]};
 export const zql = createBuilder(schema);
 
 declare module '@rocicorp/zero' {

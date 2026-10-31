@@ -723,11 +723,23 @@ def _read(
     )
 
 
+def campaign_readable() -> sa.ColumnElement[bool]:
+    """What any signed-in viewer reads, by REST or the replica: a started campaign on a
+    benchmark whose members are all still public."""
+    hidden_member = sa.exists().where(
+        CanonicalDatasetTask.dataset_id == Campaign.dataset_id,
+        Task.task_id == CanonicalDatasetTask.task_id,
+        Task.digest == CanonicalDatasetTask.task_digest,
+        ~public_task_clause(),
+    )
+    return sa.and_(Campaign.status != "starting", ~hidden_member.correlate(Campaign))
+
+
 async def list_campaigns(
     session: AsyncSession, *, limit: int, offset: int
 ) -> Page[CampaignRead]:
     """Live campaigns, then finished ones, newest first in each."""
-    listed = Campaign.status != "starting"
+    listed = campaign_readable()
     total = await session.scalar(
         sa.select(sa.func.count()).select_from(Campaign).where(listed)
     )
@@ -760,7 +772,7 @@ async def read_campaign(
         await session.execute(
             sa.select(Campaign, Dataset.name)
             .join(Dataset, Dataset.dataset_id == Campaign.dataset_id)
-            .where(Campaign.campaign_id == campaign_id, Campaign.status != "starting")
+            .where(Campaign.campaign_id == campaign_id, campaign_readable())
         )
     ).one_or_none()
     if row is None:
@@ -788,7 +800,7 @@ async def list_campaign_tasks(
     """The claimed tasks of one campaign in benchmark order, as Zero publishes them."""
     found = await session.scalar(
         sa.select(Campaign.campaign_id).where(
-            Campaign.campaign_id == campaign_id, Campaign.status != "starting"
+            Campaign.campaign_id == campaign_id, campaign_readable()
         )
     )
     if found is None:

@@ -185,30 +185,57 @@ export function useZeroAnalysisFiles(analysisId: string | undefined, enabled: bo
   return walk.revokedAt !== undefined ? { zeroReadRevokedAt: walk.revokedAt } : walk.files;
 }
 
-/** One stored Analyze board's parts through the replica, undefined until rows arrive (a cold first
- *  "complete" can be empty before the grant replicates), then a revocation marker if they go. */
-export function useZeroBoardParts(boardId: string | undefined, enabled: boolean): BoardPart[] | { zeroReadRevokedAt: number } | undefined {
+/** A replica view's rows, undefined until rows arrive (a cold first "complete" can be empty before
+ *  the grant replicates), then a revocation marker if they go. `open` and `pick` must be stable. */
+function useZeroRows<Row>(id: string | undefined, open: (zero: Zero<Schema>, id: string) => FileView, pick: (row: Row) => Row, enabled: boolean): Row[] | { zeroReadRevokedAt: number } | undefined {
   const zero = useContext(ZeroReadContext);
   const providerRevokedAt = useContext(ZeroReadRevocationContext);
-  const [read, setRead] = useState<{ zero: Zero<Schema>; boardId: string; parts?: BoardPart[]; revokedAt?: number }>();
+  const [read, setRead] = useState<{ zero: Zero<Schema>; id: string; rows?: Row[]; revokedAt?: number }>();
   useEffect(() => {
-    if (!zero || !enabled || !boardId) return;
+    if (!zero || !enabled || !id) return;
     let active = true;
     let seen = false;
-    const view = zero.materialize(queries.analyzeBoards.parts({ boardId }), { ttl: 60 }) as FileView;
+    const view = open(zero, id);
     view.addListener((rows, resultType) => {
       if (!active) return;
-      const parts = [...(rows as Iterable<BoardPart>)].map(({ part, digest, content }) => ({ part, digest, content }));
-      if (parts.length) seen = true;
-      if (seen && !parts.length) setRead({ zero, boardId, revokedAt: Date.now() });
-      else setRead({ zero, boardId, parts: resultType === "complete" && parts.length ? parts : undefined });
+      const picked = [...(rows as Iterable<Row>)].map(pick);
+      if (picked.length) seen = true;
+      if (seen && !picked.length) setRead({ zero, id, revokedAt: Date.now() });
+      else setRead({ zero, id, rows: resultType === "complete" && picked.length ? picked : undefined });
     });
     return () => { active = false; view.destroy(); };
-  }, [zero, enabled, boardId]);
-  if (!enabled || !boardId) return undefined;
-  if (providerRevokedAt !== undefined && (!zero || read?.zero !== zero || !read.parts)) return { zeroReadRevokedAt: providerRevokedAt };
-  if (!zero || read?.zero !== zero || read.boardId !== boardId) return undefined;
-  return read.revokedAt !== undefined ? { zeroReadRevokedAt: read.revokedAt } : read.parts;
+  }, [zero, enabled, id, open, pick]);
+  if (!enabled || !id) return undefined;
+  if (providerRevokedAt !== undefined && (!zero || read?.zero !== zero || !read.rows)) return { zeroReadRevokedAt: providerRevokedAt };
+  if (!zero || read?.zero !== zero || read.id !== id) return undefined;
+  return read.revokedAt !== undefined ? { zeroReadRevokedAt: read.revokedAt } : read.rows;
+}
+
+const openBoardParts = (zero: Zero<Schema>, boardId: string) => zero.materialize(queries.analyzeBoards.parts({ boardId }), { ttl: 60 }) as FileView;
+const pickBoardPart = ({ part, digest, content }: BoardPart): BoardPart => ({ part, digest, content });
+
+/** One stored Analyze board's parts through the replica. */
+export function useZeroBoardParts(boardId: string | undefined, enabled: boolean): BoardPart[] | { zeroReadRevokedAt: number } | undefined {
+  return useZeroRows(boardId, openBoardParts, pickBoardPart, enabled);
+}
+
+/** One replicated campaign row: the board's header and counts. */
+export type ZeroCampaign = { campaignId: string; datasetId: string; status: string; harness: string; harnessVersion: string; provider: string; model: string; reasoningEffort: string | null; taskTotal: number; finishedCount: number; runningCount: number; claimedCount: number; scoreSoFar: number | null; publishError: string | null; createdAt: number; completedAt: number | null; endedAt: number | null; publishedAt: number | null; updatedAt: number };
+/** One replicated tile of a campaign's board. */
+export type ZeroCampaignTask = { campaignId: string; taskId: string; ordinal: number; taskName: string; state: string; contributorRef: string | null; contributorLabel: string | null; jobId: string | null; trialId: string | null; reward: number | null; returnCount: number; lastFailure: string | null; finishedAt: number | null; updatedAt: number };
+
+/** A campaign's live row; a missing or revoked replica leaves REST to answer. */
+export function useZeroCampaign(campaignId: string | undefined, enabled: boolean) {
+  const materialize = useCallback((zero: Zero<Schema>) => zero.materialize(queries.campaigns.get({ campaignId: campaignId as string }), { ttl: 60 }), [campaignId]);
+  return useZeroDisplay(campaignId, materialize, enabled);
+}
+
+const openCampaignTasks = (zero: Zero<Schema>, campaignId: string) => zero.materialize(queries.campaigns.tasks({ campaignId }), { ttl: 60 }) as FileView;
+const pickCampaignTask = (row: ZeroCampaignTask): ZeroCampaignTask => ({ ...row });
+
+/** Every tile of a campaign in benchmark order; a campaign always holds one once it starts. */
+export function useZeroCampaignTasks(campaignId: string | undefined, enabled: boolean): ZeroCampaignTask[] | { zeroReadRevokedAt: number } | undefined {
+  return useZeroRows(campaignId, openCampaignTasks, pickCampaignTask, enabled);
 }
 
 /** Remove a freshly rejected client from every display lane before attempting new credentials. */
