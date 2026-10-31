@@ -12,3 +12,10 @@
   status: unknown
   method: "Dependency-only: Searched each body for dashboard and dashboard.tf: no passage describes the page's JSON. The bodies were not read."
   details: "Dashboard clean plan (2026-10-31): the page sends the fields Monitoring keeps; no resource changed."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/dashboard-clean-plan"
+  at: "2026-10-31T21:07:33Z"
+  kind: reread
+  status: pass
+  method: "Read the Dashboard section against the live chart and the worker's process_cpu log lines for 21:00 to 21:06 UTC; the rest of the note was not re-read."
+  details: "Dashboard clean plan (2026-10-31): the CPU by process chart rounds up to a 10-point band."
