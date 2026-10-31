@@ -102,7 +102,7 @@ async def test_inherited_trial_grants_fall_back_without_cross_version_leaks(
     """Retry and regrade descendants need lineage; changed versions need task access."""
     group, task, _ = await _shared(session)
     source, source_trial = await _trial(session, group, task)
-    _, retry = await _trial(session, group, task, retry_of=source, member=False)
+    retry_job, retry = await _trial(session, group, task, retry_of=source, member=False)
     regrade_job, regrade = await _trial(session, group, task, member=False)
     regrade_job.retry_of_trial_id = source_trial.trial_id
     regrade_job.source_agent_job_id = source.job_id
@@ -110,7 +110,9 @@ async def test_inherited_trial_grants_fall_back_without_cross_version_leaks(
     successor = successors[0]
     successor.visibility = TaskVisibility.PRIVATE
     successor.org, successor.name, successor.version = task.org, task.name, 2
-    _, changed = await _trial(session, group, successor, retry_of=source, member=False)
+    _, changed = await _trial(
+        session, group, successor, retry_of=retry_job, member=False
+    )
     await session.flush()
     principal = Principal(user_id=STRANGER, role=Role.CONTRIBUTOR)
     for trial in (retry, regrade):
