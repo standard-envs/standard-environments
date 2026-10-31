@@ -772,7 +772,7 @@ async def published_corpus_images(session: AsyncSession) -> None:
 def statement_log(session: AsyncSession) -> Iterator[list[str]]:
     """Every SQL statement the test's connection runs inside the block, in order."""
     statements: list[str] = []
-    engine = session.bind.engine.sync_engine
+    engine = session.get_bind().engine
 
     def record(_conn, _cursor, statement, _params, _context, _many) -> None:
         """Append one statement's text."""
