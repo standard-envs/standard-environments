@@ -15,6 +15,8 @@ thing that would weaken it, and is refused by name.
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from ge_core.harbor import pin as pin_module
@@ -497,3 +499,20 @@ def test_a_git_install_ignores_the_manifest(
     keep_manifest(monkeypatch, tmp_path, "b" * 40, [staged_wheel(tmp_path)])
 
     assert pin_module.installed_harbor_commit() == _SHA
+
+
+def test_the_pin_keeps_gpus_for_a_labelled_sidecar(tmp_path) -> None:
+    """A rebase once dropped this patch, and every 3D world rendered on the CPU of a
+    GPU VM; fail on the pin move instead of on paid runs."""
+    from harbor.environments.docker import write_resources_compose_file
+    from harbor.environments.docker.docker import GPU_SERVICE_LABEL
+
+    path = write_resources_compose_file(
+        tmp_path / "resources.json", gpus=1, service_gpus={"world": 1}
+    )
+
+    world = json.loads(path.read_text())["services"]["world"]
+    assert GPU_SERVICE_LABEL == "harbor.gpu"
+    assert world["deploy"]["resources"]["reservations"]["devices"] == [
+        {"driver": "nvidia", "count": 1, "capabilities": ["gpu"]}
+    ]
