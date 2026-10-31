@@ -134,11 +134,17 @@ function renderBoard(
   stored: Campaign,
   tiles: readonly CampaignTask[],
   rows: readonly CampaignComparisonRow[] = [],
-  { duplicateOf = null, outsideTrials = 0 }: { duplicateOf?: readonly string[] | null; outsideTrials?: number } = {},
+  {
+    duplicateOf = null,
+    outsideTrials = 0,
+    comparisonError,
+  }: { duplicateOf?: readonly string[] | null; outsideTrials?: number; comparisonError?: Error } = {},
 ) {
   zero.tiles = tiles;
   vi.spyOn(campaignsApi, "fetchCampaign").mockResolvedValue(stored);
-  vi.spyOn(campaignsApi, "fetchCampaignComparison").mockResolvedValue({ rows, outsideTrials });
+  const comparison = vi.spyOn(campaignsApi, "fetchCampaignComparison");
+  if (comparisonError) comparison.mockRejectedValue(comparisonError);
+  else comparison.mockResolvedValue({ rows, outsideTrials });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
   return {
     client,
@@ -418,6 +424,15 @@ describe("the finish", () => {
     expect(await screen.findByText(/It does not publish, and its scored trials stay public/)).toBeInTheDocument();
   });
 
+  it("claims nothing about other run groups when their read fails", async () => {
+    renderBoard(campaign(), [finished(0, 1), finished(1, 1)], [], {
+      comparisonError: new Error("comparison unavailable"),
+    });
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("comparison unavailable");
+    expect(screen.queryByText(/No other run group covers/)).not.toBeInTheDocument();
+  });
+
   it("shows no final standing from the open campaign's rows while the finish rereads them", async () => {
     const { rerender, client } = renderBoard(campaign(), [finished(0, 1), finished(1, 1)], [run("other", 2, 0.5)]);
     await screen.findByText("1st of 2 on these 2 tasks");
@@ -503,6 +518,7 @@ describe("before the tiles arrive", () => {
   it("draws no tile, so a taken task never reads as open", async () => {
     vi.spyOn(campaignsApi, "fetchCampaignTasks").mockReturnValue(new Promise(() => undefined));
     const { rerender, client } = renderBoard(campaign(), []);
+    await screen.findByRole("region", { name: "Scoreboard" });
     zero.tiles = undefined;
     rerender(
       <QueryClientProvider client={client}>
@@ -510,9 +526,25 @@ describe("before the tiles arrive", () => {
       </QueryClientProvider>,
     );
 
-    await screen.findByRole("region", { name: "Scoreboard" });
+    await screen.findByText("loading…");
     expect(document.querySelector("[data-ordinal]")).toBeNull();
     expect(screen.queryByRole("region", { name: "Join this campaign" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Scoreboard" })).not.toBeInTheDocument();
+  });
+
+  it("shows a failed tile read in place of an empty board", async () => {
+    vi.spyOn(campaignsApi, "fetchCampaignTasks").mockRejectedValue(new Error("tiles unavailable"));
+    const { rerender, client } = renderBoard(campaign(), []);
+    zero.tiles = undefined;
+    rerender(
+      <QueryClientProvider client={client}>
+        <CampaignBoard campaignId={ID} duplicateOf={null} />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("tiles unavailable");
+    expect(screen.queryByRole("region", { name: "Scoreboard" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Task grid" })).not.toBeInTheDocument();
   });
 });
 
@@ -754,10 +786,12 @@ describe("losing access", () => {
   });
 
   it("keeps the board when the reread still allows it", async () => {
+    vi.spyOn(campaignsApi, "fetchCampaignTasks").mockResolvedValue([finished(0, 1)]);
     await revokeBoard(() => Promise.resolve(campaign()));
 
     await waitFor(() => expect(campaignsApi.fetchCampaign).toHaveBeenCalledTimes(2));
     expect(await screen.findByRole("region", { name: "Task grid" })).toBeInTheDocument();
+    expect(tileAt(0)).toHaveAttribute("title", expect.stringContaining("finished"));
   });
 });
 

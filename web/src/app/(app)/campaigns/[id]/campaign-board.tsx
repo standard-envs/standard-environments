@@ -145,14 +145,18 @@ export function CampaignBoard({
   const [picked, setPicked] = useState<CampaignRange | null>(null);
   const [joining, setJoining] = useState(false);
 
-  if (stored.error) {
-    return <p role="alert" className="p-5 font-mono text-[11.5px] text-err">{stored.error.message}</p>;
+  // A board with no tiles has nothing true to say, so a failed read replaces it whole.
+  const failure = stored.error ?? (tilesLoaded ? null : storedTiles.error);
+  if (failure) {
+    return <p role="alert" className="p-5 font-mono text-[11.5px] text-err">{failure.message}</p>;
   }
   // Review finding shown invalid: a read landing in a revocation's millisecond ran while the
   // viewer still had access, and the reread follows at once. Every replica read compares with
   // `<`, and `<=` could hold this page on loading after a reread in that same millisecond.
   const reauthorizing = revoked !== undefined && stored.dataUpdatedAt < revoked;
-  if (!stored.data || reauthorizing) return <p className="p-5 font-mono text-[11.5px] text-faint">loading…</p>;
+  if (!stored.data || reauthorizing || !tilesLoaded) {
+    return <p className="p-5 font-mono text-[11.5px] text-faint">loading…</p>;
+  }
 
   const campaign: Campaign = {
     ...stored.data,
@@ -196,25 +200,21 @@ export function CampaignBoard({
         />
         <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
           <section aria-label="Task grid" className="rounded-lg border border-border-soft bg-panel p-4">
-            {tilesLoaded ? (
-              <CampaignTaskGrid
-                taskTotal={taskTotal}
-                tiles={tiles}
-                range={isOpen ? range : null}
-                onRange={isOpen && !joining ? setPicked : undefined}
-              />
-            ) : storedTiles.error ? (
-              <p role="alert" className="font-mono text-[11.5px] text-err">{storedTiles.error.message}</p>
-            ) : (
-              <p className="font-mono text-[11.5px] text-faint">loading…</p>
-            )}
+            <CampaignTaskGrid
+              taskTotal={taskTotal}
+              tiles={tiles}
+              range={isOpen ? range : null}
+              onRange={isOpen && !joining ? setPicked : undefined}
+            />
           </section>
           <div className="flex min-w-0 flex-col gap-4">
-            <CampaignStandings
-              standing={standing}
-              provisional={provisional}
-              loading={comparison.isPending}
-            />
+            {comparison.error && !rows ? null : (
+              <CampaignStandings
+                standing={standing}
+                provisional={provisional}
+                loading={comparison.isPending}
+              />
+            )}
             {comparison.error ? (
               <p role="alert" className="font-mono text-[11px] text-err">{comparison.error.message}</p>
             ) : null}
@@ -225,7 +225,7 @@ export function CampaignBoard({
               </p>
             ) : null}
           </div>
-          {isOpen && tilesLoaded ? (
+          {isOpen ? (
             <div className="min-w-0 lg:col-span-2">
               <CampaignJoin
                 campaign={campaign}

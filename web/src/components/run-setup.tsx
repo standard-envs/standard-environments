@@ -886,6 +886,7 @@ export function useJudgeSetup(devUserId: string) {
   };
 }
 
+/** Picks the judge's credential, model and effort; a locked selection shows a campaign's judge. */
 export function JudgeControls({
   judgeCredentialId,
   onPickJudgeCredential,
