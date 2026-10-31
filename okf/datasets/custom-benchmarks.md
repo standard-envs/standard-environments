@@ -895,10 +895,23 @@ versions per harness (64 characters each), and a 32-character reasoning setting.
 Selections accept up to the benchmark member limit of 100,000 task ids; save tokens
 allow 200 characters. Excess input returns 422 before scoring or saving.
 An empty group list and bounded future identity/version allowlists remain valid.
+Groups multiplied by selected task ids cannot exceed 100,000; this retains a
+100,000-task single group and 32 groups over RandomBench's 258 tasks.
+Settings version lookups and model comparisons reuse one bound task-family relation.
+The editor accepts exact future identities and harness versions before any runs exist.
+Missing-reasoning identities remain unranked under the existing nonempty-string
+trial admission contract; this mode does not broaden Standard's admission rules.
+Shared setups and ordered groups survive deletion of their preparer. Only personal
+dataset setups follow their creator's lifetime; deleting a parent still removes its setup.
+Public preparation uses community evidence without an account; benchmark preparation
+falls back to the actual parent owner and fails closed if no live preparer is available.
 Migration `f34c1d9e7a62` follows the fork-lineage migration `b3e8f17a4d26`, keeping one head.
 Model-group navigation, sorting and caches are separate from Standard and Analyze.
 An unavailable saved model-group task scope returns 409 while its benchmark still
 exists; the editor can select visible tasks without purging Standard's cached results.
+Saved-scope unavailability or a model-page 409 clears dedicated page snapshots and
+old preview generations, including cached sort/history views; a newly authorized
+repair preview remains available.
 
 Saved comparison groups are named, owner-scoped settings on the benchmark, selected
 from a dropdown and carried in `leaderboard_group` and `leaderboard_partition` URL

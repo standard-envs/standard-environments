@@ -693,6 +693,8 @@ using the community scorer's visibility rule. Standard's groups and Community re
 Both audience kinds use the shared [Model groups input limits](custom-benchmarks.md),
 including 32 groups and 256 KiB of definitions; excess input returns 422 before scoring
 or saving. Empty setups and bounded future identity/version allowlists remain valid.
+Public setups survive preparer deletion and rebuild from community evidence without
+that account; personal setups and their model groups are removed with their creator.
 Pooled dataset evidence links to its Trial page; its pool id is not a run-group id,
 so the view omits the Run link. Unavailable saved task scopes return 409.
 

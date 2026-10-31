@@ -1,10 +1,16 @@
 """The model-group setup contract, separate from saved comparison groups."""
 
 import json
-from typing import Annotated
+from typing import Annotated, Self
 from uuid import UUID
 
-from pydantic import BaseModel, Field, StringConstraints, field_validator
+from pydantic import (
+    BaseModel,
+    Field,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 
 from ge_api.custom_benchmark_limits import CUSTOM_BENCHMARK_MEMBER_LIMIT
 from ge_api.schemas import (
@@ -14,6 +20,16 @@ from ge_api.schemas import (
 )
 
 MAX_MODEL_GROUP_BYTES = 256 * 1024
+MAX_MODEL_GROUP_FAMILY_PAIRS = CUSTOM_BENCHMARK_MEMBER_LIMIT
+
+
+def validate_model_group_work(task_count: int, group_count: int) -> None:
+    """Cap family classification work at the existing single-benchmark capacity."""
+    if task_count * group_count > MAX_MODEL_GROUP_FAMILY_PAIRS:
+        raise ValueError(
+            f"model groups may select at most {MAX_MODEL_GROUP_FAMILY_PAIRS} "
+            "group-family pairs"
+        )
 
 
 class ModelIdentity(BaseModel):
@@ -44,8 +60,20 @@ class LeaderboardModelSettingsWrite(BaseModel):
     """Replace the independent task setup and group list with optimistic concurrency."""
 
     version: str = Field(max_length=200)
-    task_ids: list[UUID] = Field(max_length=CUSTOM_BENCHMARK_MEMBER_LIMIT)
+    task_ids: list[UUID] = Field(
+        max_length=CUSTOM_BENCHMARK_MEMBER_LIMIT,
+        description=(
+            "Task count times model group count must not exceed "
+            f"{MAX_MODEL_GROUP_FAMILY_PAIRS}."
+        ),
+    )
     groups: list[LeaderboardModelGroupDefinition] = Field(max_length=32)
+
+    @model_validator(mode="after")
+    def _bounded_group_family_work(self) -> Self:
+        """Reject combined work before request admission and query construction."""
+        validate_model_group_work(len(self.task_ids), len(self.groups))
+        return self
 
     @field_validator("groups")
     @classmethod

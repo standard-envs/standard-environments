@@ -26,6 +26,7 @@ from ge_api.leaderboard_model_schemas import (
     LeaderboardModelSettingsRead,
     LeaderboardModelSettingsWrite,
     ModelIdentity,
+    validate_model_group_work,
 )
 from ge_api.leaderboard_serialization import public_configuration
 from ge_api.schemas import (
@@ -50,6 +51,7 @@ from ge_api.services.leaderboard_groups import (
     classify_executions,
     group_evidence,
     observed_harness_choices,
+    selected_family_rows,
 )
 from ge_api.services.leaderboard_scoring import (
     BenchmarkRevisionNotFound,
@@ -71,7 +73,7 @@ class ModelGroupOwner:
     """A benchmark's shared setup or one dataset audience's setup."""
 
     owner_id: UUID
-    principal: Principal
+    principal: Principal | None
     benchmark: CustomBenchmark | None = None
     kind: str = "custom"
     can_edit: bool = True
@@ -85,6 +87,7 @@ class ModelGroupOwner:
             LeaderboardModelSettings.kind == self.kind,
         ]
         if self.kind == "custom":
+            assert self.principal is not None
             clauses.append(
                 LeaderboardModelSettings.created_by == self.principal.user_id
             )
@@ -92,6 +95,8 @@ class ModelGroupOwner:
 
     def editable(self) -> bool:
         """Dataset write authority; benchmark routes check editors."""
+        if self.principal is None:
+            return False
         return (
             (self.benchmark is not None and self.can_edit)
             or self.benchmark is None
@@ -116,16 +121,17 @@ async def model_group_context(
 ) -> ModelGroupContext:
     """Load one authorized evidence source and the independent saved definitions."""
     if owner.benchmark is not None:
+        assert owner.principal is not None
         evidence, slots, _runs = await _evidence(
             session, owner.benchmark, owner.principal
         )
         tasks = await _visible_tasks(session, owner.benchmark, owner.principal, slots)
     else:
-        scope = (
-            community_scope(owner.owner_id)
-            if owner.kind == "public"
-            else creator_scope(owner.owner_id, owner.principal.user_id)
-        )
+        if owner.kind == "public":
+            scope = community_scope(owner.owner_id)
+        else:
+            assert owner.principal is not None
+            scope = creator_scope(owner.owner_id, owner.principal.user_id)
         evidence = group_evidence(scope)
         tasks = list(
             await session.scalars(
@@ -210,9 +216,14 @@ async def read_model_settings(
             families[key] = task
     versions: dict[tuple[str, str], set[int]] = defaultdict(set)
     if families:
+        family_rows = selected_family_rows({key: "" for key in families})
         for org, name, version in await session.execute(
-            sa.select(Task.org, Task.name, Task.version).where(
-                sa.tuple_(Task.org, Task.name).in_(list(families)),
+            sa.select(Task.org, Task.name, Task.version)
+            .join(
+                family_rows,
+                sa.and_(Task.org == family_rows.c.org, Task.name == family_rows.c.name),
+            )
+            .where(
                 public_task_clause()
                 if context.owner.benchmark is None and context.owner.kind == "public"
                 else visible_to(context.owner.principal),
@@ -338,6 +349,7 @@ async def write_model_settings(
     definition = validate_model_settings(context, body)
     row = context.row
     if row is None:
+        assert context.owner.principal is not None
         row = LeaderboardModelSettings(
             custom_benchmark_id=context.owner.owner_id
             if context.owner.benchmark
@@ -528,6 +540,10 @@ async def model_group_page(
         _definition(context) if body is None else validate_model_settings(context, body)
     )
     groups = context.groups if body is None else body.groups
+    try:
+        validate_model_group_work(len(definition["task_ids"]), len(groups))
+    except ValueError as exc:
+        raise CustomBenchmarkInvalid(str(exc)) from exc
     families = _families(context, definition)
     task_keys = list(families.values())
     if body is None and use_prepared:
@@ -537,19 +553,21 @@ async def model_group_page(
         if prepared is not None:
             return prepared
     evidence = context.evidence
+    family_rows = sa.select(selected_family_rows(families)).cte("model_group_families")
+    task_ids = [UUID(key) for key in task_keys]
     selects = []
     for index, group in enumerate(groups):
         comparison = LeaderboardComparisonGroup(
             group_id=group.group_id,
             name=group.name,
-            task_ids=[UUID(key) for key in task_keys],
+            task_ids=task_ids,
             task_version_from=group.task_version_from,
             task_version_to=group.task_version_to,
             harness_versions=group.harness_versions,
         )
-        filtered = classify_executions(evidence, families, comparison, None).cte(
-            f"model_group_filtered_{index}"
-        )
+        filtered = classify_executions(
+            evidence, families, comparison, None, family_rows=family_rows
+        ).cte(f"model_group_filtered_{index}")
         config = filtered.c.config
         selects.append(
             sa.select(
@@ -562,6 +580,9 @@ async def model_group_page(
                 filtered.c.exclusion.is_(None),
                 config["model_provider"].astext == group.model_provider,
                 config["model_name"].astext == group.model_name,
+                # Review 4432851321: current evidence admission and public rows require
+                # string reasoning; null identities remain future empty placeholders.
+                # Retain exact nullable matching if that shared contract later expands.
                 config["reasoning_effort"].astext.is_not_distinct_from(
                     group.reasoning_effort
                 ),
@@ -618,17 +639,30 @@ async def model_group_page(
 async def refresh_model_group_settings(
     session: AsyncSession, settings_row: LeaderboardModelSettings
 ) -> None:
-    """Prepare a complete creator-scoped page for the owner refresh worker."""
-    principal = await DatabasePrincipalRepository.read_principal(
-        session, settings_row.created_by
-    )
-    if principal is None:
-        settings_row.aggregate_page = None
-        settings_row.aggregate_fingerprint = None
-        settings_row.dirty = False
-        return
+    """Prepare community output or an authorized personal/benchmark evidence scope."""
+    principal: Principal | None = None
     benchmark = None
-    if settings_row.custom_benchmark_id:
+    if settings_row.custom_benchmark_id is not None:
+        benchmark = await session.get(CustomBenchmark, settings_row.custom_benchmark_id)
+    if settings_row.custom_benchmark_id is not None or settings_row.kind != "public":
+        user_id = (
+            settings_row.created_by
+            if settings_row.created_by is not None
+            else benchmark.owner_id
+            if benchmark
+            else None
+        )
+        if user_id is not None:
+            principal = await DatabasePrincipalRepository.read_principal(
+                session, user_id
+            )
+        if principal is None:
+            settings_row.aggregate_page = None
+            settings_row.aggregate_fingerprint = None
+            settings_row.dirty = False
+            return
+    if settings_row.custom_benchmark_id is not None:
+        assert principal is not None
         try:
             benchmark = await load_owned(
                 session, principal, settings_row.custom_benchmark_id, edit=False

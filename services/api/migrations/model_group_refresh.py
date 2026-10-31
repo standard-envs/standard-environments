@@ -46,9 +46,20 @@ JOIN canonical_dataset_tasks d ON d.dataset_id = s.dataset_id
 JOIN changed c ON c.task_id = d.task_id
 """
 
-# Review 4432636469: tasks score_refresh_update already watches visibility/state.
-# Commit-time project_pending calls mark_model_group_settings through the family
-# owner registry, changing dirty/updated_at and requesting the owner rebuild.
+_PRINCIPAL_SETTINGS = """
+SELECT s.id FROM leaderboard_model_settings s
+JOIN changed c ON c.user_id = s.created_by
+WHERE s.dataset_id IS NULL OR s.kind = 'custom'
+UNION SELECT s.id FROM leaderboard_model_settings s
+JOIN custom_benchmarks b ON b.benchmark_id = s.custom_benchmark_id
+JOIN changed c ON c.user_id = b.owner_id
+UNION SELECT s.id FROM leaderboard_model_settings s
+JOIN custom_benchmark_shares g ON g.benchmark_id = s.custom_benchmark_id
+JOIN changed c ON c.user_id = g.user_id
+"""
+
+# Reviews 4432636469/4432851702: the 20261027 migration adds task policy watches.
+# Commit-time family projection marks model settings and requests owner rebuilds.
 #: Each source supplies only settings whose evidence or creator authorization can move.
 SOURCES = {
     "task_shares": (
@@ -67,15 +78,11 @@ SOURCES = {
         " ON c.benchmark_id = s.custom_benchmark_id",
         "benchmark_id, owner_id, archived_at, deletion_started_at",
     ),
-    "users": (
-        "SELECT s.id FROM leaderboard_model_settings s JOIN changed c"
-        " ON c.user_id = s.created_by",
-        "user_id, role, is_active",
-    ),
-    "user_capabilities": (
-        "SELECT s.id FROM leaderboard_model_settings s JOIN changed c"
-        " ON c.user_id = s.created_by",
-        "user_id, capability",
+    "users": (_PRINCIPAL_SETTINGS, "user_id, role, is_active"),
+    "user_capabilities": (_PRINCIPAL_SETTINGS, "user_id, capability"),
+    "leaderboard_model_settings": (
+        "SELECT s.id FROM leaderboard_model_settings s JOIN changed c ON c.id = s.id",
+        "id, created_by",
     ),
     "run_groups": (
         _RUN_SETTINGS,
@@ -129,11 +136,36 @@ END $$;
 """
 
 
+PERSONAL_DELETE = """
+CREATE FUNCTION delete_personal_model_settings() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+ DELETE FROM leaderboard_model_settings
+ WHERE dataset_id IS NOT NULL AND kind = 'custom' AND created_by = OLD.user_id;
+ RETURN OLD;
+END $$;
+"""
+
+
+def _source_events(table: str) -> dict[str, str]:
+    """Only preparer updates can invalidate the settings table's own cached page."""
+    return (
+        {"UPDATE": EVENTS["UPDATE"]}
+        if table == "leaderboard_model_settings"
+        else EVENTS
+    )
+
+
 def upgrade_model_refresh() -> None:
     """Install scoped invalidations and wake the existing family/owner workflow."""
     op.execute(FUNCTION)
+    op.execute(PERSONAL_DELETE)
+    op.execute(
+        "CREATE TRIGGER model_settings_personal_delete BEFORE DELETE ON users"
+        " FOR EACH ROW EXECUTE FUNCTION delete_personal_model_settings()"
+    )
     for table, (settings, watched) in SOURCES.items():
-        for event, transition in EVENTS.items():
+        for event, transition in _source_events(table).items():
             op.execute(
                 f"CREATE TRIGGER model_settings_{event.lower()} "
                 f"AFTER {event} ON {table}"
@@ -146,6 +178,8 @@ def upgrade_model_refresh() -> None:
 def downgrade_model_refresh() -> None:
     """Remove only model-page invalidations before dropping their settings table."""
     for table in SOURCES:
-        for event in EVENTS:
+        for event in _source_events(table):
             op.execute(f"DROP TRIGGER model_settings_{event.lower()} ON {table}")
+    op.execute("DROP TRIGGER model_settings_personal_delete ON users")
+    op.execute("DROP FUNCTION delete_personal_model_settings()")
     op.execute("DROP FUNCTION invalidate_leaderboard_model_settings()")

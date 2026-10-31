@@ -52,6 +52,9 @@ only these timestamps, the dirty flag and the opaque id from `leaderboard_model_
 The `model_group_settings` permission rule checks current benchmark access or the
 dataset setup's public/creator audience. The browser reads all settings and scores over
 REST after a metadata change; definitions and aggregate evidence are not replicated.
+Model settings authorization batches benchmark grants through the existing access
+predicate. One shared 30-second fallback timer covers all waiting owner prefixes,
+with duplicate subscribers sharing one registration per query client and prefix.
 
 The optional Zero service synchronizes bounded task, trial, job and run-group metadata and prepared task documents. Cloud SQL remains authoritative. All writes and large playback chunk reads use the existing API. Catalog discovery still uses REST; the client submits up to 100 visible IDs for live metadata.
 

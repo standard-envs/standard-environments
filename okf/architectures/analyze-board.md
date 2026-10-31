@@ -63,6 +63,9 @@ separately; a newer update keeps the setup dirty for another pass.
 Task-share invalidation includes selectable members, retained benchmark run slots and
 dataset member families, so unselected member grants also refresh editor choices.
 Task visibility and state changes use the existing commit-time score-family projection.
+Preparer changes and benchmark reader role/capability changes invalidate model metadata.
+Public preparation is account-independent; shared benchmark preparation can use its
+actual owner after the original preparer disappears, without deleting the saved rules.
 
 REST checks the saved page against the viewer's current eligible evidence and visible
 task families before reusing it. PostgreSQL hashes the ordered evidence into one
@@ -71,7 +74,7 @@ A changed definition or evidence scope requires fresh calculation.
 Zero exposes only the setup id, dirty flag and update/computation times
 to an authorized viewer, so a mounted Model groups view can invalidate its REST page.
 The metadata contains no model definitions or trial evidence. Without a connected
-replica, one batched reconcile refreshes the owner's displayed page.
+replica, one shared reconcile timer refreshes all waiting owners' displayed pages.
 
 ## When a board is marked and when it is calculated
 

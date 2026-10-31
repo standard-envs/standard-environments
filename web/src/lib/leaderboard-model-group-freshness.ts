@@ -1,10 +1,38 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { useZeroReadClient, zeroReadQueries } from "@/lib/zero-reads";
 
-/** Reconcile one owner's whole model leaderboard on metadata changes, or one fallback timer without a replica. */
+const waitingOwners = new Map<QueryClient, Map<string, number>>();
+let fallbackTimer: ReturnType<typeof setInterval> | undefined;
+
+/** Share one fallback interval across waiting model owners and query caches. */
+function subscribeFallback(client: QueryClient, key: string) {
+  let owners = waitingOwners.get(client);
+  if (!owners) {
+    owners = new Map();
+    waitingOwners.set(client, owners);
+  }
+  owners.set(key, (owners.get(key) ?? 0) + 1);
+  fallbackTimer ??= setInterval(/** Reconcile each waiting owner once per query cache. */ () => {
+    for (const [ownerClient, ownerKeys] of waitingOwners) {
+      for (const ownerKey of ownerKeys.keys()) void ownerClient.invalidateQueries({ queryKey: JSON.parse(ownerKey) });
+    }
+  }, 30_000);
+  return /** Remove this subscription and stop the interval after the final waiter leaves. */ () => {
+    const remaining = owners.get(key)! - 1;
+    if (remaining) owners.set(key, remaining);
+    else owners.delete(key);
+    if (!owners.size) waitingOwners.delete(client);
+    if (!waitingOwners.size) {
+      clearInterval(fallbackTimer);
+      fallbackTimer = undefined;
+    }
+  };
+}
+
+/** Reconcile one owner's model leaderboard on metadata changes, with a shared fallback while metadata is unavailable. */
 export function useModelGroupFreshness(settingsId: string | null | undefined, ownerKey: readonly unknown[]) {
   const client = useQueryClient();
   const zero = useZeroReadClient();
@@ -32,9 +60,8 @@ export function useModelGroupFreshness(settingsId: string | null | undefined, ow
     });
     return /** Release the owner subscription when changing mode, audience or benchmark. */ () => { active = false; unsubscribe(); view.destroy(); };
   }, [client, connected, key, settingsId, subscription, zero]);
-  useEffect(/** One owner-wide fallback reads all groups together while metadata is unavailable. */ () => {
+  useEffect(/** Add this owner to the shared fallback while metadata is unavailable. */ () => {
     if (ready) return;
-    const timer = setInterval(/** Reconcile settings and every mounted page together. */ () => void client.invalidateQueries({ queryKey: JSON.parse(key) }), 30_000);
-    return /** Stop the batched fallback as soon as the view closes or metadata reconnects. */ () => clearInterval(timer);
+    return subscribeFallback(client, key);
   }, [client, key, ready]);
 }

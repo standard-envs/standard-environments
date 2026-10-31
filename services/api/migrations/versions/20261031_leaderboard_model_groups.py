@@ -39,8 +39,7 @@ def upgrade() -> None:
         sa.Column(
             "created_by",
             sa.Text(),
-            sa.ForeignKey("users.user_id", ondelete="CASCADE"),
-            nullable=False,
+            sa.ForeignKey("users.user_id", ondelete="SET NULL"),
         ),
         sa.Column("definition", JSONB(), nullable=False),
         sa.Column("aggregate_page", JSONB()),
@@ -57,6 +56,10 @@ def upgrade() -> None:
             "num_nonnulls(custom_benchmark_id, dataset_id) = 1", name="one_owner"
         ),
         sa.CheckConstraint("kind IN ('benchmark', 'public', 'custom')", name="kind"),
+        sa.CheckConstraint(
+            "dataset_id IS NULL OR kind != 'custom' OR created_by IS NOT NULL",
+            name="custom_creator",
+        ),
         sa.CheckConstraint(
             "(kind = 'benchmark') = (custom_benchmark_id IS NOT NULL)",
             name="benchmark_kind",

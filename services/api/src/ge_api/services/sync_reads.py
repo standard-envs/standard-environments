@@ -19,6 +19,7 @@ from ge_api.db.tables import (
     Analysis,
     AnalysisFile,
     Campaign,
+    CustomBenchmark,
     JobSubmission,
     LeaderboardModelSettings,
     RunGroup,
@@ -36,6 +37,7 @@ from ge_api.services.analyze_stats import (
     start_marked_pages,
     zero_readable_boards,
 )
+from ge_api.services.benchmark_access import benchmark_access
 from ge_api.services.custom_benchmarks import CustomBenchmarkNotFound, load_owned
 from ge_api.services.run_groups import _evidence_readable_group_ids
 from ge_api.services.run_visibility import job_visible_to
@@ -204,20 +206,34 @@ async def _model_settings_loader(
     ids: set[UUID],
 ) -> dict[ResourceKind, set[UUID]]:
     """Authorize metadata through each setup's parent owner and audience rules."""
-    rows = await session.scalars(
-        sa.select(LeaderboardModelSettings).where(LeaderboardModelSettings.id.in_(ids))
+    rows = list(
+        await session.scalars(
+            sa.select(LeaderboardModelSettings).where(
+                LeaderboardModelSettings.id.in_(ids)
+            )
+        )
+    )
+    benchmark_ids = {
+        row.custom_benchmark_id for row in rows if row.custom_benchmark_id is not None
+    }
+    readable_benchmarks = (
+        set(
+            await session.scalars(
+                sa.select(CustomBenchmark.benchmark_id).where(
+                    CustomBenchmark.benchmark_id.in_(benchmark_ids),
+                    benchmark_access(principal),
+                    CustomBenchmark.deletion_started_at.is_(None),
+                )
+            )
+        )
+        if benchmark_ids
+        else set()
     )
     allowed: set[UUID] = set()
     rebuilding: set[tuple[str, UUID]] = set()
     for settings in rows:
         if settings.custom_benchmark_id is not None:
-            try:
-                benchmark = await load_owned(
-                    session, principal, settings.custom_benchmark_id, edit=False
-                )
-            except CustomBenchmarkNotFound:
-                continue
-            if benchmark.deletion_started_at is not None:
+            if settings.custom_benchmark_id not in readable_benchmarks:
                 continue
             owner = ("benchmark", settings.custom_benchmark_id)
         elif settings.dataset_id is not None and (

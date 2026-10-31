@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { accessFailure, useBenchmarkQuery } from "@/lib/benchmark-cache/provider";
 import { useModelGroupFreshness } from "@/lib/leaderboard-model-group-freshness";
@@ -26,6 +26,11 @@ function readAudience(): ModelGroupAudience { return new URLSearchParams(window.
 
 /** Use personal settings before client navigation is available. */
 function serverAudience(): ModelGroupAudience { return "custom"; }
+
+/** Treat unavailable saved tasks as an access boundary only inside Model groups. */
+function modelGroupAccessFailure(error: unknown): boolean {
+  return accessFailure(error) || (!!error && typeof error === "object" && "status" in error && Number(error.status) === 409);
+}
 
 type Props = { benchmarkId: string; devUserId: string; ownerKind?: GroupOwnerKind; canEdit?: boolean; isAdmin?: boolean };
 
@@ -64,6 +69,18 @@ export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "cu
   });
   useModelGroupFreshness(settingsQuery.data?.settings_id, ownerKey);
   const settings = settingsQuery.isError && accessFailure(settingsQuery.error) ? undefined : settingsQuery.data;
+  const scopeUnavailable = !!settings?.unavailable || modelGroupAccessFailure(settingsQuery.error ?? settingsQuery.failureReason) || modelGroupAccessFailure(query.error ?? query.failureReason);
+  const ownerScope = JSON.stringify(ownerKey);
+  const accessScope = JSON.stringify([ownerScope, canEdit, settings?.editable, settings?.archived, settings?.tasks.map(/** Track access to each visible task family and version. */ (task) => [task.task_id, ...task.versions]).sort()]);
+  const [access, setAccess] = useState({ scope: accessScope, unavailable: scopeUnavailable, generation: 0 });
+  if (access.scope !== accessScope || access.unavailable !== scopeUnavailable) setAccess({ scope: accessScope, unavailable: scopeUnavailable, generation: access.generation + 1 });
+  useEffect(/** Cancel and clear every dedicated page once when this owner's task scope becomes unavailable. */ () => {
+    if (!scopeUnavailable) return;
+    const pages = { queryKey: [...JSON.parse(ownerScope), "page"] };
+    const snapshots = queryClient.getQueryCache().findAll(pages).map(/** Retain a denied response while cancellation restores the previous fetch state. */ (cached) => ({ cached, error: cached.state.error ?? cached.state.fetchFailureReason }));
+    void queryClient.cancelQueries(pages);
+    for (const { cached, error } of snapshots) cached.setState({ data: undefined, dataUpdatedAt: 0, ...(modelGroupAccessFailure(error) ? { error, status: "error" as const } : {}) });
+  }, [queryClient, ownerScope, scopeUnavailable]);
   const writable = canEdit && settings?.editable && !settings.archived && settings.tasks.length > 0 && (ownerKind !== "dataset" || audience !== "public" || isAdmin);
 
   /** Save and preview invalidation stays inside the dedicated mode's owner prefix. */
@@ -101,9 +118,9 @@ export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "cu
         <button disabled={!writable} aria-label={`Edit ${group.name}`} onClick={/** Edit this saved group using the current setup token. */ () => setEditing({ group, key: Date.now(), scope: editorScope })}>Edit group</button>{" "}
         <button disabled={!writable} aria-label={`Duplicate ${group.name}`} onClick={/** Copy the exact saved rules with a new independent identity. */ () => setEditing({ group: { ...group, group_id: crypto.randomUUID(), name: `${group.name} copy` }, key: Date.now(), scope: editorScope })}>Duplicate group</button>
       </div>)}</details>
-      {editing && <ModelGroupEditor key={`${audience}:${editing.key}`} settings={settings} initialGroup={editing.group} benchmarkId={benchmarkId} ownerKind={ownerKind} audience={audience} onSaved={refresh} onClose={/** Discard the open draft. */ () => setEditing(undefined)} onReload={reloadEditor} />}
+      {editing && <ModelGroupEditor key={`${audience}:${editing.key}`} settings={settings} accessGeneration={access.generation} canEdit={canEdit} initialGroup={editing.group} benchmarkId={benchmarkId} ownerKind={ownerKind} audience={audience} onSaved={refresh} onClose={/** Discard the open draft. */ () => setEditing(undefined)} onReload={reloadEditor} />}
     </>}
-    {query.isPending ? <p role="status">Loading model group leaderboard…</p> : query.isError && (!query.data || accessFailure(query.error)) ? <p role="alert">Could not load model group leaderboard: {query.error.message} <button onClick={/** Retry the aggregate read. */ () => void query.refetch()}>Retry model group leaderboard</button></p> : query.data && <>
+    {query.isPending ? <p role="status">Loading model group leaderboard…</p> : query.isError && (!query.data || accessFailure(query.error) || scopeUnavailable) ? <p role="alert">Could not load model group leaderboard: {query.error.message} <button onClick={/** Retry the aggregate read. */ () => void query.refetch()}>Retry model group leaderboard</button></p> : !scopeUnavailable && query.data && <>
       <BenchmarkFreshness query={query} />
       <ScoresStatus updating={query.data.scores_updating ?? false} stale={query.data.scores_stale ?? false} />
       {query.data.items.length ? <LeaderboardTable rows={query.data.items} benchmarkId={benchmarkId} ownerKind={ownerKind} modelGroups sort={sort} setSort={setSort} /> : <p>No model groups yet. Create a group to compare its completed rounds and task coverage.</p>}

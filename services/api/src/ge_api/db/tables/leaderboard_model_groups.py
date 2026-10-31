@@ -21,6 +21,10 @@ class LeaderboardModelSettings(Base):
         ),
         sa.CheckConstraint("kind IN ('benchmark', 'public', 'custom')", name="kind"),
         sa.CheckConstraint(
+            "dataset_id IS NULL OR kind != 'custom' OR created_by IS NOT NULL",
+            name="custom_creator",
+        ),
+        sa.CheckConstraint(
             "(kind = 'benchmark') = (custom_benchmark_id IS NOT NULL)",
             name="benchmark_kind",
         ),
@@ -55,8 +59,9 @@ class LeaderboardModelSettings(Base):
         sa.ForeignKey("canonical_dataset_publications.dataset_id", ondelete="CASCADE")
     )
     kind: Mapped[str] = mapped_column(sa.Text, nullable=False)
-    created_by: Mapped[str] = mapped_column(
-        sa.ForeignKey("users.user_id", ondelete="CASCADE"), nullable=False
+    #: Shared preparers may disappear; a personal dataset setup follows its creator.
+    created_by: Mapped[str | None] = mapped_column(
+        sa.ForeignKey("users.user_id", ondelete="SET NULL")
     )
     definition: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
     aggregate_page: Mapped[dict[str, Any] | None] = mapped_column(JSONB)

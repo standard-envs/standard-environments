@@ -619,7 +619,7 @@ async def _version_vectors(
 
 def _exclusion(
     evidence: sa.FromClause,
-    families: sa.TableValuedAlias,
+    families: sa.FromClause,
     group: LeaderboardComparisonGroup,
     selected_runs: set[str] | None,
 ) -> sa.ColumnElement[str | None]:
@@ -685,15 +685,9 @@ def _exclusion(
     )
 
 
-def classify_executions(
-    evidence: sa.FromClause,
-    families: dict[tuple[str, str], str],
-    group: LeaderboardComparisonGroup,
-    selected_runs: set[str] | None,
-) -> sa.Select[Any]:
-    """`evidence` (task_org, family_name, executed_version, round_pool, config) with
-    each row's `task_key` and the boundary it fails first as `exclusion`."""
-    family_rows = (
+def selected_family_rows(families: dict[tuple[str, str], str]) -> sa.TableValuedAlias:
+    """Bind a selected-family relation once without expanding per-family parameters."""
+    return (
         sa.func.jsonb_to_recordset(
             sa.literal(
                 [
@@ -710,6 +704,20 @@ def classify_executions(
         )
         .render_derived(name="selected_families", with_types=True)
     )
+
+
+def classify_executions(
+    evidence: sa.FromClause,
+    families: dict[tuple[str, str], str],
+    group: LeaderboardComparisonGroup,
+    selected_runs: set[str] | None,
+    *,
+    family_rows: sa.FromClause | None = None,
+) -> sa.Select[Any]:
+    """`evidence` (task_org, family_name, executed_version, round_pool, config) with
+    each row's `task_key` and the boundary it fails first as `exclusion`."""
+    if family_rows is None:
+        family_rows = selected_family_rows(families)
     return (
         sa.select(
             evidence,
