@@ -93,8 +93,8 @@ __all__ = ["list_agent_roster"]
 #: Bounds provider I/O and response size per roster call (Codex, PR 379).
 MAX_CREDENTIAL_CHOICES = 8
 
-# The roster embeds a bounded page per row (ticket 169 review); search and
-# admission read the adapter's full retained catalog, never this page.
+# The roster embeds a bounded page only for a provider with a search route (ticket
+# 169 review); search and admission read the adapter's full retained catalog.
 _ROSTER_CATALOG_PAGE_SIZE = 200
 #: Providers with a search route past that page; every other list is embedded whole.
 _SEARCHABLE_CATALOG_PROVIDERS = frozenset({CredentialProvider.OPENROUTER})

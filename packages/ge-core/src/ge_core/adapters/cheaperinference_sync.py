@@ -78,6 +78,8 @@ async def sync_cheaperinference_catalog(
     owned = http is None
     client = http or httpx.AsyncClient(timeout=10.0)
     try:
+        # No byte cap without a measured problem (owner rule, PR 1357): this reads a
+        # registered vendor host, 2.72 MiB when measured, inside a 300-second job.
         response = await client.get(
             f"{_PROVIDER.api_base}{_PROVIDER.catalog_path}",
             headers={"Authorization": f"Bearer {api_key}"},

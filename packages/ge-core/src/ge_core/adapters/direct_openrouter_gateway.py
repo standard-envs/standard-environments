@@ -130,6 +130,8 @@ class HttpxCatalogTransport:
             request.extensions["sni_hostname"] = server_hostname
             response = await client.send(request, stream=True)
             try:
+                # No byte cap without a measured problem (owner rule, PR 1357): this
+                # reads OpenRouter's own listing, 804 KB when measured.
                 body = await response.aread()
                 return HttpResponse(response.status_code, dict(response.headers), body)
             finally:

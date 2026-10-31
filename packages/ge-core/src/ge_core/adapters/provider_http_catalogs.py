@@ -311,6 +311,8 @@ class _CachedHttpCatalog:
             ):
                 if response.status_code != 200:
                     raise _status_failure(response.status_code)
+                # No byte cap without a measured problem (owner rule, PR 1357): the
+                # endpoint is a registry row, and the deadline above ends any stream.
                 return await response.aread()
         finally:
             if owns_client:

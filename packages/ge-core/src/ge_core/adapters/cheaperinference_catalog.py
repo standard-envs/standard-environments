@@ -44,6 +44,8 @@ class _Model(_Tolerant):
 class _Catalog(_Tolerant):
     pricing_version: Annotated[str, Field(min_length=1, max_length=200)]
     pricing_checked_at: Annotated[str, Field(min_length=1, max_length=100)]
+    # No row ceiling without a measured problem (owner rule, PR 1357): 640 rows and
+    # 332 usable when measured.
     data: list[_Model]
 
 

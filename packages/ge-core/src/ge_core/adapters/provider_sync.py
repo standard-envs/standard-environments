@@ -75,6 +75,8 @@ def _static_registration(
 async def _fetch_openai_shaped_catalog(
     *, gateway: PlatformGatewayProvider, api_key: str, http: httpx.AsyncClient
 ) -> list[str]:
+    # No byte cap without a measured problem (owner rule, PR 1357): `gateway` is a
+    # registry row, so this reads a vendor host no user can point elsewhere.
     response = await http.get(
         f"{gateway.api_base}{gateway.catalog_path}",
         headers={"Authorization": f"Bearer {api_key}"},

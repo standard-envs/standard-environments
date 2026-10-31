@@ -322,6 +322,7 @@ async def test_sync_registers_every_usable_model_of_a_live_sized_catalog() -> No
     writes: list[httpx.Request] = []
 
     def proxy_response(request: httpx.Request) -> httpx.Response:
+        """Report no registered models and record every write."""
         if request.url.path == "/model/info":
             return httpx.Response(200, json={"data": []})
         writes.append(request)
