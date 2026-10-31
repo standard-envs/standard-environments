@@ -82,3 +82,10 @@
   status: pass
   method: "Read the Model groups paragraphs against the new settings/scoring/router and shared editor/table; verified the review fixes map unavailable scope to409 and omit dataset pooled Run links while retaining exact Trial links; unrelated note sections were not re-read."
   details: "Independent model grouping plus scoped unavailable-task recovery and public pooled-evidence navigation."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/leaderboard-model-groups"
+  at: "2026-10-31T16:48:20Z"
+  kind: reread
+  status: pass
+  method: "Read Model groups text against the isolated owner settings, scoring, API and shared web code; checked migration f34c1d9e7a62 now follows upstream b3e8f17a4d26 and alembic heads prints only f34c1d9e7a62; unrelated note sections were not re-read."
+  details: "Preserve Standard and independent model rows; linearize the additive migration after the concurrent upstream lineage change."
