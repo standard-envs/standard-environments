@@ -3,10 +3,20 @@
 from alembic import op
 
 _TASK_SETTINGS = """
-SELECT s.id FROM leaderboard_model_settings s JOIN tasks t ON EXISTS (
+SELECT s.id FROM leaderboard_model_settings s JOIN changed c ON true
+JOIN tasks t ON t.task_id = c.task_id
+WHERE (EXISTS (
  SELECT 1 FROM jsonb_each(s.definition->'task_families') f
- WHERE f.value = jsonb_build_array(t.org, t.name))
-JOIN changed c ON t.task_id = c.task_id
+ WHERE f.value = jsonb_build_array(t.org, t.name)) OR EXISTS (
+ SELECT 1 FROM (
+  SELECT b.task_id FROM custom_benchmark_tasks b
+   WHERE b.benchmark_id = s.custom_benchmark_id
+  UNION SELECT m.task_id FROM run_group_tasks m JOIN run_groups r
+   ON r.group_id = m.group_id WHERE r.custom_benchmark_id = s.custom_benchmark_id
+  UNION SELECT d.task_id FROM canonical_dataset_tasks d
+   WHERE d.dataset_id = s.dataset_id
+ ) members JOIN tasks member ON member.task_id = members.task_id
+ WHERE member.org = t.org AND member.name = t.name))
 """
 _RUN_SETTINGS = """
 SELECT s.id FROM leaderboard_model_settings s JOIN changed c
@@ -36,9 +46,16 @@ JOIN canonical_dataset_tasks d ON d.dataset_id = s.dataset_id
 JOIN changed c ON c.task_id = d.task_id
 """
 
+# Review 4432636469: tasks score_refresh_update already watches visibility/state.
+# Commit-time project_pending calls mark_model_group_settings through the family
+# owner registry, changing dirty/updated_at and requesting the owner rebuild.
 #: Each source supplies only settings whose evidence or creator authorization can move.
 SOURCES = {
-    "task_shares": (_TASK_SETTINGS, "task_id, user_id, can_edit"),
+    "task_shares": (
+        _TASK_SETTINGS + " AND (s.custom_benchmark_id IS NOT NULL OR "
+        "(s.kind = 'custom' AND s.created_by = c.user_id))",
+        "task_id, user_id, can_edit",
+    ),
     "trials": (_TASK_SETTINGS, "trial_id, task_id, submitted_by, owner_only"),
     "custom_benchmark_shares": (
         "SELECT s.id FROM leaderboard_model_settings s JOIN changed c"

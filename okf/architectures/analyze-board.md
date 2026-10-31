@@ -60,6 +60,9 @@ Score-family, membership and authorization changes mark this setup dirty and ask
 existing benchmark or dataset owner workflow to rebuild it, even when no Standard
 group exists. The rebuild calls `refresh_model_group_settings` and commits each setup
 separately; a newer update keeps the setup dirty for another pass.
+Task-share invalidation includes selectable members, retained benchmark run slots and
+dataset member families, so unselected member grants also refresh editor choices.
+Task visibility and state changes use the existing commit-time score-family projection.
 
 REST checks the saved page against the viewer's current eligible evidence and visible
 task families before reusing it. PostgreSQL hashes the ordered evidence into one

@@ -42,6 +42,15 @@ function mount(handler: (url: string, init?: RequestInit) => object = /** Return
 /** Select model mode through the exact explicit URL flag. */
 function modelUrl() { window.history.replaceState(null, "", `/?leaderboard_grouping=models`); }
 
+/** Navigate to an adjacent browser history entry and wait for its popstate event. */
+function navigateHistory(direction: "back" | "forward") {
+  const navigation = new Promise<void>(/** Resolve when the browser changes history entries. */ (resolve) => {
+    window.addEventListener("popstate", /** Release the navigation wait after one event. */ () => resolve(), { once: true });
+  });
+  window.history[direction]();
+  return navigation;
+}
+
 afterEach(/** Reset mounted views, browser state and mocked requests. */ () => { cleanup(); vi.unstubAllGlobals(); localStorage.clear(); window.history.replaceState(null, "", "/"); });
 
 it("always defaults to Standard without an explicit models URL, even with stored mode preferences", /** Ignore stale preferences unless the URL selects model mode. */ () => {
@@ -67,6 +76,26 @@ it("keeps model sort independent and preserves Standard sort and group URL state
   expect(params.get("leaderboard_models_sort")).toBe("rounds:desc"); expect(params.has("leaderboard_grouping")).toBe(false);
   fireEvent.click(screen.getByRole("button", { name: "Model groups" }));
   expect(await screen.findByRole("button", { name: /Rounds, sorted descending/ })).toBeInTheDocument();
+});
+
+it("restores the active grouping when Back and Forward navigate browser history", /** Follow Standard and model grouping entries through browser history. */ async () => {
+  window.history.replaceState(null, "", "/?view=leaderboard");
+  mount();
+  expect(screen.getByRole("button", { name: "Standard", pressed: true })).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("button", { name: "Model groups" }));
+  await screen.findByRole("table", { name: "Ranked configurations" });
+  expect(screen.getByRole("button", { name: "Model groups", pressed: true })).toBeInTheDocument();
+
+  await act(/** Apply the Back navigation to the mounted grouping control. */ async () => { await navigateHistory("back"); });
+  expect(new URLSearchParams(window.location.search).has("leaderboard_grouping")).toBe(false);
+  expect(screen.getByRole("button", { name: "Standard", pressed: true })).toBeInTheDocument();
+  expect(screen.getByText("Original Standard leaderboard")).toBeInTheDocument();
+
+  await act(/** Apply the Forward navigation to the mounted grouping control. */ async () => { await navigateHistory("forward"); });
+  expect(new URLSearchParams(window.location.search).get("leaderboard_grouping")).toBe("models");
+  expect(screen.getByRole("button", { name: "Model groups", pressed: true })).toBeInTheDocument();
+  expect(await screen.findByRole("table", { name: "Ranked configurations" })).toBeInTheDocument();
 });
 
 it("shows complete, incomplete and zero-attempt groups exactly once with the same full columns and evidence", /** Keep ranked and unranked evidence in one consistent table. */ async () => {

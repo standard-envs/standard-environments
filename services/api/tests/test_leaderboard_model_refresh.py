@@ -371,3 +371,120 @@ async def test_trial_owner_only_change_invalidates_and_rebuilds_creator_scope(
         evidence["trial_id"]
         for evidence in settings.aggregate_page["items"][0]["evidence"]
     }
+
+
+@pytest.mark.parametrize(
+    ("audience", "source"),
+    [
+        ("benchmark", "listed"),
+        ("benchmark", "shared"),
+        ("custom", "listed"),
+        ("custom", "shared"),
+        ("public", "listed"),
+    ],
+)
+@pytest.mark.parametrize("selection", ["selected", "unselected"])
+async def test_task_policy_commit_invalidates_model_metadata_and_live_scope(
+    client, session, users, monkeypatch, audience, source, selection
+):
+    """Task policy commits signal model views through the existing score queue."""
+    from test_analyze_board_public import _dataset, _round
+    from test_custom_benchmark_rounds_api import ADMIN
+    from test_leaderboard_model_groups import _body, _group, _url
+    from test_leaderboard_model_groups import _settings as api_settings
+
+    from ge_api.db.tables import LeaderboardModelSettings, Task, TaskShare
+    from ge_api.services.visibility import set_visibility
+    from ge_api.testing import as_user
+    from ge_core.models.review import ReviewState
+    from ge_core.models.task import TaskVisibility
+
+    if audience == "benchmark":
+        benchmark, tasks, _ = await _scored(session)
+        owner_id, url, params, creator = (
+            benchmark.benchmark_id,
+            _url(benchmark),
+            {},
+            OWNER,
+        )
+        model = "model-a"
+    else:
+        owner_id, tasks, _ = await _dataset(
+            session, tasks=2 if selection == "unselected" else 1
+        )
+        await _round(session, tasks, rewards=(0.75,) * len(tasks))
+        if audience == "custom" and source == "shared":
+            from test_dataset_groups import _own_round
+
+            await _own_round(session, owner_id, tasks, OWNER)
+        url = f"/datasets/{owner_id}/leaderboard/model-groups"
+        params, creator, model = (
+            {"kind": audience},
+            ADMIN if audience == "public" else OWNER,
+            "gpt-test",
+        )
+    for task in tasks:
+        task.contributor_id = ADMIN
+        task.visibility = TaskVisibility(source)
+        task.state = ReviewState.ACCEPTED if source == "listed" else ReviewState.DRAFT
+        if source == "shared":
+            session.add(
+                TaskShare(
+                    task_id=task.task_id,
+                    user_id=OWNER,
+                    can_edit=False,
+                    granted_by=ADMIN,
+                )
+            )
+    await session.flush()
+    current = await api_settings(client, url, creator, **params)
+    body = _body(current, [_group(model_name=model)])
+    if selection == "unselected":
+        body["task_ids"] = [str(tasks[0].task_id)]
+    saved = await client.put(
+        f"{url}/settings",
+        params=params,
+        headers=as_user(creator),
+        json=body,
+    )
+    assert saved.status_code == 200, saved.text
+    settings = await session.get(LeaderboardModelSettings, saved.json()["settings_id"])
+    await drain_score_queue(session)
+    await _current(session, settings)
+    assert not settings.dirty and settings.aggregate_page["items"][0]["evidence"]
+    previous_updated = settings.updated_at
+    previous_row = settings.aggregate_page["items"][0]
+    requested = []
+
+    def record(owners):
+        """Record the production commit's owner workflow request."""
+        requested.extend(owners)
+
+    monkeypatch.setattr(analyze_rebuild, "start_rebuilds", record)
+    async with worker_sessions(session)() as writer, writer.begin():
+        changed_task = tasks[0] if selection == "selected" else tasks[1]
+        task = await writer.get(Task, changed_task.task_id)
+        await set_visibility(
+            writer,
+            task,
+            Principal(user_id=ADMIN, role=Role.ADMIN),
+            TaskVisibility.PRIVATE,
+        )
+    await _current(session, settings)
+    assert settings.dirty and settings.updated_at > previous_updated
+    assert requested == [
+        ("benchmark" if audience == "benchmark" else "dataset", owner_id)
+    ]
+    fresh = await client.get(url, params=params, headers=as_user(OWNER))
+    if selection == "selected":
+        assert fresh.status_code == 409, fresh.text
+        assert "unavailable" in fresh.json()["detail"]
+    else:
+        assert fresh.status_code == 200, fresh.text
+        current_row = fresh.json()["items"][0]
+        assert current_row["mean_score"] == previous_row["mean_score"]
+        assert current_row["evidence"] == previous_row["evidence"]
+    await analyze_rebuild.rebuild_all_marked(worker_sessions(session))
+    await _current(session, settings)
+    assert not settings.dirty
+    assert (settings.aggregate_page is None) == (selection == "selected")

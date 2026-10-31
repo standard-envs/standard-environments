@@ -14562,9 +14562,17 @@
           "harness_versions": {
             "additionalProperties": {
               "items": {
+                "maxLength": 64,
+                "minLength": 1,
                 "type": "string"
               },
+              "maxItems": 256,
               "type": "array"
+            },
+            "maxProperties": 32,
+            "propertyNames": {
+              "maxLength": 200,
+              "minLength": 1
             },
             "title": "Harness Versions",
             "type": "object"
@@ -14590,6 +14598,7 @@
           "reasoning_effort": {
             "anyOf": [
               {
+                "maxLength": 32,
                 "type": "string"
               },
               {
@@ -14913,6 +14922,7 @@
               "format": "uuid",
               "type": "string"
             },
+            "maxItems": 100000,
             "title": "Task Ids",
             "type": "array"
           },
@@ -14936,6 +14946,7 @@
             "type": "boolean"
           },
           "version": {
+            "maxLength": 200,
             "title": "Version",
             "type": "string"
           }
@@ -14970,10 +14981,12 @@
               "format": "uuid",
               "type": "string"
             },
+            "maxItems": 100000,
             "title": "Task Ids",
             "type": "array"
           },
           "version": {
+            "maxLength": 200,
             "title": "Version",
             "type": "string"
           }
@@ -15319,6 +15332,7 @@
           "reasoning_effort": {
             "anyOf": [
               {
+                "maxLength": 32,
                 "type": "string"
               },
               {

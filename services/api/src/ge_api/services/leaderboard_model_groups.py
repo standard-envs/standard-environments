@@ -53,6 +53,7 @@ from ge_api.services.leaderboard_groups import (
 )
 from ge_api.services.leaderboard_scoring import (
     BenchmarkRevisionNotFound,
+    ScoredConfiguration,
     leaderboard_row,
     rank_rows,
     sample_roots,
@@ -141,19 +142,24 @@ async def model_group_context(
                 .order_by(CanonicalDatasetTask.ordinal)
             )
         )
-    row = await session.scalar(sa.select(LeaderboardModelSettings).where(owner.holds()))
-    groups = (
-        []
-        if row is None
-        else [
-            LeaderboardModelGroupDefinition.model_validate(value)
-            for value in await session.scalars(
-                sa.select(LeaderboardModelGroup.definition)
-                .where(LeaderboardModelGroup.settings_id == row.id)
-                .order_by(LeaderboardModelGroup.position)
+    saved = (
+        await session.execute(
+            sa.select(LeaderboardModelSettings, LeaderboardModelGroup.definition)
+            .outerjoin(
+                LeaderboardModelGroup,
+                LeaderboardModelGroup.settings_id == LeaderboardModelSettings.id,
             )
-        ]
-    )
+            .where(owner.holds())
+            .order_by(LeaderboardModelGroup.position)
+            .execution_options(populate_existing=True)
+        )
+    ).all()
+    row = saved[0][0] if saved else None
+    groups = [
+        LeaderboardModelGroupDefinition.model_validate(value)
+        for _, value in saved
+        if value is not None
+    ]
     return ModelGroupContext(owner, evidence, tasks, row, groups)
 
 
@@ -418,6 +424,94 @@ async def _fingerprint(session: AsyncSession, context: ModelGroupContext) -> str
     )
 
 
+async def _prepared_model_page(
+    session: AsyncSession,
+    context: ModelGroupContext,
+    task_keys: Sequence[str],
+    *,
+    limit: int,
+    offset: int,
+    sort: Sequence[SortKey],
+) -> LeaderboardModelPage | None:
+    """Reuse a prepared page only after checking the current viewer's fingerprint."""
+    stored = context.row
+    if (
+        stored is not None
+        and not stored.dirty
+        and stored.aggregate_page is not None
+        and stored.aggregate_fingerprint == await _fingerprint(session, context)
+    ):
+        prepared = LeaderboardModelPage.model_validate(stored.aggregate_page)
+        prepared.items = cast(
+            list[LeaderboardModelRow],
+            sort_rows(cast(list[BenchmarkLeaderboardRow], prepared.items), sort)[
+                offset : offset + limit
+            ],
+        )
+        prepared.limit, prepared.offset = limit, offset
+        prepared.computed_at = stored.computed_at
+        prepared.scores_updating, prepared.scores_stale = await scores_state(
+            session, [UUID(key) for key in task_keys]
+        )
+        return prepared
+    return None
+
+
+def _model_rows(
+    groups: Sequence[LeaderboardModelGroupDefinition],
+    task_keys: Sequence[str],
+    scored: dict[str, ScoredConfiguration],
+    merged: dict[str, list[Any]],
+    *,
+    round_group: UUID | None,
+) -> list[BenchmarkLeaderboardRow]:
+    """Project scored and empty groups with their saved identities and provenance."""
+    aggregated: list[BenchmarkLeaderboardRow] = []
+    for group in groups:
+        identity = _projected_identity(
+            json.dumps([group.model_provider, group.model_name, group.reasoning_effort])
+        )
+        if str(group.group_id) in scored:
+            row = leaderboard_row(
+                identity,
+                scored[str(group.group_id)],
+                task_keys,
+                include_pass_at_1=True,
+                round_group=round_group,
+            )
+            _merged_configuration(row, merged[str(group.group_id)])
+        else:
+            placeholder_config: dict[str, Any] = {
+                "model_provider": group.model_provider,
+                "model_name": group.model_name,
+                "reasoning_effort": group.reasoning_effort or "",
+                "harness": next(iter(group.harness_versions)),
+                "harness_version": next(iter(group.harness_versions.values()))[0],
+                "agent_options": {},
+            }
+            row = LeaderboardModelRow(
+                configuration_id=identity,
+                configuration=public_configuration(placeholder_config, []),
+                mean_score=None,
+                completed_rounds=0,
+                task_count=len(task_keys),
+                covered_tasks=0,
+                next_round_covered_tasks=0,
+                pass_at_k={},
+                evidence=[],
+                model_group_id=group.group_id,
+                model_group_name=group.name,
+            )
+        aggregated.append(
+            LeaderboardModelRow(
+                **row.model_dump(exclude={"model_group_id", "model_group_name"}),
+                model_group_id=group.group_id,
+                model_group_name=group.name,
+            )
+        )
+    return aggregated
+
+
 async def model_group_page(
     session: AsyncSession,
     context: ModelGroupContext,
@@ -436,28 +530,12 @@ async def model_group_page(
     groups = context.groups if body is None else body.groups
     families = _families(context, definition)
     task_keys = list(families.values())
-    stored = context.row
-    if (
-        body is None
-        and use_prepared
-        and stored is not None
-        and not stored.dirty
-        and stored.aggregate_page is not None
-        and stored.aggregate_fingerprint == await _fingerprint(session, context)
-    ):
-        prepared = LeaderboardModelPage.model_validate(stored.aggregate_page)
-        prepared.items = cast(
-            list[LeaderboardModelRow],
-            sort_rows(cast(list[BenchmarkLeaderboardRow], prepared.items), sort)[
-                offset : offset + limit
-            ],
+    if body is None and use_prepared:
+        prepared = await _prepared_model_page(
+            session, context, task_keys, limit=limit, offset=offset, sort=sort
         )
-        prepared.limit, prepared.offset = limit, offset
-        prepared.computed_at = stored.computed_at
-        prepared.scores_updating, prepared.scores_stale = await scores_state(
-            session, [UUID(key) for key in task_keys]
-        )
-        return prepared
+        if prepared is not None:
+            return prepared
     evidence = context.evidence
     selects = []
     for index, group in enumerate(groups):
@@ -500,49 +578,13 @@ async def model_group_page(
             ).distinct()
         ):
             merged[key].append((digest, document))
-    aggregated: list[BenchmarkLeaderboardRow] = []
-    for group in groups:
-        identity = _projected_identity(
-            json.dumps([group.model_provider, group.model_name, group.reasoning_effort])
-        )
-        if str(group.group_id) in scored:
-            row = leaderboard_row(
-                identity,
-                scored[str(group.group_id)],
-                task_keys,
-                include_pass_at_1=True,
-                round_group=None if context.owner.benchmark else context.owner.owner_id,
-            )
-            _merged_configuration(row, merged[str(group.group_id)])
-        else:
-            placeholder_config: dict[str, Any] = {
-                "model_provider": group.model_provider,
-                "model_name": group.model_name,
-                "reasoning_effort": group.reasoning_effort or "",
-                "harness": next(iter(group.harness_versions)),
-                "harness_version": next(iter(group.harness_versions.values()))[0],
-                "agent_options": {},
-            }
-            row = LeaderboardModelRow(
-                configuration_id=identity,
-                configuration=public_configuration(placeholder_config, []),
-                mean_score=None,
-                completed_rounds=0,
-                task_count=len(task_keys),
-                covered_tasks=0,
-                next_round_covered_tasks=0,
-                pass_at_k={},
-                evidence=[],
-                model_group_id=group.group_id,
-                model_group_name=group.name,
-            )
-        aggregated.append(
-            LeaderboardModelRow(
-                **row.model_dump(exclude={"model_group_id", "model_group_name"}),
-                model_group_id=group.group_id,
-                model_group_name=group.name,
-            )
-        )
+    aggregated = _model_rows(
+        groups,
+        task_keys,
+        scored,
+        merged,
+        round_group=None if context.owner.benchmark else context.owner.owner_id,
+    )
     ranked = rank_rows(aggregated)
     incomplete = [row for row in aggregated if row.mean_score is None]
     page = await order_page(

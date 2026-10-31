@@ -690,8 +690,9 @@ the public setup and community evidence. Lab users can edit their own custom set
 every signed-in user reads the public setup, and only admins change it.
 Public task and version choices include benchmark tasks and listed accepted tasks,
 using the community scorer's visibility rule. Standard's groups and Community remain separate.
-Both audience kinds accept at most 32 model groups for preview and save; larger lists
-return 422 before scoring or saving. An empty group list remains valid.
+Both audience kinds use the shared [Model groups input limits](custom-benchmarks.md),
+including 32 groups and 256 KiB of definitions; excess input returns 422 before scoring
+or saving. Empty setups and bounded future identity/version allowlists remain valid.
 Pooled dataset evidence links to its Trial page; its pool id is not a run-group id,
 so the view omits the Run link. Unavailable saved task scopes return 409.
 

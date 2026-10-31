@@ -887,8 +887,14 @@ ranked and sorted page. `GET` and `PUT` below `/settings` read and replace their
 setup with an optimistic save token; `POST /preview` scores an unsaved setup. The separate
 `leaderboard_model_settings` and `leaderboard_model_groups` tables keep these writes out
 of Standard's group catalog. Existing benchmark edit permissions and archive rules apply.
-Model-group previews and saves accept at most 32 groups; larger lists return 422 before
-scoring or saving. An empty group list remains valid.
+Settings and ordered group definitions are read in one statement, so concurrent
+replacements cannot combine two saved revisions.
+Model-group previews and saves accept at most 32 groups and 256 KiB of serialized
+group definitions. Each group allows 32 harness names (200 characters each), 256
+versions per harness (64 characters each), and a 32-character reasoning setting.
+Selections accept up to the benchmark member limit of 100,000 task ids; save tokens
+allow 200 characters. Excess input returns 422 before scoring or saving.
+An empty group list and bounded future identity/version allowlists remain valid.
 Migration `f34c1d9e7a62` follows the fork-lineage migration `b3e8f17a4d26`, keeping one head.
 Model-group navigation, sorting and caches are separate from Standard and Analyze.
 An unavailable saved model-group task scope returns 409 while its benchmark still

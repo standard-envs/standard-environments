@@ -117,3 +117,24 @@
   status: pass
   method: "Read the Model-group paragraph against modelGroupSettings.get and its handler/publication assertions while adding callback docstrings; no grant or replication behavior changed. Other Zero note sections were not re-read."
   details: "Document the freshness query and test callbacks without changing replication or authorization."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/leaderboard-model-groups"
+  at: "2026-10-31T18:25:11Z"
+  kind: reread
+  status: pass
+  method: "Read the Model groups paragraphs against the changed TaskShare holding SQL, one-statement settings/group context read, prepared-page and row-projection helpers, and nested input/count/byte constraints; checked serial red-green reports and retained preview behavior. Existing task visibility projection was traced by the implementation worker and covered by valid commit-path tests. Unrelated note sections were not re-read."
+  details: "Refresh selectable member choices, preserve one saved definition snapshot, and bound accepted filter data while retaining future allowlists; generic transport parsing limits remain unchanged."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/leaderboard-model-groups"
+  at: "2026-10-31T18:25:11Z"
+  kind: reread
+  status: pass
+  method: "Read the Model groups paragraphs against the changed TaskShare holding SQL, one-statement settings/group context read, prepared-page and row-projection helpers, and nested input/count/byte constraints; checked serial red-green reports and retained preview behavior. Existing task visibility projection was traced by the implementation worker and covered by valid commit-path tests. Unrelated note sections were not re-read."
+  details: "Refresh selectable member choices, preserve one saved definition snapshot, and bound accepted filter data while retaining future allowlists; generic transport parsing limits remain unchanged."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/leaderboard-model-groups"
+  at: "2026-10-31T18:25:11Z"
+  kind: reread
+  status: pass
+  method: "Read the Model groups paragraphs against the changed TaskShare holding SQL, one-statement settings/group context read, prepared-page and row-projection helpers, and nested input/count/byte constraints; checked serial red-green reports and retained preview behavior. Existing task visibility projection was traced by the implementation worker and covered by valid commit-path tests. Unrelated note sections were not re-read."
+  details: "Refresh selectable member choices, preserve one saved definition snapshot, and bound accepted filter data while retaining future allowlists; generic transport parsing limits remain unchanged."
