@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
 import {
+  benchmarkColumn,
   capabilityColumn,
   domainColumn,
   TaskRowActions,
@@ -84,6 +85,23 @@ describe("TaskSetTable", () => {
     const cells = within(screen.getAllByRole("row")[1]).getAllByRole("cell");
     expect(cells[1]).toHaveTextContent("finance");
     expect(cells[2]).toHaveTextContent("—");
+  });
+
+  it("names a fork's benchmark and leaves anything else with an em dash", () => {
+    render(
+      <TaskSetTable
+        rows={[{ task: { ...task(1), sourceBenchmark: "acme/suite" } }, { task: task(2) }]}
+        columns={[benchmarkColumn()]}
+        actions={() => null}
+      />,
+    );
+    expect(screen.getByRole("columnheader", { name: "Benchmark" })).toBeVisible();
+    const [, forkRow, otherRow] = screen.getAllByRole("row");
+    expect(within(forkRow).getAllByRole("cell")[1]).toHaveTextContent("acme/suite");
+    expect(within(otherRow).getAllByRole("cell")[1]).toHaveTextContent("—");
+    // A name with no hyphen has nowhere to break, so it may wrap after its org.
+    const breakPoint = within(forkRow).getAllByRole("cell")[1].querySelector("wbr");
+    expect(breakPoint?.previousSibling).toHaveTextContent("acme/");
   });
 
   it("links each task to its task page and draws the expansion under its row", () => {

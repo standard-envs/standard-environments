@@ -264,6 +264,8 @@ class TaskRead(ORMModel):
     #: Whether this version may run: unset only between the row and `task_reads`,
     #: which fills it on every response, so the published schema requires it.
     run_readiness: RunReadinessRead | None = None
+    #: The published benchmark a fork's lineage leads to, from `task_reads`; else null.
+    source_benchmark: str | None = None
 
     @property
     def qualified_name(self) -> str:

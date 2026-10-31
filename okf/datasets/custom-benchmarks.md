@@ -603,6 +603,17 @@ keeping that header visible. Arrow keys resize it; Expand workspace hides the de
 Show details restores them, and Reset layout clears the height saved for this user and
 benchmark. Task QA fills the remaining height, with room reserved for its composer.
 
+Both fork lists, a custom benchmark's members and the Forks table on `/tasks`, have a Benchmark
+column: the name of the published benchmark a fork's lineage leads to. `task_reads` derives it on
+each read as `source_benchmark`, and `GET /tasks/{id}` attaches the same. `attach_source_benchmark`
+sends one recursive query per page, and none for a page with no fork. The query walks `forked_from_digest` past forks of forks to the
+nearest publication, and takes the newest when a task sits in several. Nothing is stored, so forks
+made before the column needed no backfill. A non-fork member, a fork with no published ancestor,
+a fork of a benchmark since removed, and a fork whose chain lost a deleted middle fork show a dash.
+A fork keeps the name when a newer version of its benchmark drops the task, since that is still
+where it came from. A custom benchmark is never named, because it is private and one task can sit
+in many. The public benchmark page has no such column, since its rows are the originals.
+
 - **Benchmark tasks**: the rows come from the shared `TaskSetTable` (see
   `okf/architectures/ui-lab-consoles.md`); every row has Fork, and "Fork selected (n)" sits with the
   selection controls; a whole-benchmark selection pages its ids in 500 at a time
