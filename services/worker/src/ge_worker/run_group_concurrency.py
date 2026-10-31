@@ -19,6 +19,9 @@ from ge_core.ports.runner import RunStatus
 from ge_worker.store import claim_readiness_conditions, job_id_filter
 from ge_worker.studio_admission import StudioTickAdmission, _trial_count
 
+#: What one cap counts: a run group, or one person's run groups in a campaign.
+type CapKey = UUID | tuple[UUID, str]
+
 __all__ = [
     "RunGroupConcurrencyAdmission",
     "reserve_group_trials",
@@ -46,9 +49,15 @@ def _group_jobs() -> sa.Subquery:
     )
 
 
-async def _running_trials_by_group(session: AsyncSession) -> dict[UUID, int]:
-    """Trials charged against a capped group right now; an unstamped row is
-    charged its full count, and a quota-waiting row counts because it starts later."""
+def _cap_key(group_id: UUID, campaign_id: UUID | None, submitted_by: str) -> CapKey:
+    """The cap a group draws on: a campaign range launches in pieces, and all of one
+    person's pieces share the cap that person set."""
+    return group_id if campaign_id is None else (campaign_id, submitted_by)
+
+
+async def _running_trials_by_cap(session: AsyncSession) -> dict[CapKey, int]:
+    """Trials charged against each cap right now; an unstamped row is charged its
+    full count, and a quota-waiting row counts because it starts later."""
     group_jobs = _group_jobs()
     rows = (
         await session.execute(
@@ -57,6 +66,8 @@ async def _running_trials_by_group(session: AsyncSession) -> dict[UUID, int]:
                 JobSubmission.terminal_status,
                 JobSubmission.external_ref,
                 group_jobs.c.group_id,
+                RunGroup.campaign_id,
+                RunGroup.submitted_by,
             )
             .select_from(JobSubmission)
             .join(group_jobs, group_jobs.c.job_id == JobSubmission.job_id)
@@ -67,12 +78,13 @@ async def _running_trials_by_group(session: AsyncSession) -> dict[UUID, int]:
             )
         )
     ).tuples()
-    used: dict[UUID, int] = defaultdict(int)
-    for config, terminal_status, _external_ref, group_id in rows:
+    used: dict[CapKey, int] = defaultdict(int)
+    for config, terminal_status, _ref, group_id, campaign_id, submitted_by in rows:
         if terminal_status is not None:
             continue  # ingestion retry: its trials already finished
         stamped = config.get(LANE_RESERVATION_KEY)
-        used[group_id] += int(stamped) if stamped is not None else _trial_count(config)
+        trials = int(stamped) if stamped is not None else _trial_count(config)
+        used[_cap_key(group_id, campaign_id, submitted_by)] += trials
     return dict(used)
 
 
@@ -84,10 +96,10 @@ async def run_group_concurrency_for_tick(
     deployment: str | None = None,
     candidate_job_ids: Collection[UUID] | None = None,
 ) -> RunGroupConcurrencyAdmission:
-    """Oldest-first admission of one `deployment`'s rows, charged per group; jobs
+    """Oldest-first admission of one `deployment`'s rows, charged per cap; jobs
     `studio` blocks hold no group budget, and reservations respect `runner_cap`."""
     studio_blocked = set(studio.blocked_job_ids) if studio is not None else set()
-    used = await _running_trials_by_group(session)
+    used = await _running_trials_by_cap(session)
     group_jobs = _group_jobs()
     candidate_rows = (
         await session.execute(
@@ -96,6 +108,8 @@ async def run_group_concurrency_for_tick(
                 JobSubmission.harbor_job_config,
                 group_jobs.c.group_id,
                 RunGroup.max_concurrency,
+                RunGroup.campaign_id,
+                RunGroup.submitted_by,
             )
             .select_from(JobSubmission)
             .join(group_jobs, group_jobs.c.job_id == JobSubmission.job_id)
@@ -118,13 +132,14 @@ async def run_group_concurrency_for_tick(
     ).tuples()
 
     result = RunGroupConcurrencyAdmission()
-    reserved_this_call: dict[UUID, int] = defaultdict(int)
-    for job_id, config, group_id, max_concurrency in candidate_rows:
-        if max_concurrency - used.get(group_id, 0) <= 0:
+    reserved_this_call: dict[CapKey, int] = defaultdict(int)
+    for job_id, config, group_id, cap, campaign_id, submitted_by in candidate_rows:
+        cap_key = _cap_key(group_id, campaign_id, submitted_by)
+        if cap - used.get(cap_key, 0) <= 0:
             result.cap_full_job_ids.append(job_id)
         if job_id in studio_blocked:
             continue
-        free = max_concurrency - used.get(group_id, 0) - reserved_this_call[group_id]
+        free = cap - used.get(cap_key, 0) - reserved_this_call[cap_key]
         if free <= 0:
             result.blocked_job_ids.append(job_id)
             continue
@@ -135,7 +150,7 @@ async def run_group_concurrency_for_tick(
             limits.append(studio.reservations[job_id])
         reservation = min(limits)
         result.reservations[job_id] = reservation
-        reserved_this_call[group_id] += reservation
+        reserved_this_call[cap_key] += reservation
     return result
 
 

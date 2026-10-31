@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from test_job_submission import FakeRunner, make_service
 
 from ge_api.db.tables import (
+    Campaign,
     CanonicalDatasetPublication,
     CanonicalDatasetTask,
     Dataset,
@@ -258,6 +259,78 @@ async def test_a_running_trial_blocks_a_pending_one_at_the_cap(session, users) -
 
     assert admission.blocked_job_ids == [pending.job_id]
     assert admission.reservations == {}
+
+
+async def _share_campaign(session: AsyncSession, *group_ids: UUID) -> None:
+    """Put run groups in one campaign, as the pieces of a long range are."""
+    first = await session.get(RunGroup, group_ids[0])
+    campaign = Campaign(
+        dataset_id=first.dataset_id,
+        started_by=first.submitted_by,
+        status="open",
+        setup={},
+        harness="nop",
+        harness_version="1.0.0",
+        provider="openai",
+        model="gpt-test",
+        task_total=len(group_ids),
+    )
+    session.add(campaign)
+    await session.flush()
+    for group_id in group_ids:
+        group = await session.get(RunGroup, group_id)
+        group.campaign_id = campaign.campaign_id
+    await session.flush()
+
+
+async def test_one_persons_campaign_pieces_share_one_cap(session, users) -> None:
+    first, _jobs = await _seed_capped_group(
+        session, submitted_by=users["contributor"], max_concurrency=1, count=1
+    )
+    second, _jobs = await _seed_capped_group(
+        session, submitted_by=users["contributor"], max_concurrency=1, count=1
+    )
+    await _share_campaign(session, first, second)
+
+    admission = await run_group_concurrency_for_tick(session)
+
+    assert len(admission.reservations) == 1
+    assert len(admission.blocked_job_ids) == 1
+
+
+async def test_a_running_campaign_piece_fills_the_cap_for_the_next(
+    session, users
+) -> None:
+    first, (running,) = await _seed_capped_group(
+        session, submitted_by=users["contributor"], max_concurrency=1, count=1
+    )
+    second, (pending,) = await _seed_capped_group(
+        session, submitted_by=users["contributor"], max_concurrency=1, count=1
+    )
+    await _share_campaign(session, first, second)
+    running.status = RunStatus.RUNNING
+    running.harbor_job_config = {**running.harbor_job_config, "n_concurrent_trials": 1}
+    await session.flush()
+
+    admission = await run_group_concurrency_for_tick(session)
+
+    assert admission.cap_full_job_ids == [pending.job_id]
+    assert admission.reservations == {}
+
+
+async def test_two_people_in_a_campaign_keep_their_own_caps(session, users) -> None:
+    first, _jobs = await _seed_capped_group(
+        session, submitted_by=users["contributor"], max_concurrency=1, count=1
+    )
+    second, _jobs = await _seed_capped_group(
+        session, submitted_by=users["reviewer"], max_concurrency=1, count=1
+    )
+    await _share_campaign(session, first, second)
+
+    admission = await run_group_concurrency_for_tick(session)
+
+    assert len(admission.reservations) == 2
+    assert admission.blocked_job_ids == []
 
 
 async def test_a_quota_waiting_trial_still_counts_against_the_cap(

@@ -580,6 +580,14 @@ describe("joining", () => {
     expect(screen.getByRole("spinbutton", { name: "From" })).toHaveValue(Number(before));
   });
 
+  it("says compute is metered and not charged before anyone joins", async () => {
+    renderBoard(campaign(), []);
+
+    const join = await screen.findByRole("region", { name: "Join this campaign" });
+
+    expect(join).toHaveTextContent("Compute is metered and not charged yet.");
+  });
+
   it("rereads a stale board before spending, and launches nothing when the count moved", async () => {
     zero.client = undefined;
     const read = vi.spyOn(campaignsApi, "fetchCampaignTasks").mockResolvedValue([tile(3)]);
@@ -609,6 +617,23 @@ describe("joining", () => {
     await user.click(screen.getByRole("button", { name: "Join campaign" }));
 
     await waitFor(() => expect(launch).toHaveBeenCalledTimes(1));
+  });
+
+  it("bounds a stale join by the reread, so a reopened last task is claimed", async () => {
+    zero.client = undefined;
+    const read = vi.spyOn(campaignsApi, "fetchCampaignTasks").mockResolvedValue([tile(9)]);
+    const launch = vi.spyOn(campaignsApi, "launchCampaignRange").mockResolvedValue({ campaignId: ID, claimed: 9 });
+    renderBoard(campaign(), []);
+    zero.tiles = undefined;
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole("button", { name: "Set up my run" }));
+    fireEvent.change(screen.getByRole("spinbutton", { name: "To" }), { target: { value: "10" } });
+    expect(screen.getByText("launching 9 of 10")).toBeInTheDocument();
+    read.mockResolvedValue([tile(3)]);
+    await user.click(screen.getByRole("button", { name: "Join campaign" }));
+
+    await waitFor(() => expect(launch).toHaveBeenCalledWith(expect.objectContaining({ toOrdinal: 9 })));
   });
 
   it("does not reread a live board before a join", async () => {
@@ -657,6 +682,24 @@ describe("joining", () => {
 
     await waitFor(() => expect(cancel).toHaveBeenCalledTimes(2));
     expect(cancel.mock.calls.map((call) => call[0])).toEqual(["g1", "g2"]);
+  });
+
+  it("waits for every give-back and rereads the board when one is refused", async () => {
+    let finish: (value: never) => void = () => undefined;
+    vi.spyOn(runGroupsApi, "cancelRunGroup")
+      .mockRejectedValueOnce(new Error("refused"))
+      .mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
+    renderBoard(campaign({ viewerGroupIds: ["g1", "g2"] }), [tile(0)]);
+    const button = await screen.findByRole("button", { name: "Give them back" });
+    const reads = vi.mocked(campaignsApi.fetchCampaign).mock.calls.length;
+
+    await userEvent.setup().click(button);
+
+    expect(button).toBeDisabled();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    finish({} as never);
+    expect(await screen.findByRole("alert")).toHaveTextContent("refused");
+    await waitFor(() => expect(vi.mocked(campaignsApi.fetchCampaign).mock.calls.length).toBeGreaterThan(reads));
   });
 });
 

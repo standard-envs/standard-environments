@@ -117,7 +117,7 @@ describe("launchCampaignRange", () => {
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
 
-  it("splits a concurrency cap across a range's pieces, since the worker applies it per group", async () => {
+  it("sends the person's whole cap on every piece, since the worker counts them as one", async () => {
     const fetcher = claimingFetch();
     vi.stubGlobal("fetch", fetcher);
 
@@ -129,22 +129,7 @@ describe("launchCampaignRange", () => {
       run: { ...RUN, maxConcurrency: 9 },
     });
 
-    expect(bodies(fetcher).map((body) => (body.run as { max_concurrency: number }).max_concurrency)).toEqual([3, 3, 3]);
-  });
-
-  it("keeps a concurrency cap whole on a range of one piece", async () => {
-    const fetcher = claimingFetch();
-    vi.stubGlobal("fetch", fetcher);
-
-    await launchCampaignRange({
-      target: { campaignId: CAMPAIGN },
-      fromOrdinal: 0,
-      toOrdinal: 499,
-      idempotencyKey: "key",
-      run: { ...RUN, maxConcurrency: 9 },
-    });
-
-    expect(bodies(fetcher).map((body) => (body.run as { max_concurrency: number }).max_concurrency)).toEqual([9]);
+    expect(bodies(fetcher).map((body) => (body.run as { max_concurrency: number }).max_concurrency)).toEqual([9, 9, 9]);
   });
 
   it("names a campaign in a refusal that carries no detail", async () => {

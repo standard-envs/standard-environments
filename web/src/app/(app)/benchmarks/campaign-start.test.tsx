@@ -127,7 +127,7 @@ describe("CampaignStart", () => {
     await waitFor(() => expect(push).toHaveBeenCalledWith("/campaigns/c2?duplicate=reasoning_effort"));
   });
 
-  it("lands a start that stopped part way on its board", async () => {
+  it("says how far a start got and why it stopped, and links its board", async () => {
     vi.spyOn(campaignsApi, "launchCampaignRange").mockRejectedValue(
       new campaignsApi.CampaignRangeError("500 tasks claimed, then: refused", "c3", 500),
     );
@@ -135,7 +135,9 @@ describe("CampaignStart", () => {
 
     await userEvent.setup().click(screen.getByRole("button", { name: "Start campaign" }));
 
-    await waitFor(() => expect(push).toHaveBeenCalledWith("/campaigns/c3"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("500 tasks claimed, then: refused");
+    expect(screen.getByRole("link", { name: "Open the campaign" })).toHaveAttribute("href", "/campaigns/c3");
+    expect(push).not.toHaveBeenCalled();
   });
 
   it("holds the benchmark, the range and Close while a start is in flight", async () => {

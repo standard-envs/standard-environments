@@ -1,6 +1,7 @@
 "use client";
 
 import { useQueryClient } from "@tanstack/react-query";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
@@ -42,11 +43,12 @@ export function CampaignStart({
   const benchmark = benchmarks.find((row) => row.id === datasetId);
   const taskTotal = benchmark?.taskCount ?? 0;
   const [picked, setPicked] = useState<CampaignRange | null>(null);
+  const [stopped, setStopped] = useState<CampaignRangeError | null>(null);
   // Review finding shown invalid: no dataset in production holds zero tasks (0 of 313 on
   // Oct 31), so this fallback never prices a task that does not exist.
   const range = picked ?? nextOpenRange(NOTHING_HELD, taskTotal, FIRST_RANGE) ?? { first: 1, last: 1 };
 
-  /** Launch the range; a duplicate lands on the open campaign, saying what differs. */
+  /** Launch the range; a duplicate lands on the open campaign, and a part-way stop says why. */
   async function submit(run: SubmitRunGroupInput["run"], key: string) {
     try {
       const { campaignId } = await launchCampaignRange({
@@ -65,7 +67,7 @@ export function CampaignStart({
         router.push(`/campaigns/${cause.campaignId}?duplicate=${cause.differences.join(",")}`);
       } else if (cause instanceof CampaignRangeError) {
         await queryClient.invalidateQueries({ queryKey: campaignKeys.all(devUserId) });
-        router.push(`/campaigns/${cause.campaignId}`);
+        setStopped(cause);
       } else {
         throw cause;
       }
@@ -91,6 +93,7 @@ export function CampaignStart({
             onChange={(event) => {
               setDatasetId(event.target.value);
               setPicked(null);
+              setStopped(null);
             }}
           >
             <option value="">Choose a benchmark…</option>
@@ -103,7 +106,12 @@ export function CampaignStart({
           <CampaignRangeFields range={range} taskTotal={taskTotal} tiles={NOTHING_HELD} onChange={setPicked} />
         ) : null}
       </fieldset>
-      {benchmark ? (
+      {stopped ? (
+        <p role="alert" className="mt-4 font-mono text-[11.5px] text-err">
+          {stopped.message}{" "}
+          <Link href={`/campaigns/${stopped.campaignId}`} className="text-accent hover:underline">Open the campaign</Link>
+        </p>
+      ) : benchmark ? (
         <div className="mt-4">
           <BenchmarkRunLauncher
             key={datasetId}

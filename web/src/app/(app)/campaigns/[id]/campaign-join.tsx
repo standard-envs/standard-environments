@@ -49,9 +49,9 @@ export function CampaignJoin({
   }
 
   /** A claim takes what is open now, so a count from a stored read is checked before spending. */
-  async function confirmCount() {
+  async function currentTiles() {
     const fresh = await fetchCampaignTasks(campaignId);
-    if (openInRange(fresh, range) === open) return;
+    if (openInRange(fresh, range) === open) return fresh;
     await refresh();
     throw new Error("Tasks in this range changed. Check the new count, then launch again.");
   }
@@ -60,14 +60,13 @@ export function CampaignJoin({
   async function giveBack() {
     setGivingBack(true);
     setGiveBackError(null);
-    try {
-      await Promise.all(viewerGroupIds.map((groupId) => cancelRunGroup(groupId)));
-      await refresh();
-    } catch (cause) {
-      setGiveBackError(cause instanceof Error ? cause.message : "Those tasks could not be given back.");
-    } finally {
-      setGivingBack(false);
+    const results = await Promise.allSettled(viewerGroupIds.map((groupId) => cancelRunGroup(groupId)));
+    const refused = results.find((result) => result.status === "rejected");
+    if (refused) {
+      setGiveBackError(refused.reason instanceof Error ? refused.reason.message : "Those tasks could not be given back.");
     }
+    await refresh();
+    setGivingBack(false);
   }
 
   return (
@@ -111,12 +110,12 @@ export function CampaignJoin({
               intent: `join:${campaignId}:${range.first}-${range.last}`,
               notice: PUBLIC_NAME_NOTE,
               submit: async (run, key) => {
-                if (stale) await confirmCount();
+                const current = stale ? await currentTiles() : tiles;
                 try {
                   const result = await launchCampaignRange({
                     target: { campaignId },
                     fromOrdinal: range.first - 1,
-                    toOrdinal: lastOpenOrdinal(tiles, range),
+                    toOrdinal: lastOpenOrdinal(current, range),
                     idempotencyKey: key,
                     run,
                   });
