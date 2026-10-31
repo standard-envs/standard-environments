@@ -35,7 +35,7 @@ it("names each fork's original benchmark", async () => {
 
   const section = await screen.findByRole("region", { name: "Forks" });
   expect(await within(section).findByRole("columnheader", { name: "Benchmark" })).toBeVisible();
-  expect(within(section).getByRole("cell", { name: "acme/suite" })).toBeVisible();
+  expect(within(section).getByRole("cell", { name: "suite" })).toBeVisible();
 });
 
 /** Forks retain paging and selection when the viewport resets for the next page. */

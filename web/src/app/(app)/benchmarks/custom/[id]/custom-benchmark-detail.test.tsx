@@ -363,7 +363,7 @@ it("names each fork's original benchmark beside the task", async () => {
   const headers = within(header.closest("tr")!).getAllByRole("columnheader");
   const column = headers.indexOf(header);
   const row = screen.getByRole("link", { name: /task-1-fork/ }).closest("tr")!;
-  expect(within(row).getAllByRole("cell")[column]).toHaveTextContent("acme/suite");
+  expect(within(row).getAllByRole("cell")[column]).toHaveTextContent(/^suite$/);
   const other = screen.getByRole("link", { name: /task-2-fork/ }).closest("tr")!;
   expect(within(other).getAllByRole("cell")[column]).toHaveTextContent("—");
 });
