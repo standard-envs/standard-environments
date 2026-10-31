@@ -1122,9 +1122,11 @@ the root job's submitter and task count, largest first, named by
 removed user, reads "Imported"; never an email or id).
 
 A round is identified by its model details only (principal decision 2026-10-08). The
-stored document still records each trial's judge, but `round_identity_digest` hashes it
-without `judge` (`evaluation_config.GRADING_KEYS`), so tasks graded by different judges
-fill one round; migration `a7d2c9e4b1f3` re-keyed every stored trial digest and
+stored document still records each trial's judge and credential route, but
+`round_identity_digest` hashes it without either (`evaluation_config.ROUND_EXCLUDED_KEYS`),
+so tasks graded by different judges, or run on an API key and a sign-in, fill one round;
+migrations `a7d2c9e4b1f3` (the judge) and `b8e4f1a7c3d6` (the route, 2026-10-30, which also
+moves `trial_outcomes`) re-keyed every stored trial digest and
 `completed_rounds.config_digest`, dropping a later round that collided with an earlier
 one at the same position for the sweep to register again. An old worker keeps ingesting
 until the deploy lands, so each `round-registry` pass also re-keys trials finished in

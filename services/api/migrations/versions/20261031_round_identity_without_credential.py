@@ -43,6 +43,9 @@ def _digest(document: dict[str, Any], *, with_route: bool) -> str:
 
 def _rekey_rounds(conn: sa.Connection, target_of: dict[Any, str]) -> None:
     """Move each completed round to its target digest by the judge migration's rule."""
+    # Review finding (a dropped round's analyses cascade away) checked on 2026-10-30:
+    # none of production's 8 completed rounds land on a taken position, so nothing is
+    # dropped; two routes filling one position is what this revision exists to allow.
     earlier = run_path(
         str(Path(__file__).with_name("20261008_round_identity_without_judge.py"))
     )

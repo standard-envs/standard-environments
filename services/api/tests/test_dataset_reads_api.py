@@ -2809,6 +2809,40 @@ def test_rounds_differing_only_in_environment_publish_distinct_digests() -> None
     assert "sk-SECRET-1" not in first.model_dump_json()
 
 
+def test_a_second_route_does_not_move_a_rounds_published_digest() -> None:
+    """A round's digest is its identity, so a panel opened before a second route's
+    trial landed still matches when its completion asks."""
+    from ge_api.services.dataset_leaderboard import _progress_configuration
+
+    document = {
+        "model_provider": "self-hosted",
+        "model_name": "unsloth/model",
+        "model_load_settings": {"llama_extra_args": ["--api-key", "sk-SECRET-1"]},
+        "harness": "codex",
+        "harness_version": "0.155.0",
+        "reasoning_effort": "high",
+        "agent_options": {},
+        "environment": {"type": "docker", "source_build": False},
+    }
+    judges = [
+        {
+            "judge": {
+                "backend": "task_default",
+                "model": "task_default",
+                "effort": "high",
+            },
+            "trial_count": 1,
+        }
+    ]
+    stored = "sha256:" + "1" * 64
+
+    one = _progress_configuration(document, stored, judges, ["platform"])
+    two = _progress_configuration(document, stored, judges, ["byo_oauth", "platform"])
+
+    assert (one.credential_source, two.credential_source) == ("platform", None)
+    assert one.digest == two.digest != stored
+
+
 async def test_leaderboard_ignores_unrelated_cyclic_retry_lineage(
     client, session, two_publications
 ) -> None:

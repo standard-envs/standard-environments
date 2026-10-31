@@ -473,11 +473,42 @@ async def test_completion_replays_an_older_source_when_the_newest_ran_on_a_retir
     assert request["run"]["sandbox"]["provider"] == children[0].environment
 
 
-async def test_completion_replays_the_source_on_a_route_the_caller_holds(
-    client, session, users, fake_catalogs
+async def _newest_source_on(
+    session, job, route: CredentialSource, credential: UserCredential | None
 ) -> None:
-    """A round can hold an API key and a sign-in: a caller with only a key completes it
-    from the key's source, though the sign-in's is newer."""
+    """Score `job` as the round's newest source on `route`, bound to `credential`, or
+    platform-paid with no agent credential at all."""
+    await _score(session, job, harness_version="0.155.0", credential_source=route)
+    await session.execute(
+        sa.update(Trial)
+        .where(Trial.job_id == job.job_id)
+        .values(finished_at=datetime(2026, 10, 3, tzinfo=UTC))
+    )
+    agent_row = (
+        JobCredential.job_id == job.job_id,
+        JobCredential.role == CredentialRole.AGENT,
+    )
+    changed = await session.execute(
+        sa.delete(JobCredential).where(*agent_row)
+        if credential is None
+        else sa.update(JobCredential)
+        .where(*agent_row)
+        .values(credential_id=credential.credential_id)
+    )
+    assert changed.rowcount == 1
+    await session.commit()
+
+
+@pytest.mark.parametrize(
+    "newest_route",
+    [CredentialSource.BYO_OAUTH, CredentialSource.PLATFORM],
+    ids=["sign-in", "platform"],
+)
+async def test_completion_replays_the_source_on_a_route_the_caller_holds(
+    client, session, users, fake_catalogs, newest_route
+) -> None:
+    """A round can hold several routes: a caller with only a key completes it on that
+    key from the key's source, though a sign-in's or a platform-paid source is newer."""
     dataset_id, children, _ = await _round_source(
         client, session, fake_catalogs, count=3
     )
@@ -485,28 +516,13 @@ async def test_completion_replays_the_source_on_a_route_the_caller_holds(
     sign_in = _oauth_credential(label="the contributor's sign-in")
     session.add(sign_in)
     await session.flush()
-    await _score(
+    await _newest_source_on(
         session,
         children[1],
-        harness_version="0.155.0",
-        credential_source=CredentialSource.BYO_OAUTH,
+        newest_route,
+        sign_in if newest_route is CredentialSource.BYO_OAUTH else None,
     )
-    await session.execute(
-        sa.update(Trial)
-        .where(Trial.job_id == children[1].job_id)
-        .values(finished_at=datetime(2026, 10, 3, tzinfo=UTC))
-    )
-    bound = await session.execute(
-        sa.update(JobCredential)
-        .where(
-            JobCredential.job_id == children[1].job_id,
-            JobCredential.role == CredentialRole.AGENT,
-        )
-        .values(credential_id=sign_in.credential_id)
-    )
-    assert bound.rowcount == 1
     missing = str(children[2].task_id)
-    await session.commit()
     session.expire_all()  # the children's loaded `credentials` predate the binding
 
     preview = await client.get(_completion_url(dataset_id), headers=as_user(OTHER))

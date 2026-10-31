@@ -1331,11 +1331,13 @@ def _progress_configuration(
     configuration._stored_digest = digest
     if document.get("model_load_settings"):
         # The stored digest is over the argument text, so a guessed list could be
-        # checked against it; publish one over the fields shown instead, plus the
-        # environment, a lane identity that keeps rounds on two lanes apart.
+        # checked against it; publish one over the identity fields shown instead, plus
+        # the environment, a lane identity that keeps rounds on two lanes apart.
         configuration.digest = public_evaluation_configuration_digest(
             {
-                **configuration.model_dump(mode="json", exclude={"digest", "judges"}),
+                **configuration.model_dump(
+                    mode="json", exclude={"digest", "judges", "credential_source"}
+                ),
                 "environment": document["environment"],
             }
         )

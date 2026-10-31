@@ -492,7 +492,7 @@ The progress projection includes the coarse agent and judge credential routes an
 persisted digest a contributor needs to add runs to the round, but no credential
 id or secret. Its agent route is null on every lane when the round's trials ran on more
 than one route, and the panel then names no agent route. A round whose document holds Studio load settings publishes instead a
-digest over the fields it shows (extra arguments as their fingerprint) and its run's
+digest over the identity fields it shows (extra arguments as their fingerprint, no route) and its run's
 environment, a lane identity that keeps rounds on two lanes apart, since the
 persisted digest is over their text and a guessed list could be checked against it;
 the persisted one stays on the server (`stored_digest`) for completion's source lookup.
@@ -547,7 +547,8 @@ produced the round's persisted digest (targets or the persisted model route, age
 env, gateway, lane), pins `harness_versions` to the round's observed CLI version, and
 binds the caller's own usable credential with the source's provider and kind per role. A
 round can hold several agent routes, so the source is the newest job whose agent route the
-caller holds a credential for; holding none, the newest job's refusal names the route to add.
+caller holds a credential for, then the newest platform-paid job; with neither, the newest
+job's refusal names the route to add.
 A gateway run's target is rebuilt from its `job_gateway_routes` model through
 `gateway_selection_id`, the id the launcher sends: its Harbor model name is the gateway's
 wrapped one (`openai/openrouter/...`), which `POST /run-groups` refuses, so until

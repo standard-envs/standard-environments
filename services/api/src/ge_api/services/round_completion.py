@@ -347,8 +347,8 @@ async def _round_gap(
 async def _source_job(
     session: AsyncSession, principal: Principal, config_digest: str
 ) -> JobSubmission:
-    """The newest replayable job that produced this digest, preferring one on an agent
-    route the caller holds, since a round can hold several."""
+    """The newest replayable job that produced this digest: a round can hold several
+    routes, so one the caller holds comes first, then a platform-paid one."""
     produced = (
         Trial.evaluation_config_digest == config_digest,
         JobSubmission.kind == HARBOR_RUN_KIND,
@@ -376,24 +376,24 @@ async def _source_job(
         )
     ).all()
     newest: JobSubmission | None = None
+    platform_paid: JobSubmission | None = None
     for job in jobs:
         try:
             snapshot = execution_snapshot(job)
         except RunGroupRefused:
             continue
         newest = newest or job
+        agent_credential = dict(snapshot.credentials).get(CredentialRole.AGENT)
+        if agent_credential is None:
+            platform_paid = platform_paid or job
+            continue
         try:
-            await _own_credential(
-                session,
-                principal,
-                dict(snapshot.credentials).get(CredentialRole.AGENT),
-                "agent",
-            )
+            await _own_credential(session, principal, agent_credential, "agent")
         except RoundCompletionRefused:
             continue
         return job
     if newest is not None:
-        return newest
+        return platform_paid or newest
     retired = (
         ()
         if jobs
