@@ -138,10 +138,15 @@ def contributor_ref(campaign_id: UUID, user_id: str) -> str:
 
 
 def resolved_setup(
-    snapshot: ExecutionSnapshot, *, provider: str, model: str
+    snapshot: ExecutionSnapshot,
+    *,
+    provider: str,
+    model: str,
+    continues: bool | None,
 ) -> dict[str, Any]:
     """What a launched job resolved to, as a named list: a snapshot also holds
-    credential ids and sandbox fields, so this never subtracts from it."""
+    credential ids and sandbox fields, so this never subtracts from it. *continues* is
+    the launch's override of each task's default, which a snapshot does not carry."""
     harness = snapshot.targets[0][0]
     options = dict(snapshot.agent_kwargs)
     # Review finding shown invalid: sampling and sandbox fields stay out of this lock.
@@ -158,6 +163,7 @@ def resolved_setup(
         "n_attempts": snapshot.n_attempts,
         "judge": {k: v for k, v in snapshot.env if k in _JUDGE_SELECTORS},
         "lane": snapshot.environment,
+        "continue_until_budget": continues,
     }
 
 
@@ -171,6 +177,7 @@ def _picked_setup(run: RunGroupLaunchRequest) -> dict[str, Any]:
         "n_attempts": run.n_attempts,
         "judge": run.env.as_mapping(),
         "lane": run.sandbox.provider,
+        "continue_until_budget": run.continue_until_budget,
     }
 
 
@@ -471,6 +478,7 @@ async def _claim_launch_bind(
             await _launched_snapshot(session, group),
             provider=join.provider,
             model=join.model,
+            continues=join.run.continue_until_budget,
         )
         if locked is not None and (differ := _differences(locked, setup)):
             raise CampaignRefused(

@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
+import pytest
 import sqlalchemy as sa
 from run_groups_api_support import USER
 from test_campaign_cells import (
@@ -457,14 +458,19 @@ async def test_a_campaign_of_two_digests_publishes_nothing(
     assert await _community(session, await _dataset_id(session, started)) is None
 
 
-async def test_a_benchmark_of_two_image_kinds_still_publishes(
-    client, session, users, fake_catalogs
+@pytest.mark.parametrize(
+    "task_fact",
+    [{"source_build": True}, {"continues": True}],
+    ids=("image-kind", "continuation"),
+)
+async def test_a_benchmark_of_two_task_kinds_still_publishes(
+    client, session, users, fake_catalogs, task_fact
 ) -> None:
-    """`source_build` follows each task's image policy, so one setup can hold two
-    digests with nobody having changed it."""
+    """Both values follow the task, so one setup can hold two digests with nobody
+    having changed it."""
     started, jobs = await _campaign(client, session, fake_catalogs, total=2)
     await _land(session, jobs[0], digest=ROUND_DIGEST)
-    await _land(session, jobs[1], digest=OTHER_DIGEST, source_build=True)
+    await _land(session, jobs[1], digest=OTHER_DIGEST, **task_fact)
 
     assert await reconcile_campaigns(session) == 1
 

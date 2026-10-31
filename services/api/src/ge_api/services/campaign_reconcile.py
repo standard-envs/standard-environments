@@ -89,11 +89,14 @@ async def _publish(session: AsyncSession, now: datetime) -> int:
     if not due:
         return 0
     config = Trial.evaluation_config
-    identities: dict[UUID, set[tuple[str, str | None, tuple[str, str, str, str]]]] = {}
+    identities: dict[
+        UUID, set[tuple[str, tuple[str | None, str | None], tuple[str, str, str, str]]]
+    ] = {}
     for (
         campaign_id,
         digest,
         build,
+        continues,
         harness,
         version,
         provider,
@@ -103,6 +106,7 @@ async def _publish(session: AsyncSession, now: datetime) -> int:
             CampaignTask.campaign_id,
             Trial.evaluation_config_digest,
             config["environment"]["source_build"].astext,
+            config["agent_options"]["continue_until_budget"].astext,
             config["harness"].astext,
             config["harness_version"].astext,
             config["model_provider"].astext,
@@ -115,14 +119,14 @@ async def _publish(session: AsyncSession, now: datetime) -> int:
         .distinct()
     ):
         identities.setdefault(campaign_id, set()).add(
-            (digest, build, (harness, version, provider, model_name))
+            (digest, (build, continues), (harness, version, provider, model_name))
         )
     published = 0
     for campaign in due:
         seen = identities.get(campaign.campaign_id, set())
         models = {model for _, _, model in seen}
-        # `source_build` follows each task's image policy, so each kind holds a digest.
-        if len(models) != 1 or len({build for _, build, _ in seen}) != len(seen):
+        # Image kind and continuation follow each task, so each pair holds one digest.
+        if len(models) != 1 or len({kind for _, kind, _ in seen}) != len(seen):
             campaign.publish_error = _NOT_PUBLISHED
             await session.commit()
             continue

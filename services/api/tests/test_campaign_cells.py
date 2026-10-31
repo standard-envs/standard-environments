@@ -63,7 +63,11 @@ async def _campaign(client, session, fake_catalogs, *, tasks=2, attempts=1, tota
     return started, jobs
 
 
-def _evaluated(version: str = HARNESS_VERSION, source_build: bool = False) -> dict:
+def _evaluated(
+    version: str = HARNESS_VERSION,
+    source_build: bool = False,
+    continues: bool = False,
+) -> dict:
     """The stored document of one round's trials, as ingest writes it."""
     return {
         "model_provider": "openai",
@@ -71,7 +75,10 @@ def _evaluated(version: str = HARNESS_VERSION, source_build: bool = False) -> di
         "harness": "codex",
         "harness_version": version,
         "reasoning_effort": "high",
-        "agent_options": {"reasoning_effort": "high"},
+        "agent_options": {
+            "reasoning_effort": "high",
+            **({"continue_until_budget": True} if continues else {}),
+        },
         "credential_source": CredentialSource.BYO_API_KEY.value,
         "environment": {"type": "docker", "source_build": source_build},
         "judge": {
@@ -94,6 +101,7 @@ async def _trial(
     digest: str = ROUND_DIGEST,
     version: str = HARNESS_VERSION,
     source_build: bool = False,
+    continues: bool = False,
 ) -> Trial:
     """One trial of `job` as ingest lands it; `reward` None leaves it ungraded."""
     inventory = await session.get(Job, job.job_id)
@@ -120,7 +128,9 @@ async def _trial(
         agent_name="codex",
         model_name="gpt-5.4-mini",
         model_provider="openai",
-        evaluation_config=_evaluated(version, source_build) if configured else None,
+        evaluation_config=_evaluated(version, source_build, continues)
+        if configured
+        else None,
         evaluation_config_digest=digest if configured else None,
         exception_type=exception,
         submitted_by=job.submitted_by,

@@ -330,7 +330,7 @@ async def recount_campaigns(
 
 async def follow_queued_jobs(session: AsyncSession, job_ids: Collection[UUID]) -> None:
     """The step `drain` runs after its loop, each half in a savepoint of its own: a
-    campaign failure leaves the scores written, and the sweep picks the cell up."""
+    campaign failure leaves the scores written, and the sweep picks a live cell up."""
     if not job_ids:
         return
     try:

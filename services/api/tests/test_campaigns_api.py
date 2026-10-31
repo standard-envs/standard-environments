@@ -64,6 +64,7 @@ SETUP_FIELDS = {
     "n_attempts",
     "judge",
     "lane",
+    "continue_until_budget",
 }
 
 
@@ -227,6 +228,31 @@ async def test_a_start_meeting_one_still_starting_is_told_to_retry(
 
     assert second.status_code == 409, second.text
     assert "try again" in second.json()["detail"]
+
+
+async def test_a_join_choosing_other_continuation_is_refused(
+    client, session, users, fake_catalogs
+) -> None:
+    """A launch can override each task's default, which moves the digest it lands on."""
+    dataset_id, run = await _bench(client, session, fake_catalogs)
+    started = await _start(client, dataset_id, run)
+
+    refused = await client.post(
+        f"/campaigns/{started['campaign_id']}/joins",
+        json=_range(
+            {
+                **await _other_run(client, session, run),
+                "continue_until_budget": True,
+            },
+            2,
+            3,
+            "join",
+        ),
+        headers=as_user(OTHER),
+    )
+
+    assert refused.status_code == 409, refused.text
+    assert "continue_until_budget" in refused.json()["detail"]
 
 
 async def test_a_self_hosted_judge_cannot_start_a_campaign(
