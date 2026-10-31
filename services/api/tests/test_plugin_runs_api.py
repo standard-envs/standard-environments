@@ -349,13 +349,15 @@ async def test_only_admins_save_settings_and_only_on_their_own_credential(
     assert contributor.status_code == 403
     assert borrowed.status_code == 422
     assert [p["plugin"] for p in listed.json()] == [
+        "benchmark-builder",
         "run-analysis",
         "task-qa",
         "trace-to-skill",
     ]
-    assert listed.json()[1]["conversational"] is True
-    assert listed.json()[1]["launch"] == "admins"
-    assert (listed.json()[0]["launch"], listed.json()[0]["clis"]) == (
+    assert listed.json()[0]["conversational"] is True
+    assert listed.json()[2]["conversational"] is True
+    assert listed.json()[2]["launch"] == "admins"
+    assert (listed.json()[1]["launch"], listed.json()[1]["clis"]) == (
         "everyone",
         ONE_SHOT_CLIS,
     )
@@ -1443,7 +1445,10 @@ async def test_a_wildcard_plugin_name_lists_no_other_plugins_runs(
     assert (under.status_code, under.json()) == (200, [])
 
 
-@pytest.mark.parametrize("plugin_name", ["run-analysis", "task-qa", "trace-to-skill"])
+@pytest.mark.parametrize(
+    "plugin_name",
+    ["benchmark-builder", "run-analysis", "task-qa", "trace-to-skill"],
+)
 @pytest.mark.parametrize("harness,provider,kind,secret,model", NATIVE_PICKS)
 async def test_native_plugin_settings_use_its_own_credential(
     client, session, users, plugin_name, harness, provider, kind, secret, model
@@ -1465,7 +1470,9 @@ async def test_native_plugin_settings_use_its_own_credential(
     assert saved.status_code == 200, saved.text
     assert saved.json()["agent"] == harness
     assert saved.json()["clis"] == (
-        CONVERSATION_CLIS if plugin_name == "task-qa" else ONE_SHOT_CLIS
+        CONVERSATION_CLIS
+        if plugin_name in {"benchmark-builder", "task-qa"}
+        else ONE_SHOT_CLIS
     )
     assert saved.json()["picked_model"] == model
 
@@ -1506,6 +1513,7 @@ async def test_grok_build_runs_one_shot_plugins_on_a_grok_sign_in(
         "grok-build cannot run plugins yet; choose codex, antigravity-cli, claude-code",
     )
     assert {row["plugin"]: row["clis"] for row in listed.json()} == {
+        "benchmark-builder": CONVERSATION_CLIS,
         "run-analysis": ONE_SHOT_CLIS,
         "task-qa": CONVERSATION_CLIS,
         "trace-to-skill": ONE_SHOT_CLIS,
@@ -1521,8 +1529,10 @@ async def test_conversational_settings_refuse_missing_adapter(
     monkeypatch.delitem(CONVERSATION_HARNESSES, "claude-code")
     credential = await _credential(client, provider="anthropic", secret=ANTHROPIC_KEY)
     listed = await client.get("/settings/plugins", headers=as_user(ADMIN))
-    assert listed.json()[0]["clis"] == ONE_SHOT_CLIS
-    assert listed.json()[1]["clis"] == ["codex", "antigravity-cli"]
+    clis = {row["plugin"]: row["clis"] for row in listed.json()}
+    assert clis["run-analysis"] == ONE_SHOT_CLIS
+    assert clis["task-qa"] == ["codex", "antigravity-cli"]
+    assert clis["benchmark-builder"] == clis["task-qa"]
     saved = await client.put(
         "/settings/plugins/task-qa",
         json={
