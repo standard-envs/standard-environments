@@ -1,0 +1,38 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/campaigns-followups"
+  at: "2026-10-31T22:07:17Z"
+  kind: reread
+  status: pass
+  method: "Read the Rules section against _refuse_unsupported and _claim in services/campaigns.py, campaign_regrade_refusal in services/jobs.py, judgeConfigurationRefusal in web/src/data/run-setup.ts and launchCampaignRange in web/src/data/campaigns-client.ts."
+  details: "Adds the named judge rule, the join cap replacing the stale reread, and the regrade lock on judge and lane."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/campaigns-followups"
+  at: "2026-10-31T22:07:18Z"
+  kind: reread
+  status: pass
+  method: "Read the Campaign contributions section against _refuse_unsupported, _claim and campaign_regrade_refusal."
+  details: "Names judge_model_unnamed, max_tasks and the regrade refusal."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/campaigns-followups"
+  at: "2026-10-31T22:07:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for CLI default and task_default: the text near line 543 describes the recorded judge fields and stays true, since evaluation_config refuses the same input through a helper with no change in behaviour. Did not re-read the rest of the note."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/campaigns-followups"
+  at: "2026-10-31T22:07:21Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for judge_selector, judgeSelector and CLI default model: none appear. The diff removes the unused judgeSelector field from the web catalog type and its test fixtures. Did not re-read the note."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/campaigns-followups"
+  at: "2026-10-31T22:07:22Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for judge_selector, judgeSelector and CLI default model: none appear. The diff removes the unused judgeSelector field from the web catalog type. Did not re-read the note."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/campaigns-followups"
+  at: "2026-10-31T22:07:23Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for judge_selector, judgeSelector and CLI default model: none appear. The diff removes the unused judgeSelector field from the web catalog type. Did not re-read the note."
