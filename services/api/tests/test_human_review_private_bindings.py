@@ -205,7 +205,7 @@ async def test_historical_binding_stays_private_in_reads_exports_and_replay(
     api_app,
     tmp_path,
 ):
-    """History and replay hide certificates while stored reviews stay unchanged."""
+    """History hides certificates and links saved decisions to old exports."""
     api_app.state.review_request_sessions = use_review_request_sessions(
         api_app, session
     )
@@ -234,20 +234,37 @@ async def test_historical_binding_stays_private_in_reads_exports_and_replay(
     await session.close()
     monkeypatch.setattr(artifacts, "POLICY_VERSION", artifacts.POLICY_VERSION + "-next")
     query = "?collection_id=" + opened["collection_id"]
-    historical = await client.get(path + query, headers=as_user(OWNER))
+    current = await client.get(path, headers=as_user(OWNER))
+    assert current.status_code == 200
+    assert current.json()["state"] == "awaiting_preparation"
+    assert current.json()["previously_revealed"] is True
+    history = await client.get(path + "/history", headers=as_user(OWNER))
+    assert history.status_code == 200
+    assert history.headers["cache-control"] == "private, no-store"
+    historical = next(
+        row
+        for row in history.json()["presentations"]
+        if row["collection_id"] == opened["collection_id"]
+    )
+    assert historical["presentation_id"] == opened["presentation_id"]
+    assert historical["is_current_policy"] is False
+    assert historical["decision"] == saved.json()["decision"]
     exported = await client.get(path + "/export" + query, headers=as_user(OWNER))
-    assert historical.status_code == exported.status_code == 200
-    assert historical.json()["is_current_policy"] is False
-    assert exported.json()["presentation"] == historical.json()
+    assert exported.status_code == 200
+    historical_presentation = exported.json()["presentation"]
+    assert historical_presentation["is_current_policy"] is False
+    assert historical_presentation["collection_id"] == opened["collection_id"]
+    assert historical_presentation["presentation_id"] == opened["presentation_id"]
+    assert historical_presentation["decision"] == saved.json()["decision"]
+    assert historical_presentation["candidates"] == saved.json()["candidates"]
+    assert all(
+        candidate["identity"]["evidence"]["files"]
+        for candidate in historical_presentation["candidates"]
+    )
     expected = scrubber_for_materials(state["materials"])[1]
-    for response in (saved, replay, historical, exported):
+    for response in (saved, replay, history, exported):
         assert expected not in response.text
         assert '"scrub_context"' not in response.text
-        public = response.json().get("presentation", response.json())
-        assert all(
-            candidate["identity"]["evidence"]["files"]
-            for candidate in public["candidates"]
-        )
     assert await renewal._frozen(session, opened["collection_id"]) == frozen
 
 
