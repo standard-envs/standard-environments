@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from urllib.parse import urlencode
 from uuid import UUID, uuid4
 
@@ -1774,6 +1775,7 @@ async def _held_by_campaign(
     status: str = "open",
     state: str = "claimed",
     model: str = "gpt-5.4-mini",
+    effort: str | None = "high",
 ) -> None:
     """A campaign on this benchmark holding `task_id` in `state`."""
     campaign = Campaign(
@@ -1785,7 +1787,7 @@ async def _held_by_campaign(
         harness_version="0.155.0",
         provider="openai",
         model=model,
-        reasoning_effort="high",
+        reasoning_effort=effort,
         task_total=2,
         config_digest=digest,
     )
@@ -1837,6 +1839,29 @@ async def test_a_campaign_with_no_score_yet_matches_on_its_setup(
     preview = await client.get(_completion_url(dataset_id), headers=as_user(OTHER))
 
     assert preview.status_code == 409, preview.text
+
+
+async def test_a_campaign_with_no_effort_matches_a_provider_default_round(
+    client, session, users, fake_catalogs
+) -> None:
+    """A launch with no effort locks null, and its round's document says the default."""
+    from ge_api.services.round_completion import _tasks_in_campaigns
+
+    dataset_id, children, _ = await _round_source(client, session, fake_catalogs)
+    await _held_by_campaign(
+        session, dataset_id, children[1].task_id, digest=None, effort=None
+    )
+    configuration = SimpleNamespace(
+        stored_digest=ROUND_DIGEST,
+        harness="codex",
+        harness_version="0.155.0",
+        reasoning_effort="provider_default",
+        model_name="gpt-5.4-mini",
+    )
+
+    held = await _tasks_in_campaigns(session, dataset_id, configuration)
+
+    assert held == {children[1].task_id}
 
 
 @pytest.mark.parametrize(

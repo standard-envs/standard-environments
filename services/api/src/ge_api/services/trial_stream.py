@@ -22,7 +22,7 @@ from ge_api.db.tables import (
     ValidityGateRun,
 )
 from ge_api.services.authoring import AuthoringNotFound, get_draft
-from ge_api.services.benchmark_access import campaign_job, shared_job
+from ge_api.services.benchmark_access import shared_job
 from ge_api.services.job_logs import (
     REMOTE_PHASE_LANES,
     credential_scrubber,
@@ -49,7 +49,7 @@ from ge_api.services.trial_artifacts import (
     resolve_job_trial,
 )
 from ge_api.services.trial_projection import viewer_owns
-from ge_api.services.visibility import private_job, trial_evidence_allowed
+from ge_api.services.visibility import campaign_job, private_job, trial_evidence_allowed
 from ge_core.gcp_batch.objects import NamedObjectStore
 from ge_core.harbor.attempt_outcome import ATTEMPT_FAILURE_KEY, ATTEMPT_OUTCOME_KEY
 from ge_core.live_relay import LiveRelayReader

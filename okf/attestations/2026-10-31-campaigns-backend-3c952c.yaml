@@ -67,3 +67,30 @@
   status: pass
   method: "Read the trial stream route paragraph against _may_read_job_stream in services/trial_stream.py. Rest of the note not re-read."
   details: "States that the stream of a job a campaign board links to opens to every signed-in user."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/campaigns-backend"
+  at: "2026-10-31T07:49:42Z"
+  kind: reread
+  status: pass
+  method: "Read the Campaign contributions section against campaign_job and campaign_readable in services/visibility.py, _readable_job in routers/jobs.py and _may_read_job_stream in services/trial_stream.py. The rest of the note was not re-read."
+  details: "The campaign job grant now follows the board's own read rule, and the section says so."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/campaigns-backend"
+  at: "2026-10-31T07:49:43Z"
+  kind: reread
+  status: pass
+  method: "Read the sharing and grants paragraphs against campaign_job in services/visibility.py. The rest of the note was not re-read."
+  details: "Names campaign_job as the one job grant outside benchmark sharing and points at its rule in run-submission.md."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/campaigns-backend"
+  at: "2026-10-31T07:49:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because visibility.py gained campaign_readable and campaign_job. Searched the note for visibility.py, public_task_clause, job_evidence_allowed, private_job and campaign; no sentence it holds depends on the two new predicates, and no existing predicate changed. The rest of the note was not read."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/campaigns-backend"
+  at: "2026-10-31T07:53:43Z"
+  kind: reread
+  status: pass
+  method: "Read the bootstrap contract paragraph against db/schema_revision.py. The rest of the note was not re-read."
+  details: "Names ALEMBIC_HEAD instead of a stale head hash."

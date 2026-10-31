@@ -430,6 +430,38 @@ async def test_a_cancelled_job_with_no_trial_returns_the_task(
     assert (first.state, first.last_failure) == ("open", "cancelled")
 
 
+async def test_a_score_after_a_return_clears_the_last_failure(
+    client, session, users, fake_catalogs
+) -> None:
+    """The label says why a task last came back, so the next score clears it."""
+    dataset_id, run = await _bench(client, session, fake_catalogs)
+    started = await _start(client, dataset_id, run)
+    [cell, _] = await _cells(session, started["campaign_id"])
+    await _finish(
+        session, await session.get(JobSubmission, cell.job_id), RunStatus.CANCELLED
+    )
+    joined = await client.post(
+        f"/campaigns/{started['campaign_id']}/joins",
+        json=_range(await _other_run(client, session, run), 0, 0, "join"),
+        headers=as_user(OTHER),
+    )
+    assert joined.status_code == 202, joined.text
+    [held, _] = await _cells(session, started["campaign_id"])
+    assert held.last_failure == "cancelled"
+
+    await _land(session, await session.get(JobSubmission, held.job_id), reward=0.5)
+
+    [first, _] = await _cells(session, started["campaign_id"])
+    assert (first.state, first.last_failure) == ("finished", None)
+
+
+async def test_any_number_of_cells_fits_one_read(session) -> None:
+    """A sweep over a whole benchmark stays under asyncpg's bind limit."""
+    pairs = [(uuid4(), uuid4()) for _ in range(8_200)]
+
+    assert await campaign_cells._attempts(session, pairs) == {}
+
+
 async def test_a_failed_job_with_no_trial_returns_the_task(
     client, session, users, fake_catalogs
 ) -> None:

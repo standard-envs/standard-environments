@@ -53,7 +53,7 @@ from ge_api.services.run_groups import (
     execution_snapshot,
     request_group_cancel,
 )
-from ge_api.services.visibility import public_task_clause
+from ge_api.services.visibility import campaign_readable, public_task_clause
 from ge_core.harbor.launch_options import provider_row_for_harness
 from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.models.model_shapes import is_self_hosted_alias, is_self_hosted_model
@@ -610,8 +610,12 @@ async def join_campaign(
 ) -> CampaignJoinRead:
     """Claim what is open in a range and launch it on the caller's credential, refusing
     anything that would not fill the same round."""
-    campaign = await session.get(Campaign, campaign_id)
-    if campaign is None or campaign.status == "starting":
+    campaign = await session.scalar(
+        sa.select(Campaign).where(
+            Campaign.campaign_id == campaign_id, campaign_readable()
+        )
+    )
+    if campaign is None:
         raise CampaignNotFound(f"no campaign {campaign_id}")
     join = _Join(
         campaign_id=campaign_id,
@@ -720,18 +724,6 @@ def _read(
             ),
         }
     )
-
-
-def campaign_readable() -> sa.ColumnElement[bool]:
-    """What any signed-in viewer reads, by REST or the replica: a started campaign on a
-    benchmark whose members are all still public."""
-    hidden_member = sa.exists().where(
-        CanonicalDatasetTask.dataset_id == Campaign.dataset_id,
-        Task.task_id == CanonicalDatasetTask.task_id,
-        Task.digest == CanonicalDatasetTask.task_digest,
-        ~public_task_clause(),
-    )
-    return sa.and_(Campaign.status != "starting", ~hidden_member.correlate(Campaign))
 
 
 async def list_campaigns(

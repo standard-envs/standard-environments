@@ -1003,6 +1003,51 @@ async def test_a_board_opens_a_running_task_to_any_signed_in_user(
     assert (await _may_read_job_stream(session, stranger, job, None, "trial-0"))[0]
 
 
+async def test_a_board_that_closes_takes_its_job_grant_with_it(
+    client, session, users, fake_catalogs
+) -> None:
+    """A member gone private ends the board, and with it the read of its jobs."""
+    dataset_id, run = await _bench(client, session, fake_catalogs)
+    started = await _start(client, dataset_id, run)
+    cell = (await _cells(session, started["campaign_id"]))[0]
+    job = await session.get(JobSubmission, cell.job_id)
+    await session.execute(
+        sa.update(Task)
+        .where(Task.task_id == cell.task_id)
+        .values(visibility=TaskVisibility.PRIVATE)
+    )
+    await session.commit()
+    stranger = Principal(user_id=OTHER, role=Role.CONTRIBUTOR)
+
+    read = await client.get(f"/jobs/{cell.job_id}", headers=as_user(OTHER))
+
+    assert read.status_code == 404
+    assert not (await _may_read_job_stream(session, stranger, job, None, "trial-0"))[0]
+
+
+async def test_a_board_that_closes_takes_no_more_joins(
+    client, session, users, fake_catalogs
+) -> None:
+    """A join passes the board's own read rule, so a hidden campaign answers 404."""
+    dataset_id, run = await _bench(client, session, fake_catalogs, count=3)
+    started = await _start(client, dataset_id, run, last=0)
+    [cell] = await _cells(session, started["campaign_id"])
+    await session.execute(
+        sa.update(Task)
+        .where(Task.task_id == cell.task_id)
+        .values(visibility=TaskVisibility.PRIVATE)
+    )
+    await session.commit()
+
+    joined = await client.post(
+        f"/campaigns/{started['campaign_id']}/joins",
+        json=_range(await _other_run(client, session, run), 1, 1, "join"),
+        headers=as_user(OTHER),
+    )
+
+    assert joined.status_code == 404, joined.text
+
+
 async def test_a_job_outside_a_campaign_stays_with_its_owner(
     client, session, users, fake_catalogs
 ) -> None:

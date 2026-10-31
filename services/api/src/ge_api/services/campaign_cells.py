@@ -40,6 +40,7 @@ CELL_COLUMNS = (
     CampaignTask.trial_id,
     CampaignTask.reward,
     CampaignTask.finished_at,
+    CampaignTask.last_failure,
     RunGroup.n_attempts,
 )
 
@@ -59,10 +60,12 @@ class _Attempts:
 
 
 def _pairs_clause(pairs: Sequence[tuple[UUID, UUID]]) -> sa.ColumnElement[bool]:
-    """Executions of these (group, task) pairs."""
+    """Executions of these (group, task) pairs, as two array binds of any size."""
+    groups = uuid_array(group for group, _ in pairs)
+    tasks = uuid_array(task for _, task in pairs)
     return sa.tuple_(
         RunGroupAttemptExecution.group_id, RunGroupAttemptExecution.task_id
-    ).in_(pairs)
+    ).in_(sa.select(sa.func.unnest(groups), sa.func.unnest(tasks)))
 
 
 async def _attempts(

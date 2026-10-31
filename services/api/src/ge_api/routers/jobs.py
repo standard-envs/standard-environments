@@ -55,7 +55,7 @@ from ge_api.schemas import (
     JobSubmissionRead,
     JobSubmitRequest,
 )
-from ge_api.services.benchmark_access import campaign_job, shared_job
+from ge_api.services.benchmark_access import shared_job
 from ge_api.services.continuation import read_task_continuation
 from ge_api.services.credentials import (
     CredentialForbidden,
@@ -94,7 +94,11 @@ from ge_api.services.skill_overlays import (
     SkillOverlayNotFound,
     launch_overlay_record,
 )
-from ge_api.services.visibility import job_evidence_allowed, runnable_to
+from ge_api.services.visibility import (
+    campaign_job,
+    job_evidence_allowed,
+    runnable_to,
+)
 from ge_core.lanes import VM_LANES
 from ge_core.models.job_env import (
     refused_job_env_selector_names,
@@ -498,6 +502,9 @@ async def get_job(
     principal: CurrentUser, session: DbSession, live_relays: LiveRelays, job_id: UUID
 ) -> JobSubmissionRead:
     """Poll readable job evidence, keeping operational fields with its owner/admin."""
+    # Review finding shown invalid: a campaign job's `submitted_by` is no new exposure.
+    # `run_read` shows it on every public run row by the principal's 2026-08-27 ruling,
+    # and a campaign's tasks are public; `contributor_ref` keeps it off the tile only.
     job = await _readable_job(session, principal, job_id, board=True)
     return await _read(session, job, principal, live_relay_store=live_relays)
 

@@ -43,6 +43,7 @@ from ge_api.schemas import (
 )
 from ge_api.services.agents import gateway_selection_id
 from ge_api.services.dataset_leaderboard import dataset_leaderboard
+from ge_api.services.evaluation_config import PROVIDER_DEFAULT
 from ge_api.services.harness_releases import freeze_launch_versions
 from ge_api.services.jobs import (
     grading_evidence_refusal,
@@ -728,7 +729,7 @@ async def _tasks_in_campaigns(
         if digest == configuration.stored_digest
         or (
             digest is None
-            and (harness, version, effort)
+            and (harness, version, effort or PROVIDER_DEFAULT)
             == (
                 configuration.harness,
                 configuration.harness_version,

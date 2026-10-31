@@ -12,6 +12,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session, aliased
 
 from ge_api.db.tables import (
+    Campaign,
+    CampaignTask,
+    CanonicalDatasetTask,
     DraftRevisionRun,
     JobSubmission,
     RunGroup,
@@ -189,6 +192,27 @@ def public_task_clause() -> sa.ColumnElement[bool]:
             Task.visibility == TaskVisibility.LISTED,
             Task.state == ReviewState.ACCEPTED,
         ),
+    )
+
+
+def campaign_readable() -> sa.ColumnElement[bool]:
+    """What any signed-in viewer reads, by REST or the replica: a started campaign on a
+    benchmark whose members are all still public."""
+    hidden_member = sa.exists().where(
+        CanonicalDatasetTask.dataset_id == Campaign.dataset_id,
+        Task.task_id == CanonicalDatasetTask.task_id,
+        Task.digest == CanonicalDatasetTask.task_digest,
+        ~public_task_clause(),
+    )
+    return sa.and_(Campaign.status != "starting", ~hidden_member.correlate(Campaign))
+
+
+def campaign_job(job_id: Any) -> sa.ColumnElement[bool]:
+    """A job a readable campaign's board links to, open to every signed-in user."""
+    return sa.exists().where(
+        CampaignTask.job_id == job_id,
+        Campaign.campaign_id == CampaignTask.campaign_id,
+        campaign_readable(),
     )
 
 

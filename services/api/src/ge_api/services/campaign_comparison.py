@@ -1,5 +1,5 @@
 """What a campaign's board compares against: every other round identity on its
-benchmark, per task. The browser ranks them against the live cells, so this reads once."""
+benchmark, per task. The browser ranks them against live cells, so this reads once."""
 
 from __future__ import annotations
 
@@ -15,9 +15,10 @@ from ge_api.db.tables import (
     TrialOutcome,
 )
 from ge_api.schemas import CampaignComparisonRead, CampaignComparisonRow
-from ge_api.services.campaigns import CampaignNotFound, campaign_readable
+from ge_api.services.campaigns import CampaignNotFound
 from ge_api.services.dataset_leaderboard import community_scope, eligible_round_trials
 from ge_api.services.run_group_membership import group_job_membership
+from ge_api.services.visibility import campaign_readable
 
 
 async def read_campaign_comparison(

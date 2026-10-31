@@ -34,13 +34,12 @@ from ge_api.services.analyze_stats import (
     start_marked_pages,
     zero_readable_boards,
 )
-from ge_api.services.campaigns import campaign_readable
 from ge_api.services.custom_benchmarks import CustomBenchmarkNotFound, load_owned
 from ge_api.services.run_groups import _evidence_readable_group_ids
 from ge_api.services.run_visibility import job_visible_to
 from ge_api.services.stored_leaderboard import PageRequest, allowed_page_ids
 from ge_api.services.task_access import visible_to
-from ge_api.services.visibility import trial_readable_to
+from ge_api.services.visibility import campaign_readable, trial_readable_to
 from ge_api.settings import ApiSettings
 from ge_core.ports.identity import Principal
 

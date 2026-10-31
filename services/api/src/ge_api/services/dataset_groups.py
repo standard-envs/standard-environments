@@ -344,7 +344,8 @@ async def _community_row(
         if row.system_key == COMMUNITY_KEY:
             return row
     for row in rows:
-        if str(row.definition.get("name", "")).strip().casefold() == "community":
+        name = str(row.definition.get("name", ""))
+        if name.strip().casefold() == COMMUNITY_NAME.casefold():
             row.system_key = COMMUNITY_KEY
             return row
     return None
