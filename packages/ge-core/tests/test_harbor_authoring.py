@@ -11,6 +11,7 @@ from ge_core.harbor.authoring import (
 )
 from ge_core.harbor.authoring_paths import AuthoringPathError, editable_authoring_path
 from ge_core.harbor.authoring_schema import task_authoring_schema
+from ge_core.human_review import resolve_human_review
 
 SOURCE = """schema_version = "1.4"
 # preserved comment
@@ -115,6 +116,41 @@ def test_compile_rejects_invalid_recognized_human_review_metadata() -> None:
     source = SOURCE + "\n[metadata.ge]\nhuman_review_enabled = 1\n"
     with pytest.raises(AuthoringCompileError, match="human_review_enabled"):
         compile_task_toml(source, [])
+
+
+@pytest.mark.parametrize(
+    "operations",
+    [[], [ConfigOperation("set", ("environment", "cpus"), 4)]],
+    ids=["instruction-only", "config-edit"],
+)
+def test_compile_preserves_enablement_requiring_repository_defaults(
+    operations: list[ConfigOperation],
+) -> None:
+    """Draft edits preserve repository-dependent metadata for contextual resolution."""
+    source = SOURCE + "\n[metadata.ge]\nhuman_review_enabled = true\n"
+    result = compile_task_toml(source, operations)
+
+    assert result.config["metadata"] == {"ge": {"human_review_enabled": True}}
+    assert "metadata.human_review" not in result.task_toml
+    with pytest.raises(ValueError, match="requires a human review descriptor"):
+        resolve_human_review(result.config)
+
+
+@pytest.mark.parametrize(
+    "declaration",
+    [
+        '[metadata.ge]\nhuman_review_enabled = "true"\n',
+        '[metadata.ge]\nmachine_result_role = "unknown"\n',
+        "[metadata.human_review]\nversion = 88\n",
+    ],
+    ids=["nonboolean-enablement", "invalid-role", "invalid-inline-descriptor"],
+)
+def test_compile_deferred_defaults_still_reject_invalid_declarations(
+    declaration: str,
+) -> None:
+    """Deferring repository context does not defer self-contained validation."""
+    with pytest.raises(AuthoringCompileError, match="human review contract"):
+        compile_task_toml(SOURCE + "\n" + declaration, [])
 
 
 def test_authoring_path_policy() -> None:

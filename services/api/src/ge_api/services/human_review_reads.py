@@ -59,6 +59,21 @@ from ge_core.ports.storage import ObjectStorage
 from ge_core.scrubber import scrub_structure
 
 
+async def _metadata_result(
+    session: AsyncSession, result: HumanReviewRead, *, prepared: bool
+) -> HumanReviewRead:
+    """Close external metadata reads while preserving internal callers' pending writes."""
+    from ge_api.services.human_review_contract import ReviewArtifactError
+    from ge_api.services.human_review_credentials import release_review_session
+
+    if not prepared:
+        try:
+            await release_review_session(session)
+        except ReviewArtifactError as exc:
+            raise HumanReviewConflict(str(exc)) from None
+    return result
+
+
 async def read_human_review(
     session: AsyncSession,
     principal: Principal,
@@ -96,7 +111,7 @@ async def read_human_review(
     )
     if collection is None:
         task, rows, _, _ = await _inventory(session, group, task_id)
-        return HumanReviewRead(
+        result = HumanReviewRead(
             group_id=group_id,
             task_id=task_id,
             state="awaiting_preparation"
@@ -108,6 +123,9 @@ async def read_human_review(
             can_review=writable,
             renderer_policy_version=renderer_policy_version(),
             previously_revealed=bool(previously_revealed),
+        )
+        return await _metadata_result(
+            session, result, prepared=_scrub_contexts is not None
         )
     samples = await _samples(session, collection.collection_id)
     await _samples_allowed(session, principal, samples)
@@ -148,7 +166,9 @@ async def read_human_review(
         can_review=writable,
     )
     if presentation is None:
-        return result
+        return await _metadata_result(
+            session, result, prepared=_scrub_contexts is not None
+        )
     result.presentation_id = presentation.presentation_id
     result.revision = presentation.revision
     result.revealed = presentation.revealed_at is not None
@@ -179,7 +199,7 @@ async def read_human_review(
             HumanReviewDecision, (presentation.presentation_id, presentation.revision)
         )
         result.decision = HumanReviewDecisionRead.model_validate(decision)
-    return result
+    return await _metadata_result(session, result, prepared=_scrub_contexts is not None)
 
 
 def _identity(sample: HumanReviewSample) -> dict[str, Any]:
@@ -338,15 +358,23 @@ async def read_human_review_document(
 
     if document not in {"original", "revised", "redline", "evidence"}:
         raise HumanReviewNotFound("no review document")
-    reference = await _document_reference(
-        session, principal, group_id, task_id, candidate_id, document, secrets=secrets
-    )
+    await _authorize(session, principal, group_id, task_id)
     await session.close()
     async with read_reservation(session, principal.user_id) as admitted:
         if not admitted:
             raise HumanReviewConflict(
                 "review document read capacity is occupied; retry"
             )
+        reference = await _document_reference(
+            session,
+            principal,
+            group_id,
+            task_id,
+            candidate_id,
+            document,
+            secrets=secrets,
+        )
+        await session.close()
         with json_spool(data_dir) as handle:
 
             def consume(payload: dict[str, Any]) -> int:
@@ -480,7 +508,7 @@ async def export_human_review(
                 ),
             )
         )
-    return dict(
+    result = dict(
         version=1,
         reviewer_id=principal.user_id,
         collection_id=str(collection.collection_id),
@@ -501,6 +529,11 @@ async def export_human_review(
             for row in revisions
         ],
     )
+
+    from ge_api.services.human_review_credentials import release_review_session
+
+    await release_review_session(session)
+    return result
 
 
 async def read_human_review_history(

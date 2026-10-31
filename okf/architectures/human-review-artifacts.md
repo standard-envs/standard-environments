@@ -16,6 +16,9 @@ covers:
   - "services/api/src/ge_api/services/human_review_contract.py"
   - "services/api/src/ge_api/services/human_review_json.py"
   - "services/api/src/ge_api/services/human_review_credentials.py"
+  - "services/api/src/ge_api/services/human_review_admission.py"
+  - "services/api/src/ge_api/services/human_review_access.py"
+  - "services/api/src/ge_api/services/human_review_reads.py"
   - "services/api/tests/test_human_review_artifacts.py"
   - "services/api/tests/test_human_review_renderer.py"
   - "services/api/tests/test_human_review_assets.py"
@@ -25,6 +28,8 @@ covers:
   - "services/api/tests/test_human_review_credential_security.py"
   - "services/api/tests/test_human_review_credential_renewal.py"
   - "services/api/tests/test_human_review_common_original.py"
+  - "services/api/tests/test_human_review_metadata_io.py"
+  - "services/api/tests/test_human_review_open_serialization.py"
 ---
 
 `prepare_trial_review_artifacts` uses the existing trial authorization and retained-tree
@@ -165,6 +170,19 @@ disconnect, timeout and repeated cancellation drain owned work before releasing
 resources. Binding, policy, reveal state, source grants and canonical credential context
 are rechecked after encoding. Final locked checks read metadata only; no vault or CAS
 access occurs under those locks. The request transaction closes before delivery.
+
+Metadata and export reads resolve all sample credential contexts under the same
+four-global/one-principal review budget. Nested context work may reuse only the
+existing reservation's actor, request session and asyncio task; an unrelated task
+or actor must obtain separate capacity. Overlapping vault reads can refuse with 409.
+A review-only secret reader closes the read-phase session before each canonical
+vault get, drains that get through cancellation, and retains the existing scrubber,
+lineage, ACL and generation rechecks. These read phases precede mutation; pending
+ORM changes refuse rather than being discarded. Prepared-context projections in
+open/save/preparation retain their caller's write transaction for its final commit.
+External metadata and export projections close their final read transaction before
+returning. Document reads acquire their retained delivery reservation before the
+first credential-context lookup and keep it through encoding and outer sends.
 
 Current runs keep no per-run key copies. Review preparation resolves current credential
 material from the vault. API and worker callers supply their existing secret store;

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from contextlib import AbstractAsyncContextManager, nullcontext
 from typing import Any
 from uuid import UUID
 
@@ -291,51 +292,64 @@ async def _sample_scrub_contexts(
     from ge_api.services.human_review_contract import ReviewArtifactError
     from ge_api.services.human_review_credentials import (
         load_review_scrub_context,
+        review_scrub_reservation,
         validate_review_scrub_context,
     )
 
-    contexts = {}
-    for sample in samples:
-        try:
-            if prepared is None:
-                if require_binding:
-                    context = await validate_review_scrub_context(
-                        session,
-                        secrets,
-                        sample.job_id,
-                        sample.trial_id,
-                        sample.evidence.get("scrub_context"),
-                        principal=principal,
-                    )
-                else:
-                    context = await load_review_scrub_context(
-                        session,
-                        secrets,
-                        sample.job_id,
-                        trial_id=sample.trial_id,
-                        principal=principal,
-                    )
-            else:
-                context = prepared.get(sample.sample_id)
-                if context is None:
-                    context = next(
-                        (
-                            value
-                            for value in prepared.values()
-                            if value.matches_trial(sample.trial_id, sample.job_id)
-                        ),
-                        None,
-                    )
-                if (
-                    context is None
-                    or not context.matches_trial(sample.trial_id, sample.job_id)
-                    or context.binding() != sample.evidence.get("scrub_context")
-                ):
-                    raise HumanReviewConflict("review credential binding changed")
-            contexts[sample.sample_id] = context
-        except ReviewArtifactError as exc:
-            raise HumanReviewConflict(str(exc)) from None
-    return contexts
+    reservation: AbstractAsyncContextManager[None] = nullcontext()
+    if prepared is None and samples:
+        reservation = review_scrub_reservation(session, principal)
+    try:
+        async with reservation:
+            contexts = {}
+            for sample in samples:
+                try:
+                    if prepared is None:
+                        if require_binding:
+                            context = await validate_review_scrub_context(
+                                session,
+                                secrets,
+                                sample.job_id,
+                                sample.trial_id,
+                                sample.evidence.get("scrub_context"),
+                                principal=principal,
+                            )
+                        else:
+                            context = await load_review_scrub_context(
+                                session,
+                                secrets,
+                                sample.job_id,
+                                trial_id=sample.trial_id,
+                                principal=principal,
+                            )
+                    else:
+                        context = prepared.get(sample.sample_id)
+                        if context is None:
+                            context = next(
+                                (
+                                    value
+                                    for value in prepared.values()
+                                    if value.matches_trial(
+                                        sample.trial_id, sample.job_id
+                                    )
+                                ),
+                                None,
+                            )
+                        if (
+                            context is None
+                            or not context.matches_trial(sample.trial_id, sample.job_id)
+                            or context.binding() != sample.evidence.get("scrub_context")
+                        ):
+                            raise HumanReviewConflict(
+                                "review credential binding changed"
+                            )
+                    contexts[sample.sample_id] = context
+                except ReviewArtifactError as exc:
+                    raise HumanReviewConflict(str(exc)) from None
+            return contexts
+
+    except ReviewArtifactError as exc:
+        raise HumanReviewConflict(str(exc)) from None
 
 
 async def _check_scrub_revisions(

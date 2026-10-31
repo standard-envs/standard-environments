@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
@@ -172,6 +175,64 @@ async def _contributing_jobs(
         ) from None
 
 
+async def release_review_session(session: AsyncSession) -> None:
+    """Close a read phase after refusing pending ORM mutations."""
+    if session.new or session.dirty or session.deleted:
+        raise ReviewArtifactError(
+            "changed_credentials",
+            "Review credential reads require committed source metadata",
+        )
+    await session.close()
+
+
+@asynccontextmanager
+async def review_scrub_reservation(
+    session: AsyncSession, principal: Principal
+) -> AsyncIterator[None]:
+    """Charge vault reads once to their retained actor/session/task review owner."""
+    from ge_api.services.human_review_admission import owns_review_reservation
+    from ge_api.services.human_review_read_admission import read_reservation
+
+    if owns_review_reservation(session, principal.user_id):
+        yield
+        return
+    await release_review_session(session)
+    async with read_reservation(session, principal.user_id) as admitted:
+        if not admitted:
+            raise ReviewArtifactError(
+                "resource_limit", "Review credential read capacity is occupied; retry"
+            )
+        yield
+
+
+class _ReviewSecretReader:
+    """Keep canonical credential policy while releasing sessions for actual vault I/O."""
+
+    def __init__(self, session: AsyncSession, store: SecretStore) -> None:
+        """Retain only the existing session and caller-provided secret port."""
+        self.session = session
+        self.store = store
+
+    async def get(self, ref: str) -> str:
+        """Drain one admitted vault lookup with no request transaction or locks."""
+        from ge_api.services.async_owned_work import complete_owned_work
+
+        await release_review_session(self.session)
+        return await complete_owned_work(asyncio.create_task(self.store.get(ref)))
+
+    async def put(self, secret: str) -> str:
+        """Refuse mutations through the review-only credential reader."""
+        raise ReviewArtifactError(
+            "unavailable_credentials", "Review credential access is read-only"
+        )
+
+    async def delete(self, ref: str) -> None:
+        """Refuse mutations through the review-only credential reader."""
+        raise ReviewArtifactError(
+            "unavailable_credentials", "Review credential access is read-only"
+        )
+
+
 async def load_review_scrub_context(
     session: AsyncSession,
     secrets: SecretStore | None,
@@ -181,60 +242,66 @@ async def load_review_scrub_context(
     principal: Principal,
 ) -> ReviewScrubContext:
     """Require the exact source association and canonical credential context."""
-    try:
-        jobs, lineage = await _contributing_jobs(session, principal, trial_id, job_id)
-        if secrets is None:
-            raise ValueError("source context unavailable")
-        contributors = []
-        for job in jobs:
-            generation = await scrub_generation(session, job)
-            revision = await _context_revision(session, job.job_id)
-            scrubber, fingerprint = await job_logs.credential_scrubber(
-                session, secrets, job
+    async with review_scrub_reservation(session, principal):
+        try:
+            jobs, lineage = await _contributing_jobs(
+                session, principal, trial_id, job_id
             )
-            contributors.append(
-                ReviewScrubContext(
-                    job.job_id,
-                    job.submitted_by,
-                    generation,
-                    fingerprint,
-                    scrubber,
-                    revision,
+            if secrets is None:
+                raise ValueError("source context unavailable")
+            contributors = []
+            for job in jobs:
+                generation = await scrub_generation(session, job)
+                revision = await _context_revision(session, job.job_id)
+                scrubber, fingerprint = await job_logs.credential_scrubber(
+                    session, _ReviewSecretReader(session, secrets), job
                 )
+                contributors.append(
+                    ReviewScrubContext(
+                        job.job_id,
+                        job.submitted_by,
+                        generation,
+                        fingerprint,
+                        scrubber,
+                        revision,
+                    )
+                )
+            current = next(
+                context for context in contributors if context.job_id == job_id
             )
-        current = next(context for context in contributors if context.job_id == job_id)
-        if len(contributors) == 1:
-            context = ReviewScrubContext(
-                job_id,
-                current.owner_id,
-                current.generation,
-                current.fingerprint,
-                current.scrubber,
-                current.revision,
-                lineage=lineage,
-                principal=principal,
-            )
-        else:
-            bindings = [
-                {"job_id": str(item.job_id), **item.binding()} for item in contributors
-            ]
-            context = ReviewScrubContext(
-                job_id,
-                current.owner_id,
-                current.generation,
-                digest_bytes(json.dumps(bindings, sort_keys=True).encode()),
-                Scrubber.combine(item.scrubber for item in contributors),
-                current.revision,
-                tuple(contributors),
-                lineage,
-                principal,
-            )
-        await validate_review_scrub_revision(session, context, trial_id)
-        return context
-    except Exception:
-        raise ReviewArtifactError(
-            "unavailable_credentials", "Review credential context is unavailable"
-        ) from None
+            if len(contributors) == 1:
+                context = ReviewScrubContext(
+                    job_id,
+                    current.owner_id,
+                    current.generation,
+                    current.fingerprint,
+                    current.scrubber,
+                    current.revision,
+                    lineage=lineage,
+                    principal=principal,
+                )
+            else:
+                bindings = [
+                    {"job_id": str(item.job_id), **item.binding()}
+                    for item in contributors
+                ]
+                context = ReviewScrubContext(
+                    job_id,
+                    current.owner_id,
+                    current.generation,
+                    digest_bytes(json.dumps(bindings, sort_keys=True).encode()),
+                    Scrubber.combine(item.scrubber for item in contributors),
+                    current.revision,
+                    tuple(contributors),
+                    lineage,
+                    principal,
+                )
+            await validate_review_scrub_revision(session, context, trial_id)
+            return context
+        except Exception:
+            raise ReviewArtifactError(
+                "unavailable_credentials", "Review credential context is unavailable"
+            ) from None
 
 
 async def validate_review_scrub_revision(

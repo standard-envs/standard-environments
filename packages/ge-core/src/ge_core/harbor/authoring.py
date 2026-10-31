@@ -8,7 +8,7 @@ import tomlkit
 from harbor.models.task.config import TaskConfig
 from pydantic import ValidationError
 
-from ge_core.human_review import resolve_human_review
+from ge_core.human_review import validate_human_review_metadata
 
 
 class AuthoringCompileError(ValueError):
@@ -81,7 +81,7 @@ def compile_task_toml(
         )
         raise AuthoringCompileError(f"task.toml fails Harbor schema: {errors}") from exc
     try:
-        resolve_human_review(raw)
+        validate_human_review_metadata(raw, allow_unresolved_review_defaults=True)
     except ValueError as exc:
         raise AuthoringCompileError(
             f"task.toml fails human review contract: {exc}"

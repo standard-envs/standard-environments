@@ -22,6 +22,7 @@ MAX_ACTIVE_PREPARATIONS = 4
 MAX_PRINCIPAL_PREPARATIONS = 1
 _ADMISSION_LOCK = 615733231
 _TABLES = (HumanReviewPreparation, HumanReviewReadReservation)
+_RESERVATION_OWNER = "human_review_reservation_owner"
 
 
 def _orphaned_reservations(
@@ -40,6 +41,16 @@ def _orphaned_reservations(
 def orphaned_preparations() -> sa.sql.elements.TextClause:
     """Preserve the preparation-specific predicate for existing operational callers."""
     return _orphaned_reservations(HumanReviewPreparation)
+
+
+def owns_review_reservation(session: AsyncSession, principal_id: str) -> bool:
+    """Reuse retained I/O capacity only within its original actor, session and task."""
+    owner = session.info.get(_RESERVATION_OWNER)
+    return (
+        owner is not None
+        and owner[0] == principal_id
+        and owner[1] is asyncio.current_task()
+    )
 
 
 @asynccontextmanager
@@ -116,11 +127,22 @@ async def review_reservation(
                         sa.delete(table).where(table.token == token)
                     )
 
+        previous_owner = session.info.get(_RESERVATION_OWNER)
+        owner = (principal_id, asyncio.current_task(), token)
         try:
             await complete_owned_work(asyncio.create_task(acquire()))
+            if admitted:
+                session.info[_RESERVATION_OWNER] = owner
             yield admitted
         finally:
-            await complete_owned_work(asyncio.create_task(release()))
+            try:
+                await complete_owned_work(asyncio.create_task(release()))
+            finally:
+                if session.info.get(_RESERVATION_OWNER) is owner:
+                    if previous_owner is None:
+                        session.info.pop(_RESERVATION_OWNER)
+                    else:
+                        session.info[_RESERVATION_OWNER] = previous_owner
 
 
 @asynccontextmanager

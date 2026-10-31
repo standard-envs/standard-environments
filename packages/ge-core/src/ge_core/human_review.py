@@ -167,6 +167,8 @@ class _TaskReviewSettings(BaseModel):
 def _task_metadata(
     task_config: Mapping[str, object],
     review: ReviewSettings | None,
+    *,
+    allow_unresolved_review_defaults: bool = False,
 ) -> tuple[ReviewDescriptor | None, _TaskReviewSettings]:
     """Validate task declarations even when no repository review defaults exist."""
     metadata = task_config.get("metadata", {})
@@ -193,6 +195,7 @@ def _task_metadata(
     if (
         descriptor is None
         and review is None
+        and not allow_unresolved_review_defaults
         and settings.human_review_enabled
         and "human_review_enabled" in settings.model_fields_set
     ):
@@ -200,6 +203,20 @@ def _task_metadata(
             "metadata.ge.human_review_enabled=true requires a human review descriptor"
         )
     return descriptor, settings
+
+
+def validate_human_review_metadata(
+    task_config: Mapping[str, object],
+    review: ReviewSettings | None = None,
+    *,
+    allow_unresolved_review_defaults: bool = False,
+) -> None:
+    """Validate declarations, optionally deferring missing defaults during authoring."""
+    _task_metadata(
+        task_config,
+        review,
+        allow_unresolved_review_defaults=allow_unresolved_review_defaults,
+    )
 
 
 def _role(

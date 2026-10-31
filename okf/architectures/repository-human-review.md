@@ -254,7 +254,9 @@ Relevant completed replacement events can revisit an insufficient collection for
 their exact group/task; periodic repair continues to exclude terminal insufficiency
 and ready frozen collections. The Zero `runGroups.reviewEvents` query requires the
 group grant and a derived `run_group_review` grant intersecting every frozen task
-and current-policy sample's evidence access. The web invalidates one batched readiness
+and the samples in each task's latest code-compatible collection. The shared current
+selector includes bare-policy and context revisions; canonical trial visibility keeps
+evidence privacy and purge rules in that sample check. The web invalidates one batched readiness
 query on events and clears cached documents/readers on revocation, including a denied
 first complete subscription answer; it adds no per-item timer. Publication includes only the
 event's group ID and revision, without candidates, model mapping or reviewer data.

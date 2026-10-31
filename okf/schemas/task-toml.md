@@ -119,7 +119,11 @@ reads the remaining time from `sandbox-timer remaining`; otherwise its budget is
 
 ## Human review declaration
 
-`ge_core.human_review` defines the closed, immutable v1 declaration and shared resolver; authoring compilation validates recognized task metadata through that resolver.
+`ge_core.human_review` defines the closed, immutable v1 declaration, shared validator and resolver.
+Authoring compilation and static draft gate seeding explicitly defer only the missing-descriptor check for `human_review_enabled = true` while repository defaults are unavailable; types, inline descriptors and conflicting opt-outs are still validated.
+These static authoring operations preserve declarations without selecting an import or materializing its defaults, including on fork drafts.
+Import, upload, execution, quality preparation and promotion remain strict: without a captured repository context or complete inline descriptor, explicit enablement still fails there.
+An instruction edit or passing static draft check therefore does not establish that an uncontextualized quality check or finalization can run.
 Parsing a repository manifest retains `[review]` as typed settings while unrelated root keys retain the existing ignore behavior.
 These declarations establish contract validation; they do not themselves enable hosted review, run agents, read artifacts or save decisions.
 

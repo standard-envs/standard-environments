@@ -13,6 +13,7 @@ from ge_core.human_review import (
     ReviewSettings,
     resolve_human_review,
     resolve_machine_result_role,
+    validate_human_review_metadata,
 )
 from ge_core.repo_manifest import ManifestInvalid, parse_manifest
 
@@ -155,6 +156,39 @@ def test_recognized_metadata_is_validated_without_repository_settings(
         resolve_human_review(config)
     with pytest.raises(ValueError):
         resolve_machine_result_role(config)
+
+
+def test_static_authoring_defers_only_missing_repository_defaults() -> None:
+    """Static validation preserves inherited semantics without inventing defaults."""
+    config = task(ge={"human_review_enabled": True})
+    before = deepcopy(config)
+    with pytest.raises(ValueError, match="requires a human review descriptor"):
+        validate_human_review_metadata(config)
+    validate_human_review_metadata(config, allow_unresolved_review_defaults=True)
+    assert config == before
+    repo = settings(machine_result_role="execution_integrity")
+    effective = resolve_human_review(config, repo)
+    assert effective is not None
+    assert effective.descriptor == repo.defaults
+    assert effective.origin == "repository"
+    assert effective.machine_result_role == "execution_integrity"
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        task(ge={"human_review_enabled": "true"}),
+        task(ge={"machine_result_role": "unknown"}),
+        task(human_review={"version": 1}),
+        task(human_review=DESCRIPTOR, ge={"human_review_enabled": False}),
+    ],
+)
+def test_static_authoring_still_rejects_self_contained_invalid_metadata(
+    config: dict,
+) -> None:
+    """Missing repository context cannot excuse malformed declarations or conflicts."""
+    with pytest.raises(ValueError):
+        validate_human_review_metadata(config, allow_unresolved_review_defaults=True)
 
 
 @pytest.mark.parametrize(

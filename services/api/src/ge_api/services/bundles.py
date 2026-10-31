@@ -83,7 +83,7 @@ from ge_core.harbor.image_sources import ImageReferenceBudgetError, ImageSourceE
 from ge_core.harbor.scaffold import instruction_has_canary
 from ge_core.harbor.task_compose import validate_task_compose
 from ge_core.harbor.task_instruction import ROOT_INSTRUCTION, has_required_instruction
-from ge_core.human_review import ReviewSettings, resolve_human_review
+from ge_core.human_review import ReviewSettings, validate_human_review_metadata
 from ge_core.layer_manifest import CONTENT_TYPE, LayerEntry
 from ge_core.models.task import TaskProvenance
 from ge_core.ports.identity import Principal
@@ -345,6 +345,7 @@ def parse_bundle(
     dataset: dict[str, object] | None = None,
     dataset_id: str | None = None,
     review: ReviewSettings | None = None,
+    allow_unresolved_review_defaults: bool = False,
 ) -> BundleMetadata:
     """Read promoted metadata while tolerating Harbor's optional-key variations."""
     task_toml = root / "task.toml"
@@ -366,7 +367,11 @@ def parse_bundle(
 
     metadata = raw.get("metadata") or {}
     try:
-        resolve_human_review(raw, review)
+        validate_human_review_metadata(
+            raw,
+            review,
+            allow_unresolved_review_defaults=allow_unresolved_review_defaults,
+        )
     except ValueError as exc:
         raise BundleError(f"invalid human review declaration: {exc}") from exc
     review_metadata = _review_metadata(metadata)

@@ -89,9 +89,11 @@ reviews update this separate row instead of acquiring a run-group lock after a
 job lock. The reader invalidates a batched readiness query on a changed revision
 and removes its presentation/documents when access disappears. The query requires
 both the live group grant and the derived `run_group_review` grant. That native
-batched authorization intersects all frozen task and current-policy sample evidence
-grants; task removal, evidence privacy changes and purge can revoke it while ordinary
-group access remains. An initially denied complete subscription also clears private
+batched authorization intersects all frozen tasks and the samples in each task's
+latest code-compatible collection, using the review API's shared selector for both
+bare-policy and context revisions. Canonical trial visibility retains evidence privacy
+and purge rules; task removal, evidence privacy changes and purge can revoke this
+grant while ordinary group access remains. An initially denied complete subscription also clears private
 review caches. No new replicated columns or private review payload are required.
 No model-to-candidate mapping, vote or document is replicated through this table.
 See [repository human review](repository-human-review.md) for preparation and ACLs.

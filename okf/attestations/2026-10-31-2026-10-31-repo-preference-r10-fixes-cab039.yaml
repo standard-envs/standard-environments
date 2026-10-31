@@ -1,0 +1,28 @@
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "codex/repo-preference-ui"
+  at: "2026-10-31T16:41:55Z"
+  kind: reread
+  status: warning
+  method: "Read the changed paragraphs against the shared current-collection selector, trial_visible_to predicate, strict/default-deferring validator and compiler/static-draft call sites, and vault session/admission/cancellation implementations plus their prepared-context mutation call sites; surrounding long notes were not fully reread."
+  details: "Source comparison only: new before/after regression probes remain pending. Old native failures and source/runtime boundaries remain retained. No hosted, provider, browser or deployment acceptance."
+- note: "okf/architectures/repository-human-review.md"
+  by: "codex/repo-preference-ui"
+  at: "2026-10-31T16:41:55Z"
+  kind: reread
+  status: warning
+  method: "Read the changed paragraphs against the shared current-collection selector, trial_visible_to predicate, strict/default-deferring validator and compiler/static-draft call sites, and vault session/admission/cancellation implementations plus their prepared-context mutation call sites; surrounding long notes were not fully reread."
+  details: "Source comparison only: new before/after regression probes remain pending. Old native failures and source/runtime boundaries remain retained. No hosted, provider, browser or deployment acceptance."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/repo-preference-ui"
+  at: "2026-10-31T16:41:55Z"
+  kind: reread
+  status: warning
+  method: "Read the changed paragraphs against the shared current-collection selector, trial_visible_to predicate, strict/default-deferring validator and compiler/static-draft call sites, and vault session/admission/cancellation implementations plus their prepared-context mutation call sites; surrounding long notes were not fully reread."
+  details: "Source comparison only: new before/after regression probes remain pending. Old native failures and source/runtime boundaries remain retained. No hosted, provider, browser or deployment acceptance."
+- note: "okf/schemas/task-toml.md"
+  by: "codex/repo-preference-ui"
+  at: "2026-10-31T16:41:55Z"
+  kind: reread
+  status: warning
+  method: "Read the changed paragraphs against the shared current-collection selector, trial_visible_to predicate, strict/default-deferring validator and compiler/static-draft call sites, and vault session/admission/cancellation implementations plus their prepared-context mutation call sites; surrounding long notes were not fully reread."
+  details: "Source comparison only: new before/after regression probes remain pending. Old native failures and source/runtime boundaries remain retained. No hosted, provider, browser or deployment acceptance."

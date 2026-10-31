@@ -38,7 +38,7 @@ from ge_api.services.analyze_stats import (
     zero_readable_boards,
 )
 from ge_api.services.custom_benchmarks import CustomBenchmarkNotFound, load_owned
-from ge_api.services.human_review_access import renderer_policy_version
+from ge_api.services.human_review_access import _current_collections
 from ge_api.services.run_groups import _evidence_readable_group_ids
 from ge_api.services.run_visibility import job_visible_to
 from ge_api.services.stored_leaderboard import PageRequest, allowed_page_ids
@@ -195,6 +195,7 @@ async def _review_group_ids(
     """Batch the review API's benchmark, frozen-task and current sample grants."""
     if not group_ids:
         return set()
+    current = _current_collections()
     tasks = (
         sa.select(Task.task_id)
         .join(RunGroupTask, RunGroupTask.task_id == Task.task_id)
@@ -215,7 +216,7 @@ async def _review_group_ids(
         )
         .where(
             HumanReviewCollection.group_id == RunGroup.group_id,
-            HumanReviewCollection.renderer_policy_version == renderer_policy_version(),
+            HumanReviewCollection.collection_id.in_(sa.select(current.c.collection_id)),
             ~sa.select(Trial.trial_id)
             .where(
                 Trial.trial_id == HumanReviewSample.trial_id,
