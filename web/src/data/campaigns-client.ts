@@ -1,0 +1,395 @@
+import { z } from "zod";
+
+import { API_BASE_URL } from "@/lib/api-base";
+
+import { ApiRequestError, requestErrorDetail } from "./client";
+import { runBody, type SubmitRunGroupInput } from "./run-groups-client";
+
+/** The most tasks one launch takes; a longer range goes up in pieces. */
+export const CAMPAIGN_LAUNCH_TASKS = 500;
+/** The most cards one read returns, which is also what the replica keeps live. */
+export const CAMPAIGN_PAGE_SIZE = 100;
+/** The most tiles one read returns; a benchmark with more is read a page at a time. */
+const CAMPAIGN_TASK_PAGE = 1000;
+
+/** A stored time as the replica carries it, so one tile type serves both reads. */
+const timeSchema = z.string().datetime({ offset: true }).transform((value) => Date.parse(value));
+
+const setupWireSchema = z.object({
+  harness: z.string(),
+  harness_version: z.string().nullable(),
+  provider: z.string(),
+  model: z.string(),
+  reasoning_effort: z.string().nullable(),
+  options: z.record(z.string(), z.unknown()),
+  n_attempts: z.number().int().positive(),
+  judge: z.record(z.string(), z.string()),
+  lane: z.string(),
+});
+
+const campaignWireSchema = z.object({
+  campaign_id: z.string().uuid(),
+  dataset_id: z.string().uuid(),
+  benchmark: z.string(),
+  status: z.string(),
+  harness: z.string(),
+  harness_version: z.string(),
+  provider: z.string(),
+  model: z.string(),
+  reasoning_effort: z.string().nullable(),
+  task_total: z.number().int(),
+  finished_count: z.number().int(),
+  running_count: z.number().int(),
+  claimed_count: z.number().int(),
+  contributor_count: z.number().int(),
+  score_so_far: z.number().nullable(),
+  publish_error: z.string().nullable(),
+  created_at: timeSchema,
+  updated_at: timeSchema,
+  completed_at: timeSchema.nullable(),
+  ended_at: timeSchema.nullable(),
+  published_at: timeSchema.nullable(),
+  setup: setupWireSchema.nullable().optional().default(null),
+  viewer_ref: z.string().nullable().optional().default(null),
+  viewer_group_ids: z.array(z.string().uuid()).optional().default([]),
+  viewer_can_end: z.boolean().optional().default(false),
+});
+
+const campaignTaskWireSchema = z.object({
+  campaign_id: z.string().uuid(),
+  task_id: z.string().uuid(),
+  ordinal: z.number().int(),
+  task_name: z.string(),
+  state: z.string(),
+  contributor_ref: z.string().nullable(),
+  contributor_label: z.string().nullable(),
+  job_id: z.string().uuid().nullable(),
+  trial_id: z.string().uuid().nullable(),
+  reward: z.number().nullable(),
+  return_count: z.number().int(),
+  last_failure: z.string().nullable(),
+  finished_at: timeSchema.nullable(),
+  updated_at: timeSchema,
+});
+
+const pageSchema = <Item extends z.ZodType>(item: Item) =>
+  z.object({ items: z.array(item), total: z.number().int(), limit: z.number().int(), offset: z.number().int() });
+
+const joinWireSchema = z.object({
+  campaign_id: z.string().uuid(),
+  group_id: z.string().uuid(),
+  claimed: z.number().int(),
+  last_ordinal: z.number().int(),
+});
+
+const comparisonWireSchema = z.object({
+  rows: z.array(
+    z.object({
+      config_digest: z.string(),
+      harness: z.string(),
+      harness_version: z.string(),
+      model_provider: z.string(),
+      model_name: z.string(),
+      reasoning_effort: z.string(),
+      task_means: z.record(z.string(), z.number()),
+    }),
+  ),
+  outside_trials: z.number().int(),
+});
+
+const duplicateWireSchema = z.object({
+  detail: z.object({
+    message: z.string(),
+    campaign_id: z.string().uuid(),
+    differences: z.array(z.string()),
+  }),
+});
+
+/** What a campaign locked: every join must resolve to the same. */
+export interface CampaignSetup {
+  readonly harness: string;
+  readonly harnessVersion: string | null;
+  readonly provider: string;
+  readonly model: string;
+  readonly reasoningEffort: string | null;
+  readonly options: Readonly<Record<string, unknown>>;
+  readonly nAttempts: number;
+  readonly judge: Readonly<Record<string, string>>;
+  readonly lane: string;
+}
+
+/** A campaign as a card reads it; the `viewer` fields come only from a single read. */
+export interface Campaign {
+  readonly campaignId: string;
+  readonly datasetId: string;
+  readonly benchmark: string;
+  readonly status: string;
+  readonly harness: string;
+  readonly harnessVersion: string;
+  readonly provider: string;
+  readonly model: string;
+  readonly reasoningEffort: string | null;
+  readonly taskTotal: number;
+  readonly finishedCount: number;
+  readonly runningCount: number;
+  readonly claimedCount: number;
+  readonly contributorCount: number;
+  readonly scoreSoFar: number | null;
+  readonly publishError: string | null;
+  readonly createdAt: number;
+  readonly updatedAt: number;
+  readonly completedAt: number | null;
+  readonly endedAt: number | null;
+  readonly publishedAt: number | null;
+  readonly setup: CampaignSetup | null;
+  readonly viewerRef: string | null;
+  readonly viewerGroupIds: readonly string[];
+  readonly viewerCanEnd: boolean;
+}
+
+/** One tile of a board: a task someone has claimed, in either read's shape. */
+export interface CampaignTask {
+  readonly campaignId: string;
+  readonly taskId: string;
+  readonly ordinal: number;
+  readonly taskName: string;
+  readonly state: string;
+  readonly contributorRef: string | null;
+  readonly contributorLabel: string | null;
+  readonly jobId: string | null;
+  readonly trialId: string | null;
+  readonly reward: number | null;
+  readonly returnCount: number;
+  readonly lastFailure: string | null;
+  readonly finishedAt: number | null;
+  readonly updatedAt: number;
+}
+
+/** One other run group on a campaign's benchmark. */
+export interface CampaignComparisonRow {
+  readonly configDigest: string;
+  readonly harness: string;
+  readonly harnessVersion: string;
+  readonly modelProvider: string;
+  readonly modelName: string;
+  readonly reasoningEffort: string;
+  readonly taskMeans: Readonly<Record<string, number>>;
+}
+
+/** What a board's ladder needs beyond its own tiles. */
+export interface CampaignComparison {
+  readonly rows: readonly CampaignComparisonRow[];
+  /** Pool trials of this setup from outside the campaign; they count, and fill no tile. */
+  readonly outsideTrials: number;
+}
+
+/** One page of cards. */
+export interface CampaignPage {
+  readonly items: readonly Campaign[];
+  readonly total: number;
+}
+
+/** A start that landed on an open campaign of the same setup. */
+export class CampaignDuplicateError extends ApiRequestError {
+  constructor(
+    message: string,
+    readonly campaignId: string,
+    readonly differences: readonly string[],
+  ) {
+    super(message, 409);
+    this.name = "CampaignDuplicateError";
+  }
+}
+
+/** A refusal after earlier pieces of one range already claimed tasks. */
+export class CampaignRangeError extends Error {
+  constructor(
+    message: string,
+    readonly campaignId: string,
+    readonly claimed: number,
+  ) {
+    super(message);
+    this.name = "CampaignRangeError";
+  }
+}
+
+/** The reply of a campaign route, or the refusal it answered with. */
+async function campaignReply(response: Response): Promise<unknown> {
+  const payload: unknown = await response.json().catch(() => null);
+  if (response.ok) return payload;
+  const duplicate = response.status === 409 ? duplicateWireSchema.safeParse(payload) : null;
+  if (duplicate?.success) {
+    const { message, campaign_id: id, differences } = duplicate.data.detail;
+    throw new CampaignDuplicateError(message, id, differences);
+  }
+  throw new ApiRequestError(requestErrorDetail(payload, response.status, "Run group"), response.status);
+}
+
+/** A wire campaign in the app's names. */
+function campaignFromWire(wire: z.infer<typeof campaignWireSchema>): Campaign {
+  const { setup } = wire;
+  return {
+    campaignId: wire.campaign_id,
+    datasetId: wire.dataset_id,
+    benchmark: wire.benchmark,
+    status: wire.status,
+    harness: wire.harness,
+    harnessVersion: wire.harness_version,
+    provider: wire.provider,
+    model: wire.model,
+    reasoningEffort: wire.reasoning_effort,
+    taskTotal: wire.task_total,
+    finishedCount: wire.finished_count,
+    runningCount: wire.running_count,
+    claimedCount: wire.claimed_count,
+    contributorCount: wire.contributor_count,
+    scoreSoFar: wire.score_so_far,
+    publishError: wire.publish_error,
+    createdAt: wire.created_at,
+    updatedAt: wire.updated_at,
+    completedAt: wire.completed_at,
+    endedAt: wire.ended_at,
+    publishedAt: wire.published_at,
+    setup: setup && {
+      harness: setup.harness,
+      harnessVersion: setup.harness_version,
+      provider: setup.provider,
+      model: setup.model,
+      reasoningEffort: setup.reasoning_effort,
+      options: setup.options,
+      nAttempts: setup.n_attempts,
+      judge: setup.judge,
+      lane: setup.lane,
+    },
+    viewerRef: wire.viewer_ref,
+    viewerGroupIds: wire.viewer_group_ids,
+    viewerCanEnd: wire.viewer_can_end,
+  };
+}
+
+/** A wire tile in the app's names. */
+function taskFromWire(wire: z.infer<typeof campaignTaskWireSchema>): CampaignTask {
+  return {
+    campaignId: wire.campaign_id,
+    taskId: wire.task_id,
+    ordinal: wire.ordinal,
+    taskName: wire.task_name,
+    state: wire.state,
+    contributorRef: wire.contributor_ref,
+    contributorLabel: wire.contributor_label,
+    jobId: wire.job_id,
+    trialId: wire.trial_id,
+    reward: wire.reward,
+    returnCount: wire.return_count,
+    lastFailure: wire.last_failure,
+    finishedAt: wire.finished_at,
+    updatedAt: wire.updated_at,
+  };
+}
+
+/** One page of campaigns: live ones first, newest first in each. */
+export async function fetchCampaigns(offset: number, signal?: AbortSignal): Promise<CampaignPage> {
+  const query = new URLSearchParams({ limit: String(CAMPAIGN_PAGE_SIZE), offset: String(offset) });
+  const response = await fetch(`${API_BASE_URL}/campaigns?${query}`, { cache: "no-store", signal });
+  const page = pageSchema(campaignWireSchema).parse(await campaignReply(response));
+  return { items: page.items.map(campaignFromWire), total: page.total };
+}
+
+/** One campaign with what this viewer can act on. */
+export async function fetchCampaign(campaignId: string, signal?: AbortSignal): Promise<Campaign> {
+  const response = await fetch(`${API_BASE_URL}/campaigns/${campaignId}`, { cache: "no-store", signal });
+  return campaignFromWire(campaignWireSchema.parse(await campaignReply(response)));
+}
+
+/** Every stored tile of a campaign, walked a page at a time. */
+export async function fetchCampaignTasks(campaignId: string, signal?: AbortSignal): Promise<readonly CampaignTask[]> {
+  const tasks: CampaignTask[] = [];
+  for (let offset = 0; ; offset += CAMPAIGN_TASK_PAGE) {
+    const query = new URLSearchParams({ limit: String(CAMPAIGN_TASK_PAGE), offset: String(offset) });
+    const response = await fetch(`${API_BASE_URL}/campaigns/${campaignId}/tasks?${query}`, { cache: "no-store", signal });
+    const page = pageSchema(campaignTaskWireSchema).parse(await campaignReply(response));
+    tasks.push(...page.items.map(taskFromWire));
+    if (offset + CAMPAIGN_TASK_PAGE >= page.total) return tasks;
+  }
+}
+
+/** The run groups a campaign is compared against. */
+export async function fetchCampaignComparison(campaignId: string, signal?: AbortSignal): Promise<CampaignComparison> {
+  const response = await fetch(`${API_BASE_URL}/campaigns/${campaignId}/comparison`, { cache: "no-store", signal });
+  const body = comparisonWireSchema.parse(await campaignReply(response));
+  return {
+    outsideTrials: body.outside_trials,
+    rows: body.rows.map((row) => ({
+      configDigest: row.config_digest,
+      harness: row.harness,
+      harnessVersion: row.harness_version,
+      modelProvider: row.model_provider,
+      modelName: row.model_name,
+      reasoningEffort: row.reasoning_effort,
+      taskMeans: row.task_means,
+    })),
+  };
+}
+
+/** End a campaign: an admin at any time, or a starter still alone in it. */
+export async function endCampaign(campaignId: string): Promise<void> {
+  const response = await fetch(`${API_BASE_URL}/campaigns/${campaignId}/end`, { method: "POST" });
+  await campaignReply(response);
+}
+
+/** One piece of a range; a `campaignId` joins, a `datasetId` alone starts. */
+async function launchPiece(url: string, body: Record<string, unknown>) {
+  const response = await fetch(url, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  return joinWireSchema.parse(await campaignReply(response));
+}
+
+/** What a whole range took across its pieces. */
+export interface CampaignRangeResult {
+  readonly campaignId: string;
+  readonly claimed: number;
+}
+
+/** Launch a range one piece at a time, each with its own key so a repeat replays it; a
+ *  refusal after a claim says how far the range got. Ordinals are zero-based and inclusive. */
+export async function launchCampaignRange(input: {
+  readonly target: { readonly campaignId: string } | { readonly datasetId: string };
+  readonly fromOrdinal: number;
+  readonly toOrdinal: number;
+  readonly idempotencyKey: string;
+  readonly run: SubmitRunGroupInput["run"];
+}): Promise<CampaignRangeResult> {
+  let campaignId = "campaignId" in input.target ? input.target.campaignId : null;
+  let fromOrdinal = input.fromOrdinal;
+  let claimed = 0;
+  for (let piece = 0; ; piece += 1) {
+    const range = {
+      from_ordinal: fromOrdinal,
+      to_ordinal: input.toOrdinal,
+      idempotency_key: `${input.idempotencyKey}:${piece}`,
+      run: runBody(input.run),
+    };
+    try {
+      const reply =
+        campaignId === null
+          ? await launchPiece(`${API_BASE_URL}/campaigns`, {
+              ...range,
+              dataset_id: "datasetId" in input.target ? input.target.datasetId : undefined,
+            })
+          : await launchPiece(`${API_BASE_URL}/campaigns/${campaignId}/joins`, range);
+      campaignId = reply.campaign_id;
+      claimed += reply.claimed;
+      if (reply.claimed < CAMPAIGN_LAUNCH_TASKS || reply.last_ordinal >= input.toOrdinal) {
+        return { campaignId, claimed };
+      }
+      fromOrdinal = reply.last_ordinal + 1;
+    } catch (cause) {
+      if (claimed === 0 || campaignId === null) throw cause;
+      const reason = cause instanceof Error ? cause.message : "the next piece was refused";
+      throw new CampaignRangeError(`${claimed} tasks claimed, then: ${reason}`, campaignId, claimed);
+    }
+  }
+}

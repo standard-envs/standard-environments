@@ -232,6 +232,16 @@ export function useZeroCampaign(campaignId: string | undefined, enabled: boolean
   return useZeroDisplay(campaignId, materialize, enabled);
 }
 
+/** The replica view of the cards on screen, keyed by their joined ids. */
+const openCampaignCards = (zero: Zero<Schema>, ids: string) => zero.materialize(queries.campaigns.viewport({ campaignIds: ids.split(",") }), { ttl: 60 }) as FileView;
+/** A campaign copied off the live row. */
+const pickCampaign = (row: ZeroCampaign): ZeroCampaign => ({ ...row });
+
+/** The live rows of the cards on screen, one page at most. */
+export function useZeroCampaignCards(campaignIds: readonly string[], enabled: boolean): ZeroCampaign[] | { zeroReadRevokedAt: number } | undefined {
+  return useZeroRows(campaignIds.join(",") || undefined, openCampaignCards, pickCampaign, enabled);
+}
+
 /** The replica view of every tile of one campaign. */
 const openCampaignTasks = (zero: Zero<Schema>, campaignId: string) => zero.materialize(queries.campaigns.tasks({ campaignId }), { ttl: 60 }) as FileView;
 /** A tile copied off the live row. */

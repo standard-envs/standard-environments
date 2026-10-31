@@ -958,7 +958,7 @@ export async function fetchRunGroupRetryState(
 }
 
 /** One launch's `run` body, as both the single-group and comparison routes take it. */
-function runBody(run: SubmitRunGroupInput["run"]) {
+export function runBody(run: SubmitRunGroupInput["run"]) {
   return {
     ...(run.agents ? { agents: run.agents } : {}),
     ...(run.harnessVersions &&
