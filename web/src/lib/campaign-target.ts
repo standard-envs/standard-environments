@@ -1,0 +1,57 @@
+import type { AgentRosterEntry, LaunchOption, LaunchOptionValue, RunTargetSelection } from "@/contracts";
+import type { CampaignSetup } from "@/data/campaigns-client";
+
+import { agentForCredential } from "./harness-routing";
+
+/** A stored option as a launch sends it: a snapshot keeps each value as `str(value)`,
+ *  and the option's declared kind says what it was. */
+function typedOption(value: string, option: LaunchOption | undefined): LaunchOptionValue {
+  if (option?.kind === "int") return Number(value);
+  return option?.kind === "bool" ? value === "True" : value;
+}
+
+/** A setup's stored options and effort, in the shape a card's options take. */
+function lockedOptions(setup: CampaignSetup, row: AgentRosterEntry | undefined) {
+  const declared = new Map(row?.launchOptions?.map((option) => [option.name, option]));
+  return {
+    ...Object.fromEntries(
+      Object.entries(setup.options).map(([name, value]) => [name, typedOption(value, declared.get(name))]),
+    ),
+    ...(setup.reasoningEffort ? { reasoning_effort: setup.reasoningEffort } : {}),
+  };
+}
+
+/** The catalog's own spelling of the model, which on some routes drops the provider. */
+function lockedModelId(setup: CampaignSetup, row: AgentRosterEntry | undefined): string {
+  const named = `${setup.provider}/${setup.model}`;
+  /** Whether this route's catalog names the model as *id*. */
+  const listed = (id: string) =>
+    Boolean(row?.modelCatalog.choices.includes(id)) ||
+    Boolean(row?.modelCatalog.models?.some((model) => model.providerModelId === id));
+  return listed(setup.model) && !listed(named) ? setup.model : named;
+}
+
+/** The fields no route choice may move on a join. */
+function lockedFields(setup: CampaignSetup, row: AgentRosterEntry | undefined) {
+  const options = lockedOptions(setup, row);
+  return {
+    providerModelId: lockedModelId(setup, row),
+    ...(setup.harnessVersion ? { harnessVersion: setup.harnessVersion } : {}),
+    ...(Object.keys(options).length > 0 ? { options } : {}),
+  };
+}
+
+/** What a join's card starts as, before its roster row has loaded. */
+export function seedTarget(setup: CampaignSetup): RunTargetSelection {
+  return { harness: setup.harness, ...lockedFields(setup, undefined) };
+}
+
+/** *target* with its route as picked and everything else as the campaign locked it. */
+export function lockedTarget(
+  target: RunTargetSelection,
+  setup: CampaignSetup,
+  row: AgentRosterEntry | undefined,
+): RunTargetSelection {
+  const seen = row && agentForCredential(row, target.credentialId);
+  return { ...target, harness: setup.harness, ...lockedFields(setup, seen) };
+}

@@ -41,12 +41,7 @@ export const NAV: readonly NavItem[] = [
     label: "Runs",
     visible: always,
   },
-  {
-    href: "/catalog",
-    label: "Catalog",
-    // Customer-visible, never public (VISION_RFC §6).
-    visible: (identity, caps) => caps.isAdmin || identity.role === "lab",
-  },
+  { href: "/campaigns", label: "Campaigns", visible: always },
   {
     href: "/review",
     label: "Review",

@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { AgentRosterEntry, RunTargetSelection } from "@/contracts";
 import type { JudgeSourceCatalog } from "@/data/client";
 
-import { configuredRunRequest, judgeSelectionEnvironment } from "./run-setup";
+import { configuredRunRequest, judgePickFromEnvironment, judgeSelectionEnvironment } from "./run-setup";
 
 // agy's judge list after the 2026-10-02 fold: one base, its tiers, no default tier.
 const agy: JudgeSourceCatalog = {
@@ -15,6 +15,26 @@ const agy: JudgeSourceCatalog = {
   judgeSelector: "cli_name",
   credentialRequired: true,
 };
+
+describe("judgePickFromEnvironment", () => {
+  it("takes the longest route prefix a stored judge matches", () => {
+    const sources: JudgeSourceCatalog[] = [
+      { ...agy, id: "openai", judgeSelector: "provider_route", judgeRoutePrefix: "openai" },
+      {
+        ...agy,
+        id: "cheaperinference",
+        judgeSelector: "provider_route",
+        judgeRoutePrefix: "openai/cheaperinference",
+      },
+    ];
+
+    expect(judgePickFromEnvironment({ REWARDKIT_JUDGE: "openai/cheaperinference/glm-5" }, sources)).toEqual({
+      backend: "cheaperinference",
+      model: "glm-5",
+      effort: "",
+    });
+  });
+});
 
 describe("judgeSelectionEnvironment", () => {
   it("sends the agy judge tier the user picked", () => {

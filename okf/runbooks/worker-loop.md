@@ -179,6 +179,8 @@ marks another job ready during the pass leaves it for the next pass, so it canno
 claim without the lane and group reservations computed for it.
 The ID filters bind arrays so a large waiting queue does not exhaust SQL parameters.
 
+A run group's `max_concurrency` is checked against that group's running trials, except in a campaign: there it is checked against all of one person's capped run groups, because a range over 500 tasks launches in pieces (`run_group_concurrency.py`). A held piece needs no separate wake, since the claim tick reads every ready row.
+
 The runner selects the docker, gke or gcpbatch lane through configured adapters; the AWS
 Batch lane and its acquisition journal were retired on 2026-10-02
 ([tombstone](../architectures/aws-batch.md)) and the EC2 lane on 2026-10-05

@@ -1,0 +1,88 @@
+---
+type: architecture
+title: "Campaigns: a public benchmark run by a team"
+description: "How signed-in users split one public benchmark across their own credentials, how the board follows the runs with no polling, and how a finished campaign reaches the leaderboard."
+resource: "services/api/src/ge_api/services/campaigns.py"
+status: draft
+tags: [architecture, campaigns, benchmarks, leaderboard, zero]
+timestamp: "2026-10-31T02:00:00-04:00"
+sources:
+  - resource: "okf/architectures/run-submission.md"
+  - resource: "okf/architectures/zero-display-sync.md"
+  - resource: "okf/architectures/analyze-board.md"
+depends_on: []
+covers:
+  - "services/api/src/ge_api/services/campaigns.py"
+  - "services/api/src/ge_api/services/campaign_cells.py"
+  - "services/api/src/ge_api/services/campaign_reconcile.py"
+  - "services/api/src/ge_api/services/campaign_comparison.py"
+  - "services/api/src/ge_api/routers/campaigns.py"
+  - "services/api/src/ge_api/db/tables/campaigns.py"
+  - "services/api/migrations/versions/20261101_campaigns.py"
+  - "web/src/data/campaigns-client.ts"
+  - "web/src/data/campaigns-hooks.ts"
+  - "web/src/lib/campaign-copy.ts"
+  - "web/src/lib/campaign-range.ts"
+  - "web/src/lib/campaign-standing.ts"
+  - "web/src/lib/campaign-target.ts"
+  - "web/src/app/(app)/campaigns/campaigns-index.tsx"
+  - "web/src/app/(app)/campaigns/[id]/campaign-board.tsx"
+  - "web/src/app/(app)/campaigns/[id]/campaign-join.tsx"
+  - "web/src/app/(app)/benchmarks/campaign-start.tsx"
+  - "web/src/components/campaign-board/task-grid.tsx"
+  - "web/src/components/campaign-board/standings.tsx"
+  - "web/src/components/campaign-board/team-panel.tsx"
+---
+
+# Campaigns: a public benchmark run by a team
+
+A campaign lets several signed-in users finish one public benchmark on one setup, each running a range of its tasks on their own API key or sign-in. It exists to share the cost and finish quickly, in the open: anyone signed in can watch every task. A finished campaign becomes a row on the benchmark's leaderboard and Analyze board.
+
+## Rules
+
+Each rule holds on every lane.
+
+- **Who.** Any signed-in user can start a campaign on a public benchmark, or join an open one with a range of any size. Custom and private benchmarks cannot have one.
+- **One at a time.** A benchmark has one open campaign per harness version and model. A duplicate start lands on the open campaign and says which picked fields differ, reasoning effort included.
+- **Locked at start.** The model, harness, harness version, task versions, reasoning effort, attempts, harness options, judge and lane are what the first launch resolved. A continuation set on a start made through the API is locked too, and a join sends it back. Only the credential, spend limit, concurrency and automatic retries differ per person, and retries stay out of the round digest.
+- **Own credential.** A campaign runs on an API key or a sign-in. Platform funding, self-hosted models, a private skill overlay and a task draft are refused, as is a harness with no versioned release.
+- **Claims.** A start and a join both open on the next 10 open tasks, and the person can pick any range. A range claims every open task inside it, in benchmark order, and skips taken ones, so a board with no live tiles rereads them before a join and launches nothing if the form's count moved. A range over 500 tasks launches in pieces, and a claim that loses rows to an overlapping join claims the next open ones, so a short piece means the range has nothing left. The worker adds up one person's capped run groups in a campaign and checks each group's own cap against that total (`run_group_concurrency.py`), so a cap holds across a long range. A later join with a different cap uses the cap chosen for it, and an uncapped join stays outside the total. A claim has no time limit: a task stays with its contributor until it scores, ends with no score and no retry left, or is given back. It is then open again, with its return count and failure kind on the board. A scored zero is finished.
+- **Team, not rivals.** Contributors are never ranked against each other. The team is ranked against the benchmark's other run groups.
+- **Ending.** An admin can end any campaign. The starter can end it while they are its only contributor. An ended campaign never publishes, and its scored trials stay public.
+
+## What a campaign shows that other pages hide
+
+These are stated here under OKF rule 3.
+
+- **Names.** The board shows each contributor's display name beside their tasks, to every signed-in user, and never an email. A trial page and a trial read still hide `submitted_by`. Start and join forms state this before a launch.
+- **Running jobs.** A job a readable board links to (`campaign_job`, a `campaign_tasks.job_id`) opens to every signed-in user on `GET /jobs/{id}` and on its live trial stream, so a teammate can watch a running task. Its `/jobs/{id}/logs` stay with the owner, and an `owner_only` job stays private.
+- **Provisional numbers.** The score and position are marked provisional until the campaign completes. The position counts only run groups that cover every task the team has finished. Any other run group with at least two shared tasks shows a difference and a shared-task count, with no position. A run group sharing one task is left out.
+
+## Model
+
+A contribution is an ordinary run group, launched through the same `submit_group` as any other, with `run_groups.campaign_id` set by the server. Credential checks, spend limits, retries and cancel apply to it unchanged.
+
+`campaigns` holds the locked `setup` and the counts a card shows. `campaign_tasks` holds one row per task someone has claimed, which is both the claim and the board's tile; a task nobody has claimed has no row and is open. `contributor_ref` hashes the campaign and the user, so a board tells contributors apart without carrying a user id.
+
+A start or join claims its range and commits, launches, then binds the tasks to the new group and recounts in one commit (`_claim_launch_bind`). Losing a claim costs no launch, and a launch that fails gives its claims back. One launch takes 500 tasks at most, so the browser sends a longer range in pieces, each with its own idempotency key, and reports how far it got if one is refused.
+
+## Event chain
+
+No new topic or per-task timer exists. `score_projection.drain` already wakes on every landed trial; after its loop `follow_queued_jobs` moves the affected tiles and `recount_campaigns` updates the counts, in savepoints, so a job outside any campaign pays one query.
+
+`reconcile_campaigns` runs as the `campaign-reconcile` sweep every five minutes, across all campaigns. It repairs tiles a drain missed, frees claims a crashed launch left unbound after 15 minutes, and publishes completed campaigns. Publishing adds the campaign's harness and model to the benchmark's system-maintained Community group (`publish_campaign_group`), then marks its boards for rebuild; a failure is stored in `publish_error` and shown on the board.
+
+## Reads
+
+`campaign_readable()` in `services/visibility.py` is the one read rule for REST, Zero, a join and the running-job grant: a campaign past `starting` whose benchmark's members are all still public.
+
+- **Board.** Zero replicates `campaigns` and `campaign_tasks` through a named column list, which leaves out user ids and join keys, so a tile moves with no reload. A viewer the replica cannot serve gets the stored rows, a notice that live updates are paused, and Refresh, with no timer. A failed tile read replaces the board with its error, and a failed comparison read hides the standings, so neither shows an empty result as a fact. A board that loses a replica read rereads its stored row, as the task page does: the cached board stays hidden while that read is out, and a refusal replaces it. Other public trials of a campaign's setup pool with it on the leaderboard row, so while any exist the finished board says "On its own trials" rather than "Final standing", because its score can differ from that row.
+- **Size.** A 10,000-row campaign, measured 2026-10-31 on a laptop against a local Postgres and zero-cache: a first load took a median 202 ms over Zero and 219 ms over REST, one row reached 10 clients in 21 ms at worst, and a 500-row commit in 194 ms. A browser tile moved 96 ms after the commit.
+- **Viewer fields.** `viewer_ref`, `viewer_group_ids` and `viewer_can_end` come only from `GET /campaigns/{id}`. `setup` comes from both REST reads and never from the replica.
+- **Comparison.** `GET /campaigns/{id}/comparison` reads each other run group's mean per task, once per page load. The ladder is `campaignStanding`, a pure function of those rows and the live tiles, so a landed task asks the server nothing. On the largest public pool (2,238 trials) the read took 1,375 ms cold and about 467 ms warm from a laptop, above the 200 ms target; the cost is the shared `eligible_round_trials` read, and it runs once a page.
+
+## Joining
+
+The launcher takes a `campaign` prop. On a join it seeds its card from `setup`, hides what the setup owns, and leaves the credential, spend limit and concurrency. A snapshot stores option values as `str(value)`, so `lockedTarget` gives each back the kind its launch option declares. The server compares what the launch resolved and refuses a mismatch, so the form is a convenience, not the lock.
+
+"Give back" cancels the viewer's groups: started tasks finish and count, and the rest return to open.

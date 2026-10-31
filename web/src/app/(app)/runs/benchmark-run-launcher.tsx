@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { useModelSettings } from "@/lib/use-model-settings";
 import { ModelSettingsForm } from "@/components/model-settings-form";
@@ -49,15 +49,18 @@ import {
 import {
   configuredRunRequest,
   judgeConfigurationRefusal,
+  judgePickFromEnvironment,
   judgeRouteRefusal,
   targetsUseGateway,
 } from "@/data/run-setup";
+import type { CampaignSetup } from "@/data/campaigns-client";
 import { useSpendLimit } from "@/data/spend-limit-hooks";
 import {
   spendLimitBlankHelp,
   spendLimitPlaceholder,
   spendLimitRefusal,
 } from "@/lib/spend-limit";
+import { lockedTarget, seedTarget } from "@/lib/campaign-target";
 import { formatUsd } from "@/lib/utils";
 
 import { SkillOverlayStep } from "./skill-overlay-step";
@@ -127,8 +130,22 @@ export interface PromptArms {
   readonly taskDrafts: NonNullable<SubmitRunGroupInput["run"]["taskDrafts"]>;
 }
 
-/** Launches a benchmark's tasks, all or `taskSelection`, as one run group; remounts when
- * the source or user changes so a launch never carries over. */
+/** Runs the launcher for a campaign's range instead of a plain run group. */
+export interface CampaignLaunch {
+  /** What a join must match; a start picks its setup here. */
+  readonly setup: CampaignSetup | null;
+  /** The form's heading and its button. */
+  readonly action: string;
+  /** What is being launched beyond the run, so a new range never replays an old key. */
+  readonly intent: string;
+  /** Said beside the launch button. */
+  readonly notice?: ReactNode;
+  /** Sends the launch; *key* stays the same for a retry of this exact request. */
+  readonly submit: (run: SubmitRunGroupInput["run"], key: string) => Promise<void>;
+}
+
+/** Launches a benchmark's tasks, all or `taskSelection`, as one run group, or a campaign's
+ * range in pieces; remounts when the source or user changes so a launch never carries over. */
 export function BenchmarkRunLauncher({
   source,
   devUserId,
@@ -139,6 +156,7 @@ export function BenchmarkRunLauncher({
   onLaunchingChange,
   promptArms,
   onLaunched,
+  campaign,
 }: {
   source: BenchmarkSource;
   devUserId: string;
@@ -154,6 +172,8 @@ export function BenchmarkRunLauncher({
   promptArms?: PromptArms;
   /** Told once the server accepted the launch. */
   onLaunched?: (groups: readonly RunGroup[]) => void;
+  /** Launch a campaign's range; `taskSelection` then only carries its count. */
+  campaign?: CampaignLaunch;
 }) {
   return (
     <BenchmarkRunLauncherIntent
@@ -167,6 +187,7 @@ export function BenchmarkRunLauncher({
       onLaunchingChange={onLaunchingChange}
       promptArms={promptArms}
       onLaunched={onLaunched}
+      campaign={campaign}
     />
   );
 }
@@ -182,9 +203,11 @@ function BenchmarkRunLauncherIntent({
   onLaunchingChange,
   promptArms,
   onLaunched,
+  campaign,
 }: {
   source: BenchmarkSource;
   devUserId: string;
+  campaign?: CampaignLaunch;
   onLaunchingChange?: (launching: boolean) => void;
   promptArms?: PromptArms;
   onLaunched?: (groups: readonly RunGroup[]) => void;
@@ -216,7 +239,11 @@ function BenchmarkRunLauncherIntent({
   const [selectionMode, setSelectionMode] =
     useState<TaskSelectionMode>("all");
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
-  const [rawTargets, setTargets] = useState<readonly RunTargetSelection[]>([]);
+  // A join's setup, whose fields no pick on this form may move.
+  const locked = campaign?.setup ?? null;
+  const [rawTargets, setTargets] = useState<readonly RunTargetSelection[]>(
+    locked ? [seedTarget(locked)] : [],
+  );
   const agents = usePickerRoster(devUserId, rawTargets);
   const [credentialListings, setCredentialListings] = useState<
     ReadonlyMap<string, CredentialModelListing>
@@ -233,11 +260,13 @@ function BenchmarkRunLauncherIntent({
   );
   // 488: a target built before the roster could name its credential reads with
   // the roster's satisfying one, so the selector's listing discovery sees it too.
-  const targets = useMemo(
-    () => withRosterCredentials(roster, rawTargets),
-    [roster, rawTargets],
-  );
-  const [rounds, setRounds] = useState(1);
+  const targets = useMemo(() => {
+    const resolved = withRosterCredentials(roster, rawTargets);
+    return locked
+      ? resolved.map((target) => lockedTarget(target, locked, cardRow(roster, target)))
+      : resolved;
+  }, [roster, rawTargets, locked]);
+  const [rounds, setRounds] = useState(locked?.nAttempts ?? 1);
   // `null` until the user edits the cap; a cleared field stays uncapped.
   const [maxConcurrencyInput, setMaxConcurrencyInput] = useState<string | null>(null);
   // Blank takes the Settings number, which may itself be no limit.
@@ -245,7 +274,9 @@ function BenchmarkRunLauncherIntent({
   // `undefined` while the Settings number is unread, so the form never claims "no limit".
   const settingsSpendLimit = useSpendLimit(devUserId).data?.maxSpendPerRunUsd;
   // "" keeps each task's own default; "on"/"off" applies to every task.
-  const [continuation, setContinuation] = useState<"" | "on" | "off">("");
+  const [continuation, setContinuation] = useState<"" | "on" | "off">(
+    !locked || locked.continueUntilBudget === null ? "" : locked.continueUntilBudget ? "on" : "off",
+  );
   // "" runs each task image's own skills; an id injects that uploaded overlay.
   const [useActiveSkill, setUseActiveSkill] = useState(false);
   const [skillOverlay, setSkillOverlay] = useState({ overlayId: "", compare: false });
@@ -274,7 +305,7 @@ function BenchmarkRunLauncherIntent({
     );
   // 194: default budget is 1 automatic retry, matching the server default.
   const [automaticRetries, setAutomaticRetries] = useState(1);
-  const [runLane, setRunLane] = useState<RunLane | null>(null);
+  const [runLane, setRunLane] = useState<RunLane | null>(locked?.lane ?? null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   // A launch captures the selection it was given; the owning page holds it until done.
   useEffect(() => {
@@ -339,6 +370,9 @@ function BenchmarkRunLauncherIntent({
         } to launch.`
       : null;
   const refusal =
+    (campaign && targets.some((target) => !target.credentialId)
+      ? "A campaign runs on your own API key or sign-in."
+      : null) ??
     overCap ??
     (promptArms?.qaProposalId && comparedVersions > 1
       ? "Task QA comparisons require exactly one target version. Remove extra versions to launch the committed and edited arms."
@@ -466,6 +500,21 @@ function BenchmarkRunLauncherIntent({
       mounted.current = false;
     };
   }, []);
+
+  // A join's judge is the campaign's; it can be read once the catalog has loaded.
+  // Review finding shown invalid: `/judges/models` sends one row per judge provider, so a
+  // loaded list is never empty, and a loading or failed one already blocks the launch.
+  const judgeSeeded = useRef(false);
+  const { judgeSources, pickJudgeBackend, pickJudgeModel, setJudgeEffort } = judge;
+  useEffect(() => {
+    if (!locked || judgeSeeded.current || judgeSources.length === 0) return;
+    judgeSeeded.current = true;
+    const pick = judgePickFromEnvironment(locked.judge, judgeSources);
+    if (!pick) return;
+    pickJudgeBackend(pick.backend);
+    pickJudgeModel(pick.model);
+    setJudgeEffort(pick.effort);
+  }, [locked, judgeSources, pickJudgeBackend, pickJudgeModel, setJudgeEffort]);
 
   useEffect(() => {
     if (previousControlledSelectionKey.current === controlledSelectionKey) {
@@ -625,7 +674,7 @@ function BenchmarkRunLauncherIntent({
       : comparesPrompts
         ? [launches[0]!, overlaid(launches[0]!)]
         : launches.map(overlaid);
-    const fingerprint = JSON.stringify({ selection, requests });
+    const fingerprint = JSON.stringify({ selection, requests, campaign: campaign?.intent });
     // One slot per exact request, so another launch or tab never touches this one.
     const pendingSlot = `ge.pending-launch:${devUserId}:${sourceKey(source)}:${fingerprintHash(fingerprint)}`;
     // A launch whose response was lost, even across a reload, replays under its key.
@@ -664,6 +713,13 @@ function BenchmarkRunLauncherIntent({
         typeof navigator !== "undefined" && navigator.locks
           ? await navigator.locks.request(pendingSlot, async () => decideKey())
           : decideKey();
+      if (campaign) {
+        const run = requests[0]!;
+        await campaign.submit(run, key);
+        writePendingLaunch(pendingSlot, null);
+        if (!stale()) idempotencyKey.current = null;
+        return;
+      }
       created =
         requests.length > 1
           ? (
@@ -721,7 +777,7 @@ function BenchmarkRunLauncherIntent({
   return (
     <section className="border-b border-border-soft p-3.5" aria-label="Launch benchmark">
       <div className="mb-3 flex flex-wrap items-center gap-3">
-        <h2 className="section-label">Launch benchmark</h2>
+        <h2 className="section-label">{campaign?.action ?? "Launch benchmark"}</h2>
         <span className="font-mono text-[11px] text-muted">
           {selectedCount} of {totalTasks} tasks selected
         </span>
@@ -865,6 +921,9 @@ function BenchmarkRunLauncherIntent({
               onStudioLoadActive={onStudioLoadActive}
               onCredentialListingsChange={setCredentialListings}
               pickHarnessVersions
+              maxTargets={campaign ? 1 : undefined}
+              ownRoutesOnly={Boolean(campaign)}
+              targetLocked={Boolean(locked)}
               onLoadAgentModels={agents.loadAgentModels}
               onRelist={agents.relist}
             />
@@ -897,6 +956,7 @@ function BenchmarkRunLauncherIntent({
               judgeCredentialsError={judge.judgeCredentialsError}
               onRetryJudgeCredentials={() => void judge.retryJudgeCredentials()}
               disabled={isSubmitting}
+              selectionLocked={Boolean(locked)}
             />
 
             {(() => {
@@ -924,7 +984,7 @@ function BenchmarkRunLauncherIntent({
         </div>
         <fieldset className="grid items-start gap-4 border-t border-border-soft pt-4 sm:grid-cols-2 lg:grid-cols-3">
           <legend className="pr-3 text-sm font-semibold text-text">Execution</legend>
-          <div data-launch-step="rounds" className="grid justify-items-start gap-1">
+          <div data-launch-step="rounds" hidden={Boolean(locked)} className="grid justify-items-start gap-1">
             <label className="grid gap-1 font-mono text-[11px] text-faint">
               Rounds
               <select
@@ -1005,7 +1065,7 @@ function BenchmarkRunLauncherIntent({
               ) : null}
             </label>
           ) : null}
-          <label className="grid gap-1 font-mono text-[11px] text-faint">
+          <label hidden={Boolean(campaign)} className="grid gap-1 font-mono text-[11px] text-faint">
             Keep agent working until time budget
             <select
               aria-label="Keep agent working until time budget"
@@ -1056,13 +1116,13 @@ function BenchmarkRunLauncherIntent({
                 : `retries a rate-limited or transient system failure up to ${automaticRetries} ${automaticRetries === 1 ? "time" : "times"}`}
             </span>
           </div>
-          {!promptArms && source.kind !== "dataset" && !skillOverlay.overlayId ? (
+          {!campaign && !promptArms && source.kind !== "dataset" && !skillOverlay.overlayId ? (
             <label className="text-xs sm:col-span-2 lg:col-span-3">
               <input type="checkbox" checked={useActiveSkill} disabled={isSubmitting} onChange={(event) => changeIntent(() => setUseActiveSkill(event.target.checked))} />{" "}
               Use my active skill revision for this benchmark (otherwise use image skills)
             </label>
           ) : null}
-          {promptArms ? (
+          {campaign ? null : promptArms ? (
             <p className="font-mono text-[11px] text-muted sm:col-span-2 lg:col-span-3">
               Runs each version twice, as Committed prompts and Edited prompts, linked
               for comparison.
@@ -1080,7 +1140,7 @@ function BenchmarkRunLauncherIntent({
               })}
             />
           )}
-          <div data-launch-step="run-on" className="sm:col-span-2 lg:col-span-3">
+          <div data-launch-step="run-on" hidden={Boolean(locked)} className="sm:col-span-2 lg:col-span-3">
             <fieldset
               className="flex flex-wrap items-center gap-3 font-mono text-[11px] text-muted"
               aria-label="Run on"
@@ -1133,8 +1193,11 @@ function BenchmarkRunLauncherIntent({
                 ? "Retry launch"
                 : loadNoticeText
                   ? "Load and run"
-                  : "Launch run group"}
+                  : (campaign?.action ?? "Launch run group")}
           </Button>
+          {campaign?.notice ? (
+            <p className="mt-2 max-w-xl font-mono text-[11px] text-muted">{campaign.notice}</p>
+          ) : null}
         </div>
       </div>
       <div className="mb-3">

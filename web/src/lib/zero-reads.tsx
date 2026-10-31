@@ -6,6 +6,7 @@ import type { Zero } from "@rocicorp/zero";
 import { schema, type Schema } from "../../../services/zero/src/schema";
 import { ANALYSIS_FILE_PAGE, queries } from "../../../services/zero/src/queries";
 import type { BoardPart } from "@/data/analyze-board";
+import type { CampaignTask } from "@/data/campaigns-client";
 import { API_BASE_URL } from "@/lib/api-base";
 import { useIdentity } from "@/lib/identity";
 
@@ -224,12 +225,22 @@ export function useZeroBoardParts(boardId: string | undefined, enabled: boolean)
 /** One replicated campaign row: the board's header and counts. */
 export type ZeroCampaign = { campaignId: string; datasetId: string; status: string; harness: string; harnessVersion: string; provider: string; model: string; reasoningEffort: string | null; taskTotal: number; finishedCount: number; runningCount: number; claimedCount: number; contributorCount: number; scoreSoFar: number | null; publishError: string | null; createdAt: number; completedAt: number | null; endedAt: number | null; publishedAt: number | null; updatedAt: number };
 /** One replicated tile of a campaign's board. */
-export type ZeroCampaignTask = { campaignId: string; taskId: string; ordinal: number; taskName: string; state: string; contributorRef: string | null; contributorLabel: string | null; jobId: string | null; trialId: string | null; reward: number | null; returnCount: number; lastFailure: string | null; finishedAt: number | null; updatedAt: number };
+export type ZeroCampaignTask = CampaignTask;
 
 /** A campaign's live row; a missing or revoked replica leaves REST to answer. */
-export function useZeroCampaign(campaignId: string | undefined, enabled: boolean) {
+export function useZeroCampaign(campaignId: string | undefined, enabled: boolean): ZeroCampaign | { zeroReadRevokedAt: number } | undefined {
   const materialize = useCallback((zero: Zero<Schema>) => zero.materialize(queries.campaigns.get({ campaignId: campaignId as string }), { ttl: 60 }), [campaignId]);
-  return useZeroDisplay(campaignId, materialize, enabled);
+  return useZeroDisplay(campaignId, materialize, enabled) as ZeroCampaign | { zeroReadRevokedAt: number } | undefined;
+}
+
+/** The replica view of the cards on screen, keyed by their joined ids. */
+const openCampaignCards = (zero: Zero<Schema>, ids: string) => zero.materialize(queries.campaigns.viewport({ campaignIds: ids.split(",") }), { ttl: 60 }) as FileView;
+/** A campaign copied off the live row. */
+const pickCampaign = (row: ZeroCampaign): ZeroCampaign => ({ ...row });
+
+/** The live rows of the cards on screen, one page at most. */
+export function useZeroCampaignCards(campaignIds: readonly string[], enabled: boolean): ZeroCampaign[] | { zeroReadRevokedAt: number } | undefined {
+  return useZeroRows(campaignIds.join(",") || undefined, openCampaignCards, pickCampaign, enabled);
 }
 
 /** The replica view of every tile of one campaign. */
