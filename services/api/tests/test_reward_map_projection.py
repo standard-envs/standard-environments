@@ -143,6 +143,30 @@ async def test_a_fork_takes_its_original_datasets_row(session, users):
     assert rows[task.task_id] == rows[fork.task_id]
 
 
+async def test_a_forks_later_version_keeps_its_originals_row(session, users):
+    """A pushed version holds no fork digest of its own; its fork line still reaches
+    the original's row, so its run is not read through the raw 1-or-0 `reward`."""
+    task, _ = await _public_family(session)
+    await _enroll(session, task, "datacurve/deep-swe-1-1")
+    first = await _fork(session, task, "line")
+    later = Task(
+        org=first.org,
+        name=first.name,
+        version=2,
+        digest=_digest("line-v2"),
+        archive_digest=_digest("line-v2-a"),
+        contributor_id=first.contributor_id,
+        title="line v2",
+        domain=first.domain,
+        state=first.state,
+        provenance=first.provenance,
+    )
+    session.add(later)
+    await session.flush()
+    rows = await reward_rows(session, [later.task_id])
+    assert rows[later.task_id] == REWARD_MAP_BY_DATASET["datacurve/deep-swe-1-1"]
+
+
 async def test_a_fork_of_a_fork_takes_the_original_row_beside_its_parent(
     session, users
 ):
