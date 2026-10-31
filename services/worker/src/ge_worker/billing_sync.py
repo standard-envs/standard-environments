@@ -159,7 +159,10 @@ async def import_window(session: AsyncSession, lines: Sequence[ExportLine]) -> i
             )
         )
         seen.add(key)
-    await session.execute(sa.insert(ComputeBillLine), rows)
+    # A key left out for None would start a new statement at each change of shape.
+    await session.execute(
+        sa.insert(ComputeBillLine), rows, execution_options={"render_nulls": True}
+    )
     await _refresh_prices(session, [r for r in rows if not r["is_restatement"]])
     return len(rows)
 

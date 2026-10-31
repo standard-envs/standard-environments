@@ -294,7 +294,14 @@ async def test_a_window_writes_its_lines_in_batches(sessions, isolated_engine) -
         if statement.startswith("INSERT INTO compute_bill_lines"):
             inserts.append(statement)
 
-    lines = [_line(resource_name=f"ge-c50ca9ba-group0-{i}") for i in range(500)]
+    # As production writes them: labelled and unlabelled lines interleaved by key.
+    lines = [
+        _line(
+            resource_name=f"ge-c50ca9ba-group0-{i}",
+            **({} if i % 2 else {"batch_job_id": None, "ge_job_id": None}),
+        )
+        for i in range(500)
+    ]
     sa.event.listen(isolated_engine.sync_engine, "before_cursor_execute", record)
     try:
         assert await sync_billing(sessions, _Export(*lines), now=NOW) == 500

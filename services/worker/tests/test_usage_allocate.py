@@ -492,3 +492,30 @@ async def test_a_pass_reads_every_lines_attempts_at_once(
         sa.event.remove(isolated_engine.sync_engine, "before_cursor_execute", record)
 
     assert len(reads) == 1
+
+
+async def test_a_pass_writes_exact_and_split_amounts_in_one_batch(
+    sessions, isolated_engine
+) -> None:
+    """Amounts with and without a split ratio, interleaved, cost one bulk insert."""
+    await _attempt(sessions, "ge-one-agent", 10)
+    await _attempt(sessions, "ge-two-agent", 30)
+    for i in range(10):
+        await _bill(
+            sessions, 100, key=f"{i:02}", batch_job_id="ge-one-agent" if i % 2 else None
+        )
+    inserts: list[str] = []
+
+    def record(conn, cursor, statement, *_) -> None:  # noqa: ANN001, ANN002
+        """Keep each insert into the amounts."""
+        if statement.startswith("INSERT INTO compute_usage_amounts"):
+            inserts.append(statement)
+
+    sa.event.listen(isolated_engine.sync_engine, "before_cursor_execute", record)
+    try:
+        async with sessions() as session, session.begin():
+            assert await write_billed(session) == 15
+    finally:
+        sa.event.remove(isolated_engine.sync_engine, "before_cursor_execute", record)
+
+    assert len(inserts) == 1

@@ -272,6 +272,7 @@ async def write_billed(session: AsyncSession) -> int:
         .on_conflict_do_nothing()
         .returning(ComputeUsageAmount.amount_id),
         amounts,
+        execution_options={"render_nulls": True},
     )
     return len(added.all())
 
@@ -286,8 +287,7 @@ async def _line_attempts(
     session: AsyncSession, unmatched: Iterable[sa.ColumnElement[bool]]
 ) -> Callable[[ComputeBillLine], list[_Attempt]]:
     """One read of every attempt the *unmatched* lines bill; the lookup gives a line its
-    exact Batch job, or for a label-only line the job and phase. An exact line with no
-    attempt bills nobody."""
+    exact Batch job (or nobody), or a label-only line its job and phase."""
     lines = (
         sa.select(ComputeBillLine.batch_job_id, ComputeBillLine.ge_job_id)
         .where(*unmatched)
@@ -300,11 +300,7 @@ async def _line_attempts(
                 ComputeUsageAttempt.attempt_key.in_(sa.select(lines.c.batch_job_id)),
                 sa.and_(
                     ComputeUsageAttempt.subject_kind == "job",
-                    ComputeUsageAttempt.subject_id.in_(
-                        sa.select(lines.c.ge_job_id).where(
-                            lines.c.batch_job_id.is_(None)
-                        )
-                    ),
+                    ComputeUsageAttempt.subject_id.in_(sa.select(lines.c.ge_job_id)),
                 ),
             )
         ],

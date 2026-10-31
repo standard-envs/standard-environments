@@ -1,5 +1,7 @@
 # The Cloud Run job that imports the bill and prices the usage books, with its own CPU and
 # connections, so accounting never shares the process that admits jobs.
+# Review note (pre-push review): no alert watches this job. The sweeps it replaced logged a
+# failure at WARNING, which no alert reads either, and the next pass starts from the watermark.
 
 resource "google_cloud_run_v2_job" "billing" {
   for_each            = local.main_vm
@@ -94,8 +96,8 @@ resource "google_cloud_scheduler_job" "billing" {
   ]
 }
 
-# Each release points the job at its image, which deploys it as the runtime account.
-# The deployer already runs any code as that account by releasing the VM, so no new reach.
+# Each release points the job at its image, which deploys it as the runtime account, so the
+# deployer can run any image as that account; only deploy.yml on main, in production, acts as it.
 resource "google_cloud_run_v2_job_iam_member" "deployer_updates_billing_job" {
   for_each = local.main_vm
   name     = google_cloud_run_v2_job.billing[each.key].name
