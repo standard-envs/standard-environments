@@ -46,3 +46,24 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named only because temporal-orchestration changed. Searched for housekeeping, sweep and schedule: no matches. Not read otherwise."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/campaigns-backend"
+  at: "2026-10-31T06:00:02Z"
+  kind: reread
+  status: pass
+  method: "Read the Campaign contributions section against campaign_job in services/benchmark_access.py, _readable_job in routers/jobs.py and _may_read_job_stream in services/trial_stream.py. Rest of the note not re-read."
+  details: "States that a job a board links to opens to every signed-in user on the job read and live stream, and that its logs stay with the owner."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/campaigns-backend"
+  at: "2026-10-31T06:01:32Z"
+  kind: reread
+  status: pass
+  method: "Read the sharing and grants paragraphs against campaign_job in services/benchmark_access.py and _readable_job in routers/jobs.py. Rest of the note not re-read."
+  details: "Names campaign_job as the one job grant outside benchmark sharing."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/campaigns-backend"
+  at: "2026-10-31T06:01:33Z"
+  kind: reread
+  status: pass
+  method: "Read the trial stream route paragraph against _may_read_job_stream in services/trial_stream.py. Rest of the note not re-read."
+  details: "States that the stream of a job a campaign board links to opens to every signed-in user."
