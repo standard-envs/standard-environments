@@ -49662,6 +49662,7 @@
     },
     "/trials/{trial_id}/retry-grading": {
       "post": {
+        "description": "Retry a trial's grading; a picked version with an unpublished image holds\nthe regrade on that publish instead of refusing it.",
         "operationId": "retryTrialGrading",
         "parameters": [
           {
