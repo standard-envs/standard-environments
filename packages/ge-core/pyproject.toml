@@ -74,8 +74,8 @@ dependencies = [
     # 2026-09-09), not after 14 days: it moves daily (principal, 2026-09-30). The 14-day
     # rule (2026-10-06) covers index packages: check_dependency_policy.py accepts this
     # git pin at a full commit, and #795 through #1172 each moved it on merge.
-    "harbor[dspy] @ git+https://github.com/davidbzyk/harbor-patches@59acf4377e91a857230539ab410ff192a5a07bb0",
-    "harbor-rewardkit @ git+https://github.com/davidbzyk/harbor-patches@59acf4377e91a857230539ab410ff192a5a07bb0#subdirectory=packages/rewardkit",
+    "harbor[dspy] @ git+https://github.com/davidbzyk/harbor-patches@7661e47a276c6f0c47fd320b5cde3886a2622628",
+    "harbor-rewardkit @ git+https://github.com/davidbzyk/harbor-patches@7661e47a276c6f0c47fd320b5cde3886a2622628#subdirectory=packages/rewardkit",
     "httpx==0.28.1",
     "jsonschema==4.26.0",
     "pydantic==2.13.4",

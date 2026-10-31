@@ -210,15 +210,18 @@ pin, wheel manifests or installed-commit proof rules.
 
 ## 2026-10-30 pin move for long prompts and agy platforms
 
-The pin moved from `319558c5` to `59acf437`, the head of `patched/v0.24.0` after harbor-patches
-PR 64 merged. `long-prompts`: a prompt past the 128 KiB limit on one Linux argument failed at
+The pin moved from `319558c5` to `7661e47a`, the head of `patched/v0.24.0` after harbor-patches
+PRs 64 and 65 merged. `long-prompts`: a prompt past the 128 KiB limit on one Linux argument failed at
 `docker exec` before the agent started, on every harness but Codex. It now goes through a file:
 Grok reads it with `--prompt-file`, Antigravity as one `stream-json` turn on stdin, and Claude Code
 through its stdin pipe. `gemini-cli` keeps its inline prompt, because no Gemini sign-in was available
 to probe its stdin route. `agy-unrecorded-platform`: a platform with no recorded digest installs
 unchecked and prints `no recorded digest`, because a group retry copies its source job's
 `version_digests` and cannot gain one. GE's sync adds the platform to a recorded release, so a
-fresh launch reads it from the stored artifact.
+fresh launch reads it from the stored artifact. `grok-background-exit`: when a model leaves a
+server running, grok waits 600 seconds after the turn, stops it and exits 1. That now counts as a
+finished run and goes to the verifier, because an `ERROR_PATTERNS` row maps grok's own last output
+line to `BackgroundWaitRanOut`; any other exit still fails.
 
 ## 2026-10-30 pin move for regrade links
 
