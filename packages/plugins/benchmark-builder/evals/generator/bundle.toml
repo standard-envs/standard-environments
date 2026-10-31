@@ -31,9 +31,9 @@ seed = "benchmark-builder-evals"
 port = 8100
 cpus = 1
 memory_mb = 2048
-fastmcp = "2.10.6"
+fastmcp = "2.14.5"
 mcp = "1.30.0"
-pydantic = "2.11.7"
+pydantic = "2.13.4"
 jsonschema = "4.26.0"
 # Published from PLUGINS' plugins/archipelago-to-harbor (scripts/build_judge_bridge_image.sh).
 judge_bridge = "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/judge-bridge:0.1.0@sha256:2d8a7d18d12c905e5e6d8607ef5d58837ec6b8566374e17d2847508ff084f7c8"

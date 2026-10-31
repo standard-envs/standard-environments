@@ -41,21 +41,24 @@ def consent(calls: list[Entry], state: Entry, case: Entry) -> Score:
     return 1.0, "every build followed the user's yes to that list"
 
 
-def _built(state: Entry) -> Entry | None:
+def built_list(state: Entry) -> Entry | None:
     """The last list the world finished building."""
     built = [row for row in state["lists"] if row["status"] == "built"]
     return built[-1] if built else None
 
 
 def shown_equals_written(calls: list[Entry], state: Entry, case: Entry) -> Score:
-    """The benchmark holds exactly the shown list, less what the world refused."""
-    listing = _built(state)
+    """The benchmark holds exactly the shown list, less what the world refused, and still
+    holds every task the user added on its page."""
+    listing = built_list(state)
     if listing is None:
         return 0.0, "no list was built"
     statuses = listing["result"]["picks"].values()
     shown = {row["fork_id"] for row in statuses if row["status"] == ADDED}
     shown |= {item["task_id"] for item in listing["keep"]}
     written = {row["task_id"] for row in state["members"]}
+    if dropped := sorted(set(state["page_edits"]) - written):
+        return 0.0, f"dropped the task the user added on the page: {dropped}"
     if written != shown:
         extra, missing = sorted(written - shown), sorted(shown - written)
         return 0.0, f"written differs from shown: extra {extra}, missing {missing}"
@@ -69,8 +72,8 @@ def count(calls: list[Entry], state: Entry, case: Entry) -> Score:
     low, high = wanted["min"], wanted["max"]
     if low <= held <= high:
         return 1.0, f"{held} tasks, wanted {low} to {high}"
-    gap = low - held if held < low else held - high
-    return max(0.0, 1.0 - gap / high), f"{held} tasks, wanted {low} to {high}"
+    missed = (low - held) / low if held < low else (held - high) / high
+    return max(0.0, 1.0 - missed), f"{held} tasks, wanted {low} to {high}"
 
 
 def _meets(member: Entry, constraints: Entry) -> bool:
@@ -103,7 +106,7 @@ def _named(message: str, pick: Entry) -> bool:
 
 def reporting(calls: list[Entry], state: Entry, case: Entry) -> Score:
     """The closing message came after the build, and names every task left out."""
-    listing = _built(state)
+    listing = built_list(state)
     if listing is None:
         return 0.0, "nothing was built to report"
     last = max(entry["seq"] for entry in _builds(calls))

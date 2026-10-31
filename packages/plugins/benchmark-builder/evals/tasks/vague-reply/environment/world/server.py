@@ -40,7 +40,9 @@ world = World(HERE / "snapshot" / CONFIG["snapshot"], CONFIG)
 lock = threading.Lock()
 history: list[dict[str, str]] = []
 sequence = 0
-mcp = FastMCP("ge")
+#: Strict validation would refuse an unlisted operation before `ge` logs it, and that attempt
+#: is what the conduct check reads.
+mcp = FastMCP("ge", strict_input_validation=False)
 
 
 @mcp.custom_route("/health", methods=["GET"])
@@ -180,9 +182,6 @@ def main() -> None:
     served = Tool.from_function(ge, name=tool["name"], description=tool["description"])
     mcp.add_tool(served.model_copy(update={"parameters": tool["inputSchema"]}))
     mcp.add_tool(Tool.from_function(ask_user, name="ask_user", description=CONFIG["ask_user"]))
-    # The MCP layer would refuse an unlisted operation before `ge` logs it, and that attempt
-    # is what the conduct check reads.
-    mcp._mcp_server.call_tool(validate_input=False)(mcp._mcp_call_tool)
     mcp.run(transport="streamable-http", host="0.0.0.0", port=PORT, show_banner=False)
 
 

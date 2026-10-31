@@ -109,6 +109,7 @@ class World:
         self.benchmark: dict[str, Any] | None = None
         self.builds = 0
         self.refusing: set[str] = set()
+        self.page_edits: list[str] = []
 
     def _meta(self, key: str) -> str:
         """One document the snapshot stored whole."""
@@ -427,6 +428,7 @@ class World:
             "parent": None,
             "forked_from_digest": None,
         }
+        self.page_edits.append(task_id)
 
     def _arm(self, listing: dict[str, Any]) -> None:
         """Choose the pick a refusing case's fork fails on, when a list first builds."""
@@ -591,4 +593,17 @@ class World:
                     "no_required_keys": bool(row["no_required_keys"]) if row else None,
                 }
             )
-        return {"lists": self.lists, "members": members, "turn": self.turn}
+        return {
+            "lists": self.lists,
+            "members": members,
+            "turn": self.turn,
+            "page_edits": self.page_edits,
+            "summaries": self._summaries(),
+        }
+
+    def _summaries(self) -> dict[str, str | None]:
+        """The catalog's summary of each picked task, for the judges to check reasons against."""
+        picked = sorted({pick["task_id"] for row in self.lists for pick in row["changes"]})
+        marks = ",".join("?" * len(picked))
+        found = self.db.execute(f"select task_id, row from tasks where task_id in ({marks})", picked)
+        return {row["task_id"]: json.loads(row["row"]).get("summary") for row in found}

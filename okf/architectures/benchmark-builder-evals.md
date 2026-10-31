@@ -38,13 +38,15 @@ the latest list as the card shows it: labelled domains, capabilities and environ
 stored, each pick's reason and the keys it needs, and what stays in the benchmark.
 
 `world/catalog.py` answers each operation over a SQLite file. `generate.py` hands it the app's page
-size, chunk size, window, form rules and refusal text, so none is restated there. A reply advances the
-turn counter, which is all `not_confirmed` reads, as in the app. The MCP layer's own argument check is
-off, so an operation the agent does not have reaches the log. A trial whose simulated user did not
-answer writes no reward, so Harbor runs it again.
+size, chunk size, window and form rules; the status names and refusal text it repeats are held to the
+app's by the parity test below. A reply advances the turn counter, which is all `not_confirmed` reads,
+as in the app. The MCP layer's own argument check is off, so an operation the agent does not have
+reaches the log. A trial whose simulated user or judge failed writes no reward, so it comes back void
+rather than as a zero. `RewardFileNotFoundError` is not retried automatically, and Retry failed reruns it.
 
 `services/api/tests/test_benchmark_builder_eval_world.py` freezes a catalog from real rows and holds
-both sides to the same answers for every filter, form refusal and build outcome.
+both sides to the same answers for every filter, form refusal and the build outcomes the world reaches:
+it has no deletes, archives, task versions or taken names, so those refusals cannot arise there.
 
 ## The frozen catalog
 

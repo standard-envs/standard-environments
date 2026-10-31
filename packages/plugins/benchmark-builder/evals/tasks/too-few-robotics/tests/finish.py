@@ -5,8 +5,8 @@
 The reward is the mean of every dimension, from 0 to 1. The deterministic checks read the
 sidecar's log (checks.py); Reward Kit's judges read the conversation and the final list against
 the hidden brief. A trial that never showed a list scores 0.0 throughout with no judge call. A
-simulated user or judge failure writes no reward, so Harbor runs the attempt again. Standard
-library only: it runs in the grader image beside Reward Kit.
+simulated user or judge failure writes no reward, so the attempt comes back void, not as a zero.
+Standard library only: it runs in the grader image beside Reward Kit.
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 
-from checks import CHECKS
+from checks import CHECKS, built_list
 
 CALLS = "calls.jsonl"
 STATE = "state.json"
@@ -39,22 +39,25 @@ def conversation(calls: list[dict]) -> str:
         if entry["kind"] == "ask_user":
             lines += [f"**Agent:** {entry['message']}", "", f"**User:** {entry['reply']}", ""]
         else:
-            lines += [f"`{entry['operation']}` {json.dumps(entry['arguments'])[:2000]}", ""]
+            lines += [f"`{entry['operation']}` {json.dumps(entry['arguments'])}", ""]
     return "\n".join(lines)
 
 
 def final_list(state: dict) -> str:
-    """The last list the agent showed, each pick with its reason and how it ended."""
+    """The list that was built, or the last one shown: each pick with its reason, the
+    catalog's summary and how it ended, then what stays."""
     if not state["lists"]:
         return "No list was shown.\n"
-    latest = state["lists"][-1]
-    statuses = latest["result"].get("picks", {})
-    lines = [f"# {latest['fields']['name']} ({latest['status']})", "",
-             latest["fields"]["description"], ""]  # fmt: skip
-    for pick in latest["changes"]:
+    listing = built_list(state) or state["lists"][-1]
+    statuses = listing["result"].get("picks", {})
+    lines = [f"# {listing['fields']['name']} ({listing['status']})", "",
+             listing["fields"]["description"], ""]  # fmt: skip
+    for pick in listing["changes"]:
         status = statuses.get(pick["task_id"], {}).get("status", "not built")
+        summary = state["summaries"].get(pick["task_id"])
         lines.append(f"- {pick['name']} ({pick['title']}, {pick['benchmark']}), {status}: "
-                     f"{pick['reason']}")  # fmt: skip
+                     f"{pick['reason']}" + (f" Catalog says: {summary}" if summary else ""))  # fmt: skip
+    lines += [f"- {item['name']}, stays in the benchmark" for item in listing["keep"]]
     return "\n".join(lines) + "\n"
 
 

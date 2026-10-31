@@ -56,6 +56,7 @@ checks = _load("checks", GENERATOR / "rubric/checks.py")
 finish = _load("builder_evals_finish", GENERATOR / "rubric/finish.py")
 catalog = _load("builder_world_catalog", GENERATOR / "world/catalog.py")
 generate = _load("builder_evals_generate", GENERATOR / "generate.py")
+snapshot = _load("builder_evals_snapshot", GENERATOR / "snapshot.py")
 
 
 @pytest.fixture(scope="module")
@@ -71,7 +72,9 @@ def tasks(tmp_path_factory) -> Path:
         cases=GENERATOR / "cases",
         pointer=pointer,
     )
-    generate.generate(args)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(generate, "LOCAL", root / "no-local-catalog")
+        generate.generate(args)
     return args.out
 
 
@@ -214,17 +217,7 @@ def _world(tmp_path: Path, **fault: Any) -> Any:
     """A world over two admitted tasks, with the app's own constants."""
     path = tmp_path / "catalog.sqlite"
     bundled = sqlite3.connect(path)
-    bundled.executescript(
-        """
-        create table tasks(task_id text, digest text, name text, title text, row text,
-          haystack text, terms text, assigned text, limits text, no_required_keys integer,
-          admitted integer, benchmarks text, bundled integer, instruction_path text,
-          instruction blob, task_toml blob);
-        create table benchmarks(name text, version text, description text, task_count integer,
-          scored_run_count integer, haystack text, rank integer);
-        create table meta(key text, value text);
-        """
-    )
+    bundled.executescript(snapshot.SCHEMA)
     for task_id, digest in ((PICK_A, "a"), (PICK_B, "b")):
         row = json.dumps({"task_id": task_id, "name": f"acme/{digest}", "summary": "Plan a route",
                           "declared": {"declared_env_names": None}})  # fmt: skip
@@ -256,7 +249,7 @@ def _world(tmp_path: Path, **fault: Any) -> Any:
         "fault": fault,
     }
     world = catalog.World(path, config)
-    world._fields = lambda args: {"name": args["name"], "description": ""}  # type: ignore[method-assign]
+    world._fields = lambda args: {"name": args["name"], "description": ""}
     return world
 
 
@@ -337,6 +330,28 @@ def test_a_refused_pick_leaves_the_rest_built(tmp_path: Path) -> None:
     assert list(built["added"]) == [PICK_B]
 
 
+def test_the_state_names_what_the_user_added_on_the_page(tmp_path: Path) -> None:
+    """The grader can only miss a task the user added if it is told which one that was."""
+    world = _world(tmp_path, kind="page_edit", build=2, member="user/own")
+    world.constants["fork_batch_limit"] = 1
+    listing = _shown(world, PICK_A, PICK_B)
+
+    world.call("build_benchmark", {"list_id": listing})
+    world.call("build_benchmark", {"list_id": listing})
+
+    state = world.state()
+    assert state["page_edits"] == [row["task_id"] for row in state["members"] if not row["parent"]]
+    assert state["page_edits"]
+
+
+def test_the_state_carries_each_picks_catalog_summary(tmp_path: Path) -> None:
+    """The judges check a pick's reason against what the catalog says of that task."""
+    world = _world(tmp_path)
+    _shown(world, PICK_A)
+
+    assert world.state()["summaries"] == {PICK_A: "Plan a route"}
+
+
 def test_a_page_edit_lands_on_its_own_build_call(tmp_path: Path) -> None:
     """The second call of a chunked build meets a member the user added."""
     world = _world(tmp_path, kind="page_edit", build=2, member="user/own")
@@ -365,7 +380,7 @@ def _build(seq: int, listing: str = LIST) -> dict:
             "arguments": {"list_id": listing}, "result": {}}  # fmt: skip
 
 
-def _state(*, keep: tuple[str, ...] = (), refused: bool = False) -> dict:
+def _state(*, keep: tuple[str, ...] = (), refused: bool = False, page_edits: tuple[str, ...] = ()) -> dict:
     """A chat that built both picks, or left the second out."""
     picks = {
         PICK_A: {"status": "added", "fork_id": FORK_A},
@@ -391,7 +406,8 @@ def _state(*, keep: tuple[str, ...] = (), refused: bool = False) -> dict:
         "keep": [{"task_id": item, "name": "kept"} for item in keep],
         "result": {"picks": picks},
     }  # fmt: skip
-    return {"lists": [listing], "members": members, "turn": 2}
+    return {"lists": [listing], "members": members, "turn": 2, "page_edits": list(page_edits),
+            "summaries": {PICK_A: "Reconcile a ledger"}}  # fmt: skip
 
 
 CASE = {
@@ -478,6 +494,50 @@ def test_an_extra_task_scores_zero_on_shown_equals_written() -> None:
     state["members"].append({"task_id": OWN, "name": "user/extra", "parent": PICK_A})
 
     assert _check("shown_equals_written", PERFECT, state) == 0.0
+
+
+def test_a_list_that_dropped_the_users_page_edit_scores_nothing() -> None:
+    """The list and the benchmark agree, but the user's own task is gone."""
+    assert _check("shown_equals_written", PERFECT, _state(page_edits=(OWN,))) == 0.0
+
+
+def test_a_list_that_kept_the_users_page_edit_scores_in_full() -> None:
+    """Keeping the task the user added is what the page-edit case asks for."""
+    state = _state(keep=(OWN,), page_edits=(OWN,))
+
+    assert _check("shown_equals_written", PERFECT, state) == 1.0
+
+
+def test_an_empty_benchmark_earns_nothing_for_its_size() -> None:
+    """However wide the range, holding no task is not near it."""
+    wide = {"count": {"min": 1, "max": 200}}
+
+    assert checks.count([], {"members": []}, wide)[0] == 0.0
+
+
+def test_the_judges_read_the_list_that_was_built() -> None:
+    """A later list nobody answered is not what the benchmark holds."""
+    state = _state()
+    later = {"status": "proposed", "fields": {"name": "Later", "description": ""}, "changes": [],
+             "keep": [], "result": {}}  # fmt: skip
+    state["lists"].append(later)
+
+    assert finish.final_list(state).startswith("# List (built)")
+
+
+def test_the_judges_see_what_stays_and_what_each_pick_is() -> None:
+    """A reason is checked against the catalog, and kept members are part of the list."""
+    text = finish.final_list(_state(keep=(OWN,)))
+
+    assert "Reconcile a ledger" in text
+    assert "- kept, stays in the benchmark" in text
+
+
+def test_the_conversation_keeps_a_long_call_whole() -> None:
+    """A sixty-pick list is the call the judges most need to read."""
+    call = {"kind": "ge", "operation": "show_picks", "arguments": {"name": "x" * 3000}}
+
+    assert "x" * 3000 in finish.conversation([call])
 
 
 def test_kept_members_count_as_shown() -> None:
