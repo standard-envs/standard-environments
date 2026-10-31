@@ -3940,7 +3940,14 @@
           },
           "task_means": {
             "additionalProperties": {
-              "type": "number"
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "title": "Task Means",
             "type": "object"
@@ -33711,7 +33718,7 @@
     },
     "/campaigns/{campaign_id}/comparison": {
       "get": {
-        "description": "Each other run group's mean per task on this benchmark.",
+        "description": "Each other run group's mean per task on this benchmark, queued before its first\nread with the live leaderboard reads it shares a calculation with.",
         "operationId": "readCampaignComparisonRoute",
         "parameters": [
           {

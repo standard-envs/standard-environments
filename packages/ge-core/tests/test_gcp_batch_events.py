@@ -78,6 +78,39 @@ async def test_a_running_job_waits_only_for_its_event(tmp_path: Path) -> None:
     assert handle.placement_held is False
 
 
+async def test_a_hop_held_by_global_quota_joins_the_held_sweep(tmp_path: Path) -> None:
+    """A hop keeps its ended job's name; quota returning sends no event, so the sweep
+    must retry it."""
+    h = Harness(
+        tmp_path,
+        settings=batch_settings(
+            reserve_first=True,
+            zones=["us-east1-b", "us-east1-c"],
+            fallback_machine_type="c2d-standard-4",
+        ),
+    )
+    h.reservations = FakeReservations(  # type: ignore[attr-defined]
+        {("us-east1-b", "e2-standard-4"), ("us-east1-c", "e2-standard-4")}
+    )
+    h.batch.reservations = h.reservations  # type: ignore[attr-defined]
+    h.batch.async_cancel = True
+    spec = h.spec()
+    handle = await h.launch(spec)
+    first = h.job_name(spec.job_id, BatchPhase.AGENT)
+    h.batch.set_state(first, "SCHEDULED", at=h.now)
+    h.now += timedelta(seconds=h.settings.placement_timeout_seconds + 1)
+    handle = await h.runner.status(handle)
+    assert _typed(handle).advance_pending is not None
+    assert h.capacity is not None
+    h.capacity.project[GLOBAL_CPUS_METRIC] = (32.0, 32.0)
+    h.batch.set_state(first, "CANCELLED")
+    handle = await h.runner.status(handle)
+    typed = _typed(handle)
+    assert handle.status is RunStatus.RUNNING and typed.live().job_name == first
+    assert typed.live().quota_held_at is not None
+    assert handle.placement_held is True
+
+
 async def test_a_job_held_by_global_quota_looks_again_at_its_hold_ceiling(
     tmp_path: Path,
 ) -> None:

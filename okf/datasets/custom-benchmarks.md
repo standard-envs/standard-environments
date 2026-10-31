@@ -253,6 +253,10 @@ My tasks keeps My benchmarks owner-scoped and adds Shared with me. The generated
 
 Sharing does not publish tasks, expose provider credentials, or permit cancellation or retry of another person's jobs. Owner-only groups, jobs, trials and reports remain restricted to their submitter on every lane. Groups that execute unpublished draft revisions do not inherit benchmark sharing. Shared lineage preserves retries of the same pinned task version; a descendant that selects another task version requires independent read access to that version. Repository credentials, repository connections and Task QA sessions are not shared by a benchmark grant. Comparison reports remain private to their launcher and operators even when the recipient can read every source report. Generated tasks still require security approval before sharing. Evaluation reads recheck their pinned task origins, including tasks added after a grant.
 
+Shared-lineage job, trial, log, stream, report and Run-aggregate predicates use
+an uncorrelated subquery of independently readable tasks for changed versions.
+Task grants are evaluated in the same statement snapshot as each read.
+
 Trial access helpers first check a sufficient grant set without recursive lineage:
 the caller's own trials, public task trials, direct legacy or attempt execution
 membership, and additional gradings of the caller's runs. Owner-only evidence and
