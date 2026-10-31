@@ -2,7 +2,7 @@
 
 import { useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { CampaignLiveFeed } from "@/components/campaign-board/live-feed";
 import { LivePaused } from "@/components/campaign-board/live-paused";
@@ -31,6 +31,11 @@ const LOCKED_FIELD: Readonly<Record<string, string>> = {
   judge: "judge",
   lane: "lane",
 };
+
+/** When a replica read was taken away, if it was: its viewer may have lost access. */
+function revokedAt(read: object | null | undefined): number | undefined {
+  return read && "zeroReadRevokedAt" in read ? Number(read.zeroReadRevokedAt) : undefined;
+}
 
 /** The finish line: where the team landed, and whether it has reached the leaderboard. */
 function FinishBanner({ campaign, standing }: { campaign: Campaign; standing: CampaignStanding }) {
@@ -111,6 +116,11 @@ export function CampaignBoard({
   const liveCampaign = useZeroCampaign(campaignId, true);
   const liveTiles = useZeroCampaignTasks(campaignId, true);
   const live = Array.isArray(liveTiles);
+  const revoked = revokedAt(liveCampaign) ?? revokedAt(liveTiles);
+  const { refetch: reread } = stored;
+  useEffect(() => {
+    if (revoked !== undefined) void reread({ cancelRefetch: false });
+  }, [revoked, reread]);
   // Review finding shown invalid: stored tiles carry no notice while a connected replica warms
   // up, since that view is moments old and the notice would flash on every load. A join rereads
   // them before spending, and a claim skips taken tasks.
@@ -128,7 +138,8 @@ export function CampaignBoard({
   if (stored.error) {
     return <p role="alert" className="p-5 font-mono text-[11.5px] text-err">{stored.error.message}</p>;
   }
-  if (!stored.data) return <p className="p-5 font-mono text-[11.5px] text-faint">loading…</p>;
+  const reauthorizing = revoked !== undefined && stored.dataUpdatedAt < revoked;
+  if (!stored.data || reauthorizing) return <p className="p-5 font-mono text-[11.5px] text-faint">loading…</p>;
 
   const campaign: Campaign = {
     ...stored.data,

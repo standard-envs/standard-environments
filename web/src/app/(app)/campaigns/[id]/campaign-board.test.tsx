@@ -703,6 +703,42 @@ describe("joining", () => {
   });
 });
 
+describe("losing access", () => {
+  /** Show the board, then take its replica reads away while it stays open. */
+  async function revokeBoard(nextRead: () => Promise<Campaign>) {
+    const { rerender, client } = renderBoard(campaign(), [finished(0, 1)]);
+    await screen.findByRole("region", { name: "Task grid" });
+    vi.mocked(campaignsApi.fetchCampaign).mockImplementation(nextRead);
+    zero.campaign = { zeroReadRevokedAt: Date.now() };
+    zero.tiles = { zeroReadRevokedAt: Date.now() };
+    rerender(
+      <QueryClientProvider client={client}>
+        <CampaignBoard campaignId={ID} duplicateOf={null} />
+      </QueryClientProvider>,
+    );
+  }
+
+  it("shows the refusal in place of the cached board when the reread is refused", async () => {
+    await revokeBoard(() => Promise.reject(new Error("gone")));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("gone");
+    expect(screen.queryByRole("region", { name: "Task grid" })).not.toBeInTheDocument();
+  });
+
+  it("hides the cached board until the reread lands", async () => {
+    await revokeBoard(() => new Promise(() => undefined));
+
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Task grid" })).not.toBeInTheDocument());
+  });
+
+  it("keeps the board when the reread still allows it", async () => {
+    await revokeBoard(() => Promise.resolve(campaign()));
+
+    await waitFor(() => expect(campaignsApi.fetchCampaign).toHaveBeenCalledTimes(2));
+    expect(await screen.findByRole("region", { name: "Task grid" })).toBeInTheDocument();
+  });
+});
+
 describe("the rest of the board", () => {
   it("shows a duplicate start how this campaign differs", async () => {
     renderBoard(campaign(), [], [], { duplicateOf: ["reasoning_effort", "lane"] });

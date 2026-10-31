@@ -91,6 +91,8 @@ export function CampaignsIndex() {
   const liveRows = useZeroCampaignCards(ids, ids.length > 0);
   // Review finding shown invalid: a card whose benchmark goes private while this tab is open
   // keeps its last row until the next read. Nothing new reaches it, and the board refuses it.
+  // A card that finishes likewise stays on its page until then, which only matters past a
+  // full page of campaigns; production holds none yet.
   const shown = useMemo(() => {
     const live = new Map(Array.isArray(liveRows) ? liveRows.map((row) => [row.campaignId, row]) : []);
     return rows?.map((row) => ({ ...row, ...live.get(row.campaignId) }));
