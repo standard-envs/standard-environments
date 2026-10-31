@@ -324,6 +324,7 @@ async def _fan_out_group(
     comparison_id: UUID | None,
     resolved_sandboxes: list[ResolvedSandbox],
     credential_preflight: CredentialPreflight,
+    campaign_id: UUID | None = None,
 ) -> tuple[RunGroup, list[JobSubmission]]:
     """Create one prepared group's child jobs and persist the group."""
     launch = body.run
@@ -413,6 +414,7 @@ async def _fan_out_group(
         prepared,
         jobs,
         comparison_id=comparison_id,
+        campaign_id=campaign_id,
     )
     return group, jobs
 
@@ -460,9 +462,10 @@ async def submit_group(
     image_publisher: ImagePublishStarter | None,
     image_liveness: ImageLiveness | None,
     rerun_of: UUID | None = None,
+    campaign_id: UUID | None = None,
 ) -> RunGroupRead:
     """Prepare, check and fan out one group, or replay the one its key already made;
-    *rerun_of* marks it as Run again's rerun of that group."""
+    *rerun_of* marks it as Run again's rerun, *campaign_id* as that campaign's join."""
     prepared = await prepare_run_group(session, principal, body)
     if prepared.replayed:
         return await read_run_group(session, prepared.group_id, principal)
@@ -512,6 +515,7 @@ async def submit_group(
         comparison_id=None,
         resolved_sandboxes=resolved,
         credential_preflight=credential_preflight,
+        campaign_id=campaign_id,
     )
     if rerun_of is not None:
         group.launch_request = launch_record(body.selection.mode, body.run, rerun_of)

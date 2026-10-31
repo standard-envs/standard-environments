@@ -36,6 +36,15 @@ export const queries = defineQueries({
     parts: defineQuery(z.object({boardId: z.uuid()}), ({args, ctx}) => zql.analyzeBoardParts.where('boardId', args.boardId)
       .where('boardId', 'IN', ctx.allowedBoards ?? [args.boardId])),
   },
+  campaigns: {
+    get: defineQuery(z.object({campaignId: z.uuid()}), ({args, ctx}) => zql.campaigns.where('campaignId', args.campaignId)
+      .where('campaignId', 'IN', ctx.allowedCampaigns ?? [args.campaignId]).one()),
+    viewport: defineQuery(z.object({campaignIds: z.array(z.uuid()).min(1).max(100)}), ({args, ctx}) => zql.campaigns
+      .where('campaignId', 'IN', args.campaignIds).where('campaignId', 'IN', ctx.allowedCampaigns ?? args.campaignIds).limit(100)),
+    // Every cell of one campaign, up to its benchmark's size, in benchmark order.
+    tasks: defineQuery(z.object({campaignId: z.uuid()}), ({args, ctx}) => zql.campaignTasks.where('campaignId', args.campaignId)
+      .where('campaignId', 'IN', ctx.allowedCampaigns ?? [args.campaignId]).orderBy('ordinal', 'asc')),
+  },
   leaderboards: {
     // One stored page, shared by every viewer the endpoint allowed it to; a viewer's order and offset apply in the client.
     page: defineQuery(leaderboardPageArgs, ({args, ctx}) => {

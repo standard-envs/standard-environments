@@ -56,6 +56,11 @@ class RunGroup(Base):
         ),
         sa.UniqueConstraint("submitted_by", "idempotency_key"),
         sa.UniqueConstraint("group_id", "n_attempts"),
+        sa.Index(
+            "ix_run_groups_campaign_id",
+            "campaign_id",
+            postgresql_where=sa.text("campaign_id IS NOT NULL"),
+        ),
         digest_check("dataset_manifest_digest"),
         digest_check("task_set_digest"),
         digest_check("request_digest"),
@@ -140,6 +145,10 @@ class RunGroup(Base):
     max_spend_per_run_usd: Mapped[float | None] = mapped_column(sa.Float)
     #: Shared by sibling groups launched together to compare harness versions.
     comparison_id: Mapped[UUID | None] = mapped_column(sa.Uuid, index=True)
+    #: The campaign this launch joined; set by the server, never read from a request.
+    campaign_id: Mapped[UUID | None] = mapped_column(
+        sa.ForeignKey("campaigns.campaign_id", ondelete="SET NULL")
+    )
     #: Set once by a group cancel: queued trials stop, in-flight ones finish and
     #: grade, and no failure after it is retried.
     cancel_requested_at: Mapped[datetime | None] = mapped_column(

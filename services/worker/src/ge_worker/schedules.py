@@ -48,6 +48,7 @@ def housekeeping(settings: WorkerSettings) -> tuple[Sweep, ...]:
         Sweep("round-registry", timedelta(minutes=5), "register_completed_rounds"),
         # The one timer over the score queue: a lost drain start waits for it.
         Sweep("score-drain-ask", timedelta(minutes=5), "ask_for_score_drain"),
+        Sweep("campaign-reconcile", timedelta(minutes=5), "reconcile_campaigns"),
         Sweep(
             "image-build-progress", timedelta(minutes=1), "recover_image_build_progress"
         ),

@@ -94,7 +94,11 @@ from ge_api.services.skill_overlays import (
     SkillOverlayNotFound,
     launch_overlay_record,
 )
-from ge_api.services.visibility import job_evidence_allowed, runnable_to
+from ge_api.services.visibility import (
+    campaign_job,
+    job_evidence_allowed,
+    runnable_to,
+)
 from ge_core.lanes import VM_LANES
 from ge_core.models.job_env import (
     refused_job_env_selector_names,
@@ -110,16 +114,18 @@ router = APIRouter(prefix="/jobs", tags=["jobs"])
 
 
 async def _readable_job(
-    session: DbSession, principal: Principal, job_id: UUID
+    session: DbSession, principal: Principal, job_id: UUID, *, board: bool = False
 ) -> JobSubmission:
-    """Resolve a job readable through ownership or a privacy-safe benchmark grant."""
+    """Resolve a job readable through ownership or a privacy-safe benchmark grant;
+    *board* also admits a campaign's job, which never reaches its logs."""
     job = await session.get(JobSubmission, job_id)
+    granted = shared_job(principal, JobSubmission.job_id)
     if job is None or not (
         viewer_owns(job, principal)
         or await session.scalar(
             sa.select(
                 sa.and_(
-                    shared_job(principal, JobSubmission.job_id),
+                    sa.or_(granted, campaign_job(job_id)) if board else granted,
                     job_evidence_allowed(principal),
                 )
             ).where(JobSubmission.job_id == job_id)
@@ -497,7 +503,10 @@ async def get_job(
     principal: CurrentUser, session: DbSession, live_relays: LiveRelays, job_id: UUID
 ) -> JobSubmissionRead:
     """Poll readable job evidence, keeping operational fields with its owner/admin."""
-    job = await _readable_job(session, principal, job_id)
+    # Review finding shown invalid: a campaign job's `submitted_by` is no new exposure.
+    # `run_read` shows it on every public run row by the principal's 2026-08-27 ruling,
+    # and a campaign's tasks are public; `contributor_ref` keeps it off the tile only.
+    job = await _readable_job(session, principal, job_id, board=True)
     return await _read(session, job, principal, live_relay_store=live_relays)
 
 

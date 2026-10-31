@@ -1,0 +1,229 @@
+"""Community campaign routes: start one, join with a range, end it, and read boards.
+Every signed-in user may read a campaign; a write goes through the ordinary launch."""
+
+from __future__ import annotations
+
+import asyncio
+from typing import Annotated
+from uuid import UUID
+
+from fastapi import APIRouter, HTTPException, Query, status
+
+from ge_api import leaderboard_admission
+from ge_api.deps import (
+    ApiConfig,
+    CoreServices,
+    CurrentUser,
+    DbSession,
+    HarnessRegistry,
+    ImageLivenessDep,
+    ImagePublisher,
+    ModelCatalogs,
+)
+from ge_api.routers.run_groups import http_refusals, submit_group
+from ge_api.schemas import (
+    CampaignComparisonRead,
+    CampaignJoinRead,
+    CampaignRangeRequest,
+    CampaignRead,
+    CampaignStartRequest,
+    CampaignTaskRead,
+    Page,
+    RunGroupRead,
+    RunGroupSubmitRequest,
+)
+from ge_api.services.campaign_comparison import read_campaign_comparison
+from ge_api.services.campaigns import (
+    CampaignDuplicate,
+    Launch,
+    end_campaign,
+    join_campaign,
+    list_campaign_tasks,
+    list_campaigns,
+    read_campaign,
+    start_campaign,
+)
+from ge_core.ports.identity import Principal
+
+router = APIRouter(prefix="/campaigns", tags=["campaigns"])
+
+
+def _launcher(
+    principal: Principal,
+    session: DbSession,
+    services: CoreServices,
+    settings: ApiConfig,
+    catalogs: ModelCatalogs,
+    harness_registry: HarnessRegistry,
+    image_publisher: ImagePublisher,
+    image_liveness: ImageLivenessDep,
+) -> Launch:
+    """The ordinary group launch with a campaign set on it by the server."""
+
+    async def launch(body: RunGroupSubmitRequest, campaign_id: UUID) -> RunGroupRead:
+        """Launch one run group as part of this campaign."""
+        return await submit_group(
+            principal,
+            session,
+            services,
+            settings,
+            catalogs,
+            harness_registry,
+            body,
+            image_publisher,
+            image_liveness,
+            campaign_id=campaign_id,
+        )
+
+    return launch
+
+
+@router.get("", response_model=Page[CampaignRead], summary="List campaigns")
+async def list_campaigns_route(
+    principal: CurrentUser,
+    session: DbSession,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> Page[CampaignRead]:
+    """Live campaigns, then finished ones."""
+    return await list_campaigns(session, limit=limit, offset=offset)
+
+
+@router.post(
+    "",
+    response_model=CampaignJoinRead,
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Start a campaign and launch the starter's range",
+)
+async def start_campaign_route(
+    principal: CurrentUser,
+    session: DbSession,
+    services: CoreServices,
+    settings: ApiConfig,
+    catalogs: ModelCatalogs,
+    harness_registry: HarnessRegistry,
+    image_publisher: ImagePublisher,
+    image_liveness: ImageLivenessDep,
+    body: CampaignStartRequest,
+) -> CampaignJoinRead:
+    """A duplicate answers with the campaign to land on and how its setup differs."""
+    launch = _launcher(
+        principal,
+        session,
+        services,
+        settings,
+        catalogs,
+        harness_registry,
+        image_publisher,
+        image_liveness,
+    )
+    try:
+        with http_refusals():
+            return await start_campaign(
+                session,
+                principal,
+                body,
+                harness_versions_enabled=services.settings.harness_versions_enabled,
+                launch=launch,
+            )
+    except CampaignDuplicate as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "message": str(exc),
+                "campaign_id": str(exc.campaign_id),
+                "differences": exc.differences,
+            },
+        ) from exc
+
+
+@router.get("/{campaign_id}", response_model=CampaignRead, summary="Read one campaign")
+async def read_campaign_route(
+    principal: CurrentUser, session: DbSession, campaign_id: UUID
+) -> CampaignRead:
+    """One campaign, with what this viewer can act on."""
+    with http_refusals():
+        return await read_campaign(session, principal, campaign_id)
+
+
+@router.get(
+    "/{campaign_id}/tasks",
+    response_model=Page[CampaignTaskRead],
+    summary="List a campaign's claimed tasks",
+)
+async def list_campaign_tasks_route(
+    principal: CurrentUser,
+    session: DbSession,
+    campaign_id: UUID,
+    limit: Annotated[int, Query(ge=1, le=1000)] = 1000,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> Page[CampaignTaskRead]:
+    """The stored rows of the board, for a viewer the live connection cannot serve."""
+    with http_refusals():
+        return await list_campaign_tasks(
+            session, campaign_id, limit=limit, offset=offset
+        )
+
+
+@router.get(
+    "/{campaign_id}/comparison",
+    response_model=CampaignComparisonRead,
+    summary="Read the run groups a campaign is compared against",
+)
+async def read_campaign_comparison_route(
+    principal: CurrentUser, session: DbSession, campaign_id: UUID
+) -> CampaignComparisonRead:
+    """Each other run group's mean per task on this benchmark, queued before its first
+    read with the live leaderboard reads it shares a calculation with."""
+    slot = leaderboard_admission.PRINCIPAL_SLOTS.setdefault(
+        principal.user_id, asyncio.Semaphore(1)
+    )
+    with http_refusals():
+        async with leaderboard_admission.admission(slot):
+            return await read_campaign_comparison(session, campaign_id)
+
+
+@router.post(
+    "/{campaign_id}/joins",
+    response_model=CampaignJoinRead,
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Join a campaign with a task range",
+)
+async def join_campaign_route(
+    principal: CurrentUser,
+    session: DbSession,
+    services: CoreServices,
+    settings: ApiConfig,
+    catalogs: ModelCatalogs,
+    harness_registry: HarnessRegistry,
+    image_publisher: ImagePublisher,
+    image_liveness: ImageLivenessDep,
+    campaign_id: UUID,
+    body: CampaignRangeRequest,
+) -> CampaignJoinRead:
+    """Claim what is open in the range and launch it on the caller's credential."""
+    launch = _launcher(
+        principal,
+        session,
+        services,
+        settings,
+        catalogs,
+        harness_registry,
+        image_publisher,
+        image_liveness,
+    )
+    with http_refusals():
+        return await join_campaign(session, principal, campaign_id, body, launch=launch)
+
+
+@router.post(
+    "/{campaign_id}/end",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="End a campaign without publishing it",
+)
+async def end_campaign_route(
+    principal: CurrentUser, session: DbSession, campaign_id: UUID
+) -> None:
+    """An admin at any time, or the starter while they are the only contributor."""
+    with http_refusals():
+        await end_campaign(session, principal, campaign_id)

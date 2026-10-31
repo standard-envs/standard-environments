@@ -292,6 +292,8 @@ lower class. Classification describes impact, not database access policy.
 | Availability-critical | API, queue/Temporal state, workers, CAS, database, relay, provider routes, GCP quotas/reservations | Bounded work, recovery, truthful status, cancellation, no orphaned spend |
 | Public | Explicitly published benchmark metadata, public documentation, approved images/packages | Release gates; no Restricted or Confidential residue |
 
+A campaign is the exception for its own runs: a campaign job's trajectory, live stream included, is readable by every signed-in user while its board is (`campaign_job` in `services/visibility.py`), because its tasks are public and the join form says so before a launch. Run logs stay owner-scoped, and live frames are scrubbed of credentials on every lane.
+
 ## Actors and attacker capabilities
 
 | Actor | Legitimate capability | Threat capability considered |
@@ -870,7 +872,7 @@ cannot link accounts or replace the sign-in email. Existing queued work keeps it
 
 ## Explicit benchmark grants
 
-Benchmark grants resolve one active account by complete email, matched case-insensitively after trimming input whitespace and apply View or Edit to that benchmark and its current member tasks. Owners and operators manage grants; editors cannot re-share. Ordinary execution evidence follows the grant across lanes, while owner-only execution evidence, unpublished draft groups and unapproved generated tasks remain excluded. Retry ancestry preserves access to the same pinned task version; a changed task version must also pass task visibility, so a private successor regrade does not inherit the old benchmark grant. Trial streams apply the grant to ordinary shared jobs and recheck authorization while open. Their cache keys distinguish jobs and trial names so one readable trial cannot authorize another. Revocation invalidates cached stream authorization locally and through PostgreSQL notifications, with the existing one-second TTL as fallback.
+Benchmark grants resolve one active account by complete email, matched case-insensitively after trimming input whitespace and apply View or Edit to that benchmark and its current member tasks. Owners and operators manage grants; editors cannot re-share. Ordinary execution evidence follows the grant across lanes, while owner-only execution evidence, unpublished draft groups and unapproved generated tasks remain excluded. Retry ancestry preserves access to the same pinned task version; a changed task version must also pass task visibility, so a private successor regrade does not inherit the old benchmark grant. The recursive shared-job predicate checks changed versions against an uncorrelated set of visible task IDs with an explicit Task source; its same-version and legacy lineage branches retain their existing rules. Trial streams apply the grant to ordinary shared jobs and recheck authorization while open. Their cache keys distinguish jobs and trial names so one readable trial cannot authorize another. Revocation invalidates cached stream authorization locally and through PostgreSQL notifications, with the existing one-second TTL as fallback.
 
 Benchmark-derived authoring writes lock the task family identity, task/draft rows and granting benchmark rows before rechecking edit access. Grant downgrade, revocation, archive and member removal therefore complete before that check or wait for the write transaction. Task locks use NO KEY UPDATE so launch foreign-key reads remain compatible; the identity lock preserves deletion ordering.
 

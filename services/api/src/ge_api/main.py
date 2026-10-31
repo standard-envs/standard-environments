@@ -45,6 +45,7 @@ from ge_api.routers import (
     blog_drafts,
     blog_reviews,
     bundles,
+    campaigns,
     catalog,
     compute_usage,
     custom_benchmarks,
@@ -626,6 +627,7 @@ def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
     app.include_router(judges.router)
     app.include_router(run_groups.router)
     app.include_router(human_reviews.router)
+    app.include_router(campaigns.router)
     app.include_router(run_group_reruns.router)
     app.include_router(skill_overlays.router)
     app.include_router(orgs.router)

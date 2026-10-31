@@ -419,7 +419,10 @@ status sweep
 (`batch-status-sweep`, every `poll_interval_seconds`, below), task-runtime
 index, image-build progress recovery, automatic-retry sweep (every minute, for a source whose own `job_finish`
 skipped it while a sibling held its run group; each
-job's `job_finish` evaluates its own retry), live-preview sweep, orphan
+job's `job_finish` evaluates its own retry), campaign reconcile (`campaign-reconcile`, every
+five minutes, the only timer campaigns use: repairs tiles a drain missed or whose retry
+decision wrote no job, frees claims a crash left, deletes abandoned starts, recounts every open
+campaign in one statement and publishes the complete ones), live-preview sweep, orphan
 reconcile, which clears `workflow_run_id` on rows whose workflow is gone so the
 dispatcher restarts them, and the vault orphan sweep (`secret-gc`, every
 `secret_gc_interval_seconds`, a week by default; not scheduled at 0), which runs

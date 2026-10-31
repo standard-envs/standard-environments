@@ -58,7 +58,10 @@ the boards it feeds stale, and a rebuild runs later, once per board owner, start
 reader (see "Marks and the lazy rebuild"). The writers:
 
 - **A run is scored.** `score_projection.drain` projects each queued task family, then
-  marks its boards (`mark_family_boards`) unless the change cannot reach one. A board reads
+  marks its boards (`mark_family_boards`) unless the change cannot reach one. After its loop
+  it moves campaign tiles (`follow_queued_jobs`) in savepoints of their own, so a campaign
+  failure leaves the scores and marks written and the sweep repairs the tile; a job in no
+  campaign pays one read. A board reads
   only trials, so a queue row marks when it is family-wide (a task's visibility or state),
   its job is gone or purged, or its job holds a trial (`_holds_a_trial`); a launch, an
   agent retry or a cancel before any trial landed holds none and marks nothing. No stored
@@ -137,6 +140,14 @@ two kinds:
 - **Custom**, saved by any signed-in user and read only by its creator. Its board is scored
   as the creator sees the members, over `creator_scope`: the community pool plus the
   creator's own run groups on the dataset, each attempt once.
+
+The `Community` group is the one public group no admin saves. When a campaign completes under
+one digest, `publish_campaign_group` adds its (harness, version, provider, model) to that
+group, found by `leaderboard_groups.system_key` so a rename keeps it; an admin's public group
+already named community is adopted. A new one spans the dataset's current tasks and versions
+and starts from the setups that already have a complete round. `analyze_stats` imports
+`dataset_groups`, so the `campaign-reconcile` sweep marks the changed group's boards, inside a
+savepoint, after the publish returns its id.
 
 `_refresh_dataset_group` scores a group with `score_saved_group`, the same `group_page` a
 custom benchmark's group page uses, so a dataset group compares one row per model, provider

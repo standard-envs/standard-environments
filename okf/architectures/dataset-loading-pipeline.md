@@ -598,7 +598,9 @@ UUID-based stream playback after a cross-host restore. The trial stream route
 that plays a live `.ge-live/` directory re-reads its meta after four quiet
 250 ms watch ticks as well as on a reported change (414): a file watcher that
 goes deaf, as macOS watchers do under the dev API's forced polling, cannot hold
-a sealed stream open past its `complete` event. Before evaluating the
+a sealed stream open past its `complete` event. Beyond the job's ordinary
+readers, `_may_read_job_stream` opens the stream of a job a campaign board links
+to every signed-in user. Before evaluating the
 one permitted legacy repair that adds reconstructed aggregate reward details,
 the importer reads the old snapshot's file digests from its manifest
 (`_recover_snapshot_files`), and then compares the new snapshot's immutable uploaded manifest

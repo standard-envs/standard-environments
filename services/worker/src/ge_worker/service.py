@@ -78,6 +78,7 @@ from ge_api.db.tables import (
 )
 from ge_api.db.tables.task_qa import TaskQaSession
 from ge_api.plugins.registry import lifecycle_for
+from ge_api.services.campaign_reconcile import reconcile_campaigns
 from ge_api.services.completed_rounds import register_completed_rounds
 from ge_api.services.credentials import (
     CredentialForbidden,
@@ -6185,6 +6186,11 @@ class JobService:
         """Give each newly complete community round a stored id; record changed ones."""
         async with self._sessionmaker() as session:
             return await register_completed_rounds(session)
+
+    async def reconcile_campaigns(self) -> int:
+        """Repair campaign cells a commit missed and publish the finished ones."""
+        async with self._sessionmaker() as session:
+            return await reconcile_campaigns(session)
 
     async def recover_image_build_progress(self) -> int:
         if IMAGE_BUILD_KIND not in self._settings.kinds:

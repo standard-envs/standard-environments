@@ -1,0 +1,511 @@
+"""The batched pass that repairs what a commit missed and publishes campaigns."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+from uuid import UUID, uuid4
+
+import pytest
+import sqlalchemy as sa
+from run_groups_api_support import USER
+from test_campaign_cells import (
+    RETRYABLE,
+    _campaign,
+    _cells,
+    _finish,
+    _fresh_campaign,
+    _land,
+    _plain_job,
+    _trial,
+)
+from test_campaigns_api import _bench, _start
+from test_round_completion_api import ROUND_DIGEST
+
+from ge_api.db.tables import (
+    Campaign,
+    CampaignTask,
+    CanonicalDatasetTask,
+    CompletedRound,
+    JobSubmission,
+    LeaderboardGroup,
+    RunGroupAttemptExecution,
+)
+from ge_api.services import campaign_cells, score_projection
+from ge_api.services.campaign_reconcile import ABANDONED_AFTER, reconcile_campaigns
+from ge_api.services.completed_rounds import membership_digest
+from ge_api.services.dataset_groups import COMMUNITY_KEY
+from ge_api.services.group_owners import dataset_owner
+from ge_api.testing import as_user, drain_score_queue
+from ge_core.ports.runner import RunStatus
+
+OTHER_DIGEST = "sha256:" + "6" * 64
+EARLIER_VERSION = "0.155.0"
+
+
+async def _dataset_id(session, started: dict) -> UUID:
+    """The benchmark a campaign runs."""
+    return await session.scalar(
+        sa.select(Campaign.dataset_id).where(
+            Campaign.campaign_id == UUID(started["campaign_id"])
+        )
+    )
+
+
+async def _stray_claim(session, started: dict, *, age: timedelta) -> int:
+    """A claim whose launch never bound, as a crash between the commits leaves one."""
+    dataset_id = await _dataset_id(session, started)
+    taken = sa.select(CampaignTask.task_id).where(
+        CampaignTask.campaign_id == UUID(started["campaign_id"])
+    )
+    member = (
+        await session.execute(
+            sa.select(
+                CanonicalDatasetTask.task_id,
+                CanonicalDatasetTask.ordinal,
+                CanonicalDatasetTask.harbor_name,
+            )
+            .where(
+                CanonicalDatasetTask.dataset_id == dataset_id,
+                CanonicalDatasetTask.task_id.not_in(taken),
+            )
+            .order_by(CanonicalDatasetTask.ordinal)
+            .limit(1)
+        )
+    ).one()
+    session.add(
+        CampaignTask(
+            campaign_id=UUID(started["campaign_id"]),
+            task_id=member.task_id,
+            ordinal=member.ordinal,
+            task_name=member.harbor_name,
+            state="claimed",
+            contributor_user_id=USER,
+            contributor_ref="ref",
+            contributor_label="Contributor",
+            join_key="stray",
+            claimed_at=datetime.now(UTC) - age,
+        )
+    )
+    await session.commit()
+    return member.ordinal
+
+
+async def _community(session, dataset_id: UUID) -> LeaderboardGroup | None:
+    """The dataset's Community row, as committed."""
+    return await session.scalar(
+        sa.select(LeaderboardGroup)
+        .where(
+            LeaderboardGroup.dataset_id == dataset_id,
+            LeaderboardGroup.system_key == COMMUNITY_KEY,
+        )
+        .execution_options(populate_existing=True)
+    )
+
+
+async def _complete(client, session, fake_catalogs):
+    """A two-task campaign with both tasks scored."""
+    started, jobs = await _campaign(client, session, fake_catalogs, total=2)
+    for job in jobs:
+        await _land(session, job, reward=1.0)
+    assert (await _fresh_campaign(session, started)).status == "complete"
+    return started, jobs
+
+
+async def test_a_cell_the_drain_missed_is_repaired(
+    client, session, users, fake_catalogs, monkeypatch
+) -> None:
+    """A failed campaign step costs one sweep's wait, not the task."""
+    started, jobs = await _campaign(client, session, fake_catalogs)
+
+    async def broken(*_args, **_kwargs):
+        """Fail the cell step inside the commit."""
+        raise RuntimeError("campaign step failed")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(campaign_cells, "recompute_cells", broken)
+        await _land(session, jobs[0], reward=0.5)
+    [missed, _] = await _cells(session, started["campaign_id"])
+    assert missed.state == "claimed"
+
+    await reconcile_campaigns(session)
+
+    [first, _] = await _cells(session, started["campaign_id"])
+    assert (first.state, first.reward) == ("finished", 0.5)
+    campaign = await _fresh_campaign(session, started)
+    assert campaign.finished_count == 1
+
+
+async def test_a_failed_projection_keeps_its_task_until_the_score_lands(
+    client, session, users, fake_catalogs, monkeypatch
+) -> None:
+    """A queued score is still owed, so a finished job is not yet an unscored one."""
+    started, jobs = await _campaign(client, session, fake_catalogs)
+    [held, _] = await _cells(session, started["campaign_id"])
+    group_id = held.group_id
+
+    async def broken(*_args, **_kwargs):
+        """Fail the projection inside the job's own commit."""
+        raise RuntimeError("projection failed")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(score_projection, "project_changes", broken)
+        await _land(session, jobs[0], reward=0.5)
+        await reconcile_campaigns(session)
+
+        [waiting, _] = await _cells(session, started["campaign_id"])
+        assert (waiting.state, waiting.group_id) == ("claimed", group_id)
+
+    await drain_score_queue(session)
+    await session.commit()
+
+    [scored, _] = await _cells(session, started["campaign_id"])
+    assert (scored.state, scored.reward) == ("finished", 0.5)
+
+
+async def test_a_retry_decided_after_the_terminal_commit_returns_the_task(
+    client, session, users, fake_catalogs
+) -> None:
+    """The scheduler's decision writes no job, so only the sweep can see it."""
+    started, jobs = await _campaign(client, session, fake_catalogs)
+    await _trial(session, jobs[0], reward=None, exception="RateLimitError")
+    await _finish(session, jobs[0], RunStatus.FAILED, **RETRYABLE)
+    [waiting, _] = await _cells(session, started["campaign_id"])
+    assert waiting.state == "running"
+    await session.execute(
+        sa.update(RunGroupAttemptExecution)
+        .where(RunGroupAttemptExecution.job_id == jobs[0].job_id)
+        .values(
+            automatic_retry_decision="retry_count_exhausted",
+            automatic_retry_evaluated_at=datetime.now(UTC),
+        )
+    )
+    await session.commit()
+
+    await reconcile_campaigns(session)
+
+    [first, _] = await _cells(session, started["campaign_id"])
+    assert (first.state, first.return_count) == ("open", 1)
+
+
+async def test_an_old_unbound_claim_is_freed_and_a_new_one_left(
+    client, session, users, fake_catalogs
+) -> None:
+    """A launch in flight keeps its claim; one past the limit lost its launch."""
+    started, _ = await _campaign(client, session, fake_catalogs)
+    old = await _stray_claim(session, started, age=ABANDONED_AFTER + timedelta(1))
+    new = await _stray_claim(session, started, age=timedelta(minutes=1))
+
+    await reconcile_campaigns(session)
+
+    cells = {c.ordinal: c for c in await _cells(session, started["campaign_id"])}
+    assert (cells[old].state, cells[old].contributor_user_id) == ("open", None)
+    assert cells[old].return_count == 0
+    assert cells[new].state == "claimed"
+
+
+async def test_an_ended_campaign_frees_its_unbound_claims(
+    client, session, users, fake_catalogs
+) -> None:
+    """An end that crashed a join's cleanup leaves no tile claimed forever."""
+    started, _ = await _campaign(client, session, fake_catalogs)
+    stray = await _stray_claim(session, started, age=ABANDONED_AFTER + timedelta(1))
+    await session.execute(
+        sa.update(Campaign)
+        .where(Campaign.campaign_id == UUID(started["campaign_id"]))
+        .values(status="ended")
+    )
+    await session.commit()
+
+    await reconcile_campaigns(session)
+
+    cells = {c.ordinal: c for c in await _cells(session, started["campaign_id"])}
+    assert cells[stray].state == "open"
+
+
+async def test_an_abandoned_start_is_deleted_and_a_recent_one_left(
+    client, session, users, fake_catalogs
+) -> None:
+    """A dead start would hold its setup's unique index forever."""
+    started, _ = await _campaign(client, session, fake_catalogs)
+    dataset_id = await _dataset_id(session, started)
+    now = datetime.now(UTC)
+
+    def starting(model: str, created_at: datetime) -> Campaign:
+        """A campaign row whose start never committed."""
+        return Campaign(
+            dataset_id=dataset_id,
+            started_by=USER,
+            status="starting",
+            setup={},
+            harness="codex",
+            harness_version="0.156.1",
+            provider="openai",
+            model=model,
+            task_total=2,
+            created_at=created_at,
+        )
+
+    session.add_all(
+        [
+            starting("dead", now - ABANDONED_AFTER - timedelta(1)),
+            starting("alive", now),
+        ]
+    )
+    await session.commit()
+
+    await reconcile_campaigns(session)
+
+    left = await session.scalars(
+        sa.select(Campaign.model).where(Campaign.status == "starting")
+    )
+    assert list(left) == ["alive"]
+
+
+async def test_a_missed_completion_is_caught(
+    client, session, users, fake_catalogs
+) -> None:
+    """Two last tasks racing each read the other as open; the recount settles it."""
+    started, _ = await _complete(client, session, fake_catalogs)
+    await session.execute(
+        sa.update(Campaign)
+        .where(Campaign.campaign_id == UUID(started["campaign_id"]))
+        .values(status="open", completed_at=None, finished_count=1)
+    )
+    await session.commit()
+
+    await reconcile_campaigns(session)
+
+    campaign = await _fresh_campaign(session, started)
+    assert campaign.status == "complete"
+    assert campaign.finished_count == 2
+
+
+async def test_a_finished_campaign_publishes_community(
+    client, session, users, fake_catalogs
+) -> None:
+    """R29: a public group appears, naming the pair the pool observed, for everyone."""
+    started, _ = await _complete(client, session, fake_catalogs)
+    dataset_id = await _dataset_id(session, started)
+
+    published = await reconcile_campaigns(session)
+
+    assert published == 1
+    group = await _community(session, dataset_id)
+    assert group is not None
+    assert group.kind == "public"
+    assert group.definition["name"] == "Community"
+    assert group.definition["harness_versions"] == {"codex": ["0.156.1"]}
+    assert group.definition["harness_models"] == {
+        "codex": {"0.156.1": [["openai", "gpt-5.4-mini"]]}
+    }
+    assert len(group.definition["task_ids"]) == 2
+    campaign = await _fresh_campaign(session, started)
+    assert campaign.published_at is not None
+    assert campaign.publish_error is None
+    read = await client.get(
+        f"/datasets/{dataset_id}/leaderboard/groups", headers=as_user(USER)
+    )
+    assert read.status_code == 200, read.text
+    assert "Community" in [row["name"] for row in read.json()["groups"]]
+
+
+async def test_a_new_community_starts_from_the_complete_rounds(
+    client, session, users, fake_catalogs
+) -> None:
+    """The team's row lands beside every setup that already finished this benchmark."""
+    started, jobs = await _campaign(client, session, fake_catalogs, total=2)
+    dataset_id = await _dataset_id(session, started)
+    earlier = await _plain_job(session, jobs[0].task_id)
+    round_trial = await _land(
+        session, earlier, digest=OTHER_DIGEST, version=EARLIER_VERSION
+    )
+    session.add(
+        CompletedRound(
+            dataset_id=dataset_id,
+            config_digest=OTHER_DIGEST,
+            round_pool="community",
+            round_number=1,
+            member_trial_ids=[round_trial.trial_id],
+            membership_digest=membership_digest([round_trial.trial_id]),
+            completed_at=datetime.now(UTC),
+        )
+    )
+    await session.commit()
+    for job in jobs:
+        await _land(session, job)
+
+    await reconcile_campaigns(session)
+
+    group = await _community(session, dataset_id)
+    assert group.definition["harness_versions"] == {
+        "codex": [EARLIER_VERSION, "0.156.1"]
+    }
+
+
+async def test_a_second_campaign_extends_community_without_duplicates(
+    client, session, users, fake_catalogs
+) -> None:
+    """A later setup joins the one group, and its row in the list keeps its place."""
+    dataset_id, run = await _bench(client, session, fake_catalogs, count=2)
+    first = await _start(client, dataset_id, run)
+    second = await _start(
+        client,
+        dataset_id,
+        {**run, "harness_versions": {"codex": EARLIER_VERSION}},
+        key="second",
+    )
+    for started, version in ((first, "0.156.1"), (second, EARLIER_VERSION)):
+        for cell in await _cells(session, started["campaign_id"]):
+            job = await session.get(JobSubmission, cell.job_id)
+            await _land(session, job, version=version)
+        await reconcile_campaigns(session)
+
+    rows = await session.scalars(
+        sa.select(LeaderboardGroup).where(
+            LeaderboardGroup.dataset_id == UUID(dataset_id)
+        )
+    )
+    [group] = list(rows)
+    assert group.definition["harness_versions"] == {"codex": ["0.155.0", "0.156.1"]}
+    assert group.definition["harness_models"]["codex"]["0.155.0"] == [
+        ["openai", "gpt-5.4-mini"]
+    ]
+
+
+async def test_a_renamed_community_is_still_found(
+    client, session, users, fake_catalogs
+) -> None:
+    """The key finds it, so an admin's rename never makes a second group."""
+    started, _ = await _complete(client, session, fake_catalogs)
+    dataset_id = await _dataset_id(session, started)
+    await reconcile_campaigns(session)
+    group = await _community(session, dataset_id)
+    group.definition = {**group.definition, "name": "Everyone"}
+    await session.commit()
+
+    await reconcile_campaigns(session)
+    count = await session.scalar(
+        sa.select(sa.func.count())
+        .select_from(LeaderboardGroup)
+        .where(LeaderboardGroup.dataset_id == dataset_id)
+    )
+
+    assert count == 1
+
+
+async def test_an_admins_group_named_community_is_adopted(
+    client, session, users, fake_catalogs
+) -> None:
+    """Its name would refuse a new group on every pass, so it becomes the group."""
+    started, jobs = await _complete(client, session, fake_catalogs)
+    dataset_id = await _dataset_id(session, started)
+    task_ids = [str(job.task_id) for job in jobs]
+    group_id = uuid4()
+    session.add(
+        dataset_owner(dataset_id, "public", "dev-admin").row(
+            group_id,
+            0,
+            {
+                "group_id": str(group_id),
+                "name": " community ",
+                "task_ids": task_ids,
+                "harness_versions": {"codex": ["0.100.0"]},
+                "harness_models": {"codex": {"0.100.0": [["openai", "old"]]}},
+                "task_families": {},
+            },
+        )
+    )
+    await session.commit()
+
+    await reconcile_campaigns(session)
+
+    group = await _community(session, dataset_id)
+    assert group.group_id == group_id
+    assert group.definition["harness_versions"]["codex"] == ["0.100.0", "0.156.1"]
+    assert (await _fresh_campaign(session, started)).published_at is not None
+
+
+async def test_publishing_twice_changes_nothing(
+    client, session, users, fake_catalogs
+) -> None:
+    """The second pass finds the campaign published and leaves every row alone."""
+    started, _ = await _complete(client, session, fake_catalogs)
+    dataset_id = await _dataset_id(session, started)
+    assert await reconcile_campaigns(session) == 1
+    definition = dict((await _community(session, dataset_id)).definition)
+    stamp = (await _fresh_campaign(session, started)).published_at
+
+    assert await reconcile_campaigns(session) == 0
+
+    assert (await _community(session, dataset_id)).definition == definition
+    assert (await _fresh_campaign(session, started)).published_at == stamp
+
+
+async def test_a_campaign_of_two_digests_publishes_nothing(
+    client, session, users, fake_catalogs
+) -> None:
+    """A split would fill two half rounds, so the board says why it stayed private."""
+    started, jobs = await _campaign(client, session, fake_catalogs, total=2)
+    await _land(session, jobs[0], digest=ROUND_DIGEST)
+    await _land(session, jobs[1], digest=OTHER_DIGEST)
+
+    assert await reconcile_campaigns(session) == 0
+
+    campaign = await _fresh_campaign(session, started)
+    assert campaign.status == "complete"
+    assert campaign.published_at is None
+    assert "more than one setup" in campaign.publish_error
+    assert await _community(session, await _dataset_id(session, started)) is None
+
+
+@pytest.mark.parametrize(
+    "task_fact",
+    [{"source_build": True}, {"continues": True}],
+    ids=("image-kind", "continuation"),
+)
+async def test_a_benchmark_of_two_task_kinds_still_publishes(
+    client, session, users, fake_catalogs, task_fact
+) -> None:
+    """Both values follow the task, so one setup can hold two digests with nobody
+    having changed it."""
+    started, jobs = await _campaign(client, session, fake_catalogs, total=2)
+    await _land(session, jobs[0], digest=ROUND_DIGEST)
+    await _land(session, jobs[1], digest=OTHER_DIGEST, **task_fact)
+
+    assert await reconcile_campaigns(session) == 1
+
+    campaign = await _fresh_campaign(session, started)
+    assert campaign.publish_error is None
+    assert await _community(session, await _dataset_id(session, started)) is not None
+
+
+async def test_one_pass_costs_the_same_over_many_campaigns(
+    client, session, users, fake_catalogs
+) -> None:
+    """Live campaigns are read and recounted in a statement each, never one per row."""
+    dataset_id, run = await _bench(client, session, fake_catalogs, count=4)
+    await _start(client, dataset_id, run)
+    statements: list[str] = []
+
+    def record(_conn, _cursor, statement, *_rest) -> None:
+        """Keep each statement but the savepoint's own."""
+        if "SAVEPOINT" not in statement:
+            statements.append(statement)
+
+    engine = (await session.connection()).engine.sync_engine
+    sa.event.listen(engine, "before_cursor_execute", record)
+    await reconcile_campaigns(session)
+    one = len(statements)
+    await _start(
+        client,
+        dataset_id,
+        {**run, "harness_versions": {"codex": EARLIER_VERSION}},
+        first=2,
+        last=3,
+        key="second",
+    )
+    statements.clear()
+    await reconcile_campaigns(session)
+    sa.event.remove(engine, "before_cursor_execute", record)
+
+    assert len(statements) == one

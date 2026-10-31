@@ -4,12 +4,18 @@ signed-in user reads, and each user's custom groups, which only their creator re
 from collections import defaultdict
 from collections.abc import Sequence
 from typing import Any, Literal, cast
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import CanonicalDatasetTask, LeaderboardGroup, Task
+from ge_api.db.tables import (
+    CanonicalDatasetTask,
+    CompletedRound,
+    LeaderboardGroup,
+    Task,
+    Trial,
+)
 from ge_api.schemas import (
     BenchmarkLeaderboardPage,
     DatasetLeaderboardGroup,
@@ -42,10 +48,15 @@ from ge_api.services.leaderboard_groups import (
 from ge_api.services.leaderboard_sort import SortKey
 from ge_api.services.run_groups import canonical_run_group_digest
 from ge_api.services.visibility import visible_to
-from ge_core.ports.identity import Principal
+from ge_core.ports.identity import Principal, Role
 
 #: A dataset's pool is shared, not one per run, so each group has this one partition.
 POOL_PARTITION = ("", "All allowed values combined")
+#: The public group finished campaigns publish into, kept by key through any rename.
+COMMUNITY_KEY = "community"
+COMMUNITY_NAME = "Community"
+#: Reads a dataset's public pool for a publish; nobody signs in as it.
+_PUBLISHER = Principal(user_id="campaign-publisher", role=Role.ADMIN)
 
 
 class DatasetGroupForbidden(PermissionError):
@@ -267,6 +278,121 @@ async def create_dataset_group(
     session.add(row)
     await session.flush()
     return _read(row, principal, await _members(session, dataset_id, principal))
+
+
+async def _completed_models(
+    session: AsyncSession, dataset_id: UUID
+) -> list[tuple[str, str, str, str]]:
+    """The (harness, version, provider, model) of each complete round on the dataset."""
+    config = Trial.evaluation_config
+    rows = await session.execute(
+        sa.select(
+            config["harness"].astext,
+            config["harness_version"].astext,
+            config["model_provider"].astext,
+            config["model_name"].astext,
+        )
+        .join(CompletedRound, CompletedRound.member_trial_ids[1] == Trial.trial_id)
+        .where(
+            CompletedRound.dataset_id == dataset_id,
+            CompletedRound.incomplete_since.is_(None),
+        )
+        .distinct()
+    )
+    return [tuple(row) for row in rows]
+
+
+def _with_models(
+    definition: dict[str, Any], models: Sequence[tuple[str, str, str, str]]
+) -> dict[str, Any]:
+    """*definition* also counting *models*; a version with no model list counts every
+    model already, so it stays as it is."""
+    versions = {h: list(v) for h, v in definition.get("harness_versions", {}).items()}
+    chosen: dict[str, dict[str, list[list[str]]]] = {
+        h: {v: [list(pair) for pair in pairs] for v, pairs in by_version.items()}
+        for h, by_version in definition.get("harness_models", {}).items()
+    }
+    for harness, version, provider, model in models:
+        listed = version in versions.get(harness, [])
+        if listed and version not in chosen.get(harness, {}):
+            continue
+        versions.setdefault(harness, [])
+        if not listed:
+            versions[harness] = sorted({*versions[harness], version})
+        pairs = chosen.setdefault(harness, {}).setdefault(version, [])
+        if [provider, model] not in pairs:
+            pairs.append([provider, model])
+            pairs.sort()
+    return {**definition, "harness_versions": versions, "harness_models": chosen}
+
+
+async def _community_row(
+    session: AsyncSession, dataset_id: UUID
+) -> LeaderboardGroup | None:
+    """The dataset's Community group, adopting an admin's public group of that name so
+    the unique-name rule never fails a publish."""
+    public = await session.scalars(
+        sa.select(LeaderboardGroup)
+        .where(
+            LeaderboardGroup.dataset_id == dataset_id,
+            LeaderboardGroup.kind == "public",
+        )
+        .with_for_update()
+    )
+    rows = list(public)
+    for row in rows:
+        if row.system_key == COMMUNITY_KEY:
+            return row
+    for row in rows:
+        name = str(row.definition.get("name", ""))
+        if name.strip().casefold() == COMMUNITY_NAME.casefold():
+            row.system_key = COMMUNITY_KEY
+            return row
+    return None
+
+
+async def publish_campaign_group(
+    session: AsyncSession, dataset_id: UUID, model: tuple[str, str, str, str]
+) -> UUID | None:
+    """Make the dataset's Community group count a finished campaign's (harness, version,
+    provider, model), seeding a new one from complete rounds; returns it if changed."""
+    await _lock(session, dataset_id)
+    row = await _community_row(session, dataset_id)
+    if row is not None:
+        extended = _with_models(row.definition, [model])
+        if extended == row.definition:
+            return None
+        row.definition = extended
+        await session.flush()
+        return row.group_id
+    current = await read_dataset_groups(session, dataset_id, _PUBLISHER)
+    choices = [*await _completed_models(session, dataset_id), model]
+    group = LeaderboardComparisonGroup.model_validate(
+        _with_models(
+            {
+                "group_id": uuid4(),
+                "name": COMMUNITY_NAME,
+                "task_ids": [task.task_id for task in current.tasks],
+                "task_version_from": min(current.task_versions),
+                "task_version_to": max(current.task_versions),
+            },
+            choices,
+        )
+    )
+    _validate(current, group, [g for g in current.groups if g.kind == "public"])
+    owner = dataset_owner(dataset_id, "public", _PUBLISHER.user_id)
+    last = await session.scalar(
+        sa.select(sa.func.max(LeaderboardGroup.position)).where(owner.holds())
+    )
+    created = owner.row(
+        group.group_id,
+        0 if last is None else last + 1,
+        stored_definition(group, current.tasks),
+    )
+    created.system_key = COMMUNITY_KEY
+    session.add(created)
+    await session.flush()
+    return group.group_id
 
 
 async def update_dataset_group(

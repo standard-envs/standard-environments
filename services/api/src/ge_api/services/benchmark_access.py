@@ -145,11 +145,11 @@ def shared_job(principal: Principal, job_id: Any) -> sa.ColumnElement[bool]:
     lineage = sa.select(initial.c.job_id, initial.c.task_id).cte(recursive=True)
     child = aliased(JobSubmission)
     source_trial = aliased(Trial)
-    readable_task = (
-        sa.select(1)
-        .where(Task.task_id == child.task_id, visible_to(principal))
-        .correlate(child)
-        .exists()
+    readable_task = child.task_id.in_(
+        sa.select(Task.task_id)
+        .select_from(Task)
+        .where(visible_to(principal))
+        .correlate(None)
     )
     lineage = lineage.union(
         sa.select(child.job_id, child.task_id)

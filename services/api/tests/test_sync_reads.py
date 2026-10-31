@@ -3,14 +3,15 @@ nothing."""
 
 import asyncio
 from dataclasses import replace
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import jwt
 import pytest
 import sqlalchemy as sa
 from pydantic import SecretStr
+from test_campaign_cells import _campaign
 
-from ge_api.db.tables import Task, User
+from ge_api.db.tables import Campaign, Task, User
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.sync_reads import (
     READ_KINDS,
@@ -243,6 +244,7 @@ async def test_a_second_kind_is_one_registry_row(session, users):
         "job",
         "run_group",
         "analysis",
+        "campaign",
     }
 
 
@@ -326,3 +328,56 @@ async def test_review_event_grant_follows_task_and_frozen_evidence_revocation(
         (sample.sample_id, sample.trial_id)
         for sample in await session.scalars(sa.select(HumanReviewSample))
     } == membership
+
+
+async def test_any_viewer_is_granted_a_campaign_and_an_unknown_id_is_not(
+    client, session, users, fake_catalogs
+):
+    """A public campaign is everyone's, and the decision writes nothing."""
+    started, _ = await _campaign(client, session, fake_catalogs)
+    known = UUID(started["campaign_id"])
+    viewer = Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR)
+    statements: list[str] = []
+
+    def record(_conn, _cursor, statement, *_rest) -> None:
+        """Keep each statement the decision runs."""
+        statements.append(statement)
+
+    engine = (await session.connection()).engine.sync_engine
+    sa.event.listen(engine, "before_cursor_execute", record)
+    allowed = await readable_resources(
+        session,
+        viewer,
+        [
+            SyncResource(kind="campaign", id=known),
+            SyncResource(kind="campaign", id=uuid4()),
+        ],
+    )
+    sa.event.remove(engine, "before_cursor_execute", record)
+
+    assert [(r.kind, r.id) for r in allowed] == [("campaign", known)]
+    assert statements
+    assert all(s.lstrip().upper().startswith("SELECT") for s in statements)
+
+
+@pytest.mark.parametrize("hidden", ["unpublished", "starting"])
+async def test_a_campaign_that_is_not_public_is_refused(
+    client, session, users, fake_catalogs, hidden
+):
+    """A benchmark gone private or a start that never finished reaches nobody."""
+    started, jobs = await _campaign(client, session, fake_catalogs)
+    campaign_id = UUID(started["campaign_id"])
+    if hidden == "starting":
+        change = sa.update(Campaign).where(Campaign.campaign_id == campaign_id)
+        await session.execute(change.values(status="starting"))
+    else:
+        change = sa.update(Task).where(Task.task_id == jobs[0].task_id)
+        await session.execute(change.values(visibility=TaskVisibility.PRIVATE))
+    await session.commit()
+    viewer = Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR)
+
+    allowed = await readable_resources(
+        session, viewer, [SyncResource(kind="campaign", id=campaign_id)]
+    )
+
+    assert allowed == []
