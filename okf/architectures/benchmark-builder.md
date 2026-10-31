@@ -112,7 +112,7 @@ A builder write locks the benchmark before the session row, because a deletion h
 while that foreign key writes the session row.
 
 `task_qa_sessions.built_benchmark_id` is `ON DELETE SET NULL` and the list keeps the id it built, so a
-delete leaves the chat and its card says the benchmark was deleted. A new list then builds a new
+delete leaves the chat and its card says the benchmark was deleted. A list that keeps members of that benchmark is refused as `deleted`, since they went with it. A new list then builds a new
 benchmark, and its forks take the next name (`-fork-2`), since the earlier forks stay in My tasks.
 
 ## Rules users see

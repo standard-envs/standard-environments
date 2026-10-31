@@ -1207,6 +1207,26 @@ async def test_a_deleted_benchmark_leaves_the_chat_and_says_so(
     assert built == {"status": "refused", "reason": "deleted"}
 
 
+async def test_a_list_keeping_members_of_a_deleted_benchmark_is_refused(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """Its kept members went with the benchmark, so no build can hold what it showed."""
+    parents = await _parents(session, bundle_storage, tmp_path, 2)
+    chat = await _chat(session)
+    _, members = await _built(session, bundle_storage, chat, parents[:1])
+    tools, later = await _replied(
+        session, bundle_storage, chat, parents[1:], keep=[str(members[0])]
+    )
+    await session.delete(await session.get(CustomBenchmark, chat.built_benchmark_id))
+    await session.flush()
+    await session.refresh(chat)
+
+    built = await tools.call("build_benchmark", {"list_id": later})
+
+    assert built == {"status": "refused", "reason": "deleted"}
+    assert chat.built_benchmark_id is None
+
+
 async def test_a_new_list_after_a_delete_builds_a_new_benchmark(
     session, users, bundle_storage, tmp_path
 ) -> None:

@@ -515,7 +515,9 @@ class BuilderTools:
         """The benchmark this chat builds, made on the first call, or a refusal."""
         built = self.conversation.built_benchmark_id
         if built is None:
-            if listing.result.get("benchmark_id"):
+            # A kept member can only be of a benchmark that was there when the list was
+            # shown, so a new target could not hold what this list showed.
+            if listing.result.get("benchmark_id") or listing.experiment["keep"]:
                 return _refused("deleted")
             try:
                 benchmark = await create_custom_benchmark(

@@ -454,6 +454,8 @@ async def fork_for_user(
                 session, principal, benchmark_id, for_update=True
             )
             require_live(benchmark)
+            # Review (PR 1331): the builder is the only caller and always names a
+            # benchmark, so this set never arrives without one and stays a parameter.
             if expected_task_ids is not None:
                 await require_members(session, benchmark_id, expected_task_ids)
         elif new_benchmark is not None:
