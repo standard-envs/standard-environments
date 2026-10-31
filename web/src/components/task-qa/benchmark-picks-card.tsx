@@ -18,7 +18,6 @@ export function BenchmarkPicksCard({ list, builtBenchmarkId }: {
   builtBenchmarkId?: string | null;
 }) {
   const deleted = Boolean(list.build.benchmark_id) && list.build.benchmark_id !== builtBenchmarkId;
-  const shown = list.status === "proposed";
   return (
     <section aria-label={`Benchmark list: ${list.benchmark.name}`} className="space-y-3 rounded border border-border-soft p-3 text-sm">
       <header className="space-y-1">
@@ -28,10 +27,11 @@ export function BenchmarkPicksCard({ list, builtBenchmarkId }: {
       <ol className="space-y-2">
         {list.picks.map((pick) => {
           const state = list.build.picks?.[pick.task_id];
+          const progress = state?.status ?? (list.status === "building" ? "queued" : null);
           return (
             <li key={pick.task_id}>
               <span className="font-medium">{pick.name}</span>
-              <span className="text-muted"> · {pick.benchmark}{shown ? "" : ` · ${state?.status ?? "queued"}`}</span>
+              <span className="text-muted"> · {pick.benchmark}{progress ? ` · ${progress}` : ""}</span>
               <p>{pick.reason}</p>
               {pick.required_keys.length ? <p className="text-muted">Needs {pick.required_keys.join(", ")}</p> : null}
               {state?.detail ? <p className="text-muted">{state.detail}</p> : null}

@@ -50,6 +50,24 @@ describe("BenchmarkPicksCard", () => {
     expect(screen.getByText("me/own-task")).toBeInTheDocument();
   });
 
+  it("queues nothing on a list replaced before its build", () => {
+    render(<BenchmarkPicksCard list={list({ status: "replaced" })} />);
+
+    expect(screen.getByRole("heading", { name: /Replaced by a later list/ })).toBeInTheDocument();
+    expect(screen.queryByText(/· queued/)).not.toBeInTheDocument();
+  });
+
+  it("keeps what a replaced build did and queues nothing more", () => {
+    const replaced = list({
+      status: "replaced",
+      build: { benchmark_id: "benchmark", picks: { one: { status: "added", fork_id: "fork" } } },
+    });
+    render(<BenchmarkPicksCard list={replaced} builtBenchmarkId="benchmark" />);
+
+    expect(pick("acme/ledger").getByText(/· added/)).toBeInTheDocument();
+    expect(pick("acme/audit").queryByText(/· queued/)).not.toBeInTheDocument();
+  });
+
   it("moves a pick from queued to added as the build proceeds", () => {
     const building = list({
       status: "building",
