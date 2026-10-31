@@ -89,6 +89,7 @@ test("a second click on Delete while the first is running sends nothing", async 
   assert.deepEqual(listed(holder), []);
 });
 
+/** Confirms later moderation pages keep prior comments and preserve their delete actions. */
 test("moderation pages retain previous comments and delete a comment loaded from a later page", async (t) => {
   const deletes = [];
   const gets = [];

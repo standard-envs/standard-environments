@@ -92,7 +92,12 @@ export async function handleComments(request: Request, env: ReviewEnv, api: type
   // Only this Worker knows the post is built and published; the API stores a comment only with this signature.
   const now = Math.floor(Date.now() / 1000);
   const token = await signedToken({
-    iss: "ge-blog-worker", aud: "ge-blog-comment", post, client, iat: now, exp: now + COMMENT_SECONDS, jti: crypto.randomUUID(),
+    iss: "ge-blog-worker", aud: "ge-blog-comment-v2", post, client, iat: now, exp: now + COMMENT_SECONDS, jti: crypto.randomUUID(),
   }, secret);
-  return forward(new Request(request.url, { method: "POST", headers: { "content-type": "application/json" }, body: text }), env, "comments", token, api);
+  const response = await forward(new Request(request.url, { method: "POST", headers: { "content-type": "application/json" }, body: text }), env, "comments", token, api);
+  if (response.status === 401) {
+    await response.body?.cancel();
+    return json(503, { detail: "Comments are temporarily unavailable. Please try again later." });
+  }
+  return response;
 }

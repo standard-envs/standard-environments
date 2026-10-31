@@ -1,5 +1,4 @@
 // A published post's comment script, run against a minimal stand-in for its markup.
-// Test and hook callbacks (test, it, afterEach) take no docstring: the test title, or the hook, says what they do.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { startComments } from "../src/lib/post-comments.ts";
@@ -83,6 +82,7 @@ test("the post button, off in the markup so a page without the script cannot sen
   assert.equal(parts.form.button.disabled, false);
 });
 
+/** Confirms loading another page merges older comments with comments posted meanwhile. */
 test("Load more merges older pages with a newly posted comment in chronological order", async (t) => {
   globalThis.document = { createElement: () => element() };
   t.after(() => { delete globalThis.document; });
@@ -107,6 +107,7 @@ test("Load more merges older pages with a newly posted comment in chronological 
   assert.equal(parts.more.hidden, true);
 });
 
+/** Confirms a failed page leaves its cursor and existing comments available for retry. */
 test("a failed next page keeps comments and can be retried from the same cursor", async (t) => {
   globalThis.document = { createElement: () => element() };
   t.after(() => { delete globalThis.document; });
@@ -127,6 +128,7 @@ test("a failed next page keeps comments and can be retried from the same cursor"
   assert.deepEqual(parts.list.children.map((li) => li.children[1].textContent), ["First", "Second"]);
 });
 
+/** Confirms rate-limit feedback keeps the typed draft and reports when to retry. */
 test("rate-limit feedback preserves the typed draft and shows the retry time", async (t) => {
   let resets = 0;
   t.mock.method(globalThis, "FormData", function () { return { get: () => "Keep this" }; });
@@ -140,6 +142,7 @@ test("rate-limit feedback preserves the typed draft and shows the retry time", a
   assert.match(parts.status.textContent, /Retry in 45 seconds/);
 });
 
+/** Confirms a skipped oversized comment is explained and later pages remain reachable. */
 test("an oversized historical comment is reported explicitly and later comments can load", async (t) => {
   globalThis.document = { createElement: () => element() };
   t.after(() => { delete globalThis.document; });
@@ -155,8 +158,7 @@ test("an oversized historical comment is reported explicitly and later comments 
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(parts.list.children.map((li) => li.children[1].textContent), ["Later"]);
 });
-
-
+/** Keeps the empty-thread notice hidden until a successful empty page arrives. */
 test("the empty notice waits for a successful genuinely empty page", async (t) => {
   let answer;
   t.mock.method(globalThis, "fetch", () => new Promise((resolve) => { answer = resolve; }));
@@ -169,6 +171,7 @@ test("the empty notice waits for a successful genuinely empty page", async (t) =
 });
 
 for (const failure of ["network", "http"]) {
+  /** Confirms either kind of first-page failure can be retried without claiming the thread is empty. */
   test(`an initial ${failure} failure hides the empty notice until a successful retry`, async (t) => {
     let calls = 0;
     t.mock.method(globalThis, "fetch", () => {
@@ -187,6 +190,7 @@ for (const failure of ["network", "http"]) {
   });
 }
 
+/** Confirms a skipped oversized comment prevents an empty-thread notice after the final page. */
 test("skipping an oversized comment never labels the thread empty even after an empty final page", async (t) => {
   t.mock.method(globalThis, "fetch", (url) => Promise.resolve(new URL(url, "https://site.test").searchParams.has("cursor")
     ? Response.json([])

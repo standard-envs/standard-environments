@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import math
 import re
 from datetime import datetime, timedelta
@@ -14,11 +15,13 @@ from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api.db.clock import database_now
 from ge_api.db.tables import BlogCommentRate, BlogPostComment
 from ge_api.services import signed_tokens
 from ge_api.settings import ApiSettings
 
-COMMENT_AUDIENCE = "ge-blog-comment"
+COMMENT_AUDIENCE = "ge-blog-comment-v2"
+LEGACY_COMMENT_AUDIENCE = "ge-blog-comment"
 WORKER_ISSUER = "ge-blog-worker"
 COMMENT_REQUEST_BYTES = 64 * 1024
 COMMENT_POST_LIMIT = 1000
@@ -29,6 +32,7 @@ COMMENT_PAGE_BYTES = 2 * 1024 * 1024
 # Each window begins with its first accepted comment, using the database clock.
 CLIENT_WINDOW_SECONDS, CLIENT_WINDOW_LIMIT = 600, 5
 POST_WINDOW_SECONDS, POST_WINDOW_LIMIT = 3600, 30
+RATE_CLEANUP_LIMIT = 100
 POST_PATH = re.compile(
     r"/blog/(?:notes/)?(?!drafts/|notes/|topics/)"
     r"[^/_.%\\\x00-\x20\x7f][^/%\\\x00-\x20\x7f]*/"
@@ -51,19 +55,31 @@ def signed_post(authorization: str, settings: ApiSettings) -> tuple[str, str]:
         short="blog comments are not configured",
     )
     try:
-        claims = signed_tokens.verified(
-            signed_tokens.bearer(authorization),
-            key,
-            COMMENT_AUDIENCE,
-            ["post", "iat", "exp"],
-            issuer=WORKER_ISSUER,
-        )
+        token = signed_tokens.bearer(authorization)
+        try:
+            claims = signed_tokens.verified(
+                token,
+                key,
+                COMMENT_AUDIENCE,
+                ["post", "iat", "exp"],
+                issuer=WORKER_ISSUER,
+            )
+        except jwt.InvalidAudienceError:
+            claims = signed_tokens.verified(
+                token,
+                key,
+                LEGACY_COMMENT_AUDIENCE,
+                ["post", "iat", "exp"],
+                issuer=WORKER_ISSUER,
+            )
+        if claims["aud"] not in (COMMENT_AUDIENCE, LEGACY_COMMENT_AUDIENCE):
+            raise jwt.InvalidAudienceError("a comment token has one exact audience")
     except jwt.PyJWTError as exc:
         raise HTTPException(401, "comments are posted from the post's page") from exc
     post = claims["post"]
     if not isinstance(post, str):
         raise HTTPException(401, "comments are posted from the post's page")
-    if "client" not in claims:
+    if claims["aud"] == LEGACY_COMMENT_AUDIENCE:
         issued, expires = claims["iat"], claims["exp"]
         if (
             type(issued) is not int
@@ -72,7 +88,7 @@ def signed_post(authorization: str, settings: ApiSettings) -> tuple[str, str]:
         ):
             raise HTTPException(401, "invalid legacy comment signature lifetime")
         return post, "legacy"
-    client = claims["client"]
+    client = claims.get("client")
     if not isinstance(client, str) or not re.fullmatch(r"[0-9a-f]{64}", client):
         raise HTTPException(401, "comments are posted from the post's page")
     return post, client
@@ -240,22 +256,40 @@ async def list_comments(
     return page, next_cursor
 
 
+def _rate_lock(key: str) -> int:
+    """Map namespaced quota keys to stable signed PostgreSQL advisory lock IDs."""
+    digest = hashlib.sha256(f"ge:blog-comments:{key}".encode()).digest()
+    return int.from_bytes(digest[:8], "big", signed=True)
+
+
+async def _prune_rates(session: AsyncSession, now: datetime) -> None:
+    """Reclaim a bounded expired batch without waiting on writers or another sweep."""
+    if not await session.scalar(
+        sa.select(sa.func.pg_try_advisory_xact_lock(_rate_lock("cleanup")))
+    ):
+        return
+    expired = (
+        sa.select(BlogCommentRate.key)
+        .where(BlogCommentRate.expires_at <= now)
+        .order_by(BlogCommentRate.expires_at, BlogCommentRate.key)
+        .limit(RATE_CLEANUP_LIMIT)
+        .with_for_update(skip_locked=True)
+    )
+    await session.execute(
+        sa.delete(BlogCommentRate).where(BlogCommentRate.key.in_(expired))
+    )
+
+
 async def _admit(session: AsyncSession, post: str, client: str) -> datetime:
     """Reserve durable quotas and a thread slot in the caller's transaction."""
-    locked = await session.scalar(
-        sa.text(
-            "SELECT pg_try_advisory_xact_lock("
-            "hashtextextended('ge:blog-comments:admission', 0))"
-        )
+    quotas = (
+        (f"client:{client}", CLIENT_WINDOW_SECONDS, CLIENT_WINDOW_LIMIT),
+        (f"post:{post}", POST_WINDOW_SECONDS, POST_WINDOW_LIMIT),
     )
-    if not locked:
-        raise HTTPException(
-            429,
-            "Comments are busy. Try again in a second.",
-            headers={"Retry-After": "1"},
-        )
-    now = await session.scalar(sa.select(sa.func.clock_timestamp()))
-    assert isinstance(now, datetime)
+    # Sorting lock IDs also orders the rare case where distinct quota keys collide.
+    for lock in sorted({_rate_lock(key) for key, _, _ in quotas}):
+        await session.execute(sa.select(sa.func.pg_advisory_xact_lock(lock)))
+    now = await database_now(session)
     count = await session.scalar(
         sa.select(sa.func.count()).select_from(
             sa.select(BlogPostComment.id)
@@ -270,14 +304,16 @@ async def _admit(session: AsyncSession, post: str, client: str) -> datetime:
             "This post has reached its comment limit. "
             "New comments are closed until the author removes some.",
         )
-    await session.execute(
-        sa.delete(BlogCommentRate).where(BlogCommentRate.expires_at <= now)
-    )
-    for key, seconds, maximum in (
-        (f"client:{client}", CLIENT_WINDOW_SECONDS, CLIENT_WINDOW_LIMIT),
-        (f"post:{post}", POST_WINDOW_SECONDS, POST_WINDOW_LIMIT),
-    ):
-        bucket = await session.get(BlogCommentRate, key)
+    for key, seconds, maximum in quotas:
+        bucket = await session.scalar(
+            sa.select(BlogCommentRate)
+            .where(BlogCommentRate.key == key)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if bucket is not None and bucket.expires_at <= now:
+            bucket.accepted = 0
+            bucket.expires_at = now + timedelta(seconds=seconds)
         if bucket is not None and bucket.accepted >= maximum:
             retry = max(1, math.ceil((bucket.expires_at - now).total_seconds()))
             raise HTTPException(
@@ -311,6 +347,8 @@ async def add_comment(
     session.add(comment)
     await session.flush()
     await session.refresh(comment)
+    # Own writes are locked before cleanup; its SKIP LOCKED sweep never waits back.
+    await _prune_rates(session, now)
     return PublicCommentOut.model_validate(comment)
 
 

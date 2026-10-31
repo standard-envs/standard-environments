@@ -9,7 +9,11 @@ import pytest
 from pydantic import SecretStr
 
 from ge_api.db.tables import BlogPostComment
-from ge_api.services.blog_comments import COMMENT_AUDIENCE, WORKER_ISSUER
+from ge_api.services.blog_comments import (
+    COMMENT_AUDIENCE,
+    LEGACY_COMMENT_AUDIENCE,
+    WORKER_ISSUER,
+)
 from ge_api.settings import ApiSettings
 from ge_api.testing import as_user
 
@@ -31,7 +35,7 @@ def site(
     now = int(time.time())
     body = {
         "iss": WORKER_ISSUER,
-        "aud": COMMENT_AUDIENCE,
+        "aud": LEGACY_COMMENT_AUDIENCE if legacy else COMMENT_AUDIENCE,
         "post": post,
         "client": "a" * 64,
         "iat": now,
@@ -257,6 +261,52 @@ async def test_an_unsigned_client_identity_is_refused(
     assert response.status_code == 401
 
 
+@pytest.mark.parametrize(
+    "audience",
+    [
+        [COMMENT_AUDIENCE],
+        [LEGACY_COMMENT_AUDIENCE],
+        [COMMENT_AUDIENCE, LEGACY_COMMENT_AUDIENCE],
+    ],
+)
+async def test_comment_signatures_require_one_exact_audience(
+    client, comments_enabled, audience
+):
+    """Array audiences cannot make a new token acceptable to an old API."""
+    response = await client.post(
+        "/blog/comments",
+        json={"post": POST, "body": "Hi"},
+        headers=site(aud=audience),
+    )
+    assert response.status_code == 401
+
+
+def test_new_worker_signature_is_rejected_by_old_api_verifier():
+    """Worker-first deployments cannot write through the old audience check."""
+    token = site()["Authorization"].removeprefix("Bearer ")
+    with pytest.raises(jwt.InvalidAudienceError):
+        jwt.decode(
+            token,
+            KEY,
+            algorithms=["HS256"],
+            audience=LEGACY_COMMENT_AUDIENCE,
+            issuer=WORKER_ISSUER,
+            options={"require": ["post", "iat", "exp"]},
+        )
+
+
+async def test_a_new_comment_token_cannot_fall_back_to_legacy_without_a_client(
+    client, comments_enabled
+):
+    """Only the legacy audience permits a signature without a client identity."""
+    response = await client.post(
+        "/blog/comments",
+        json={"post": POST, "body": "Hi"},
+        headers=site(legacy=True, aud=COMMENT_AUDIENCE),
+    )
+    assert response.status_code == 401
+
+
 @pytest.mark.parametrize("declared", [None, "1", "65537", "9" * 5000])
 async def test_api_rejects_oversized_streams_before_json_parsing(
     client, comments_enabled, declared
@@ -381,8 +431,9 @@ async def test_preexisting_comments_above_the_cap_remain_readable_and_moderatabl
     assert (await say(client, "A slot reopened")).status_code == 200
 
 
+@pytest.mark.parametrize("scope", ["client", "post", "capacity"])
 async def test_parallel_transactions_cannot_overrun_client_post_or_capacity_limits(
-    isolated_engine,
+    isolated_engine, scope
 ):
     """Independent connections cannot exceed any shared quota."""
     import asyncio
@@ -397,47 +448,173 @@ async def test_parallel_transactions_cannot_overrun_client_post_or_capacity_limi
     factory = async_sessionmaker(
         isolated_engine, expire_on_commit=False, autoflush=False
     )
-    for scope in ("client", "post", "capacity"):
-        post = f"/blog/race-{scope}/"
-        async with factory.begin() as setup:
-            if scope == "capacity":
-                setup.add_all(
-                    BlogPostComment(post_path=post, body="Existing") for _ in range(999)
-                )
-            else:
-                key = "client:" + "c" * 64 if scope == "client" else f"post:{post}"
-                setup.add(
-                    BlogCommentRate(
-                        key=key,
-                        accepted=4 if scope == "client" else 29,
-                        expires_at=datetime.now(UTC) + timedelta(hours=1),
-                    )
-                )
-
-        async def write(i, scope=scope, post=post):
-            """Admit through an independent transaction, as another replica does."""
-            client = "c" * 64 if scope == "client" else f"{i + 1:064x}"
-            try:
-                async with factory.begin() as connection:
-                    await add_comment(
-                        connection,
-                        PublicCommentIn(post=post, body="Contender"),
-                        (post, client),
-                    )
-                return 200
-            except HTTPException as exc:
-                return exc.status_code
-
-        statuses = await asyncio.gather(*(write(i) for i in range(8)))
-        assert statuses.count(200) == 1, (scope, statuses)
-        assert set(statuses) <= {200, 429, 409}
-        async with factory() as check:
-            total = await check.scalar(
-                sa.select(sa.func.count())
-                .select_from(BlogPostComment)
-                .where(BlogPostComment.post_path == post)
+    post = f"/blog/race-{scope}/"
+    async with factory.begin() as setup:
+        if scope == "capacity":
+            setup.add_all(
+                BlogPostComment(post_path=post, body="Existing") for _ in range(999)
             )
-            assert total == (1000 if scope == "capacity" else 1)
+        else:
+            key = "client:" + "c" * 64 if scope == "client" else f"post:{post}"
+            setup.add(
+                BlogCommentRate(
+                    key=key,
+                    accepted=4 if scope == "client" else 29,
+                    expires_at=datetime.now(UTC) + timedelta(hours=1),
+                )
+            )
+
+    async def write(i):
+        """Admit through an independent transaction, as another replica does."""
+        client = "c" * 64 if scope == "client" else f"{i + 1:064x}"
+        path = f"/blog/race-client-{i}/" if scope == "client" else post
+        try:
+            async with factory.begin() as connection:
+                await add_comment(
+                    connection,
+                    PublicCommentIn(post=path, body="Contender"),
+                    (path, client),
+                )
+            return 200
+        except HTTPException as exc:
+            return exc.status_code
+
+    statuses = await asyncio.wait_for(
+        asyncio.gather(*(write(i) for i in range(8))), timeout=10
+    )
+    assert statuses.count(200) == 1, (scope, statuses)
+    assert statuses.count(409 if scope == "capacity" else 429) == 7
+    async with factory() as check:
+        total = await check.scalar(
+            sa.select(sa.func.count()).select_from(BlogPostComment)
+        )
+        assert total == (1000 if scope == "capacity" else 1)
+        if scope != "capacity":
+            assert (await check.get(BlogCommentRate, key)).accepted == (
+                5 if scope == "client" else 30
+            )
+
+
+async def test_unrelated_admissions_finish_before_an_open_transaction_commits(
+    isolated_engine,
+):
+    """Holding one client's post transaction does not reject or delay another pair."""
+    import asyncio
+
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from ge_api.services.blog_comments import PublicCommentIn, add_comment
+
+    factory = async_sessionmaker(
+        isolated_engine, expire_on_commit=False, autoflush=False
+    )
+    async with factory.begin() as held:
+        await add_comment(
+            held, PublicCommentIn(post=POST, body="Held"), (POST, "a" * 64)
+        )
+
+        async def unrelated():
+            """Commit an unrelated comment while the first transaction remains open."""
+            post = "/blog/independent/"
+            async with factory.begin() as other:
+                return await add_comment(
+                    other,
+                    PublicCommentIn(post=post, body="Independent"),
+                    (post, "b" * 64),
+                )
+
+        made = await asyncio.wait_for(unrelated(), timeout=3)
+        assert made.body == "Independent"
+
+
+async def test_expired_cleanup_skips_locked_rows_and_bounds_each_batch(isolated_engine):
+    """A locked expired quota cannot stall an unrelated admission's bounded sweep."""
+    import asyncio
+
+    import sqlalchemy as sa
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from ge_api.db.tables import BlogCommentRate
+    from ge_api.services.blog_comments import (
+        RATE_CLEANUP_LIMIT,
+        PublicCommentIn,
+        add_comment,
+    )
+
+    factory = async_sessionmaker(
+        isolated_engine, expire_on_commit=False, autoflush=False
+    )
+    expired = datetime.now(UTC) - timedelta(hours=1)
+    async with factory.begin() as setup:
+        setup.add_all(
+            BlogCommentRate(key=f"client:{i:064x}", accepted=5, expires_at=expired)
+            for i in range(RATE_CLEANUP_LIMIT + 2)
+        )
+    async with factory.begin() as held:
+        await held.scalar(
+            sa.select(BlogCommentRate)
+            .where(BlogCommentRate.key == f"client:{0:064x}")
+            .with_for_update()
+        )
+
+        async def unrelated():
+            """Exercise cleanup without sharing the held client's identity or post."""
+            async with factory.begin() as other:
+                await add_comment(
+                    other,
+                    PublicCommentIn(post=POST, body="Independent"),
+                    (POST, "a" * 64),
+                )
+
+        await asyncio.wait_for(unrelated(), timeout=3)
+        async with factory() as check:
+            remaining = list(
+                await check.scalars(
+                    sa.select(BlogCommentRate.key).where(
+                        BlogCommentRate.expires_at <= expired
+                    )
+                )
+            )
+        assert len(remaining) == 2
+        assert f"client:{0:064x}" in remaining
+
+
+async def test_cleanup_cannot_delete_an_uncommitted_renewed_window(isolated_engine):
+    """A sweep skips a renewed window whose committed version still looks expired."""
+    import asyncio
+
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from ge_api.db.tables import BlogCommentRate
+    from ge_api.services.blog_comments import PublicCommentIn, _admit, add_comment
+
+    factory = async_sessionmaker(
+        isolated_engine, expire_on_commit=False, autoflush=False
+    )
+    key = "client:" + "a" * 64
+    async with factory.begin() as setup:
+        setup.add(
+            BlogCommentRate(
+                key=key, accepted=5, expires_at=datetime.now(UTC) - timedelta(hours=1)
+            )
+        )
+    async with factory.begin() as renewed:
+        await _admit(renewed, POST, "a" * 64)
+        await renewed.flush()
+
+        async def unrelated():
+            """Sweep from a second transaction while the fresh window is uncommitted."""
+            post = "/blog/sweeper/"
+            async with factory.begin() as other:
+                await add_comment(
+                    other, PublicCommentIn(post=post, body="Sweep"), (post, "b" * 64)
+                )
+
+        await asyncio.wait_for(unrelated(), timeout=3)
+    async with factory() as check:
+        bucket = await check.get(BlogCommentRate, key)
+        assert bucket is not None and bucket.accepted == 1
+        assert bucket.expires_at > datetime.now(UTC)
 
 
 async def test_old_worker_tokens_share_a_bounded_legacy_quota(
@@ -460,6 +637,20 @@ async def test_old_worker_tokens_share_a_bounded_legacy_quota(
     assert refused.status_code == 429
     assert 1 <= int(refused.headers["retry-after"]) <= 600
     assert (await say(client, "New Worker has its own quota")).status_code == 200
+
+
+async def test_legacy_audience_ignores_claimed_client_identities(
+    client, comments_enabled
+):
+    """Changing client claims on legacy tokens cannot multiply their shared quota."""
+    for i in range(6):
+        post = f"/blog/legacy-identity-{i}/"
+        response = await client.post(
+            "/blog/comments",
+            json={"post": post, "body": "Old audience"},
+            headers=site(post, aud=LEGACY_COMMENT_AUDIENCE, client=f"{i:064x}"),
+        )
+        assert response.status_code == (200 if i < 5 else 429), response.text
 
 
 @pytest.mark.parametrize(

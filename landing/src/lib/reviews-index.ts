@@ -75,8 +75,10 @@ async function publicComments(holder: HTMLElement, href: string, turn: (run: () 
     const remove = h("button", { type: "button", class: "reviewDanger" }, "Delete");
     const item = h("li", { class: "reviewComment" },
       h("p", { class: "reviewCommentMeta" }, `${c.name ?? "Anonymous"} · ${when(c.created_at)}`), h("p", { class: "reviewCommentBody" }, c.body), remove);
-    remove.addEventListener("click", async () => {
-      const sent = await turn(async () => {
+    /** Deletes the comment after confirmation, reporting refusal or request errors in the status line. */
+    const removeComment = async () => {
+      /** Sends the confirmed deletion and updates the panel when the request succeeds or fails. */
+      const deleteComment = async () => {
         if (!confirm("Delete this comment for good?")) return;
         try {
           await call(`/blog/drafts/_api/comments/${c.id}`, { method: "DELETE" });
@@ -85,9 +87,11 @@ async function publicComments(holder: HTMLElement, href: string, turn: (run: () 
         } catch (error) {
           status.textContent = (error as Error).message;
         }
-      });
+      };
+      const sent = await turn(deleteComment);
       if (!sent) status.textContent = NOT_SENT;
-    });
+    };
+    remove.addEventListener("click", removeComment);
     return item;
   };
   /** Load the next page without dropping previously listed or deletable comments. */
@@ -111,7 +115,9 @@ async function publicComments(holder: HTMLElement, href: string, turn: (run: () 
       more.disabled = false;
     }
   };
-  more.addEventListener("click", () => void turn(load));
+  /** Loads the next page only when no other moderation action is in progress. */
+  const loadNext = () => { void turn(load); };
+  more.addEventListener("click", loadNext);
   holder.replaceChildren(status, list, more);
   await load();
 }

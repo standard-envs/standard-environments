@@ -66,7 +66,8 @@ export async function startComments(root: HTMLElement): Promise<void> {
     list.replaceChildren(...ordered.map(item));
     empty.hidden = !confirmedEmpty || ordered.length > 0;
   };
-  form.addEventListener("submit", async (event) => {
+  /** Sends the form contents and leaves the visitor's draft intact when posting fails. */
+  const submitComment = async (event: Event) => {
     event.preventDefault();
     const data = new FormData(form);
     const submit = form.querySelector<HTMLButtonElement>("button[type=submit]")!;
@@ -88,7 +89,8 @@ export async function startComments(root: HTMLElement): Promise<void> {
     } finally {
       submit.disabled = false;
     }
-  });
+  };
+  form.addEventListener("submit", submitComment);
   /** Append a page while retaining comments already loaded or posted and allow retry on failure. */
   const load = async () => {
     if (more.disabled) return;
@@ -113,7 +115,7 @@ export async function startComments(root: HTMLElement): Promise<void> {
       more.disabled = false;
     }
   };
-  more.addEventListener("click", () => void load());
+  more.addEventListener("click", load);
   // A page whose script never runs cannot send a native form GET.
   form.querySelector<HTMLButtonElement>("button[type=submit]")!.disabled = false;
   await load();

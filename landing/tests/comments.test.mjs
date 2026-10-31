@@ -1,6 +1,5 @@
 // Public comments at the Worker: a read or a post is passed on only for a published post page this
 // build has, and a post is signed by the Worker for that post and nothing else.
-// Test and hook callbacks (test, it, afterEach) take no docstring: the test title, or the hook, says what they do.
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { test } from "node:test";
@@ -63,7 +62,7 @@ test("a comment on a built, published post is passed on unchanged, signed for th
   assert.equal(scheme, "Bearer");
   const claims = claimsOf(token, KEY);
   assert.equal(claims.iss, "ge-blog-worker");
-  assert.equal(claims.aud, "ge-blog-comment");
+  assert.equal(claims.aud, "ge-blog-comment-v2");
   assert.equal(claims.post, POST);
   assert.equal(claims.exp - claims.iat, 60);
 });
@@ -103,6 +102,7 @@ test("a read for a post this build does not publish is refused before the app", 
   assert.deepEqual(calls, []);
 });
 
+/** Confirms an oversized streamed post is cancelled before it reaches the app. */
 test("oversize comment streams are cancelled before buffering the body or reaching the app", async () => {
   const { run, calls } = setup();
   let cancelled = false;
@@ -120,6 +120,7 @@ test("oversize comment streams are cancelled before buffering the body or reachi
   assert.deepEqual(calls, []);
 });
 
+/** Confirms writes require the edge-provided client address rather than a visitor header. */
 test("missing Cloudflare client identity refuses writes without forwarding a spoofed identity", async () => {
   const { run, calls } = setup();
   const response = await run(posting(JSON.stringify({ post: POST, body: "Hello" }), { "cf-connecting-ip": "", "x-forwarded-for": "192.0.2.2" }));
@@ -127,6 +128,7 @@ test("missing Cloudflare client identity refuses writes without forwarding a spo
   assert.deepEqual(calls, []);
 });
 
+/** Confirms quota identities are stable, signed and do not expose client addresses. */
 test("client quota keys are edge-derived, stable per address, signed and hide raw addresses", async () => {
   const { run, calls } = setup();
   const body = JSON.stringify({ post: POST, body: "Hi", client: "forged" });
@@ -140,15 +142,48 @@ test("client quota keys are edge-derived, stable per address, signed and hide ra
   assert.ok(calls.every((call) => !JSON.stringify(call.headers).includes("192.0.2.")));
 });
 
-test("pagination and retry headers survive the Worker response", async () => {
-  const env = { APP_ORIGIN: APP, ASSETS: { async fetch() { return new Response(""); } } };
+/** Confirms a 413 page cursor and Link header survive the Worker bridge. */
+test("pagination headers survive an oversized comment response from the Worker", async () => {
+  const env = { APP_ORIGIN: APP, ASSETS: { /** Resolves the published post check. */ async fetch() { return new Response(""); } } };
+  /** Returns the oversized-comment response after confirming the Worker forwards the cursor. */
+  const api = async (url) => { assert.equal(new URL(url).searchParams.get("cursor"), "next"); return Response.json({ detail: "Stored comment exceeds the display limit." }, { status: 413, headers: { "x-next-cursor": "later", link: '<?cursor=later&limit=50>; rel="next"' } }); };
   const response = await handleComments(new Request(`${SITE}/api/blog-comments?post=${encodeURIComponent(POST)}&cursor=next`), env,
-    async (url) => { assert.equal(new URL(url).searchParams.get("cursor"), "next"); return Response.json([], { headers: { "x-next-cursor": "later", "retry-after": "23", link: '<?cursor=later&limit=50>; rel="next"' } }); });
+    api);
+  assert.equal(response.status, 413);
   assert.equal(response.headers.get("x-next-cursor"), "later");
-  assert.equal(response.headers.get("retry-after"), "23");
   assert.equal(response.headers.get("link"), '<?cursor=later&limit=50>; rel="next"');
 });
 
+/** Maps an API authentication mismatch to a retryable public error and preserves other statuses. */
+test("an upstream 401 becomes a retry message while other comment statuses pass through", async () => {
+  const env = {
+    BLOG_DRAFT_SECRET: KEY,
+    APP_ORIGIN: APP,
+    ASSETS: { /** Resolves the published post check. */ async fetch() { return new Response("", { status: 200 }); } },
+  };
+  /** Creates a valid public comment request for the Worker. */
+  const post = () => posting(JSON.stringify({ post: POST, body: "Hello" }));
+  /** Returns the API authentication failure that older deployments can produce. */
+  const unauthorizedApi = async () => Response.json({ detail: "Unauthorized" }, { status: 401 });
+  const unauthorized = await handleComments(post(), env, unauthorizedApi);
+  assert.equal(unauthorized.status, 503);
+  assert.deepEqual(await unauthorized.json(), { detail: "Comments are temporarily unavailable. Please try again later." });
+
+  for (const [status, headers] of [
+    [413, { "x-next-cursor": "next", link: '<?cursor=next&limit=50>; rel="next"' }],
+    [429, { "retry-after": "30" }],
+    [503, {}],
+  ]) {
+    /** Returns this status case from the API. */
+    const api = async () => Response.json({ detail: "Upstream response." }, { status, headers });
+    const response = await handleComments(post(), env, api);
+    assert.equal(response.status, status);
+    assert.deepEqual(await response.json(), { detail: "Upstream response." });
+    for (const [name, value] of Object.entries(headers)) assert.equal(response.headers.get(name), value);
+  }
+});
+
+/** Confirms a declared oversized post is refused without reading its stream. */
 test("an oversized declared length is refused without reading the body", async () => {
   const { run, calls } = setup();
   let read = false;
