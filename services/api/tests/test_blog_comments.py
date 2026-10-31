@@ -174,6 +174,27 @@ async def test_a_note_takes_comments_too(client, users, comments_enabled):
     assert response.status_code == 200
 
 
+async def test_comment_post_path_length_boundary(client, users, comments_enabled):
+    """Accept a 512-character post path and reject one character beyond the limit."""
+    valid = f"/blog/{'a' * 505}/"
+    too_long = f"/blog/{'a' * 506}/"
+    assert len(valid) == 512
+    assert len(too_long) == 513
+
+    accepted = await say(client, "At the limit", post=valid)
+    assert accepted.status_code == 200, accepted.text
+    assert accepted.json()["post_path"] == valid
+
+    rejected = await say(client, "Over the limit", post=too_long)
+    assert rejected.status_code == 422
+    assert (
+        await client.get("/blog/comments", params={"post": valid})
+    ).status_code == 200
+    assert (
+        await client.get("/blog/comments", params={"post": too_long})
+    ).status_code == 422
+
+
 async def test_an_empty_comment_is_refused(client, users, comments_enabled):
     """A comment of only spaces is not stored."""
     response = await say(client, "   ")

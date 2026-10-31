@@ -69,7 +69,6 @@ async function publicComments(holder: HTMLElement, href: string, turn: (run: () 
   const more = h("button", { type: "button" }, "Load more comments");
   let cursor: string | null = null;
   let skippedNotice: string | undefined;
-  const seen = new Set<string>();
   /** One public comment with an author-only delete action. */
   const item = (c: PublicComment) => {
     const remove = h("button", { type: "button", class: "reviewDanger" }, "Delete");
@@ -99,15 +98,12 @@ async function publicComments(holder: HTMLElement, href: string, turn: (run: () 
     more.disabled = true;
     try {
       const page = await commentPage(href, cursor);
-      for (const comment of page.comments) {
-        if (!seen.has(comment.id)) list.append(item(comment));
-        seen.add(comment.id);
-      }
+      for (const comment of page.comments) list.append(item(comment));
       cursor = page.next;
       if (page.notice) skippedNotice = page.notice;
       more.hidden = !cursor;
       more.textContent = page.notice ? "Continue after oversized comment" : "Load more comments";
-      status.textContent = page.notice ?? skippedNotice ?? (seen.size ? "" : "No public comments yet.");
+      status.textContent = page.notice ?? skippedNotice ?? (list.children.length ? "" : "No public comments yet.");
     } catch (error) {
       status.textContent = (error as Error).message;
       more.hidden = false;

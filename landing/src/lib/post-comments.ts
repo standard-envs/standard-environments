@@ -59,7 +59,11 @@ export async function startComments(root: HTMLElement): Promise<void> {
   let cursor: string | null = null;
   let confirmedEmpty = false;
   let skippedNotice: string | undefined;
+  let loadStatus: string | undefined;
+  let postStatus: string | undefined;
   empty.hidden = true;
+  /** Shows list and form messages together so either request cannot hide the other result. */
+  const drawStatus = () => { status.textContent = [skippedNotice, loadStatus, postStatus].filter(Boolean).join(" "); };
   /** Merge pages and local posts in chronological order, including posts answered before a page. */
   const draw = () => {
     const ordered = [...comments.values()].sort(
@@ -74,7 +78,8 @@ export async function startComments(root: HTMLElement): Promise<void> {
     const data = new FormData(form);
     const submit = form.querySelector<HTMLButtonElement>("button[type=submit]")!;
     submit.disabled = true;
-    status.textContent = "Posting…";
+    postStatus = "Posting…";
+    drawStatus();
     try {
       const response = await fetch("/api/blog-comments", {
         method: "POST", headers: { "content-type": "application/json", accept: "application/json" },
@@ -85,9 +90,11 @@ export async function startComments(root: HTMLElement): Promise<void> {
       comments.set(comment.id, comment);
       draw();
       form.reset();
-      status.textContent = "Posted.";
+      postStatus = "Posted.";
+      drawStatus();
     } catch (error) {
-      status.textContent = (error as Error).message;
+      postStatus = (error as Error).message;
+      drawStatus();
     } finally {
       submit.disabled = false;
     }
@@ -104,13 +111,15 @@ export async function startComments(root: HTMLElement): Promise<void> {
       for (const comment of page.comments) comments.set(comment.id, comment);
       cursor = page.next;
       if (page.notice) skippedNotice = page.notice;
+      loadStatus = undefined;
       confirmedEmpty = !cursor && !skippedNotice && comments.size === 0;
       draw();
       more.hidden = !cursor;
       more.textContent = page.notice ? "Continue after oversized comment" : "Load more comments";
-      status.textContent = page.notice ?? skippedNotice ?? "";
+      drawStatus();
     } catch {
-      status.textContent = "Comments could not load. Try loading them again.";
+      loadStatus = "Comments could not load. Try loading them again.";
+      drawStatus();
       more.hidden = false;
       more.textContent = "Retry loading comments";
     } finally {

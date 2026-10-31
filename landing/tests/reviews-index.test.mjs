@@ -70,6 +70,40 @@ test("a comment deleted while the list reloads does not come back with the reloa
   assert.deepEqual(listed(holder), ["Second"]);
 });
 
+/** Confirms a pending next-page read refuses deletion and leaves it available for retry. */
+test("deletion during a next-page load is refused and can be retried", async (t) => {
+  const deletes = [];
+  const gets = [];
+  let answerNext;
+  page(t, /** Holds page two while recording page reads and deletions. */ (url, init) => {
+    if (init?.method === "DELETE") {
+      deletes.push(url);
+      return Promise.resolve(Response.json({ deleted: "c1" }));
+    }
+    gets.push(url);
+    return gets.length === 1 ? Promise.resolve(Response.json([stored("c1", "First")], { headers: { "x-next-cursor": "page2" } }))
+      : new Promise(/** Holds the next page until the refused delete is checked. */ (resolve) => {
+        answerNext = /** Resolves the pending next page. */ () => resolve(Response.json([stored("c2", "Second")]));
+      });
+  });
+  const [show, holder] = moderation("/blog/evaluation-refinement-loops/");
+  show.listeners.click();
+  await settle();
+  const more = all(holder).find(/** Finds the paging button. */ (n) => n.tag === "button" && n.children[0] === "Load more comments");
+  const remove = all(holder).find(/** Finds the first comment's Delete button. */ (n) => n.tag === "button" && n.attributes.class === "reviewDanger");
+  const loading = more.listeners.click();
+  await settle();
+  await remove.listeners.click();
+  assert.equal(deletes.length, 0, "a Delete clicked during paging was refused");
+  assert.match(all(holder).find(/** Finds the moderation status line. */ (n) => n.attributes.role === "status").textContent, /Another change is still saving/);
+  answerNext();
+  await loading;
+  assert.deepEqual(listed(holder), ["First", "Second"]);
+  await remove.listeners.click();
+  assert.equal(deletes.length, 1);
+  assert.deepEqual(listed(holder), ["Second"]);
+});
+
 test("a second click on Delete while the first is running sends nothing", async (t) => {
   const deletes = [];
   const answers = [];
@@ -135,14 +169,14 @@ test("moderation pages retain previous comments and delete a comment loaded from
   const [show, holder] = moderation("/blog/evaluation-refinement-loops/");
   show.listeners.click();
   await settle();
-  const more = all(holder).find((n) => n.tag === "button" && n.children[0] === "Load more comments");
+  const more = all(holder).find(/** Finds the paging button. */ (n) => n.tag === "button" && n.children[0] === "Load more comments");
   more.listeners.click();
   await settle();
   assert.deepEqual(listed(holder), ["First", "Second"]);
   assert.equal(new URL(gets[0], "https://site.test").searchParams.get("limit"), "50");
   assert.equal(new URL(gets[1], "https://site.test").searchParams.get("cursor"), "page2");
   assert.equal(more.hidden, true);
-  const remove = all(holder).filter((n) => n.tag === "button" && n.attributes.class === "reviewDanger")[1];
+  const remove = all(holder).filter(/** Selects each comment's Delete button. */ (n) => n.tag === "button" && n.attributes.class === "reviewDanger")[1];
   await remove.listeners.click();
   assert.deepEqual(listed(holder), ["First"]);
   assert.equal(deletes[0], "/blog/drafts/_api/comments/c2");
@@ -160,8 +194,8 @@ async function checkSkippedCommentNotice(t) {
   const [show, holder] = moderation("/blog/evaluation-refinement-loops/");
   show.listeners.click();
   await settle();
-  const status = all(holder).find((n) => n.attributes.role === "status");
-  const more = all(holder).find((n) => n.tag === "button");
+  const status = all(holder).find(/** Finds the moderation status line. */ (n) => n.attributes.role === "status");
+  const more = all(holder).find(/** Finds the paging button. */ (n) => n.tag === "button");
   assert.equal(status.textContent, notice);
   more.listeners.click();
   await settle();

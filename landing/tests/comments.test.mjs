@@ -14,12 +14,17 @@ const POST = "/blog/evaluation-refinement-loops/";
 /** An env with the given built pages, and an API stub that records calls. */
 function setup(pages = [POST, "/blog/drafts/x/"], secret = KEY) {
   const calls = [];
+  const assetPaths = [];
   const env = {
     BLOG_DRAFT_SECRET: secret,
     APP_ORIGIN: APP,
     ASSETS: {
-      /** Answers a page for a built path and the 404 page otherwise. */
-      async fetch(request) { return new Response("", { status: pages.includes(new URL(request.url).pathname) ? 200 : 404 }); },
+      /** Records each page lookup and answers whether the path was built. */
+      async fetch(request) {
+        const path = new URL(request.url).pathname;
+        assetPaths.push(path);
+        return new Response("", { status: pages.includes(path) ? 200 : 404 });
+      },
     },
   };
   /** Records the call and answers with an empty list. */
@@ -29,7 +34,7 @@ function setup(pages = [POST, "/blog/drafts/x/"], secret = KEY) {
   };
   /** Runs the Worker's comment handler on `request` against this env and stub. */
   const run = (request) => handleComments(request, env, api);
-  return { calls, run };
+  return { calls, assetPaths, run };
 }
 
 /** A comment POST to the Worker carrying `body` and any extra `headers`. */
@@ -141,6 +146,24 @@ test("a comment on a draft, a missing page, a dot segment, an escape or unreadab
   assert.equal((await run(posting("{not json"))).status, 400);
   assert.equal((await run(new Request(`${SITE}/api/blog-comments`, { method: "DELETE" }))).status, 405);
   assert.deepEqual(calls, []);
+});
+
+/** Enforces the 512-character published-path boundary before looking up an overlong asset. */
+test("the Worker accepts a 512-character post path and rejects 513 before asset lookup", async () => {
+  const valid = `/blog/${"a".repeat(505)}/`;
+  const tooLong = `/blog/${"a".repeat(506)}/`;
+  assert.equal(valid.length, 512);
+  assert.equal(tooLong.length, 513);
+  const { run, calls, assetPaths } = setup([valid]);
+  const accepted = await run(posting(JSON.stringify({ post: valid, body: "At the limit" })));
+  assert.equal(accepted.status, 200);
+  assert.equal(claimsOf(calls[0].headers.authorization.split(" ")[1], KEY).post, valid);
+  assert.deepEqual(assetPaths, [valid]);
+
+  const rejected = await run(posting(JSON.stringify({ post: tooLong, body: "Over the limit" })));
+  assert.equal(rejected.status, 404);
+  assert.deepEqual(assetPaths, [valid]);
+  assert.equal(calls.length, 1);
 });
 
 test("a read for a post this build does not publish is refused before the app", async () => {

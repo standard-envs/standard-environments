@@ -38,21 +38,49 @@ test("the comment form takes over its submit before the comment list has loaded"
   assert.equal(event.preventDefault.mock.callCount(), 1);
 });
 
+/** Confirms a form result survives the comment read that was already pending. */
 test("a comment posted while the list is still loading stays listed when the list arrives", async (t) => {
-  globalThis.document = { createElement: () => element() };
-  t.after(() => { delete globalThis.document; });
-  t.mock.method(globalThis, "FormData", function () { return { get: () => "Second" }; });
+  globalThis.document = { createElement: /** Builds a stand-in element for the comment renderer. */ () => element() };
+  t.after(/** Removes the mocked document after the test. */ () => { delete globalThis.document; });
+  t.mock.method(globalThis, "FormData", /** Supplies the comment text for the form submission. */ function () { return { get: /** Returns the submitted body. */ () => "Second" }; });
   let answerList;
-  t.mock.method(globalThis, "fetch", (_url, init) => init?.method === "POST"
+  t.mock.method(globalThis, "fetch", /** Returns the post result and holds the first page. */ (_url, init) => init?.method === "POST"
     ? Promise.resolve(Response.json(stored("c2", "Second")))
-    : new Promise((resolve) => { answerList = () => resolve(Response.json([stored("c1", "First")])); }));
+    : new Promise(/** Holds the first page until the post completes. */ (resolve) => {
+      answerList = /** Resolves the pending first page. */ () => resolve(Response.json([stored("c1", "First")]));
+    }));
   const { parts, root } = section();
   const started = startComments(root);
-  await new Promise((resolve) => setImmediate(resolve));
-  await parts.form.listeners.submit({ preventDefault() {} });
+  await new Promise(/** Lets the initial read start before the post. */ (resolve) => setImmediate(resolve));
+  await parts.form.listeners.submit({ /** Prevents native form navigation in the test. */ preventDefault() {} });
   answerList();
   await started;
-  assert.deepEqual(parts.list.children.map((li) => li.children[1].textContent), ["First", "Second"]);
+  assert.deepEqual(parts.list.children.map(/** Reads each rendered comment body. */ (li) => li.children[1].textContent), ["First", "Second"]);
+  assert.equal(parts.status.textContent, "Posted.");
+});
+
+/** Confirms a post result and skipped-row notice remain visible together. */
+test("a successful post and skipped-comment notice survive a pending read", async (t) => {
+  globalThis.document = { createElement: /** Builds a stand-in element for the comment renderer. */ () => element() };
+  t.after(/** Removes the mocked document after the test. */ () => { delete globalThis.document; });
+  t.mock.method(globalThis, "FormData", /** Supplies the comment text for the form submission. */ function () { return { get: /** Returns the submitted body. */ () => "Second" }; });
+  let answerList;
+  t.mock.method(globalThis, "fetch", /** Returns a post result and holds the oversized-comment response. */ (_url, init) => init?.method === "POST"
+    ? Promise.resolve(Response.json(stored("c2", "Second")))
+    : new Promise(/** Holds the list response until after the post completes. */ (resolve) => {
+      answerList = /** Resolves the pending oversized-row response. */ () => resolve(Response.json({ detail: "Stored comment c1 exceeds the display limit. It remains stored." }, {
+        status: 413, headers: { "x-next-cursor": "after-c1" },
+      }));
+    }));
+  const { parts, root } = section();
+  const started = startComments(root);
+  await new Promise(/** Lets the initial read start before the post. */ (resolve) => setImmediate(resolve));
+  await parts.form.listeners.submit({ /** Prevents native form navigation in the test. */ preventDefault() {} });
+  answerList();
+  await started;
+  assert.deepEqual(parts.list.children.map(/** Reads each rendered comment body. */ (li) => li.children[1].textContent), ["Second"]);
+  assert.match(parts.status.textContent, /Stored comment c1/);
+  assert.match(parts.status.textContent, /Posted\./);
 });
 
 test("a comment the list already shows is not listed again when its own post answers late", async (t) => {
@@ -128,18 +156,26 @@ test("a failed next page keeps comments and can be retried from the same cursor"
   assert.deepEqual(parts.list.children.map((li) => li.children[1].textContent), ["First", "Second"]);
 });
 
-/** Confirms rate-limit feedback keeps the typed draft and reports when to retry. */
-test("rate-limit feedback preserves the typed draft and shows the retry time", async (t) => {
+/** Confirms a rejected post and a failed pending read remain visible together. */
+test("rate-limit feedback and a pending read error both remain visible", async (t) => {
   let resets = 0;
   t.mock.method(globalThis, "FormData", /** Supplies the draft text for the rejected post. */ function () { return { get: () => "Keep this" }; });
-  t.mock.method(globalThis, "fetch", /** Refuses the post with a retry delay and returns an empty list. */ (_url, init) => Promise.resolve(init?.method === "POST"
-    ? Response.json({ detail: "Too many comments." }, { status: 429, headers: { "retry-after": "45" } }) : Response.json([])));
+  let answerList;
+  t.mock.method(globalThis, "fetch", /** Refuses the post and holds a failing comment read. */ (_url, init) => init?.method === "POST"
+    ? Promise.resolve(Response.json({ detail: "Too many comments." }, { status: 429, headers: { "retry-after": "45" } }))
+    : new Promise(/** Holds the list failure until after the post refusal. */ (resolve) => {
+      answerList = /** Resolves the pending failure response. */ () => resolve(Response.json({ detail: "Unavailable" }, { status: 503 }));
+    }));
   const { parts, root } = section();
   parts.form.reset = /** Counts resets so the test can ensure the draft remains. */ () => { resets += 1; };
-  await startComments(root);
-  await parts.form.listeners.submit({ preventDefault() {} });
+  const started = startComments(root);
+  await new Promise(/** Lets the initial read start before the post. */ (resolve) => setImmediate(resolve));
+  await parts.form.listeners.submit({ /** Prevents native form navigation in the test. */ preventDefault() {} });
+  answerList();
+  await started;
   assert.equal(resets, 0);
   assert.match(parts.status.textContent, /Retry in 45 seconds/);
+  assert.match(parts.status.textContent, /Comments could not load/);
 });
 
 /** Confirms a skipped oversized comment stays explained as later pages load. */
