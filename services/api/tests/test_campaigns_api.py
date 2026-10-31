@@ -45,6 +45,7 @@ from ge_api.services.campaigns import (
     contributor_ref,
     neutral_model,
 )
+from ge_api.services.credentials import CredentialNotFound
 from ge_api.services.trial_stream import _may_read_job_stream
 from ge_api.testing import as_user
 from ge_core.models.task import TaskVisibility
@@ -356,20 +357,29 @@ async def test_a_self_hosted_judge_cannot_start_a_campaign(
 
 
 async def test_a_refused_start_leaves_no_campaign(
-    client, session, users, fake_catalogs
+    client, session, users, fake_catalogs, monkeypatch
 ) -> None:
-    """A launch refusal removes the reserved row and its claims."""
+    """A launch refusal removes the reserved row and the claims it committed."""
     dataset_id, run = await _bench(client, session, fake_catalogs)
+    claimed = []
+
+    async def refused_launch(*args, **kwargs):
+        """A credential revoked after the check, once the claims are committed."""
+        claimed.append(
+            await session.scalar(sa.select(sa.func.count()).select_from(CampaignTask))
+        )
+        raise CredentialNotFound("revoked")
+
+    monkeypatch.setattr(campaigns_router, "submit_group", refused_launch)
 
     refused = await client.post(
         "/campaigns",
-        json=_range(
-            {**run, "credential_id": str(uuid4())}, 0, 1, "start", dataset_id=dataset_id
-        ),
+        json=_range(run, 0, 1, "start", dataset_id=dataset_id),
         headers=as_user(USER),
     )
 
     assert refused.status_code == 404, refused.text
+    assert claimed == [2]
     assert await session.scalar(sa.select(sa.func.count()).select_from(Campaign)) == 0
     assert (
         await session.scalar(sa.select(sa.func.count()).select_from(CampaignTask)) == 0

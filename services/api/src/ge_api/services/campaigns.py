@@ -144,9 +144,8 @@ def resolved_setup(
     model: str,
     continues: bool | None,
 ) -> dict[str, Any]:
-    """What a launched job resolved to, as a named list: a snapshot also holds
-    credential ids and sandbox fields, so this never subtracts from it. *continues* is
-    the launch's override of each task's default, which a snapshot does not carry."""
+    """What a launched job resolved to, as a named list, since a snapshot also holds
+    credential ids and sandbox fields; *continues* is the launch's own override."""
     harness = snapshot.targets[0][0]
     options = dict(snapshot.agent_kwargs)
     # Review finding shown invalid: sampling, compaction and sandbox fields stay out of
