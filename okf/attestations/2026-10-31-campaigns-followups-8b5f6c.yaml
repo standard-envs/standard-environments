@@ -36,3 +36,17 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched for judge_selector, judgeSelector and CLI default model: none appear. The diff removes the unused judgeSelector field from the web catalog type. Did not re-read the note."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/campaigns-followups"
+  at: "2026-10-31T22:37:28Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Locked at start rule against campaign_regrade_refusal and its call in retry_grading_job."
+  details: "The lock reads the rows and lane that would run, finds its campaign through the run group, and holds only while a campaign can publish."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/campaigns-followups"
+  at: "2026-10-31T22:37:29Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Campaign contributions section against campaign_regrade_refusal in services/jobs.py."
+  details: "Names the effective judge and lane, the run group lookup, and that an ended campaign holds no lock."

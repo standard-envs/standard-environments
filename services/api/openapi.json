@@ -3977,9 +3977,9 @@
         "title": "CampaignJoinRead",
         "type": "object"
       },
-      "CampaignRangeRequest": {
+      "CampaignJoinRequest": {
         "additionalProperties": false,
-        "description": "One contributor's range: benchmark ordinals, zero-based and inclusive.",
+        "description": "Join a campaign; *max_tasks* is the count the form showed, so tasks given back\njust before the click stay open instead of spending on the joiner's key.",
         "properties": {
           "from_ordinal": {
             "minimum": 0.0,
@@ -3991,6 +3991,18 @@
             "minLength": 1,
             "title": "Idempotency Key",
             "type": "string"
+          },
+          "max_tasks": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Tasks"
           },
           "run": {
             "$ref": "#/components/schemas/RunGroupLaunchRequest-Input"
@@ -4007,7 +4019,7 @@
           "idempotency_key",
           "run"
         ],
-        "title": "CampaignRangeRequest",
+        "title": "CampaignJoinRequest",
         "type": "object"
       },
       "CampaignRead": {
@@ -33460,7 +33472,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/CampaignRangeRequest"
+                "$ref": "#/components/schemas/CampaignJoinRequest"
               }
             }
           },

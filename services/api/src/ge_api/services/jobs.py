@@ -51,7 +51,6 @@ from ge_api.db.tables import (
     ADDITIONAL_GRADING,
     REPLACE_GRADING,
     Campaign,
-    CampaignTask,
     DraftRevision,
     DraftRevisionRun,
     JobCredential,
@@ -62,6 +61,7 @@ from ge_api.db.tables import (
     JobSandboxGpu,
     JobSandboxImage,
     JobSubmission,
+    RunGroup,
     RunGroupAttemptExecution,
     RunGroupJob,
     Task,
@@ -1733,28 +1733,32 @@ async def retry_agent_job(
 
 async def campaign_regrade_refusal(
     session: AsyncSession,
-    job_id: UUID,
-    env: Mapping[str, str] | None,
+    agent_job_id: UUID,
+    judge: Mapping[str, str],
     lane: str | None,
 ) -> str | None:
-    """Why a counted regrade of *job_id* cannot run: until it publishes, a campaign
-    keeps the judge and lane it locked, so one regrade cannot hold the team's result."""
+    """Why a counted regrade of *agent_job_id* under *judge* on *lane* cannot run: a
+    campaign that can still publish keeps its lock, so no regrade holds its result."""
     setup = await session.scalar(
         sa.select(Campaign.setup)
-        .join(CampaignTask, CampaignTask.campaign_id == Campaign.campaign_id)
+        .join(RunGroup, RunGroup.campaign_id == Campaign.campaign_id)
+        .join(
+            RunGroupAttemptExecution,
+            RunGroupAttemptExecution.group_id == RunGroup.group_id,
+        )
         .where(
-            CampaignTask.job_id == job_id,
+            RunGroupAttemptExecution.job_id == agent_job_id,
+            # Review finding shown invalid: an ended campaign never publishes, so it has
+            # no result to hold, and a lock there would never lift: the ended first
+            # proof's trials could not take a named judge, their one way to a record.
             Campaign.status.in_(("open", "complete")),
             Campaign.published_at.is_(None),
         )
     )
     if setup is None:
         return None
-    judge = setup["judge"]
-    moved = regrade_selection(judge, env) != judge
-    return (
-        CAMPAIGN_REGRADE_LOCKED if moved or lane not in (None, setup["lane"]) else None
-    )
+    moved = judge != setup["judge"] or lane != setup["lane"]
+    return CAMPAIGN_REGRADE_LOCKED if moved else None
 
 
 async def retry_grading_job(
@@ -1802,16 +1806,6 @@ async def retry_grading_job(
     # someone added is their trial, but a replace of it would replace the owner's grade.
     if not await may_grade(session, root, principal, purpose):
         raise JobSubmissionRefused(f"no trial {source_trial_id}")
-    if (
-        purpose == REPLACE_GRADING
-        and root.job_id is not None
-        and (
-            locked := await campaign_regrade_refusal(
-                session, root.job_id, env, environment
-            )
-        )
-    ):
-        raise JobSubmissionRefused(locked)
     if root.submitted_by != submitted_by and (
         (task_id is not None and task_id not in (trial.task_id, root.task_id))
         or (environment is not None and environment != grading.environment)
@@ -1869,6 +1863,17 @@ async def retry_grading_job(
         if not await run_scored(session, trial):
             raise JobSubmissionRefused(ADDITIONAL_GRADING_UNSCORED)
     else:
+        # The lock reads what would run, since a regrade with no picks inherits the
+        # requested grading's judge and lane, which an added grade may have moved.
+        if root.job_id is not None and (
+            locked := await campaign_regrade_refusal(
+                session,
+                root.job_id,
+                {row.name: row.value for row in env_rows},
+                environment or grading.environment,
+            )
+        ):
+            raise JobSubmissionRefused(locked)
         replacement = await session.scalar(
             replacement_gradings(trial.trial_id).limit(1)
         )
@@ -2343,23 +2348,16 @@ def grading_estimate_usd(
     return estimate
 
 
-def regrade_selection(
-    current: Mapping[str, str], override: Mapping[str, str] | None
-) -> dict[str, str]:
-    """A request that names `REWARDKIT_JUDGE` is the whole judge selection and
-    replaces *current*; otherwise *current* stays, with any other selector applied
-    over it (Codex PR 395 r2: a blank model must clear)."""
-    requested = dict(override or {})
-    if "REWARDKIT_JUDGE" in requested:
-        return requested
-    return {**current, **requested}
-
-
 def regrade_env(
     rows: Sequence[JobEnv], override: Mapping[str, str] | None
 ) -> list[JobEnv]:
-    """The source job's rows with *override* applied, as `regrade_selection` rules."""
-    return _copy_env(regrade_selection({row.name: row.value for row in rows}, override))
+    """A request that names `REWARDKIT_JUDGE` is the whole judge selection and
+    replaces the source's rows; otherwise the source's rows are kept, with any
+    other selector applied over them (Codex PR 395 r2: a blank model must clear)."""
+    current = {row.name: row.value for row in rows}
+    requested = dict(override or {})
+    merged = requested if "REWARDKIT_JUDGE" in requested else {**current, **requested}
+    return _copy_env(merged)
 
 
 def _judge_credential_refusal(
