@@ -92,7 +92,7 @@ class Broker:
     async def post(self, path: str, body: dict[str, Any] | None = None) -> Any:
         """Retry a server error four times, and an API that is away for as long as this
         runtime would sit idle, so a deploy does not end a live conversation."""
-        started, attempt = time.monotonic(), 0
+        started, attempt, server_errors = time.monotonic(), 0, 0
         while True:
             try:
                 response = await self.client.post(path, json=body or {})
@@ -111,8 +111,10 @@ class Broker:
                 if status is None or status in AWAY_STATUSES:
                     if time.monotonic() - started >= self.away_seconds:
                         raise
-                elif attempt == 3:
-                    raise
+                else:
+                    server_errors += 1
+                    if server_errors == 4:
+                        raise
                 await asyncio.sleep(2 ** min(attempt, 3))
                 attempt += 1
 

@@ -131,6 +131,29 @@ async def test_broker_keeps_four_attempts_for_an_api_that_answered_500(monkeypat
         await broker.client.aclose()
 
 
+async def test_broker_outage_does_not_use_up_a_later_500s_attempts(monkeypatch):
+    """A 500 right after a deploy still gets four attempts, then ends."""
+
+    def answer(now):
+        """The gateway answers, then the new API returns its own error."""
+        return httpx.Response(502 if now < 10 else 500)
+
+    broker, clock = scripted_broker(monkeypatch, answer)
+    original = broker.client._transport.handler
+
+    def bounded(request):
+        """Fail the test rather than hang on a retry loop that never ends."""
+        assert clock.calls < 20
+        return original(request)
+
+    broker.client._transport.handler = bounded
+    try:
+        with pytest.raises(httpx.HTTPStatusError):
+            await broker.post("tools")
+    finally:
+        await broker.client.aclose()
+
+
 @pytest.mark.parametrize("watcher_fails", [False, True])
 async def test_stalled_turn_observes_stop_or_watcher_failure(watcher_fails):
     """Stop acknowledgement or failure bounds a turn that emits no further events."""
