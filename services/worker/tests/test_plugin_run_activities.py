@@ -260,7 +260,6 @@ async def test_a_launch_hands_the_job_an_order_and_a_secret_only_it_reads(
         "high",
         "api_key",
     )
-    assert order.run_files_listed
     assert (order.skill, order.secret_version) == (skill, launched.secret_version)
     # Devin (PR 827): the agent's 6 hours, plus staging, its check and upload.
     assert timeout == 21600 + STAGE_RESERVE_SEC + FINISH_RESERVE_SEC

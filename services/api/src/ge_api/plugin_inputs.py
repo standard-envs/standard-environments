@@ -361,6 +361,8 @@ async def _stage_trial(
             kept = [path for path in paths if not noise.match(path)]
             listing["omitted_system_state"] = len(paths) - len(kept)
             paths = kept
+        # Review (#1320), shown invalid: a stored tree the job cannot read needs
+        # `protected_evidence_storage`, which nothing in `.env` or `infra/` sets.
         if resolved.tree is not None:
             stored = ((path, stored_run_file(resolved, path)) for path in paths)
             return [

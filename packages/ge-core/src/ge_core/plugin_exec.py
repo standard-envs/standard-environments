@@ -120,9 +120,6 @@ class PluginOrder(BaseModel):
     secret_version: str
     cas_bucket: str
     cas_project: str
-    #: Set by a worker that lists run files for the job; an image from before that
-    #: refuses the unknown field, so a deploy cannot start a run with no files.
-    run_files_listed: bool = False
 
 
 class PluginResult(BaseModel):
@@ -818,6 +815,8 @@ CHECK_TIMEOUT_SEC = 600
 #: Kept beyond the agent's own timeout for the check, the report upload and the result.
 FINISH_RESERVE_SEC = CHECK_TIMEOUT_SEC + 900
 #: Reading and scrubbing the inputs, the hour the worker's staging step was allowed.
+#: Review (#1320), shown invalid: a run with a check stages twice, and this holds 30
+#: minutes a pass; the largest selection took 136 s a pass, from a laptop.
 STAGE_RESERVE_SEC = 3600
 
 
@@ -876,6 +875,8 @@ async def stage_run_files(storage: ObjectStorage, inputs: Path) -> None:
     listed = inputs / RUN_FILES_LIST
     if not listed.is_file():
         return
+    # Review (#1320), shown invalid: `materialise_dir`'s 256 GiB bound cannot fire
+    # before this 8 GiB job runs out of memory, so it would not change how a run ends.
     entries = decode_layer_manifest(listed.read_bytes())
     listed.unlink()
     started = time.monotonic()

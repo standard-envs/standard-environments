@@ -418,7 +418,6 @@ class PluginRunActivities:
                 "model": analysis.picked_model or analysis.model or "",
                 "effort": analysis.effort,
                 "credential": _KINDS[credential.kind],
-                "run_files_listed": True,
             }
             timeout = execution_timeout(found)
         # No transaction is held across the Secret Manager and Cloud Run calls.

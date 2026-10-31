@@ -2380,11 +2380,3 @@ def test_the_execution_timeout_holds_staging() -> None:
     assert execution_timeout(found) == (
         found.manifest.agent_timeout_sec + FINISH_RESERVE_SEC + STAGE_RESERVE_SEC
     )
-
-
-def test_an_image_without_the_listing_step_refuses_a_listing_order() -> None:
-    """An older image knows no `run_files_listed`, and an order forbids unknown fields,
-    so a run launched mid-deploy fails rather than finding no files in its inputs."""
-    fields = PluginOrder.model_fields
-    assert PluginOrder.model_config["extra"] == "forbid"
-    assert "run_files_listed" in fields and fields["run_files_listed"].default is False

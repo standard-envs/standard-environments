@@ -79,7 +79,9 @@ from ge_core.skill_refinement import (
 PLUGIN = "trace-to-skill"
 MAX_PACKET_BYTES = 16 * 1024 * 1024
 #: What a citation shows, and how far its scrub reads: past the cut, so a key block
-#: the cut would split is still masked.
+#: the cut would split is still masked. Review (#1320), shown invalid: a block closing
+#: past the window would hold 48 KiB of key, and of 42 blocks in 16,562 production run
+#: files none did; the longest closed one was 225 bytes.
 _EXCERPT_BYTES = 16_000
 _EXCERPT_WINDOW_BYTES = 64 * 1024
 EVIDENCE_LIMIT_ERROR = "Refinement packet exceeds 16 MiB; select fewer files or runs"

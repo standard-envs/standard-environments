@@ -241,10 +241,10 @@ async def _write_files(storage: ObjectStorage, manifest_digest: str, prefix: str
             await asyncio.to_thread(shutil.copyfileobj, reader, written)
     # The job's own step: a new snapshot lists its run files, an older pointer holds them.
     await stage_run_files(storage, partial)
-    placed = [path for path in partial.rglob("*") if path.is_file()]
+    placed = [path.stat().st_size for path in partial.rglob("*") if path.is_file()]
     shutil.rmtree(out, ignore_errors=True)
     partial.rename(out)
-    return len(placed), sum(path.stat().st_size for path in out.rglob("*") if path.is_file())
+    return len(placed), sum(placed)
 
 
 async def _write_tar(storage: ObjectStorage, manifest_digest: str, prefix: str, out: Path) -> tuple[int, int]:

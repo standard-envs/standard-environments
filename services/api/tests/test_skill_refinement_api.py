@@ -677,7 +677,7 @@ async def test_launch_uses_shared_plugin_settings_and_reuses_execution(
     analysis = await session.get(Analysis, UUID(first.json()["analysis_id"]))
     target = await staging_target(session, analysis)
     assert str(target.spec.refinement_id) == record["refinement_id"]
-    assert analysis.producer == "trace-to-skill@0.3.0"
+    assert analysis.producer == "trace-to-skill@0.4.0"
     assert not analysis.public_inputs
     analysis.status = terminal
     await session.commit()
