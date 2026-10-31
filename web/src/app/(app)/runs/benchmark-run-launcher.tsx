@@ -502,6 +502,8 @@ function BenchmarkRunLauncherIntent({
   }, []);
 
   // A join's judge is the campaign's; it can be read once the catalog has loaded.
+  // Review finding shown invalid: `/judges/models` sends one row per judge provider, so a
+  // loaded list is never empty, and a loading or failed one already blocks the launch.
   const judgeSeeded = useRef(false);
   const { judgeSources, pickJudgeBackend, pickJudgeModel, setJudgeEffort } = judge;
   useEffect(() => {

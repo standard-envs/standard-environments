@@ -398,6 +398,21 @@ describe("the finish", () => {
     expect(await screen.findByText(/It does not publish, and its scored trials stay public/)).toBeInTheDocument();
   });
 
+  it("shows no final standing from the open campaign's rows while the finish rereads them", async () => {
+    const { rerender, client } = renderBoard(campaign(), [finished(0, 1), finished(1, 1)], [run("other", 2, 0.5)]);
+    await screen.findByText("1st of 2 on these 2 tasks");
+    vi.mocked(campaignsApi.fetchCampaignComparison).mockReturnValue(new Promise(() => undefined));
+
+    zero.campaign = { status: "complete" };
+    rerender(
+      <QueryClientProvider client={client}>
+        <CampaignBoard campaignId={ID} duplicateOf={null} />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByRole("region", { name: "Final standing" })).not.toHaveTextContent("Final standing:");
+  });
+
   it("rereads the ladder when a watched campaign finishes, so its final standing is current", async () => {
     const { rerender, client } = renderBoard(campaign(), [finished(0, 0.5)]);
     await waitFor(() => expect(campaignsApi.fetchCampaignComparison).toHaveBeenCalledTimes(1));
@@ -558,6 +573,11 @@ describe("joining", () => {
 
     expect(screen.getByRole("spinbutton", { name: "To" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Close" })).toBeDisabled();
+    const before = (screen.getByRole("spinbutton", { name: "From" }) as HTMLInputElement).value;
+
+    fireEvent.click(tileAt(7), { detail: 1 });
+
+    expect(screen.getByRole("spinbutton", { name: "From" })).toHaveValue(Number(before));
   });
 
   it("rereads a stale board before spending, and launches nothing when the count moved", async () => {

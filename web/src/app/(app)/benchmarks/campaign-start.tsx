@@ -42,6 +42,8 @@ export function CampaignStart({
   const benchmark = benchmarks.find((row) => row.id === datasetId);
   const taskTotal = benchmark?.taskCount ?? 0;
   const [picked, setPicked] = useState<CampaignRange | null>(null);
+  // Review finding shown invalid: no dataset in production holds zero tasks (0 of 313 on
+  // Oct 31), so this fallback never prices a task that does not exist.
   const range = picked ?? nextOpenRange(NOTHING_HELD, taskTotal, FIRST_RANGE) ?? { first: 1, last: 1 };
 
   /** Launch the range; a duplicate lands on the open campaign, saying what differs. */

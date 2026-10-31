@@ -360,6 +360,13 @@ async function launchPiece(url: string, body: Record<string, unknown>) {
   return joinWireSchema.parse(await campaignReply(response));
 }
 
+/** A piece's share of a concurrency cap, since the worker applies one per run group. */
+function pieceRun(run: SubmitRunGroupInput["run"], tasks: number): SubmitRunGroupInput["run"] {
+  if (run.maxConcurrency === undefined) return run;
+  const pieces = Math.ceil(tasks / CAMPAIGN_LAUNCH_TASKS);
+  return { ...run, maxConcurrency: Math.max(1, Math.floor(run.maxConcurrency / pieces)) };
+}
+
 /** What a whole range took across its pieces. */
 export interface CampaignRangeResult {
   readonly campaignId: string;
@@ -378,12 +385,13 @@ export async function launchCampaignRange(input: {
   let campaignId = "campaignId" in input.target ? input.target.campaignId : null;
   let fromOrdinal = input.fromOrdinal;
   let claimed = 0;
+  const run = runBody(pieceRun(input.run, input.toOrdinal - input.fromOrdinal + 1));
   for (let piece = 0; ; piece += 1) {
     const range = {
       from_ordinal: fromOrdinal,
       to_ordinal: input.toOrdinal,
       idempotency_key: `${input.idempotencyKey}:${piece}`,
-      run: runBody(input.run),
+      run,
     };
     try {
       const reply =

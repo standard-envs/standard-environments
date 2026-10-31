@@ -20,6 +20,8 @@ export function CampaignJoin({
   onRange,
   devUserId,
   stale,
+  inFlight,
+  onInFlightChange,
 }: {
   campaign: Campaign;
   tiles: readonly CampaignTask[];
@@ -28,10 +30,12 @@ export function CampaignJoin({
   devUserId: string;
   /** The tiles are a stored read, so tasks may have changed since the form counted them. */
   stale: boolean;
+  /** A launch is running: the board holds it, because its grid can move the range too. */
+  inFlight: boolean;
+  onInFlightChange: (inFlight: boolean) => void;
 }) {
   const queryClient = useQueryClient();
   const [launching, setLaunching] = useState(false);
-  const [inFlight, setInFlight] = useState(false);
   const [claimed, setClaimed] = useState<number | null>(null);
   const [giveBackError, setGiveBackError] = useState<string | null>(null);
   const [givingBack, setGivingBack] = useState(false);
@@ -100,7 +104,7 @@ export function CampaignJoin({
             selectedTaskCount={open}
             totalTaskCount={taskTotal}
             resultKey={`${range.first}-${range.last}`}
-            onLaunchingChange={setInFlight}
+            onLaunchingChange={onInFlightChange}
             campaign={{
               setup,
               action: "Join campaign",

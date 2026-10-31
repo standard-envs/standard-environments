@@ -123,6 +123,7 @@ export function CampaignBoard({
   const rows = comparison.data?.rows;
   const standing = useMemo(() => campaignStanding(tiles, rows ?? []), [tiles, rows]);
   const [picked, setPicked] = useState<CampaignRange | null>(null);
+  const [joining, setJoining] = useState(false);
 
   if (stored.error) {
     return <p role="alert" className="p-5 font-mono text-[11.5px] text-err">{stored.error.message}</p>;
@@ -174,7 +175,7 @@ export function CampaignBoard({
                 taskTotal={taskTotal}
                 tiles={tiles}
                 range={isOpen ? range : null}
-                onRange={isOpen ? setPicked : undefined}
+                onRange={isOpen && !joining ? setPicked : undefined}
               />
             ) : storedTiles.error ? (
               <p role="alert" className="font-mono text-[11.5px] text-err">{storedTiles.error.message}</p>
@@ -207,6 +208,8 @@ export function CampaignBoard({
                 onRange={setPicked}
                 devUserId={identity.userId}
                 stale={!live}
+                inFlight={joining}
+                onInFlightChange={setJoining}
               />
             </div>
           ) : null}

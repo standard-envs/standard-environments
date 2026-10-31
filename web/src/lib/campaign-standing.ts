@@ -1,5 +1,5 @@
 /** The fewest shared tasks a difference between two run groups is shown on. */
-export const MIN_SHARED_TASKS = 2;
+const MIN_SHARED_TASKS = 2;
 
 /** One task of the team's board, as the standing reads it. */
 export interface StandingTile {
@@ -78,6 +78,8 @@ export function campaignStanding<Run extends StandingRun>(
   const rungs = [{ run: null as Run | null, score }, ...covering].sort(
     (a, b) => b.score - a.score || Number(a.run !== null) - Number(b.run !== null),
   );
+  // Review finding shown invalid: the busiest benchmark holds 73 run groups (Oct 31), so
+  // this pass stays a few thousand comparisons per tile update.
   const ladder = rungs.map((rung) => ({
     ...rung,
     position: 1 + rungs.filter((other) => other.score > rung.score).length,

@@ -121,9 +121,9 @@ export function CampaignsIndex() {
             <CampaignSection title="Finished" campaigns={shown.filter((row) => row.status !== "open")} />
           </>
         )}
-        {total > CAMPAIGN_PAGE_SIZE ? (
+        {offset > 0 || total > CAMPAIGN_PAGE_SIZE ? (
           <div className="mt-5 flex items-center gap-2 font-mono text-[11px] text-faint">
-            <span>{offset + 1}–{Math.min(offset + CAMPAIGN_PAGE_SIZE, total)} of {total}</span>
+            {total > 0 ? <span>{offset + 1}–{Math.min(offset + CAMPAIGN_PAGE_SIZE, total)} of {total}</span> : null}
             <Button type="button" variant="ghost" size="sm" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - CAMPAIGN_PAGE_SIZE))}>
               Previous
             </Button>

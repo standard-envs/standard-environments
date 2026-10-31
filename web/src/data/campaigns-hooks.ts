@@ -52,6 +52,5 @@ export function useCampaignComparison(userId: string, campaignId: string, status
     queryKey: [...campaignKeys.comparison(userId, campaignId), status],
     queryFn: ({ signal }) => fetchCampaignComparison(campaignId, signal),
     enabled: status !== undefined,
-    placeholderData: (previous) => previous,
   });
 }
