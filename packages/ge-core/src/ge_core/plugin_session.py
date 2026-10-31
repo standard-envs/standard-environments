@@ -77,6 +77,15 @@ class SessionOrder(BaseModel):
 AWAY_STATUSES = frozenset({502, 503, 504})
 
 
+def _api_is_away(exc: httpx.TransportError | httpx.HTTPStatusError) -> bool:
+    """Whether nothing of the API's answered: no connection, or a gateway's error page.
+    The API's own 502, 503 and 504 are JSON, so they fail as fast as any other error."""
+    if isinstance(exc, httpx.TransportError):
+        return True
+    media_type = exc.response.headers.get("content-type", "")
+    return exc.response.status_code in AWAY_STATUSES and "json" not in media_type
+
+
 class Broker:
     """Retry transport failures with stable event IDs and bounded request timeouts."""
 
@@ -101,14 +110,15 @@ class Broker:
                     return response.json()
                 response.raise_for_status()
             except (httpx.TransportError, httpx.HTTPStatusError) as exc:
-                status = (
-                    exc.response.status_code
-                    if isinstance(exc, httpx.HTTPStatusError)
-                    else None
-                )
-                if status is not None and status < 500:
+                if (
+                    isinstance(exc, httpx.HTTPStatusError)
+                    and exc.response.status_code < 500
+                ):
                     raise
-                if status is None or status in AWAY_STATUSES:
+                if _api_is_away(exc):
+                    # Review (PR 1321), edge case: this can outlast the 6600-second loop
+                    # only for a ten-minute outage in its last seconds; no cleanup reaches
+                    # an absent API either way, and the next message resumes the checkpoint.
                     if time.monotonic() - started >= self.away_seconds:
                         raise
                 else:

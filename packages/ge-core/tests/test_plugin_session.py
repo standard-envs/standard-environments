@@ -148,8 +148,29 @@ async def test_broker_outage_does_not_use_up_a_later_500s_attempts(monkeypatch):
 
     broker.client._transport.handler = bounded
     try:
+        with pytest.raises(httpx.HTTPStatusError) as raised:
+            await broker.post("tools")
+        assert raised.value.response.status_code == 500
+        assert clock.calls == 8
+    finally:
+        await broker.client.aclose()
+
+
+@pytest.mark.parametrize("status", [502, 503, 504])
+async def test_broker_keeps_four_attempts_for_the_apis_own_gateway_codes(
+    monkeypatch, status
+):
+    """The API's JSON 503 is an answer, so a tool call fails fast instead of waiting."""
+    broker, clock = scripted_broker(
+        monkeypatch,
+        lambda now: httpx.Response(
+            status, json={"detail": "GitHub repositories are not configured"}
+        ),
+    )
+    try:
         with pytest.raises(httpx.HTTPStatusError):
             await broker.post("tools")
+        assert clock.calls == 4
     finally:
         await broker.client.aclose()
 

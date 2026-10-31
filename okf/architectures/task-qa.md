@@ -518,10 +518,10 @@ claims queued sessions, creates a generation capability and launches the existin
 Cloud Run plugin job. The API stores only the capability hash. The trusted parent
 holds the broker capability; the sandboxed harness process receives only its provider
 credential and registered evidence/proposal tools. The parent retries a server error
-four times, and an API that is away (502, 503, 504 or no connection) for the session's
-`idle_seconds`, so a deploy's API restart, measured at 49 seconds, leaves live runtimes
-running. An API that stays away longer fails the session; the next message restarts it
-from its last checkpoint. Shell, browser and web search
+four times, and an API that is away (no connection, or a gateway's 502, 503 or 504 that
+is not the API's own JSON) for the session's `idle_seconds`, so a deploy's API restart,
+measured at 49 seconds, leaves live runtimes running. An API that stays away longer fails
+the session; the next message restarts it from its last checkpoint. Shell, browser and web search
 tools are disabled by the pinned session command. Evidence text remains untrusted
 model input.
 
