@@ -1266,7 +1266,7 @@ async def run_plugin(
                     check_home = Path(isolated.name)
                     check_out = check_home / found.report.folder
                     copy_check_report(found, out, check_out, material)
-                    # Review (#1320), shown not to bite: the agent could edit its copy,
+                    # Review (#1320), shown invalid: the agent could edit its copy,
                     # so the check needs a fresh one. The largest selection staged in
                     # 136 s from a laptop, and the job holds an hour for staging.
                     check_inputs = await stage_inputs(storage, skill, found, check_home)

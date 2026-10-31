@@ -462,7 +462,7 @@ async def listed_run_files(
     storage: ObjectStorage, entries: Sequence[LayerEntry]
 ) -> list[LayerEntry]:
     """*entries* with the run files replaced by one list, so their raw bytes never
-    reach the agent's overlay; frozen inputs' scrubbed copies survive a second scrub."""
+    reach the agent's overlay; a second scrub leaves frozen inputs' copies unchanged."""
     files: list[LayerEntry] = []
     others: list[LayerEntry] = []
     for entry in entries:

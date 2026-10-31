@@ -106,7 +106,7 @@ if _KEY_POLICY.get("key_normalization") != _KEY_NORMALIZATION_CONTRACT:
 #: pattern, and the first match wins, so the more specific label survives.
 SHAPES: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
     # ASCII: a binary file decodes as latin-1, where a `\b` before a key would not fall
-    # after a byte that reads as a letter. Review (#1320), shown not to bite: `\s` in
+    # after a byte that reads as a letter. Review (#1320), shown invalid: `\s` in
     # the bearer shape stops taking a non-breaking space, held by 0 of 16,562 production
     # run files, and a known vendor's key after one still matches its own shape.
     (shape["name"], re.compile(shape["pattern"], re.ASCII))
