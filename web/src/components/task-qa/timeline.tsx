@@ -2,7 +2,7 @@
 
 import { useCallback } from "react";
 import Link from "next/link";
-import type { QaProposal, QaTurn } from "@/data/task-qa-client";
+import type { QaBenchmarkList, QaProposal, QaTurn } from "@/data/task-qa-client";
 import { MarkdownText, answerText } from "./transcript";
 import styles from "./conversation.module.css";
 
@@ -12,7 +12,7 @@ export type RevisionAnchor = { refinement_id: string; created_at?: string };
 export type TimelineItem =
   | { kind: "turn"; turn: QaTurn }
   | { kind: "revision"; id: string }
-  | { kind: "proposal"; proposal: QaProposal };
+  | { kind: "proposal"; proposal: QaProposal | QaBenchmarkList };
 
 /** Index of the last turn saved at or before *at*; unsaved turns are always newer. */
 function lastTurnBefore(turns: QaTurn[], at: number) {
@@ -24,7 +24,7 @@ function lastTurnBefore(turns: QaTurn[], at: number) {
 }
 
 /** Order turns, revisions and prompt proposals as they happened on the server. */
-export function timeline(turns: QaTurn[], revisions: RevisionAnchor[], proposals: QaProposal[]): TimelineItem[] {
+export function timeline(turns: QaTurn[], revisions: RevisionAnchor[], proposals: (QaProposal | QaBenchmarkList)[]): TimelineItem[] {
   const after = new Map<number, TimelineItem[]>();
   /** Queue *item* to render after the turn at *index* (-1 is before every turn). */
   const place = (index: number, item: TimelineItem) => after.set(index, [...(after.get(index) ?? []), item]);
@@ -56,9 +56,12 @@ export function RevisionSlot({ id, onSlot }: { id: string; onSlot: (id: string, 
 }
 
 /** One question with its answer, and the sources and feedback for that answer. */
-export function TurnView({ turn, onFeedback }: {
+export function TurnView({ turn, onFeedback, title = "Task QA", sources = true }: {
   turn: QaTurn;
   onFeedback: (value: "positive" | "negative") => void;
+  title?: string;
+  /** Off for a plugin that reads no evidence, which has nothing to cite. */
+  sources?: boolean;
 }) {
   const running = ["queued", "running"].includes(turn.status);
   return (
@@ -68,9 +71,9 @@ export function TurnView({ turn, onFeedback }: {
         <MarkdownText text={turn.message} />
       </div>
       <div className={`${styles.assistantMessage} p-1`} aria-busy={running || undefined}>
-        <div className="mb-1 text-xs text-muted">Task QA</div>
+        <div className="mb-1 text-xs text-muted">{title}</div>
         <MarkdownText text={answerText(turn)} />
-        {running ? null : (
+        {running || !sources ? null : (
           <details className={styles.sources}>
             <summary>Sources · {turn.evidence.length}</summary>
             <div className="space-y-2 py-2">

@@ -1,0 +1,87 @@
+import { render, screen, within } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
+import type { QaBenchmarkList } from "@/data/task-qa-client";
+import { BenchmarkPicksCard } from "./benchmark-picks-card";
+
+/** A shown two-pick list, as the session read returns it. */
+function list(overrides: Partial<QaBenchmarkList> = {}): QaBenchmarkList {
+  return {
+    kind: "benchmark_picks",
+    proposal_id: "list",
+    turn_id: "turn",
+    status: "proposed",
+    picks: [
+      { task_id: "one", name: "acme/ledger", title: "Ledger", benchmark: "finance-work", reason: "Short and keyless" },
+      { task_id: "two", name: "acme/audit", title: "Audit", benchmark: "office-work", reason: "Covers review" },
+    ],
+    benchmark: { name: "Ledger work", description: "Quickest model on ledger tasks." },
+    build: {},
+    ...overrides,
+  };
+}
+
+/** The list item for one pick. */
+function pick(name: string) {
+  return within(screen.getByText(name).closest("li")!);
+}
+
+describe("BenchmarkPicksCard", () => {
+  it("shows each pick's name, source benchmark and reason", () => {
+    render(<BenchmarkPicksCard list={list()} />);
+
+    expect(screen.getByRole("heading", { name: /Ledger work · Waiting for your go/ })).toBeInTheDocument();
+    expect(pick("acme/ledger").getByText(/finance-work/)).toBeInTheDocument();
+    expect(pick("acme/ledger").getByText("Short and keyless")).toBeInTheDocument();
+    expect(pick("acme/audit").getByText(/office-work/)).toBeInTheDocument();
+  });
+
+  it("moves a pick from queued to added as the build proceeds", () => {
+    const building = list({
+      status: "building",
+      build: { benchmark_id: "benchmark", picks: { one: { status: "added", fork_id: "fork" } } },
+    });
+    render(<BenchmarkPicksCard list={building} builtBenchmarkId="benchmark" />);
+
+    expect(pick("acme/ledger").getByText(/· added/)).toBeInTheDocument();
+    expect(pick("acme/audit").getByText(/· queued/)).toBeInTheDocument();
+    expect(screen.queryByRole("link")).not.toBeInTheDocument();
+  });
+
+  it("names why a pick was left out", () => {
+    const built = list({
+      status: "built",
+      build: {
+        benchmark_id: "benchmark",
+        picks: {
+          one: { status: "refused", detail: "cannot fork this one" },
+          two: { status: "stale", successor: "acme/audit-2" },
+        },
+      },
+    });
+    render(<BenchmarkPicksCard list={built} builtBenchmarkId="benchmark" />);
+
+    expect(pick("acme/ledger").getByText("cannot fork this one")).toBeInTheDocument();
+    expect(pick("acme/audit").getByText("Replaced by acme/audit-2")).toBeInTheDocument();
+  });
+
+  it("links a built benchmark", () => {
+    const built = list({ status: "built", build: { benchmark_id: "benchmark", picks: {} } });
+    render(<BenchmarkPicksCard list={built} builtBenchmarkId="benchmark" />);
+
+    expect(screen.getByRole("link", { name: "Open benchmark" })).toHaveAttribute("href", "/benchmarks/custom/benchmark");
+  });
+
+  it("says a deleted benchmark is deleted and links nothing", () => {
+    const built = list({ status: "built", build: { benchmark_id: "benchmark", picks: {} } });
+    render(<BenchmarkPicksCard list={built} builtBenchmarkId={null} />);
+
+    expect(screen.getByRole("heading", { name: /Benchmark deleted/ })).toBeInTheDocument();
+    expect(screen.queryByRole("link")).not.toBeInTheDocument();
+  });
+
+  it("marks a list a later one replaced", () => {
+    render(<BenchmarkPicksCard list={list({ status: "replaced" })} />);
+
+    expect(screen.getByRole("heading", { name: /Replaced by a later list/ })).toBeInTheDocument();
+  });
+});

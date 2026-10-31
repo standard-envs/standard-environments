@@ -60,6 +60,7 @@ export interface QaTurn {
   created_at?: string;
 }
 export interface QaProposal {
+  kind?: "prompt";
   proposal_id: string;
   /** The turn whose answer prepared these prompt edits. */
   turn_id?: string | null;
@@ -68,19 +69,41 @@ export interface QaProposal {
   changes: { path: string; diff: string; digest: string }[];
   result: { group_ids?: string[]; benchmark_id?: string };
 }
+/** How a build left one pick; `queued` until a call reaches it. */
+export interface QaPickState {
+  status: "added" | "refused" | "stale";
+  fork_id?: string;
+  detail?: string;
+  successor?: string | null;
+}
+/** A list a builder chat showed: what the user answers, and how far its build got. */
+export interface QaBenchmarkList {
+  kind: "benchmark_picks";
+  proposal_id: string;
+  turn_id?: string | null;
+  status: string;
+  picks: { task_id: string; name: string; title: string; benchmark: string; reason: string }[];
+  benchmark: { name: string; description: string };
+  build: { benchmark_id?: string; picks?: Record<string, QaPickState> };
+}
 export interface QaSession {
   prompt_selection_error?: string | null;
   /** True when prompt files come from the benchmark's Prompts tab ticks. */
   prompts_tab?: boolean;
   session_id: string;
   title: string;
+  plugin_title?: string;
+  /** False for a plugin that reads no evidence: no selection, refinement or prompt cards. */
+  evidence?: boolean;
+  /** Null once the benchmark this chat built is deleted. */
+  built_benchmark_id?: string | null;
   context: QaContext;
   context_revision: number;
   status: string;
   model: string;
   error: string | null;
   turns: QaTurn[];
-  proposals: QaProposal[];
+  proposals: (QaProposal | QaBenchmarkList)[];
   cursor: number;
   artifacts: { path: string; format: string; atif_status?: "converted" | "failed" | "unavailable" }[];
 }

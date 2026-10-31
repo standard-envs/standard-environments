@@ -88,6 +88,25 @@ afterEach(() => {
 });
 
 describe("TasksPage", () => {
+  it("offers Build with agent to an admin who can write", async () => {
+    mockTaskLists(() => taskPage(0, "Mine"));
+    identityStore.setIdentity(identityStore.PRESETS.admin);
+
+    renderPage();
+
+    expect(await screen.findByRole("link", { name: "Build with agent" })).toHaveAttribute("href", "/tasks/build");
+  });
+
+  it("keeps Build with agent from a contributor, whom the chat would refuse", async () => {
+    mockTaskLists(() => taskPage(0, "Mine"));
+    identityStore.setIdentity(identityStore.PRESETS.contributor);
+
+    renderPage();
+
+    await screen.findByRole("button", { name: "Create custom benchmark" });
+    expect(screen.queryByRole("link", { name: "Build with agent" })).not.toBeInTheDocument();
+  });
+
   it("does not show the global Task QA entrypoint on My Tasks", async () => {
     mockTaskLists(() => taskPage(0, "Mine"));
     identityStore.setIdentity(identityStore.PRESETS.admin);

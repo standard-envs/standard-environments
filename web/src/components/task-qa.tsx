@@ -9,7 +9,7 @@ export function TaskQa(props: TaskQaProps) {
   const { identity, capabilities } = useIdentity();
   return capabilities.isAdmin ? (
     <TaskQaWorkspace
-      key={`${identity.userId}:${props.benchmarkId ?? "my-tasks"}`}
+      key={`${identity.userId}:${props.plugin?.name ?? props.benchmarkId ?? "my-tasks"}`}
       {...props}
     />
   ) : null;
