@@ -803,7 +803,7 @@ async def test_a_path_the_manifest_allows_passes_the_credential_check(
     client, session, users, repo
 ) -> None:
     """`[scan] allow` is `ge push --allow` for an import: here a catalog whose records
-    hold a task name ending in a Slovak tag right beside the next column's text."""
+    hold a task name like `world227-sk-task06` right beside the next column's text."""
     beta = repo.folders["evals/tasks/beta"]
     (beta / "environment" / "catalog.sqlite").write_bytes(
         b"\x00query-sk-wiki-0123query-sk-wiki-0123\x00"

@@ -15,7 +15,7 @@ digest_command = ["python3", "-c", "import hashlib, pathlib; r = pathlib.Path('p
 
 [scan]
 # Checked 2026-10-31: no credential. SQLite stores a row's columns with no separator, so a
-# task name ending in a Slovak `-sk-` tag runs into its title and reads as an API key.
+# task name such as `world227-sk-task06-ad8e3628` runs into its title and reads as an API key.
 allow = ["environment/world/snapshot/catalog.sqlite"]
 
 [prompts]
