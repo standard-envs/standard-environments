@@ -90,9 +90,10 @@ export function judgePickFromEnvironment(
 ): { backend: string; model: string; effort: string } | null {
   const judge = env.REWARDKIT_JUDGE;
   if (!judge) return null;
-  const routed = judgeSources.find(
-    (source) => source.judgeRoutePrefix && judge.startsWith(`${source.judgeRoutePrefix}/`),
-  );
+  // One prefix can start another, as `openai` does `openai/cheaperinference`.
+  const routed = judgeSources
+    .filter((source) => source.judgeRoutePrefix && judge.startsWith(`${source.judgeRoutePrefix}/`))
+    .sort((a, b) => b.judgeRoutePrefix!.length - a.judgeRoutePrefix!.length)[0];
   if (routed) {
     return { backend: routed.id, model: judge.slice(routed.judgeRoutePrefix!.length + 1), effort: "" };
   }

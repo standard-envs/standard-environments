@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   CampaignDuplicateError,
   CampaignRangeError,
+  endCampaign,
   fetchCampaign,
   fetchCampaignTasks,
   launchCampaignRange,
@@ -42,6 +43,7 @@ describe("launchCampaignRange", () => {
       target: { campaignId: CAMPAIGN },
       fromOrdinal: 0,
       toOrdinal: 1199,
+      openTasks: 1200,
       idempotencyKey: "key",
       run: RUN,
     });
@@ -63,6 +65,7 @@ describe("launchCampaignRange", () => {
       target: { datasetId: DATASET },
       fromOrdinal: 0,
       toOrdinal: 599,
+      openTasks: 600,
       idempotencyKey: "key",
       run: RUN,
     });
@@ -87,6 +90,7 @@ describe("launchCampaignRange", () => {
       target: { campaignId: CAMPAIGN },
       fromOrdinal: 0,
       toOrdinal: 1199,
+      openTasks: 1200,
       idempotencyKey: "key",
       run: RUN,
     });
@@ -108,12 +112,36 @@ describe("launchCampaignRange", () => {
       target: { campaignId: CAMPAIGN },
       fromOrdinal: 0,
       toOrdinal: 1199,
+      openTasks: 1200,
       idempotencyKey: "key",
       run: RUN,
     });
 
     expect(result.claimed).toBe(3);
     expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops once it holds every open task, whatever the tail of the range holds", async () => {
+    const fetcher = claimingFetch();
+    vi.stubGlobal("fetch", fetcher);
+
+    const result = await launchCampaignRange({
+      target: { campaignId: CAMPAIGN },
+      fromOrdinal: 0,
+      toOrdinal: 599,
+      openTasks: 500,
+      idempotencyKey: "key",
+      run: RUN,
+    });
+
+    expect(result.claimed).toBe(500);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  it("names a campaign in a refusal that carries no detail", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("", { status: 500 })));
+
+    await expect(endCampaign(CAMPAIGN)).rejects.toThrow("Campaign request failed with HTTP 500");
   });
 
   it("surfaces a duplicate start with its open campaign and what differs", async () => {
@@ -131,6 +159,7 @@ describe("launchCampaignRange", () => {
       target: { datasetId: DATASET },
       fromOrdinal: 0,
       toOrdinal: 9,
+      openTasks: 10,
       idempotencyKey: "key",
       run: RUN,
     });

@@ -26,3 +26,57 @@
   status: pass
   method: "Read the whole note against services/campaigns.py, services/visibility.py, campaign_cells.py, campaign_reconcile.py, campaign_comparison.py, the board components and the measuring log."
   details: "New note: rules, what a campaign shows that other pages hide, model, event chain, reads and joining; the read rule also covers a join and the running-job grant."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/campaigns-web"
+  at: "2026-10-31T12:55:51Z"
+  kind: reread
+  status: pass
+  method: "read the changed sentences against web/src/lib/zero-reads.tsx, campaign-board.tsx and campaigns-index.tsx"
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/campaigns-web"
+  at: "2026-10-31T12:56:57Z"
+  kind: reread
+  status: pass
+  method: "read the changed sentence against the three campaign hooks in web/src/lib/zero-reads.tsx"
+- note: "okf/architectures/run-submission.md"
+  by: "claude/campaigns-web"
+  at: "2026-10-31T12:56:58Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note for campaign, benchmark-run-launcher, benchmarks-index, run-setup, client.ts and run-groups-client lines. This PR adds a campaign prop on the launcher, a locked judge select, an exported runBody, one error subject and a start button on Benchmarks, and okf/architectures/campaigns.md describes them. The rest of the note was not read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/campaigns-web"
+  at: "2026-10-31T12:56:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note for campaign, benchmark-run-launcher, benchmarks-index, run-setup, client.ts and run-groups-client lines. This PR adds a campaign prop on the launcher, a locked judge select, an exported runBody, one error subject and a start button on Benchmarks, and okf/architectures/campaigns.md describes them. The rest of the note was not read."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/campaigns-web"
+  at: "2026-10-31T12:57:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note for campaign, benchmark-run-launcher, benchmarks-index, run-setup, client.ts and run-groups-client lines. This PR adds a campaign prop on the launcher, a locked judge select, an exported runBody, one error subject and a start button on Benchmarks, and okf/architectures/campaigns.md describes them. The rest of the note was not read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/campaigns-web"
+  at: "2026-10-31T12:57:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note for campaign, benchmark-run-launcher, benchmarks-index, run-setup, client.ts and run-groups-client lines. This PR adds a campaign prop on the launcher, a locked judge select, an exported runBody, one error subject and a start button on Benchmarks, and okf/architectures/campaigns.md describes them. The rest of the note was not read."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/campaigns-web"
+  at: "2026-10-31T12:57:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note for campaign, benchmark-run-launcher, benchmarks-index, run-setup, client.ts and run-groups-client lines. This PR adds a campaign prop on the launcher, a locked judge select, an exported runBody, one error subject and a start button on Benchmarks, and okf/architectures/campaigns.md describes them. The rest of the note was not read."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/campaigns-web"
+  at: "2026-10-31T12:57:03Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note for campaign, benchmark-run-launcher, benchmarks-index, run-setup, client.ts and run-groups-client lines. This PR adds a campaign prop on the launcher, a locked judge select, an exported runBody, one error subject and a start button on Benchmarks, and okf/architectures/campaigns.md describes them. The rest of the note was not read."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/campaigns-web"
+  at: "2026-10-31T12:57:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note for campaign, benchmark-run-launcher, benchmarks-index, run-setup, client.ts and run-groups-client lines. This PR adds a campaign prop on the launcher, a locked judge select, an exported runBody, one error subject and a start button on Benchmarks, and okf/architectures/campaigns.md describes them. The rest of the note was not read."

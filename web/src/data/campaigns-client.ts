@@ -73,6 +73,7 @@ const campaignTaskWireSchema = z.object({
   updated_at: timeSchema,
 });
 
+/** A page of *item*, as every campaign list route answers. */
 const pageSchema = <Item extends z.ZodType>(item: Item) =>
   z.object({ items: z.array(item), total: z.number().int(), limit: z.number().int(), offset: z.number().int() });
 
@@ -224,7 +225,7 @@ async function campaignReply(response: Response): Promise<unknown> {
     const { message, campaign_id: id, differences } = duplicate.data.detail;
     throw new CampaignDuplicateError(message, id, differences);
   }
-  throw new ApiRequestError(requestErrorDetail(payload, response.status, "Run group"), response.status);
+  throw new ApiRequestError(requestErrorDetail(payload, response.status, "Campaign"), response.status);
 }
 
 /** A wire campaign in the app's names. */
@@ -356,12 +357,13 @@ export interface CampaignRangeResult {
   readonly claimed: number;
 }
 
-/** Launch a range one piece at a time, each with its own key so a repeat replays it; a
- *  refusal after a claim says how far the range got. Ordinals are zero-based and inclusive. */
+/** Launch a range one piece at a time, each with its own key so a repeat replays it, until
+ *  it holds *openTasks*; a refusal after a claim says how far it got. Ordinals are zero-based. */
 export async function launchCampaignRange(input: {
   readonly target: { readonly campaignId: string } | { readonly datasetId: string };
   readonly fromOrdinal: number;
   readonly toOrdinal: number;
+  readonly openTasks: number;
   readonly idempotencyKey: string;
   readonly run: SubmitRunGroupInput["run"];
 }): Promise<CampaignRangeResult> {
@@ -385,7 +387,7 @@ export async function launchCampaignRange(input: {
           : await launchPiece(`${API_BASE_URL}/campaigns/${campaignId}/joins`, range);
       campaignId = reply.campaign_id;
       claimed += reply.claimed;
-      if (reply.claimed < CAMPAIGN_LAUNCH_TASKS || reply.last_ordinal >= input.toOrdinal) {
+      if (reply.claimed < CAMPAIGN_LAUNCH_TASKS || reply.last_ordinal >= input.toOrdinal || claimed >= input.openTasks) {
         return { campaignId, claimed };
       }
       fromOrdinal = reply.last_ordinal + 1;

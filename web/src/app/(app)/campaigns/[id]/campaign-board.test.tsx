@@ -33,7 +33,7 @@ vi.mock("@/app/(app)/runs/benchmark-run-launcher", () => ({
     <div>
       <p>launching {selectedTaskCount} of {totalTaskCount}</p>
       <p>{campaign.notice}</p>
-      <button type="button" onClick={() => void campaign.submit(RUN, "key")}>{campaign.action}</button>
+      <button type="button" onClick={() => void campaign.submit(RUN, "key").catch(() => undefined)}>{campaign.action}</button>
     </div>
   ),
 }));
@@ -416,7 +416,22 @@ describe("with no replica", () => {
 });
 
 describe("before the tiles arrive", () => {
+  it("reads the stored tiles while a connected replica delivers none", async () => {
+    vi.spyOn(campaignsApi, "fetchCampaignTasks").mockResolvedValue([finished(0, 0.5)]);
+    const { rerender, client } = renderBoard(campaign(), []);
+    zero.tiles = undefined;
+    rerender(
+      <QueryClientProvider client={client}>
+        <CampaignBoard campaignId={ID} duplicateOf={null} />
+      </QueryClientProvider>,
+    );
+
+    await screen.findByRole("group", { name: "Benchmark tasks" });
+    expect(document.querySelector("[data-ordinal]")).not.toBeNull();
+  });
+
   it("draws no tile, so a taken task never reads as open", async () => {
+    vi.spyOn(campaignsApi, "fetchCampaignTasks").mockReturnValue(new Promise(() => undefined));
     const { rerender, client } = renderBoard(campaign(), []);
     zero.tiles = undefined;
     rerender(
@@ -480,9 +495,24 @@ describe("joining", () => {
       target: { campaignId: ID },
       fromOrdinal: 2,
       toOrdinal: 9,
+      openTasks: 8,
       idempotencyKey: "key",
       run: RUN,
     });
+  });
+
+  it("reloads the viewer's groups when a later piece is refused", async () => {
+    vi.spyOn(campaignsApi, "launchCampaignRange").mockRejectedValue(
+      new campaignsApi.CampaignRangeError("500 tasks claimed, then: refused", ID, 500),
+    );
+    renderBoard(campaign(), [tile(0)]);
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole("button", { name: "Set up my run" }));
+    const reads = vi.mocked(campaignsApi.fetchCampaign).mock.calls.length;
+    await user.click(screen.getByRole("button", { name: "Join campaign" }));
+
+    await waitFor(() => expect(campaignsApi.fetchCampaign).toHaveBeenCalledTimes(reads + 1));
   });
 
   it("refuses a range with nothing open", async () => {

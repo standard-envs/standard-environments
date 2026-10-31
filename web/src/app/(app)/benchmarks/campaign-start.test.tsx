@@ -78,6 +78,7 @@ describe("CampaignStart", () => {
       target: { datasetId: APEX.id },
       fromOrdinal: 0,
       toOrdinal: 62,
+      openTasks: 63,
       idempotencyKey: "key",
       run: RUN,
     });
@@ -105,6 +106,17 @@ describe("CampaignStart", () => {
     await userEvent.setup().click(screen.getByRole("button", { name: "Start campaign" }));
 
     await waitFor(() => expect(push).toHaveBeenCalledWith("/campaigns/c2?duplicate=reasoning_effort"));
+  });
+
+  it("lands a start that stopped part way on its board", async () => {
+    vi.spyOn(campaignsApi, "launchCampaignRange").mockRejectedValue(
+      new campaignsApi.CampaignRangeError("500 tasks claimed, then: refused", "c3", 500),
+    );
+    renderStart();
+
+    await userEvent.setup().click(screen.getByRole("button", { name: "Start campaign" }));
+
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/campaigns/c3"));
   });
 
   it("states the name rule before anything launches", () => {

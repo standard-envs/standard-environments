@@ -87,7 +87,7 @@ describe("Campaigns tab", () => {
   it("lands a live and a finished campaign in their sections", async () => {
     renderPage([
       campaign(),
-      campaign({ campaignId: "33333333-3333-4333-8333-333333333333", benchmark: "deep-swe", status: "complete", finishedCount: 10, runningCount: 0, claimedCount: 0, scoreSoFar: 0.75 }),
+      campaign({ campaignId: "33333333-3333-4333-8333-333333333333", benchmark: "deep-swe", status: "complete", finishedCount: 10, runningCount: 0, claimedCount: 0, scoreSoFar: 0.75, publishedAt: 2 }),
     ]);
 
     const live = await screen.findByRole("region", { name: "Live" });
@@ -98,6 +98,14 @@ describe("Campaigns tab", () => {
     expect(within(finished).getByText("Final score")).toBeInTheDocument();
     expect(within(finished).getByText("0.75")).toBeInTheDocument();
     expect(within(finished).getByRole("link", { name: "Analyze" })).toHaveAttribute("href", "/benchmarks/22222222-2222-4222-8222-222222222222?view=analyze");
+  });
+
+  it("gives an ended campaign no final score and no leaderboard links", async () => {
+    renderPage([campaign({ status: "ended", endedAt: 2 })]);
+
+    const finished = await screen.findByRole("region", { name: "Finished" });
+    expect(within(finished).getByText("Score when ended")).toBeInTheDocument();
+    expect(within(finished).queryByRole("link", { name: "Analyze" })).not.toBeInTheDocument();
   });
 
   it("moves a card when its replica row changes, with no second read", async () => {

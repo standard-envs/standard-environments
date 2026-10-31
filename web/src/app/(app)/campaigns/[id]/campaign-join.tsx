@@ -95,16 +95,20 @@ export function CampaignJoin({
               intent: `join:${campaignId}:${range.first}-${range.last}`,
               notice: PUBLIC_NAME_NOTE,
               submit: async (run, key) => {
-                const result = await launchCampaignRange({
-                  target: { campaignId },
-                  fromOrdinal: range.first - 1,
-                  toOrdinal: range.last - 1,
-                  idempotencyKey: key,
-                  run,
-                });
-                setClaimed(result.claimed);
-                setLaunching(false);
-                await refresh();
+                try {
+                  const result = await launchCampaignRange({
+                    target: { campaignId },
+                    fromOrdinal: range.first - 1,
+                    toOrdinal: range.last - 1,
+                    openTasks: open,
+                    idempotencyKey: key,
+                    run,
+                  });
+                  setClaimed(result.claimed);
+                  setLaunching(false);
+                } finally {
+                  await refresh();
+                }
               },
             }}
           />

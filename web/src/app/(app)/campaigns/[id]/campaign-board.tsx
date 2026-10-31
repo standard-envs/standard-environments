@@ -115,7 +115,7 @@ export function CampaignBoard({
   const liveTiles = useZeroCampaignTasks(campaignId, true);
   const live = Array.isArray(liveTiles);
   const paused = !replica || (liveTiles !== undefined && !live);
-  const storedTiles = useCampaignTasks(identity.userId, campaignId, paused);
+  const storedTiles = useCampaignTasks(identity.userId, campaignId, !live);
   const comparison = useCampaignComparison(identity.userId, campaignId);
   const tiles = useMemo(() => (live ? liveTiles : (storedTiles.data ?? [])), [live, liveTiles, storedTiles.data]);
   const tilesLoaded = live || storedTiles.data !== undefined;

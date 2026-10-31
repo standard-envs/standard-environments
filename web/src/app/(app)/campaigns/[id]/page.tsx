@@ -1,5 +1,6 @@
 import { CampaignBoard } from "./campaign-board";
 
+/** One campaign's board, told what differed when a duplicate start landed on it. */
 export default async function CampaignPage({
   params,
   searchParams,

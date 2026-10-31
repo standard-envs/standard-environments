@@ -58,11 +58,11 @@ function CampaignCard({ campaign }: { campaign: Campaign }) {
           <dd className="text-text">{campaign.contributorCount}</dd>
         </div>
         <div className="flex gap-1.5">
-          <dt>{live ? "Score so far" : "Final score"}</dt>
+          <dt>{live ? "Score so far" : campaign.status === "ended" ? "Score when ended" : "Final score"}</dt>
           <dd className="text-text">{scoreSoFar === null ? "—" : scoreSoFar.toFixed(2)}</dd>
         </div>
       </dl>
-      {live ? null : (
+      {campaign.publishedAt === null ? null : (
         <p className="mt-3 flex flex-wrap gap-4 font-mono text-[11px]">
           <Link href={`/benchmarks/${datasetId}`} className="text-accent hover:underline">Leaderboard</Link>
           <Link href={`/benchmarks/${datasetId}?view=analyze`} className="text-accent hover:underline">Analyze</Link>

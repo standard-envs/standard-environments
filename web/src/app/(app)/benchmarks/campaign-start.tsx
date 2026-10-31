@@ -6,7 +6,7 @@ import { useState } from "react";
 
 import { CampaignRangeFields } from "@/components/campaign-board/range-fields";
 import { Button } from "@/components/ui/button";
-import { CampaignDuplicateError, launchCampaignRange } from "@/data/campaigns-client";
+import { CampaignDuplicateError, CampaignRangeError, launchCampaignRange } from "@/data/campaigns-client";
 import { campaignKeys } from "@/data/campaigns-hooks";
 import type { DatasetSummary } from "@/data/dataset-client";
 import { datasetSource, type SubmitRunGroupInput } from "@/data/run-groups-client";
@@ -46,14 +46,23 @@ export function CampaignStart({
         target: { datasetId },
         fromOrdinal: range.first - 1,
         toOrdinal: range.last - 1,
+        openTasks: range.last - range.first + 1,
         idempotencyKey: key,
         run,
       });
       await queryClient.invalidateQueries({ queryKey: campaignKeys.all(devUserId) });
       router.push(`/campaigns/${campaignId}`);
     } catch (cause) {
-      if (!(cause instanceof CampaignDuplicateError)) throw cause;
-      router.push(`/campaigns/${cause.campaignId}?duplicate=${cause.differences.join(",")}`);
+      // Review finding shown invalid: a second click before this lands starts nothing. A
+      // setup holds one open campaign, so it arrives here as a duplicate of the first.
+      if (cause instanceof CampaignDuplicateError) {
+        router.push(`/campaigns/${cause.campaignId}?duplicate=${cause.differences.join(",")}`);
+      } else if (cause instanceof CampaignRangeError) {
+        await queryClient.invalidateQueries({ queryKey: campaignKeys.all(devUserId) });
+        router.push(`/campaigns/${cause.campaignId}`);
+      } else {
+        throw cause;
+      }
     }
   }
 
