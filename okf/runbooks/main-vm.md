@@ -664,6 +664,10 @@ sudo loginctl enable-linger "$USER"   # start the user manager at boot, not only
 systemctl --user daemon-reload && systemctl --user enable --now ge-dataset-orchestrator
 ```
 
+The unit sets `LimitNOFILE=65536`, because the default soft limit of 1,024 stopped a
+955-task publish mid-upload. `release.sh` restarts this installed copy but never refreshes
+it, so a change to the unit takes the same `install` and `daemon-reload` by hand.
+
 Only one orchestrator may point at the hosted namespace, because the dataset queue is
 shared, not per deployment. With no poller on it, catalog sync answers 503 and liveness
 fails open.
