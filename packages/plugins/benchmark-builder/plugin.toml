@@ -24,7 +24,8 @@ search_tasks also takes environments, benchmarks, max_agent_timeout_sec, \
 max_cpus, max_memory_mb, max_gpus, max_mcp_servers, max_instruction_bytes, \
 no_required_keys, include_not_runnable and seed; it returns one page, a \
 total and the count per benchmark, in an order the seed fixes. A max_ bound \
-or no_required_keys also leaves out tasks that do not declare that fact. \
+or no_required_keys also leaves out tasks that do not declare that fact, \
+except that max_gpus reads no declaration as zero GPUs. \
 read_task takes task_id and returns the task's instruction and task.toml; \
 offset continues a long instruction. \
 show_picks takes request_id UUID, name, description, domain_keys, \
