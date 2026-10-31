@@ -7,6 +7,7 @@ import argparse
 import asyncio
 import functools
 import hashlib
+import io
 import json
 import logging
 import os
@@ -15,11 +16,13 @@ import shutil
 import stat
 import sys
 import tempfile
+import time
 from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path, PurePosixPath
-from typing import IO, Any, Protocol
+from typing import IO, Any, Protocol, cast
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
@@ -29,7 +32,13 @@ from ge_core.bundle import MAX_BUNDLE_ENTRIES, skill_reference_parts
 from ge_core.claude_result import claude_result_text
 from ge_core.claude_usage import claude_usage
 from ge_core.cli_listing import listing_row, rotated_signin
-from ge_core.layer_manifest import CONTENT_TYPE, LayerEntry, encode_layer_manifest
+from ge_core.file_scrub import READ_BYTES, scrubbed_run_file
+from ge_core.layer_manifest import (
+    CONTENT_TYPE,
+    LayerEntry,
+    decode_layer_manifest,
+    encode_layer_manifest,
+)
 from ge_core.native_projection_registry import incremental_projector_for
 from ge_core.native_trace import event_lines
 from ge_core.native_trace import mask_text as _masked
@@ -45,7 +54,15 @@ from ge_core.pinned_clis import (
 from ge_core.plugin_atif import AtifLimitExceeded, atif_bytes
 from ge_core.plugin_atif import mask_trajectory as mask_trajectory
 from ge_core.ports.storage import ObjectStorage
-from ge_core.run_plugins import Plugin, copy_skill, file_entry, plugin, plugins_root
+from ge_core.run_plugins import (
+    RUN_FILES_LIST,
+    STAGE_CONCURRENCY,
+    Plugin,
+    copy_skill,
+    file_entry,
+    plugin,
+    plugins_root,
+)
 from ge_core.secret_scan import DEFAULT_KEY_PREFIX, LeakScan, platform_key
 
 logger = logging.getLogger(__name__)
@@ -797,11 +814,15 @@ async def store_traces(
 CHECK_TIMEOUT_SEC = 600
 #: Kept beyond the agent's own timeout for the check, the report upload and the result.
 FINISH_RESERVE_SEC = CHECK_TIMEOUT_SEC + 900
+#: Reading and scrubbing the inputs, the hour the worker's staging step was allowed.
+#: Review (#1320), shown invalid: a run with a check stages twice, and this holds 30
+#: minutes a pass; the largest selection took 136 s a pass, from a laptop.
+STAGE_RESERVE_SEC = 3600
 
 
 def execution_timeout(found: Plugin) -> int:
-    """The Cloud Run execution's timeout: the agent's, plus what finishing needs."""
-    return found.manifest.agent_timeout_sec + FINISH_RESERVE_SEC
+    """The Cloud Run execution's timeout: the agent's, plus staging and finishing."""
+    return found.manifest.agent_timeout_sec + STAGE_RESERVE_SEC + FINISH_RESERVE_SEC
 
 
 def staged_input_digest(path: Path, max_bytes: int) -> str:
@@ -844,7 +865,56 @@ async def stage_inputs(
             staged.rename(target)
     finally:
         shutil.rmtree(staging)
+    await stage_run_files(storage, target)
     return target
+
+
+async def stage_run_files(storage: ObjectStorage, inputs: Path) -> None:
+    """Scrub each run file the worker listed into *inputs*, in this trusted parent
+    before any agent starts, so the sandbox only ever sees scrubbed bytes."""
+    listed = inputs / RUN_FILES_LIST
+    if not listed.is_file():
+        return
+    # Review (#1320), shown invalid: `materialise_dir`'s 256 GiB bound cannot fire
+    # before this 8 GiB job runs out of memory, so it would not change how a run ends.
+    entries = decode_layer_manifest(listed.read_bytes())
+    listed.unlink()
+    started = time.monotonic()
+    await asyncio.to_thread(_place_run_files, storage, entries, inputs)
+    logger.info(
+        "staged %d run files in %.0f s", len(entries), time.monotonic() - started
+    )
+
+
+def _place_run_files(
+    storage: ObjectStorage, entries: Sequence[LayerEntry], inputs: Path
+) -> None:
+    """Every listed file, `STAGE_CONCURRENCY` at a time; a failure stops the rest."""
+    with ThreadPoolExecutor(STAGE_CONCURRENCY) as pool:
+        placing = [
+            pool.submit(_place_run_file, storage, entry, inputs) for entry in entries
+        ]
+        try:
+            for placed in as_completed(placing):
+                placed.result()
+        except BaseException:
+            pool.shutdown(wait=False, cancel_futures=True)
+            raise
+
+
+def _place_run_file(storage: ObjectStorage, entry: LayerEntry, inputs: Path) -> None:
+    """One stored file, read once and scrubbed as a download serves it, at its listed
+    path; one the route refuses is left out, as the fetch reports it. Blocking."""
+    assert entry.digest is not None and entry.size is not None
+    raw = storage.open_reader(entry.digest, expected_size=entry.size)
+    with io.BufferedReader(cast(Any, raw), buffer_size=READ_BYTES) as reader:
+        chunks = scrubbed_run_file(reader, entry.path, entry.size)
+        if chunks is None:
+            return
+        output = inputs.joinpath(*entry.path.split("/"))
+        output.parent.mkdir(parents=True, exist_ok=True)
+        with output.open("wb") as sink:
+            sink.writelines(chunks)
 
 
 # These helpers share report filtering and the executor’s sandbox cleanup lifecycle;
@@ -1197,6 +1267,9 @@ async def run_plugin(
                     check_home = Path(isolated.name)
                     check_out = check_home / found.report.folder
                     copy_check_report(found, out, check_out, material)
+                    # Review (#1320), shown invalid: the agent could edit its copy,
+                    # so the check needs a fresh one. The largest selection staged in
+                    # 136 s from a laptop, and the job holds an hour for staging.
                     check_inputs = await stage_inputs(storage, skill, found, check_home)
                     order_path = check_home / "order.json"
                     order_path.write_text(

@@ -1,7 +1,7 @@
 # An in-app plugin: the app reads this file (ge_core.run_plugins) and ships `src/`.
 name = "run-analysis"
 title = "Run analysis"
-version = "0.10.0"
+version = "0.11.0"
 description = "Explain why tasks in a run passed or failed: a report per task, per capability group and for the whole run, with a typed failure cause per attempt."
 # Which analysis targets the plugin reads: a leaderboard round, a run group, or chosen jobs.
 targets = ["round", "run_group", "jobs", "comparison"]
@@ -16,8 +16,8 @@ include = ["src/scripts", "src/config"]
 editable = ["SKILL.md", "scripts/templates/TASK-BRIEF.md.tmpl", "scripts/templates/GROUP-BRIEF.md.tmpl", "scripts/templates/MASTER-BRIEF.md.tmpl", "scripts/templates/SUGGESTION-RULES.md"]
 
 [inputs]
-# The folder inside the installed skill where the app stages its recorded responses and each
-# trial's files: tasks cannot build their own image, so inputs travel with the skill.
+# The folder in the run's HOME where the app stages its recorded responses and each trial's
+# files, outside every CLI's skill folder (codex scans and watches its own recursively).
 folder = "inputs"
 # File names ending in these are left out of the inputs and listed as omitted.
 omit_suffixes_from = "src/config/fetch-rules.toml"

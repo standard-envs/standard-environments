@@ -1,0 +1,17 @@
+goal = "knowledge_work"
+
+[user]
+opening = "We're deciding which model to give our policy team. Build me something to test that."
+persona = "You run a team of policy analysts at a public agency. You think in terms of memos and briefings, not software."
+brief = """Your analysts read, research and reason over documents on law and public policy, and that is the
+work to test. You want 12 to 15 tasks. They never touch code, a terminal or a browser automation
+tool, so every task must be text only."""
+
+[count]
+min = 12
+max = 15
+
+[constraints.terms]
+domain = ["law_public_policy"]
+capability = ["research_information_retrieval", "analysis_reasoning", "knowledge_question_answering"]
+environment = ["text_only"]

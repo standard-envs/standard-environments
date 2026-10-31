@@ -2558,10 +2558,18 @@ The import records that store's scope beside its private snapshot digest; the co
   worker-local regrade reads its trial only from that tree), and uploaded skill
   overlays (`skill_overlays.manifest_digest`), which a lane reads beside its task
   bundles. A plugin run's skill folder lands here too, with its staged inputs inside
-  (`<skill>/inputs/`: scrubbed copies of the target's served run files and the read
-  responses recorded for it, `plugin_inputs.record_inputs`), and so does its report
-  layer. The run lays those inputs out at `$HOME/inputs`, outside every CLI's skill
-  folder (`plugin_exec.stage_inputs`). Its named objects sit beside each other under `plugin-runs/<analysis_id>/`: the
+  (`<skill>/inputs/`: the read responses recorded for it and `run-files.json`, the list
+  of the target's served run files, `plugin_inputs.record_inputs`), and so does its report
+  layer. Since 2026-10-31 (#1320) the worker reads no run file: each listed row names the
+  raw object in the trial's stored tree, every one of which is in this bucket
+  (`phase_storage` refuses another). The run lays its inputs out at `$HOME/inputs`, outside
+  every CLI's skill folder, then reads each listed file once, scrubs it with the download
+  route's own code (`ge_core.file_scrub`) and places it under `files/<trial_id>/`, in the
+  trusted parent before the agent starts (`plugin_exec.stage_run_files`). A local lane's
+  tree is the exception: the job cannot reach that host, so the worker uploads a scrubbed
+  copy. A state record's `usr/`, `var/cache/`, `var/lib/` and `var/log/` stay out of plugin-run
+  inputs (`system_state_paths` in each plugin's `fetch-rules.toml`), on every lane that
+  records one; a regrade still reads them. Its named objects sit beside each other under `plugin-runs/<analysis_id>/`: the
   result document `result.json` (`plugin_exec.result_name`) and the run's traces under
   `traces/` (`plugin_exec.trace_name`). Deleting the analysis removes that prefix, and the
   worker's `plugin_run_finish` removes it again when a run ends after its row was deleted.

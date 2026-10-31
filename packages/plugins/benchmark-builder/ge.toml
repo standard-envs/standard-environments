@@ -1,0 +1,20 @@
+# The benchmark-builder plugin's evals, read by general-environments when this repository is connected
+# with manifest path packages/plugins/benchmark-builder/ge.toml. Paths are relative to the repository
+# root, and the commands run from it.
+schema = 1
+
+[generate]
+# Rewrites the tasks from the plugin's skill and evals/generator/cases/; a second run changes nothing.
+command = ["uv", "run", "python", "packages/plugins/benchmark-builder/evals/generator/generate.py"]
+output = "packages/plugins/benchmark-builder/evals/tasks"
+
+[pipeline]
+# Moves whenever anything the agent runs (src/) or the evals are built from (evals/generator/) changes.
+# The frozen catalog itself is left out: its pointer is hashed, and the local copy is gitignored.
+digest_command = ["python3", "-c", "import hashlib, pathlib; r = pathlib.Path('packages/plugins/benchmark-builder'); h = hashlib.sha256(); [h.update(p.relative_to(r).as_posix().encode() + b'\\0' + p.read_bytes()) for d in ('src', 'evals/generator') for p in sorted((r / d).rglob('*')) if p.is_file() and '__pycache__' not in p.parts and p.relative_to(r).parts[2:3] != ('snapshot',)]; print(h.hexdigest())"]
+
+[prompts]
+# The prompts the app's editor changes. The skill is also baked into every task under `mirrors`,
+# so a prompt-edit pull request writes the same file there too.
+skills = ["packages/plugins/benchmark-builder/src/plugin/skills"]
+mirrors = ["packages/plugins/benchmark-builder/evals/tasks/*/environment/skills"]

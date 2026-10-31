@@ -51,10 +51,10 @@ def secret_name(path: str) -> bool:
 #: Shapes the platform's sensitive-key registry lacks. They stay here because that
 #: policy file is hashed into custom-agent source identities; adding rows re-keys runs.
 _EXTRA_SHAPES = (
-    re.compile(r"\bgithub_pat_[A-Za-z0-9_]{30,}"),
+    re.compile(r"\bgithub_pat_[A-Za-z0-9_]{30,}", re.ASCII),
     # A Google access token's body is random, so one with no capital or digit is a
     # placeholder such as `ya29.not-a-real-token` that test fixtures write out.
-    re.compile(r"\bya29\.(?=[A-Za-z0-9_-]{20})[a-z_-]*[A-Z0-9]"),
+    re.compile(r"\bya29\.(?=[A-Za-z0-9_-]{20})[a-z_-]*[A-Z0-9]", re.ASCII),
     re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),
 )
 #: Registry shapes whose search time grows with the square of hostile input, replaced
@@ -154,8 +154,7 @@ def _has_jwt(text: str) -> bool:
     boundary fails, every later one in its segment fails too, so they are skipped."""
     start = text.find("eyJ")
     while start != -1:
-        before = text[start - 1] if start else " "
-        if before.isalnum() or before == "_":
+        if start and _word(text[start - 1]):
             start = text.find("eyJ", start + 1)
             continue
         if _JWT_REST.match(text, start + 3):
@@ -166,8 +165,8 @@ def _has_jwt(text: str) -> bool:
 
 
 def _word(char: str) -> bool:
-    """Whether *char* is a word character as `\\b` reads one."""
-    return char.isalnum() or char == "_"
+    """Whether *char* is a word character as the shapes' ASCII `\\b` reads one."""
+    return char.isascii() and (char.isalnum() or char == "_")
 
 
 def _top_level_bar(source: str) -> bool:

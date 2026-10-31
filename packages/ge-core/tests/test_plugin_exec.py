@@ -17,19 +17,36 @@ import pytest
 
 from ge_core import native_trace
 from ge_core.adapters.local_storage import LocalFileStorage
+from ge_core.bundle import skill_reference_parts
 from ge_core.gcp_batch.objects import LocalNamedObjectStore
-from ge_core.layer_manifest import REGULAR_MODE, LayerEntry, decode_layer_manifest
+from ge_core.layer_manifest import (
+    REGULAR_MODE,
+    LayerEntry,
+    decode_layer_manifest,
+    encode_layer_manifest,
+)
 from ge_core.pinned_clis import PINNED_CLIS, pinned_cli, plugin_harnesses
 from ge_core.plugin_exec import (
+    FINISH_RESERVE_SEC,
+    STAGE_RESERVE_SEC,
     WITHHELD,
     CredentialKind,
     PluginOrder,
     PluginResult,
+    execution_timeout,
     ordered_plugin,
     parse_usage,
     run_plugin,
+    stage_inputs,
+    stage_run_files,
 )
-from ge_core.run_plugins import Plugin, plugin, plugins_root, publish_skill
+from ge_core.run_plugins import (
+    RUN_FILES_LIST,
+    Plugin,
+    plugin,
+    plugins_root,
+    publish_skill,
+)
 
 #: A codex sign-in as the vault holds it, and as codex leaves it after a refresh.
 SIGNED_IN = json.dumps(
@@ -2260,3 +2277,106 @@ async def test_optional_agy_stream_limit_keeps_run_usage_and_trajectories(
     kept = _kept(tmp_path / "bucket")
     assert sum(name.endswith(".trajectory.json") for name in kept) == 2
     assert not any(name.endswith(".atif-status.json") for name in kept)
+
+
+#: A key as a run's own files hold one; scrubbed before any agent reads it.
+LEAKED = "sk-proj-" + "A1b2C3d4E5f6G7h8" * 4
+#: A run file as the worker lists it, from a real multi-step trial folder.
+TRIAL_FILE = "files/877351a2/sha256-877351a28a__Xz47WCp/steps/review/agent/log.txt"
+
+
+async def _listed(storage: LocalFileStorage, rows: dict[str, bytes]) -> bytes:
+    """The worker's list of *rows*, each file stored raw as its tree holds it."""
+    entries = []
+    for path, body in rows.items():
+        stored = await storage.put_bytes(body)
+        entries.append(LayerEntry(path, stored.digest, len(body)))
+    return encode_layer_manifest(entries)
+
+
+async def test_the_job_scrubs_each_listed_run_file_into_the_inputs(
+    tmp_path: Path,
+) -> None:
+    """Raw stored bytes reach HOME scrubbed, and the list itself never does."""
+    storage = LocalFileStorage(tmp_path / "cas")
+    inputs = tmp_path / "inputs"
+    inputs.mkdir()
+    (inputs / RUN_FILES_LIST).write_bytes(
+        await _listed(storage, {TRIAL_FILE: f"token {LEAKED}\n".encode()})
+    )
+
+    await stage_run_files(storage, inputs)
+
+    staged = (inputs / TRIAL_FILE).read_bytes()
+    assert LEAKED.encode() not in staged
+    assert staged.startswith(b"token ")
+    assert not (inputs / RUN_FILES_LIST).exists()
+
+
+async def test_a_listed_file_the_route_refuses_stays_out_of_the_inputs(
+    tmp_path: Path,
+) -> None:
+    """A compressed file named innocently is found by its bytes and left out, so
+    the agent's fetch reports it as refused, as a download would be."""
+    storage = LocalFileStorage(tmp_path / "cas")
+    inputs = tmp_path / "inputs"
+    inputs.mkdir()
+    path = "files/877351a2/sha256-877351a28a__Xz47WCp/agent/renamed.txt"
+    (inputs / RUN_FILES_LIST).write_bytes(
+        await _listed(storage, {path: b"\x1f\x8b\x08\x00compressed"})
+    )
+
+    await stage_run_files(storage, inputs)
+
+    assert not (inputs / path).exists()
+
+
+async def test_a_run_with_no_listed_files_stages_nothing(tmp_path: Path) -> None:
+    """A comparison records reports alone, and those arrive with the skill."""
+    inputs = tmp_path / "inputs"
+    inputs.mkdir()
+
+    await stage_run_files(LocalFileStorage(tmp_path / "cas"), inputs)
+
+    assert list(inputs.iterdir()) == []
+
+
+async def test_an_unreadable_listed_file_fails_the_run(tmp_path: Path) -> None:
+    """Evidence that cannot be read ends the run rather than going missing quietly."""
+    storage = LocalFileStorage(tmp_path / "cas")
+    inputs = tmp_path / "inputs"
+    inputs.mkdir()
+    entry = LayerEntry(TRIAL_FILE, "sha256:" + "0" * 64, 5)
+    (inputs / RUN_FILES_LIST).write_bytes(encode_layer_manifest([entry]))
+
+    with pytest.raises(OSError):
+        await stage_run_files(storage, inputs)
+
+
+async def test_stage_inputs_gives_the_agent_files_where_the_list_named_them(
+    tmp_path: Path,
+) -> None:
+    """Through the overlay as the worker publishes it, run files land in HOME."""
+    storage = LocalFileStorage(tmp_path / "cas")
+    found = _shipped()
+    body = await _listed(storage, {TRIAL_FILE: f"token {LEAKED}\n".encode()})
+    stored = await storage.put_bytes(body)
+    reference = await publish_skill(
+        found, storage, [LayerEntry(RUN_FILES_LIST, stored.digest, len(body))]
+    )
+    home = tmp_path / "home"
+    home.mkdir()
+
+    inputs = await stage_inputs(storage, skill_reference_parts(reference), found, home)
+
+    assert LEAKED.encode() not in (inputs / TRIAL_FILE).read_bytes()
+    assert not (inputs / RUN_FILES_LIST).exists()
+
+
+def test_the_execution_timeout_holds_staging() -> None:
+    """Staging moved into the execution, so its allowance moved there too."""
+    found = _shipped()
+
+    assert execution_timeout(found) == (
+        found.manifest.agent_timeout_sec + FINISH_RESERVE_SEC + STAGE_RESERVE_SEC
+    )

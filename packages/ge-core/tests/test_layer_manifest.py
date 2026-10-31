@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -114,3 +115,34 @@ def test_a_directory_entry_may_not_carry_a_link() -> None:
     """Review, PR 1299: the encoder dropped a directory's link text in silence."""
     with pytest.raises(LayerManifestError, match="file metadata"):
         encode_layer_manifest([LayerEntry(path="d", directory=True, link="target")])
+
+
+def _decode_calls(folders: int) -> int:
+    """The calls one decode makes, on a tree shaped like a shipped task app."""
+    entries = [LayerEntry(path="artifacts", directory=True)]
+    entries.append(LayerEntry(path="artifacts/app", directory=True))
+    for index in range(folders):
+        folder = f"artifacts/app/pkg-{index:05}"
+        entries.append(LayerEntry(path=folder, directory=True))
+        entries.extend(_file(f"{folder}/file-{number}.js") for number in range(6))
+    raw = encode_layer_manifest(entries)
+    calls = 0
+
+    def count(_frame: object, event: str, _arg: object) -> None:
+        """Count each Python and C call the decode makes."""
+        nonlocal calls
+        calls += event in {"call", "c_call"}
+
+    previous = sys.getprofile()
+    sys.setprofile(count)
+    try:
+        decode_layer_manifest(raw)
+    finally:
+        sys.setprofile(previous)
+    return calls
+
+
+def test_decoding_twice_the_tree_takes_twice_the_work() -> None:
+    """A scan per directory made one 82,000-entry tree take 30 s, so three pegged the
+    worker; counted calls, so this holds on any machine."""
+    assert _decode_calls(400) < 2.5 * _decode_calls(200)

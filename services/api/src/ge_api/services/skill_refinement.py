@@ -65,6 +65,7 @@ from ge_core.run_plugins import (
     plugins_root,
     publish_skill,
 )
+from ge_core.scrubber import scrub
 from ge_core.skill_refinement import (
     Candidate,
     Packet,
@@ -77,6 +78,12 @@ from ge_core.skill_refinement import (
 
 PLUGIN = "trace-to-skill"
 MAX_PACKET_BYTES = 16 * 1024 * 1024
+#: What a citation shows, and how far its scrub reads: past the cut, so a key block
+#: the cut would split is still masked. Review (#1320), shown invalid: a block closing
+#: past the window would hold 48 KiB of key, and of 42 blocks in 16,562 production run
+#: files none did; the longest closed one was 225 bytes.
+_EXCERPT_BYTES = 16_000
+_EXCERPT_WINDOW_BYTES = 64 * 1024
 EVIDENCE_LIMIT_ERROR = "Refinement packet exceeds 16 MiB; select fewer files or runs"
 
 
@@ -1581,15 +1588,19 @@ async def source_excerpt(
         raise HTTPException(404, "Source is outside the retained refinement packet")
     if not source.text and source.kind != "human_requirement":
         try:
-            body = await storage.get_prefix(source.digest, 16000)
+            body = await storage.get_prefix(source.digest, _EXCERPT_WINDOW_BYTES)
         except (OSError, ValueError) as exc:
             raise HTTPException(
                 409, "Retained refinement evidence is unavailable"
             ) from exc
+        text = await asyncio.to_thread(scrub, body.decode("utf-8", errors="replace"))
+        masked = text.encode()
+        fits = len(masked) <= _EXCERPT_BYTES
+        shown = len(body) if fits else min(len(body), _EXCERPT_BYTES)
         source = source.model_copy(
             update={
-                "text": body.decode("utf-8", errors="replace"),
-                "omitted_bytes": max(0, source.omitted_bytes - len(body)),
+                "text": masked[:_EXCERPT_BYTES].decode(errors="replace"),
+                "omitted_bytes": max(0, source.omitted_bytes - shown),
             }
         )
     return source.model_dump()

@@ -186,7 +186,9 @@ A no-op merge revision `f6a2d984c71b` joins `c4e8b2169a03` and main's
 `a93e6b1f2c07`; `d8f4a1c92e63` joins that revision with campaign head
 `c7a3e9d15f28`. A further no-op join, `e7b4c9a1026d`, joins `d8f4a1c92e63`
 with benchmark-builder proposal-kind head `6d2f0b8e41c3`, preserving every existing
-revision and applied history. Runtime expects `e7b4c9a1026d`; source ancestry does
+revision and applied history. The additive no-op `a6d31f8e9c42` joins that head
+with fork-lineage `b3e8f17a4d26`, preserving both histories and their data.
+Runtime expects `a6d31f8e9c42`; source ancestry does
 not establish a live migration. Lazy board rebuilding stores the
 same raw role coverage and excludes execution integrity from quality aggregates;
 it does not change the frozen human-review inputs or decisions.

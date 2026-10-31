@@ -7,8 +7,10 @@ import json
 import shutil
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
+import sqlalchemy as sa
 
 from ge_api.analysis_targets import AnalysisTarget
 from ge_api.plugin_inputs import RESPONSES_FILE, RunReads, record_inputs
@@ -16,6 +18,7 @@ from ge_api.services.analyses import AnalysisTargetSpec
 from ge_api.settings import get_api_settings
 from ge_api.testing import as_user
 from ge_core.adapters.local_storage import LocalFileStorage
+from ge_core.layer_manifest import encode_layer_manifest
 from ge_core.live_trajectory import LiveTier
 from ge_core.models.task import TaskVisibility
 from ge_core.native_projection_registry import (
@@ -23,8 +26,9 @@ from ge_core.native_projection_registry import (
     HarnessLiveProfile,
     LiveSource,
 )
+from ge_core.plugin_exec import stage_run_files
 from ge_core.ports.identity import Principal, Role
-from ge_core.run_plugins import plugin
+from ge_core.run_plugins import RUN_FILES_LIST, plugin
 
 REPO = Path(__file__).resolve().parents[3]
 RUN_ANALYSIS = plugin("run-analysis", REPO / "packages" / "plugins")
@@ -91,6 +95,20 @@ def _jobs(*job_ids) -> AnalysisTargetSpec:
     return AnalysisTargetSpec(kind=AnalysisTarget.JOBS, job_ids=tuple(job_ids))
 
 
+async def _laid_out(storage, bucket, entries, inputs: Path) -> None:  # noqa: ANN001
+    """The inputs folder as the job leaves it: *storage*'s recorded files copied, and
+    each listed run file read from *bucket*, the shared CAS in production."""
+    inputs.mkdir()
+    files = [e for e in entries if e.path.startswith("files/")]
+    for entry in entries:
+        if entry not in files:
+            target = inputs / entry.path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(await storage.get_bytes(entry.digest))
+    (inputs / RUN_FILES_LIST).write_bytes(encode_layer_manifest(files))
+    await stage_run_files(bucket, inputs)
+
+
 async def _responses(storage, entries) -> dict:
     """The recorded responses document among *entries*."""
     (entry,) = [e for e in entries if e.path == RESPONSES_FILE]
@@ -135,13 +153,18 @@ async def test_recorded_bodies_are_the_routes_own_and_files_are_served_scrubbed(
                 assert body == served.json(), route
         staged = {e.path: e for e in entries if e.path != RESPONSES_FILE}
         prefix = f"files/{trial.trial_id}/"
-        for path, entry in staged.items():
+        # The job's scrub, against the route's: the agent reads what a download serves.
+        inputs = tmp_path / "inputs"
+        await _laid_out(
+            storage, await lane_outputs(job, "grader"), staged.values(), inputs
+        )
+        for path in staged:
             served = await client.get(
                 f"/trials/{trial.trial_id}/files/download",
                 params={"path": path.removeprefix(prefix)},
                 headers=headers,
             )
-            assert await storage.get_bytes(entry.digest) == served.content, path
+            assert (inputs / path).read_bytes() == served.content, path
             assert LEAKED.encode() not in served.content
     finally:
         del api_app.state.lane_output_storage
@@ -183,24 +206,24 @@ async def test_another_users_job_is_neither_recorded_nor_staged(
     assert await _responses(api_app.state.services.storage, entries) == {}
 
 
-async def test_files_are_staged_with_the_recording_session_out_of_its_transaction(
+async def test_a_tree_is_read_with_the_recording_session_out_of_its_transaction(
     session, users, tmp_path: Path, api_app, monkeypatch
 ) -> None:
     """CI review (PR 827): a stored tree is opened after `session.close`, so no
-    connection sits in a transaction while a round's files upload."""
+    connection sits in a transaction while a round's listings read the bucket."""
     from test_trial_artifacts_api import RUNNER
 
     _, job, lane_outputs = await _batch_trial(session, tmp_path, submitted_by=RUNNER)
-    storage = api_app.state.services.storage
-    put_stream = storage.put_stream
-    open_during_upload: list[bool] = []
+    bucket = await lane_outputs(job, "grader")
+    get_prefix = bucket.get_prefix
+    open_during_read: list[bool] = []
 
-    async def watched(reader, *, size):  # noqa: ANN001, ANN202
-        """Store the file, noting whether the recording session is in a transaction."""
-        open_during_upload.append(session.in_transaction())
-        return await put_stream(reader, size=size)
+    async def watched(digest, max_bytes):  # noqa: ANN001, ANN202
+        """Read the manifest, noting whether the session is in a transaction."""
+        open_during_read.append(session.in_transaction())
+        return await get_prefix(digest, max_bytes)
 
-    monkeypatch.setattr(storage, "put_stream", watched)
+    monkeypatch.setattr(bucket, "get_prefix", watched)
 
     await record_inputs(
         session,
@@ -210,7 +233,7 @@ async def test_files_are_staged_with_the_recording_session_out_of_its_transactio
         RUN_ANALYSIS,
     )
 
-    assert open_during_upload and not any(open_during_upload)
+    assert open_during_read and not any(open_during_read)
 
 
 async def test_the_plugin_replays_the_recording_into_its_run_index(
@@ -233,10 +256,7 @@ async def test_the_plugin_replays_the_recording_into_its_run_index(
         RUN_ANALYSIS,
     )
     inputs = tmp_path / "inputs"
-    for entry in entries:
-        target = inputs / entry.path
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(await storage.get_bytes(entry.digest))
+    await _laid_out(storage, await lane_outputs(job, "grader"), entries, inputs)
     monkeypatch.syspath_prepend(str(RUN_ANALYSIS.folder / "src" / "scripts"))
     monkeypatch.delenv("RUN_ANALYSIS_API_URL", raising=False)
     sys.modules.pop("ra_fetch", None)
@@ -310,10 +330,7 @@ async def test_the_recording_holds_each_task_tree_and_the_plugin_reads_its_probl
     recorded = {e["path"]: e["digest"] for e in tree["entries"] if not e["directory"]}
     assert sorted(recorded) == sorted(files) and tree["total"] == len(tree["entries"])
     inputs = tmp_path / "inputs"
-    for entry in entries:
-        target = inputs / entry.path
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(await storage.get_bytes(entry.digest))
+    await _laid_out(storage, await lane_outputs(job, "grader"), entries, inputs)
     monkeypatch.syspath_prepend(str(RUN_ANALYSIS.folder / "src" / "scripts"))
     monkeypatch.delenv("RUN_ANALYSIS_API_URL", raising=False)
     sys.modules.pop("ra_fetch", None)
@@ -536,6 +553,8 @@ async def test_a_failed_file_stops_its_siblings_before_the_run_folder_closes(
     class Resolved:
         """A trial's artifacts that note when they are closed."""
 
+        tree = None
+
         async def aclose(self) -> None:
             """Close the reference."""
             closed.set()
@@ -606,6 +625,8 @@ async def test_a_cancelled_staging_lets_thread_reads_finish_before_closing(
 
     class Resolved:
         """A trial's artifacts that note when they are closed."""
+
+        tree = None
 
         async def aclose(self) -> None:
             """Close the reference."""
@@ -962,7 +983,14 @@ async def test_a_row_scoped_jobs_target_reads_only_its_own_trials(
 TRIAL = "sha256-877351a28a67464d9df02ae4c__Xz47WCp"
 
 
-async def _staged(monkeypatch, agent, paths, *, omit_natives=True):  # noqa: ANN001, ANN202
+async def _staged(  # noqa: ANN202
+    monkeypatch,  # noqa: ANN001
+    agent,  # noqa: ANN001
+    paths,  # noqa: ANN001
+    *,
+    omit_natives=True,  # noqa: ANN001
+    system_state="",  # noqa: ANN001
+):
     """What `_stage_trial` stages from a listing of *paths*, and what it records."""
     from types import SimpleNamespace
     from uuid import uuid4
@@ -974,6 +1002,7 @@ async def _staged(monkeypatch, agent, paths, *, omit_natives=True):  # noqa: ANN
         """A trial's artifacts, naming the harness that ran it."""
 
         agent_name = agent
+        tree = None
 
         async def aclose(self) -> None:
             """Close the reference."""
@@ -1003,7 +1032,11 @@ async def _staged(monkeypatch, agent, paths, *, omit_natives=True):  # noqa: ANN
     )
     trial_id = uuid4()
     entries = await plugin_inputs._stage_trial(
-        recorder, trial_id, (), omit_natives=omit_natives
+        recorder,
+        trial_id,
+        (),
+        omit_natives=omit_natives,
+        system_state=system_state,
     )
     staged = {entry.path.removeprefix(f"files/{trial_id}/") for entry in entries}
     return staged, recorder.responses[f"/trials/{trial_id}/files"]
@@ -1121,3 +1154,171 @@ async def test_every_registered_native_is_omitted_beside_an_atif(
     staged, _ = await _staged(monkeypatch, name, [*natives, f"{agent}/trajectory.json"])
 
     assert staged == {f"{agent}/trajectory.json"}
+
+
+async def test_system_state_files_stay_on_the_platform_and_the_agents_stay_staged(
+    monkeypatch,
+) -> None:
+    """A state record's package trees are left out; the agent's own output in the
+    same record is evidence, and a regrade still reads every byte of it."""
+    state = f"{TRIAL}/steps/review/state"
+    noise = {
+        f"{state}/files/var/lib/apt/lists/x_Packages.lz4",
+        f"{state}/files/usr/local/lib/python3.13/copyreg.pyc",
+    }
+    kept = {
+        f"{state}/manifest.json",
+        f"{state}/files/workspace/review/findings.json",
+        f"{state}/files/var/www/index.html",
+        f"{TRIAL}/state/files/workspace/out.json",
+        f"{TRIAL}/steps/review/agent/usr/notes.txt",
+    }
+
+    staged, recorded = await _staged(
+        monkeypatch,
+        "codex",
+        [*noise, *kept],
+        system_state=RUN_ANALYSIS.system_state_paths,
+    )
+
+    assert staged == kept
+    assert recorded["omitted_system_state"] == len(noise)
+
+
+async def test_a_stage_publishes_the_list_and_no_raw_run_file(
+    session, users, tmp_path: Path, api_app, monkeypatch
+) -> None:
+    """The overlay an agent's job reads names run files only through the list."""
+    from unittest.mock import AsyncMock
+    from uuid import uuid4
+
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+    from test_analyses_api import OWNER, _custom_run_group
+    from test_trial_artifacts_api import LEAKED
+
+    from ge_api import plugin_inputs
+    from ge_core.bundle import materialise_bundle, skill_reference_parts
+    from ge_core.layer_manifest import LayerEntry, decode_layer_manifest
+
+    storage = api_app.state.services.storage
+    raw = await storage.put_bytes(f"key {LEAKED}\n".encode())
+    path = f"files/{uuid4()}/{TRIAL}/agent/notes.txt"
+    monkeypatch.setattr(
+        plugin_inputs,
+        "record_inputs",
+        AsyncMock(return_value=[LayerEntry(path, raw.digest, raw.size_bytes)]),
+    )
+    target = plugin_inputs.StagingTarget(
+        AnalysisTargetSpec(
+            kind=AnalysisTarget.RUN_GROUP,
+            group_id=(await _custom_run_group(session, OWNER)).group_id,
+        ),
+        Principal(user_id=OWNER, role=Role.CONTRIBUTOR),
+    )
+    sessions = async_sessionmaker(
+        bind=await session.connection(),
+        expire_on_commit=False,
+        join_transaction_mode="create_savepoint",
+    )
+
+    reference, _ = await plugin_inputs.stage_plugin_run(
+        target, RUN_ANALYSIS, sessionmaker=sessions, reads=_reads(api_app, None)
+    )
+
+    parts = skill_reference_parts(reference)
+    assert parts is not None
+    folder = await materialise_bundle(storage, parts[0], tmp_path / "staged")
+    inputs = folder / parts[1] / RUN_ANALYSIS.inputs.folder
+    listed = decode_layer_manifest((inputs / RUN_FILES_LIST).read_bytes())
+    assert [entry.path for entry in listed] == [path]
+    assert not (inputs / "files").exists()
+
+
+async def test_a_stored_trial_is_listed_without_opening_a_file(
+    session, users, tmp_path: Path, api_app
+) -> None:
+    """The worker names each stored object and reads none: the bytes wait for the
+    job, so a large selection cannot hold the worker's one GIL (issue 1320)."""
+    from test_trial_artifacts_api import RUNNER
+
+    from ge_api.db.tables import JobProviderPhase
+    from ge_core.layer_manifest import decode_layer_manifest
+
+    trial, job, lane_outputs = await _batch_trial(
+        session, tmp_path, submitted_by=RUNNER
+    )
+    bucket = await lane_outputs(job, "grader")
+    tree = await session.scalar(
+        sa.select(JobProviderPhase.output_digest).where(
+            JobProviderPhase.job_id == job.job_id
+        )
+    )
+    shipped = decode_layer_manifest(await bucket.get_bytes(tree))
+    by_end = {entry.path.rsplit("/", 1)[-1]: entry for entry in shipped if entry.digest}
+    opened: list[str] = []
+    open_reader = bucket.open_reader
+
+    def counted(digest, **kwargs):  # noqa: ANN001, ANN003, ANN202
+        """Note a file body being read."""
+        opened.append(digest)
+        return open_reader(digest, **kwargs)
+
+    bucket.open_reader = counted
+    reads = _reads(api_app, lane_outputs)
+
+    entries = await record_inputs(
+        session,
+        reads,
+        Principal(user_id=RUNNER, role=Role.CONTRIBUTOR),
+        _jobs(job.job_id),
+        RUN_ANALYSIS,
+    )
+
+    files = [e for e in entries if e.path.startswith(f"files/{trial.trial_id}/")]
+    assert files
+    assert opened == []
+    for entry in files:
+        stored = by_end[entry.path.rsplit("/", 1)[-1]]
+        assert (entry.digest, entry.size) == (stored.digest, stored.size)
+
+
+async def test_run_files_leave_the_overlay_for_one_list() -> None:
+    """The agent's overlay carries a list, so a run file's raw bytes are never
+    materialised into HOME; reports and recorded responses stay where they were."""
+    from ge_api.plugin_inputs import listed_run_files
+    from ge_core.layer_manifest import LayerEntry, decode_layer_manifest
+    from ge_core.run_plugins import RUN_FILES_LIST
+
+    class Store:
+        """A CAS that keeps what is written to it."""
+
+        def __init__(self) -> None:
+            """Nothing stored yet."""
+            self.body = b""
+
+        async def put_bytes(self, body, **_):  # noqa: ANN001, ANN003, ANN202
+            """Store *body*."""
+            self.body = body
+            return SimpleNamespace(digest="sha256:" + "1" * 64)
+
+    run_file = LayerEntry("files/t1/trial/agent/log.txt", "sha256:" + "2" * 64, 5)
+    report = LayerEntry("reports/a1/SUMMARY.md", "sha256:" + "3" * 64, 7)
+    store = Store()
+
+    entries = await listed_run_files(store, [run_file, report])
+
+    assert report in entries
+    assert run_file not in entries
+    (listed,) = [e for e in entries if e.path == RUN_FILES_LIST]
+    assert listed.digest == "sha256:" + "1" * 64
+    assert [e.path for e in decode_layer_manifest(store.body)] == [run_file.path]
+
+
+async def test_inputs_without_run_files_need_no_list() -> None:
+    """A comparison staged reports alone, so the job has nothing to read."""
+    from ge_api.plugin_inputs import listed_run_files
+    from ge_core.layer_manifest import LayerEntry
+
+    report = LayerEntry("reports/a1/SUMMARY.md", "sha256:" + "3" * 64, 7)
+
+    assert await listed_run_files(None, [report]) == [report]  # type: ignore[arg-type]

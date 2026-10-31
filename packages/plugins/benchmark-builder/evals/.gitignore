@@ -1,0 +1,4 @@
+# The frozen catalog snapshot.py writes and generate.py copies in for local runs. On GE it comes in
+# from the content store by each task's snapshot.cas.toml, so it is never committed.
+generator/snapshot/
+tasks/*/environment/world/snapshot/

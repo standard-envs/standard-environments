@@ -1,0 +1,95 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/plugin-staging-in-job"
+  at: "2026-10-31T08:24:46Z"
+  kind: reread
+  status: pass
+  method: "Read each changed paragraph against plugin_inputs._stage_trial and listed_run_files, plugin_exec.stage_run_files, trial_artifacts.stored_run_file, skill_refinement.source_excerpt, ge_core.file_scrub, job_logs.phase_storage and snapshot._write_files. The rest of each note was not re-read."
+  details: "Staging moved into the plugin-run job (#1320): the worker lists stored objects, the job reads and scrubs them, citations scrub on read, .lz4 counts as compressed, a state record's system folders stay out of plugin-run inputs."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/plugin-staging-in-job"
+  at: "2026-10-31T08:24:46Z"
+  kind: reread
+  status: pass
+  method: "Read each changed paragraph against plugin_inputs._stage_trial and listed_run_files, plugin_exec.stage_run_files, trial_artifacts.stored_run_file, skill_refinement.source_excerpt, ge_core.file_scrub, job_logs.phase_storage and snapshot._write_files. The rest of each note was not re-read."
+  details: "Staging moved into the plugin-run job (#1320): the worker lists stored objects, the job reads and scrubs them, citations scrub on read, .lz4 counts as compressed, a state record's system folders stay out of plugin-run inputs."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/plugin-staging-in-job"
+  at: "2026-10-31T08:24:46Z"
+  kind: reread
+  status: pass
+  method: "Read each changed paragraph against plugin_inputs._stage_trial and listed_run_files, plugin_exec.stage_run_files, trial_artifacts.stored_run_file, skill_refinement.source_excerpt, ge_core.file_scrub, job_logs.phase_storage and snapshot._write_files. The rest of each note was not re-read."
+  details: "Staging moved into the plugin-run job (#1320): the worker lists stored objects, the job reads and scrubs them, citations scrub on read, .lz4 counts as compressed, a state record's system folders stay out of plugin-run inputs."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/plugin-staging-in-job"
+  at: "2026-10-31T08:24:46Z"
+  kind: reread
+  status: pass
+  method: "Read each changed paragraph against plugin_inputs._stage_trial and listed_run_files, plugin_exec.stage_run_files, trial_artifacts.stored_run_file, skill_refinement.source_excerpt, ge_core.file_scrub, job_logs.phase_storage and snapshot._write_files. The rest of each note was not re-read."
+  details: "Staging moved into the plugin-run job (#1320): the worker lists stored objects, the job reads and scrubs them, citations scrub on read, .lz4 counts as compressed, a state record's system folders stay out of plugin-run inputs."
+- note: "okf/architectures/run-analysis-evals.md"
+  by: "claude/plugin-staging-in-job"
+  at: "2026-10-31T08:24:46Z"
+  kind: reread
+  status: pass
+  method: "Read each changed paragraph against plugin_inputs._stage_trial and listed_run_files, plugin_exec.stage_run_files, trial_artifacts.stored_run_file, skill_refinement.source_excerpt, ge_core.file_scrub, job_logs.phase_storage and snapshot._write_files. The rest of each note was not re-read."
+  details: "Staging moved into the plugin-run job (#1320): the worker lists stored objects, the job reads and scrubs them, citations scrub on read, .lz4 counts as compressed, a state record's system folders stay out of plugin-run inputs."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "claude/plugin-staging-in-job"
+  at: "2026-10-31T08:24:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only by the impact check. Searched each note for plugin-run staging, scrubbing and stored digests: adr-0005 does not mention plugin runs and task-qa-comparisons only mentions a bundle digest reader. Neither note was read in full."
+- note: "okf/adrs/adr-0005-temporal-workflow-orchestration.md"
+  by: "claude/plugin-staging-in-job"
+  at: "2026-10-31T08:24:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only by the impact check. Searched each note for plugin-run staging, scrubbing and stored digests: adr-0005 does not mention plugin runs and task-qa-comparisons only mentions a bundle digest reader. Neither note was read in full."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/plugin-staging-in-job"
+  at: "2026-10-31T08:25:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only by the impact check after temporal-orchestration.md changed. Searched the note for plugin-run staging and found no statement that depends on where staging runs. The note was not read in full."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/plugin-staging-in-job"
+  at: "2026-10-31T08:52:49Z"
+  kind: reread
+  status: pass
+  method: "Read the changed paragraphs against ra_fetch.omit_reason, plugin_inputs._stage_trial, secret_scan._word and skill_refinement.source_excerpt after the review fixes. The rest of each note was not re-read."
+  details: "Second commit: the system-state rule is one system_state_paths pattern row, the upload scan's word test follows the ASCII shapes, and a citation's omitted_bytes counts the window it showed."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/plugin-staging-in-job"
+  at: "2026-10-31T08:52:49Z"
+  kind: reread
+  status: pass
+  method: "Read the changed paragraphs against ra_fetch.omit_reason, plugin_inputs._stage_trial, secret_scan._word and skill_refinement.source_excerpt after the review fixes. The rest of each note was not re-read."
+  details: "Second commit: the system-state rule is one system_state_paths pattern row, the upload scan's word test follows the ASCII shapes, and a citation's omitted_bytes counts the window it showed."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/plugin-staging-in-job"
+  at: "2026-10-31T08:52:49Z"
+  kind: reread
+  status: pass
+  method: "Read the changed paragraphs against ra_fetch.omit_reason, plugin_inputs._stage_trial, secret_scan._word and skill_refinement.source_excerpt after the review fixes. The rest of each note was not re-read."
+  details: "Second commit: the system-state rule is one system_state_paths pattern row, the upload scan's word test follows the ASCII shapes, and a citation's omitted_bytes counts the window it showed."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/plugin-staging-in-job"
+  at: "2026-10-31T08:52:49Z"
+  kind: reread
+  status: pass
+  method: "Read the changed paragraphs against ra_fetch.omit_reason, plugin_inputs._stage_trial, secret_scan._word and skill_refinement.source_excerpt after the review fixes. The rest of each note was not re-read."
+  details: "Second commit: the system-state rule is one system_state_paths pattern row, the upload scan's word test follows the ASCII shapes, and a citation's omitted_bytes counts the window it showed."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/plugin-staging-in-job"
+  at: "2026-10-31T10:22:22Z"
+  kind: reread
+  status: pass
+  method: "Read the trial-folder staging paragraph against plugin_inputs._stage_trial, _paired_natives and fetch-rules.toml. The rest of the note was not re-read."
+  details: "The staging paragraph now states the system-state rule for both run-reading plugins."
+- note: "okf/architectures/run-analysis-evals.md"
+  by: "claude/plugin-staging-in-job"
+  at: "2026-10-31T10:38:22Z"
+  kind: reread
+  status: pass
+  method: "Read the inputs.cas.toml bullet against snapshot._stored_inputs and repo_tasks.pointed_files. The rest of the note was not re-read."
+  details: "A new snapshot's pointer names a manifest of the scrubbed run files."

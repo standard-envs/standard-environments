@@ -365,3 +365,22 @@ def test_editable_declarations_cannot_name_code_or_unshipped_files(tmp_path, pat
     )
     with pytest.raises(PluginManifestError):
         load_plugins(tmp_path)
+
+
+def test_the_shipped_rules_leave_system_state_out_and_lz4_with_the_archives() -> None:
+    """Both run-reading plugins share the rule; the agent's own files stay."""
+    root = plugins_root()
+    assert root is not None
+    for name in ("run-analysis", "trace-to-skill"):
+        found = plugin(name, root)
+        assert ".lz4" in found.omit_suffixes
+        system = found.system_state_paths
+        assert re.match(system, "t/steps/review/state/files/var/lib/apt/lists/x")
+        assert not re.match(system, "t/steps/review/state/files/workspace/out.json")
+
+
+def test_a_plugin_without_the_row_omits_no_state() -> None:
+    """A plugin that stages no run files carries no state rule."""
+    root = plugins_root()
+    assert root is not None
+    assert plugin("task-qa", root).system_state_paths == ""

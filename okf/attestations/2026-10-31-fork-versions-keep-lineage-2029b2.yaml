@@ -1,0 +1,7 @@
+- note: "okf/architectures/task-orgs.md"
+  by: "claude/reward-row-later-fork-versions"
+  at: "2026-10-31T15:43:07Z"
+  kind: reread
+  status: pass
+  method: "Read the new sentence against index_prepared_bundle, review.py and trg_tasks_source_fork_lineage, and the tests in test_reward_map_projection.py; read the note's existing-name rules, which are unchanged."
+  details: "A version added to a fork's line keeps the fork's lineage."
