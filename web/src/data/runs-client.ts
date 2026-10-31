@@ -363,9 +363,10 @@ export interface EvaluationConfiguration {
   };
 }
 
-export function evaluationConfigurationFromWire(
-  wire: z.infer<typeof evaluationConfigurationWireSchema>,
-): EvaluationConfiguration {
+/** Map the shared model fields without requiring evidence from a judge. */
+export function evaluationModelConfigurationFromWire(
+  wire: Omit<z.infer<typeof evaluationConfigurationWireSchema>, "judge">,
+): Omit<EvaluationConfiguration, "judge"> {
   return {
     digest: wire.digest,
     modelProvider: wire.model_provider,
@@ -377,6 +378,15 @@ export function evaluationConfigurationFromWire(
     harnessVersion: wire.harness_version,
     reasoningEffort: wire.reasoning_effort,
     agentOptions: wire.agent_options,
+  };
+}
+
+/** Map a run's model configuration and its required judge. */
+export function evaluationConfigurationFromWire(
+  wire: z.infer<typeof evaluationConfigurationWireSchema>,
+): EvaluationConfiguration {
+  return {
+    ...evaluationModelConfigurationFromWire(wire),
     judge: {
       backend: wire.judge.backend,
       model: wire.judge.model,

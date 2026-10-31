@@ -892,6 +892,8 @@ versions; new versions outside the saved boundaries remain excluded. Each group 
 once, including groups with no eligible attempts. Only complete balanced rounds receive
 a rank, mean score and pass@k; partial coverage remains unranked. Details retains each
 attempt's executed version, original configuration and retry/regrade evidence.
+Empty groups carry no judge history; the Model groups decoder accepts that empty
+history while Standard and community score rows keep their required-judge validation.
 
 `GET /custom-benchmarks/{id}/leaderboard/model-groups` returns the groups in one globally
 ranked and sorted page. `GET` and `PUT` below `/settings` read and replace their shared

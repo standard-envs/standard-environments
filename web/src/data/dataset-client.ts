@@ -36,7 +36,7 @@ import {
 } from "./client";
 import { listTrials as listCorpusTrials } from "./real";
 import {
-  evaluationConfigurationFromWire,
+  evaluationModelConfigurationFromWire,
   evaluationConfigurationWireSchema,
   type EvaluationConfiguration,
 } from "./runs-client";
@@ -402,11 +402,7 @@ function roundJudgeFromWire(wire: z.infer<typeof roundJudgeWireSchema>): RoundJu
 export function leaderboardConfigurationFromWire(
   wire: z.infer<typeof leaderboardConfigurationWireSchema>,
 ): LeaderboardConfiguration {
-  const { judge: _first, ...model } = evaluationConfigurationFromWire({
-    ...wire,
-    judge: wire.judges[0],
-  });
-  return { ...model, judges: wire.judges.map(roundJudgeFromWire) };
+  return { ...evaluationModelConfigurationFromWire(wire), judges: wire.judges.map(roundJudgeFromWire) };
 }
 
 function leaderboardProgressConfigurationFromWire(

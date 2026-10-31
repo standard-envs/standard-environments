@@ -166,3 +166,24 @@
   status: pass
   method: "Read the changed Model groups paragraphs against shared family relation and work validation, sync metadata authorization, settings lifetime tables/migration/refresh registry, and editor access-generation and shared fallback code; existing unrelated sections were not reread."
   details: "Preserve shared settings after preparer deletion, personal lifetime, task-family work limits, batched metadata authorization, one shared fallback timer, access revocation cleanup and pre-run identity entry."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/leaderboard-model-groups"
+  at: "2026-10-31T19:52:16Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched feature diffs of analyze-board.md and zero-display-sync.md; additions describe independent Model groups metadata/lifetime and shared fallback only. Campaign code and contracts are unchanged by this feature; the Campaigns note was not reread."
+  details: "Upstream Campaigns now depends on the two changed architecture notes; no Campaign behavior changed."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/leaderboard-model-groups"
+  at: "2026-10-31T19:53:34Z"
+  kind: reread
+  status: pass
+  method: "Read Model groups empty-row behavior against _model_rows/public_configuration, the dedicated model-page wire schema, shared model conversion in runs-client/dataset-client, and the real empty-catalog browser preview/save/reload. Existing Standard/community wire judge minimum remains one; unrelated sections were not reread."
+  details: "Accept absent judge history for model groups without attempts while preserving Standard validation and populated model transforms."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/leaderboard-model-groups"
+  at: "2026-10-31T19:53:34Z"
+  kind: reread
+  status: pass
+  method: "Read Model groups empty-row behavior against _model_rows/public_configuration, the dedicated model-page wire schema, shared model conversion in runs-client/dataset-client, and the real empty-catalog browser preview/save/reload. Existing Standard/community wire judge minimum remains one; unrelated sections were not reread."
+  details: "Accept absent judge history for model groups without attempts while preserving Standard validation and populated model transforms."

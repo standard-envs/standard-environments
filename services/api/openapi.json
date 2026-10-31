@@ -14918,6 +14918,7 @@
             "title": "Settings Id"
           },
           "task_ids": {
+            "description": "Task count times model group count must not exceed 100000.",
             "items": {
               "format": "uuid",
               "type": "string"
@@ -14977,6 +14978,7 @@
             "type": "array"
           },
           "task_ids": {
+            "description": "Task count times model group count must not exceed 100000.",
             "items": {
               "format": "uuid",
               "type": "string"

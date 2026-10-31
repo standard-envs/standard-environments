@@ -1,7 +1,19 @@
 import { z } from "zod";
 import { fetchCustomBenchmarkJson } from "./custom-benchmarks-client";
-import { pageSchema } from "./custom-benchmark-leaderboard";
+import { pageSchema, rowSchema } from "./custom-benchmark-leaderboard";
+import { leaderboardConfigurationFromWire, leaderboardConfigurationWireSchema } from "./dataset-client";
 import { GROUP_OWNERS, type GroupOwnerKind } from "./leaderboard-group-owners";
+
+// Configured models may have no attempts yet; Standard rows still require a judge.
+const modelGroupConfigurationSchema = leaderboardConfigurationWireSchema.extend({
+  judges: z.array(leaderboardConfigurationWireSchema.shape.judges.element),
+});
+const modelGroupRowSchema = rowSchema.extend({
+  configuration: modelGroupConfigurationSchema.transform(leaderboardConfigurationFromWire),
+});
+const modelGroupPageSchema = pageSchema.extend({
+  items: z.array(modelGroupRowSchema), incomplete: z.array(modelGroupRowSchema),
+});
 
 const identitySchema = z.object({ model_provider: z.string(), model_name: z.string(), reasoning_effort: z.string().nullable() });
 export const modelGroupSchema = identitySchema.extend({
@@ -45,10 +57,10 @@ export async function saveModelGroupSettings(ownerKind: GroupOwnerKind, ownerId:
 export async function fetchModelGroupPage(ownerKind: GroupOwnerKind, ownerId: string, audience: ModelGroupAudience, offset: number, sort: readonly string[], signal?: AbortSignal) {
   const params = new URLSearchParams({ limit: "50", offset: String(offset) });
   if (sort.length) params.set("sort", sort.join(","));
-  return pageSchema.parse(await fetchCustomBenchmarkJson(route(ownerKind, ownerId, audience, "", params), { signal }));
+  return modelGroupPageSchema.parse(await fetchCustomBenchmarkJson(route(ownerKind, ownerId, audience, "", params), { signal }));
 }
 
 /** Preview unsaved membership and rules without changing either saved leaderboard. */
 export async function previewModelGroups(ownerKind: GroupOwnerKind, ownerId: string, audience: ModelGroupAudience, settings: ModelGroupWrite) {
-  return pageSchema.parse(await fetchCustomBenchmarkJson(route(ownerKind, ownerId, audience, "/preview"), { method: "POST", body: JSON.stringify(settings) }));
+  return modelGroupPageSchema.parse(await fetchCustomBenchmarkJson(route(ownerKind, ownerId, audience, "/preview"), { method: "POST", body: JSON.stringify(settings) }));
 }

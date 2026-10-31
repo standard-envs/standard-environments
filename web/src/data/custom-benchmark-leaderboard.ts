@@ -3,7 +3,7 @@ import { leaderboardUsageSchema } from "@/lib/leaderboard-usage";
 import { fetchCustomBenchmarkJson } from "./custom-benchmarks-client";
 import { leaderboardConfigurationFromWire, leaderboardConfigurationWireSchema } from "./dataset-client";
 
-const rowSchema = z.object({
+export const rowSchema = z.object({
   configuration_id: z.string(),
   model_group_id: z.string().optional(), model_group_name: z.string().optional(),
   configuration: leaderboardConfigurationWireSchema.transform(leaderboardConfigurationFromWire),
