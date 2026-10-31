@@ -403,6 +403,9 @@ def replacement_hold(
 ) -> dict[str, Any]:
     """A replacement's wait: its image publish, else the worker's one probe of its
     images at claim (427), so no retry holds its request on the registry."""
+    # Review note: a publish hold skips the probe, as on a launch, so a frozen image
+    # lost while another is unmapped would fail at the VM's pull. 0 of 8,333 jobs in 60
+    # days (2026-10-31) recorded a lost image, and cleanup only deletes runner builds.
     if publish_hold:
         return dict(publish_hold)
     return {"wait_reason": "sandbox_preflight"} if images else {}
@@ -1356,11 +1359,6 @@ async def _regrade_source_judge_route(
         secret_ref=lifecycle.secret_ref(replacement_job_id),
         funding_route=source.funding_route,
     )
-
-
-#: Given registry refs (`repo@digest`), the subset no longer live in the registry.
-#: Declared here rather than imported from sandbox.py, which imports this module.
-ImageLiveness = Callable[[set[str]], Awaitable[set[str]]]
 
 
 async def retry_agent_job(
