@@ -39,7 +39,7 @@ The public website and authenticated application are separate surfaces. Their co
 - Show the evidence behind grades, including available trajectories, artifacts, and criterion results.
 - Respect ownership and visibility boundaries for credentials, private tasks, benchmarks, and run evidence.
 - Check implementation and deployment evidence before presenting a planned feature as available.
-- Treat enterprise training services, shared-cost campaigns, and paid task sales as roadmap direction until verified as delivered.
+- Treat enterprise training services and paid task sales as roadmap direction until verified as delivered. Campaigns (a public benchmark split across contributors' own credentials) are delivered; say that compute is metered and not charged yet.
 
 ## Brand Commitments
 

@@ -589,6 +589,8 @@ this page are untouched.
 
 Source selection (2026-09-16 follow-on, PR 413): the Credential / route dropdown lists every source -- native credentials, the caller's own gateway keys, one entry per platform provider ("OpenRouter · platform key", "CheaperInference · platform key") and one per self-hosted server ("Unsloth Studio · <endpoint>"); LiteLLM is never named. Choosing an entry moves the target onto that source and the picker shows only that source's rows; the dropdown sits above the model list. An unavailable source is not offered; only the run's current route stays listed, disabled with its reason (Dave, 2026-09-16). Admission and routing rules are untouched.
 
+Campaigns (2026-10-31): `ownRoutesOnly` narrows this dropdown to the caller's own credentials and gateway keys, keeps a refused one listed with its reason, and links to Settings when there are none. `targetLocked` holds a join's card to the campaign's setup: the harness select and remove button go, the version and options are disabled, and the model shows as text, because a joiner's catalog may not list it.
+
 ## Harness versions — 2026-09-23
 
 Harbor's installed agents take a `version` constructor kwarg reached through `agents[].kwargs`; it is not a documented job-config field. Of the npm-installed harnesses GE runs, `claude-code`, `codex` and `gemini-cli` install exactly the requested release, while `antigravity-cli` takes it with a per-platform digest (a GitHub release build, from Harbor `b881e89d`) and `aider` and `cursor-cli` ignore it. [Harness release catalog](harness-release-catalog.md) owns which harnesses accept a pick and the synced release table. Routing and admission on this page are unchanged.

@@ -1,0 +1,28 @@
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/campaigns-web"
+  at: "2026-10-31T06:01:42Z"
+  kind: reread
+  status: pass
+  method: "Read the provider-named routes section against ownRoutesOnly and targetLocked in components/agent-selector.tsx. Rest of the note not re-read."
+  details: "Adds how a campaign narrows the route dropdown and holds a join's card to its setup."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/campaigns-web"
+  at: "2026-10-31T06:01:43Z"
+  kind: reread
+  status: pass
+  method: "Read the whole new note against services/campaigns.py, campaign_cells.py, campaign_reconcile.py, campaign_comparison.py, the board components and the measuring log."
+  details: "New note: rules, what a campaign shows that other pages hide, model, event chain, reads and joining."
+- note: "okf/strategy/vision-plan.md"
+  by: "claude/campaigns-web"
+  at: "2026-10-31T06:01:44Z"
+  kind: reread
+  status: pass
+  method: "Read the Stage 1 paragraph only; the rest of the note was not re-read."
+  details: "Shared-cost runs now name campaigns as delivered."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/campaigns-web"
+  at: "2026-10-31T07:58:45Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note against services/campaigns.py, services/visibility.py, campaign_cells.py, campaign_reconcile.py, campaign_comparison.py, the board components and the measuring log."
+  details: "New note: rules, what a campaign shows that other pages hide, model, event chain, reads and joining; the read rule also covers a join and the running-job grant."
