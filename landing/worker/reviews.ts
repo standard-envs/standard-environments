@@ -188,6 +188,10 @@ export async function forward(request: Request, env: ReviewEnv, apiPath: string,
     const out: Record<string, string> = { "content-type": answer.headers.get("content-type") ?? "application/json", "cache-control": "no-store" };
     const disposition = answer.headers.get("content-disposition");
     if (disposition) out["content-disposition"] = disposition;
+    for (const name of ["x-next-cursor", "retry-after", "link"]) {
+      const value = answer.headers.get(name);
+      if (value) out[name] = value;
+    }
     return new Response(answer.body, { status: answer.status, headers: out });
   } catch {
     return json(503, { detail: "The review service did not answer. Try again in a minute." });

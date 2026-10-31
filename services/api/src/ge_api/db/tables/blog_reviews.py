@@ -171,7 +171,10 @@ class BlogPostComment(Base):
     __tablename__ = "blog_post_comments"
     __table_args__ = (
         sa.Index(
-            "ix_blog_post_comments_post_path_created_at", "post_path", "created_at"
+            "ix_blog_post_comments_post_path_created_at_id",
+            "post_path",
+            "created_at",
+            "id",
         ),
     )
 
@@ -180,3 +183,16 @@ class BlogPostComment(Base):
     name: Mapped[str | None] = mapped_column(sa.Text)
     body: Mapped[str] = mapped_column(sa.Text, nullable=False)
     created_at: Mapped[datetime] = created_at()
+
+
+class BlogCommentRate(Base):
+    """A public-comment quota window, retained even when comments are moderated away."""
+
+    __tablename__ = "blog_comment_rates"
+    __table_args__ = (sa.CheckConstraint("accepted >= 1", name="accepted_positive"),)
+
+    key: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    accepted: Mapped[int] = mapped_column(sa.Integer, nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(
+        sa.DateTime(timezone=True), nullable=False, index=True
+    )

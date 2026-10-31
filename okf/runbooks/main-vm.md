@@ -232,7 +232,9 @@ re-mints every client.
   `APP_ORIGIN/api/blog/*`, which is `dev.general-environments.ai` through this tunnel. That web
   route is outside the AuthKit sign-in and forwards only the API's `/blog/review*`,
   `/blog/reviews*` and `/blog/comments*` routes, with the caller's token; a new comment needs the
-  Worker's own short-lived signature. While the tunnel or
+  Worker's own short-lived signature. Public comments have request-size, posting-rate and
+  thread-capacity limits; public and moderation reads page through retained comments
+  (limits, legacy compatibility and exceptional oversized rows: "Comments" in `landing/README.md`). While the tunnel or
   the VM is down, reviewer pages and the panel answer 503 and comment sections say comments are
   unavailable. A draft already unlocked by its `ge_drafts` cookie still opens ("Review
   rounds" and "Comments" in `landing/README.md`). The evaluation/refinement loops article is

@@ -17491,15 +17491,18 @@
         "type": "object"
       },
       "PublicCommentIn": {
-        "description": "A visitor's comment; the name is optional and shows as Anonymous when blank.",
+        "description": "A visitor's bounded comment; blank names show as Anonymous.",
         "properties": {
           "body": {
+            "maxLength": 5000,
+            "minLength": 1,
             "title": "Body",
             "type": "string"
           },
           "name": {
             "anyOf": [
               {
+                "maxLength": 80,
                 "type": "string"
               },
               {
@@ -17509,6 +17512,7 @@
             "title": "Name"
           },
           "post": {
+            "maxLength": 512,
             "title": "Post",
             "type": "string"
           }
@@ -31415,7 +31419,7 @@
     },
     "/blog/comments": {
       "get": {
-        "description": "A published post's comments, oldest first; anyone may read them.",
+        "description": "Read oldest-first pages; bounded legacy callers may still read a full array.",
         "operationId": "listPostComments",
         "parameters": [
           {
@@ -31423,8 +31427,44 @@
             "name": "post",
             "required": true,
             "schema": {
+              "maxLength": 512,
               "title": "Post",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 100,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Limit"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
             }
           }
         ],
@@ -45055,7 +45095,7 @@
     },
     "/sync/authorize": {
       "post": {
-        "description": "Re-resolve the current identity and answer which of the asked resources and\nstored pages it may read now; nothing is written to Postgres or locked, and a marked\nboard on a screen asks for its owner's rebuild.",
+        "description": "Answer which asked resources and stored pages the current identity may read now,\nwriting and locking nothing; a marked board on a screen asks for its rebuild.",
         "operationId": "authorize",
         "requestBody": {
           "content": {
