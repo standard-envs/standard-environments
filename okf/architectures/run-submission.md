@@ -1775,7 +1775,8 @@ which the dataset-images inventory still reads; re-index it with
 false heredoc reference and adds compose-build bases: gitlab-tasks, apex-swe and lhtb were
 indexed without theirs). The backfill also sets `tasks.case_key` from
 `[metadata] case`, as indexing and minting a draft's task do; the Analyze board pairs a
-case's graders by it. Since
+case's graders by it. It sets the `declared_*` limits too, which nothing reads at submit
+(`okf/runbooks/dataset-image-readiness.md`). Since
 2026-10-12 a step whose verifier runs separately is a role too, keyed
 `steps/<name>/tests` (`image_sources.step_verifier_roles`), with the environment
 table Harbor picks for it; a multi-step task indexed earlier needs the same re-index.

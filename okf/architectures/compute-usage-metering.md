@@ -72,7 +72,8 @@ references only, so a deleted job, analysis or user keeps its usage (R20):
 
 - `compute_usage_attempts`, written before the machine starts; one per Batch job
   (`batch_job_id`, `ge-<job>-<phase>[-rN]`), per plugin run (`plugin_run:<id>`) and per
-  Task QA generation (`task_qa:<session>:<generation>`).
+  conversation generation (`task_qa:<session>:<generation>`), whose feature is the session's
+  plugin (`conversation_feature`), so Task QA stays `task_qa`.
 - `compute_usage_closes`, written once when the attempt stops, carrying the outcome,
   the payer and the payer rule's version.
 - `compute_usage_amounts`: estimate, billed, allocated and adjustment, in whole cents.

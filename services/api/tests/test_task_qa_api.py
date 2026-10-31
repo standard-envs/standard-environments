@@ -126,6 +126,18 @@ async def chat(client, session, qa, tmp_path, monkeypatch):
     return response.json()
 
 
+async def test_a_session_from_before_the_column_reads_as_task_qa(session):
+    """The migration's default is what every existing row takes."""
+    default = await session.scalar(
+        sa.text(
+            "SELECT column_default FROM information_schema.columns "
+            "WHERE table_name = 'task_qa_sessions' AND column_name = 'plugin'"
+        )
+    )
+
+    assert default == "'task-qa'::text"
+
+
 async def test_a_session_keeps_the_plugin_it_named(session, qa, chat):
     """A new row freezes its plugin's skill and title; Task QA stays the default."""
     stored = await session.get(TaskQaSession, UUID(chat["session_id"]))
