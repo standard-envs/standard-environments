@@ -259,7 +259,7 @@ def check_attempt(text: str, execution: dict[str, Any], registry: dict[str, Any]
     elif execution["passed"]:
         if error_type:
             problems.append("this execution passed, so its error_type must be empty")
-    elif error_type is None:
+    elif error_type is None and (ra_common.is_task_score(execution) or execution["outcome"] != "scored"):
         problems.append(
             "this execution has no recorded pass and needs an error_type "
             f"(unknown with an error_reason for missing grading evidence), one of: {', '.join(registry)}"

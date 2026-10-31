@@ -12,6 +12,7 @@ covers:
   - "services/api/src/ge_api/services/human_review_artifacts.py"
   - "services/api/src/ge_api/services/human_review_images.py"
   - "services/api/src/ge_api/services/human_review_execution.py"
+  - "services/api/src/ge_api/services/human_review_contract.py"
   - "services/api/tests/test_human_review_artifacts.py"
 ---
 
@@ -20,7 +21,11 @@ resolver, including local, phase-tree and CLI-original storage, then closes the 
 session before blocking artifact preparation. Callers must recheck collection and every
 sample's access when fetching prepared documents; preparation grants no durable access.
 Cancellation waits for the executor thread to finish before closing the retained
-storage reference, including when a caller is cancelled repeatedly.
+storage reference, including when a caller is cancelled repeatedly. Storage ownership
+begins before closing the request session, so cancellation or failure during that close
+also drains the retained reference exactly once. The dependency-free contract module
+owns the shared refusal type and input limits; artifact preparation passes its current
+limits to metadata preflight. Execution never imports the renderer.
 
 The native sealed `result.json` supplies execution order. The final recorded step must
 have executed an agent; a later invalid or unexecuted boundary refuses preparation instead
@@ -40,6 +45,8 @@ identity remains authoritative. Completion must match the descriptor's exact top
 field and accepted marker values. Missing evidence is distinct from invalid completion.
 Authored JSON rejects non-finite constants and overflowing numbers at every depth,
 so preparation cannot retain values that strict HTTP JSON serialization would reject.
+Provenance verification and document rendering run as separate preparation phases,
+preserving the read order, complete documents and raw, scrubbed and display hashes.
 
 Source hashes bind full retained raw bytes before scrubbing. Scrubbed hashes bind bytes
 after the shared credential scrubber; rendered hashes bind the exact final srcdoc or

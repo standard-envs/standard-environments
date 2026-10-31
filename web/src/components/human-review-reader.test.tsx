@@ -39,6 +39,7 @@ function show(initialReview = review()) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.mocked(fetchHumanReview).mockResolvedValue(review());
   vi.mocked(fetchHumanReviewHistory).mockResolvedValue({ previouslyRevealed: false, presentations: [] });
   vi.mocked(fetchHumanReviewDocument).mockResolvedValue("<!doctype html><p>Whole document</p>");
 });
@@ -193,12 +194,27 @@ it("keeps View access read-only while allowing complete document inspection", as
 
 it("closes delivered documents and evidence after a server access refusal", async () => {
   vi.mocked(saveHumanReview).mockRejectedValue(new ApiRequestError("Access revoked", 403));
+  vi.mocked(fetchHumanReview).mockRejectedValue(new ApiRequestError("Read access revoked", 403));
   show(); await screen.findByTitle("Candidate C revised document");
   fireEvent.click(screen.getByRole("radio", { name: "Skip" }));
   fireEvent.click(screen.getByRole("button", { name: "Save decision and reveal identities" }));
   await screen.findByText(/documents and controls have been closed/);
   expect(screen.queryByTitle("Candidate C revised document")).toBeNull();
   expect(screen.queryByLabelText("Notes (optional)")).toBeNull();
+});
+
+it("preserves delivered documents and unsaved edits when a save loses only Edit access", async () => {
+  vi.mocked(saveHumanReview).mockRejectedValue(new ApiRequestError("Edit access required", 403));
+  vi.mocked(fetchHumanReview).mockResolvedValue(review({ canReview: false }));
+  show(); const frame = await screen.findByTitle("Candidate C revised document");
+  fireEvent.click(screen.getByRole("radio", { name: "Skip" }));
+  fireEvent.change(screen.getByLabelText("Notes (optional)"), { target: { value: "Keep these local notes" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save decision and reveal identities" }));
+  await screen.findByText(/View access: documents are read-only/);
+  expect(screen.getByTitle("Candidate C revised document")).toBe(frame);
+  expect(screen.getByLabelText("Notes (optional)")).toHaveValue("Keep these local notes");
+  expect(screen.getByRole("radio", { name: "Skip" })).toBeChecked();
+  expect(screen.getByRole("button", { name: "Save decision and reveal identities" })).toBeDisabled();
 });
 
 

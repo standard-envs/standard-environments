@@ -1033,6 +1033,12 @@ not an infinite measurement. Extractor version 4 invalidates older projections.
 Analyze keeps captured `execution_integrity` values as raw machine measures and
 reports role coverage. They do not enter task-quality, pass-rate, pass@k or
 task-score comparison statistics. Separate run-resource metrics remain available.
+The run-analysis brief filters its passed numerator by task-score role as well as
+its denominator. A scored integrity result with no task-quality verdict needs no
+invented failure category; failed, ungraded and task-score misses retain their checks.
+The final checker protects `machine_measure` and `machine_result_role` alongside
+`reward` and `outcome` in both summary and attempt facts. Mixed-role rendered briefs
+show raw role coverage without counting integrity results as quality passes.
 The saved report export names each execution's role and
 whether its context came from a captured group or a legacy row; the run-analysis
 metrics CSV carries the raw machine measure. Trial pages label the technical

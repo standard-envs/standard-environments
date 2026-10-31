@@ -49,6 +49,85 @@ def test_valid_analyses_pass_and_the_ledger_says_so(analyzed, out, capsys):
     assert ledger[TASK_FAILED_THEN_PASSED]["analysis_path"] == summary_of(analyzed, TASK_FAILED_THEN_PASSED)
 
 
+@pytest.mark.parametrize("fact", ["reward", "outcome", "machine_measure", "machine_result_role"])
+def test_script_owned_facts_are_rejected_from_attempts_and_summaries(analyzed, out, capsys, fact):
+    """Reject reward, outcome and role facts in both analyst-written file types."""
+
+    def add_fact(block):
+        """Put the fact in a summary and each attempt."""
+        block[fact] = None
+        for execution in block["executions"]:
+            execution[fact] = None
+
+    message = problems_for(out, capsys, analyzed, TASK_PASSED_ONCE, add_fact)
+    assert message.count(f"states `{fact}`, which is a script fact: remove it") == 2
+
+
+def test_scored_integrity_execution_does_not_need_a_failure_category(tmp_path):
+    """A scored integrity measure has no quality pass or failure category."""
+    execution = {
+        "execution_id": "40000000-0000-0000-0000-000000000001",
+        "outcome": "scored",
+        "reward": 1.0,
+        "passed": None,
+        "machine_measure": {
+            "source": "machine",
+            "role": "execution_integrity",
+            "label": "Execution integrity",
+            "value": 1.0,
+            "status": "scored",
+            "solved": True,
+            "quality_value": None,
+            "context_origin": "captured_group",
+        },
+    }
+    attempt = {
+        "execution_id": "40000000-0000-0000-0000-000000000001",
+        "error_type": None,
+        "error_reason": "",
+        "strengths": [],
+        "weaknesses": [],
+        "failure_mode": "",
+    }
+
+    assert (
+        ra_check.check_attempt(fenced(attempt), execution, ra_common.load_config("error-types.toml"), out=tmp_path)
+        == []
+    )
+
+
+@pytest.mark.parametrize(
+    ("machine_measure", "outcome", "passed"),
+    [
+        ({"role": "execution_integrity"}, "failed", None),
+        ({"role": "execution_integrity"}, "ungraded", None),
+        (None, "scored", False),
+    ],
+)
+def test_failed_or_unscored_execution_still_needs_a_failure_category(tmp_path, machine_measure, outcome, passed):
+    """Real failures, ungraded integrity and task-score misses still need an error type."""
+    execution = {
+        "execution_id": "40000000-0000-0000-0000-000000000002",
+        "outcome": outcome,
+        "reward": None if outcome != "scored" else 0.0,
+        "passed": passed,
+        "machine_measure": machine_measure,
+    }
+    attempt = {
+        "execution_id": "40000000-0000-0000-0000-000000000002",
+        "error_type": None,
+        "error_reason": "",
+        "strengths": [],
+        "weaknesses": [],
+        "failure_mode": "",
+    }
+
+    problems = ra_check.check_attempt(
+        fenced(attempt), execution, ra_common.load_config("error-types.toml"), out=tmp_path
+    )
+    assert any("has no recorded pass and needs an error_type" in problem for problem in problems)
+
+
 def test_task_without_a_file_is_pending(analyzed, out, capsys):
     """Task without a file is pending."""
     (out / summary_of(analyzed, TASK_PASSED_ONCE)).unlink()

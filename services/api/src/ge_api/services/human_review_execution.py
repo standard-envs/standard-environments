@@ -1,21 +1,18 @@
 """Bounded raw-input accounting and executor lifetime for admitted review cohorts."""
 
 import asyncio
-from collections.abc import Awaitable, Callable
+from collections.abc import Callable
 from contextvars import ContextVar
 from pathlib import PurePosixPath
 from threading import Lock
 
+from ge_api.services.human_review_contract import MAX_COHORT_BYTES as MAX_COHORT_BYTES
+from ge_api.services.human_review_contract import (
+    MAX_FILE_BYTES,
+    MAX_TOTAL_BYTES,
+    ReviewArtifactError,
+)
 from ge_api.services.trial_artifacts import ResolvedTrialArtifacts, _Entry, _open_entry
-
-MAX_COHORT_BYTES = 128 * 1024 * 1024
-
-
-def _resource_limit(code: str, message: str) -> ValueError:
-    """Import the public artifact refusal only when the cohort exhausts its budget."""
-    from ge_api.services.human_review_artifacts import ReviewArtifactError
-
-    return ReviewArtifactError(code, message)
 
 
 class PreparationBudget:
@@ -30,7 +27,7 @@ class PreparationBudget:
         """Reserve declared bytes before issuing a content read."""
         with self.lock:
             if size > self.remaining:
-                raise _resource_limit(
+                raise ReviewArtifactError(
                     "cohort_resource_limit", "Review cohort exceeds 128 MiB input limit"
                 )
             self.remaining -= size
@@ -41,11 +38,8 @@ preparation_budget: ContextVar[PreparationBudget | None] = ContextVar(
 )
 
 
-async def prepare_in_thread[T](
-    prepare: Callable[[], T], close: Callable[[], Awaitable[None]]
-) -> T:
-    """Drain executor work before closing retained storage after cancellation."""
-    task = asyncio.create_task(asyncio.to_thread(prepare))
+async def complete_owned_work[T](task: asyncio.Task[T]) -> T:
+    """Drain owned work before cancellation can release its retained resources."""
     try:
         return await asyncio.shield(task)
     except asyncio.CancelledError:
@@ -59,22 +53,22 @@ async def prepare_in_thread[T](
         if task.done() and not task.cancelled():
             task.exception()
         raise
-    finally:
-        await close()
+
+
+async def prepare_in_thread[T](prepare: Callable[[], T]) -> T:
+    """Drain executor work before propagating request cancellation to its owner."""
+    return await complete_owned_work(asyncio.create_task(asyncio.to_thread(prepare)))
 
 
 def require_review_members(
     resolved: ResolvedTrialArtifacts,
     root: PurePosixPath,
     names: tuple[PurePosixPath, ...],
+    *,
+    max_file_bytes: int = MAX_FILE_BYTES,
+    max_total_bytes: int = MAX_TOTAL_BYTES,
 ) -> None:
     """Check required entry metadata before reading any bulk content."""
-    from ge_api.services.human_review_artifacts import (
-        MAX_FILE_BYTES,
-        MAX_TOTAL_BYTES,
-        ReviewArtifactError,
-    )
-
     total = 0
     for name in names:
         path = root / name
@@ -93,12 +87,12 @@ def require_review_members(
                 "missing_artifacts", "Required review evidence is unavailable"
             )
         with opened:
-            if opened.size > MAX_FILE_BYTES:
+            if opened.size > max_file_bytes:
                 raise ReviewArtifactError(
                     "resource_limit", "Review file exceeds 16 MiB limit"
                 )
             total += opened.size
-    if total > MAX_TOTAL_BYTES:
+    if total > max_total_bytes:
         raise ReviewArtifactError(
             "resource_limit", "Review exceeds 64 MiB evidence limit"
         )

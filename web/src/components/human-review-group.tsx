@@ -36,6 +36,7 @@ export function HumanReviewGroup({ devUserId, groupId, taskNames }: {
   const tasks = readiness.data?.tasks.filter((task) => task.supported) ?? [];
   const reviewed = tasks.filter((task) => task.reviewed).length;
   if (revoked && opened !== null) setOpened(null);
+  if (opened !== null && readiness.data && !tasks.some((task) => task.taskId === opened.taskId)) setOpened(null);
   if (revoked) return <p role="alert" className="text-err">Access to this group is no longer available.</p>;
   if (readiness.error) return <p role="alert" className="text-err">Human review: {readiness.error.message}</p>;
   if (!tasks.length) return null;

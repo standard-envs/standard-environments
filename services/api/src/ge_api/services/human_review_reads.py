@@ -334,8 +334,12 @@ async def export_human_review(
         )
     )
     from ge_api.services.machine_measure_roles import machine_measure_projection
+    from ge_api.services.runs import trial_reward_summaries
 
     samples = await _samples(session, collection.collection_id)
+    summaries = await trial_reward_summaries(
+        session, [sample.trial_id for sample in samples]
+    )
     rewards = list(
         await session.scalars(
             sa.select(TrialReward).where(
@@ -356,8 +360,9 @@ async def export_human_review(
             for reward in rewards
             if reward.trial_id == sample.trial_id
         ]
+        dimension, value = summaries.get(sample.trial_id, (None, None))
         primary = next(
-            (value for value in dimensions if value["dimension"] == "reward"), None
+            (entry for entry in dimensions if entry["dimension"] == dimension), None
         )
         machine_measures.append(
             dict(
@@ -365,7 +370,7 @@ async def export_human_review(
                 job_id=str(sample.job_id),
                 dimensions=dimensions,
                 projection=machine_measure_projection(
-                    reward=primary["value"] if primary else None,
+                    reward=value,
                     role=role,
                     status=primary["status"] if primary else "not_recorded",
                     context_origin="captured_group",

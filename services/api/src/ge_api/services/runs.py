@@ -1057,6 +1057,7 @@ async def _hydrate_run_rows(
     ).all()
     rewards = await trial_reward_summaries(session, readable_trial_ids)
     roles = await trial_machine_contexts(session, readable_trial_ids)
+    readable = set(readable_trial_ids)
     replacements = await _replacements_by_job(session, job_ids)
     frozen_models = await _frozen_models_by_job(session, job_ids)
     return [
@@ -1086,7 +1087,7 @@ async def _hydrate_run_rows(
                     ),
                 )
                 for trial_id in trials.get(row.job.job_id, ())
-                if trial_id in rewards
+                if trial_id in readable
             },
             evaluation_configurations=evaluation_configs.get(row.job.job_id, ()),
             evaluation_configuration_unresolved_count=unresolved_configs.get(

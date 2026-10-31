@@ -9,6 +9,30 @@ down_revision = "6e1b9d4a7c25"
 branch_labels = None
 depends_on = None
 
+REVIEW_EVENT_SOURCES = {
+    "custom_benchmarks": (
+        "UPDATE OF owner_id, visibility, archived_at, deletion_started_at",
+        "ge_touch_benchmark_reviews",
+    ),
+    "custom_benchmark_shares": (
+        "INSERT OR UPDATE OF benchmark_id, user_id, can_edit OR DELETE",
+        "ge_touch_benchmark_reviews",
+    ),
+    "run_groups": (
+        "UPDATE OF submitted_by, owner_only, custom_benchmark_id",
+        "ge_touch_review_group",
+    ),
+    "run_group_tasks": (
+        "INSERT OR UPDATE OF group_id, task_id, review_snapshot OR DELETE",
+        "ge_touch_review_group",
+    ),
+    "human_review_collections": (
+        "INSERT OR UPDATE OR DELETE",
+        "ge_touch_review_group",
+    ),
+    "human_review_presentations": ("INSERT OR UPDATE", "ge_touch_review_group"),
+}
+
 
 def upgrade() -> None:
     """Add immutable review history and event-driven readiness invalidation."""
@@ -472,26 +496,41 @@ def _install_triggers() -> None:
       artifacts_digest
       ON trials FOR EACH ROW EXECUTE FUNCTION ge_touch_job_reviews();
     CREATE FUNCTION ge_touch_review_group() RETURNS trigger LANGUAGE plpgsql AS $$
-    DECLARE target_group uuid;
+    DECLARE target_groups uuid[];
     BEGIN
-      IF TG_TABLE_NAME = 'human_review_collections' THEN target_group = NEW.group_id;
-      ELSE SELECT group_id INTO target_group FROM human_review_collections
+      IF TG_TABLE_NAME <> 'human_review_presentations' THEN
+        IF TG_OP = 'INSERT' THEN target_groups = ARRAY[NEW.group_id];
+        ELSIF TG_OP = 'DELETE' THEN target_groups = ARRAY[OLD.group_id];
+        ELSE target_groups = ARRAY[NEW.group_id, OLD.group_id]; END IF;
+      ELSE SELECT ARRAY[group_id] INTO target_groups FROM human_review_collections
            WHERE collection_id = NEW.collection_id; END IF;
-      UPDATE run_group_review_events SET revision = revision + 1 WHERE group_id =
-      target_group;
-      RETURN NEW;
+      UPDATE run_group_review_events SET revision = revision + 1
+        WHERE group_id = ANY(target_groups);
+      RETURN NULL;
     END $$;
-    CREATE TRIGGER human_review_collection_changed AFTER INSERT OR UPDATE ON
-      human_review_collections
-      FOR EACH ROW EXECUTE FUNCTION ge_touch_review_group();
-    CREATE TRIGGER human_review_presentation_changed AFTER INSERT OR UPDATE ON
-      human_review_presentations
-      FOR EACH ROW EXECUTE FUNCTION ge_touch_review_group();
+    CREATE FUNCTION ge_touch_benchmark_reviews() RETURNS trigger LANGUAGE plpgsql AS $$
+    DECLARE target_benchmarks uuid[];
+    BEGIN
+      IF TG_OP = 'INSERT' THEN target_benchmarks = ARRAY[NEW.benchmark_id];
+      ELSIF TG_OP = 'DELETE' THEN target_benchmarks = ARRAY[OLD.benchmark_id];
+      ELSE target_benchmarks = ARRAY[NEW.benchmark_id, OLD.benchmark_id]; END IF;
+      UPDATE run_group_review_events e SET revision = revision + 1
+      FROM run_groups g WHERE e.group_id = g.group_id AND
+        g.custom_benchmark_id = ANY(target_benchmarks);
+      RETURN NULL;
+    END $$;
     """)
+    for table, (events, function) in REVIEW_EVENT_SOURCES.items():
+        op.execute(
+            f"CREATE TRIGGER human_review_event_changed AFTER {events} ON {table} "
+            f"FOR EACH ROW EXECUTE FUNCTION {function}()"
+        )
 
 
 def downgrade() -> None:
     """Drop hosted review state while preserving original tasks and run artifacts."""
+    for table in REVIEW_EVENT_SOURCES:
+        op.execute(f"DROP TRIGGER human_review_event_changed ON {table}")
     for table, trigger in (
         ("job_submissions", "human_review_job_changed"),
         ("job_provider_phases", "human_review_phase_published"),
@@ -514,6 +553,7 @@ def downgrade() -> None:
         "ge_human_review_presentation_guard",
         "ge_touch_job_reviews",
         "ge_touch_review_group",
+        "ge_touch_benchmark_reviews",
     ):
         op.execute(f"DROP FUNCTION {name}()")
     op.execute("DROP TRIGGER human_review_group_created ON run_groups")

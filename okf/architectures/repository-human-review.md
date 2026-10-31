@@ -95,8 +95,16 @@ revocation and purge. Unlinking a source leaves copied review history intact;
 explicitly authorized parent group deletion cascades its review history.
 Archived benchmarks and benchmarks being deleted report read-only capability in
 both group and task projections, including for owners and Edit recipients.
+An open reader refreshes that capability on review events while preserving its
+document, selected candidates and unsaved notes. A save refusal for lost Edit access
+refreshes read authority; it closes the reader only if read access is also refused.
 Deleting one reviewed task membership cascades only that task's collections and
 decisions, so removing a task from a multi-task group leaves its siblings deletable.
+The readiness event closes a removed task's reader without clearing sibling history.
+
+Review exports use the same mapped display-score summary as trial and run reads,
+including non-`reward` dimensions. Each sample retains its frozen machine role,
+all raw reward dimensions and the selected dimension's recorded status.
 
 Prepared displays are immutable shared-CAS objects named by sample rows, with raw,
 scrubbed and displayed hashes. No raw run files are copied into a new bucket or
@@ -116,7 +124,9 @@ The dedicated reservation connection is committed and idle during I/O; no transa
 lock spans a storage read. Reservations survive task/group deletion until the work
 drains. Admission reclaims disconnected backend owners, retaining uncertain/redacted
 backend identities rather than releasing live ownership. Cancellation drains executor
-work before closing its retained-storage reference. Missing required entries are
+work before closing its retained-storage reference, including cancellation while the
+request session is closing. A dependency-free contract supplies the shared artifact
+refusal and input limits. Missing required entries are
 detected from retained metadata before bulk document reads.
 Every resource-limit failure aborts initial preparation or a policy rebuild, leaving
 the stored membership unchanged rather than freezing the successful subset.
@@ -145,6 +155,10 @@ and current-policy sample's evidence access. The web invalidates one batched rea
 query on events and clears cached documents/readers on revocation, including a denied
 first complete subscription answer; it adds no per-item timer. Publication includes only the
 event's group ID and revision, without candidates, model mapping or reviewer data.
+The migration's event-source registry covers benchmark ownership, visibility, archive
+and deletion state; share edits; group authority; reviewed task membership; collections;
+and presentations. Membership or collection deletion updates existing event rows only,
+so parent cascades cannot recreate an event row under a deleted group.
 
 Focused unit/API checks do not establish browser, migration, CLI/lane or release
 acceptance; record those results separately.

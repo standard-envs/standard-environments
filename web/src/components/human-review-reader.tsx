@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ApiRequestError } from "@/data/client";
 import {
   fetchHumanReview, fetchHumanReviewHistory, fetchHumanReviewDocument, fetchHumanReviewEvidence, fetchHumanReviewCandidateEvidence, saveHumanReview,
@@ -16,6 +16,14 @@ export function HumanReviewReader({ initialReview, devUserId, onSaved, onClose }
   initialReview: HumanReview; devUserId: string; onSaved: (review: HumanReview) => void; onClose: () => void;
 }) {
   const [review, setReview] = useState(initialReview);
+  const queryClient = useQueryClient();
+  const taskKey = humanReviewKeys.task(devUserId, review.groupId, review.taskId);
+  const current = useQuery({
+    queryKey: taskKey,
+    queryFn: ({ signal }) => fetchHumanReview(review.groupId, review.taskId, signal),
+    initialData: initialReview, staleTime: Infinity, retry: false, gcTime: 0, refetchOnWindowFocus: false,
+  });
+  const canReview = current.data.canReview;
   const [candidateId, setCandidateId] = useState(initialReview.candidates[0]?.candidateId ?? "");
   const [view, setView] = useState<HumanReviewDocument>("revised");
   const [selected, setSelected] = useState(initialReview.decision?.selectedCandidateIds ?? []);
@@ -41,6 +49,7 @@ export function HumanReviewReader({ initialReview, devUserId, onSaved, onClose }
   });
   /** Adopt the authoritative revision only after a save or an explicit reload. */
   function adopt(next: HumanReview) {
+    queryClient.setQueryData(taskKey, next);
     setReview(next); setCandidateId((previous) => next.candidates.some((item) => item.candidateId === previous) ? previous : next.candidates[0]?.candidateId ?? ""); setSelected(next.decision?.selectedCandidateIds ?? []);
     setOutcome(next.decision?.outcome === "none" || next.decision?.outcome === "skip" ? next.decision.outcome : "preferred");
     setNotes(next.decision?.notes ?? ""); setEvidence(null); saveIntent.current = null; onSaved(next);
@@ -48,6 +57,9 @@ export function HumanReviewReader({ initialReview, devUserId, onSaved, onClose }
   const save = useMutation({
     mutationFn: (input: HumanReviewSave) => saveHumanReview(review.groupId, review.taskId, input),
     onSuccess: (next) => { adopt(next); setNotice(`Saved revision ${next.revision}. Identities are revealed.`); },
+    onError: (error) => {
+      if (error instanceof ApiRequestError && error.status === 403) void current.refetch();
+    },
   });
   const reload = useMutation({
     mutationFn: () => fetchHumanReview(review.groupId, review.taskId),
@@ -66,10 +78,11 @@ export function HumanReviewReader({ initialReview, devUserId, onSaved, onClose }
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     },
   });
-  const accessDenied = [document.error, save.error, reload.error, reveal.error, exporting.error, history.error]
-    .some((error) => error instanceof ApiRequestError && [403, 404].includes(error.status));
+  const accessDenied = [current.error, document.error, reload.error, reveal.error, exporting.error, history.error]
+    .some((error) => error instanceof ApiRequestError && [403, 404].includes(error.status))
+    || (save.error instanceof ApiRequestError && save.error.status === 404);
   const conflict = save.error instanceof ApiRequestError && save.error.status === 409;
-  const canSave = review.presentationId !== null && review.state === "ready" && review.canReview && !save.isPending && !reload.isPending && !conflict
+  const canSave = review.presentationId !== null && review.state === "ready" && canReview && !save.isPending && !reload.isPending && !current.isFetching && !conflict
     && (outcome !== "preferred" || selected.length > 0);
   /** Reuse the same idempotency key when an identical save is retried after a transport failure. */
   function record() {
@@ -118,8 +131,8 @@ export function HumanReviewReader({ initialReview, devUserId, onSaved, onClose }
     {document.error ? <p role="alert" className="text-err">{document.error.message}</p> : null}
     {document.data !== undefined && !document.error ? <iframe key={`${candidateId}/${view}`} title={`Candidate ${candidate?.label} ${view} document`}
       srcDoc={document.data} sandbox="" referrerPolicy="no-referrer" className="h-[65vh] min-h-80 w-full rounded border border-border bg-white" /> : null}
-    {!review.canReview ? <p role="status" className="text-muted">View access: documents are read-only. Edit access is required to save your own decision.</p> : null}
-    <fieldset disabled={!review.canReview || save.isPending || reload.isPending} className="grid gap-2 border-t border-border pt-3">
+    {!canReview ? <p role="status" className="text-muted">View access: documents are read-only. Edit access is required to save your own decision.</p> : null}
+    <fieldset disabled={!canReview || save.isPending || reload.isPending || current.isFetching} className="grid gap-2 border-t border-border pt-3">
       <legend className="px-1 font-medium">Your preference</legend>
       <div className="flex flex-wrap gap-3">
         {review.candidates.map((item) => <label key={item.candidateId} className="flex items-center gap-1.5">

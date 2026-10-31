@@ -54,6 +54,15 @@ function runStageTone(run: Run): ChipProps["tone"] {
   return stageTone(run.stage, STATUS_TONE[run.status]);
 }
 
+/** Failed runs stay red before integrity, missing reward, or pass tone applies. */
+function runRewardTone(run: Run, hasExecutionIntegrity: boolean): string {
+  if (run.status === "failed") return "text-err";
+  if (hasExecutionIntegrity) return "text-muted";
+  if (run.reward === null) return "text-faint";
+  if (passes(run.reward, run.solved)) return "text-ok";
+  return "text-warn";
+}
+
 const FAILURE_REASON_LABEL: Readonly<Record<string, string>> = {
   agent_execution: "The agent stopped before grading completed.",
   batch_job_failed: "The phase's Batch VM exited with an error before finishing.",
@@ -470,15 +479,7 @@ function RunRow({
         <td
           className={cn(
             "px-3.5 py-2.5 font-mono text-[12px]",
-            run.status === "failed"
-              ? "text-err"
-              : hasExecutionIntegrity
-                ? "text-muted"
-              : run.reward === null
-                ? "text-faint"
-                : passes(run.reward, run.solved)
-                  ? "text-ok"
-                  : "text-warn",
+            runRewardTone(run, hasExecutionIntegrity),
           )}
         >
           {hasExecutionIntegrity ? (

@@ -850,3 +850,237 @@ async def test_cancelled_executor_keeps_retained_storage_until_thread_exits(
         await asyncio.gather(task, return_exceptions=True)
     assert task.cancelled()
     assert closed
+
+
+def _owned_resolved(tmp_path, close):
+    """Use the resolver's real reference ownership with a tracked local store."""
+
+    class OwnedStorage(LocalFileStorage):
+        """Expose an owned bucket client's close hook on complete storage behavior."""
+
+        async def close(self):
+            """Let the test observe release of the resolver-owned storage client."""
+            await close()
+
+    return ResolvedTrialArtifacts(
+        uuid4(),
+        PurePosixPath("trial"),
+        PurePosixPath("."),
+        "codex",
+        reference=JobOutputReference(None, OwnedStorage(tmp_path / "cas"), owned=True),
+    )
+
+
+async def test_cancellation_during_session_close_releases_owned_storage_once(
+    tmp_path, monkeypatch
+):
+    """Cleanup covers session closure and drains repeated cancellation."""
+    import asyncio
+    from types import SimpleNamespace
+
+    session_closing, storage_closing, release = (asyncio.Event() for _ in range(3))
+    closes = 0
+    closed = False
+
+    async def close_storage():
+        """Hold owned cleanup through a second request cancellation."""
+        nonlocal closes, closed
+        closes += 1
+        storage_closing.set()
+        await release.wait()
+        closed = True
+
+    source = _owned_resolved(tmp_path, close_storage)
+
+    async def resolve(*_args, **_kwargs):
+        """Transfer one real retained reference into the preparation wrapper."""
+        return source
+
+    async def close_session():
+        """Expose cancellation before the wrapper starts a worker."""
+        session_closing.set()
+        await asyncio.Future()
+
+    def prepare(*_args):
+        """Refuse to start bulk I/O after transaction closure was interrupted."""
+        raise AssertionError("cancelled session close started artifact work")
+
+    monkeypatch.setattr(review, "resolve_trial_artifacts", resolve)
+    monkeypatch.setattr(review, "prepare_review_artifacts", prepare)
+    task = asyncio.create_task(
+        review.prepare_trial_review_artifacts(
+            SimpleNamespace(close=close_session), None, uuid4(), descriptor()
+        )
+    )
+    cleanup_started = asyncio.create_task(storage_closing.wait())
+    try:
+        await asyncio.wait_for(session_closing.wait(), timeout=2)
+        task.cancel()
+        await asyncio.wait_for(
+            asyncio.wait({task, cleanup_started}, return_when=asyncio.FIRST_COMPLETED),
+            timeout=2,
+        )
+        assert storage_closing.is_set(), "resolved storage was abandoned during close"
+        assert closes == 1 and not closed and not task.done()
+        task.cancel()
+        await asyncio.sleep(0)
+        assert not closed and not task.done()
+    finally:
+        release.set()
+        if not task.done():
+            task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        cleanup_started.cancel()
+        await asyncio.gather(cleanup_started, return_exceptions=True)
+    assert task.cancelled()
+    assert closed and closes == 1
+
+
+@pytest.mark.parametrize("failure", ["none", "session", "preparation"])
+async def test_resolved_storage_closes_once_on_every_preparation_exit(
+    tmp_path, monkeypatch, failure
+):
+    """Success and either failure boundary release exactly one owned storage client."""
+    from types import SimpleNamespace
+
+    closes = 0
+
+    async def close_storage():
+        """Count the cleanup owner rather than relying on an idempotent fake close."""
+        nonlocal closes
+        closes += 1
+
+    source = _owned_resolved(tmp_path, close_storage)
+
+    async def resolve(*_args, **_kwargs):
+        """Transfer the retained reference before any later await can fail."""
+        return source
+
+    async def close_session():
+        """Fail only at the transaction-release boundary for its parameter case."""
+        if failure == "session":
+            raise RuntimeError("synthetic transaction close failure")
+
+    def prepare(*_args):
+        """Fail only inside the drained worker for its parameter case."""
+        if failure == "preparation":
+            raise RuntimeError("synthetic artifact preparation failure")
+        return "prepared"
+
+    monkeypatch.setattr(review, "resolve_trial_artifacts", resolve)
+    monkeypatch.setattr(review, "prepare_review_artifacts", prepare)
+    session = SimpleNamespace(close=close_session)
+    if failure == "none":
+        assert (
+            await review.prepare_trial_review_artifacts(
+                session, None, uuid4(), descriptor()
+            )
+            == "prepared"
+        )
+    else:
+        with pytest.raises(RuntimeError, match="synthetic"):
+            await review.prepare_trial_review_artifacts(
+                session, None, uuid4(), descriptor()
+            )
+    assert closes == 1
+
+
+@pytest.mark.parametrize("limit", ["MAX_FILE_BYTES", "MAX_TOTAL_BYTES"])
+def test_required_preflight_uses_current_artifact_limits(tmp_path, monkeypatch, limit):
+    """Runtime artifact caps reject metadata before required file reads."""
+    trial = tmp_path / "trial"
+    output = bundle(trial, revised="<p>" + "x" * 1000 + "</p>")
+    source = resolved(trial)
+    if limit == "MAX_FILE_BYTES":
+        cap = (output / "after.htm").stat().st_size - 1
+    else:
+        cap = sum(path.stat().st_size for path in output.iterdir()) - 1
+    monkeypatch.setattr(review, limit, cap)
+    original = review._read
+    reads = []
+
+    def read(tree, path):
+        """Distinguish initial authority reads from preflighted candidate content."""
+        reads.append(path.as_posix())
+        return original(tree, path)
+
+    monkeypatch.setattr(review, "_read", read)
+    with pytest.raises(review.ReviewArtifactError) as error:
+        review.prepare_review_artifacts(source, descriptor())
+    assert error.value.code == "resource_limit"
+    assert reads == ["result.json", "artifacts/manifest.json"]
+
+
+@pytest.mark.parametrize("shipped", [False, True])
+async def test_preparation_phases_preserve_complete_payload(tmp_path, shipped):
+    """Local and CAS phases preserve full documents and every proof hash."""
+    trial = tmp_path / "trial"
+    output = bundle(trial)
+    source = resolved(trial)
+    original = b"<p>Before</p>"
+    revised = b"<p>After</p>"
+    raw_files = {path.name: path.read_bytes() for path in output.iterdir()}
+    raw_result = (trial / "result.json").read_bytes()
+    raw_manifest = (trial / "artifacts/manifest.json").read_bytes()
+    if shipped:
+        storage = LocalFileStorage(tmp_path / "cas")
+        stored = await storage.put_dir_layered(trial)
+        tree = await load_stored_tree(JobOutputReference(None, storage, stored.digest))
+        source = ResolvedTrialArtifacts(
+            source.trial_id,
+            PurePosixPath("."),
+            PurePosixPath("."),
+            "codex",
+            tree=tree,
+        )
+    prefix = (
+        '<!doctype html><html><head><meta charset="utf-8">'
+        '<meta http-equiv="Content-Security-Policy" content="'
+        + review.CSP.replace("'", "&#x27;")
+        + '"><meta name="referrer" content="no-referrer"></head><body>'
+    )
+    documents = {
+        "original": prefix + original.decode() + "</body></html>",
+        "revised": prefix + revised.decode() + "</body></html>",
+        "redline": prefix
+        + "<pre>--- Original\n+++ Revised\n@@ -1 +1 @@\n-Before\n+After</pre>"
+        + "</body></html>",
+    }
+    expected_files = {
+        name: {
+            "raw_sha256": digest(payload),
+            "scrubbed_sha256": digest(
+                json.dumps(json.loads(payload), ensure_ascii=False).encode()
+                if name.endswith(".json")
+                else payload
+            ),
+            "display_sha256": digest(documents[kind].encode())
+            if (kind := {"before.htm": "original", "after.htm": "revised"}.get(name))
+            else None,
+            "raw_bytes": len(payload),
+        }
+        for name, payload in raw_files.items()
+    }
+    prepared = review.prepare_review_artifacts(source, descriptor())
+    assert prepared.model_dump(mode="json") == {
+        "policy_version": review.POLICY_VERSION,
+        "scrub_version": review.scrub_policy_version(),
+        "boundary": ".",
+        "boundary_evidence": {
+            "result_sha256": digest(raw_result),
+            "manifest_sha256": digest(raw_manifest),
+        },
+        "baseline_sha256": digest(original),
+        "documents": documents,
+        "document_sha256": {
+            name: digest(document.encode()) for name, document in documents.items()
+        },
+        "changes": {"explanation": "why"},
+        "provenance": json.loads(raw_files["proof.json"]),
+        "completion": {"state": "sealed"},
+        "files": expected_files,
+        "notices": [
+            "Source and task labels in authored provenance are claims; "
+            "host execution identity is authoritative."
+        ],
+    }

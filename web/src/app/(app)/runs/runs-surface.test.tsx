@@ -628,6 +628,26 @@ describe("RunsSurface table", () => {
     expect(rewardCell).toHaveTextContent(`Machine task score · Accuracy: 0.75 · trial ${secondTrialId}`);
   });
 
+  /** Failed status keeps its error tone while the integrity value stays visible. */
+  it("keeps a failed run's error tone ahead of its integrity measure", async () => {
+    vi.spyOn(runsApi, "fetchRuns").mockResolvedValue(pageOf([run({
+      status: "failed",
+      reward: null,
+      trialMachineMeasures: {
+        [TRIAL_ID]: {
+          source: "machine", role: "execution_integrity", label: "Execution integrity",
+          value: 1, status: "scored", solved: true, quality_value: null, context_origin: "captured_group",
+        },
+      },
+    })]));
+
+    renderRuns();
+
+    const rewardCell = await screen.findByRole("cell", { name: /Execution integrity/ });
+    expect(rewardCell).toHaveClass("text-err");
+    expect(rewardCell).toHaveTextContent(`Execution integrity: 1 · trial ${TRIAL_ID}`);
+  });
+
   /**
    * "In runs, we should show some type of an error log, or something as
    * opposed to this" (principal item 5). An errored run is a row carrying its

@@ -1876,6 +1876,9 @@ not become a writing-quality pass or enter quality averages. Human favorites,
 ties, none and skips are saved categories, and pending review is not a zero.
 Per-configuration best grade and best-trial selection use only `task_score`
 outputs; execution counts and raw machine measures still include integrity trials.
+Run trial summaries retain a readable trial's captured or legacy role even before
+it has a reward; hidden trials contribute no machine projection. Failed run rows
+keep their error tone when they also carry an integrity measure.
 Trial/run/group, public/private leaderboard, Analyze, exports and the repository's
 run-analysis plugin preserve the source and declared role. Role binding follows
 exact captured root-output bytes, including verifier-only regrades; a newer

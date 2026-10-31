@@ -201,7 +201,7 @@ class Run:
             "failed": sum(e["outcome"] == "failed" for e in executions),
             "ungraded": sum(e["outcome"] == "ungraded" for e in executions),
             "passed": (
-                sum(bool(e["passed"]) for e in executions)
+                sum(bool(e["passed"]) for e in executions if ra_common.is_task_score(e))
                 if any(ra_common.is_task_score(e) for e in executions)
                 else None
             ),

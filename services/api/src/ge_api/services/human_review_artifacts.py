@@ -3,6 +3,7 @@ code."""
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import binascii
 import hashlib
@@ -21,7 +22,13 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api.services.human_review_contract import MAX_FILE_BYTES as MAX_FILE_BYTES
+from ge_api.services.human_review_contract import MAX_TOTAL_BYTES as MAX_TOTAL_BYTES
+from ge_api.services.human_review_contract import (
+    ReviewArtifactError as ReviewArtifactError,
+)
 from ge_api.services.human_review_execution import (
+    complete_owned_work,
     preparation_budget,
     prepare_in_thread,
     require_review_members,
@@ -41,8 +48,6 @@ from ge_core.ports.storage import ObjectStorage
 from ge_core.scrubber import scrub, scrub_structure
 
 POLICY_VERSION = "html-revision-passive-v2"
-MAX_FILE_BYTES = 16 * 1024 * 1024
-MAX_TOTAL_BYTES = 64 * 1024 * 1024
 MAX_DISPLAY_BYTES = 64 * 1024 * 1024
 MAX_FILES = 256
 MAX_HTML_NODES = 100_000
@@ -125,16 +130,6 @@ _CSS_FUNCTIONS = _words(
     "linear-gradient radial-gradient brightness invert hue-rotate saturate blur "
     "contrast drop-shadow grayscale sepia polygon inset circle ellipse env"
 )
-
-
-class ReviewArtifactError(ValueError):
-    """A named preparation failure; callers distinguish publication delays from
-    invalid evidence."""
-
-    def __init__(self, code: str, message: str) -> None:
-        """Keep the safe public reason separate from the machine-readable status."""
-        super().__init__(message)
-        self.code = code
 
 
 class ReviewFileEvidence(BaseModel):
@@ -805,24 +800,10 @@ def _document(body: str, *, title: str = "") -> str:
     )
 
 
-def prepare_review_artifacts(
-    resolved: ResolvedTrialArtifacts, descriptor: ReviewDescriptor
-) -> PreparedReviewArtifacts:
-    """Prepare a complete immutable display from one already-authorized retained
-    trial; blocking."""
-    boundary, raw_result = _final_boundary(resolved)
-    root, raw_manifest = _retained_root(resolved, boundary, descriptor.artifact_root)
-    evidence = _Evidence(resolved, root)
-    required = (
-        descriptor.original,
-        descriptor.revised,
-        descriptor.changes,
-        descriptor.provenance,
-        descriptor.completion,
-    )
-    require_review_members(resolved, root, tuple(_relative(name) for name in required))
-    for name in required:
-        evidence.read(name)
+def _verify_provenance(
+    evidence: _Evidence, descriptor: ReviewDescriptor, required: tuple[str, ...]
+) -> str:
+    """Validate completion and every declared raw digest before rendering evidence."""
     provenance = _json(evidence.read(descriptor.provenance), "Provenance")
     completion = _json(evidence.read(descriptor.completion), "Completion")
     if (
@@ -880,7 +861,15 @@ def prepare_review_artifacts(
         except UnicodeDecodeError:
             safe_payload = scrub(payload.decode("latin-1")).encode("latin-1")
         evidence.record(name, safe_payload)
-    documents, texts = {}, {}
+    return baseline
+
+
+def _render_documents(
+    evidence: _Evidence, descriptor: ReviewDescriptor
+) -> dict[str, str]:
+    """Render full passive documents and a mechanical redline under shared budgets."""
+    documents: dict[str, str] = {}
+    texts: dict[str, str] = {}
     for kind, name in (
         ("original", descriptor.original),
         ("revised", descriptor.revised),
@@ -912,6 +901,35 @@ def prepare_review_artifacts(
         raise ReviewArtifactError(
             "resource_limit", "Review exceeds 64 MiB display limit"
         )
+    return documents
+
+
+def prepare_review_artifacts(
+    resolved: ResolvedTrialArtifacts, descriptor: ReviewDescriptor
+) -> PreparedReviewArtifacts:
+    """Prepare a complete immutable display from one already-authorized retained
+    trial; blocking."""
+    boundary, raw_result = _final_boundary(resolved)
+    root, raw_manifest = _retained_root(resolved, boundary, descriptor.artifact_root)
+    evidence = _Evidence(resolved, root)
+    required = (
+        descriptor.original,
+        descriptor.revised,
+        descriptor.changes,
+        descriptor.provenance,
+        descriptor.completion,
+    )
+    require_review_members(
+        resolved,
+        root,
+        tuple(_relative(name) for name in required),
+        max_file_bytes=MAX_FILE_BYTES,
+        max_total_bytes=MAX_TOTAL_BYTES,
+    )
+    for name in required:
+        evidence.read(name)
+    baseline = _verify_provenance(evidence, descriptor, required)
+    documents = _render_documents(evidence, descriptor)
     changes = _json(
         evidence.text(descriptor.changes, structured=True).encode(), "Changes"
     )
@@ -977,7 +995,10 @@ async def prepare_trial_review_artifacts(
         ) from exc
     if resolved is None:
         return None
-    await session.close()
-    return await prepare_in_thread(
-        lambda: prepare_review_artifacts(resolved, descriptor), resolved.aclose
-    )
+    try:
+        await session.close()
+        return await prepare_in_thread(
+            lambda: prepare_review_artifacts(resolved, descriptor)
+        )
+    finally:
+        await complete_owned_work(asyncio.create_task(resolved.aclose()))

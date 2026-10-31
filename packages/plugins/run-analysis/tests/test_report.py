@@ -630,6 +630,126 @@ def test_integrity_keeps_value_and_has_no_pass_status():
     assert stats["machine_measure_coverage"] == {"execution_integrity": 1}
 
 
+def test_mixed_role_briefs_count_only_task_score_passes():
+    """Brief counts keep legacy integrity passes out of task quality and retain role coverage."""
+    integrity = {
+        "source": "machine",
+        "role": "execution_integrity",
+        "label": "Execution integrity",
+        "value": 1.0,
+        "status": "scored",
+        "solved": True,
+        "quality_value": None,
+        "context_origin": "captured_group",
+    }
+    task_score = {
+        "source": "machine",
+        "role": "task_score",
+        "label": "Machine result",
+        "value": 0.8,
+        "status": "scored",
+        "solved": True,
+        "quality_value": 0.8,
+        "context_origin": "captured_group",
+    }
+    tasks = {
+        "10000000-0000-0000-0000-000000000001": {
+            "name": "writing-integrity-legacy",
+            "capability_key": "writing",
+            "capability_label": "Writing",
+        },
+        "10000000-0000-0000-0000-000000000002": {
+            "name": "writing-integrity-current",
+            "capability_key": "writing",
+            "capability_label": "Writing",
+        },
+        "10000000-0000-0000-0000-000000000003": {
+            "name": "writing-quality",
+            "capability_key": "writing",
+            "capability_label": "Writing",
+        },
+    }
+    executions = [
+        {
+            "execution_id": "30000000-0000-0000-0000-000000000001",
+            "run_group_id": "20000000-0000-0000-0000-000000000001",
+            "task_id": "10000000-0000-0000-0000-000000000001",
+            "sample_ordinal": 0,
+            "attempt_number": 0,
+            "started_at": "2026-10-28T00:00:00Z",
+            "reward": 1.0,
+            "outcome": "scored",
+            "passed": True,
+            "machine_measure": integrity,
+            "harness": "codex",
+            "model": "gpt-6-luna",
+            "configuration": {"reasoning_effort": "high"},
+        },
+        {
+            "execution_id": "30000000-0000-0000-0000-000000000002",
+            "run_group_id": "20000000-0000-0000-0000-000000000002",
+            "task_id": "10000000-0000-0000-0000-000000000002",
+            "sample_ordinal": 0,
+            "attempt_number": 0,
+            "started_at": "2026-10-29T00:00:00Z",
+            "reward": 1.0,
+            "outcome": "scored",
+            "passed": None,
+            "machine_measure": integrity,
+            "harness": "codex",
+            "model": "gpt-6-luna",
+            "configuration": {"reasoning_effort": "high"},
+        },
+        {
+            "execution_id": "30000000-0000-0000-0000-000000000003",
+            "run_group_id": "20000000-0000-0000-0000-000000000003",
+            "task_id": "10000000-0000-0000-0000-000000000003",
+            "sample_ordinal": 0,
+            "attempt_number": 0,
+            "started_at": "2026-10-30T00:00:00Z",
+            "reward": 0.8,
+            "outcome": "scored",
+            "passed": True,
+            "machine_measure": task_score,
+            "harness": "codex",
+            "model": "gpt-6-luna",
+            "configuration": {"reasoning_effort": "high"},
+        },
+    ]
+    index = {
+        "pass_bar": 0.5,
+        "run_groups": [
+            {"group_id": "20000000-0000-0000-0000-000000000001", "created_at": "2026-10-28T00:00:00Z"},
+            {"group_id": "20000000-0000-0000-0000-000000000002", "created_at": "2026-10-29T00:00:00Z"},
+            {"group_id": "20000000-0000-0000-0000-000000000003", "created_at": "2026-10-30T00:00:00Z"},
+        ],
+        "tasks": tasks,
+        "executions": executions,
+    }
+    run = object.__new__(ra_report.Run)
+    run.index = index
+    run.by_task = ra_common.rounds(index)
+    run.measured = {execution["execution_id"]: {"metrics": {}} for execution in executions}
+    task_ids = list(tasks)
+    stats = run.stats(task_ids)
+    integrity_execution = run.by_task["10000000-0000-0000-0000-000000000002"][0]
+    brief = run.stats_markdown(task_ids)
+    table = run.capability_table()
+
+    assert stats["passed"] == 1
+    assert stats["machine_measure_coverage"] == {"execution_integrity": 2, "task_score": 1}
+    assert stats["statuses"]["passed in the first round"] == 1
+    assert stats["statuses"]["no numeric quality"] == 2
+    assert stats["rounds"] == {1: {"executions": 1, "passed": 1}}
+    assert run.error_type(integrity_execution) == ""
+    assert "| Executions passed | 1 |" in brief
+    assert "| Machine task-score executions | 1 |" in brief
+    assert "| Execution-integrity executions | 2 |" in brief
+    assert "| Tasks: no numeric quality | 2 |" in brief
+    assert "| (none) | 0 |" in brief
+    assert "| Writing | 3 | 1 | 0 | 0 | 0 | 2 | 3 | 1 |" in table
+
+
 def test_csv_preserves_captured_integrity_context_and_legacy_defaults(analyzed, out):
     """The exported rows retain exact captured roles and the legacy fallback."""
     run = ra_report.Run(out)
