@@ -116,9 +116,9 @@ class Broker:
                 ):
                     raise
                 if _api_is_away(exc):
-                    # Review (PR 1321), edge case: this can outlast the 6600-second loop
-                    # only for a ten-minute outage in its last seconds; no cleanup reaches
-                    # an absent API either way, and the next message resumes the checkpoint.
+                    # Review (PR 1321), edge case: this outlasts the 6600-second loop
+                    # only for a ten-minute outage in its last seconds; no cleanup
+                    # reaches an absent API, and the next message restarts the session.
                     if time.monotonic() - started >= self.away_seconds:
                         raise
                 else:
