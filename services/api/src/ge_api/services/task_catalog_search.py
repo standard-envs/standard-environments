@@ -22,7 +22,7 @@ from ge_api.services.dataset_filters import (
     taxonomy_match,
 )
 from ge_api.services.run_admission import admitted_by_columns, run_readiness
-from ge_api.services.run_visibility import task_graded_trial_count
+from ge_api.services.run_visibility import task_graded_counts
 from ge_core.models.task import TaskVisibility
 from ge_core.task_taxonomy import TAXONOMY_REGISTRY, TaxonomyAxis
 
@@ -217,12 +217,10 @@ async def search_catalog(
 ) -> CatalogPage:
     """A page in the order *seed* gives, so one page is a fair sample of its matches."""
     by_benchmark, picked = await _hits(session, filters, seed, limit, offset)
-    found = await session.execute(
-        sa.select(Task, task_graded_trial_count(None)).where(Task.task_id.in_(picked))
-    )
-    read = {task.task_id: (task, graded) for task, graded in found.tuples()}
-    matched = [read[task_id] for task_id in picked if task_id in read]
-    tasks = [task for task, _ in matched]
+    found = await session.scalars(sa.select(Task).where(Task.task_id.in_(picked)))
+    read = {task.task_id: task for task in found}
+    tasks = [read[task_id] for task_id in picked if task_id in read]
+    graded = await task_graded_counts(session, None, tasks)
     labels = await _labels(session, [task.task_id for task in tasks])
     readiness = await run_readiness(session, tasks)
     return CatalogPage(
@@ -231,10 +229,10 @@ async def search_catalog(
                 task=task,
                 benchmark=picked[task.task_id],
                 labels=labels.get(task.task_id, {}),
-                graded_trial_count=graded,
+                graded_trial_count=graded.get((task.org, task.name), (0, 0))[1],
                 readiness=readiness[task.task_id],
             )
-            for task, graded in matched
+            for task in tasks
         ),
         total=sum(by_benchmark.values()),
         by_benchmark=by_benchmark,

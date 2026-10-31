@@ -109,7 +109,7 @@ benchmark, and its forks take the next name (`-fork-2`), since the earlier forks
 - A chat message creates a private benchmark and its forks only after the user says in words that
   the list is what they want; any other reply gets a revised list. There is no confirm button.
 - The list shows first, even when the first message is a complete brief.
-- A build writes the last shown list exactly; any change needs a new list and another go.
+- A build writes the last shown list exactly; any change needs a new list and another confirmation.
 - The agent picks public catalog tasks only, for admins too.
 - A task failing admission is never picked. A task naming a required key is picked only after the user
   accepts that, which the skill asks and no server check enforces.
