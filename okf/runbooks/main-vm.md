@@ -609,7 +609,8 @@ retained native/ATIF artifacts; green image builds do not prove callback reachab
   code, Google or GitHub and arrives as a contributor.
 - A gcpbatch trial launched from the hosted UI is graded; the docker lane shows the
   allowlist reason.
-- Cloud Logging shows entries labelled `api`, `web`, `worker`, `score-worker` and `identity-sync`.
+- Cloud Logging shows entries labelled `api`, `web`, `worker`, `score-worker`, `finish-worker` and
+  `identity-sync`.
 - The API's startup log has no `capability off:` line, and an admin's
   `GET /health/capabilities` lists nothing `off` (below).
 
@@ -683,10 +684,10 @@ Unix-socket URL requires that socket on this host.
 ## Host state: none (2026-10-05)
 
 No control-plane container binds a host data path. `compose.yaml` gives `api`, `worker`,
-`score-worker` and `identity-sync` one `tmpfs` at `/run/ge` (512 MiB cap, mode 0700, uid 65532) and sets
+`score-worker`, `finish-worker` and `identity-sync` one `tmpfs` at `/run/ge` (512 MiB cap, mode 0700, uid 65532) and sets
 `GE_DATA_DIR=/run/ge` in the same file, so every data-dir path points there and a file a
 process writes is in memory and is gone with the container. The secret does not carry
-`GE_DATA_DIR`; a value left in it is overridden by the compose file. Each of the four
+`GE_DATA_DIR`; a value left in it is overridden by the compose file. Each of the five
 runs with a read-only root filesystem, so a write anywhere else fails instead of landing
 in the container layer on the boot disk, and `TMPDIR=/run/ge` sends a library's temp
 files (an upload's spool, for one) to the same folder. The static guard
@@ -700,7 +701,9 @@ The worker serves the shared, control and import queues (`GE_WORKER_SERVES`, set
 compose file's worker service, not the secret), never a host queue, so it makes no host-queue
 marker and no lock file; the database lease refuses a second control worker. The
 `score-worker` container serves only the score queue, so a retry's rescoring has its own
-process (`okf/runbooks/worker-loop.md`). All of it arrives with the
+process (`okf/runbooks/worker-loop.md`). The `finish-worker` container serves only the finish
+queue, so walking a large run tree stalls no workflow task. While it is down, finished jobs
+wait as running on that queue and nothing is lost. All of it arrives with the
 compose file: after an apply puts it in the VM's metadata, the boot
 script rerun recreates the containers with the folder and the setting at once.
 

@@ -77,6 +77,14 @@ def lane(environment: str) -> LaneSpec:
         raise KeyError(f"no lane is registered for {environment!r}") from None
 
 
+def finish_queue_for(environment: str, temporal: TemporalSettings) -> str | None:
+    """Where a job's finishing steps run: apart for a shared lane, and None for a host
+    lane, whose run tree only its own host's queue can read."""
+    if lane(environment).queue_scope is QueueScope.SHARED:
+        return temporal.finish_task_queue
+    return None
+
+
 def task_queue_for(
     environment: str, temporal: TemporalSettings, host_queue: str | None
 ) -> str:

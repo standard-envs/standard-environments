@@ -18,6 +18,7 @@ from ge_core.config import Settings, TemporalSettings
         "dataset_task_queue",
         "import_task_queue",
         "score_task_queue",
+        "finish_task_queue",
     ],
 )
 def test_signing_queue_refuses_every_explicit_activity_collision(queue):

@@ -42,6 +42,7 @@ async def test_cancel_cannot_wait_on_its_own_job_lock(case, runtime):
         RunStatus.FAILED if runtime is RuntimeState.INACTIVE else RunStatus.RUNNING
     )
     await asyncio.wait_for(case.service.cancel(case.job_id, "old-owner"), timeout=2)
+    await asyncio.wait_for(case.service.terminalize(case.job_id, "old-owner"), 2)
     row = await job_row(case)
     assert row.status is (
         RunStatus.FAILED if runtime is RuntimeState.INACTIVE else RunStatus.CANCELLED
@@ -219,6 +220,7 @@ async def test_cancel_rotation_is_durable_before_native_channel_disposal(
 
     case.runner.release_auth_rotation = release_after_commit
     await asyncio.wait_for(case.service.cancel(case.job_id, "old-owner"), 3)
+    await asyncio.wait_for(case.service.terminalize(case.job_id, "old-owner"), 3)
     row = await job_row(case)
     assert observed and observed[0] == case.job_id
     assert case.runner.discarded == [case.job_id]

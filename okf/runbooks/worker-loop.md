@@ -373,11 +373,12 @@ entrypoint reads settings from the environment, not `--concurrency` or
 uv run python -m ge_worker.main
 ```
 
-It serves the task queues in `GE_WORKER_SERVES` (default all five: `ge-runs.<deployment>`,
+It serves the task queues in `GE_WORKER_SERVES` (default all six: `ge-runs.<deployment>`,
 `ge-runs-local-<id>` named by `<runner_work_dir>/.host-queue-id`, `ge-runs-control.<deployment>`,
-`ge-repo-imports.<deployment>`, `ge-scores.<deployment>`; the hosted VM's `worker` serves
-`["shared","control","imports"]`, so it makes no marker and no work dir, and its `score-worker` serves
-`["scores"]` and builds no runner services). Each scope is its own Temporal worker with its own activity slots: repository imports run
+`ge-repo-imports.<deployment>`, `ge-scores.<deployment>`, `ge-finish.<deployment>`; the hosted VM's
+`worker` serves `["shared","control","imports"]`, so it makes no marker and no work dir, its
+`score-worker` serves `["scores"]` and builds no runner services, and its `finish-worker` serves
+`["finish"]`, which runs only `job_terminalize`). Each scope is its own Temporal worker with its own activity slots: repository imports run
 on the `imports` worker, capped at `GE_WORKER_MAX_CONCURRENT_IMPORTS` (default 100, raised as imports grow),
 so they never take the control worker's slots (TM-29). Settings refuse an import queue that equals the run, control, host or dataset queue, before and after the deployment suffix. The control worker still registers the import
 workflow, so an import started there before the split finishes. All of it runs on `GE_TEMPORAL__ENDPOINT` and

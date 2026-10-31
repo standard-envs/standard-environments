@@ -2192,6 +2192,8 @@ async def test_missing_success_result_is_bounded_without_relaunch(
 async def test_tick_attempts_a_deferred_cancellation_only_once(
     session, users, worker_settings
 ) -> None:
+    """A run whose ingest fails spends one attempt and is not launched again."""
+
     class CompletedRunner(FakeRunner):
         async def runtime_state(self, job_id: UUID) -> RuntimeState:
             return RuntimeState.INACTIVE
@@ -2209,7 +2211,7 @@ async def test_tick_attempts_a_deferred_cancellation_only_once(
 
     touched = await drive(service)
 
-    assert touched == 1
+    assert touched == 2  # The cancel stops at the proof; terminalize then tries once.
     assert job.status is RunStatus.RUNNING
     assert job.terminalization_attempts == 1
     assert len(runner.submissions) == 1
@@ -2378,7 +2380,8 @@ output.mkdir(parents=True, exist_ok=True)
             raise AssertionError("supervisor did not finish the fast Harbor run")
         await asyncio.sleep(0.01)
 
-    await drive(service)
+    await drive(service)  # recovery stops at the proof
+    await drive(service)  # terminalize
     await session.refresh(job)
 
     assert job.status is RunStatus.SUCCEEDED
@@ -5084,7 +5087,8 @@ async def test_a_rollback_inside_one_poll_does_not_break_the_rest_of_the_tick(
     polled: list[UUID] = []
     real_poll = service.poll
 
-    async def poll_with_a_rollback(poll_session, job):
+    async def poll_with_a_rollback(poll_session, job, *, finish=True):
+        """Roll back the first job's poll; pass the others to the real one."""
         job_id = job.job_id  # read before the rollback, as production does
         polled.append(job_id)
         if job_id == first_id:
@@ -5093,7 +5097,7 @@ async def test_a_rollback_inside_one_poll_does_not_break_the_rest_of_the_tick(
             await poll_session.flush()
             await poll_session.rollback()
             return PollOutcome(job_id=job_id, status=RunStatus.RUNNING)
-        return await real_poll(poll_session, job)
+        return await real_poll(poll_session, job, finish=finish)
 
     monkeypatch.setattr(service, "poll", poll_with_a_rollback)
 
