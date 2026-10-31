@@ -1,12 +1,12 @@
 import { act, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
-import { ZeroReadProvider, useInvalidateZeroReadClient, useZeroAnalysisFiles, useZeroBoardParts, useZeroCampaignTasks, useZeroReadClient, useZeroTaskDisplay, useZeroTrialDisplay } from "./zero-reads";
+import { ZeroReadProvider, useInvalidateZeroReadClient, useZeroAnalysisFiles, useZeroBoardParts, useZeroCampaignCards, useZeroCampaignTasks, useZeroReadClient, useZeroTaskDisplay, useZeroTrialDisplay } from "./zero-reads";
 
 const sync = vi.hoisted(() => ({ userId: "alice", options: [] as Record<string, unknown>[], close: vi.fn(), connect: vi.fn(), listeners: [] as ((...args: unknown[]) => void)[], queries: [] as unknown[], unsubscribe: vi.fn(), destroy: vi.fn() }));
 vi.mock("@/lib/identity", () => ({ useIdentity: () => ({ identity: { userId: sync.userId } }) }));
 vi.mock("../../../services/zero/src/schema", () => ({ schema: {} }));
-vi.mock("../../../services/zero/src/queries", () => ({ ANALYSIS_FILE_PAGE: 2, queries: { campaigns: { tasks: vi.fn((args) => args) }, analyses: { files: vi.fn((args) => args) }, analyzeBoards: { parts: vi.fn((args) => args) }, tasks: { display: vi.fn((args) => args) }, trials: { display: vi.fn((args) => args) } } }));
+vi.mock("../../../services/zero/src/queries", () => ({ ANALYSIS_FILE_PAGE: 2, queries: { campaigns: { tasks: vi.fn((args) => args), viewport: vi.fn((args) => args) }, analyses: { files: vi.fn((args) => args) }, analyzeBoards: { parts: vi.fn((args) => args) }, tasks: { display: vi.fn((args) => args) }, trials: { display: vi.fn((args) => args) } } }));
 vi.mock("@rocicorp/zero", () => ({
   Zero: class {
     connection = { connect: sync.connect };
@@ -193,6 +193,21 @@ it("returns a campaign's tiles once they arrive complete, and a revocation when 
   expect(screen.getByTestId("tiles")).toHaveTextContent("0:finished,1:running");
   act(() => sync.listeners[0]([], "complete"));
   expect(screen.getByTestId("tiles")).toHaveTextContent("revoked");
+});
+
+it("asks for the campaign cards on screen by id", async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt", expires_at: 9999999999 })));
+  /** Show which cards the hook returned. */
+  function Probe() {
+    const cards = useZeroCampaignCards(["c1", "c2"], true);
+    return <span data-testid="cards">{Array.isArray(cards) ? cards.map((card) => card.campaignId).join(",") : "pending"}</span>;
+  }
+  render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
+  await waitFor(() => expect(sync.listeners).toHaveLength(1));
+  expect(sync.queries[0]).toEqual({ campaignIds: ["c1", "c2"] });
+  act(() => sync.listeners[0]([{ campaignId: "c1" }], "complete"));
+  expect(screen.getByTestId("cards")).toHaveTextContent("c1");
 });
 
 it("reopens later file pages when an earlier page's last path moves", async () => {

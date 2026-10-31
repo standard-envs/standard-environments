@@ -516,3 +516,18 @@ def test_the_pin_keeps_gpus_for_a_labelled_sidecar(tmp_path) -> None:
     assert world["deploy"]["resources"]["reservations"]["devices"] == [
         {"driver": "nvidia", "count": 1, "capabilities": ["gpu"]}
     ]
+
+
+def test_the_pin_leaves_dependency_folders_out_of_directory_artifacts() -> None:
+    """80,148 of nestjs's 82,156 stored files were `node_modules`, and walking them
+    pinned the worker; fail on the pin move instead of on the next large tree."""
+    from harbor.models.task.artifacts import DEPENDENCY_FOLDERS
+    from harbor.models.task.config import ArtifactConfig, TaskOS
+    from harbor.trial.artifact_handler import ArtifactHandler
+
+    exclude = ArtifactHandler._collection_exclude(
+        ArtifactConfig(source="/app"), "/logs/artifacts", TaskOS.LINUX
+    )
+
+    assert "node_modules" in DEPENDENCY_FOLDERS
+    assert set(exclude) == set(DEPENDENCY_FOLDERS)

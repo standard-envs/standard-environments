@@ -1,0 +1,63 @@
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/harbor-pin-dependency-exclude"
+  at: "2026-10-31T17:55:05Z"
+  kind: reread
+  status: pass
+  method: "Read the new pin-move section and the new first paragraph of Where run files live against harbor-patches PR 68 (artifact_handler.py, base.py, artifacts.py) and the nestjs and preact task files; the rest of each note was not re-read."
+  details: "Dependency folders (2026-10-31): the pin moves to 4402459d, and a run's stored tree leaves out node_modules and Python caches on every lane."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/harbor-pin-dependency-exclude"
+  at: "2026-10-31T17:55:05Z"
+  kind: reread
+  status: pass
+  method: "Read the new pin-move section and the new first paragraph of Where run files live against harbor-patches PR 68 (artifact_handler.py, base.py, artifacts.py) and the nestjs and preact task files; the rest of each note was not re-read."
+  details: "Dependency folders (2026-10-31): the pin moves to 4402459d, and a run's stored tree leaves out node_modules and Python caches on every lane."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/harbor-pin-dependency-exclude"
+  at: "2026-10-31T17:55:06Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for run-tree storage and for the Harbor lock line; none describes which files a directory artifact keeps. Notes were not read in full."
+  details: "Dependency only: uv.lock moves the Harbor commit, and run-submission.md gains a paragraph on stored files."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/harbor-pin-dependency-exclude"
+  at: "2026-10-31T17:55:06Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for run-tree storage and for the Harbor lock line; none describes which files a directory artifact keeps. Notes were not read in full."
+  details: "Dependency only: uv.lock moves the Harbor commit, and run-submission.md gains a paragraph on stored files."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/harbor-pin-dependency-exclude"
+  at: "2026-10-31T17:55:06Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for run-tree storage and for the Harbor lock line; none describes which files a directory artifact keeps. Notes were not read in full."
+  details: "Dependency only: uv.lock moves the Harbor commit, and run-submission.md gains a paragraph on stored files."
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "claude/harbor-pin-dependency-exclude"
+  at: "2026-10-31T17:55:06Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for run-tree storage and for the Harbor lock line; none describes which files a directory artifact keeps. Notes were not read in full."
+  details: "Dependency only: uv.lock moves the Harbor commit, and run-submission.md gains a paragraph on stored files."
+- note: "okf/research/aikido-2026-10-23.md"
+  by: "claude/harbor-pin-dependency-exclude"
+  at: "2026-10-31T17:55:06Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for run-tree storage and for the Harbor lock line; none describes which files a directory artifact keeps. Notes were not read in full."
+  details: "Dependency only: uv.lock moves the Harbor commit, and run-submission.md gains a paragraph on stored files."
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "claude/harbor-pin-dependency-exclude"
+  at: "2026-10-31T17:55:06Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for run-tree storage and for the Harbor lock line; none describes which files a directory artifact keeps. Notes were not read in full."
+  details: "Dependency only: uv.lock moves the Harbor commit, and run-submission.md gains a paragraph on stored files."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/harbor-pin-dependency-exclude"
+  at: "2026-10-31T17:55:06Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for run-tree storage and for the Harbor lock line; none describes which files a directory artifact keeps. Notes were not read in full."
+  details: "Dependency only: uv.lock moves the Harbor commit, and run-submission.md gains a paragraph on stored files."

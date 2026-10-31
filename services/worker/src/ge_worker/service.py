@@ -212,7 +212,7 @@ from ge_core.harbor.regrade_policy import (
 )
 from ge_core.harbor.task_env import required_host_vars
 from ge_core.harbor.trajectory_metrics import retained_cache_writes
-from ge_core.lanes import RUNNER_IMAGE_LANES, VM_LANES
+from ge_core.lanes import RUNNER_IMAGE_LANES, VM_LANES, finish_queue_for
 from ge_core.layer_manifest import LayerManifestError
 from ge_core.live.watcher import TrialWatcher
 from ge_core.live_trajectory import LiveStreamState
@@ -320,7 +320,7 @@ from ge_worker.studio_admission import (
     studio_admission_for_tick,
 )
 from ge_worker.task_qa import session_revoked
-from ge_worker.workflows.payloads import JobLook
+from ge_worker.workflows.payloads import JobLook, Phase
 
 #: Prefix of a `last_error` written by a failed status poll; cleared on recovery.
 STATUS_CHECK_ERROR = "status check failed: "
@@ -690,6 +690,9 @@ class JobService:
         self._image_publish_client: TemporalDatasetWorkflowClient | None = None
         configure_runner_publications(services)
         self._preview_tasks: dict[UUID, asyncio.Task[None]] = {}
+        # Review note: `job_terminalize` runs in another process, so it never clears
+        # this map; `_sweep_live_previews` does within 30 s, because compose gives the
+        # worker that polls the `control` scope too (`GE_WORKER_SERVES`).
         self._preview_outputs: dict[UUID, Path] = {}
         self._retiring_previews: set[UUID] = set()
         #: 233c-2 review finding 1: one background build at a time, tracked so
@@ -3522,7 +3525,7 @@ class JobService:
             external_ref=durable.external_ref,
             output_dir=str(durable.output_dir) if durable.output_dir else None,
         )
-        await self.poll(session, job)
+        await self.poll(session, job, finish=False)
         return True
 
     async def _read_valid_durable_handle(
@@ -3551,9 +3554,10 @@ class JobService:
         return durable.model_copy(update={"external_ref": external_ref.strip()}), False
 
     async def _finish_cancellation(
-        self, session: AsyncSession, job: JobSubmission
+        self, session: AsyncSession, job: JobSubmission, *, finish: bool = False
     ) -> PollOutcome:
-        """Prove shutdown, destroy credentials, and terminalize a request."""
+        """Prove shutdown, destroy credentials, and terminalize a request; a run that
+        ended stops at its proof for `job_terminalize` unless *finish* ingests here."""
         handle = RunHandle(
             job_id=job.job_id,
             status=RunStatus.RUNNING,
@@ -3562,8 +3566,12 @@ class JobService:
             started_at=job.started_at,
         )
         if job.terminal_status is not None:
-            return await self._claim_and_finish_observed_terminal(
-                session, job, handle, _terminal_handle_from_row(job, handle)
+            return await self._end_observed_terminal(
+                session,
+                job,
+                handle,
+                _terminal_handle_from_row(job, handle),
+                finish=finish,
             )
         runtime_state = await self._runtime_state(job)
         if runtime_state is RuntimeState.UNKNOWN:
@@ -3629,8 +3637,8 @@ class JobService:
                         "cancellation deferred; inactive runtime has no terminal result"
                     ),
                 )
-            return await self._claim_and_finish_observed_terminal(
-                session, job, rehydrated or handle, current
+            return await self._end_observed_terminal(
+                session, job, rehydrated or handle, current, finish=finish
             )
 
         # An external handle, or a probe that found a residual runtime before
@@ -3654,8 +3662,8 @@ class JobService:
                 RunStatus.FAILED,
                 RunStatus.CANCELLED,
             ):
-                return await self._claim_and_finish_observed_terminal(
-                    session, job, handle, cancelled
+                return await self._end_observed_terminal(
+                    session, job, handle, cancelled, finish=finish
                 )
             if cancelled.status is not RunStatus.CANCELLED:
                 await session.flush()
@@ -4559,16 +4567,39 @@ class JobService:
     ) -> PollOutcome:
         """Commit terminal proof, then own its result processing under this run."""
         run_id = job.workflow_run_id
-        if job.terminal_status is None:
-            job.terminal_status = current.status
-            job.terminal_error = current.error
-            _checkpoint_runner_classification(job, current)
-            await session.commit()
+        await self._commit_terminal_proof(session, job, current)
         claimed = await self._relock_owned(session, job.job_id, run_id)
         if claimed is None:
             return PollOutcome(job_id=job.job_id, status=RunStatus.RUNNING)
         remembered = _terminal_handle_from_row(claimed, current)
         return await self._finish_terminal(session, claimed, handle, remembered)
+
+    async def _end_observed_terminal(
+        self,
+        session: AsyncSession,
+        job: JobSubmission,
+        handle: RunHandle,
+        current: RunHandle,
+        *,
+        finish: bool,
+    ) -> PollOutcome:
+        """Finish a run that ended, or stop at its proof for `job_terminalize`."""
+        if finish:
+            return await self._claim_and_finish_observed_terminal(
+                session, job, handle, current
+            )
+        await self._commit_terminal_proof(session, job, current)
+        return PollOutcome(job_id=job.job_id, status=RunStatus.RUNNING)
+
+    async def _commit_terminal_proof(
+        self, session: AsyncSession, job: JobSubmission, current: RunHandle
+    ) -> None:
+        """Record Harbor's terminal observation once, before any result work."""
+        if job.terminal_status is None:
+            job.terminal_status = current.status
+            job.terminal_error = current.error
+            _checkpoint_runner_classification(job, current)
+            await session.commit()
 
     def _terminalization_limit(self, job: JobSubmission) -> int:
         """Creation result processing uses the worker bound without reopening launch."""
@@ -5098,7 +5129,9 @@ class JobService:
         ):
             raise store.StaleRun(f"job {job.job_id} lost its preparation checkpoint")
 
-    async def poll(self, session: AsyncSession, job: JobSubmission) -> PollOutcome:
+    async def poll(
+        self, session: AsyncSession, job: JobSubmission, *, finish: bool = True
+    ) -> PollOutcome:
         """Ask Harbor how a job is doing, and finish it if it has.
 
         The handle is rebuilt from database columns rather than held in memory,
@@ -5106,7 +5139,7 @@ class JobService:
         in-process state to lose.
         """
         if job.cancel_requested_at is not None:
-            outcome = await self._finish_cancellation(session, job)
+            outcome = await self._finish_cancellation(session, job, finish=finish)
             self._retire_live_if_terminal(job, outcome)
             return outcome
 
@@ -5219,8 +5252,8 @@ class JobService:
         # Commit Harbor's terminal observation before collect/ingest. A crash
         # at any later instruction is now a bookkeeping retry, never a lease
         # reclaim that can submit a second paid run.
-        outcome = await self._claim_and_finish_observed_terminal(
-            session, job, handle, current
+        outcome = await self._end_observed_terminal(
+            session, job, handle, current, finish=finish
         )
         self._retire_live_if_terminal(job, outcome)
         return outcome
@@ -5466,7 +5499,15 @@ class JobService:
                     row.runner_image_error = None
                 row.wait_reason = "runner_image"
                 await session.commit()
-            return phase_of(row, datetime.now(UTC))
+            state = phase_of(row, datetime.now(UTC))
+            if row is None or state.phase is not Phase.TERMINALIZE:
+                return state
+            return replace(
+                state,
+                finish_queue=finish_queue_for(
+                    row.environment, self._services.settings.job_temporal
+                ),
+            )
 
     async def mark_waiting(self, job_id: UUID, run_id: str) -> None:
         """A PENDING row with nothing left to prepare now waits for capacity."""
@@ -5666,9 +5707,9 @@ class JobService:
         woken: list[UUID] | None = None,
     ) -> bool:
         """One status look at a launched runtime; True while it is still running.
-        With *arm*, records its next deadline and capacity hold; rows to wake go to
-        *woken*."""
-        running, handle = await self._poll_once(job_id, run_id)
+        With *arm*, records its next deadline and capacity hold, rows to wake go to
+        *woken*, and a finished run is left to `job_terminalize`."""
+        running, handle = await self._poll_once(job_id, run_id, finish=not arm)
         if running and arm:
             await self._arm_poll(job_id, run_id, handle, woken)
         return running
@@ -5971,7 +6012,7 @@ class JobService:
         return due
 
     async def _poll_once(
-        self, job_id: UUID, run_id: str
+        self, job_id: UUID, run_id: str, *, finish: bool = True
     ) -> tuple[bool, RunHandle | None]:
         """The status look itself, in the owner's fenced session."""
         async with self._owned_session(job_id, run_id) as session:
@@ -5985,7 +6026,7 @@ class JobService:
                 or row.cancel_requested_at is not None
             ):
                 return False, None
-            outcome = await self.poll(session, row)
+            outcome = await self.poll(session, row, finish=finish)
             # Polling may ingest, remove credentials, and acknowledge a
             # terminal job: its own durable boundary.
             await session.commit()
@@ -6035,7 +6076,8 @@ class JobService:
             await session.commit()
 
     async def cancel(self, job_id: UUID, run_id: str) -> None:
-        """Prove shutdown, destroy credentials, and terminalize a request."""
+        """Prove shutdown and destroy credentials; a run that ended waits at its proof
+        for `job_terminalize`, because this step runs beside the workflows."""
         async with self._owned_session(job_id, run_id) as session:
             job = await self._relock_owned(session, job_id, run_id)
             if (

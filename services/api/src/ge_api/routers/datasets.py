@@ -780,7 +780,7 @@ async def _group_call[T](
 @router.get(
     "/{dataset_id}/leaderboard/groups", response_model=DatasetLeaderboardGroupsRead
 )
-async def read_leaderboard_groups(
+async def read_dataset_leaderboard_groups(
     principal: CurrentUser, session: DbSession, dataset_id: UUID
 ) -> DatasetLeaderboardGroupsRead:
     """The dataset's public groups and this viewer's own custom groups, with choices."""
@@ -817,7 +817,7 @@ async def create_leaderboard_group(
     "/{dataset_id}/leaderboard/groups/preview",
     response_model=BenchmarkLeaderboardPage,
 )
-async def preview_leaderboard_group(
+async def preview_dataset_leaderboard_group(
     principal: CurrentUser,
     session: DbSession,
     dataset_id: UUID,

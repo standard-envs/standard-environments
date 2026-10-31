@@ -83,6 +83,27 @@ export function judgeSelectionEnvironment(
   );
 }
 
+/** The pick a stored judge environment means, the inverse of `judgeEnvironment`. */
+export function judgePickFromEnvironment(
+  env: Readonly<Record<string, string>>,
+  judgeSources: readonly JudgeSourceCatalog[],
+): { backend: string; model: string; effort: string } | null {
+  const judge = env.REWARDKIT_JUDGE;
+  if (!judge) return null;
+  // One prefix can start another, as `openai` does `openai/cheaperinference`.
+  const routed = judgeSources
+    .filter((source) => source.judgeRoutePrefix && judge.startsWith(`${source.judgeRoutePrefix}/`))
+    .sort((a, b) => b.judgeRoutePrefix!.length - a.judgeRoutePrefix!.length)[0];
+  if (routed) {
+    return { backend: routed.id, model: judge.slice(routed.judgeRoutePrefix!.length + 1), effort: "" };
+  }
+  return {
+    backend: judge,
+    model: env.REWARDKIT_MODEL ?? "",
+    effort: env.AGY_MODEL_EFFORT ?? env.CODEX_MODEL_EFFORT ?? "",
+  };
+}
+
 export function judgeConfigurationRefusal(
   judgeSources: readonly JudgeSourceCatalog[],
   backend: string,

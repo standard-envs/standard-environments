@@ -319,7 +319,7 @@ async def _claim(
     session: AsyncSession, join: _Join, principal: Principal
 ) -> list[tuple[UUID, int]]:
     """Claim the open tasks of the range in benchmark order, up to one launch's worth.
-    An overlapping join waits on the key, then finds the row no longer open."""
+    Rows lost to an overlapping join are replaced, so a short claim means none left."""
     await _hold_open(session, join)
     display_name = await session.scalar(
         sa.select(User.display_name).where(User.user_id == principal.user_id)
@@ -354,30 +354,38 @@ async def _claim(
             ~taken,
         )
         .order_by(CanonicalDatasetTask.ordinal)
-        .limit(RUN_GROUP_SUBSET_LIMIT)
     )
-    statement = insert(CampaignTask).from_select(list(fields), open_tasks)
-    rows = await session.execute(
-        statement.on_conflict_do_update(
-            index_elements=[CampaignTask.campaign_id, CampaignTask.task_id],
-            set_={
-                **{
-                    name: statement.excluded[name]
-                    for name in (
-                        "state",
-                        "contributor_user_id",
-                        "contributor_ref",
-                        "contributor_label",
-                        "join_key",
-                        "claimed_at",
-                    )
+    tasks: list[tuple[UUID, int]] = []
+    # An overlapping join waits on the key, then finds the row no longer open. The next
+    # statement sees its commit, so this ends with a full launch or nothing open.
+    while len(tasks) < RUN_GROUP_SUBSET_LIMIT and await session.scalar(
+        sa.select(open_tasks.exists())
+    ):
+        statement = insert(CampaignTask).from_select(
+            list(fields), open_tasks.limit(RUN_GROUP_SUBSET_LIMIT - len(tasks))
+        )
+        rows = await session.execute(
+            statement.on_conflict_do_update(
+                index_elements=[CampaignTask.campaign_id, CampaignTask.task_id],
+                set_={
+                    **{
+                        name: statement.excluded[name]
+                        for name in (
+                            "state",
+                            "contributor_user_id",
+                            "contributor_ref",
+                            "contributor_label",
+                            "join_key",
+                            "claimed_at",
+                        )
+                    },
+                    "updated_at": now,
                 },
-                "updated_at": now,
-            },
-            where=CampaignTask.state == "open",
-        ).returning(CampaignTask.task_id, CampaignTask.ordinal)
-    )
-    return sorted(((task_id, ordinal) for task_id, ordinal in rows), key=lambda r: r[1])
+                where=CampaignTask.state == "open",
+            ).returning(CampaignTask.task_id, CampaignTask.ordinal)
+        )
+        tasks.extend((task_id, ordinal) for task_id, ordinal in rows)
+    return sorted(tasks, key=lambda r: r[1])
 
 
 async def _open_count(session: AsyncSession, join: _Join) -> int:

@@ -887,6 +887,8 @@ export interface CorpusTask {
   readonly runReadiness?: RunReadiness;
   /** Who may read this version; absent where a caller's rows do not carry it. */
   readonly visibility?: z.infer<typeof taskReadWireSchema>["visibility"];
+  /** The published benchmark a fork's lineage leads to; absent on anything else. */
+  readonly sourceBenchmark?: string | null;
 }
 
 /** Whether a task version may run, and why not when it may not. */
@@ -937,6 +939,7 @@ export function corpusTaskFromWire(
     primaryCapabilityKey:
       wire.capabilities.find((term) => term.primary)?.key ?? null,
     visibility: wire.visibility,
+    sourceBenchmark: wire.source_benchmark ?? null,
     ...(wire.run_readiness
       ? {
           runReadiness: {
