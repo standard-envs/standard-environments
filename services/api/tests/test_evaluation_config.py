@@ -1058,7 +1058,8 @@ def test_direct_cli_identity_uses_the_provider_registry() -> None:
     assert projected[0]["model_name"] == "gemini-3.8-flash-high"
 
 
-def test_funding_source_changes_configuration_identity() -> None:
+def test_funding_source_is_recorded_but_is_not_the_round_identity() -> None:
+    """The document keeps who paid, and an API key and a sign-in share one digest."""
     trial = payload()
 
     oauth = evaluation_config(trial, credential_source=CredentialSource.BYO_OAUTH)
@@ -1067,7 +1068,7 @@ def test_funding_source_changes_configuration_identity() -> None:
     assert oauth is not None and api_key is not None
     assert oauth[0]["credential_source"] == "byo_oauth"
     assert api_key[0]["credential_source"] == "byo_api_key"
-    assert oauth[1] != api_key[1]
+    assert oauth[1] == api_key[1]
 
 
 def test_unknown_funding_source_leaves_configuration_unresolved() -> None:
@@ -1782,15 +1783,18 @@ def test_a_trial_stored_under_its_alias_is_named_by_its_endpoint_model(
     assert alias not in json.dumps(named[0])
 
 
-def test_the_round_identity_ignores_the_judge_and_nothing_else() -> None:
-    """A round finishes under another judge; every model key still splits rounds."""
+def test_the_round_identity_ignores_the_judge_and_the_credential_route() -> None:
+    """A round finishes under another judge or on another credential route; every
+    model key still splits rounds."""
     projected = resolved_config(payload())
     assert projected is not None
     document, digest = projected
     other_judge = {**document, "judge": {"backend": "claude-code", "model": "x"}}
+    other_route = {**document, "credential_source": "byo_oauth"}
 
     assert round_identity_digest(other_judge) == digest
-    for key in document.keys() - {"judge"}:
+    assert round_identity_digest(other_route) == digest
+    for key in document.keys() - {"judge", "credential_source"}:
         changed = {**document, key: "changed"}
         assert round_identity_digest(changed) != digest, key
 

@@ -293,7 +293,10 @@ async def _score(
     include_runtime: bool = False,
     judge_model: str = "task_default",
     judge_source: CredentialSource = CredentialSource.PLATFORM,
+    route: CredentialSource = CredentialSource.PLATFORM,
 ) -> Trial:
+    """Record one graded trial of `job` on `task`; `route` is the agent's credential
+    route, kept on the stored document and left out of the round's digest."""
     session.add(
         Job(
             job_id=job.job_id,
@@ -311,7 +314,7 @@ async def _score(
             "harness_version": config_version,
             "reasoning_effort": "high",
             "agent_options": {"reasoning_effort": "high"},
-            "credential_source": CredentialSource.PLATFORM.value,
+            "credential_source": route.value,
             "environment": {"type": "docker", "source_build": False},
             "judge": {
                 "backend": "task_default",
@@ -1682,6 +1685,61 @@ async def test_a_round_graded_by_two_judges_is_one_complete_round(
     ] == [("task_default", 2), ("larger-judge", 1)]
 
 
+async def test_one_setup_on_two_credential_routes_is_one_round(
+    client, session, two_publications
+) -> None:
+    """An API key and a sign-in of one setup fill one round: progress names no single
+    route, and the last task completes one row."""
+    dataset = two_publications["alpha"]
+    memberships = list(
+        await session.scalars(
+            sa.select(CanonicalDatasetTask)
+            .where(CanonicalDatasetTask.dataset_id == dataset)
+            .order_by(CanonicalDatasetTask.ordinal)
+        )
+    )
+    tasks = [await session.get(Task, member.task_id) for member in memberships]
+    routes = (
+        CredentialSource.BYO_API_KEY,
+        CredentialSource.BYO_OAUTH,
+        CredentialSource.BYO_API_KEY,
+    )
+    url = f"/datasets/{dataset}/leaderboard"
+    for index, task in enumerate(tasks[:2]):
+        job = await _run(session, task, status=RunStatus.SUCCEEDED)
+        await _score(
+            session,
+            job,
+            task,
+            seed=f"routes-{index}",
+            config_version="1.0.0",
+            route=routes[index],
+        )
+
+    partial = (await client.get(url, headers=as_user(READER))).json()
+
+    progress = partial["nearest_incomplete_round"]
+    assert (progress["covered_task_count"], progress["task_count"]) == (2, 3)
+    assert progress["configuration"]["credential_source"] is None
+    assert partial["incomplete_round_total"] == 1
+
+    job = await _run(session, tasks[2], status=RunStatus.SUCCEEDED)
+    await _score(
+        session,
+        job,
+        tasks[2],
+        seed="routes-2",
+        config_version="1.0.0",
+        route=routes[2],
+    )
+
+    body = (await client.get(url, headers=as_user(READER))).json()
+
+    [row] = body["items"]
+    assert body["nearest_incomplete_round"] is None
+    assert row["round_number"] == 1
+
+
 async def test_one_judge_on_two_credential_routes_is_listed_once(
     client, session, two_publications
 ) -> None:
@@ -2703,11 +2761,11 @@ async def test_leaderboard_lists_a_round_with_frozen_model_parameters(
     # Nor by a digest over their text: a guessed list could be checked against it.
     assert incomplete["configuration"]["digest"] != trials[0].evaluation_config_digest
     # Its digest is over the model fields the response publishes and the run's
-    # environment; the judges are listed but are not the round's identity.
+    # environment; the judges and route are listed but are not the round's identity.
     shown = {
         k: v
         for k, v in incomplete["configuration"].items()
-        if k not in ("digest", "judges")
+        if k not in ("digest", "judges", "credential_source")
     }
     shown["environment"] = trials[0].evaluation_config["environment"]
     assert incomplete["configuration"]["digest"] == (
@@ -2728,7 +2786,6 @@ def test_rounds_differing_only_in_environment_publish_distinct_digests() -> None
         "harness_version": "0.155.0",
         "reasoning_effort": "high",
         "agent_options": {},
-        "credential_source": "byo_api_key",
         "environment": {"type": "docker", "source_build": False},
     }
     judges = [
@@ -2745,12 +2802,47 @@ def test_rounds_differing_only_in_environment_publish_distinct_digests() -> None
         **document,
         "environment": {"type": "gcpbatch", "source_build": False},
     }
+    routes = ["byo_api_key"]
 
-    first = _progress_configuration(document, "sha256:" + "1" * 64, judges)
-    second = _progress_configuration(other_lane, "sha256:" + "2" * 64, judges)
+    first = _progress_configuration(document, "sha256:" + "1" * 64, judges, routes)
+    second = _progress_configuration(other_lane, "sha256:" + "2" * 64, judges, routes)
 
     assert first.digest != second.digest
     assert "sk-SECRET-1" not in first.model_dump_json()
+
+
+def test_a_second_route_does_not_move_a_rounds_published_digest() -> None:
+    """A round's digest is its identity, so a panel opened before a second route's
+    trial landed still matches when its completion asks."""
+    from ge_api.services.dataset_leaderboard import _progress_configuration
+
+    document = {
+        "model_provider": "self-hosted",
+        "model_name": "unsloth/model",
+        "model_load_settings": {"llama_extra_args": ["--api-key", "sk-SECRET-1"]},
+        "harness": "codex",
+        "harness_version": "0.155.0",
+        "reasoning_effort": "high",
+        "agent_options": {},
+        "environment": {"type": "docker", "source_build": False},
+    }
+    judges = [
+        {
+            "judge": {
+                "backend": "task_default",
+                "model": "task_default",
+                "effort": "high",
+            },
+            "trial_count": 1,
+        }
+    ]
+    stored = "sha256:" + "1" * 64
+
+    one = _progress_configuration(document, stored, judges, ["platform"])
+    two = _progress_configuration(document, stored, judges, ["byo_oauth", "platform"])
+
+    assert (one.credential_source, two.credential_source) == ("platform", None)
+    assert one.digest == two.digest != stored
 
 
 async def test_leaderboard_ignores_unrelated_cyclic_retry_lineage(

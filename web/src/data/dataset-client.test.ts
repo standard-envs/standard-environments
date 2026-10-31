@@ -735,6 +735,52 @@ describe("fetchDatasetLeaderboard", () => {
     );
   });
 
+  it("reads a round whose trials ran on more than one credential route", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json({
+      items: [],
+      total: 0,
+      limit: 20,
+      offset: 0,
+      dataset_id: "6b1f4a2c-4a1e-4a9e-8f2b-2f0f0b6d9a11",
+      task_count: 2,
+      incomplete_round_total: 1,
+      incomplete_round_offset: 0,
+      nearest_incomplete_round: {
+        configuration: {
+          digest: DIGEST,
+          model_provider: "openai",
+          model_name: "gpt-5.5",
+          model_quantization: null,
+          harness: "codex",
+          harness_version: "1.2.3",
+          reasoning_effort: "xhigh",
+          agent_options: {},
+          credential_source: null,
+          judges: [{
+            backend: "task_default",
+            model: "task_default",
+            effort: "provider_default",
+            model_quantization: null,
+            trial_count: 1,
+          }],
+        },
+        contributors: [],
+        round_number: 1,
+        covered_task_count: 1,
+        task_count: 2,
+        latest_completed_at: "2026-09-22T10:00:00Z",
+        missing_task_total: 1,
+        missing_task_limit: 20,
+        missing_task_offset: 0,
+        missing_tasks: [],
+      },
+    })));
+
+    const page = await fetchDatasetLeaderboard("6b1f4a2c-4a1e-4a9e-8f2b-2f0f0b6d9a11");
+
+    expect(page?.nearestIncompleteRound?.configuration.credentialSource).toBeNull();
+  });
+
   it("reads every inline round from one bounded snapshot request", async () => {
     const row = (roundNumber: number) => ({
       configuration: {

@@ -7,13 +7,21 @@ import hashlib
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import aliased, selectinload
 
-from ge_api.db.tables import JobSubmission, Task, Trial, UserCredential
+from ge_api.db.tables import (
+    JobCredential,
+    JobGatewayRoute,
+    JobSubmission,
+    Task,
+    Trial,
+    UserCredential,
+)
 from ge_api.db.tables.model_routes import JobModelRoute
 from ge_api.db.tables.run_groups import (
     RunGroup,
@@ -70,8 +78,6 @@ from ge_core.ports.storage import ObjectStorage
 
 _KEY_PREFIX = "complete-round:"
 _TERMINAL = (RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED)
-#: Contributing jobs tried, newest first, before a round counts as unreplayable.
-SOURCE_JOB_LIMIT = 20
 _KIND_LABELS = {
     CredentialKind.OAUTH_SUBSCRIPTION: "subscription",
     CredentialKind.API_KEY: "API key",
@@ -162,7 +168,7 @@ async def round_completion(
             [],
             [RoundRegrade(task, trial) for task, trial in regrades.items()],
         )
-    job = await _source_job(session, progress.configuration.stored_digest)
+    job = await _source_job(session, principal, progress.configuration.stored_digest)
     run = await _replayed_launch(
         session,
         principal,
@@ -344,17 +350,36 @@ async def _round_gap(
     return progress, missing
 
 
-async def _source_job(session: AsyncSession, config_digest: str) -> JobSubmission:
-    """The newest job that produced this digest and whose launch can be replayed."""
+async def _source_job(
+    session: AsyncSession, principal: Principal, config_digest: str
+) -> JobSubmission:
+    """The newest replayable job that produced this digest: a round can hold several
+    routes, so one the caller holds comes first, then one naming no credential."""
     produced = (
         Trial.evaluation_config_digest == config_digest,
         JobSubmission.kind == HARBOR_RUN_KIND,
+    )
+    # An own-key gateway run names its key on the route, not as a job credential.
+    funded = sa.union_all(
+        sa.select(JobCredential.job_id, JobCredential.credential_id).where(
+            JobCredential.role == CredentialRole.AGENT
+        ),
+        sa.select(JobGatewayRoute.job_id, JobGatewayRoute.credential_id).where(
+            JobGatewayRoute.credential_id.is_not(None)
+        ),
+    ).subquery()
+    this_job = funded.c.job_id == JobSubmission.job_id
+    source = aliased(UserCredential)
+    held = (
+        sa.exists()
+        .where(this_job, source.credential_id == funded.c.credential_id)
+        .where(*_usable(principal, source.provider, source.kind))
     )
     jobs = (
         await session.scalars(
             sa.select(JobSubmission)
             .join(Trial, Trial.job_id == JobSubmission.job_id)
-            # A retired lane's jobs are left out here, so they never use up the limit.
+            # A retired lane's jobs are left out here: nothing can launch on one.
             .where(*produced, JobSubmission.environment.in_(LIVE_LANES))
             .options(
                 selectinload(JobSubmission.env),
@@ -365,11 +390,15 @@ async def _source_job(session: AsyncSession, config_digest: str) -> JobSubmissio
                 selectinload(JobSubmission.gateway_route),
             )
             .group_by(JobSubmission.job_id)
+            # Review finding (keep this lookup bounded) checked 2026-10-31: the largest
+            # digest has 292 jobs, read in 0.25 s warm, against 0.6 s for `_round_gap`
+            # first, and a digest grows only by finished runs. A limit here hid sources.
             .order_by(
+                held.desc(),
+                (~sa.exists().where(this_job)).desc(),
                 sa.func.max(Trial.finished_at).desc().nulls_last(),
                 JobSubmission.job_id,
             )
-            .limit(SOURCE_JOB_LIMIT)
         )
     ).all()
     for job in jobs:
@@ -476,7 +505,11 @@ async def _replayed_launch(
         gateway="litellm" if snapshot.gateway else None,
         n_attempts=1,
         credential_id=await _own_credential(
-            session, principal, credentials.get(CredentialRole.AGENT), "agent"
+            session,
+            principal,
+            credentials.get(CredentialRole.AGENT)
+            or (gateway_route.credential_id if gateway_route is not None else None),
+            "agent",
         ),
         judge_credential_id=(
             judge.credential_id
@@ -578,6 +611,21 @@ async def _subscription_cap(
     return None
 
 
+def _usable(
+    principal: Principal, provider: Any, kind: Any
+) -> tuple[sa.ColumnElement[bool], ...]:
+    """Filters for a credential of the caller's with this provider and kind that works
+    now; both may be values or columns."""
+    now = datetime.now(UTC)
+    return (
+        UserCredential.user_id == principal.user_id,
+        UserCredential.provider == provider,
+        UserCredential.kind == kind,
+        UserCredential.revoked_at.is_(None),
+        sa.or_(UserCredential.expires_at.is_(None), UserCredential.expires_at > now),
+    )
+
+
 async def _own_credential(
     session: AsyncSession,
     principal: Principal,
@@ -591,18 +639,9 @@ async def _own_credential(
     source = await session.get(UserCredential, source_id)
     if source is None:
         raise refused(f"the round's {role} credential route is unknown")
-    now = datetime.now(UTC)
     own = await session.scalar(
         sa.select(UserCredential.credential_id)
-        .where(
-            UserCredential.user_id == principal.user_id,
-            UserCredential.provider == source.provider,
-            UserCredential.kind == source.kind,
-            UserCredential.revoked_at.is_(None),
-            sa.or_(
-                UserCredential.expires_at.is_(None), UserCredential.expires_at > now
-            ),
-        )
+        .where(*_usable(principal, source.provider, source.kind))
         .order_by(
             (UserCredential.credential_id == source.credential_id).desc(),
             UserCredential.is_default.desc(),
