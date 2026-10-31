@@ -35,8 +35,8 @@ resource "google_logging_metric" "process_cpu" {
   }
   bucket_options {
     linear_buckets {
-      num_finite_buckets = 40
-      width              = 5
+      num_finite_buckets = 80
+      width              = 10
       offset             = 0
     }
   }
