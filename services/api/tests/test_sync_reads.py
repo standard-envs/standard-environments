@@ -467,15 +467,13 @@ async def test_review_events_follow_task_access_fields_only(
     await session.commit()
     await session.refresh(event)
     assert event.revision == before
-    setattr(
-        task,
-        column,
-        {
-            "visibility": TaskVisibility.SHARED,
-            "state": ReviewState.ACCEPTED,
-            "contributor_id": EDITOR,
-        }[column],
-    )
+    target = {
+        "visibility": TaskVisibility.SHARED,
+        "state": ReviewState.DRAFT,
+        "contributor_id": EDITOR,
+    }[column]
+    assert getattr(task, column) != target
+    setattr(task, column, target)
     await session.commit()
     await session.refresh(event)
     await session.refresh(control)
