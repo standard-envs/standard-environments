@@ -113,9 +113,11 @@ make tf-apply
 The batch bucket is the record of every finished run and carries no delete rule (453). A plan
 that adds a `lifecycle_rule` to `google_storage_bucket.batch` is wrong: stop and do not apply it.
 
-Each region's Cloud NAT allocates ports dynamically, 64 per VM doubling up to 4,096 (2026-10-01):
-the static 64-port default dropped agents' parallel `api.anthropic.com` connections. A plan that
-turns `enable_dynamic_port_allocation` off on `google_compute_router_nat.nat` is wrong.
+Each region's Cloud NAT allocates ports dynamically, 4,096 per VM doubling up to 65,536. The static
+64-port default dropped agents' parallel `api.anthropic.com` connections (2026-10-01), and doubling
+from 64 lagged `npm install` (2026-10-30: 78,710 drops as `OUT_OF_RESOURCES` on five VMs at 384 to
+2,043 ports, which failed its builds with `ECONNRESET`). A plan that turns
+`enable_dynamic_port_allocation` off on `google_compute_router_nat.nat` is wrong.
 
 ## Step 6: Execute End-to-End Trial and Verify Attestation
 Submit a verification trial and confirm output attestation:

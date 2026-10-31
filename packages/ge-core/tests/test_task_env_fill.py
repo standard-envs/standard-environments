@@ -15,7 +15,11 @@ from uuid import uuid4
 import pytest
 
 from ge_core.adapters.local_runner import LocalHarborRunner
-from ge_core.harbor.task_env import JUDGE_FILL_NAMES, required_host_vars
+from ge_core.harbor.task_env import (
+    JUDGE_FILL_NAMES,
+    required_host_vars,
+    user_required_vars,
+)
 from ge_core.harbor_process import _inject_channels
 from ge_core.models.credential import CredentialKind, CredentialProvider, env_for
 from ge_core.models.task_secrets import TASK_SECRET_ENV_NAMES, TASK_SECRETS
@@ -131,7 +135,9 @@ def _preflight(config: dict, task_dir: Path) -> None:
             environment=SimpleNamespace(
                 env=config.get("environment", {}).get("env", {})
             ),
-            verifier=SimpleNamespace(env=config.get("verifier", {}).get("env", {})),
+            verifier=SimpleNamespace(
+                env=config.get("verifier", {}).get("env", {}), disable=False
+            ),
         ),
         _task_configs=[SimpleNamespace(get_local_path=lambda: task_dir)],
     )
@@ -229,3 +235,26 @@ def test_the_agent_phase_passes_harbors_preflight_on_the_fills_alone(
     _inject_channels(config, *_channels(tmp_path, spec))
 
     _preflight(config, tmp_path / "task")
+
+
+@pytest.mark.parametrize(
+    "section,entry,required",
+    [
+        ("environment", 'E2B_API_KEY = "${E2B_API_KEY:-}"', ["E2B_API_KEY"]),
+        ("environment", 'E2B_API_KEY = "${E2B_API_KEY}"', ["E2B_API_KEY"]),
+        ("environment", 'E2B_API_KEY = "live-value"', []),
+        ("environment", 'E2B_API_KEY = "${E2B_API_KEY:-fallback}"', []),
+        ("environment", 'APEX_MODEL_EXTRA_ARGS = "${APEX_MODEL_EXTRA_ARGS:-}"', []),
+        ("environment", 'OPENAI_API_KEY = "${OPENAI_API_KEY:-}"', []),
+        ("environment", 'OPENAI_BASE_URL = "${OPENAI_BASE_URL:-}"', []),
+        ("verifier", 'REWARDKIT_MODEL = "${REWARDKIT_MODEL}"', []),
+        ("verifier", 'AGY_AUTH_JSON = "${AGY_AUTH_JSON}"', []),
+        ("verifier", 'GUARD_BYPASS = "${GUARD_BYPASS:-}"', []),
+        ("verifier", 'GA_JUDGE_KEY = "${HF_TOKEN}"', ["HF_TOKEN"]),
+    ],
+)
+def test_a_name_is_required_only_when_the_run_leaves_it_to_the_user(
+    section, entry, required
+):
+    """Shapes from the 2026-10-30 catalog sample: a `${VAR:-}` secret runs blank."""
+    assert user_required_vars(f"[{section}.env]\n{entry}\n") == required

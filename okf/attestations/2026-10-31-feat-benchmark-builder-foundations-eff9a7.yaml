@@ -1,0 +1,112 @@
+- note: "okf/architectures/task-qa.md"
+  by: "claude/feat-benchmark-builder-foundations"
+  at: "2026-10-31T02:01:12Z"
+  kind: reread
+  status: pass
+  method: "Read the new Conversational plugins section against task_qa.py, task_qa_sessions.py, run_plugins.py, conversation_tools.py, plugin_session.py and worker task_qa.py, and the metering line against metering.py."
+  details: "New section on the session plugin column, the manifest table, the operation registry and the order's defaults; metering line names the plugin as feature."
+- note: "okf/runbooks/dataset-image-readiness.md"
+  by: "claude/feat-benchmark-builder-foundations"
+  at: "2026-10-31T02:01:12Z"
+  kind: reread
+  status: pass
+  method: "Read the Declared limits section against task_runtime.py, task_env.py and the 2026-10-30 520-task sample in the session's scratch notes."
+  details: "New section on the declared_* columns and the required-name rule."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/feat-benchmark-builder-foundations"
+  at: "2026-10-31T02:01:13Z"
+  kind: reread
+  status: pass
+  method: "Read each changed paragraph against metering.py, usage_backfill.py and task_runtime_backfill.py. Did not re-read the rest of these notes."
+  details: "One sentence each: the conversation feature follows the plugin, and the backfill also sets the declared limits."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat-benchmark-builder-foundations"
+  at: "2026-10-31T02:01:13Z"
+  kind: reread
+  status: pass
+  method: "Read each changed paragraph against metering.py, usage_backfill.py and task_runtime_backfill.py. Did not re-read the rest of these notes."
+  details: "One sentence each: the conversation feature follows the plugin, and the backfill also sets the declared limits."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/feat-benchmark-builder-foundations"
+  at: "2026-10-31T02:01:13Z"
+  kind: reread
+  status: pass
+  method: "Read each changed paragraph against metering.py, usage_backfill.py and task_runtime_backfill.py. Did not re-read the rest of these notes."
+  details: "One sentence each: the conversation feature follows the plugin, and the backfill also sets the declared limits."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "claude/feat-benchmark-builder-foundations"
+  at: "2026-10-31T02:01:14Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for task-qa/sessions, QaCreate, task_qa_sessions, conversational, RUNTIME_INDEX, declared_, task_runtime and .feature. worker-loop.md alone has one hit, a sentence that still holds. Did not read the rest of these notes."
+  details: "Named by the impact check because openapi.json, tasks.py, bundles.py, review.py, metering.py or a note they depend on changed; none states a rule this PR changes."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/feat-benchmark-builder-foundations"
+  at: "2026-10-31T02:01:14Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for task-qa/sessions, QaCreate, task_qa_sessions, conversational, RUNTIME_INDEX, declared_, task_runtime and .feature. worker-loop.md alone has one hit, a sentence that still holds. Did not read the rest of these notes."
+  details: "Named by the impact check because openapi.json, tasks.py, bundles.py, review.py, metering.py or a note they depend on changed; none states a rule this PR changes."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/feat-benchmark-builder-foundations"
+  at: "2026-10-31T02:01:14Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for task-qa/sessions, QaCreate, task_qa_sessions, conversational, RUNTIME_INDEX, declared_, task_runtime and .feature. worker-loop.md alone has one hit, a sentence that still holds. Did not read the rest of these notes."
+  details: "Named by the impact check because openapi.json, tasks.py, bundles.py, review.py, metering.py or a note they depend on changed; none states a rule this PR changes."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/feat-benchmark-builder-foundations"
+  at: "2026-10-31T02:01:14Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for task-qa/sessions, QaCreate, task_qa_sessions, conversational, RUNTIME_INDEX, declared_, task_runtime and .feature. worker-loop.md alone has one hit, a sentence that still holds. Did not read the rest of these notes."
+  details: "Named by the impact check because openapi.json, tasks.py, bundles.py, review.py, metering.py or a note they depend on changed; none states a rule this PR changes."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/feat-benchmark-builder-foundations"
+  at: "2026-10-31T02:01:14Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for task-qa/sessions, QaCreate, task_qa_sessions, conversational, RUNTIME_INDEX, declared_, task_runtime and .feature. worker-loop.md alone has one hit, a sentence that still holds. Did not read the rest of these notes."
+  details: "Named by the impact check because openapi.json, tasks.py, bundles.py, review.py, metering.py or a note they depend on changed; none states a rule this PR changes."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/feat-benchmark-builder-foundations"
+  at: "2026-10-31T02:01:14Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for task-qa/sessions, QaCreate, task_qa_sessions, conversational, RUNTIME_INDEX, declared_, task_runtime and .feature. worker-loop.md alone has one hit, a sentence that still holds. Did not read the rest of these notes."
+  details: "Named by the impact check because openapi.json, tasks.py, bundles.py, review.py, metering.py or a note they depend on changed; none states a rule this PR changes."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/feat-benchmark-builder-foundations"
+  at: "2026-10-31T02:01:14Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for task-qa/sessions, QaCreate, task_qa_sessions, conversational, RUNTIME_INDEX, declared_, task_runtime and .feature. worker-loop.md alone has one hit, a sentence that still holds. Did not read the rest of these notes."
+  details: "Named by the impact check because openapi.json, tasks.py, bundles.py, review.py, metering.py or a note they depend on changed; none states a rule this PR changes."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/feat-benchmark-builder-foundations"
+  at: "2026-10-31T02:01:14Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for task-qa/sessions, QaCreate, task_qa_sessions, conversational, RUNTIME_INDEX, declared_, task_runtime and .feature. worker-loop.md alone has one hit, a sentence that still holds. Did not read the rest of these notes."
+  details: "Named by the impact check because openapi.json, tasks.py, bundles.py, review.py, metering.py or a note they depend on changed; none states a rule this PR changes."
+- note: "okf/architectures/task-orgs.md"
+  by: "claude/feat-benchmark-builder-foundations"
+  at: "2026-10-31T02:01:14Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for task-qa/sessions, QaCreate, task_qa_sessions, conversational, RUNTIME_INDEX, declared_, task_runtime and .feature. worker-loop.md alone has one hit, a sentence that still holds. Did not read the rest of these notes."
+  details: "Named by the impact check because openapi.json, tasks.py, bundles.py, review.py, metering.py or a note they depend on changed; none states a rule this PR changes."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-benchmark-builder-foundations"
+  at: "2026-10-31T02:01:14Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for task-qa/sessions, QaCreate, task_qa_sessions, conversational, RUNTIME_INDEX, declared_, task_runtime and .feature. worker-loop.md alone has one hit, a sentence that still holds. Did not read the rest of these notes."
+  details: "Named by the impact check because openapi.json, tasks.py, bundles.py, review.py, metering.py or a note they depend on changed; none states a rule this PR changes."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/feat-benchmark-builder-foundations"
+  at: "2026-10-31T02:01:14Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for task-qa/sessions, QaCreate, task_qa_sessions, conversational, RUNTIME_INDEX, declared_, task_runtime and .feature. worker-loop.md alone has one hit, a sentence that still holds. Did not read the rest of these notes."
+  details: "Named by the impact check because openapi.json, tasks.py, bundles.py, review.py, metering.py or a note they depend on changed; none states a rule this PR changes."

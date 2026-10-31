@@ -65,8 +65,9 @@ reader (see "Marks and the lazy rebuild"). The writers:
   row is compared: a corrected judge score, which no stored outcome holds, marks like any
   other, and a job with a trial but no real change costs one mark. A
   family-wide row or a gone or purged job also asks for the rebuild right after the commit
-  (`_removes`), so nobody reads a removed trial on a stale board. `project_queued` (the
-  worker's start-up pass) projects every queued family and marks.
+  (`_removes`), so nobody reads a removed trial on a stale board, and such a change
+  projects in its commit. `drain_queued` (the score drain) and `project_queued` (its
+  start-up pass) project queued families and mark the same way.
 - **A group is saved.** The group save route marks the groups whose saved definition
   changed (`why = definition`) and keeps their boards, so lagging readers still find them;
   a group with no board gets a placeholder row (no document, only its mark) so the page has

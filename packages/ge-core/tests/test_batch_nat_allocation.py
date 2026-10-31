@@ -29,3 +29,14 @@ def test_the_batch_nat_allocates_ports_dynamically() -> None:
     assert low is not None and high is not None
     assert int(low.group(1)) >= 64
     assert int(high.group(1)) >= 4096
+
+
+def test_a_vm_starts_with_ports_for_a_package_install() -> None:
+    """2026-10-30: five `npm install` VMs lost 78,710 packets to the registry as
+    OUT_OF_RESOURCES at 384 to 2,043 ports, because doubling from 64 lags a burst."""
+    nat = _batch_nat()
+    low = re.search(r"min_ports_per_vm\s*=\s*(\d+)", nat)
+    high = re.search(r"max_ports_per_vm\s*=\s*(\d+)", nat)
+    assert low is not None and high is not None
+    assert int(low.group(1)) >= 4096
+    assert int(high.group(1)) == 65536

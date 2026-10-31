@@ -702,12 +702,15 @@ judge credential-source/provider categories, but never credential identifiers,
 account details, routing endpoints, or secrets. The community leaderboard's
 ranked public rows remove those funding-route categories. Its incomplete-round
 projection retains the coarse agent and judge routes and persisted digest a
-contributor needs to add runs to that round, but never a credential id or secret. Incomplete
+contributor needs to add runs to that round (the agent route only when the round's
+trials agree on one), but never a credential id or secret. Incomplete
 retained evidence is reported as unresolved rather than guessed. The leaderboard is
 strictly read-only. It neither submits replacement work nor changes retry lineage;
 it groups only completed public trials whose configuration can be proven. A round
 is its model's (2026-10-08): the digest it is keyed on leaves out the recorded judge,
-so tasks graded by different judges fill one round, which lists its judges. Rounds
+so tasks graded by different judges fill one round, which lists its judges, and
+since 2026-10-30 the agent's credential route, so an API key and a sign-in of one
+setup fill one round too. Rounds
 are communal (2026-09-30): the round key is one `round_pool` value, `community`
 for every run, so the n-th comparable scored run of each task, from anyone, forms
 round n; a solo-round option would change only that key. A ranked round still
@@ -1775,7 +1778,8 @@ which the dataset-images inventory still reads; re-index it with
 false heredoc reference and adds compose-build bases: gitlab-tasks, apex-swe and lhtb were
 indexed without theirs). The backfill also sets `tasks.case_key` from
 `[metadata] case`, as indexing and minting a draft's task do; the Analyze board pairs a
-case's graders by it. Since
+case's graders by it. It sets the `declared_*` limits too, which nothing reads at submit
+(`okf/runbooks/dataset-image-readiness.md`). Since
 2026-10-12 a step whose verifier runs separately is a role too, keyed
 `steps/<name>/tests` (`image_sources.step_verifier_roles`), with the environment
 table Harbor picks for it; a multi-step task indexed earlier needs the same re-index.
@@ -2054,7 +2058,7 @@ summary that cannot establish the oversized inventory’s completeness.
 
 
 A task row tracks its task across versions (2026-10-12): the graded-run count
-(`task_graded_run_count`), `POST /runs/by-tasks` and `GET /runs?task_id=&all_versions=true`
+(`task_graded_counts`), `POST /runs/by-tasks` and `GET /runs?task_id=&all_versions=true`
 read the runs of every `tasks` row sharing the asked task's `org/name`, so a re-imported
 version still shows the earlier versions' scores. Each run is still filtered by
 `job_visible_to` against its own version, so another user's private version contributes

@@ -490,8 +490,9 @@ cannot open, excludes the candidate for that viewer, while a failed or invalid
 attempt leaves that task missing and does not consume a scored-round ordinal.
 The progress projection includes the coarse agent and judge credential routes and
 persisted digest a contributor needs to add runs to the round, but no credential
-id or secret. A round whose document holds Studio load settings publishes instead a
-digest over the fields it shows (extra arguments as their fingerprint) and its run's
+id or secret. Its agent route is null on every lane when the round's trials ran on more
+than one route, and the panel then names no agent route. A round whose document holds Studio load settings publishes instead a
+digest over the identity fields it shows (extra arguments as their fingerprint, no route) and its run's
 environment, a lane identity that keeps rounds on two lanes apart, since the
 persisted digest is over their text and a guessed list could be checked against it;
 the persisted one stays on the server (`stored_digest`) for completion's source lookup.
@@ -499,7 +500,9 @@ Opening the table
 or a missing-task link does not create a run, alter membership, or publish data.
 Rows are separated by the persisted evaluation-configuration identity, including
 reasoning effort but not the judge (since 2026-10-08 a round is its model's, and each
-row lists its `judges` with a trial count), so catalog metadata is not used to guess
+row lists its `judges` with a trial count) or the agent's credential route (since
+2026-10-30 an API key and a sign-in of one setup fill one round, and a private
+benchmark's rounds follow the same digest), so catalog metadata is not used to guess
 whether two historical evaluations are comparable. Snapshot sequencing counts
 only eligible completed grades, so failed or invalid trials cannot shift anyone's
 scored rounds; jobs with no submitter pool like any other run and are credited
@@ -542,7 +545,11 @@ panel position still misses with its exact configuration
 mismatch is refused as a moved round. It replays `execution_snapshot` of the newest job that
 produced the round's persisted digest (targets or the persisted model route, agent kwargs, judge
 env, gateway, lane), pins `harness_versions` to the round's observed CLI version, and
-binds the caller's own usable credential with the source's provider and kind per role.
+binds the caller's own usable credential with the source's provider and kind per role. A
+round can hold several agent routes, so the source is the newest job whose agent route the
+caller holds a credential for (a job credential, or the key on an own-key gateway route), then
+the newest job naming no credential; with neither, the newest job's refusal names the route
+to add, on every lane.
 A gateway run's target is rebuilt from its `job_gateway_routes` model through
 `gateway_selection_id`, the id the launcher sends: its Harbor model name is the gateway's
 wrapped one (`openai/openrouter/...`), which `POST /run-groups` refuses, so until

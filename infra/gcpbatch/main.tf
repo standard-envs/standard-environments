@@ -70,12 +70,13 @@ resource "google_compute_router_nat" "nat" {
   region                             = each.key
   nat_ip_allocate_option             = "AUTO_ONLY"
   source_subnetwork_ip_ranges_to_nat = "ALL_SUBNETWORKS_ALL_IP_RANGES"
-  # Static 64 ports dropped agents' parallel api.anthropic.com connections; ports
-  # now double on demand per VM (requires endpoint-independent mapping off).
+  # Static 64 ports dropped agents' parallel api.anthropic.com connections, and doubling
+  # from 64 lagged npm's burst (78,710 drops on five VMs at 384-2,043 ports, 2026-10-30).
+  # Dynamic allocation needs endpoint-independent mapping off.
   enable_dynamic_port_allocation      = true
   enable_endpoint_independent_mapping = false
-  min_ports_per_vm                    = 64
-  max_ports_per_vm                    = 4096
+  min_ports_per_vm                    = 4096
+  max_ports_per_vm                    = 65536
   log_config {
     enable = true
     filter = "ERRORS_ONLY"

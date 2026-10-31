@@ -117,6 +117,7 @@ from ge_api.services.model_catalogs import (
 )
 from ge_api.services.run_outputs import LaneOutputUnavailable
 from ge_api.services.runner_handles import PostgresHandleStore
+from ge_api.services.score_drain import set_score_drain_starter
 from ge_api.services.task_qa_wakes import TASK_QA_EVENT_CHANNEL, task_qa_wakes
 from ge_api.services.task_share_invalidation import TaskShareAuthorizationListener
 from ge_api.services.task_storage import TaskStorageUnreachable
@@ -274,6 +275,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                 core_settings.job_temporal
             ).start_analyze_rebuild
         )
+        set_score_drain_starter(
+            TemporalDatasetWorkflowClient(core_settings.job_temporal).start_score_drain
+        )
         logger.info(
             "started environment=%s storage=%s identity=%s runner=%s",
             core_settings.environment_name,
@@ -292,6 +296,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     finally:
         set_dispatcher_waker(None)
         set_rebuild_starter(None)
+        set_score_drain_starter(None)
         await cancel_live_report(live_tasks)
         await cancel_platform_catalog_warm(warm_tasks)
         try:

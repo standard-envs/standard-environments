@@ -631,6 +631,27 @@ describe("BenchmarksPage", () => {
       expect(action).toHaveClass("bg-accent", "text-accent-fg");
     });
 
+    it("names no agent route when the round's trials ran on more than one", async () => {
+      const user = userEvent.setup();
+      vi.spyOn(datasetApi, "fetchRoundCompletion").mockResolvedValue({
+        kind: "ready", missingTaskCount: 4, regrades: [],
+        requests: [{ idempotency_key: "complete-round:mixed", run: { max_concurrency: 2 } }],
+      });
+      const progress = completionProgress();
+      await showRound(user, {
+        ...progress,
+        configuration: { ...progress.configuration, credentialSource: null },
+      });
+
+      const round = await screen.findByRole("region", { name: "Incomplete benchmark round" });
+      expect(round).toHaveTextContent("Judge route: byo_oauth (anthropic)");
+      expect(round).not.toHaveTextContent("Credential route");
+
+      await user.click(await screen.findByRole("button", { name: "Complete this round (4 tasks)" }));
+
+      expect(await screen.findByLabelText("Round model (locked)")).not.toHaveTextContent("null");
+    });
+
     it("posts the cap set in the confirm, pre-filled from the plan", async () => {
       const user = userEvent.setup();
       const request = { idempotency_key: "complete-round:cap", run: { max_concurrency: 2 } };
@@ -800,6 +821,23 @@ describe("BenchmarksPage", () => {
         "href",
         `/benchmarks/${APEX_AGENTS.id}?view=runs&group=11111111-1111-4111-8111-111111111111`,
       );
+    });
+
+    it("names platform funding when the plan replays a gateway run on no credential", async () => {
+      const user = userEvent.setup();
+      vi.spyOn(datasetApi, "fetchRoundCompletion").mockResolvedValue({
+        kind: "ready",
+        missingTaskCount: 4,
+        requests: [{ run: { gateway: "litellm", credential_id: null } }],
+        regrades: [],
+      });
+      await showRound(user);
+
+      await user.click(await screen.findByRole("button", { name: "Complete this round (4 tasks)" }));
+
+      const confirm = await screen.findByRole("group", { name: "Confirm round completion" });
+      expect(confirm).toHaveTextContent("on platform funding.");
+      expect(confirm).not.toHaveTextContent("on your own credential");
     });
 
     it("reports how many groups launched when a later group fails", async () => {

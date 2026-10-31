@@ -143,6 +143,8 @@ from ge_api.services.sandbox import (
     local_image_references,
     registry_image_map,
 )
+from ge_api.services.score_drain import ask_score_drain
+from ge_api.services.score_projection import queue_waits
 from ge_api.services.skill_refinement import (
     collect_finished,
     uncollected_refinements,
@@ -163,7 +165,6 @@ from ge_api.services.trial_analysis import (
 )
 from ge_api.services.trial_policy import completed_graded_run
 from ge_api.settings import get_api_settings, resolved_catalog_keys
-from ge_core.adapters.billing_export import BillingExport
 from ge_core.adapters.cheaperinference_catalog import cheaperinference_price_is_fresh
 from ge_core.adapters.cloud_run_jobs import ExecutionListing, ExecutionState
 from ge_core.adapters.factory import Services
@@ -284,7 +285,6 @@ from ge_core.scrubber import Scrubber
 from ge_core.scrubber import scrub as shape_scrub
 from ge_core.task_tree import ManifestPath
 from ge_worker import store
-from ge_worker.billing_sync import sync_billing
 from ge_worker.cli_model_listing import ListingDeps, run_listing_sweep
 from ge_worker.control_lease import ControlLease
 from ge_worker.image_build import (
@@ -319,7 +319,6 @@ from ge_worker.studio_admission import (
     studio_admission_for_tick,
 )
 from ge_worker.task_qa import session_revoked
-from ge_worker.usage_allocate import allocate_usage
 from ge_worker.workflows.payloads import JobLook
 
 #: Prefix of a `last_error` written by a failed status poll; cleared on recovery.
@@ -6152,25 +6151,15 @@ class JobService:
                 limit=self._settings.cli_model_listing_concurrency,
             )
 
-    async def sync_compute_billing(self) -> int:
-        """One `billing-sync` pass: import new export lines; how many it wrote."""
-        table = self._settings.billing_export_table
-        if not table:
-            raise RuntimeError(
-                "billing_sync_enabled is set but billing_export_table is not"
-            )
-        export = BillingExport(project=table.split(".", 1)[0], table=table)
-        return await sync_billing(self._sessionmaker, export, now=datetime.now(UTC))
-
-    async def allocate_compute_usage(self) -> int:
-        """One `usage-allocate` pass: close finished jobs' open attempts, then
-        estimates, billed matches and the daily split."""
+    async def close_usage_attempts(self) -> int:
+        """One `usage-close` pass: close finished jobs' open attempts, which the
+        `ge-billing` job then prices; the jobs closed."""
         async with self._sessionmaker() as session:
-            await close_terminal_attempts(
+            closed = await close_terminal_attempts(
                 session, self._phase_report, datetime.now(UTC)
             )
             await session.commit()
-        return await allocate_usage(self._sessionmaker, now=datetime.now(UTC))
+        return closed
 
     async def refresh_credentials(self) -> int:
         async with self._sessionmaker() as session:
@@ -6183,6 +6172,14 @@ class JobService:
             indexed = await self._index_task_runtime(session)
             await session.commit()
             return indexed
+
+    async def ask_for_score_drain(self) -> int:
+        """One `score-drain-ask` pass: start the drain when changes wait, so a start
+        lost after a commit costs minutes; the asks made."""
+        if not await queue_waits(self._sessionmaker):
+            return 0
+        await ask_score_drain()
+        return 1
 
     async def register_completed_rounds(self) -> int:
         """Give each newly complete community round a stored id; record changed ones."""

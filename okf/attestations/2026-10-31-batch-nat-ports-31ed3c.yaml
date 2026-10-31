@@ -1,0 +1,13 @@
+- note: "okf/runbooks/benchmark-onboarding.md"
+  by: "claude/batch-nat-ports"
+  at: "2026-10-31T01:32:23Z"
+  kind: reread
+  status: pass
+  method: "Read the Cloud NAT paragraph against infra/gcpbatch/main.tf, the terraform plan (9 in-place, nothing else), the NAT drop metrics and logs of 2026-10-30. The rest of the note was not re-read."
+  details: "Each NAT starts a VM at 4,096 ports and doubles to 65,536, with the measured npm drops."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/batch-nat-ports"
+  at: "2026-10-31T01:32:46Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: infra/gcpbatch/main.tf changed only the NAT's min and max ports per VM. Searched the note for NAT, egress, ports_per_vm and infra/gcpbatch and found nothing those values change; the rest of the note was not read."

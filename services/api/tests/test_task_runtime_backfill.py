@@ -3,10 +3,15 @@
 from __future__ import annotations
 
 import hashlib
+from pathlib import Path
+
+import pytest
 
 from ge_api.db.tables import Task
 from ge_api.services.task_runtime import (
     RUNTIME_INDEX_REVISION,
+    DeclaredLimits,
+    inspect_task_runtime,
     inspect_task_runtime_files,
 )
 from ge_api.services.task_runtime_backfill import (
@@ -205,6 +210,194 @@ async def test_the_sweep_reindexes_a_task_stamped_by_an_older_inspector(
     assert task.runtime_image_references == ["env:1", "apex-swe-collector:0.1.0"]
     assert task.runtime_index_revision == RUNTIME_INDEX_REVISION
     assert again.updated == 0
+
+
+#: The shape of a real bundle (`apex-agents-v1.1`, read 2026-10-30), shortened.
+DECLARING_TASK_TOML = """schema_version = "1.3"
+
+[task]
+name = "apex-agents-v1.1/world223-es-01-4e64f4e3"
+
+[agent]
+timeout_sec = 11700
+
+[verifier]
+environment_mode = "separate"
+timeout_sec = 3600
+
+[verifier.environment]
+cpus = 4
+memory_mb = 16384
+
+[environment]
+cpus = 2
+memory_mb = 8192
+storage_mb = 20480
+
+[[environment.mcp_servers]]
+name = "calendar"
+transport = "streamable-http"
+url = "http://calendar:8080/mcp"
+
+[[environment.mcp_servers]]
+name = "sheets"
+transport = "streamable-http"
+url = "http://sheets:8080/mcp"
+
+[environment.env]
+OPENAI_API_KEY = "${OPENAI_API_KEY:-}"
+OPENAI_BASE_URL = "${OPENAI_BASE_URL:-}"
+E2B_API_KEY = "${E2B_API_KEY:-}"
+APEX_MODEL_EXTRA_ARGS = "${APEX_MODEL_EXTRA_ARGS:-}"
+"""
+
+
+def _bundle(root: Path, task_toml: str, instruction: str = "Do it.\n") -> Path:
+    """A task folder holding *task_toml* and a root instruction."""
+    root.mkdir()
+    (root / "task.toml").write_text(task_toml)
+    (root / "instruction.md").write_text(instruction)
+    return root
+
+
+def test_a_bundle_yields_what_it_declares(tmp_path: Path) -> None:
+    """Limits, servers and secrets read from one real-shaped task.toml."""
+    root = _bundle(tmp_path / "task", DECLARING_TASK_TOML)
+
+    assert inspect_task_runtime(root).declared_limits == DeclaredLimits(
+        declared_agent_timeout_sec=11700,
+        declared_cpus=2,
+        declared_memory_mb=8192,
+        declared_gpus=None,
+        declared_mcp_servers=2,
+        declared_env_names=["E2B_API_KEY"],
+        declared_instruction_bytes=7,
+    )
+
+
+@pytest.mark.parametrize(
+    ("steps", "total"),
+    [
+        (
+            '[[steps]]\nname = "turn1"\n[steps.verifier.env]\nTURN = "turn1"\n'
+            '[[steps]]\nname = "turn2"\n[steps.verifier.env]\nTURN = "turn2"\n',
+            1200,
+        ),
+        (
+            '[[steps]]\nname = "a"\n[steps.agent]\ntimeout_sec = 100\n'
+            '[[steps]]\nname = "b"\n',
+            700,
+        ),
+    ],
+)
+def test_a_multi_step_task_declares_its_total_agent_seconds(
+    tmp_path: Path, steps: str, total: int
+) -> None:
+    """Harbor runs steps in turn, each on its own clock or the root's."""
+    root = _bundle(tmp_path / "task", f"[agent]\ntimeout_sec = 600\n{steps}")
+
+    assert (
+        inspect_task_runtime(root).declared_limits.declared_agent_timeout_sec == total
+    )
+
+
+def test_a_bundle_declaring_nothing_leaves_its_limits_null(tmp_path: Path) -> None:
+    """An undeclared limit stays unknown, and no servers or secrets are facts."""
+    root = _bundle(tmp_path / "task", '[task]\nname = "example/bare"\n')
+
+    assert inspect_task_runtime(root).declared_limits == DeclaredLimits(
+        declared_mcp_servers=0,
+        declared_env_names=[],
+        declared_instruction_bytes=7,
+    )
+
+
+def test_a_task_harbor_would_refuse_still_indexes_its_other_facts(
+    tmp_path: Path,
+) -> None:
+    """Indexing never fails an upload over a limit Harbor would reject at run time."""
+    root = _bundle(
+        tmp_path / "task",
+        '[environment]\ncpus = "many"\n[environment.env]\nA = "${B}"\n',
+    )
+
+    assert inspect_task_runtime(root).declared_limits == DeclaredLimits(
+        declared_env_names=["B"], declared_instruction_bytes=7
+    )
+
+
+async def test_instruction_size_comes_from_the_manifest_alone() -> None:
+    """A multi-step task reports its first declared step, and an instruction past the
+    2 MiB read limit still indexes because its bytes are never fetched."""
+    task_toml = (
+        b'[task]\nname = "aspi/workspace"\n'
+        b'[[steps]]\nname = "turn2"\n[[steps]]\nname = "turn1"\n'
+    )
+    too_big = 3 * 1024 * 1024
+    manifest = encode_layer_manifest(
+        [
+            LayerEntry(
+                path="task.toml", digest=digest_bytes(task_toml), size=len(task_toml)
+            ),
+            LayerEntry(
+                path="steps/turn1/instruction.md", digest=_digest("one"), size=too_big
+            ),
+            LayerEntry(
+                path="steps/turn2/instruction.md", digest=_digest("two"), size=9
+            ),
+        ]
+    )
+    archive = digest_bytes(manifest)
+    storage = _storage({archive: manifest, digest_bytes(task_toml): task_toml})
+
+    runtime, _ = await facts_from_storage(storage, archive)
+
+    assert runtime.declared_limits.declared_instruction_bytes == too_big
+
+
+async def test_the_sweep_fills_an_older_revision_and_leaves_a_current_one(
+    session, users
+) -> None:
+    """One pass retains the limits, and the next finds nothing left to read."""
+    task_toml = DECLARING_TASK_TOML.encode()
+    manifest = encode_layer_manifest(
+        [
+            LayerEntry(
+                path="task.toml", digest=digest_bytes(task_toml), size=len(task_toml)
+            )
+        ]
+    )
+    archive = digest_bytes(manifest)
+    storage = _storage({archive: manifest, digest_bytes(task_toml): task_toml})
+    older, current = (
+        Task(
+            org="example",
+            name=name,
+            version=1,
+            digest=_digest(name),
+            archive_digest=archive,
+            contributor_id="dev-admin",
+            title="Task",
+            runtime_verifier_environment_mode="shared",
+            runtime_has_explicit_steps=False,
+            runtime_image_references=[],
+            runtime_index_revision=revision,
+        )
+        for name, revision in (
+            ("older", RUNTIME_INDEX_REVISION - 1),
+            ("current", RUNTIME_INDEX_REVISION),
+        )
+    )
+    session.add_all([older, current])
+    await session.flush()
+
+    first = await backfill_task_runtime(session, storage)
+    again = await backfill_task_runtime(session, storage)
+
+    assert (first.updated, again.updated) == (1, 0)
+    assert older.declared_agent_timeout_sec == 11700
+    assert older.declared_env_names == ["E2B_API_KEY"]
+    assert current.declared_agent_timeout_sec is None
 
 
 async def test_legacy_tarball_is_refused_by_name_without_a_read() -> None:

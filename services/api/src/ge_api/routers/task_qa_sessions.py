@@ -46,6 +46,7 @@ from ge_api.services.task_qa import (
 from ge_api.services.task_qa_wakes import task_qa_wakes
 from ge_api.task_qa_schemas import QaContextUpdate, QaCreate, QaFeedback, QaMessage
 from ge_api.workspace_errors import WORKSPACE_FAILURES, workspace_error
+from ge_core.conversation_tools import DEFAULT_PLUGIN
 
 # After an empty read the next batch waits out this long since the last: a check
 # measured 59 queries and events peaked at 12 a second.
@@ -150,6 +151,7 @@ async def list_sessions(
     principal: CurrentUser,
     db: DbSession,
     benchmark_id: UUID | None = None,
+    plugin: str = DEFAULT_PLUGIN,
     offset: int = Query(0, ge=0),
 ) -> dict[str, Any]:
     """List the creator's own conversation titles within the current workspace."""
@@ -159,6 +161,7 @@ async def list_sessions(
             .where(
                 TaskQaSession.owner_id == principal.user_id,
                 TaskQaSession.benchmark_id == benchmark_id,
+                TaskQaSession.plugin == plugin,
             )
             .order_by(TaskQaSession.updated_at.desc(), TaskQaSession.session_id)
             .offset(offset)
@@ -266,7 +269,7 @@ async def read_session(
         TaskQaSession, session_id, with_for_update=True, populate_existing=True
     )
     if refreshed is None:
-        raise HTTPException(404, "Task QA conversation not found")
+        raise HTTPException(404, "Conversation not found")
     row = await session_for(db, principal, session_id)
     context = row.context
     if projected is not None and row.context_revision == projected_revision:
@@ -392,7 +395,7 @@ async def send_message(
         TaskQaSession, session_id, with_for_update=True, populate_existing=True
     )
     if refreshed is None:
-        raise HTTPException(404, "Task QA conversation not found")
+        raise HTTPException(404, "Conversation not found")
     row = await session_for(db, principal, session_id)
     existing = await existing_message(db, row, body)
     if existing is not None:
@@ -563,7 +566,7 @@ async def prompts(
     prepared = await fetch_prompt_sources(source, github)
     refreshed = await db.get(TaskQaSession, session_id, populate_existing=True)
     if refreshed is None:
-        raise HTTPException(404, "Task QA conversation not found")
+        raise HTTPException(404, "Conversation not found")
     row = await session_for(db, principal, session_id)
     if scope != (
         row.benchmark_id,
@@ -608,7 +611,7 @@ async def approve(
         TaskQaSession, session_id, populate_existing=True, with_for_update=True
     )
     if locked is None:
-        raise HTTPException(404, "Task QA conversation not found")
+        raise HTTPException(404, "Conversation not found")
     row = await session_for(db, principal, session_id)
     proposal = await db.get(
         TaskQaProposal, proposal_id, populate_existing=True, with_for_update=True

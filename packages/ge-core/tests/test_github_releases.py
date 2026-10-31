@@ -19,6 +19,7 @@ from ge_core.harbor.harness_releases import (
     HarnessRelease,
     ReleaseArtifact,
     ReleaseSource,
+    harness_release,
 )
 
 FIXTURE = (
@@ -84,6 +85,21 @@ def test_trials_get_every_linux_digest_the_release_carries() -> None:
     oldest = releases["1.0.4"].artifact
     assert oldest is not None
     assert set(oldest["platform_digests"]) == {"linux_x64", "linux_arm64"}
+
+
+def test_the_live_row_records_the_musl_builds_a_release_ships() -> None:
+    """The registry row, not a test double, names every linux asset agy publishes."""
+    row = harness_release("antigravity-cli")
+    assert row is not None
+    newest = {r.version: r for r in stable_github_releases(_body(), row=row)}["1.2.14"]
+
+    assert newest.artifact is not None
+    assert set(newest.artifact["platform_digests"]) == {
+        "linux_x64",
+        "linux_x64_musl",
+        "linux_arm64",
+        "linux_arm64_musl",
+    }
 
 
 @pytest.mark.parametrize("flag", ["draft", "prerelease"])

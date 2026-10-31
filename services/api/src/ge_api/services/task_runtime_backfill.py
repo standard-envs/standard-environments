@@ -112,6 +112,7 @@ async def backfill_task_runtime(
         task.runtime_image_references = list(runtime.image_references)
         task.runtime_image_policy = runtime.image_policy
         task.runtime_index_revision = RUNTIME_INDEX_REVISION
+        runtime.declared_limits.retain(task)
         task.case_key = case_key
         report.updated += 1
     await session.flush()

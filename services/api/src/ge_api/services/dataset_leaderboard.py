@@ -38,7 +38,10 @@ from ge_api.services.agent_receipts import (
     agent_receipt_lineage,
     replaces_its_ancestors,
 )
-from ge_api.services.evaluation_config import public_evaluation_configuration_digest
+from ge_api.services.evaluation_config import (
+    ROUND_EXCLUDED_KEYS,
+    public_evaluation_configuration_digest,
+)
 from ge_api.services.machine_measure_roles import (
     quality_mean,
     task_score_clause,
@@ -187,6 +190,14 @@ def _valid_evaluation_configuration(value: Any) -> sa.ColumnElement[bool]:
         _json_optional_credential_source(judge["credential_source"]),
         _json_optional_credential_provider(judge["credential_provider"]),
     )
+
+
+def _round_document() -> sa.ColumnElement[Any]:
+    """A trial's stored document without the keys outside a round's identity, the same
+    for every trial of a digest, so a round can group on it."""
+    return Trial.evaluation_config.op("-")(
+        sa.cast(sorted(ROUND_EXCLUDED_KEYS), ARRAY(sa.Text()))
+    ).label("config")
 
 
 @dataclass(frozen=True, slots=True)
@@ -507,9 +518,7 @@ def compute_round_trials(
                 Trial.evaluation_config_digest.label("config_digest"),
                 # The model half is the same for every trial of a digest; the judge may
                 # differ per task, so it travels beside it.
-                Trial.evaluation_config.op("-")(sa.literal("judge", sa.Text)).label(
-                    "config"
-                ),
+                _round_document(),
                 Trial.evaluation_config["judge"].label("judge"),
                 round_pool.label("round_pool"),
                 root_agent_job.submitted_by.label("contributor_user_id"),
@@ -700,10 +709,11 @@ def eligible_round_trials(
                     else []
                 ),
                 Trial.evaluation_config_digest.label("config_digest"),
-                Trial.evaluation_config.op("-")(sa.literal("judge", sa.Text)).label(
-                    "config"
-                ),
+                _round_document(),
                 Trial.evaluation_config["judge"].label("judge"),
+                Trial.evaluation_config["credential_source"].astext.label(
+                    "credential_source"
+                ),
                 round_pool.label("round_pool"),
                 TrialOutcome.contributor_user_id,
                 scope.slot_task_id.label("task_id"),
@@ -767,6 +777,7 @@ def eligible_round_trials(
             numbered.c.config_digest,
             numbered.c.config,
             numbered.c.judge,
+            numbered.c.credential_source,
             numbered.c.round_pool,
             numbered.c.contributor_user_id,
             numbered.c.task_id,
@@ -888,6 +899,9 @@ async def dataset_leaderboard(
             sa.func.count()
             .filter(~task_score_clause(eligible))
             .label("integrity_count"),
+            sa.func.array_agg(sa.distinct(eligible.c.credential_source)).label(
+                "credential_sources"
+            ),
         )
         .group_by(
             eligible.c.config_digest,
@@ -1170,6 +1184,7 @@ async def dataset_leaderboard(
             latest_analysis.label("latest_analysis_id"),
             nearest.c.config_digest.label("progress_config_digest"),
             nearest.c.config.label("progress_config"),
+            nearest.c.credential_sources.label("progress_credential_sources"),
             progress_judges.c.judges.label("progress_judges"),
             nearest.c.round_number.label("progress_round_number"),
             nearest.c.covered_tasks.label("progress_covered_tasks"),
@@ -1252,6 +1267,7 @@ async def dataset_leaderboard(
                 candidate["progress_config"],
                 candidate["progress_config_digest"],
                 candidate["progress_judges"],
+                candidate["progress_credential_sources"],
             ),
             contributors=_contributors(candidate["progress_contributors"]),
             round_number=candidate["progress_round_number"],
@@ -1303,9 +1319,13 @@ def _contributors(
 
 
 def _progress_configuration(
-    document: dict[str, Any], digest: str, judges: list[dict[str, Any]]
+    document: dict[str, Any],
+    digest: str,
+    judges: list[dict[str, Any]],
+    credential_sources: list[str],
 ) -> DatasetLeaderboardProgressConfigurationRead:
-    """Project the route identity a contributor needs to add runs to this round."""
+    """Project the route identity a contributor needs to add runs to this round; its
+    credential route only when every trial so far ran on the same one."""
     configuration = DatasetLeaderboardProgressConfigurationRead.model_validate(
         {
             "digest": digest,
@@ -1320,7 +1340,9 @@ def _progress_configuration(
             "harness_version": document["harness_version"],
             "reasoning_effort": document["reasoning_effort"],
             "agent_options": document["agent_options"],
-            "credential_source": document["credential_source"],
+            "credential_source": (
+                credential_sources[0] if len(credential_sources) == 1 else None
+            ),
             "judges": [
                 {
                     **public_judge(share["judge"]),
@@ -1334,11 +1356,13 @@ def _progress_configuration(
     configuration._stored_digest = digest
     if document.get("model_load_settings"):
         # The stored digest is over the argument text, so a guessed list could be
-        # checked against it; publish one over the fields shown instead, plus the
-        # environment, a lane identity that keeps rounds on two lanes apart.
+        # checked against it; publish one over the identity fields shown instead, plus
+        # the environment, a lane identity that keeps rounds on two lanes apart.
         configuration.digest = public_evaluation_configuration_digest(
             {
-                **configuration.model_dump(mode="json", exclude={"digest", "judges"}),
+                **configuration.model_dump(
+                    mode="json", exclude={"digest", "judges", "credential_source"}
+                ),
                 "environment": document["environment"],
             }
         )

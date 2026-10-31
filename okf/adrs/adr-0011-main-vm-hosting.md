@@ -90,7 +90,8 @@ nightly window this ADR first set.
    head) to a private bucket with a generation precondition. The VM polls it every 30 s
    with its own read-only identity and reports the generation it applied as a guest
    attribute. The deployer can write that bucket, read the report and the VM's metadata, and since 2026-10-11 set the
-   in-app plugin job's image (`plugin_run.tf`), nothing else.
+   in-app plugin job's image (`plugin_run.tf`). Since 2026-10-30 it also sets the `ge-billing` job's
+   image, acting as the runtime account (`billing_job.tf`), and nothing else.
 
 ## Alternatives considered
 

@@ -7887,7 +7887,14 @@
             "type": "object"
           },
           "credential_source": {
-            "$ref": "#/components/schemas/CredentialSource"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CredentialSource"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "digest": {
             "pattern": "^sha256:[0-9a-f]{64}$",
@@ -7985,8 +7992,7 @@
           "harness",
           "harness_version",
           "reasoning_effort",
-          "judges",
-          "credential_source"
+          "judges"
         ],
         "title": "DatasetLeaderboardProgressConfigurationRead",
         "type": "object"
@@ -18088,12 +18094,24 @@
           "context": {
             "$ref": "#/components/schemas/QaContext"
           },
-          "title": {
-            "default": "Task QA",
-            "maxLength": 160,
-            "minLength": 1,
-            "title": "Title",
+          "plugin": {
+            "default": "task-qa",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+            "title": "Plugin",
             "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "maxLength": 160,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
           }
         },
         "title": "QaCreate",
@@ -46494,6 +46512,16 @@
                 }
               ],
               "title": "Benchmark Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "plugin",
+            "required": false,
+            "schema": {
+              "default": "task-qa",
+              "title": "Plugin",
+              "type": "string"
             }
           },
           {

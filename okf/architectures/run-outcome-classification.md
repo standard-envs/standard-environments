@@ -535,7 +535,8 @@ persisted `JobGatewayRoute` presence proves gateway delivery independently of wh
 funded it and selects the runner's harness-specific agent channel plus
 OpenAI-compatible verifier channel. The canonical JSON document and its SHA-256
 digest are stored together; the digest covers every key but `judge` (since
-2026-10-08, see Community benchmark leaderboard); missing harness/model identity, a moving Anthropic
+2026-10-08, see Community benchmark leaderboard) and `credential_source` (since 2026-10-30, so
+an API key and a sign-in of one setup fill one round); missing harness/model identity, a moving Anthropic
 alias, malformed options, incomplete gateway environment, or any untracked kwarg
 leaves both null because compatibility cannot be proven. An omitted agent or judge
 effort is recorded explicitly as `provider_default`, while an absent judge is
@@ -1121,9 +1122,11 @@ the root job's submitter and task count, largest first, named by
 removed user, reads "Imported"; never an email or id).
 
 A round is identified by its model details only (principal decision 2026-10-08). The
-stored document still records each trial's judge, but `round_identity_digest` hashes it
-without `judge` (`evaluation_config.GRADING_KEYS`), so tasks graded by different judges
-fill one round; migration `a7d2c9e4b1f3` re-keyed every stored trial digest and
+stored document still records each trial's judge and credential route, but
+`round_identity_digest` hashes it without either (`evaluation_config.ROUND_EXCLUDED_KEYS`),
+so tasks graded by different judges, or run on an API key and a sign-in, fill one round;
+migrations `a7d2c9e4b1f3` (the judge) and `b8e4f1a7c3d6` (the route, 2026-10-30, which also
+moves `trial_outcomes`) re-keyed every stored trial digest and
 `completed_rounds.config_digest`, dropping a later round that collided with an earlier
 one at the same position for the sweep to register again. An old worker keeps ingesting
 until the deploy lands, so each `round-registry` pass also re-keys trials finished in
@@ -1820,7 +1823,7 @@ The completed-runs table reads them through `POST /runs/by-tasks` totals (2026-1
 move in a later layer, after `ge-ingest score-projection-check` reports no differences.
 Each leaderboard response carries `scores_updating` and `scores_stale` for its tasks'
 families, and the page says so, as the runs table does. A family is updating while rows another
-transaction left wait for the control worker's start-up pass, and stale while a failed
+transaction left wait for the score drain or the score worker's start-up pass, and stale while a failed
 projection's rows wait for the family's next change or the next start; its writes still commit
 either way. Every reader (`score_state.py`'s
 `family_states`) reads that status before its first stored outcome, so a projection

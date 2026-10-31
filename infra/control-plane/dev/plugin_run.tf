@@ -55,7 +55,7 @@ resource "google_cloud_run_v2_job" "plugin_run" {
       # The longest a manifest's `agent_timeout_sec` may ask; each run overrides it.
       timeout = "21600s"
       containers {
-        image = "us-docker.pkg.dev/cloudrun/container/job:latest"
+        image = "us-docker.pkg.dev/cloudrun/container/job@sha256:294def81003bcc370b203d203d9d436210b9618c974b87a54003b9b3c61c41e0"
         resources {
           limits = {
             cpu    = "2"

@@ -238,7 +238,8 @@ export type LeaderboardConfiguration = Omit<EvaluationConfiguration, "judge"> & 
 
 export interface DatasetLeaderboardProgressConfiguration
   extends Omit<LeaderboardConfiguration, "judges"> {
-  readonly credentialSource: z.infer<typeof credentialSourceWireSchema>;
+  /** Null when the round's trials ran on more than one route. */
+  readonly credentialSource: z.infer<typeof credentialSourceWireSchema> | null;
   readonly judges: readonly (RoundJudge & {
     readonly credentialSource: z.infer<typeof credentialSourceWireSchema> | null;
     readonly credentialProvider: string | null;
@@ -323,7 +324,7 @@ export const leaderboardConfigurationWireSchema = evaluationConfigurationWireSch
 
 const datasetLeaderboardProgressConfigurationWireSchema =
   leaderboardConfigurationWireSchema.extend({
-    credential_source: credentialSourceWireSchema,
+    credential_source: credentialSourceWireSchema.nullable().default(null),
     judges: z.array(roundJudgeWireSchema.extend({
       credential_source: credentialSourceWireSchema.nullable().default(null),
       credential_provider: z.string().nullable().default(null),

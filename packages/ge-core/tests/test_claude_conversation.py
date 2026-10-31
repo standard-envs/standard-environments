@@ -6,10 +6,10 @@ import sys
 from pathlib import Path
 
 import pytest
+from test_conversation_tools import TASK_QA_TOOLS as TOOL_SPEC
 
 from ge_core.claude_conversation import ClaudeConversation
 from ge_core.conversation import conversation_clis
-from ge_core.conversation_tools import TOOL_SPEC
 from ge_core.pinned_clis import child_env, pinned_cli
 from ge_core.plugin_exec import CredentialKind, credential_command
 

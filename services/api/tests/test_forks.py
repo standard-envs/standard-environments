@@ -83,6 +83,8 @@ async def test_a_fork_is_a_new_identity_pointing_at_its_parent(
     assert result.task.qualified_name == "acme/widget-fork"
     assert result.digest != parent.digest, "a fork must not collide with its parent"
     assert result.task.forked_from_digest == parent.digest
+    assert result.task.declared_mcp_servers == parent.declared_mcp_servers
+    assert result.task.declared_instruction_bytes is not None
     # Version numbering is per (org, name), so a fork starts its own history
     # rather than superseding the task it came from.
     assert result.task.version == 1

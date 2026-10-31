@@ -66,10 +66,7 @@ from ge_api.services import runs as runs_service
 from ge_api.services.evaluation_config import public_evaluation_configuration_digest
 from ge_api.services.gate import GATE_KIND
 from ge_api.services.reward_policy import pick_reward
-from ge_api.services.run_visibility import (
-    task_graded_run_count,
-    task_graded_trial_count,
-)
+from ge_api.services.run_visibility import task_graded_counts
 from ge_api.services.runs import (
     HARBOR_RUN_KIND,
     config_agents,
@@ -140,6 +137,14 @@ def _config(*, agents: list[str], models: list[str] | None = None) -> dict:
         "agents": entries,
         "tasks": [{"path": BUNDLE_PATH}],
     }
+
+
+async def _graded_counts(
+    session: AsyncSession, principal: Principal | None, task: Task
+) -> tuple[int, int]:
+    """The run and trial counts a member row shows *principal* for *task*'s family."""
+    counts = await task_graded_counts(session, principal, [task])
+    return counts.get((task.org, task.name), (0, 0))
 
 
 async def _task(
@@ -2177,12 +2182,8 @@ async def test_a_task_row_lists_and_counts_the_runs_of_every_version(
     )
     across = await _page(client, RUNNER, f"?task_id={second.task_id}&all_versions=true")
     one = await _page(client, RUNNER, f"?task_id={second.task_id}")
-    counted = await session.scalar(
-        sa.select(
-            task_graded_run_count(Principal(user_id=RUNNER, role=Role.CONTRIBUTOR))
-        )
-        .select_from(Task)
-        .where(Task.task_id == second.task_id)
+    counted, _ = await _graded_counts(
+        session, Principal(user_id=RUNNER, role=Role.CONTRIBUTOR), second
     )
 
     assert batch.status_code == 200, batch.text
@@ -2218,12 +2219,8 @@ async def test_another_persons_private_version_stays_hidden_across_versions(
         json={"task_ids": [str(public.task_id)], "limit": 20},
     )
     across = await _page(client, RUNNER, f"?task_id={public.task_id}&all_versions=true")
-    counted = await session.scalar(
-        sa.select(
-            task_graded_run_count(Principal(user_id=RUNNER, role=Role.CONTRIBUTOR))
-        )
-        .select_from(Task)
-        .where(Task.task_id == public.task_id)
+    counted, _ = await _graded_counts(
+        session, Principal(user_id=RUNNER, role=Role.CONTRIBUTOR), public
     )
 
     assert str(hidden.job_id) not in {
@@ -2598,19 +2595,13 @@ async def test_run_hides_restricted_trial_scores(
     stranger_summaries = await _trial_summaries(client, stranger, STRANGER)
     assert str(trial.trial_id) not in stranger_summaries
     assert str(readable.trial_id) in stranger_summaries
-    visible_count = await session.scalar(
-        sa.select(
-            task_graded_trial_count(Principal(user_id=STRANGER, role=Role.CONTRIBUTOR))
-        )
-        .select_from(Task)
-        .where(Task.task_id == corpus["benchmark_task"].task_id)
+    _, visible_count = await _graded_counts(
+        session,
+        Principal(user_id=STRANGER, role=Role.CONTRIBUTOR),
+        corpus["benchmark_task"],
     )
     assert visible_count == 1
-    anonymous_count = await session.scalar(
-        sa.select(task_graded_trial_count(None))
-        .select_from(Task)
-        .where(Task.task_id == corpus["benchmark_task"].task_id)
-    )
+    _, anonymous_count = await _graded_counts(session, None, corpus["benchmark_task"])
     assert anonymous_count == 1
     owner = _row(await _page(client, RUNNER), corpus["bench_failed"])
     assert owner["trial_rewards"][str(trial.trial_id)] == 0.25
@@ -2694,16 +2685,7 @@ async def test_task_trial_count_distinguishes_five_trials_from_one_job(
     stats.n_total_trials = stats.n_completed_trials = 5
     await session.flush()
     principal = Principal(user_id=RUNNER, role=Role.CONTRIBUTOR)
-    counts = (
-        await session.execute(
-            sa.select(
-                task_graded_run_count(principal), task_graded_trial_count(principal)
-            )
-            .select_from(Task)
-            .where(Task.task_id == corpus["private_task"].task_id)
-        )
-    ).one()
-    assert counts == (1, 5)
+    assert await _graded_counts(session, principal, corpus["private_task"]) == (1, 5)
     page = await client.post(
         "/runs/by-tasks",
         headers=as_user(RUNNER),
@@ -2844,16 +2826,7 @@ async def test_trial_count_excludes_a_superseded_sibling_in_a_still_graded_job(
     replacement.retry_of_trial_id = replaced.trial_id
     await session.flush()
     principal = Principal(user_id=RUNNER, role=Role.CONTRIBUTOR)
-    counts = (
-        await session.execute(
-            sa.select(
-                task_graded_run_count(principal), task_graded_trial_count(principal)
-            )
-            .select_from(Task)
-            .where(Task.task_id == task.task_id)
-        )
-    ).one()
-    assert counts == (2, 2)
+    assert await _graded_counts(session, principal, task) == (2, 2)
 
 
 @pytest.mark.parametrize("older_public", [False, True])
@@ -2880,12 +2853,9 @@ async def test_trial_count_uses_each_versions_visibility(session, users, older_p
         (Principal(user_id=STRANGER, role=Role.CONTRIBUTOR), 1),
         (Principal(user_id=RUNNER, role=Role.CONTRIBUTOR), 2),
     ]:
-        rows = await session.execute(
-            sa.select(Task.task_id, task_graded_trial_count(principal))
-            .where(Task.task_id.in_([older.task_id, newer.task_id]))
-            .order_by(Task.version)
-        )
-        assert rows.all() == [(older.task_id, expected), (newer.task_id, expected)]
+        for version in (older, newer):
+            _, trials = await _graded_counts(session, principal, version)
+            assert trials == expected
 
 
 async def test_run_lists_defer_trial_details_and_batch_bounds_them(client, corpus):

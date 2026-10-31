@@ -39,15 +39,18 @@ covers:
   - "services/api/tests/test_compute_usage_api.py"
   - "services/api/tests/test_compute_usage_books.py"
   - "services/api/tests/test_compute_usage_close.py"
+  - "services/worker/src/ge_worker/billing_job.py"
   - "services/worker/src/ge_worker/billing_sync.py"
   - "services/worker/src/ge_worker/metering.py"
   - "services/worker/src/ge_worker/usage_allocate.py"
   - "services/worker/src/ge_worker/usage_backfill.py"
+  - "services/worker/tests/test_billing_job.py"
   - "services/worker/tests/test_billing_sync.py"
   - "services/worker/tests/test_compute_metering_batch.py"
   - "services/worker/tests/test_usage_allocate.py"
   - "services/worker/tests/test_usage_backfill.py"
   - "infra/control-plane/dev/billing_export.tf"
+  - "infra/control-plane/dev/billing_job.tf"
   - "infra/control-plane/dev/tests/billing_export.tftest.hcl"
   - "web/src/app/(app)/settings/compute-usage.tsx"
   - "web/src/app/(app)/settings/compute-usage.test.tsx"
@@ -72,7 +75,8 @@ references only, so a deleted job, analysis or user keeps its usage (R20):
 
 - `compute_usage_attempts`, written before the machine starts; one per Batch job
   (`batch_job_id`, `ge-<job>-<phase>[-rN]`), per plugin run (`plugin_run:<id>`) and per
-  Task QA generation (`task_qa:<session>:<generation>`).
+  conversation generation (`task_qa:<session>:<generation>`), whose feature is the session's
+  plugin (`conversation_feature`), so Task QA stays `task_qa`.
 - `compute_usage_closes`, written once when the attempt stops, carrying the outcome,
   the payer and the payer rule's version.
 - `compute_usage_amounts`: estimate, billed, allocated and adjustment, in whole cents.
@@ -106,9 +110,9 @@ A lane that keeps a phase report but names no phase for an attempt means that at
 never started. A lane with no report falls back to launch-to-terminal time, marked
 `launch_to_terminal`. If the report cannot be read at the ack, the attempt is left
 open. Some terminal paths skip the ack: a launch that runs out of attempts in
-`store.nack`, `fail_pending`, `fail_unstarted_launch`. For those, `usage-allocate`
-first runs `close_terminal_attempts`, which closes every open attempt of a finished
-job at the job's `finished_at`. A report still unreadable there falls back as above,
+`store.nack`, `fail_pending`, `fail_unstarted_launch`. For those, the worker's
+`usage-close` sweep runs `close_terminal_attempts` every 6 hours, which closes every
+open attempt of a finished job at the job's `finished_at`. A report still unreadable there falls back as above,
 marked `report_unavailable` too.
 
 ## Who pays
@@ -127,8 +131,18 @@ model's rates (GE Analyze's export and Compare runs), anything else is `agent`.
 
 ## The bill
 
-`billing-sync` and `usage-allocate` run every 6 hours where `GE_WORKER_BILLING_SYNC_ENABLED`
-is set (the main VM only). The sync reads the detailed export through BigQuery REST,
+The `ge-billing` Cloud Run job (`ge_worker.billing_job`, `billing_job.tf`) runs every 6
+hours from Cloud Scheduler with its own CPU and connections: it imports the bill, then
+prices the books. It starts half an hour after the worker's `usage-close` sweep, which
+stays on the worker because only the worker reads a lane's phase report. Accounting left
+the worker on 2026-10-30, after a pass starved the dispatcher and no job started for 22
+minutes. A failed execution shows only in the job's execution list; the next pass starts
+from the import's watermark.
+
+The import writes each window with one bulk insert, and `write_billed` reads every
+waiting line's attempts in one query, so neither costs a round trip per row.
+
+The import reads the detailed export through BigQuery REST,
 a day of export time per window, partition-filtered on export day (the partitions
 follow export day: the 2026-10-01 partition holds usage back to 2026-09-01). Money is
 summed as `NUMERIC`, since the `FLOAT64` cost column summed to 344.36599999999908
@@ -138,7 +152,7 @@ a held key is a restatement, booked into the next open month when its own is clo
 Each window also learns unit prices for the SKUs an estimate prices, adding a row
 only when the price moves by more than the measured rounding jitter.
 
-`usage-allocate` writes each closed attempt's estimate, bills run-compute lines to
+The pass then writes each closed attempt's estimate, bills run-compute lines to
 their exact `batch-job-id` attempt (or splits a label-only line by tracked seconds),
 and splits each day's run-compute pool per service, part by part. `pricing.part_of` names
 each bill line's part from its SKU: `gpu:<model>`, `cpu`, `memory`, `disk` or `other`. A
@@ -158,7 +172,7 @@ no money and sets no threshold.
 `POST /admin/compute-usage/months/{month}/close` (owner only) refuses a month that has
 not ended on the bill day's calendar (the page offers no close until then; principal, Q13,
 2026-10-18) and a closed month before reading anything, reads Google's invoice total live (a failed read answers 502),
-then under the import lock, which every `usage-allocate` write also takes, reads that
+then under the import lock, which every write of the pass also takes, reads that
 total again if a sync booked into the month meanwhile and writes one close row with the user, platform,
 always-on and unattributed lines, the restatements carried in from closed months, the
 cent-rounding residual, and the differences. Settings → Compute usage reads the same

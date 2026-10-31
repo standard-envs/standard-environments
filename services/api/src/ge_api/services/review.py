@@ -23,6 +23,7 @@ disagreeing about whether a task is accepted, so `transition()` writes both.
 
 from __future__ import annotations
 
+from dataclasses import asdict
 from datetime import UTC, datetime
 from uuid import UUID
 
@@ -608,6 +609,7 @@ async def mint_task_from_revision(
         runtime_image_references=metadata.runtime_image_references,
         runtime_image_policy=metadata.runtime_image_policy,
         runtime_index_revision=metadata.runtime_index_revision,
+        **asdict(metadata.declared_limits),
     )
     session.add(task)
     await session.flush()

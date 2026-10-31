@@ -1,0 +1,14 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/campaigns-round-identity"
+  at: "2026-10-31T02:20:53Z"
+  kind: reread
+  status: pass
+  method: "Read the round identity paragraph against round_identity_digest and migration b8e4f1a7c3d6, and the published digest and Complete this round sentences against _progress_configuration and _source_job. The rest of each note was not re-read."
+  details: "The round identity paragraph names ROUND_EXCLUDED_KEYS and the route migration, the published digest leaves out the route, and completion falls back to a platform-paid source."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/campaigns-round-identity"
+  at: "2026-10-31T02:20:53Z"
+  kind: reread
+  status: pass
+  method: "Read the round identity paragraph against round_identity_digest and migration b8e4f1a7c3d6, and the published digest and Complete this round sentences against _progress_configuration and _source_job. The rest of each note was not re-read."
+  details: "The round identity paragraph names ROUND_EXCLUDED_KEYS and the route migration, the published digest leaves out the route, and completion falls back to a platform-paid source."

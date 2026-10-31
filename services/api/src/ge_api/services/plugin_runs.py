@@ -374,7 +374,8 @@ async def launch_plugin_run(
     found = load(name)
     if found.manifest.conversational:
         raise PluginRunRefused(
-            "Open Task QA to start a conversation", code="unsupported_target"
+            f"Open {found.manifest.title} to start a conversation",
+            code="unsupported_target",
         )
     if spec.kind.value not in found.targets:
         raise PluginRunRefused(

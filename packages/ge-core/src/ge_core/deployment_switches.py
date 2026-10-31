@@ -148,11 +148,11 @@ DEPLOYMENT_SWITCHES: tuple[DeploymentSwitch, ...] = (
     ),
     DeploymentSwitch(
         "worker",
-        "billing_sync_enabled",
-        "the main VM's billing export import into the compute usage books",
+        "usage_close_enabled",
+        "the main VM's sweep closing finished jobs' open usage attempts",
         SwitchIntent.PROD_ONLY,
-        reason="one deployment imports the bill; a laptop reads the same "
-        "Cloud SQL rows, and two importers would race the same windows",
+        reason="only the main VM reads the lanes' phase reports; a laptop reads "
+        "the same Cloud SQL rows and has no such reports",
         prod_value="true",
     ),
     DeploymentSwitch(

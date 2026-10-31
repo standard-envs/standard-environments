@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import shutil
 from uuid import UUID, uuid4
 
 import pytest
@@ -16,7 +17,9 @@ from ge_api.db.tables.task_qa import TaskQaEvent, TaskQaSession
 from ge_api.services import plugin_runs
 from ge_api.services.task_qa import digest
 from ge_api.testing import as_user
+from ge_core.conversation_tools import OPERATIONS, Operation
 from ge_core.models.task import TaskVisibility
+from ge_core.run_plugins import plugins_root
 
 
 @pytest.fixture
@@ -87,6 +90,167 @@ async def runtime(session, row):
     return f"/task-qa/runtime/{row['session_id']}/1", {
         "X-QA-Capability": "private-capability"
     }
+
+
+@pytest.fixture
+async def chat(client, session, qa, tmp_path, monkeypatch):
+    """A second conversational plugin, shipped by folder and picked in Settings."""
+    shipped = plugins_root()
+    root = tmp_path / "plugins"
+    shutil.copytree(shipped / "task-qa", root / "task-qa")
+    shutil.copytree(shipped / "run-analysis", root / "run-analysis")
+    skill = root / "chat-demo" / "SKILL.md"
+    skill.parent.mkdir()
+    skill.write_text("---\nname: chat-demo\n---\nInterview the user.\n")
+    (root / "chat-demo" / "plugin.toml").write_text(
+        'name = "chat-demo"\ntitle = "Chat demo"\nversion = "1.0.0"\n'
+        'description = "d"\nconversational = true\nagent_timeout_sec = 60\n'
+        '[skill]\nname = "chat-demo"\nentry = "SKILL.md"\n'
+    )
+    monkeypatch.setenv("GE_PLUGINS_ROOT", str(root))
+    original = await session.get(TaskQaSession, UUID(qa[0]["session_id"]))
+    response = await client.put(
+        "/settings/plugins/chat-demo",
+        json={
+            "launch": "admins",
+            **CODEX_PICK,
+            "credential_id": str(original.credential_id),
+        },
+        headers=as_user(ADMIN),
+    )
+    assert response.status_code == 200, response.text
+    response = await client.post(
+        "/task-qa/sessions", json={"plugin": "chat-demo"}, headers=as_user(ADMIN)
+    )
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+async def test_a_session_from_before_the_column_reads_as_task_qa(session):
+    """The migration's default is what every existing row takes."""
+    default = await session.scalar(
+        sa.text(
+            "SELECT column_default FROM information_schema.columns "
+            "WHERE table_name = 'task_qa_sessions' AND column_name = 'plugin'"
+        )
+    )
+
+    assert default == "'task-qa'::text"
+
+
+async def test_a_session_keeps_the_plugin_it_named(session, qa, chat):
+    """A new row freezes its plugin's skill and title; Task QA stays the default."""
+    stored = await session.get(TaskQaSession, UUID(chat["session_id"]))
+    original = await session.get(TaskQaSession, UUID(qa[0]["session_id"]))
+
+    assert (stored.plugin, stored.title) == ("chat-demo", "Chat demo")
+    assert "Interview the user." in stored.skill_text
+    assert (original.plugin, original.title) == ("task-qa", "Task QA")
+
+
+@pytest.mark.parametrize(
+    "plugin,status,detail",
+    [
+        ("run-analysis", 422, "Run analysis is not a conversational plugin"),
+        ("no-such-plugin", 404, "no plugin named"),
+    ],
+)
+async def test_a_session_refuses_a_plugin_that_cannot_chat(
+    client, chat, plugin, status, detail
+):
+    """Only a shipped conversational plugin can start a conversation."""
+    response = await client.post(
+        "/task-qa/sessions", json={"plugin": plugin}, headers=as_user(ADMIN)
+    )
+
+    assert response.status_code == status, response.text
+    assert detail in response.json()["detail"]
+
+
+async def test_session_lists_keep_each_plugin_to_itself(client, qa, chat):
+    """Two plugins share the no-benchmark bucket without seeing each other's chats."""
+    first = await client.get("/task-qa/sessions", headers=as_user(ADMIN))
+    second = await client.get(
+        "/task-qa/sessions", params={"plugin": "chat-demo"}, headers=as_user(ADMIN)
+    )
+
+    assert [row["session_id"] for row in first.json()["items"]] == [qa[0]["session_id"]]
+    assert [row["session_id"] for row in second.json()["items"]] == [chat["session_id"]]
+
+
+async def test_off_stops_only_the_plugin_it_names(client, session, qa, chat):
+    """Each session answers to its own settings row, and a refusal uses its title."""
+    from ge_api.db.tables import PluginSettings
+
+    await message(client, chat)
+    await message(client, qa[0])
+    settings = await session.get(PluginSettings, "chat-demo")
+    settings.launch = "off"
+    await session.commit()
+    path, headers = await runtime(session, chat)
+    stopped = await client.post(path + "/next", headers=headers)
+    other, other_headers = await runtime(session, qa[0])
+
+    assert stopped.status_code == 403, stopped.text
+    assert "Chat demo is disabled" in stopped.json()["detail"]
+    allowed = await client.post(other + "/next", headers=other_headers)
+    assert allowed.status_code == 200, allowed.text
+
+
+async def test_a_chat_with_no_context_takes_a_turn(client, session, chat):
+    """A plugin with no benchmark and no evidence still reaches its first turn."""
+    sent, _ = await message(client, chat)
+    path, headers = await runtime(session, chat)
+    turn = await client.post(path + "/next", headers=headers)
+
+    assert sent["status"] == "queued" and not sent["evidence"]
+    assert turn.status_code == 200, turn.text
+    assert turn.json()["command"] == "turn"
+
+
+async def test_broker_refuses_an_operation_the_plugin_does_not_list(
+    client, session, chat
+):
+    """A second plugin holds no evidence tool, even with a live capability."""
+    sent, _ = await message(client, chat)
+    path, headers = await runtime(session, chat)
+    await client.post(path + "/next", headers=headers)
+
+    refused = await client.post(
+        path + "/tools",
+        headers=headers,
+        json={"turn_id": sent["turn_id"], "name": "context"},
+    )
+
+    assert refused.status_code == 422, refused.text
+    assert refused.json()["detail"] == "Chat demo has no context tool"
+
+
+async def test_broker_names_the_argument_a_typed_operation_refuses(
+    client, session, qa, monkeypatch
+):
+    """The model reads the broker's reason, so it can correct its next call."""
+    row, _ = qa
+    typed = Operation(
+        "context",
+        "evidence",
+        arguments={"type": "object", "required": ["query"]},
+    )
+    monkeypatch.setitem(OPERATIONS, "context", typed)
+    sent, _ = await message(client, row)
+    path, headers = await runtime(session, row)
+    await client.post(path + "/next", headers=headers)
+
+    refused = await client.post(
+        path + "/tools",
+        headers=headers,
+        json={"turn_id": sent["turn_id"], "name": "context"},
+    )
+
+    assert refused.status_code == 422, refused.text
+    assert refused.json()["detail"] == (
+        "context: arguments: 'query' is a required property"
+    )
 
 
 async def test_messages_are_idempotent_and_conversation_is_private(client, session, qa):

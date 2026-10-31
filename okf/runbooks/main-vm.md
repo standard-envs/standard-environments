@@ -609,7 +609,7 @@ retained native/ATIF artifacts; green image builds do not prove callback reachab
   code, Google or GitHub and arrives as a contributor.
 - A gcpbatch trial launched from the hosted UI is graded; the docker lane shows the
   allowlist reason.
-- Cloud Logging shows entries labelled `api`, `web`, `worker` and `identity-sync`.
+- Cloud Logging shows entries labelled `api`, `web`, `worker`, `score-worker` and `identity-sync`.
 - The API's startup log has no `capability off:` line, and an admin's
   `GET /health/capabilities` lists nothing `off` (below).
 
@@ -682,11 +682,11 @@ Unix-socket URL requires that socket on this host.
 
 ## Host state: none (2026-10-05)
 
-No control-plane container binds a host data path. `compose.yaml` gives `api`, `worker`
-and `identity-sync` one `tmpfs` at `/run/ge` (512 MiB cap, mode 0700, uid 65532) and sets
+No control-plane container binds a host data path. `compose.yaml` gives `api`, `worker`,
+`score-worker` and `identity-sync` one `tmpfs` at `/run/ge` (512 MiB cap, mode 0700, uid 65532) and sets
 `GE_DATA_DIR=/run/ge` in the same file, so every data-dir path points there and a file a
 process writes is in memory and is gone with the container. The secret does not carry
-`GE_DATA_DIR`; a value left in it is overridden by the compose file. Each of the three
+`GE_DATA_DIR`; a value left in it is overridden by the compose file. Each of the four
 runs with a read-only root filesystem, so a write anywhere else fails instead of landing
 in the container layer on the boot disk, and `TMPDIR=/run/ge` sends a library's temp
 files (an upload's spool, for one) to the same folder. The static guard
@@ -698,7 +698,9 @@ its writer before the call returns. The cap is a ceiling, not a reservation: the
 
 The worker serves the shared, control and import queues (`GE_WORKER_SERVES`, set in the
 compose file's worker service, not the secret), never a host queue, so it makes no host-queue
-marker and no lock file; the database lease refuses a second control worker. Both arrive with the
+marker and no lock file; the database lease refuses a second control worker. The
+`score-worker` container serves only the score queue, so a retry's rescoring has its own
+process (`okf/runbooks/worker-loop.md`). All of it arrives with the
 compose file: after an apply puts it in the VM's metadata, the boot
 script rerun recreates the containers with the folder and the setting at once.
 
@@ -801,7 +803,9 @@ authorize a needed image build; no VM process receives the publication private k
 
 ## Compute usage metering (2026-10-18)
 
-The main VM alone sets `GE_WORKER_BILLING_SYNC_ENABLED=true`, so its worker imports the billing export and splits it every 6 hours; `GE_WORKER_BILLING_EXPORT_TABLE` and `GE_API_BILLING_EXPORT_TABLE` name the export table, and the runtime account holds dataset `READER` plus `roles/bigquery.jobUser` for it (`compute-usage-metering.md`).
+The main VM alone sets `GE_WORKER_USAGE_CLOSE_ENABLED=true`, so its worker closes finished jobs' open usage attempts every 6 hours. Half an hour later Cloud Scheduler starts the `ge-billing` Cloud Run job, which imports the billing export and splits it as the runtime account. Each release points the job at the control-plane image (`deploy.yml`). Its `GE_WORKER_BILLING_EXPORT_TABLE` comes from `var.billing_export_table`, and `GE_API_BILLING_EXPORT_TABLE` names the same table for the API. The runtime account holds dataset `READER` plus `roles/bigquery.jobUser` for it (`compute-usage-metering.md`). `gcloud run jobs executions list --job ge-billing --region us-east1` shows each pass.
+
+Each release built since the job exists names `billing_job` in its payload, and Deploy points the job at that digest. A rollback past that point names none, so the job keeps the image that can run. Terraform creates the job on a placeholder image and ignores later image changes. Apply before the first release reaches Deploy so that release sets the image; otherwise set it once with `gcloud run jobs update ge-billing --region us-east1 --image <the release's control-plane digest> --quiet`.
 
 ## Provider events (2026-10-30)
 

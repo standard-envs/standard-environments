@@ -473,25 +473,167 @@ async def test_completion_replays_an_older_source_when_the_newest_ran_on_a_retir
     assert request["run"]["sandbox"]["provider"] == children[0].environment
 
 
-async def test_retired_sources_do_not_use_up_the_source_limit(
-    client, session, users, fake_catalogs, monkeypatch
+async def _newest_source_on(
+    session, job, route: CredentialSource, credential: UserCredential | None
 ) -> None:
-    """Devin PR 723: retired-lane sources were fetched inside the source limit, so
-    enough newer ones hid an older source on a live lane and the round was refused."""
-    from ge_api.services import round_completion
+    """Score `job` as the round's newest source on `route`, bound to `credential`, or
+    platform-paid with no agent credential at all."""
+    await _score(session, job, harness_version="0.155.0", credential_source=route)
+    await session.execute(
+        sa.update(Trial)
+        .where(Trial.job_id == job.job_id)
+        .values(finished_at=datetime(2026, 10, 3, tzinfo=UTC))
+    )
+    agent_row = (
+        JobCredential.job_id == job.job_id,
+        JobCredential.role == CredentialRole.AGENT,
+    )
+    changed = await session.execute(
+        sa.delete(JobCredential).where(*agent_row)
+        if credential is None
+        else sa.update(JobCredential)
+        .where(*agent_row)
+        .values(credential_id=credential.credential_id)
+    )
+    assert changed.rowcount == 1
+    await session.commit()
 
-    monkeypatch.setattr(round_completion, "SOURCE_JOB_LIMIT", 1)
+
+@pytest.mark.parametrize(
+    "newest_route",
+    [CredentialSource.BYO_OAUTH, CredentialSource.PLATFORM],
+    ids=["sign-in", "platform"],
+)
+async def test_completion_replays_the_source_on_a_route_the_caller_holds(
+    client, session, users, fake_catalogs, newest_route
+) -> None:
+    """A round can hold several routes: a caller with only a key completes it on that
+    key from the key's source, though a sign-in's or a platform-paid source is newer."""
     dataset_id, children, _ = await _round_source(
         client, session, fake_catalogs, count=3
     )
-    await _own_api_key(client, session, OTHER)
-    await _newest_source_ran_on_ec2(session, children)
+    own_key = await _own_api_key(client, session, OTHER)
+    sign_in = _oauth_credential(label="the contributor's sign-in")
+    session.add(sign_in)
+    await session.flush()
+    await _newest_source_on(
+        session,
+        children[1],
+        newest_route,
+        sign_in if newest_route is CredentialSource.BYO_OAUTH else None,
+    )
+    missing = str(children[2].task_id)
+    session.expire_all()  # the children's loaded `credentials` predate the binding
 
     preview = await client.get(_completion_url(dataset_id), headers=as_user(OTHER))
 
     assert preview.status_code == 200, preview.text
     [request] = preview.json()["requests"]
-    assert request["run"]["sandbox"]["provider"] == children[0].environment
+    assert request["selection"]["task_ids"] == [missing]
+    assert request["run"]["credential_id"] == own_key
+
+
+async def test_completion_funds_an_own_key_gateway_round_with_the_callers_key(
+    client, session, users, fake_catalogs
+) -> None:
+    """An own-key gateway run names its key on the route, not as a job credential, so
+    the caller's matching key funds the replay, ahead of a newer platform source."""
+    from ge_api.db.tables import JobGatewayRoute
+
+    dataset_id, children, _ = await _round_source(
+        client, session, fake_catalogs, count=3
+    )
+    source, newer, missing = children
+    await _newest_source_on(session, newer, CredentialSource.PLATFORM, None)
+    keys = [
+        UserCredential(
+            user_id=owner,
+            provider=CredentialProvider.CHEAPERINFERENCE,
+            kind=CredentialKind.API_KEY,
+            label=f"{owner} key",
+            secret_ref=f"test:{uuid4().hex}",
+            fingerprint=uuid4().hex,
+            hint="sk-c",
+        )
+        for owner in (USER, OTHER)
+    ]
+    session.add_all(keys)
+    await session.flush()
+    await session.execute(
+        sa.delete(JobCredential).where(
+            JobCredential.job_id == source.job_id,
+            JobCredential.role == CredentialRole.AGENT,
+        )
+    )
+    session.add(
+        JobGatewayRoute(
+            job_id=source.job_id,
+            gateway_id="https://gateway.test",
+            key_alias=f"ge-job-{source.job_id}",
+            model="openai/gpt-5.4-mini",
+            max_budget_usd=1.0,
+            token_id=f"gateway-token-{source.job_id}",
+            secret_ref=f"secret://gateway/{source.job_id}",
+            funding_route="byo_api_key",
+            credential_id=keys[0].credential_id,
+            provider=CredentialProvider.CHEAPERINFERENCE,
+            upstream_model="openai/gpt-5.4-mini",
+            deployment_alias=f"ge-byok-{source.job_id}",
+            input_cost_per_token=0.000000085,
+            output_cost_per_token=0.00000034,
+            catalog_endpoint="https://api.cheaperinference.com/v1/models",
+            catalog_observed_at=datetime.now(UTC),
+        )
+    )
+    missing_task = str(missing.task_id)
+    own_key = str(keys[1].credential_id)
+    await session.commit()
+    session.expire_all()
+
+    preview = await client.get(_completion_url(dataset_id), headers=as_user(OTHER))
+
+    assert preview.status_code == 200, preview.text
+    [request] = preview.json()["requests"]
+    assert request["selection"]["task_ids"] == [missing_task]
+    assert request["run"]["credential_id"] == own_key
+    assert request["run"]["gateway"] == "litellm"
+
+
+async def test_sources_that_cannot_replay_never_hide_one_that_can(
+    client, session, users, fake_catalogs
+) -> None:
+    """Review finding: however many newer sources on the caller's route cannot be
+    replayed, an older source that can still completes the round."""
+    dataset_id, children, _ = await _round_source(
+        client, session, fake_catalogs, count=23
+    )
+    await _own_api_key(client, session, OTHER)
+    source, *broken, missing = children
+    missing_task = str(missing.task_id)
+    source_job = source.job_id
+    for job in broken:
+        await _score(session, job, harness_version="0.155.0")
+        job.harbor_job_config = {**job.harbor_job_config, "agents": []}
+    broken_jobs = [job.job_id for job in broken]
+    await session.execute(
+        sa.update(Trial)
+        .where(Trial.job_id.in_(broken_jobs))
+        .values(finished_at=datetime(2026, 10, 3, tzinfo=UTC))
+    )
+    removed = await session.execute(
+        sa.delete(JobCredential).where(
+            JobCredential.job_id == source_job,
+            JobCredential.role == CredentialRole.AGENT,
+        )
+    )
+    assert removed.rowcount == 1
+    await session.commit()
+
+    preview = await client.get(_completion_url(dataset_id), headers=as_user(OTHER))
+
+    assert preview.status_code == 200, preview.text
+    [request] = preview.json()["requests"]
+    assert request["selection"]["task_ids"] == [missing_task]
 
 
 async def test_completion_names_no_retired_lane_when_another_source_cannot_replay(
