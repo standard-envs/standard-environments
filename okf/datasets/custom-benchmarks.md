@@ -918,6 +918,8 @@ reader's subsequent REST request returns 404. Reading a dirty saved page request
 owner rebuild again, allowing a failed preparation to recover through the REST fallback.
 Shared metadata also signals eligible changes in benchmark run groups visible only to
 another reader; each reader's returned scores still use their own visibility rules.
+Committed archive, deletion-fence and run-group privacy changes invalidate prepared
+model metadata. Rebuilt pages retain each reader's evidence visibility.
 Model-group previews and saves accept at most 32 groups and 256 KiB of serialized
 group definitions. Each group allows 32 harness names (200 characters each), 256
 versions per harness (64 characters each), and a 32-character reasoning setting.

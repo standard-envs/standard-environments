@@ -348,3 +348,24 @@
   status: unknown
   method: "Dependency-only: Searched these notes for api-transport, bridge, body, upload and size limits. Read ADR0013 decision6 upload slots, ADR0010 decisions1-3 sign-in/profile/visitor policy, and control-plane API timing paragraphs against the model-write-only body-limit branch. Other paragraphs were not reread."
   details: "The new model preview/save cap leaves API-key one MiB admission, upload slots, sign-in/profile policy and response-header timing unchanged."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/leaderboard-model-groups"
+  at: "2026-10-31T23:27:33Z"
+  kind: reread
+  status: pass
+  method: "Read the changed model-group paragraphs against final source registries, benchmark-only task/revision membership, personal eligible root-job membership across launch/execution arms, old/new group owner/dataset signals, and committed lifecycle/privacy regressions. Read the repeated draft baseline/green counters and timings, separate10+7passing runtime selections, typecallerfixtures and comment-only executable equality. Other note sections were not reread."
+  details: "Prevent draft membership from rebuilding unrelated dataset audiences while preserving eligible membership and benchmark catalog signals; add committed lifecycle/privacy regressions and type the trial-filter boundary without changing its query body."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/leaderboard-model-groups"
+  at: "2026-10-31T23:27:33Z"
+  kind: reread
+  status: pass
+  method: "Read the changed model-group paragraphs against final source registries, benchmark-only task/revision membership, personal eligible root-job membership across launch/execution arms, old/new group owner/dataset signals, and committed lifecycle/privacy regressions. Read the repeated draft baseline/green counters and timings, separate10+7passing runtime selections, typecallerfixtures and comment-only executable equality. Other note sections were not reread."
+  details: "Prevent draft membership from rebuilding unrelated dataset audiences while preserving eligible membership and benchmark catalog signals; add committed lifecycle/privacy regressions and type the trial-filter boundary without changing its query body."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/leaderboard-model-groups"
+  at: "2026-10-31T23:27:33Z"
+  kind: reread
+  status: pass
+  method: "Read the changed model-group paragraphs against final source registries, benchmark-only task/revision membership, personal eligible root-job membership across launch/execution arms, old/new group owner/dataset signals, and committed lifecycle/privacy regressions. Read the repeated draft baseline/green counters and timings, separate10+7passing runtime selections, typecallerfixtures and comment-only executable equality. Other note sections were not reread."
+  details: "Prevent draft membership from rebuilding unrelated dataset audiences while preserving eligible membership and benchmark catalog signals; add committed lifecycle/privacy regressions and type the trial-filter boundary without changing its query body."

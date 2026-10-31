@@ -90,6 +90,12 @@ keep their existing selection rules.
 Eligible private dataset admission uses one community query and one correlated settings query;
 the number of matching creators adds no serial database round trips. The correlated
 query uses the same creator scope as the page scorer and retains dataset task pins.
+Run-group task and draft-revision edges change benchmark catalog metadata; dataset
+model membership comes from the canonical publication. Those edges do not request
+dataset model rebuilds. Launch-job and slot-execution membership changes admit only
+the matching personal creator and dataset, with an indexed eligible agent-root check.
+Run-group owner/dataset moves mark both old and new personal scopes; inserting an empty
+group does not mark dataset settings. Public evidence is admitted by score projection.
 Benchmark metadata is shared across readers: an eligible changed root belonging to
 one of its run groups signals that setup even when the preparer cannot see the trial.
 Per-reader evidence and prepared-page reuse still apply the normal visibility rules.

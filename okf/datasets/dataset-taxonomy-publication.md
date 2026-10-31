@@ -699,7 +699,10 @@ Public setups survive preparer deletion and rebuild from community evidence with
 that account; personal setups and their model groups are removed with their creator.
 Ordinary trial inserts invalidate model settings only when eligible lineage evidence
 reaches their audience. A private dataset run affects its creator's personal setup;
-standalone private or ungraded inserts leave unrelated setups unchanged. Community
+standalone private or ungraded inserts leave unrelated setups unchanged. Draft-launch
+task and revision membership also leave prepared dataset model pages unchanged.
+Linking or removing existing eligible run evidence refreshes the corresponding
+personal creator's setup, including slot replacements. Community
 evidence still reaches public and personal audiences. Privacy changes, removals and
 ambiguous source changes retain conservative cache invalidation. A REST read of a dirty
 saved page requests another owner rebuild after failed preparation.

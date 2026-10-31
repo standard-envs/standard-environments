@@ -18,32 +18,34 @@ WHERE (EXISTS (
  ) members JOIN tasks member ON member.task_id = members.task_id
  WHERE member.org = t.org AND member.name = t.name))
 """
-_RUN_SETTINGS = """
+_RUN_BENCHMARK_SETTINGS = """
 SELECT s.id FROM leaderboard_model_settings s JOIN changed c
  ON s.custom_benchmark_id = c.custom_benchmark_id
-UNION SELECT s.id FROM leaderboard_model_settings s
-JOIN canonical_dataset_tasks d ON d.dataset_id = s.dataset_id
-JOIN run_group_tasks r ON r.task_id = d.task_id
-JOIN changed c ON c.group_id = r.group_id
 """
+_RUN_SETTINGS = (
+    _RUN_BENCHMARK_SETTINGS
+    + """
+UNION SELECT s.id FROM leaderboard_model_settings s JOIN changed c
+ ON s.dataset_id = c.dataset_id AND s.created_by = c.submitted_by
+WHERE s.kind = 'custom'
+"""
+)
 
 _GROUP_SETTINGS = """
 SELECT s.id FROM leaderboard_model_settings s JOIN run_groups r
  ON s.custom_benchmark_id = r.custom_benchmark_id
 JOIN changed c ON c.group_id = r.group_id
 UNION SELECT s.id FROM leaderboard_model_settings s
-JOIN canonical_dataset_tasks d ON d.dataset_id = s.dataset_id
-JOIN run_group_tasks r ON r.task_id = d.task_id
+JOIN run_groups r ON r.dataset_id = s.dataset_id AND r.submitted_by = s.created_by
 JOIN changed c ON c.group_id = r.group_id
+WHERE s.kind = 'custom' AND EXISTS (
+ SELECT 1 FROM trial_outcomes o WHERE o.root_agent_job_id = c.job_id AND o.eligible)
 """
 
 _GROUP_TASK_SETTINGS = """
 SELECT s.id FROM leaderboard_model_settings s JOIN run_groups r
  ON s.custom_benchmark_id = r.custom_benchmark_id
 JOIN changed c ON c.group_id = r.group_id
-UNION SELECT s.id FROM leaderboard_model_settings s
-JOIN canonical_dataset_tasks d ON d.dataset_id = s.dataset_id
-JOIN changed c ON c.task_id = d.task_id
 """
 
 # Review 4433370730: Zero retransforms resolve current roles and active status.
@@ -101,11 +103,12 @@ SOURCES = {
     ),
     "run_groups": (
         _RUN_SETTINGS,
-        "group_id, custom_benchmark_id, submitted_by, owner_only",
+        "group_id, dataset_id, custom_benchmark_id, submitted_by, owner_only",
     ),
     "run_group_tasks": (_GROUP_TASK_SETTINGS, "group_id, task_id"),
     "run_group_task_revisions": (_GROUP_TASK_SETTINGS, "group_id, task_id"),
     "run_group_jobs": (_GROUP_SETTINGS, "group_id, job_id"),
+    "run_group_attempt_executions": (_GROUP_SETTINGS, "group_id, job_id"),
     # A pin's digest cannot move independently: fk_canonical_dataset_task_exact
     # requires (task_id, task_digest) to match the referenced Task row.
     "canonical_dataset_tasks": (
@@ -191,12 +194,17 @@ def upgrade_model_refresh() -> None:
     )
     for table, (settings, watched) in SOURCES.items():
         for event, transition in _source_events(table).items():
+            selected = (
+                _RUN_BENCHMARK_SETTINGS
+                if table == "run_groups" and event == "INSERT"
+                else settings
+            )
             op.execute(
                 f"CREATE TRIGGER model_settings_{event.lower()} "
                 f"AFTER {event} ON {table}"
                 f" REFERENCING {transition} FOR EACH STATEMENT EXECUTE FUNCTION"
                 " invalidate_leaderboard_model_settings("
-                f"'{settings.replace(chr(39), chr(39) * 2)}', '{watched}')"
+                f"'{selected.replace(chr(39), chr(39) * 2)}', '{watched}')"
             )
 
 

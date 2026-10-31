@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, replace
 from typing import Any, Literal
 from uuid import UUID
@@ -687,7 +687,15 @@ class ModelEvidenceChanges:
         return sa.select(records).cte("model_changed_trials")
 
 
-def _scoped_trials(scope: RoundScope, trial_ids: Any = None) -> sa.CTE:
+def _scoped_trials(
+    scope: RoundScope,
+    trial_ids: (
+        sa.Select[tuple[UUID]]
+        | sa.CompoundSelect[tuple[UUID]]
+        | Collection[UUID]
+        | None
+    ) = None,
+) -> sa.CTE:
     """Apply lineage admission, optionally only to changed trials and their roots."""
     statement = (
         sa.select(Trial.trial_id)
