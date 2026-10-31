@@ -2429,7 +2429,7 @@ async def test_a_grok_session_makes_grok_build_selectable_with_its_listed_models
     grok_login = {
         "key": "eyJhbGciOiJSUzI1NiJ9.eyJleHAiOjE3OTAwMDAwMDB9.sig",
         "refresh_token": "rt-" + "x" * 83,
-        "expires_at": "2026-10-19T19:53:43.827933Z",
+        "expires_at": (datetime.now(UTC) + timedelta(days=1)).isoformat(),
         "oidc_issuer": "https://auth.x.ai",
         "oidc_client_id": "b1a00492-073a-47ea-816f-4c329264a828",
     }
