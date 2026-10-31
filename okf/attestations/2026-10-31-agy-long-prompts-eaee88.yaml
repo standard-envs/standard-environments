@@ -1,0 +1,38 @@
+- note: "okf/architectures/harness-release-catalog.md"
+  by: "claude/agy-long-prompts"
+  at: "2026-10-31T01:25:59Z"
+  kind: reread
+  status: pass
+  method: "Read the new catalog paragraph against ge_core/harbor/harness_releases.py, ge_core/adapters/github_releases.py and the sync's write-once artifact rule, and the new pin section against both pyproject files, uv.lock and merged harbor-patches commits f69167b0 and 59acf437. The rest of each note was not re-read."
+  details: "agy row names its four linux assets; pin moved to 59acf437 for long prompts and unrecorded platforms."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/agy-long-prompts"
+  at: "2026-10-31T01:25:59Z"
+  kind: reread
+  status: pass
+  method: "Read the new catalog paragraph against ge_core/harbor/harness_releases.py, ge_core/adapters/github_releases.py and the sync's write-once artifact rule, and the new pin section against both pyproject files, uv.lock and merged harbor-patches commits f69167b0 and 59acf437. The rest of each note was not re-read."
+  details: "agy row names its four linux assets; pin moved to 59acf437 for long prompts and unrecorded platforms."
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "claude/agy-long-prompts"
+  at: "2026-10-31T01:26:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: uv.lock changed only the harbor and harbor-rewardkit source revisions. Searched the four notes for harbor, agy, antigravity and grok and found nothing this pin move changes; the rest of each note was not read."
+- note: "okf/research/aikido-2026-10-23.md"
+  by: "claude/agy-long-prompts"
+  at: "2026-10-31T01:26:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: uv.lock changed only the harbor and harbor-rewardkit source revisions. Searched the four notes for harbor, agy, antigravity and grok and found nothing this pin move changes; the rest of each note was not read."
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "claude/agy-long-prompts"
+  at: "2026-10-31T01:26:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: uv.lock changed only the harbor and harbor-rewardkit source revisions. Searched the four notes for harbor, agy, antigravity and grok and found nothing this pin move changes; the rest of each note was not read."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/agy-long-prompts"
+  at: "2026-10-31T01:26:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: uv.lock changed only the harbor and harbor-rewardkit source revisions. Searched the four notes for harbor, agy, antigravity and grok and found nothing this pin move changes; the rest of each note was not read."
