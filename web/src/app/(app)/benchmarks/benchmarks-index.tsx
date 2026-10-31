@@ -840,6 +840,7 @@ function routesText(configuration: DatasetLeaderboardProgress["configuration"]):
   ].filter(Boolean).join(" · ");
 }
 
+/** One incomplete round: its setup, routes, missing tasks and the action to finish it. */
 function IncompleteRoundProgress({
   datasetId,
   progress,
