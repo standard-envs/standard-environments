@@ -68,3 +68,17 @@ run "the_deployer_sets_the_image" {
     error_message = "Setting the image deploys the job as the runtime account."
   }
 }
+
+run "the_first_image_is_pinned_and_the_job_can_leave_with_the_vm" {
+  command = plan
+
+  assert {
+    condition     = strcontains(google_cloud_run_v2_job.billing["ge-dev-main"].template[0].template[0].containers[0].image, "@sha256:")
+    error_message = "Until a release sets the image, the runtime account runs a pinned placeholder."
+  }
+
+  assert {
+    condition     = !google_cloud_run_v2_job.billing["ge-dev-main"].deletion_protection
+    error_message = "Turning the main VM off must be able to remove this job."
+  }
+}

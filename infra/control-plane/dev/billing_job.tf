@@ -7,7 +7,7 @@ resource "google_cloud_run_v2_job" "billing" {
   for_each            = local.main_vm
   name                = "ge-billing"
   location            = var.region
-  deletion_protection = true
+  deletion_protection = false
 
   template {
     task_count  = 1
@@ -25,7 +25,7 @@ resource "google_cloud_run_v2_job" "billing" {
       timeout = "21600s"
       containers {
         # Terraform sets everything else; each release sets the image (deploy.yml).
-        image   = "us-docker.pkg.dev/cloudrun/container/job:latest"
+        image   = "us-docker.pkg.dev/cloudrun/container/job@sha256:294def81003bcc370b203d203d9d436210b9618c974b87a54003b9b3c61c41e0"
         command = ["python", "-m", "ge_worker.billing_job"]
         resources {
           limits = {
