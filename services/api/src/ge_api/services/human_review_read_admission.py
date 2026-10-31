@@ -16,7 +16,7 @@ from ge_api.services.human_review_admission import (
 async def read_reservation(
     session: AsyncSession, principal_id: str
 ) -> AsyncIterator[bool]:
-    """Reserve each logical document read until its complete storage work has ended."""
+    """Retain each logical read through storage, encoding and outer delivery cleanup."""
     async with admission.review_reservation(
         session,
         principal_id,

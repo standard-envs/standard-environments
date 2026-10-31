@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 from uuid import UUID
 
@@ -34,12 +37,18 @@ from ge_api.services.human_review_access import (
     _blind_coverage,
     _collection,
     _inventory,
+    _inventory_rows,
     _matches_display_policy,
     _samples,
     _samples_allowed,
     _settled,
     _unavailable_count,
     renderer_policy_version,
+)
+from ge_api.services.human_review_delivery import (
+    EncodedReviewJSON,
+    encode_json,
+    json_spool,
 )
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
@@ -160,17 +169,21 @@ def _identity(sample: HumanReviewSample) -> dict[str, Any]:
 
 
 async def _prepared_payload(
-    storage: ObjectStorage, sample: HumanReviewSample | _DocumentReference
-) -> dict[str, Any]:
+    storage: ObjectStorage,
+    sample: HumanReviewSample | _DocumentReference,
+    *,
+    consume: Callable[[dict[str, Any]], int] | None = None,
+) -> dict[str, Any] | int:
     """Read and verify the complete immutable CAS object outside authorization locks."""
 
-    def read() -> dict[str, Any]:
+    def read() -> dict[str, Any] | int:
         """Verify and decode complete bytes in the worker that owns the CAS reader."""
         with storage.open_reader(
             sample.prepared_digest, expected_size=sample.prepared_size
         ) as reader:
             payload = reader.read()
-        return json.loads(payload)
+        decoded = json.loads(payload)
+        return consume(decoded) if consume is not None else decoded
 
     try:
         return await asyncio.to_thread(read)
@@ -262,6 +275,7 @@ async def _document_reference(
     )
 
 
+@asynccontextmanager
 async def read_human_review_document(
     session: AsyncSession,
     principal: Principal,
@@ -270,8 +284,10 @@ async def read_human_review_document(
     candidate_id: UUID,
     document: str,
     storage: ObjectStorage,
-) -> dict[str, Any]:
-    """Load admitted documents without a request transaction, then recheck access."""
+    *,
+    data_dir: Path,
+) -> AsyncIterator[EncodedReviewJSON]:
+    """Own complete encoding and delivery without request transactions during I/O."""
     from ge_api.services.human_review_read_admission import (
         complete_owned_work,
         read_reservation,
@@ -288,23 +304,39 @@ async def read_human_review_document(
             raise HumanReviewConflict(
                 "review document read capacity is occupied; retry"
             )
-        payload = await complete_owned_work(
-            asyncio.create_task(_prepared_payload(storage, reference))
-        )
-    if not _matches_display_policy(
-        payload.get("policy_version"), payload.get("scrub_version")
-    ):
-        raise HumanReviewConflict(
-            "cached display policy is obsolete; prepare the current review"
-        )
-    current = await _document_reference(
-        session, principal, group_id, task_id, candidate_id, document, lock=True
-    )
-    if current != reference:
-        raise HumanReviewConflict("review document binding changed during read")
-    if document == "evidence":
-        return {key: payload[key] for key in ("changes", "provenance", "completion")}
-    return {"srcdoc": payload["documents"][document]}
+        with json_spool(data_dir) as handle:
+
+            def consume(payload: dict[str, Any]) -> int:
+                """Validate policy and encode every selected byte in the CAS worker."""
+                if not _matches_display_policy(
+                    payload.get("policy_version"), payload.get("scrub_version")
+                ):
+                    raise HumanReviewConflict(
+                        "cached display policy is obsolete; prepare the current review"
+                    )
+                selected = (
+                    {
+                        key: payload[key]
+                        for key in ("changes", "provenance", "completion")
+                    }
+                    if document == "evidence"
+                    else {"srcdoc": payload["documents"][document]}
+                )
+                return encode_json(selected, handle, reference.prepared_size)
+
+            size = await complete_owned_work(
+                asyncio.create_task(
+                    _prepared_payload(storage, reference, consume=consume)
+                )
+            )
+            assert isinstance(size, int)
+            current = await _document_reference(
+                session, principal, group_id, task_id, candidate_id, document, lock=True
+            )
+            if current != reference:
+                raise HumanReviewConflict("review document binding changed during read")
+            await session.close()
+            yield EncodedReviewJSON(handle, size)
 
 
 async def export_human_review(
@@ -531,6 +563,15 @@ async def read_group_human_reviews(
             .order_by(RunGroupTask.ordinal)
         )
     ).all()
+    unprepared_rows: dict[UUID, list[Any]] = {
+        task.task_id: []
+        for task, collection, _, _ in rows
+        if collection is None and task.review_snapshot is not None
+    }
+    if unprepared_rows:
+        for row in await _inventory_rows(session, group):
+            if row[0].task_id in unprepared_rows:
+                unprepared_rows[row[0].task_id].append(row)
     return dict(
         group_id=str(group_id),
         can_review=writable,
@@ -541,7 +582,10 @@ async def read_group_human_reviews(
                 state=collection.state
                 if collection
                 else "awaiting_preparation"
-                if task.review_snapshot
+                if task.review_snapshot is not None
+                and _settled(group, unprepared_rows[task.task_id])
+                else "collecting_runs"
+                if task.review_snapshot is not None
                 else "unsupported",
                 intended_count=group.target_count,
                 eligible_count=(count or 0)

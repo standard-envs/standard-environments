@@ -19,6 +19,7 @@ from ge_api.db.tables.human_reviews import (
     HumanReviewSample,
 )
 from ge_api.deps import get_session
+from ge_api.services import human_review_delivery as delivery
 from ge_api.services import human_review_read_admission as admission
 from ge_api.services import human_review_reads as reads
 from ge_api.testing import as_user
@@ -99,13 +100,13 @@ async def test_document_reads_release_request_transaction_during_cas(
     original = reads._prepared_payload
     calls = 0
 
-    async def payload(storage, sample):
+    async def payload(storage, sample, **options):
         """Assert transaction release at the exact shared CAS entrypoint."""
         nonlocal calls
         calls += 1
         assert not requests[-1].in_transaction()
         await _assert_idle_read_backend(factory)
-        return await original(storage, sample)
+        return await original(storage, sample, **options)
 
     monkeypatch.setattr(reads, "_prepared_payload", payload)
     candidate = opened["candidates"][0]["candidate_id"]
@@ -136,11 +137,11 @@ async def test_document_reads_reauthorize_after_cas(
     candidate = opened["candidates"][0]["candidate_id"]
     suffix = "evidence" if document == "evidence" else f"documents/{document}"
 
-    async def payload(storage, sample):
+    async def payload(storage, sample, **options):
         """Hold bulk I/O while another committed transaction changes access."""
         entered.set()
         await release.wait()
-        return await original(storage, sample)
+        return await original(storage, sample, **options)
 
     monkeypatch.setattr(reads, "_prepared_payload", payload)
     pending = asyncio.create_task(
@@ -326,6 +327,9 @@ async def test_cancelled_document_read_keeps_admission_until_worker_finishes(
             assert not admitted
         assert not pending.done()
         assert not closed.is_set()
+        pending.cancel()
+        await asyncio.sleep(0)
+        assert not pending.done()
     finally:
         release.set()
         await asyncio.wait_for(closed.wait(), timeout=5)
@@ -385,3 +389,219 @@ async def test_read_backend_redaction_preserves_live_owner(session):
         "AS human_review_read_reservations"
     )
     assert await session.scalar(statement) is False
+
+
+async def _deliver_document(api_app, path, send):
+    """Exercise the actual app stack with a controllable outer ASGI transport."""
+    received = False
+
+    async def receive():
+        """Keep the HTTP connection open unless its request task is cancelled."""
+        nonlocal received
+        if not received:
+            received = True
+            return {"type": "http.request", "body": b"", "more_body": False}
+        await asyncio.Event().wait()
+
+    await api_app(
+        {
+            "type": "http",
+            "asgi": {"version": "3.0", "spec_version": "2.4"},
+            "http_version": "1.1",
+            "method": "GET",
+            "scheme": "http",
+            "path": path,
+            "raw_path": path.encode(),
+            "query_string": b"",
+            "root_path": "",
+            "server": ("testserver", 80),
+            "client": ("test", 1),
+            "headers": [(b"x-dev-user", EDITOR.encode())],
+        },
+        receive,
+        send,
+    )
+
+
+@pytest.mark.parametrize("document", ["original", "revised", "redline", "evidence"])
+async def test_document_admission_survives_full_stack_outer_send(
+    client, read_cohort, api_app, document
+):
+    """All read kinds retain admission and close DB transactions under backpressure."""
+    factory, requests, _, path, opened = read_cohort
+    entered, release = asyncio.Event(), asyncio.Event()
+    headers, chunks = {}, []
+
+    async def send(message):
+        """Block outside BaseHTTPMiddleware after its inner send was acknowledged."""
+        if message["type"] == "http.response.start":
+            headers.update(dict(message["headers"]))
+            assert message["status"] == 200
+        if body := message.get("body"):
+            chunks.append(body)
+            assert not requests[-1].in_transaction()
+            entered.set()
+            await release.wait()
+
+    candidate = opened["candidates"][0]["candidate_id"]
+    suffix = "evidence" if document == "evidence" else f"documents/{document}"
+    pending = asyncio.create_task(
+        _deliver_document(api_app, f"{path}/candidates/{candidate}/{suffix}", send)
+    )
+    try:
+        await asyncio.wait_for(entered.wait(), timeout=5)
+        await _assert_idle_read_backend(factory)
+        async with (
+            factory() as observer,
+            admission.read_reservation(observer, EDITOR) as admitted,
+        ):
+            assert not admitted
+        assert not pending.done()
+        release.set()
+        await asyncio.wait_for(pending, timeout=5)
+    finally:
+        release.set()
+        await asyncio.gather(pending, return_exceptions=True)
+    assert headers[b"cache-control"] == b"private, no-store"
+    assert headers[b"x-content-type-options"] == b"nosniff"
+    assert b"default-src 'none'" in headers[b"content-security-policy"]
+    assert all(len(chunk) <= delivery.DELIVERY_CHUNK_BYTES for chunk in chunks)
+    assert len(b"".join(chunks)) == int(headers[b"content-length"])
+    async with (
+        factory() as observer,
+        admission.read_reservation(observer, EDITOR) as admitted,
+    ):
+        assert admitted
+
+
+@pytest.mark.parametrize("failure", ["disconnect", "timeout", "repeated_cancel"])
+async def test_document_delivery_failure_releases_admission_after_cleanup(
+    client, read_cohort, api_app, monkeypatch, failure
+):
+    """Disconnects, deadlines and repeated cancellation cannot leak admitted reads."""
+    factory, _, _, path, opened = read_cohort
+    entered, release = asyncio.Event(), asyncio.Event()
+    if failure == "timeout":
+        monkeypatch.setattr(delivery, "DELIVERY_SECONDS", 0.05)
+
+    async def send(message):
+        """Fail or block only the actual outer body delivery."""
+        if message.get("body"):
+            entered.set()
+            await release.wait()
+            if failure == "disconnect":
+                raise OSError("synthetic client disconnected")
+
+    candidate = opened["candidates"][0]["candidate_id"]
+    pending = asyncio.create_task(
+        _deliver_document(
+            api_app, f"{path}/candidates/{candidate}/documents/revised", send
+        )
+    )
+    try:
+        await asyncio.wait_for(entered.wait(), timeout=5)
+        async with (
+            factory() as observer,
+            admission.read_reservation(observer, EDITOR) as admitted,
+        ):
+            assert not admitted
+        if failure == "disconnect":
+            release.set()
+        elif failure == "repeated_cancel":
+            pending.cancel()
+            await asyncio.sleep(0)
+            pending.cancel()
+        expected = (
+            OSError
+            if failure == "disconnect"
+            else TimeoutError
+            if failure == "timeout"
+            else asyncio.CancelledError
+        )
+        with pytest.raises(expected):
+            await asyncio.wait_for(pending, timeout=5)
+    finally:
+        release.set()
+        if not pending.done():
+            pending.cancel()
+        await asyncio.gather(pending, return_exceptions=True)
+    async with (
+        factory() as observer,
+        admission.read_reservation(observer, EDITOR) as admitted,
+    ):
+        assert admitted
+
+
+@pytest.mark.parametrize("change", ["grant", "repeated_cancel"])
+async def test_document_encoding_retains_ownership_and_rechecks_before_delivery(
+    client, read_cohort, monkeypatch, change
+):
+    """Encoding never outlives admission or bypasses a later authorization recheck."""
+    import threading
+
+    factory, requests, benchmark_id, path, opened = read_cohort
+    entered = asyncio.Event()
+    release = threading.Event()
+    loop = asyncio.get_running_loop()
+    original = reads.encode_json
+    handles = []
+
+    def encode(value, handle, max_bytes):
+        """Hold the actual encoder worker while access or cancellation changes."""
+        handles.append(handle)
+        loop.call_soon_threadsafe(entered.set)
+        if not release.wait(timeout=5):
+            raise AssertionError("test did not release JSON encoding")
+        assert not handle.closed
+        return original(value, handle, max_bytes)
+
+    monkeypatch.setattr(reads, "encode_json", encode)
+    candidate = opened["candidates"][0]["candidate_id"]
+    pending = asyncio.create_task(
+        client.get(
+            f"{path}/candidates/{candidate}/documents/revised",
+            headers=as_user(EDITOR),
+        )
+    )
+    try:
+        await asyncio.wait_for(entered.wait(), timeout=5)
+        assert not requests[-1].in_transaction()
+        await _assert_idle_read_backend(factory)
+        if change == "grant":
+            async with factory() as changer:
+                await changer.execute(
+                    sa.delete(CustomBenchmarkShare).where(
+                        CustomBenchmarkShare.benchmark_id == benchmark_id,
+                        CustomBenchmarkShare.user_id == EDITOR,
+                    )
+                )
+                await changer.commit()
+        else:
+            pending.cancel()
+            await asyncio.sleep(0)
+            pending.cancel()
+            await asyncio.sleep(0)
+            assert not pending.done()
+        async with (
+            factory() as observer,
+            admission.read_reservation(observer, EDITOR) as admitted,
+        ):
+            assert not admitted
+        assert handles and not handles[0].closed
+        release.set()
+        if change == "grant":
+            response = await asyncio.wait_for(pending, timeout=5)
+            assert response.status_code == 404, response.text
+            assert "Synthetic revised" not in response.text
+        else:
+            with pytest.raises(asyncio.CancelledError):
+                await asyncio.wait_for(pending, timeout=5)
+    finally:
+        release.set()
+        await asyncio.gather(pending, return_exceptions=True)
+    assert all(handle.closed for handle in handles)
+    async with (
+        factory() as observer,
+        admission.read_reservation(observer, EDITOR) as admitted,
+    ):
+        assert admitted

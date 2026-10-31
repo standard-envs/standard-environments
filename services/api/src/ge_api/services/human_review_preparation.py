@@ -102,6 +102,8 @@ async def _match_slot(
     ]
     if job.purged_at is not None or job.status == RunStatus.CANCELLED:
         return _UnavailableSlot("purged" if job.purged_at is not None else "cancelled")
+    if job.status == RunStatus.FAILED:
+        return _UnavailableSlot("execution_failed")
     if not matches:
         if receipt_count > 0 and len(job_trials) == receipt_count:
             return _UnavailableSlot("invalid_execution_mapping")
@@ -384,6 +386,10 @@ async def _prepare_policy_version(
                     if key not in {"documents", "changes", "provenance", "completion"}
                 },
             )
+        )
+    if len(eligible) != len(samples):
+        raise HumanReviewConflict(
+            "all frozen review outputs must remain available for a display rebuild"
         )
     state = (
         "waiting_for_artifacts"

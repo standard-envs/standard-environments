@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
-from contextlib import contextmanager
-from typing import Any, Literal
+from collections.abc import AsyncIterator, Iterator
+from contextlib import asynccontextmanager, contextmanager
+from pathlib import Path
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Response
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.deps import (
     CurrentUser,
@@ -15,8 +17,14 @@ from ge_api.deps import (
     LaneOutputs,
     OriginalArtifactStorage,
     Storage,
+    get_core_settings,
+    get_session,
 )
 from ge_api.human_review_schemas import HumanReviewRead, HumanReviewSave
+from ge_api.services.human_review_delivery import (
+    EncodedReviewJSON,
+    HumanReviewJSONResponse,
+)
 from ge_api.services.human_reviews import (
     HumanReviewConflict,
     HumanReviewNotFound,
@@ -30,8 +38,13 @@ from ge_api.services.human_reviews import (
     read_human_review_history,
     save_human_review,
 )
+from ge_core.config import Settings
+from ge_core.ports.identity import Principal
+from ge_core.ports.storage import ObjectStorage
 
 router = APIRouter(prefix="/run-groups", tags=["human-review"])
+_DocumentSession = Annotated[AsyncSession, Depends(get_session, scope="request")]
+_ReadSettings = Annotated[Settings, Depends(get_core_settings)]
 
 
 @contextmanager
@@ -66,6 +79,39 @@ def _private(response: Response, result: HumanReviewRead | None = None) -> None:
     response.headers["X-Content-Type-Options"] = "nosniff"
     if result is not None:
         response.headers["ETag"] = f'"{result.revision}"'
+
+
+def _document_response(
+    session: AsyncSession,
+    principal: Principal,
+    group_id: UUID,
+    task_id: UUID,
+    candidate_id: UUID,
+    document: str,
+    storage: ObjectStorage,
+    data_dir: Path,
+) -> HumanReviewJSONResponse:
+    """Defer owned work until ASGI execution beneath the full delivery boundary."""
+
+    @asynccontextmanager
+    async def content() -> AsyncIterator[EncodedReviewJSON]:
+        """Translate pre-delivery refusals while retaining the request session."""
+        with _refusals():
+            async with read_human_review_document(
+                session,
+                principal,
+                group_id,
+                task_id,
+                candidate_id,
+                document,
+                storage,
+                data_dir=data_dir,
+            ) as encoded:
+                yield encoded
+
+    response = HumanReviewJSONResponse(content)
+    _private(response)
+    return response
 
 
 @router.get("/{group_id}/human-review")
@@ -159,7 +205,8 @@ async def save_review(
 
 
 @router.get(
-    "/{group_id}/human-review/{task_id}/candidates/{candidate_id}/documents/{document}"
+    "/{group_id}/human-review/{task_id}/candidates/{candidate_id}/documents/{document}",
+    response_model=dict[str, Any],
 )
 async def review_document(
     group_id: UUID,
@@ -167,17 +214,21 @@ async def review_document(
     candidate_id: UUID,
     document: Literal["original", "revised", "redline"],
     principal: CurrentUser,
-    session: DbSession,
-    response: Response,
+    session: _DocumentSession,
     storage: Storage,
-) -> dict[str, Any]:
+    settings: _ReadSettings,
+) -> Response:
     """Return complete safe srcdoc JSON for an opaque-origin sandboxed iframe."""
-    with _refusals():
-        result = await read_human_review_document(
-            session, principal, group_id, task_id, candidate_id, document, storage
-        )
-    _private(response)
-    return result
+    return _document_response(
+        session,
+        principal,
+        group_id,
+        task_id,
+        candidate_id,
+        document,
+        storage,
+        settings.data_dir,
+    )
 
 
 @router.get(
@@ -203,23 +254,30 @@ async def reveal_review(
     return result
 
 
-@router.get("/{group_id}/human-review/{task_id}/candidates/{candidate_id}/evidence")
+@router.get(
+    "/{group_id}/human-review/{task_id}/candidates/{candidate_id}/evidence",
+    response_model=dict[str, Any],
+)
 async def review_evidence(
     group_id: UUID,
     task_id: UUID,
     candidate_id: UUID,
     principal: CurrentUser,
-    session: DbSession,
-    response: Response,
+    session: _DocumentSession,
     storage: Storage,
-) -> dict[str, Any]:
+    settings: _ReadSettings,
+) -> Response:
     """Read scrubbed explanations and provenance after a saved outcome."""
-    with _refusals():
-        result = await read_human_review_document(
-            session, principal, group_id, task_id, candidate_id, "evidence", storage
-        )
-    _private(response)
-    return result
+    return _document_response(
+        session,
+        principal,
+        group_id,
+        task_id,
+        candidate_id,
+        "evidence",
+        storage,
+        settings.data_dir,
+    )
 
 
 @router.get("/{group_id}/human-review/{task_id}/history")

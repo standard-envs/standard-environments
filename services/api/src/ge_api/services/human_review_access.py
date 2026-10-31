@@ -251,6 +251,53 @@ async def _samples(
     )
 
 
+async def _inventory_rows(
+    session: AsyncSession,
+    group: RunGroup,
+    task_id: UUID | None = None,
+) -> list[Any]:
+    """Read current physical slots together for task and batched group readiness."""
+    statement = (
+        sa.select(
+            RunGroupAttemptSlot,
+            RunGroupAttemptCurrentExecution,
+            RunGroupAttemptExecution,
+            JobSubmission,
+            RunGroupTarget,
+        )
+        .join(
+            RunGroupAttemptCurrentExecution,
+            RunGroupAttemptCurrentExecution.slot_id == RunGroupAttemptSlot.slot_id,
+        )
+        .join(
+            RunGroupAttemptExecution,
+            sa.and_(
+                RunGroupAttemptExecution.slot_id
+                == RunGroupAttemptCurrentExecution.slot_id,
+                RunGroupAttemptExecution.attempt_number
+                == RunGroupAttemptCurrentExecution.attempt_number,
+            ),
+        )
+        .join(
+            JobSubmission,
+            JobSubmission.job_id == RunGroupAttemptCurrentExecution.job_id,
+        )
+        .join(
+            RunGroupTarget,
+            sa.and_(
+                RunGroupTarget.group_id == RunGroupAttemptSlot.group_id,
+                RunGroupTarget.ordinal == RunGroupAttemptSlot.target_ordinal,
+            ),
+        )
+        .where(RunGroupAttemptSlot.group_id == group.group_id)
+        .order_by(RunGroupAttemptSlot.task_id, RunGroupAttemptSlot.target_ordinal)
+        .execution_options(populate_existing=True)
+    )
+    if task_id is not None:
+        statement = statement.where(RunGroupAttemptSlot.task_id == task_id)
+    return list((await session.execute(statement)).all())
+
+
 async def _inventory(
     session: AsyncSession,
     group: RunGroup,
@@ -268,50 +315,7 @@ async def _inventory(
         raise HumanReviewConflict(
             "human review requires one attempt and 1 to 32 configurations"
         )
-    rows = list(
-        (
-            await session.execute(
-                sa.select(
-                    RunGroupAttemptSlot,
-                    RunGroupAttemptCurrentExecution,
-                    RunGroupAttemptExecution,
-                    JobSubmission,
-                    RunGroupTarget,
-                )
-                .join(
-                    RunGroupAttemptCurrentExecution,
-                    RunGroupAttemptCurrentExecution.slot_id
-                    == RunGroupAttemptSlot.slot_id,
-                )
-                .join(
-                    RunGroupAttemptExecution,
-                    sa.and_(
-                        RunGroupAttemptExecution.slot_id
-                        == RunGroupAttemptCurrentExecution.slot_id,
-                        RunGroupAttemptExecution.attempt_number
-                        == RunGroupAttemptCurrentExecution.attempt_number,
-                    ),
-                )
-                .join(
-                    JobSubmission,
-                    JobSubmission.job_id == RunGroupAttemptCurrentExecution.job_id,
-                )
-                .join(
-                    RunGroupTarget,
-                    sa.and_(
-                        RunGroupTarget.group_id == RunGroupAttemptSlot.group_id,
-                        RunGroupTarget.ordinal == RunGroupAttemptSlot.target_ordinal,
-                    ),
-                )
-                .where(
-                    RunGroupAttemptSlot.group_id == group.group_id,
-                    RunGroupAttemptSlot.task_id == task_id,
-                )
-                .order_by(RunGroupAttemptSlot.target_ordinal)
-                .execution_options(populate_existing=True)
-            )
-        ).all()
-    )
+    rows = await _inventory_rows(session, group, task_id)
     trials = list(
         await session.scalars(
             sa.select(Trial)
