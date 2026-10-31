@@ -181,6 +181,9 @@ async def _hits(
 ) -> tuple[dict[str, int], dict[UUID, str]]:
     """The count per benchmark and one page of tasks with their benchmarks, ordered by
     *seed*, from one read of the matches: finding them is the slow part of a search."""
+    # Review (Codex, PR 1331): no cap on searches per session. A cap needs a measured
+    # problem here and none is recorded: the chat is admin-only, and a search holds one
+    # connection for one to two seconds.
     hits = _members(filters).cte("catalog_hits")
     tally = (
         sa.select(hits.c.benchmark, sa.func.count().label("tasks"))

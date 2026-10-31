@@ -951,6 +951,42 @@ async def test_a_superseded_pick_comes_back_stale_naming_its_successor(
     assert stale["successor"] == parents[2].qualified_name
 
 
+async def test_a_pick_replaced_twice_names_the_current_version(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """A list refuses a superseded task, so only the end of the chain can be offered."""
+    parents = await _parents(session, bundle_storage, tmp_path, 4)
+    chat = await _chat(session)
+    tools, list_id = await _replied(session, bundle_storage, chat, parents[:2])
+    parents[0].superseded_by_task_id = parents[2].task_id
+    parents[2].superseded_by_task_id = parents[3].task_id
+    await session.flush()
+
+    built = await tools.call("build_benchmark", {"list_id": list_id})
+
+    stale = built["stale"][str(parents[0].task_id)]
+    assert stale["successor_id"] == str(parents[3].task_id)
+    assert stale["successor"] == parents[3].qualified_name
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [("name", "n" * 201), ("description", "d" * 4001), ("tags", ["t"] * 21)],
+)
+async def test_a_list_holds_only_what_the_benchmark_form_can_save(
+    session, users, bundle_storage, tmp_path, field, value
+) -> None:
+    """A field past the form's bound would leave a benchmark the page cannot save."""
+    parents = await _parents(session, bundle_storage, tmp_path, 1)
+    tools = await _turn(session, bundle_storage, await _chat(session))
+
+    with pytest.raises(HTTPException) as refused:
+        await _show(tools, parents, **{field: value})
+
+    assert refused.value.status_code == 422
+    assert field in refused.value.detail
+
+
 async def test_a_taken_name_is_a_typed_refusal_that_writes_nothing(
     session, users, bundle_storage, tmp_path
 ) -> None:

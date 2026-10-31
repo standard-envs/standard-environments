@@ -13,6 +13,7 @@ from uuid import UUID
 import sqlalchemy as sa
 from fastapi import HTTPException
 from fastapi.encoders import jsonable_encoder
+from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -24,6 +25,7 @@ from ge_api.db.tables.task_qa import (
     TaskQaSession,
     TaskQaTurn,
 )
+from ge_api.schemas import CustomBenchmarkWrite
 from ge_api.services.custom_benchmarks import (
     BenchmarkFields,
     CustomBenchmarkConflict,
@@ -102,6 +104,16 @@ def _member_digest(task_ids: Iterable[UUID | str]) -> str:
     """One value for a member set, which a later list can name as settled."""
     ids = sorted(str(task_id) for task_id in task_ids)
     return hashlib.sha256("\n".join(ids).encode()).hexdigest()
+
+
+def _form_problems(args: dict[str, Any]) -> str | None:
+    """What the benchmark form would refuse in *args*, so no list outlasts its page."""
+    fields_read = {k: args[k] for k in CustomBenchmarkWrite.model_fields if k in args}
+    try:
+        CustomBenchmarkWrite.model_validate(fields_read)
+    except ValidationError as exc:
+        return "; ".join(f"{e['loc'][0]}: {e['msg']}" for e in exc.errors())
+    return None
 
 
 def _strings(values: Any) -> tuple[str, ...]:
@@ -296,6 +308,8 @@ class BuilderTools:
         )
         if existing is not None:
             return {"list_id": existing.proposal_id, "status": existing.status}
+        if problems := _form_problems(args):
+            raise HTTPException(422, problems)
         try:
             valid = validate_fields(
                 BenchmarkFields(
@@ -424,18 +438,31 @@ class BuilderTools:
         }
 
     async def _stale(self, task_ids: list[UUID]) -> dict[str, dict[str, Any]]:
-        """Picks that left the catalog, each naming any version that replaced it."""
+        """Picks that left the catalog, each naming the version at the end of its chain,
+        the only one a list accepts; `union` ends the walk on a corrupt cycle."""
+        chain = (
+            sa.select(
+                Task.task_id.label("pick"), Task.superseded_by_task_id.label("next")
+            )
+            .where(Task.task_id.in_(task_ids), Task.superseded_by_task_id.is_not(None))
+            .cte("chain", recursive=True)
+        )
+        chain = chain.union(
+            sa.select(chain.c.pick, Task.superseded_by_task_id)
+            .join(Task, Task.task_id == chain.c.next)
+            .where(Task.superseded_by_task_id.is_not(None))
+        )
         successor = aliased(Task)
         rows = await self.db.execute(
             sa.select(
-                Task.task_id,
+                chain.c.pick,
                 successor.task_id.label("successor_id"),
                 successor.qualified_name.label("successor"),
             )
-            .join(successor, successor.task_id == Task.superseded_by_task_id)
-            .where(Task.task_id.in_(task_ids))
+            .join(successor, successor.task_id == chain.c.next)
+            .where(successor.superseded_by_task_id.is_(None))
         )
-        replaced = {row.task_id: row for row in rows}
+        replaced = {row.pick: row for row in rows}
         return {
             str(task_id): {
                 "status": "stale",

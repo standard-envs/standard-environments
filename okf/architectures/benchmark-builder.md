@@ -74,6 +74,9 @@ A list is a `task_qa_proposals` row of kind `benchmark_picks`: `changes` holds t
 digests, `experiment` the benchmark fields, and `result` the build record. Showing a list marks every
 earlier one `replaced`. The approval and experiment routes return 404 for it.
 
+`show_picks` refuses what the benchmark form would, through `CustomBenchmarkWrite`, so a list can never
+build a benchmark its own page cannot save.
+
 `build_benchmark` refuses a replaced list and a list stored in the active turn. Every turn is one user
 message, so an earlier turn proves the user replied after seeing it. The server cannot read what the
 reply means, so the skill tells the model to build only when the user says in words that the list is
@@ -86,7 +89,7 @@ neither is dropped, and the fields are set. A dropped member's fork stays in My 
 | Result | Meaning |
 |---|---|
 | `building` | `remaining` is above 0; call again. |
-| `built` | Nothing remains. `refused` and `stale` name what was left out. |
+| `built` | Nothing remains. `refused` and `stale` name what was left out; a stale pick names the version at the end of its chain, the only one a list accepts. |
 | `refused`, `not_confirmed` | The list was stored in this turn. |
 | `refused`, `replaced` | A later list exists; `latest` names it. |
 | `refused`, `name_taken` | The owner has a live benchmark of that name. Nothing is written. |
