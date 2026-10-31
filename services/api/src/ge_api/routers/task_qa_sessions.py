@@ -14,9 +14,12 @@ from fastapi import APIRouter, Header, HTTPException, Query, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import StreamingResponse
 from fastapi.routing import APIRoute
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.session import get_sessionmaker
 from ge_api.db.tables.task_qa import (
+    BENCHMARK_PICKS,
+    PROMPT_PROPOSAL,
     TaskQaEvent,
     TaskQaProposal,
     TaskQaSession,
@@ -35,6 +38,7 @@ from ge_api.services.task_qa import (
     ACTIVE_TURNS,
     append_event,
     authorize_context,
+    conversational_plugin,
     create_session,
     existing_message,
     failed_turn_errors,
@@ -83,7 +87,9 @@ def _session(row: TaskQaSession) -> dict[str, Any]:
         name: getattr(row, name)
         for name in (
             "session_id",
+            "plugin",
             "benchmark_id",
+            "built_benchmark_id",
             "title",
             "context",
             "context_revision",
@@ -130,20 +136,41 @@ def _event(row: TaskQaEvent) -> dict[str, Any]:
 
 
 def _proposal(row: TaskQaProposal) -> dict[str, Any]:
-    """Return the reviewable candidate and any approved experiment receipts."""
-    return {
+    """Return a list as shown and built, or a candidate with its experiment receipts."""
+    read = {
         name: getattr(row, name)
-        for name in (
-            "proposal_id",
-            "turn_id",
-            "rationale",
-            "changes",
-            "status",
-            "experiment",
-            "result",
-            "approved_at",
-        )
+        for name in ("proposal_id", "turn_id", "kind", "status")
     }
+    if row.kind == BENCHMARK_PICKS:
+        return {
+            **read,
+            "picks": row.changes,
+            "benchmark": row.experiment["fields"],
+            "build": row.result,
+        }
+    return {
+        **read,
+        **{
+            name: getattr(row, name)
+            for name in ("rationale", "changes", "experiment", "result", "approved_at")
+        },
+    }
+
+
+async def _prompt_proposal(
+    db: AsyncSession, session_id: UUID, proposal_id: UUID, *, lock: bool = False
+) -> TaskQaProposal:
+    """The session's prompt candidate; a benchmark list is never approved."""
+    proposal = await db.get(
+        TaskQaProposal, proposal_id, populate_existing=lock, with_for_update=lock
+    )
+    if (
+        proposal is None
+        or proposal.session_id != session_id
+        or proposal.kind != PROMPT_PROPOSAL
+    ):
+        raise HTTPException(404, "Proposal not found")
+    return proposal
 
 
 @router.get("/sessions")
@@ -285,8 +312,11 @@ async def read_session(
         .order_by(TaskQaProposal.created_at)
     )
     errors = await failed_turn_errors(db, session_id)
+    found = conversational_plugin(row.plugin)
     return {
         **_session(row),
+        "plugin_title": found.manifest.title,
+        "evidence": found.manifest.conversation.evidence,
         "context": context,
         "prompts_tab": await repository_benchmark(db, row) is not None,
         "prompt_selection_error": prompt_selection_error,
@@ -597,9 +627,7 @@ async def approve(
     from ge_api.services.task_qa_proposals import approve_proposal
 
     row = await session_for(db, principal, session_id)
-    proposal = await db.get(TaskQaProposal, proposal_id)
-    if proposal is None or proposal.session_id != session_id:
-        raise HTTPException(404, "Proposal not found")
+    proposal = await _prompt_proposal(db, session_id, proposal_id)
     if proposal.status == "approved":
         return _proposal(proposal)
     if proposal.status != "proposed":
@@ -613,11 +641,7 @@ async def approve(
     if locked is None:
         raise HTTPException(404, "Conversation not found")
     row = await session_for(db, principal, session_id)
-    proposal = await db.get(
-        TaskQaProposal, proposal_id, populate_existing=True, with_for_update=True
-    )
-    if proposal is None or proposal.session_id != session_id:
-        raise HTTPException(404, "Proposal not found")
+    proposal = await _prompt_proposal(db, session_id, proposal_id, lock=True)
     if proposal.status == "approved":
         return _proposal(proposal)
     if approval_state(row, proposal) != inputs.state:
@@ -655,9 +679,7 @@ async def experiment(
     from ge_api.services.task_qa_prompt_reads import prepare_prompt_inputs
 
     row = await session_for(db, principal, session_id)
-    proposal = await db.get(TaskQaProposal, proposal_id)
-    if proposal is None or proposal.session_id != session_id:
-        raise HTTPException(404, "Proposal not found")
+    proposal = await _prompt_proposal(db, session_id, proposal_id)
     inputs = None
     # prepare_experiment refuses repository proposals, so they skip source reads.
     if (
@@ -686,11 +708,7 @@ async def experiment(
         )
         db.expire_all()
         row = await session_for(db, principal, session_id, lock=True)
-        proposal = await db.get(
-            TaskQaProposal, proposal_id, populate_existing=True, with_for_update=True
-        )
-        if proposal is None or proposal.session_id != session_id:
-            raise HTTPException(404, "Proposal not found")
+        proposal = await _prompt_proposal(db, session_id, proposal_id, lock=True)
         if approval_state(row, proposal) != state:
             raise HTTPException(
                 409, "Conversation or proposal changed; reload before comparison"

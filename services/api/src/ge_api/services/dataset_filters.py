@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from uuid import UUID
 
 import sqlalchemy as sa
+from sqlalchemy.orm import InstrumentedAttribute
 
 from ge_api.db.tables import CanonicalDatasetPublication as Publication
 from ge_api.db.tables import CanonicalDatasetTask as Membership
@@ -90,7 +91,7 @@ def current_publication_ids() -> sa.Select[tuple[UUID]]:
 def taxonomy_match(
     axis: TaxonomyAxis,
     values: tuple[str, ...],
-    legacy: sa.ColumnElement[str | None] | None = None,
+    legacy: InstrumentedAttribute[str | None] | None = None,
 ) -> sa.ColumnElement[bool]:
     """A task assigned one of *values*; one with no assignment on the axis may still
     match on its *legacy* column."""

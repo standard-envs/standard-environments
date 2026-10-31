@@ -14,6 +14,10 @@ from ge_api.db.base import Base, current_deployment, digest_check
 from ge_api.db.base import created_at as timestamp_column
 from ge_core.conversation_tools import DEFAULT_PLUGIN
 
+#: A proposal's kinds: a reviewable prompt change, or a benchmark list a chat showed.
+PROMPT_PROPOSAL = "prompt"
+BENCHMARK_PICKS = "benchmark_picks"
+
 
 class TaskQaSession(Base):
     """A private conversation and its fenced, resumable harness process."""
@@ -122,6 +126,9 @@ class TaskQaProposal(Base):
     )
     turn_id: Mapped[UUID | None] = mapped_column(sa.ForeignKey("task_qa_turns.turn_id"))
     request_id: Mapped[UUID] = mapped_column(sa.Uuid)
+    kind: Mapped[str] = mapped_column(
+        sa.Text, default=PROMPT_PROPOSAL, server_default=PROMPT_PROPOSAL
+    )
     rationale: Mapped[str] = mapped_column(sa.Text)
     changes: Mapped[list[dict[str, Any]]] = mapped_column(JSONB)
     experiment: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)

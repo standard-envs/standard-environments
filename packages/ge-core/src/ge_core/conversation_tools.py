@@ -9,6 +9,8 @@ from typing import TYPE_CHECKING, Any
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import best_match
 
+from ge_core.ports.identity import Role
+
 if TYPE_CHECKING:
     from ge_core.run_plugins import ConversationSpec
 
@@ -25,6 +27,8 @@ class Operation:
     writes: bool = False
     #: JSON Schema for the call's arguments; None leaves checking to the handler.
     arguments: Mapping[str, Any] | None = None
+    #: The role a call needs beyond owning the conversation; admins always hold it.
+    role: Role | None = None
 
 
 _TERMS = {"type": "array", "items": {"type": "string", "minLength": 1}}
@@ -96,6 +100,45 @@ OPERATIONS: dict[str, Operation] = {
             "builder",
             arguments=_arguments("task_id", task_id={"type": "string"}, offset=_OFFSET),
         ),
+        Operation(
+            "show_picks",
+            "builder",
+            writes=True,
+            arguments=_arguments(
+                "request_id",
+                "name",
+                "description",
+                "domain_keys",
+                "capability_keys",
+                "picks",
+                request_id={"type": "string"},
+                name={"type": "string"},
+                description={"type": "string"},
+                domain_keys=_TERMS,
+                capability_keys=_TERMS,
+                environment_keys=_TERMS,
+                tags=_TERMS,
+                picks={
+                    "type": "array",
+                    "items": _arguments(
+                        "task_id",
+                        "reason",
+                        task_id={"type": "string"},
+                        reason={"type": "string", "minLength": 1},
+                    ),
+                },
+                keep=_TERMS,
+                settles={"type": "string"},
+            ),
+        ),
+        Operation(
+            "build_benchmark",
+            "builder",
+            writes=True,
+            arguments=_arguments("list_id", list_id={"type": "string"}),
+            role=Role.CONTRIBUTOR,
+        ),
+        Operation("chat_state", "builder", arguments=_arguments()),
     )
 }
 

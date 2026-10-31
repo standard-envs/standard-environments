@@ -51,7 +51,10 @@ from ge_api.analysis_targets import (
     AnalysisTarget,
     PluginLaunch,
 )
-from ge_api.custom_benchmark_limits import CUSTOM_BENCHMARK_MEMBER_LIMIT
+from ge_api.custom_benchmark_limits import (
+    CUSTOM_BENCHMARK_MEMBER_LIMIT,
+    FORK_BATCH_LIMIT,
+)
 from ge_api.gate_diagnostics import (
     GateSchemaDiagnostic,
     schema_diagnostics_from_notes,
@@ -2260,7 +2263,7 @@ class ForkRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    task_ids: list[UUID] = Field(min_length=1, max_length=50)
+    task_ids: list[UUID] = Field(min_length=1, max_length=FORK_BATCH_LIMIT)
     benchmark_id: UUID | None = None
     new_benchmark: CustomBenchmarkWrite | None = None
 

@@ -24,6 +24,7 @@ from ge_api.deps import (
     OptionalGithub,
     Storage,
     UploadSlot,
+    require_roles,
 )
 from ge_api.plugin_inputs import run_reads
 from ge_api.refinement_schemas import (
@@ -187,6 +188,8 @@ async def runtime_tool(
         raise HTTPException(403, "Conversation owner is inactive")
     await runtime_allowed(db, row, principal)
     await session_for(db, principal, session_id)
+    if operation.role is not None:
+        require_roles(operation.role)(principal)
     turn = await db.get(TaskQaTurn, body.turn_id)
     _active_tool_turn(turn, session_id)
     assert turn is not None
@@ -196,6 +199,9 @@ async def runtime_tool(
     inputs = None
     state = None
     parsed = None
+    if writes_proposal and not prompt_call:
+        # A builder write appends events, which need the session row lock.
+        row = await broker_session(db, session_id, generation, x_qa_capability)
     if prompt_call:
         from ge_api.services import prompt_workspaces as workspace
         from ge_api.services.task_qa_prompt_reads import prepare_prompt_inputs
@@ -251,7 +257,7 @@ async def runtime_tool(
                 inputs,
             )
         elif operation.handler == "builder":
-            builder = BuilderTools(db, services.storage, row)
+            builder = BuilderTools(db, services.storage, principal, row, turn)
             result = await builder.call(body.name, body.arguments)
         else:
             tools = QaTools(db, principal, row, turn, run_reads(services, config))

@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import CanonicalDatasetPublication as Publication
@@ -26,7 +28,7 @@ from ge_core.task_taxonomy import TAXONOMY_REGISTRY, TaxonomyAxis
 
 #: Each bound a search may set, on the fact it bounds. An undeclared limit is unknown,
 #: so a bound leaves it out; a task declaring no GPUs asks for none.
-LIMIT_COLUMNS: Mapping[str, sa.ColumnElement[float | None]] = {
+LIMIT_COLUMNS: Mapping[str, Any] = {
     "max_agent_timeout_sec": Task.declared_agent_timeout_sec,
     "max_cpus": Task.declared_cpus,
     "max_memory_mb": Task.declared_memory_mb,
@@ -48,6 +50,7 @@ class CatalogFilters:
     limits: Mapping[str, float] = field(default_factory=dict)
     no_required_keys: bool = False
     include_not_runnable: bool = False
+    task_ids: tuple[UUID, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -104,6 +107,10 @@ def _members(filters: CatalogFilters) -> sa.Select[tuple[UUID, str]]:
         conditions.append(sa.func.cardinality(Task.declared_env_names) == 0)
     if not filters.include_not_runnable:
         conditions.append(admitted_by_columns())
+    if filters.task_ids:
+        # One array parameter: a list past 32,767 ids would break one bind per id.
+        ids = sa.bindparam("ids", list(filters.task_ids), type_=ARRAY(sa.Uuid))
+        conditions.append(Task.task_id == sa.any_(ids))
     return (
         sa.select(Task.task_id, Publication.name.label("benchmark"))
         .join(
@@ -118,6 +125,19 @@ def _members(filters: CatalogFilters) -> sa.Select[tuple[UUID, str]]:
         .distinct(Task.task_id)
         .order_by(Task.task_id, Publication.name)
     )
+
+
+async def catalog_tasks(
+    session: AsyncSession, task_ids: Sequence[UUID]
+) -> dict[UUID, tuple[Task, str]]:
+    """Of *task_ids*, those a search could return now, each with its benchmark."""
+    if not task_ids:
+        return {}
+    hits = _members(CatalogFilters(task_ids=tuple(task_ids))).subquery()
+    rows = await session.execute(
+        sa.select(Task, hits.c.benchmark).join(hits, hits.c.task_id == Task.task_id)
+    )
+    return {task.task_id: (task, name) for task, name in rows.tuples()}
 
 
 async def _labels(

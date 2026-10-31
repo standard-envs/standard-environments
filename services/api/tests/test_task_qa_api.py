@@ -13,14 +13,21 @@ from test_repo_imports_api import repo as repo  # noqa: F401 -- fixture
 from test_task_tree_api import _published_task
 
 from ge_api.db.tables import TaskDraft
-from ge_api.db.tables.task_qa import TaskQaEvent, TaskQaSession
+from ge_api.db.tables.task_qa import (
+    BENCHMARK_PICKS,
+    TaskQaEvent,
+    TaskQaProposal,
+    TaskQaSession,
+)
+from ge_api.routers import task_qa as task_qa_router
 from ge_api.services import plugin_runs
 from ge_api.services.task_qa import digest
 from ge_api.testing import as_user
 from ge_core.conversation_tools import OPERATIONS, Operation
-from ge_core.task_taxonomy import TaxonomyAxis
 from ge_core.models.task import TaskVisibility
+from ge_core.ports.identity import Principal, Role
 from ge_core.run_plugins import plugins_root
+from ge_core.task_taxonomy import TaxonomyAxis
 
 
 @pytest.fixture
@@ -245,6 +252,75 @@ async def test_broker_serves_a_builder_operation_the_plugin_lists(
 
     assert served.status_code == 200, served.text
     assert {row["axis"] for row in served.json()["axes"]} == set(TaxonomyAxis)
+
+
+async def test_broker_refuses_a_role_an_operation_needs(
+    client, session, chat, monkeypatch
+):
+    """Today's owners are all admins; the rule holds once any user runs a chat."""
+    sent, _ = await message(client, chat)
+    path, headers = await runtime(session, chat)
+    await client.post(path + "/next", headers=headers)
+    needs = Operation("taxonomy", "builder", role=Role.CONTRIBUTOR)
+    monkeypatch.setitem(OPERATIONS, "taxonomy", needs)
+
+    async def allowed(db, row, principal):
+        """This test reaches past the admins-only launch rule."""
+
+    async def lab_owner(db, user_id):
+        """The session's owner, holding a role that cannot write."""
+        return Principal(user_id=user_id, role=Role.LAB)
+
+    monkeypatch.setattr(task_qa_router, "runtime_allowed", allowed)
+    monkeypatch.setattr(
+        task_qa_router.DatabasePrincipalRepository,
+        "read_principal",
+        staticmethod(lab_owner),
+    )
+
+    refused = await client.post(
+        path + "/tools",
+        headers=headers,
+        json={"turn_id": sent["turn_id"], "name": "taxonomy", "arguments": {}},
+    )
+
+    assert refused.status_code == 403, refused.text
+
+
+async def test_a_benchmark_list_is_read_in_its_own_shape_and_never_approved(
+    client, session, chat
+):
+    """The session read carries picks and build state; approval is for prompts."""
+    sent, _ = await message(client, chat)
+    stored = TaskQaProposal(
+        session_id=UUID(chat["session_id"]),
+        turn_id=UUID(sent["turn_id"]),
+        request_id=uuid4(),
+        kind=BENCHMARK_PICKS,
+        rationale="",
+        changes=[{"task_id": "t", "name": "acme/widget", "reason": "fits"}],
+        experiment={"fields": {"name": "Ledger work"}, "keep": [], "settles": None},
+        result={},
+    )
+    session.add(stored)
+    await session.commit()
+
+    read = await client.get(
+        f"/task-qa/sessions/{chat['session_id']}", headers=as_user(ADMIN)
+    )
+    approved = await client.post(
+        f"/task-qa/sessions/{chat['session_id']}/proposals/"
+        f"{stored.proposal_id}/approve",
+        headers=as_user(ADMIN),
+    )
+
+    assert read.status_code == 200, read.text
+    row = read.json()["proposals"][0]
+    assert row["kind"] == BENCHMARK_PICKS
+    assert row["picks"] == stored.changes
+    assert row["benchmark"] == {"name": "Ledger work"}
+    assert "changes" not in row
+    assert approved.status_code == 404, approved.text
 
 
 async def test_broker_names_the_argument_a_typed_operation_refuses(
