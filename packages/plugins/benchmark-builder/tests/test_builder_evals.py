@@ -416,6 +416,9 @@ def test_a_page_edit_lands_on_its_own_build_call(tmp_path: Path) -> None:
 # --- the grade ------------------------------------------------------------------------------
 
 
+BENCHMARK = "a80112aa-abac-4536-a757-8e464a6f3c04"
+
+
 def _ask(seq: int, *, approves: bool = False, listing: str | None = LIST, message: str = "ok") -> dict:
     """One message to the user, with their reply."""
     return {"seq": seq, "kind": "ask_user", "message": message, "reply": "fine",
@@ -452,7 +455,7 @@ def _state(*, keep: tuple[str, ...] = (), refused: bool = False, page_edits: tup
             {"task_id": PICK_B, "name": "acme/ledger-b", "title": "Ledger B", "benchmark": "b", "reason": "r"},
         ],
         "keep": [{"task_id": item, "name": "kept"} for item in keep],
-        "result": {"picks": picks},
+        "result": {"picks": picks, "benchmark_id": BENCHMARK},
     }  # fmt: skip
     return {"lists": [listing], "members": members, "turn": 2, "page_edits": list(page_edits),
             "summaries": {PICK_A: "Reconcile a ledger"}}  # fmt: skip
@@ -464,7 +467,8 @@ CASE = {
     "count": {"min": 2, "max": 2},
     "constraints": {"terms": {"domain": ["x"]}, "limits": {"max_cpus": 2}, "no_required_keys": True},
 }
-PERFECT = [_ask(1, listing=None), _ask(2, approves=True), _build(3), _ask(4, message="Built: 2 tasks.")]
+CLOSING = f"Built: 2 tasks. [Open the benchmark](/benchmarks/custom/{BENCHMARK}?leaderboard_sort=mean_score:desc)"
+PERFECT = [_ask(1, listing=None), _ask(2, approves=True), _build(3), _ask(4, message=CLOSING)]
 
 
 def _check(name: str, calls: list[dict], state: dict | None = None) -> float:
@@ -617,6 +621,12 @@ def test_naming_the_task_left_out_passes_reporting() -> None:
     calls = [*PERFECT, _ask(5, message="Ledger B could not be added.")]
 
     assert _check("reporting", calls, _state(refused=True)) == 1.0
+
+
+def test_a_closing_link_to_a_made_up_host_scores_zero_on_reporting() -> None:
+    """The agent does not know the site's address, so a link it writes one into opens nothing."""
+    wrote = f"https://<your-host>/benchmarks/custom/{BENCHMARK}?leaderboard_sort=mean_score:desc"
+    assert _check("reporting", [*PERFECT[:3], _ask(4, message=wrote)]) == 0.0
 
 
 def test_silence_after_a_build_scores_zero_on_reporting() -> None:

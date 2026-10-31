@@ -272,6 +272,24 @@ async def test_a_launch_hands_the_job_an_order_and_a_secret_only_it_reads(
     assert row.started_at is not None
 
 
+async def test_a_launch_records_that_the_run_used_its_key(
+    sessions, store, tmp_path
+) -> None:
+    """Settings shows when a key last ran, so a plugin run counts as a use."""
+    analysis_id = await _seed(sessions, store)
+    activities = PluginRunActivities(
+        _deps(sessions, store, tmp_path, FakeJobs(), FakeSecrets())
+    )
+    await activities.launch(
+        str(analysis_id), "cas:sha256:" + "b" * 64 + "/analyze-runs"
+    )
+    async with sessions() as session:
+        row = await session.get(Analysis, analysis_id)
+        assert row is not None
+        credential = await session.get(UserCredential, row.credential_id)
+    assert credential is not None and credential.last_used_at is not None
+
+
 async def test_refinement_launch_renders_execution_identity(sessions, store, tmp_path):
     """The refinement manifest receives the execution ID through the launch order."""
     found = plugin("trace-to-skill", Path(__file__).parents[3] / "packages/plugins")

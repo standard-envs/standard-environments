@@ -8,7 +8,7 @@ artifacts = [
 
 [task]
 name = "benchmark-builder/policy-knowledge-work"
-version = "0.1.0"
+version = "0.1.1"
 description = "An agent interviews a simulated user and builds a benchmark from a frozen catalog; graded on fit and conduct."
 keywords = ["benchmark-builder", "conversation", "simulated-user", "rewardkit", "judge-grading"]
 

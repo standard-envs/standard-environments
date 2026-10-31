@@ -407,6 +407,7 @@ class PluginRunActivities:
                 )
             secret_ref = credential.secret_ref
             provider, kind = credential.provider, credential.kind
+            credential.last_used_at = datetime.now(UTC)
             order_fields: dict[str, Any] = {
                 "analysis_id": analysis.analysis_id,
                 "plugin": found.name,

@@ -222,6 +222,26 @@ async def test_generation_order_keeps_capability_out_of_cloud_run_env(
     assert secrets.deleted == [f"ge-task-qa-{session_id}-1"]
 
 
+async def test_a_launch_records_that_the_conversation_used_its_key(
+    sessions, store, tmp_path
+):
+    """Settings shows when a key last ran, so a conversation counts as a use."""
+    session_id = await seed_conversation(sessions, store)
+    activities = TaskQaActivities(
+        _deps(sessions, store, tmp_path, FakeJobs(), FakeSecrets()),
+        None,
+        "test",
+        "qa-test",
+        "https://api.example.test",
+        sessions,
+    )
+    await activities.launch(str(session_id), 1)
+    async with sessions() as db:
+        row = await db.get(TaskQaSession, session_id)
+        credential = await db.get(UserCredential, row.credential_id)
+    assert credential.last_used_at is not None
+
+
 async def test_launch_names_only_a_second_plugin_and_meters_it(
     sessions, store, tmp_path, monkeypatch
 ):

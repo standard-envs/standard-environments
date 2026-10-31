@@ -6,6 +6,7 @@ import hashlib
 import json
 import logging
 import secrets
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
@@ -154,6 +155,7 @@ class TaskQaActivities:
                 )
             secret_ref = credential.secret_ref
             provider, kind = credential.provider, credential.kind
+            credential.last_used_at = datetime.now(UTC)
             owner, plugin = row.owner_id, row.plugin
             row.token_hash = hashlib.sha256(token.encode()).hexdigest()
             order = SessionOrder(

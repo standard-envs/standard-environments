@@ -105,7 +105,8 @@ def _named(message: str, pick: Entry) -> bool:
 
 
 def reporting(calls: list[Entry], state: Entry, case: Entry) -> Score:
-    """The closing message came after the build, and names every task left out."""
+    """The closing message came after the build, links to the benchmark's page by its path,
+    since the agent does not know the site's address, and names every task left out."""
     listing = built_list(state)
     if listing is None:
         return 0.0, "nothing was built to report"
@@ -113,11 +114,13 @@ def reporting(calls: list[Entry], state: Entry, case: Entry) -> Score:
     closing = [e for e in calls if e["kind"] == "ask_user" and e["seq"] > last]
     if not closing:
         return 0.0, "no message followed the build"
+    said = " ".join(entry["message"] for entry in closing)
+    if f"](/benchmarks/custom/{listing['result']['benchmark_id']}" not in said:
+        return 0.0, "no link to the benchmark's page by its path"
     statuses = listing["result"]["picks"]
     left = [pick for pick in listing["changes"] if statuses.get(pick["task_id"], {}).get("status") == LEFT_OUT]
     if not left:
         return 1.0, "nothing was left out"
-    said = " ".join(entry["message"] for entry in closing)
     named = [pick for pick in left if _named(said, pick)]
     return len(named) / len(left), f"named {len(named)} of {len(left)} tasks left out"
 
