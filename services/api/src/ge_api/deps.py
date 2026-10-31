@@ -650,6 +650,25 @@ def get_repo_import_starter(request: Request) -> RepoImportStarter:
 ImportStarter = Annotated[RepoImportStarter, Depends(get_repo_import_starter)]
 
 
+#: Cancels one Temporal workflow by id.
+WorkflowCanceller = Callable[..., Awaitable[None]]
+
+
+def get_workflow_canceller(request: Request) -> WorkflowCanceller:
+    """The workflow canceller on this app; tests put a fake on `app.state` first."""
+    configured = getattr(request.app.state, "workflow_canceller", None)
+    if configured is not None:
+        return cast(WorkflowCanceller, configured)
+    from ge_api.services.temporal_control import dataset_workflow_client
+
+    cancel = dataset_workflow_client(get_settings().job_temporal).cancel
+    request.app.state.workflow_canceller = cancel
+    return cancel
+
+
+WorkflowCancellerDep = Annotated[WorkflowCanceller, Depends(get_workflow_canceller)]
+
+
 async def get_optional_github_app(request: Request) -> AsyncIterator[GithubApp | None]:
     """Create a GitHub client only when configured, for mixed-source workspaces."""
     injected = getattr(request.app.state, "github_app", None)

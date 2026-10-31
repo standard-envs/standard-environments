@@ -375,12 +375,12 @@ async def test_recorder_only_reads_selected_trials(monkeypatch):
             "future_aggregate": other,
         }
 
-    async def get_trial(*args):
+    async def load_trial_detail(*args, **_options):
         """Record which retained trial body was requested."""
         return {"trial_id": str(args[-1])}
 
     monkeypatch.setattr("ge_api.plugin_inputs.get_job", get_job)
-    monkeypatch.setattr("ge_api.plugin_inputs.get_trial", get_trial)
+    monkeypatch.setattr("ge_api.plugin_inputs.load_trial_detail", load_trial_detail)
     recorder = _Recorder(None, SimpleNamespace(live_relays=None, services=None), None)
     body = await recorder.job(job_id, {first})
     assert body == {

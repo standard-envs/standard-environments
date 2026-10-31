@@ -3108,7 +3108,7 @@ the admin's own sign-in or API key for that CLI's provider; gateway and OpenRout
 are refused with the reason. `POST /analyses/launch` checks the settings, the credential's
 health, a live probe and the model against its catalog, then queues an analysis (status
 `queued`, no execution). A second launch of the same plugin on the same target while one is
-queued returns it. Cancel marks the analysis `cancelled`.
+queued returns it. Cancel marks the analysis `cancelled` and then cancels its workflow, so a running stage stops at its next heartbeat.
 
 Run-analysis 0.4 accepts comparison targets through `analysis_ids` and a member
 `baseline_analysis_id`. `analysis_sources` retains exact membership; queued launch

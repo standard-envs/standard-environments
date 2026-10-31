@@ -289,8 +289,7 @@ class ManifestTree:
         self._by_path = {entry.path: entry for entry in self.entries}
         children: dict[str, list[str]] = {}
         for entry in self.entries:
-            parent = PurePosixPath(entry.path).parent.as_posix()
-            children.setdefault("" if parent == "." else parent, []).append(entry.path)
+            children.setdefault(entry.path.rpartition("/")[0], []).append(entry.path)
         self._children = children
 
     @property

@@ -8,7 +8,7 @@ import os
 import posixpath
 import re
 import stat
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
@@ -28,6 +28,7 @@ UNSHIPPED_PATHS = "unshipped-paths.json"
 REGULAR_MODE = 0o644
 EXECUTABLE_MODE = 0o755
 _DIGEST = re.compile(r"^sha256:[0-9a-f]{64}$")
+_UNSAFE_PARTS = frozenset({"", ".", ".."})
 _MODE_TO_TEXT = {REGULAR_MODE: "0644", EXECUTABLE_MODE: "0755"}
 _TEXT_TO_MODE = {text: mode for mode, text in _MODE_TO_TEXT.items()}
 
@@ -297,16 +298,23 @@ def tree_resources(entries: Sequence[LayerEntry]) -> dict[str, int]:
 
 
 def _path(raw: object) -> str:
+    """*raw* when it is a canonical relative path, `pathlib`'s bare `.` included; plain
+    string work, since every entry of every decode comes through here."""
     if not isinstance(raw, str) or not raw or "\\" in raw:
         raise LayerManifestError("layer path must be a non-empty POSIX path")
-    path = PurePosixPath(raw)
-    if (
-        path.is_absolute()
-        or raw != path.as_posix()
-        or any(part in {"", ".", ".."} for part in path.parts)
-    ):
+    if raw != "." and not _UNSAFE_PARTS.isdisjoint(raw.split("/")):
         raise LayerManifestError(f"unsafe noncanonical layer path: {raw!r}")
     return raw
+
+
+def _parents(path: str) -> Iterator[str]:
+    """Each folder above *path*, nearest first, up to the root `.`."""
+    end = path.rfind("/")
+    while end != -1:
+        yield path[:end]
+        end = path.rfind("/", 0, end)
+    if path != ".":
+        yield "."
 
 
 def _link_text(raw: object, path: str) -> str:
@@ -337,7 +345,7 @@ def _encode(entries: Sequence[LayerEntry], *, version: int) -> bytes:
         path = _path(entry.path)
         if path in seen:
             raise LayerManifestError(f"duplicate layer path: {path!r}")
-        if any(parent.as_posix() in files for parent in PurePosixPath(path).parents):
+        if any(parent in files for parent in _parents(path)):
             raise LayerManifestError(f"layer path is nested below a file: {path!r}")
         seen.add(path)
         if entry.directory:

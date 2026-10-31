@@ -235,6 +235,38 @@ async def test_an_outage_past_half_an_hour_ends_the_run_failed_and_still_filed()
     assert calls[-1] == ("finish", (ExecutionState.FAILED, LAUNCHED))
 
 
+async def test_a_workflow_cancelled_mid_stage_files_without_waiting_for_it() -> None:
+    """A stage reading a large selection takes minutes: a cancel files the run at once
+    and leaves the step to its next heartbeat."""
+    import asyncio
+
+    hold = asyncio.Event()
+    fake = FakeRun(hold_stage=hold)
+    async with await WorkflowEnvironment.start_time_skipping() as env:
+        queue = f"plugin-run-test-{uuid4()}"
+        async with Worker(
+            env.client,
+            task_queue=queue,
+            workflows=[PluginRunWorkflow],
+            activities=[fake.stage, fake.launch, fake.poll, fake.finish],
+        ):
+            handle = await env.client.start_workflow(
+                PluginRunWorkflow.run,
+                "a1",
+                id=f"plugin-run-{uuid4()}",
+                task_queue=queue,
+            )
+            while not fake.calls:
+                await asyncio.sleep(0.05)
+            await handle.cancel()
+            with contextlib.suppress(Exception):
+                await handle.result()
+            filed = list(fake.calls)
+            hold.set()
+
+    assert filed == [("stage", "a1"), ("finish", (ExecutionState.CANCELLED, None))]
+
+
 async def test_a_cancelled_workflow_still_files_and_cleans_up() -> None:
     """Review (PR 827): an operator cancelling the workflow mid-run still gets the
     finish step, told the run was cancelled so it stops the execution."""

@@ -1,0 +1,33 @@
+- note: "okf/architectures/task-qa.md"
+  by: "claude/fix-plugin-stage-cheaper"
+  at: "2026-10-31T20:22:48Z"
+  kind: reread
+  status: pass
+  method: "Read each changed sentence against plugin_inputs._Recorder.job, trial_projection.load_trial_detail, routers/analyses._cancel and the new tests in test_plugin_inputs.py and test_plugin_runs_api.py. Only those sentences and their paragraphs were re-read, not each whole note."
+  details: "Plugin stage (2026-10-31): recorded trial bodies leave out grading retry choices, and both cancel routes cancel the plugin-run workflow after the commit."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/fix-plugin-stage-cheaper"
+  at: "2026-10-31T20:22:48Z"
+  kind: reread
+  status: pass
+  method: "Read each changed sentence against plugin_inputs._Recorder.job, trial_projection.load_trial_detail, routers/analyses._cancel and the new tests in test_plugin_inputs.py and test_plugin_runs_api.py. Only those sentences and their paragraphs were re-read, not each whole note."
+  details: "Plugin stage (2026-10-31): recorded trial bodies leave out grading retry choices, and both cancel routes cancel the plugin-run workflow after the commit."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/fix-plugin-stage-cheaper"
+  at: "2026-10-31T20:22:48Z"
+  kind: reread
+  status: pass
+  method: "Read each changed sentence against plugin_inputs._Recorder.job, trial_projection.load_trial_detail, routers/analyses._cancel and the new tests in test_plugin_inputs.py and test_plugin_runs_api.py. Only those sentences and their paragraphs were re-read, not each whole note."
+  details: "Plugin stage (2026-10-31): recorded trial bodies leave out grading retry choices, and both cancel routes cancel the plugin-run workflow after the commit."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/fix-plugin-stage-cheaper"
+  at: "2026-10-31T20:22:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for grading_, retry choices, operator-cancel and the staging paragraph's terms and found none; neither note was re-read, named only because each depends on task-qa.md."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "claude/fix-plugin-stage-cheaper"
+  at: "2026-10-31T20:22:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for grading_, retry choices, operator-cancel and the staging paragraph's terms and found none; neither note was re-read, named only because each depends on task-qa.md."
