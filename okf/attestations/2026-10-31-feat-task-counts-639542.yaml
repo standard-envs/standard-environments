@@ -1,0 +1,36 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/feat-task-counts"
+  at: "2026-10-31T02:01:26Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for task_graded, graded_run_count, run_count, graded_trial_count and per-member wording. They state what the counts mean, which this change leaves as it was: same job and trial conditions, any version of the task, filtered per viewer. None states how the query runs. The notes were not re-read in full."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/feat-task-counts"
+  at: "2026-10-31T02:01:26Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for task_graded, graded_run_count, run_count, graded_trial_count and per-member wording. They state what the counts mean, which this change leaves as it was: same job and trial conditions, any version of the task, filtered per viewer. None states how the query runs. The notes were not re-read in full."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/feat-task-counts"
+  at: "2026-10-31T02:01:26Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for task_graded, graded_run_count, run_count, graded_trial_count and per-member wording. They state what the counts mean, which this change leaves as it was: same job and trial conditions, any version of the task, filtered per viewer. None states how the query runs. The notes were not re-read in full."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-task-counts"
+  at: "2026-10-31T02:01:26Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for task_graded, graded_run_count, run_count, graded_trial_count and per-member wording. They state what the counts mean, which this change leaves as it was: same job and trial conditions, any version of the task, filtered per viewer. None states how the query runs. The notes were not re-read in full."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/feat-task-counts"
+  at: "2026-10-31T02:01:26Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for task_graded, graded_run_count, run_count, graded_trial_count and per-member wording. They state what the counts mean, which this change leaves as it was: same job and trial conditions, any version of the task, filtered per viewer. None states how the query runs. The notes were not re-read in full."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/feat-task-counts"
+  at: "2026-10-31T02:01:26Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for task_graded, graded_run_count, run_count, graded_trial_count and per-member wording. They state what the counts mean, which this change leaves as it was: same job and trial conditions, any version of the task, filtered per viewer. None states how the query runs. The notes were not re-read in full."
