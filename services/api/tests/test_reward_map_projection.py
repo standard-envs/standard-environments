@@ -3,7 +3,9 @@ f2p fraction is the grade, `reward` stays resolved, and a sentinel is not a scor
 
 from datetime import UTC, datetime, timedelta
 
+import pytest
 import sqlalchemy as sa
+from sqlalchemy.exc import IntegrityError
 from test_custom_benchmark_rounds_api import OWNER, _trial
 from test_dataset_reads_api import _digest, _publication
 from test_run_totals import _page, _project, _public_family
@@ -17,10 +19,14 @@ from ge_api.db.tables import (
     TrialOutcome,
     TrialReward,
 )
+from ge_api.services.bundles import ingest_bundle
 from ge_api.services.reward_map_rescore import mapped_families, rescore_report
 from ge_api.services.reward_rules import reward_rows
 from ge_api.services.runs import trial_reward_summaries
-from ge_api.testing import as_user
+from ge_api.services.task_deletion import remove_version
+from ge_api.testing import as_user, write_bundle
+from ge_core.models.task import TaskProvenance
+from ge_core.ports.identity import Principal, Role
 from ge_core.reward_map import DEFAULT_ROW, REWARD_MAP_BY_DATASET
 
 #: Dimensions the shared DeepSWE grader writes (tests/grader.py:270-279, :328).
@@ -141,30 +147,6 @@ async def test_a_fork_takes_its_original_datasets_row(session, users):
     rows = await reward_rows(session, [fork.task_id, task.task_id])
     assert rows[fork.task_id] == REWARD_MAP_BY_DATASET["datacurve/deep-swe-1-1"]
     assert rows[task.task_id] == rows[fork.task_id]
-
-
-async def test_a_forks_later_version_keeps_its_originals_row(session, users):
-    """A pushed version holds no fork digest of its own; its fork line still reaches
-    the original's row, so its run is not read through the raw 1-or-0 `reward`."""
-    task, _ = await _public_family(session)
-    await _enroll(session, task, "datacurve/deep-swe-1-1")
-    first = await _fork(session, task, "line")
-    later = Task(
-        org=first.org,
-        name=first.name,
-        version=2,
-        digest=_digest("line-v2"),
-        archive_digest=_digest("line-v2-a"),
-        contributor_id=first.contributor_id,
-        title="line v2",
-        domain=first.domain,
-        state=first.state,
-        provenance=first.provenance,
-    )
-    session.add(later)
-    await session.flush()
-    rows = await reward_rows(session, [later.task_id])
-    assert rows[later.task_id] == REWARD_MAP_BY_DATASET["datacurve/deep-swe-1-1"]
 
 
 async def test_a_fork_of_a_fork_takes_the_original_row_beside_its_parent(
@@ -365,6 +347,115 @@ async def test_a_dataset_joined_later_reprojects_the_task_and_its_forks(session,
 
     for graded in (trial, forked):
         assert (await _outcome(session, graded)).score_reward == 59 / 60
+
+
+async def _pushed_over_fork(session, storage, tmp_path, source):
+    """A fork of *source* and a version pushed over it, as `ge push` writes one."""
+    fork = await _fork(session, source, "line")
+    owner = Principal(user_id=fork.contributor_id, role=Role.CONTRIBUTOR)
+    bundle = write_bundle(tmp_path / "pushed", name=fork.qualified_name)
+    pushed = await ingest_bundle(session, storage, owner, bundle, layered=True)
+    return fork, pushed.task
+
+
+async def test_a_dataset_joined_later_reprojects_a_version_pushed_over_a_fork(
+    session, users, bundle_storage, tmp_path
+):
+    """A pushed version holds its fork's lineage, so the original's membership reaches
+    its trials though the fork's first version never ran."""
+    from ge_api.services.score_projection import project_pending
+
+    task, group = await _public_family(session)
+    _, pushed = await _pushed_over_fork(session, bundle_storage, tmp_path, task)
+    assert (pushed.version, pushed.forked_from_digest) == (2, task.digest)
+    _, trial = await _trial(session, group, pushed, reward=0.0, member=False)
+    await _dimensions(session, trial, DEEP_SWE)
+    await _project(session, pushed)
+    assert (await _outcome(session, trial)).score_reward == 0.0
+
+    await _enroll(session, task, "datacurve/deep-swe-1-1")
+    await project_pending(session)
+
+    assert (await _outcome(session, trial)).score_reward == 59 / 60
+
+
+async def test_a_pushed_version_keeps_its_row_when_the_forks_first_version_goes(
+    session, users, bundle_storage, tmp_path
+):
+    """Deleting a fork's v1 leaves the pushed version its original's reward row."""
+    task, _ = await _public_family(session)
+    await _enroll(session, task, "datacurve/deep-swe-1-1")
+    fork, pushed = await _pushed_over_fork(session, bundle_storage, tmp_path, task)
+
+    await remove_version(session, fork)
+
+    rows = await reward_rows(session, [pushed.task_id])
+    assert rows[pushed.task_id] == REWARD_MAP_BY_DATASET["datacurve/deep-swe-1-1"]
+
+
+async def test_the_migration_fills_lineage_and_reprojects_a_pushed_version(
+    session, users
+):
+    """A version pushed before writers kept lineage takes it from its line, and its
+    stored grade is re-projected with no operator requeue."""
+    from pathlib import Path
+    from runpy import run_path
+
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+    from test_score_projection import _commit, _sessions
+
+    from ge_api.services.score_projection import project_queued
+
+    task, group = await _public_family(session)
+    await _enroll(session, task, "datacurve/deep-swe-1-1")
+    fork = await _fork(session, task, "old-push")
+    pushed = Task(
+        org=fork.org,
+        name=fork.name,
+        version=2,
+        digest=_digest("old-push-v2"),
+        archive_digest=_digest("old-push-v2-a"),
+        contributor_id=fork.contributor_id,
+        title="old push",
+        domain=fork.domain,
+        state=fork.state,
+        provenance=TaskProvenance.CONTRIBUTED,
+    )
+    session.add(pushed)
+    await session.flush()
+    _, trial = await _trial(session, group, pushed, reward=0.0, member=False)
+    await _dimensions(session, trial, DEEP_SWE)
+    await _project(session, pushed)
+    assert (await _outcome(session, trial)).score_reward == 0.0
+    await _commit(session)
+    revision = run_path(
+        str(
+            Path(__file__).parents[1]
+            / "migrations/versions/20261031_fork_versions_keep_lineage.py"
+        )
+    )
+
+    def upgrade(connection):
+        """Apply the migration on the test's connection."""
+        with Operations.context(MigrationContext.configure(connection)):
+            revision["upgrade"]()
+
+    await session.run_sync(lambda sync: upgrade(sync.connection()))
+    await session.refresh(pushed)
+    assert pushed.forked_from_digest == task.digest
+    assert await project_queued(_sessions(session)) >= 1
+    outcome = await _outcome(session, trial)
+    await session.refresh(outcome)
+    assert outcome.score_reward == 59 / 60
+
+    with pytest.raises(IntegrityError):
+        async with session.begin_nested():
+            await session.execute(
+                sa.update(Task)
+                .where(Task.task_id == pushed.task_id)
+                .values(forked_from_digest=None)
+            )
 
 
 async def test_a_pipeline_run_naming_a_mapped_family_reprojects_its_members(

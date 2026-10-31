@@ -75,6 +75,8 @@ For an existing `org/name`:
 - Nobody else supersedes a canonical version: provenance `benchmark_reference`, which Harbor dataset publish writes, and not a fork, since forks copy their parent's provenance. Canonical publication stays current, even against the name's first author. Provenance is fixed at publication, so demoting the publisher later changes nothing.
 - Otherwise the contributor of the name's first version, or a member of the org, may add a version. Anchoring on the first version means an earlier takeover cannot lock out the original author. A fork is the exception: it skipped membership to land in the org, so only its own author versions it, and org members cannot.
 
+A version added to a fork's line keeps the fork's `forked_from_digest`: `index_prepared_bundle` copies it from the line's previous version, and a saved draft takes its base's, so a push stays a fork for the reward map, the parent's forks list and every other reader of that column.
+
 For a new name:
 
 - A fork that names no org lands in its parent's org when the caller may publish there (unclaimed, member or admin), and otherwise in the caller's own org, their user id (`fork_org`). Nobody chooses an org to fork, and no fork squats a name in a claimed org.

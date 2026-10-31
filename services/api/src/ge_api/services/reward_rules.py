@@ -8,7 +8,6 @@ from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import aliased
 
 from ge_api.db.base import uuid_array
 from ge_api.db.tables import (
@@ -29,8 +28,7 @@ from ge_core.reward_map import (
 
 
 async def _origins(session: AsyncSession, task_ids: set[UUID]) -> dict[UUID, set[UUID]]:
-    """Each task's own id plus every ancestor its version line was forked from, by fork
-    digest; only a fork's first version records one, so later versions read it there."""
+    """Each task's own id plus every ancestor it was forked from, by fork digest."""
     origins: dict[UUID, set[UUID]] = {task_id: {task_id} for task_id in task_ids}
     # Each task reached so far, with the requested tasks whose ancestry holds it.
     reached: dict[UUID, set[UUID]] = {task_id: {task_id} for task_id in task_ids}
@@ -38,13 +36,10 @@ async def _origins(session: AsyncSession, task_ids: set[UUID]) -> dict[UUID, set
     # Review (#1265): no depth cap; production fork chains are one deep (269 forked
     # tasks, 2026-10-28), and a cap needs a measured reason.
     while frontier:
-        line = aliased(Task)
         parents = await session.execute(
-            sa.select(Task.task_id, line.forked_from_digest)
-            .join(line, sa.and_(line.org == Task.org, line.name == Task.name))
-            .where(
+            sa.select(Task.task_id, Task.forked_from_digest).where(
                 Task.task_id == sa.any_(uuid_array(frontier)),
-                line.forked_from_digest.is_not(None),
+                Task.forked_from_digest.is_not(None),
             )
         )
         wanted: dict[str, set[UUID]] = defaultdict(set)

@@ -1755,7 +1755,7 @@ task's score dimension when scored (the reward map's `score`, `reward` by defaul
 `solved` is its pass dimension reaching 1 (the pass@k measure, `reward >= 1` by default);
 `display_reward` is `pick_reward`'s choice, the value the runs table shows. A reward map
 row (`ge_core/reward_map.py`, resolved per task by `reward_rules.py` from its dataset,
-or its fork original's, which a fork's later versions reach through the first version, the one holding the fork digest) names the dimensions; a score equal to the row's sentinel
+or its fork original's) names the dimensions; a score equal to the row's sentinel
 (sldbench, repo2rlenv-scaler: -1) is not scored, so that run is ungraded, never a 0 or -1
 in a mean.
 

@@ -725,6 +725,14 @@ async def index_prepared_bundle(
             )
         )
     ) or 1
+    # A new version stays on its fork's line, as a saved draft's does (`review.py`).
+    lineage = forked_from_digest or await session.scalar(
+        sa.select(Task.forked_from_digest).where(
+            Task.org == metadata.org,
+            Task.name == metadata.name,
+            Task.version == next_version - 1,
+        )
+    )
 
     taxonomy = await resolve_taxonomy(
         session,
@@ -758,7 +766,7 @@ async def index_prepared_bundle(
         runtime_image_policy=metadata.runtime_image_policy,
         runtime_index_revision=metadata.runtime_index_revision,
         **asdict(metadata.declared_limits),
-        forked_from_digest=forked_from_digest,
+        forked_from_digest=lineage,
         **({} if provenance is None else {"provenance": provenance}),
         # An import writes its provenance's state; a fork is a copy, not an import.
         **(
