@@ -25,14 +25,15 @@ import {
 import { useIdentity } from "@/lib/identity";
 import { promptWorkspaceKeys } from "@/data/prompt-workspaces-hooks";
 import { API_BASE_URL } from "@/lib/api-base";
+import { BenchmarkPicksCard } from "./benchmark-picks-card";
 import { EvidencePicker } from "./evidence-picker";
 import { Refinement, refinementObjectiveError, type RefinementHandle } from "./refinement";
 import { Experiment } from "./experiment";
-import { messages } from "./transcript";
+import { READING_EVIDENCE, messages } from "./transcript";
 import { RevisionSlot, TurnView, timeline, type RevisionAnchor } from "./timeline";
 import { SelectorDivider, useSelectorLayout } from "./selector-divider";
 import styles from "./conversation.module.css";
-import type { TaskOption } from "./types";
+import type { QaPlugin, TaskOption } from "./types";
 import type { QaAnalyzeHandoff } from "@/data/task-qa-analyze";
 
 export type MessageMode = "question" | "refine";
@@ -82,7 +83,11 @@ function PrepareProposal({ disabled, lastObjective, onPrepare }: {
 }
 
 /** Conversation downloads: the export bundle and each retained trace. */
-function ConversationExports({ sessionId, artifacts }: { sessionId: string; artifacts: QaSession["artifacts"] }) {
+function ConversationExports({ sessionId, artifacts, evidence }: {
+  sessionId: string;
+  artifacts: QaSession["artifacts"];
+  evidence: boolean;
+}) {
   const menu = useRef<HTMLDetailsElement>(null);
   const [open, setOpen] = useState(false);
   /** Close the menu on a press outside it. */
@@ -99,7 +104,7 @@ function ConversationExports({ sessionId, artifacts }: { sessionId: string; arti
     <details ref={menu} className={styles.exports} onToggle={(event) => setOpen(event.currentTarget.open)}>
       <summary className="button-secondary">Export</summary>
       <div className={styles.exportMenu} onClick={() => menu.current?.removeAttribute("open")}>
-        <a href={`${API_BASE_URL}/task-qa/sessions/${sessionId}/export`} download>Export conversation and evidence</a>
+        <a href={`${API_BASE_URL}/task-qa/sessions/${sessionId}/export`} download>{evidence ? "Export conversation and evidence" : "Export conversation"}</a>
         {artifacts?.map((artifact, index) => (
           <a key={artifact.path} download href={`${API_BASE_URL}/task-qa/sessions/${sessionId}/artifacts/${index}`}>
             {artifact.format.toUpperCase()} trace {index + 1}
@@ -121,6 +126,7 @@ export function Conversation({
   analyze,
   layout,
   headerSlot,
+  plugin,
 }: {
   sessionId: string;
   benchmarkId?: string;
@@ -128,6 +134,7 @@ export function Conversation({
   availableTasks: TaskOption[];
   analyze?: QaAnalyzeHandoff;
   layout: ConversationLayout;
+  plugin?: QaPlugin;
   /** The workspace header's place for this conversation's status and actions. */
   headerSlot?: HTMLElement | null;
 }) {
@@ -151,6 +158,9 @@ export function Conversation({
     },
   });
   const row = query.data;
+  // The session says what its plugin shows; until it loads, the workspace's plugin does.
+  const evidence = row?.evidence ?? !plugin;
+  const title = row?.plugin_title ?? plugin?.title ?? "Task QA";
   const { mode, setMode, showSelectors, setShowSelectors } = layout;
   const [error, setError] = useState<string | null>(null);
   const [connected, setConnected] = useState(false);
@@ -167,7 +177,7 @@ export function Conversation({
   const selectorsId = useId();
   const { compact, width: selectorWidth, maximum: selectorMaximum, resize: resizeSelectors } =
     useSelectorLayout(frame, layout.selectorWidth, layout.setSelectorWidth);
-  const selectorsOpen = showSelectors ?? !compact;
+  const selectorsOpen = evidence && (showSelectors ?? !compact);
   const [canRefine, setCanRefine] = useState(false);
   const [preparing, setPreparing] = useState(false);
   const refinement = useRef<RefinementHandle>(null);
@@ -284,7 +294,7 @@ export function Conversation({
           },
         );
         if (event.kind === "started") setActivity("");
-        if (event.kind === "activity") setActivity("Reading selected evidence…");
+        if (event.kind === "activity" && evidence) setActivity(READING_EVIDENCE);
         if (event.kind === "refinement") void client.invalidateQueries({ queryKey: ["refinements", sessionId] });
         if (event.kind !== "text" && event.kind !== "activity")
           void client.invalidateQueries({
@@ -296,7 +306,7 @@ export function Conversation({
         if (open) setOpened(true);
       },
     );
-  }, [ready, sessionId, identity.userId, client]);
+  }, [ready, sessionId, identity.userId, client, evidence]);
 
   /** Send a retry-safe question using the exact evidence revision displayed. */
   async function send(text: string) {
@@ -440,7 +450,7 @@ export function Conversation({
   }
 
   const runtime = useExternalStoreRuntime({
-    messages: messages(turns),
+    messages: messages(turns, evidence),
     convertMessage: (message) => message,
     isRunning: active || sending,
     isLoading: query.isPending,
@@ -465,7 +475,7 @@ export function Conversation({
   const status = preparing ? "Preparing refinement…" : sending
     ? "Sending…"
     : active
-      ? activity || "Task QA is working…"
+      ? activity || `${title} is working…`
       : !row
         ? ""
         : connected
@@ -473,7 +483,7 @@ export function Conversation({
           : opened ? "Reconnecting…" : "Connecting…";
   const bar = (
     <div className={styles.conversationBar}>
-      {!selectorsOpen ? <div role="region" aria-label="Attached evidence" className="flex min-w-0 items-center gap-2">
+      {evidence && !selectorsOpen ? <div role="region" aria-label="Attached evidence" className="flex min-w-0 items-center gap-2">
         <span className="truncate text-xs text-muted">{row ? evidenceCounts(row.context) : "Loading saved selection…"}</span>
         <button ref={editSelection} type="button" className="button-secondary shrink-0" aria-controls={selectorsId}
           aria-expanded={false} onClick={() => {
@@ -482,7 +492,7 @@ export function Conversation({
           }}>Show selection</button>
       </div> : null}
       <span aria-live="polite" className="min-w-0 truncate text-xs text-muted">{status}</span>
-      <ConversationExports sessionId={sessionId} artifacts={row?.artifacts ?? []} />
+      <ConversationExports sessionId={sessionId} artifacts={row?.artifacts ?? []} evidence={evidence} />
     </div>
   );
   return (
@@ -490,7 +500,7 @@ export function Conversation({
       {headerSlot ? createPortal(bar, headerSlot) : bar}
       <div ref={frame} data-task-qa-layout className={styles.workspaceFrame}>
       <ThreadPrimitive.Root className={styles.workspace} data-compact={compact}>
-        <aside ref={selectors} id={selectorsId} hidden={!selectorsOpen} className={styles.selectors} style={{ flexBasis: selectorWidth }} aria-label="Task QA controls">
+        {evidence ? <aside ref={selectors} id={selectorsId} hidden={!selectorsOpen} className={styles.selectors} style={{ flexBasis: selectorWidth }} aria-label="Task QA controls">
           <div className={styles.selectorsHeader}>
             {selectorsOpen ? <div role="region" aria-label="Attached evidence" className="min-w-0 flex-1">
               <h2>{row?.context.analyze_snapshot?.group_name ?? "Selection"}</h2>
@@ -524,9 +534,9 @@ export function Conversation({
             runtime.thread.composer.setText(objective);
             composerInput.current?.focus();
           }} /> : null}
-        </aside>
-        <SelectorDivider ref={selectorDivider} controlsId={selectorsId} hidden={!selectorsOpen || compact}
-          width={selectorWidth} maximum={selectorMaximum} resize={resizeSelectors} />
+        </aside> : null}
+        {evidence ? <SelectorDivider ref={selectorDivider} controlsId={selectorsId} hidden={!selectorsOpen || compact}
+          width={selectorWidth} maximum={selectorMaximum} resize={resizeSelectors} /> : null}
         <div className={`paper ${styles.chatPaper} ${styles.conversation}`}>
           {row?.prompt_selection_error ? <p role="alert" className="p-3 text-sm text-err">Could not load current prompt selection: {row.prompt_selection_error} <button onClick={() => void query.refetch()}>Retry prompt selection</button></p> : null}
         <ThreadPrimitive.Viewport className={`${styles.transcript} min-h-0 flex-1 overflow-y-auto`}>
@@ -534,12 +544,12 @@ export function Conversation({
           {query.isPending ? <p role="status" className="text-sm text-muted">Loading conversation…</p> : null}
           <ThreadPrimitive.Empty>
             <div className="space-y-3 text-sm text-muted">
-              <p>Ask a question, or select evidence for a grounded review.</p>
-              {[
+              <p>{plugin?.intro ?? "Ask a question, or select evidence for a grounded review."}</p>
+              {(plugin ? [] : [
                 "Which failures are caused by the prompt, and which by the environment?",
                 "Where are we spending tokens without improving quality?",
                 "Read the weak trajectories and propose a focused prompt improvement.",
-              ].map((prompt) => (
+              ]).map((prompt) => (
                 <ThreadPrimitive.Suggestion
                   key={prompt}
                   prompt={prompt}
@@ -554,11 +564,13 @@ export function Conversation({
           </ThreadPrimitive.Empty>
           {timeline(turns, revisionAnchors, row?.proposals ?? []).map((item) =>
             item.kind === "turn" ? (
-              <TurnView key={item.turn.turn_id} turn={item.turn}
+              <TurnView key={item.turn.turn_id} turn={item.turn} title={title} sources={evidence}
                 onFeedback={(value) => void action(`/turns/${item.turn.turn_id}/feedback`, { value }, "PUT")} />
             ) : item.kind === "revision" ? (
               <RevisionSlot key={`revision:${item.id}`} id={item.id} onSlot={registerSlot} />
-            ) : proposalCard(item.proposal))}
+            ) : item.proposal.kind === "benchmark_picks"
+              ? <BenchmarkPicksCard key={item.proposal.proposal_id} list={item.proposal} builtBenchmarkId={row?.built_benchmark_id} />
+              : proposalCard(item.proposal))}
           {experiment ? (
             <Experiment
               key={experiment.proposalId}
@@ -583,13 +595,13 @@ export function Conversation({
           <ComposerPrimitive.Root className={`${styles.composer} rounded-2xl border border-border p-2 focus-within:border-accent focus-within:ring-2 focus-within:ring-focus focus-within:ring-offset-1`}>
             <ComposerPrimitive.Input
               ref={composerInput}
-              aria-label="Message Task QA"
-              placeholder={mode === "refine" ? "Describe what the selected skills should improve…" : "Ask about the selected tasks and runs…"}
+              aria-label={`Message ${title}`}
+              placeholder={plugin?.placeholder ?? (mode === "refine" ? "Describe what the selected skills should improve…" : "Ask about the selected tasks and runs…")}
               rows={1}
               className={`${styles.composerInput} min-h-8 max-h-48 w-full resize-none overflow-y-auto bg-transparent p-1 text-sm caret-accent outline-none placeholder:text-faint`}
             />
             <div className="flex flex-wrap items-end gap-2 pt-1">
-              <select aria-label="Message action" value={mode} disabled={active || sending || savingContext || preparing}
+              {evidence ? <select aria-label="Message action" value={mode} disabled={active || sending || savingContext || preparing}
                 className="min-w-0 rounded-full border border-border-soft bg-panel px-3 py-1 text-xs"
                 onChange={(event) => {
                   if (event.target.value === "question" || event.target.value === "refine") {
@@ -599,7 +611,7 @@ export function Conversation({
                 }}>
                 <option value="question">Ask a question</option>
                 <option value="refine">Refine skills</option>
-              </select>
+              </select> : null}
               <div className="ml-auto flex items-end gap-2">
                 {mode === "refine" ? <PrepareProposal disabled={!canRefine || active || sending || savingContext || preparing || Boolean(row?.prompt_selection_error)}
                   lastObjective={turns.filter((turn) => turn.context?.intent === "refine" && ["completed", "failed", "interrupted"].includes(turn.status)).at(-1)?.message ?? ""}

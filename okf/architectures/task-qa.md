@@ -536,8 +536,10 @@ A conversational `plugin.toml` needs a skill and little else: `targets`, `inputs
 table holds `evidence` (default true; off drops the "Active evidence revision" line from each
 turn), `operations` and `tool_description`.
 
-`conversation_tools.OPERATIONS` is the registry: a row has a name, a handler key, a write flag
-and an optional JSON Schema for its arguments. A manifest naming an unknown operation, or listing
+`conversation_tools.OPERATIONS` is the registry: a row has a name, a handler key, a write flag,
+an optional JSON Schema for its arguments and an optional role, which `runtime_tool` requires of
+the session's owner. Handler `builder` reaches `BuilderTools`
+(`okf/architectures/benchmark-builder.md`). A manifest naming an unknown operation, or listing
 operations with no description, fails at load. The agent sees one `ge` tool whose `operation` enum
 is the plugin's list, and Task QA's spec is held byte-identical by a hash in
 `test_conversation_tools.py`. A plugin with no operations gets no tool. The container refuses an
@@ -545,6 +547,10 @@ operation its manifest does not list, and so does `runtime_tool`, which reads th
 from the row's write flag and answers a schema failure with a 422 naming the argument, which the
 model reads. Codex registers tools only when a thread starts, so operations may be added to a
 plugin but not removed from it while its threads can resume.
+
+A proposal has a `kind`: `prompt`, or a chat's `benchmark_picks` list. The session read gives each
+kind its own shape and carries `plugin_title` and `evidence`, which the web uses to label the chat
+and hide what its plugin does not show. Approval and experiment routes serve prompts only.
 
 The order a worker issues names `plugin` only when it is not the default: `SessionOrder` forbids
 unknown fields, and a job started between the VM release and the plugin job's image update still

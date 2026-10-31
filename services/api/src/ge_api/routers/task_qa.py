@@ -24,6 +24,7 @@ from ge_api.deps import (
     OptionalGithub,
     Storage,
     UploadSlot,
+    require_roles,
 )
 from ge_api.plugin_inputs import run_reads
 from ge_api.refinement_schemas import (
@@ -38,6 +39,10 @@ from ge_api.routers.task_qa_sessions import (
 )
 from ge_api.routers.task_qa_sessions import (
     router as sessions_router,
+)
+from ge_api.services.benchmark_builder_tools import (
+    BuilderTools,
+    lock_built_benchmark,
 )
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.task_qa import (
@@ -186,6 +191,8 @@ async def runtime_tool(
         raise HTTPException(403, "Conversation owner is inactive")
     await runtime_allowed(db, row, principal)
     await session_for(db, principal, session_id)
+    if operation.role is not None:
+        require_roles(operation.role)(principal)
     turn = await db.get(TaskQaTurn, body.turn_id)
     _active_tool_turn(turn, session_id)
     assert turn is not None
@@ -195,6 +202,17 @@ async def runtime_tool(
     inputs = None
     state = None
     parsed = None
+    if writes_proposal and not prompt_call:
+        # A builder write appends events, which need the session row lock; Stop may
+        # have landed while this waited for it. Page and event reads take no lock, so
+        # only a message or Stop queues behind the chunk, for one chunk at most.
+        # Review (PR 1331): access is not rechecked after this wait. It lasts one chunk,
+        # the next call runs the full check, and the owner can delete the private forks.
+        await lock_built_benchmark(db, row.built_benchmark_id)
+        row = await broker_session(db, session_id, generation, x_qa_capability)
+        turn = await db.get(TaskQaTurn, body.turn_id, populate_existing=True)
+        _active_tool_turn(turn, session_id)
+        assert turn is not None
     if prompt_call:
         from ge_api.services import prompt_workspaces as workspace
         from ge_api.services.task_qa_prompt_reads import prepare_prompt_inputs
@@ -249,13 +267,19 @@ async def runtime_tool(
                 parsed,
                 inputs,
             )
+        elif operation.handler == "builder":
+            # A plugin over existing operations costs no edit here (plan R20); a new
+            # handler is a new tool class, so one more branch is not the cost that
+            # rule names, and a registry of constructors would add nothing to it.
+            builder = BuilderTools(db, services.storage, principal, row, turn)
+            result = await builder.call(body.name, body.arguments)
         else:
             tools = QaTools(db, principal, row, turn, run_reads(services, config))
             result = await tools.call(body.name, body.arguments)
     except WORKSPACE_FAILURES:
         raise
     except (KeyError, ValueError, TypeError) as exc:
-        raise HTTPException(422, "Invalid evidence tool arguments") from exc
+        raise HTTPException(422, "Invalid tool arguments") from exc
     if not writes_proposal:
         # Discard speculative writes before switching from source to session locks.
         if prompt_call:

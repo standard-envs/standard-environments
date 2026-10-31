@@ -48,6 +48,11 @@ async function benchmarkEvidenceContext(
   return { context: selected };
 }
 
+/** What a conversation's history and remount belong to: its plugin, benchmark or My tasks. */
+export function workspaceScope({ benchmarkId, plugin }: Pick<TaskQaProps, "benchmarkId" | "plugin">) {
+  return plugin?.name ?? benchmarkId ?? "my-tasks";
+}
+
 /** Tabs share the selected conversation without owning its lifetime. */
 export function TaskQaWorkspace({
   inline = false,
@@ -58,17 +63,19 @@ export function TaskQaWorkspace({
   availableTasksError,
   onRetryAvailableTasks,
   onOpen,
+  plugin,
 }: TaskQaProps) {
   const { capabilities, identity } = useIdentity();
+  const title = plugin?.title ?? "Task QA";
+  // Each plugin keeps its own history and last conversation, apart from Task QA's.
+  const scope = workspaceScope({ benchmarkId, plugin });
   const [open, setOpen] = useState(inline);
   const [expanded, setExpanded] = useState(false);
   const [width, setWidth] = useState(520);
   const [sessionId, setSessionId] = useState<string | null>(() => {
     if (typeof window === "undefined") return null;
     try {
-      return localStorage.getItem(
-        `ge.task-qa:${identity.userId}:${benchmarkId ?? "my-tasks"}`,
-      );
+      return localStorage.getItem(`ge.task-qa:${identity.userId}:${scope}`);
     } catch {
       return null;
     }
@@ -98,7 +105,6 @@ export function TaskQaWorkspace({
   const identityLimit = precreate?.choices.max_selected_execution_identities ?? MAX_SELECTED_EXECUTION_IDENTITIES;
   const precreateValid = Boolean(selectedRuns && selectedRuns <= runLimit && selectedIdentities <= identityLimit);
   const client = useQueryClient();
-  const scope = benchmarkId ?? "my-tasks";
   const historyKey = ["task-qa-history", identity.userId, scope];
   const history = useInfiniteQuery({
     queryKey: historyKey,
@@ -107,6 +113,7 @@ export function TaskQaWorkspace({
     queryFn: ({ signal, pageParam }) => {
       const params = new URLSearchParams();
       if (benchmarkId) params.set("benchmark_id", benchmarkId);
+      if (plugin) params.set("plugin", plugin.name);
       if (pageParam) params.set("offset", String(pageParam));
       return qaRequest<{
         items: Pick<QaSession, "session_id" | "title">[];
@@ -166,6 +173,7 @@ export function TaskQaWorkspace({
       }
       const row = await qaRequest<QaSession>("/sessions", "POST", {
         benchmark_id: benchmarkId ?? null,
+        ...(plugin ? { plugin: plugin.name } : {}),
         context: qaContextRequest(context),
       });
       if (fromAnalyze && benchmarkId) forgetQaAnalyzeSelection(identity.userId, benchmarkId);
@@ -196,12 +204,12 @@ export function TaskQaWorkspace({
             onOpen?.();
           }}
         >
-          Task QA
+          {title}
         </button>
       ) : null}
       {open ? (
         <aside
-          aria-label="Task QA"
+          aria-label={title}
           className={inline
             ? "flex h-full min-h-0 w-full flex-col bg-panel"
             : "fixed bottom-0 right-0 top-14 z-40 flex max-w-full flex-col border-l border-border-soft bg-panel shadow-2xl"}
@@ -211,7 +219,7 @@ export function TaskQaWorkspace({
         >
           <header className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border-soft px-3 py-2">
             <strong className="mr-auto text-sm">
-              Task QA <span className="font-normal text-muted">· private</span>
+              {title} <span className="font-normal text-muted">· private</span>
             </strong>
             {!inline ? (
               <>
@@ -223,7 +231,7 @@ export function TaskQaWorkspace({
                 </button>
                 <button
                   className="button-secondary"
-                  aria-label="Close Task QA"
+                  aria-label={`Close ${title}`}
                   onClick={() => setOpen(false)}
                 >
                   Close
@@ -309,21 +317,30 @@ export function TaskQaWorkspace({
               analyze={analyze}
               layout={layout}
               headerSlot={headerSlot}
+              plugin={plugin}
             />
           ) : (
             <div className="mx-auto w-full max-w-3xl space-y-4 p-6 text-sm">
               <h2 className="font-semibold">
-                Understand a task. Test a better prompt.
+                {plugin?.heading ?? "Understand a task. Test a better prompt."}
               </h2>
-              <p>
-                Select completed runs and reports, then ask about quality, cost,
-                weak prompts or failure patterns. Answers link to the evidence
-                they use.
-              </p>
-              <p>
-                Prompt edits appear as proposals for your review. Configure Task
-                QA’s Codex model and credential in Settings → Plugins.
-              </p>
+              {plugin ? <>
+                <p>{plugin.intro}</p>
+                <p>
+                  Admins set its harness, model and credential in{" "}
+                  <a className="underline" href="/settings?section=plugins">Settings → Plugins</a>.
+                </p>
+              </> : <>
+                <p>
+                  Select completed runs and reports, then ask about quality, cost,
+                  weak prompts or failure patterns. Answers link to the evidence
+                  they use.
+                </p>
+                <p>
+                  Prompt edits appear as proposals for your review. Configure Task
+                  QA’s Codex model and credential in Settings → Plugins.
+                </p>
+              </>}
               {analyze.data ? <AnalyzeSelection context={analyze.data} /> : null}
               {analyze.selected && analyze.isPending ? <p role="status">Loading Analyze selection…</p> : null}
               {analyze.error ? <div role="alert" className="space-y-2">

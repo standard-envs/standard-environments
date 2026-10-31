@@ -66,6 +66,7 @@ from ge_api.services.custom_benchmarks import (
     create_custom_benchmark,
     load_owned,
     require_live,
+    require_members,
 )
 from ge_api.services.orgs import fork_org
 from ge_api.services.task_images import inherit_image_bindings
@@ -111,6 +112,9 @@ class ForkRefused(RuntimeError):
     everything downstream -- the gate, the trial, the diagnostics join -- reads
     it as lineage that was checked.
     """
+
+    #: The parent refused, when a batch forked several.
+    task_id: UUID | None = None
 
 
 def rewrite_task_name(task_toml: TaskPath, qualified_name: str) -> None:
@@ -380,9 +384,10 @@ async def fork_for_user(
     *,
     benchmark_id: UUID | None = None,
     new_benchmark: BenchmarkFields | None = None,
+    expected_task_ids: Sequence[UUID] | None = None,
 ) -> ForkBatch:
-    """Fork runnable tasks under the caller's org, optionally into a benchmark.
-    Ordinary forks keep accepted state and lanes; generated forks start draft."""
+    """Fork runnable tasks under the caller's org, optionally into a benchmark holding
+    exactly `expected_task_ids`. Accepted only from an accepted, ungenerated parent."""
     sources = list(
         await session.scalars(sa.select(Task).where(Task.task_id.in_(task_ids)))
     )
@@ -449,6 +454,10 @@ async def fork_for_user(
                 session, principal, benchmark_id, for_update=True
             )
             require_live(benchmark)
+            # Review (PR 1331): the builder is the only caller and always names a
+            # benchmark, so this set never arrives without one and stays a parameter.
+            if expected_task_ids is not None:
+                await require_members(session, benchmark_id, expected_task_ids)
         elif new_benchmark is not None:
             benchmark = await create_custom_benchmark(session, principal, new_benchmark)
 
@@ -474,8 +483,13 @@ async def fork_for_user(
                         org=principal.user_id,
                     )
                 ).task
+            except ForkRefused as exc:
+                exc.task_id = parent.task_id
+                raise
             except (CorruptBundleObject, LegacyTarballBundle) as exc:
-                raise ForkRefused(f"cannot fork task {parent.task_id}: {exc}") from exc
+                refused = ForkRefused(f"cannot fork task {parent.task_id}: {exc}")
+                refused.task_id = parent.task_id
+                raise refused from exc
             origin = await session.get(Skill2EnvTaskOrigin, fork.task_id)
             # Accepted state opens source builds; generated forks need their own
             # security approval, and mid-review forks have no gate row behind them.

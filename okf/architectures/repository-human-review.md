@@ -29,6 +29,7 @@ covers:
   - "services/api/migrations/versions/20261030_human_reviews.py"
   - "services/api/migrations/versions/20261031_merge_human_reviews_builder.py"
   - "services/api/migrations/versions/20261101_merge_campaigns_human_reviews.py"
+  - "services/api/migrations/versions/20261101_merge_builder_human_reviews.py"
   - "services/worker/src/ge_worker/human_reviews.py"
   - "services/api/tests/test_custom_benchmark_rounds_api.py"
   - "web/src/components/human-review*"
@@ -183,8 +184,10 @@ rewritten. Authorized purge makes covered evidence unavailable on future reads.
 The review branch retains `d4a7c19e6b52 -> 6e1b9d4a7c25 -> 8f2c6a1d9b43 -> c4e8b2169a03`.
 A no-op merge revision `f6a2d984c71b` joins `c4e8b2169a03` and main's
 `a93e6b1f2c07`; `d8f4a1c92e63` joins that revision with campaign head
-`c7a3e9d15f28`, preserving both existing histories. Runtime expects `d8f4a1c92e63`;
-source ancestry does not establish a live migration. Lazy board rebuilding stores the
+`c7a3e9d15f28`. A further no-op join, `e7b4c9a1026d`, joins `d8f4a1c92e63`
+with benchmark-builder proposal-kind head `6d2f0b8e41c3`, preserving every existing
+revision and applied history. Runtime expects `e7b4c9a1026d`; source ancestry does
+not establish a live migration. Lazy board rebuilding stores the
 same raw role coverage and excludes execution integrity from quality aggregates;
 it does not change the frozen human-review inputs or decisions.
 

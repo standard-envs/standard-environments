@@ -361,6 +361,9 @@ function IdentityTasksPage({
                 Create custom benchmark
               </button>
             ) : null}
+            {capabilities.canWrite && capabilities.isAdmin ? (
+              <Link className="button-secondary" href="/tasks/build">Build with agent</Link>
+            ) : null}
           </>
         }
       />

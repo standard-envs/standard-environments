@@ -376,7 +376,11 @@ The Benchmarks index shows only the published catalog, without a private "Mine"
 section. Custom collections remain in My tasks; access permissions are unchanged.
 
 My tasks also lists the caller's custom benchmarks and has a "Create custom
-benchmark" form; a create refetches that list, and a failed load shows a Retry. Tasks
+benchmark" form; a create refetches that list, and a failed load shows a Retry. Beside
+it, an admin who can write gets Build with agent, which opens the chat at `/tasks/build`
+(`okf/architectures/benchmark-builder.md`). That page hosts `TaskQaWorkspace` with a
+`plugin`, which keys its history and last-conversation pointer by plugin; a session
+with `evidence` false shows no selection rail, refinement mode or sources. Tasks
 uploaded with `ge push` land here as the caller's contributed versions; a private
 version that passed the schema check builds its images on demand with no trust step, and `POST
 /tasks/{task_id}/trust` (author only, `ge push --trust`) only records local gate scores. Task reads carry `run_readiness`

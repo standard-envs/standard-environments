@@ -277,7 +277,7 @@ Grants live in `custom_benchmark_shares`; `task_access.py` owns the task and ben
 
 ## Forking
 
-`POST /forks` takes up to 50 execution-authorized task ids and, optionally, a target: an
+`POST /forks` takes up to `FORK_BATCH_LIMIT` (50) execution-authorized task ids and, optionally, a target: an
 existing live benchmark the caller owns (`benchmark_id`) or the fields to create
 one (`new_benchmark`). Both `POST /forks` and `POST /tasks/{task_id}/fork` require execution-authorized sources. Benchmark-derived source access requires Edit on a live benchmark: View alone cannot create an owned runnable copy or fork draft. Public, owned, operator and independent task-share access retain their existing behavior. One request is one transaction. For each parent,
 `fork_for_user` runs the one-step `fork_task` under the caller's own org
@@ -348,7 +348,8 @@ It checks the benchmark owner's task ownership even when an administrator acts,
 and locks sorted tasks before the benchmark to agree with private saves.
 It refreshes the benchmark under its final lock before checking archived state.
 `PUT /custom-benchmarks/{id}/tasks` takes the full list in
-its new order with `expected_task_ids`, the members the client read; a member
+its new order with `expected_task_ids`, the members the client read (`require_members`,
+which `fork_for_user` also applies under the benchmark lock when a builder chat forks); a member
 left out is removed, an id that is not a member is refused, so reordering never
 adds, and a member set that changed since the read is refused with 409 so a stale
 tab cannot drop a fork added elsewhere. Each list holds at most 100,000 ids. The
