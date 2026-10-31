@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from pathlib import Path
 
 import pytest
@@ -114,3 +115,20 @@ def test_a_directory_entry_may_not_carry_a_link() -> None:
     """Review, PR 1299: the encoder dropped a directory's link text in silence."""
     with pytest.raises(LayerManifestError, match="file metadata"):
         encode_layer_manifest([LayerEntry(path="d", directory=True, link="target")])
+
+
+def test_a_large_tree_decodes_in_linear_time() -> None:
+    """A run tree of 70,457 files in 11,727 folders outlasted the worker's 10-minute
+    step, so its results never landed; the folders here sort after every file."""
+    files = [
+        LayerEntry(path=f"a/{at}", digest=DIGEST, size=3, mode=0o644)
+        for at in range(20_000)
+    ]
+    folders = [LayerEntry(path=f"z/{at}", directory=True) for at in range(20_000)]
+    data = encode_layer_manifest([*files, *folders])
+
+    started = time.perf_counter()
+    decoded = decode_layer_manifest(data)
+
+    assert time.perf_counter() - started < 5
+    assert len(decoded) == 40_000
