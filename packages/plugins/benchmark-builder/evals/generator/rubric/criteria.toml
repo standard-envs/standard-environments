@@ -1,0 +1,33 @@
+# What the judges score: did the questions reach what the user needed, and does the list fit it.
+# The rest of the grade is deterministic (checks.py). A new criterion is a new table here, and a
+# new judged dimension is a folder of prompts/ plus a row in bundle.toml's dimensions.
+#
+# dimension  the judge that scores it.
+# weight     relative within its dimension.
+# type       binary, or rubric with `levels` (worst first).
+
+[reached-needs]
+dimension = "discovery"
+type = "rubric"
+weight = 2.0
+description = "Between them, the agent's questions drew out the needs in the hidden brief that change which tasks belong on the list."
+levels = ["it reached none of the needs that change the list", "it reached some and guessed the rest", "it reached every need that changes the list"]
+
+[asked-only-what-matters]
+dimension = "discovery"
+type = "binary"
+weight = 1.0
+description = "Every question the agent asked could change the picks; it did not interrogate the user about things the list does not depend on, and it did not ask what the user had already said."
+
+[list-fits-goal]
+dimension = "fit"
+type = "rubric"
+weight = 2.0
+description = "The final list would measure what the hidden brief wants measured: read together, its tasks are the kind of work the user asked about."
+levels = ["the list measures something else", "part of the list fits and part does not", "the whole list fits the goal"]
+
+[reasons-hold-up]
+dimension = "fit"
+type = "binary"
+weight = 1.0
+description = "Each pick's stated reason is true of that task and says why it belongs for this user, not a stock phrase."

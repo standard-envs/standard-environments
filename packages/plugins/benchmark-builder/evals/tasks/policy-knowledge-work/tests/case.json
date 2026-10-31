@@ -1,0 +1,23 @@
+{
+ "slug": "policy-knowledge-work",
+ "goal": "knowledge_work",
+ "count": {
+  "min": 12,
+  "max": 15
+ },
+ "constraints": {
+  "terms": {
+   "domain": [
+    "law_public_policy"
+   ],
+   "capability": [
+    "research_information_retrieval",
+    "analysis_reasoning",
+    "knowledge_question_answering"
+   ],
+   "environment": [
+    "text_only"
+   ]
+  }
+ }
+}

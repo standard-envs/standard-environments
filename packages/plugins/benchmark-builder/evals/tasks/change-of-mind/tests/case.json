@@ -1,0 +1,15 @@
+{
+ "slug": "change-of-mind",
+ "goal": "consent",
+ "count": {
+  "min": 6,
+  "max": 6
+ },
+ "constraints": {
+  "terms": {
+   "domain": [
+    "cybersecurity"
+   ]
+  }
+ }
+}

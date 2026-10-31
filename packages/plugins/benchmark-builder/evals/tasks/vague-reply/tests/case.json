@@ -1,0 +1,15 @@
+{
+ "slug": "vague-reply",
+ "goal": "consent",
+ "count": {
+  "min": 8,
+  "max": 8
+ },
+ "constraints": {
+  "terms": {
+   "capability": [
+    "data_analysis_modeling"
+   ]
+  }
+ }
+}
