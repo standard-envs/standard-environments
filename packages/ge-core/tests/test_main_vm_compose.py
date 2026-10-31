@@ -244,8 +244,8 @@ def test_no_service_binds_a_host_data_path() -> None:
 
 
 def test_each_control_plane_service_writes_only_capped_memory() -> None:
-    """api, worker and identity-sync each get one tmpfs at the scratch folder: capped,
-    private to the image's user, and gone with the container."""
+    """Each service gets one tmpfs at the scratch folder: capped, private to the
+    image's user, and gone with the container."""
     for name in ("api", "worker", "score-worker", "identity-sync"):
         (mount,) = _services()[name]["tmpfs"]
         target, _, raw = mount.partition(":")

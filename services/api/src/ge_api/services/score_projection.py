@@ -818,9 +818,8 @@ async def _project_families(
     return len(families) - failed
 
 
-# A queue row outlives its commit when a bulk change left it for the drain, when its
-# projection failed (marked stale, retried by the family's next change), or when a
-# migration or older release left it (`project_queued`).
+# A queue row outlives its commit for the drain, a failed projection (stale, retried
+# by the family's next change), or a migration or older release (`project_queued`).
 def project_on_commit(sync_session: Session) -> None:
     """`before_commit` listener: project an async session's queued changes inside the
     transaction about to commit; a savepoint release fires it too and is skipped."""
