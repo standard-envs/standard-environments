@@ -50,3 +50,9 @@
   status: pass
   method: "Re-read the Campaign contributions section against campaign_regrade_refusal in services/jobs.py."
   details: "Names the effective judge and lane, the run group lookup, and that an ended campaign holds no lock."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/campaigns-followups"
+  at: "2026-10-31T22:38:32Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for leaderboard-group-bar, ComparisonScope, Contributing and run_group_ids: the note lists leaderboard-group-bar.tsx as a source at line 29 and mentions none of the others. The diff only leaves a zero run count out of a header line, which touches no sync path. Did not re-read the rest of the note."
