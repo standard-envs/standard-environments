@@ -284,6 +284,7 @@ async def _share_campaign(session: AsyncSession, *group_ids: UUID) -> None:
 
 
 async def test_one_persons_campaign_pieces_share_one_cap(session, users) -> None:
+    """Two pieces of one person's range admit one job between them on a cap of one."""
     first, _jobs = await _seed_capped_group(
         session, submitted_by=users["contributor"], max_concurrency=1, count=1
     )
@@ -301,6 +302,7 @@ async def test_one_persons_campaign_pieces_share_one_cap(session, users) -> None
 async def test_a_running_campaign_piece_fills_the_cap_for_the_next(
     session, users
 ) -> None:
+    """A trial running in one piece holds the next piece back at a full cap."""
     first, (running,) = await _seed_capped_group(
         session, submitted_by=users["contributor"], max_concurrency=1, count=1
     )
@@ -319,6 +321,7 @@ async def test_a_running_campaign_piece_fills_the_cap_for_the_next(
 
 
 async def test_two_people_in_a_campaign_keep_their_own_caps(session, users) -> None:
+    """A campaign shares a cap per person, never across its contributors."""
     first, _jobs = await _seed_capped_group(
         session, submitted_by=users["contributor"], max_concurrency=1, count=1
     )
