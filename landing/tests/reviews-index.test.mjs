@@ -114,3 +114,22 @@ test("moderation pages retain previous comments and delete a comment loaded from
   assert.deepEqual(listed(holder), ["First"]);
   assert.equal(deletes[0], "/blog/drafts/_api/comments/c2");
 });
+
+/** A skipped stored comment must not be reported as an empty thread. */
+async function checkSkippedCommentNotice(t) {
+  const notice = "A stored comment is too large to display.";
+  page(t, (url) => Promise.resolve(new URL(url, "https://site.test").searchParams.has("cursor")
+    ? Response.json([])
+    : Response.json({ detail: notice }, { status: 413, headers: { "x-next-cursor": "after-large" } })));
+  const [show, holder] = moderation("/blog/evaluation-refinement-loops/");
+  show.listeners.click();
+  await settle();
+  const status = all(holder).find((n) => n.attributes.role === "status");
+  const more = all(holder).find((n) => n.tag === "button");
+  assert.equal(status.textContent, notice);
+  more.listeners.click();
+  await settle();
+  assert.equal(status.textContent, notice);
+  assert.equal(more.hidden, true);
+}
+test("moderation retains the oversized-comment notice after an empty final page", checkSkippedCommentNotice);

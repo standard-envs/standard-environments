@@ -68,6 +68,7 @@ async function publicComments(holder: HTMLElement, href: string, turn: (run: () 
   const list = h("ol", { class: "reviewComments" });
   const more = h("button", { type: "button" }, "Load more comments");
   let cursor: string | null = null;
+  let skippedNotice: string | undefined;
   const seen = new Set<string>();
   /** One public comment with an author-only delete action. */
   const item = (c: PublicComment) => {
@@ -99,9 +100,10 @@ async function publicComments(holder: HTMLElement, href: string, turn: (run: () 
         seen.add(comment.id);
       }
       cursor = page.next;
+      if (page.notice) skippedNotice = page.notice;
       more.hidden = !cursor;
       more.textContent = page.notice ? "Continue after oversized comment" : "Load more comments";
-      status.textContent = page.notice ?? (seen.size ? "" : "No public comments yet.");
+      status.textContent = page.notice ?? (seen.size ? "" : skippedNotice ?? "No public comments yet.");
     } catch (error) {
       status.textContent = (error as Error).message;
       more.hidden = false;
