@@ -1,6 +1,8 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { hydrateRoot } from "react-dom/client";
+import { renderToString } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as qa from "@/data/task-qa-client";
 import BuildBenchmarkPage from "./page";
@@ -87,6 +89,22 @@ describe("the builder page", () => {
 
     expect(screen.getByRole("alert")).toHaveTextContent("for admins for now");
     expect(qa.qaRequest).not.toHaveBeenCalled();
+  });
+
+  it("hydrates the server's markup when a chat was saved in this browser", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const page = <QueryClientProvider client={client}><BuildBenchmarkPage /></QueryClientProvider>;
+    const container = document.body.appendChild(document.createElement("div"));
+    container.innerHTML = renderToString(page);
+    localStorage.setItem("ge.task-qa:admin:benchmark-builder", "chat");
+    const onRecoverableError = vi.fn();
+
+    const root = await act(async () => hydrateRoot(container, page, { onRecoverableError }));
+
+    expect(onRecoverableError).not.toHaveBeenCalled();
+    await waitFor(() => expect(calls("/sessions/chat").length).toBeGreaterThan(0));
+    await act(async () => root.unmount());
+    container.remove();
   });
 
   it("reads and starts only builder chats", async () => {

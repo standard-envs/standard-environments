@@ -206,6 +206,8 @@ async def runtime_tool(
         # A builder write appends events, which need the session row lock; Stop may
         # have landed while this waited for it. Page and event reads take no lock, so
         # only a message or Stop queues behind the chunk, for one chunk at most.
+        # Review (PR 1331): access is not rechecked after this wait. It lasts one chunk,
+        # the next call runs the full check, and the owner can delete the private forks.
         await lock_built_benchmark(db, row.built_benchmark_id)
         row = await broker_session(db, session_id, generation, x_qa_capability)
         turn = await db.get(TaskQaTurn, body.turn_id, populate_existing=True)
