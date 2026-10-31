@@ -32,6 +32,11 @@ export function ModelGroupEditor({ settings: liveSettings, accessGeneration, can
   const [preview, setPreview] = useState<{ page: BenchmarkLeaderboardPage; generation: number }>();
   const currentGeneration = useRef(accessGeneration);
   useEffect(/** Ignore preview responses requested before the latest access transition. */ () => { currentGeneration.current = accessGeneration; }, [accessGeneration]);
+  const mounted = useRef(false);
+  useEffect(/** Scope save completion to this editor's mounted lifetime, including effect replay. */ () => {
+    mounted.current = true;
+    return /** Prevent a retired editor from closing its replacement. */ () => { mounted.current = false; };
+  }, []);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const canSave = canEdit && liveSettings.editable && !liveSettings.archived && liveSettings.tasks.length > 0;
   const existing = settings.groups.some(/** Identify whether this draft replaces a saved group. */ (item) => item.group_id === group?.group_id);
@@ -58,7 +63,7 @@ export function ModelGroupEditor({ settings: liveSettings, accessGeneration, can
         const page = await previewModelGroups(ownerKind, benchmarkId, audience, body);
         if (generation === currentGeneration.current) setPreview({ page, generation });
       }
-      else { await saveModelGroupSettings(ownerKind, benchmarkId, audience, body); await onSaved(); onClose(); }
+      else { await saveModelGroupSettings(ownerKind, benchmarkId, audience, body); await onSaved(); if (mounted.current) onClose(); }
     } catch (failure) { setError(failure instanceof Error ? failure.message : "Could not save model groups."); }
     finally { setBusy(false); }
   }

@@ -101,7 +101,7 @@ def visible_run_scope(
     )
 
 
-async def _evidence(
+async def benchmark_group_evidence(
     session: AsyncSession,
     benchmark: CustomBenchmark,
     principal: Principal,
@@ -175,7 +175,7 @@ def stored_definition(
     }
 
 
-async def _visible_tasks(
+async def visible_benchmark_group_tasks(
     session: AsyncSession,
     benchmark: CustomBenchmark,
     principal: Principal,
@@ -289,12 +289,16 @@ async def read_groups(
     legacy: BenchmarkLeaderboardSettings | None = None,
 ) -> LeaderboardGroupsRead | LeaderboardGroupsSummary:
     """Expose visible task families and observed allowed-value choices with a token."""
-    evidence, slots, runs = await _evidence(session, benchmark, principal)
+    evidence, slots, runs = await benchmark_group_evidence(
+        session, benchmark, principal
+    )
     families: dict[tuple[str, str], dict[str, Any]] = {}
     stored = await benchmark_owner(benchmark).definitions(session)
     groups = saved_groups(stored)
     saved_ids = {tid for group in groups for tid in group.task_ids}
-    visible_tasks = await _visible_tasks(session, benchmark, principal, slots)
+    visible_tasks = await visible_benchmark_group_tasks(
+        session, benchmark, principal, slots
+    )
     visible_families = {(task.org, task.name) for task in visible_tasks}
     saved_rows = (
         await fetch_rows(
@@ -769,7 +773,7 @@ def _partitions(
     return partitions
 
 
-def _projected_identity(config_key: str) -> str:
+def projected_configuration_id(config_key: str) -> str:
     """The comparison configuration id of a (provider, model, effort) key."""
     provider, model, effort = json.loads(config_key)
     return canonical_run_group_digest(
@@ -777,7 +781,9 @@ def _projected_identity(config_key: str) -> str:
     )
 
 
-def _merged_configuration(row: BenchmarkLeaderboardRow, configs: list[Any]) -> None:
+def merge_original_configurations(
+    row: BenchmarkLeaderboardRow, configs: list[Any]
+) -> None:
     """Show the originals one projected identity merges, and mark what differs."""
     originals = {digest: config for digest, config in configs}
     row.original_configurations = [
@@ -839,7 +845,9 @@ async def comparison_leaderboard(
 ) -> BenchmarkLeaderboardPage:
     """Filter stored eligible attempts in SQL and score the chosen partition there,
     keeping each attempt's original configuration as provenance."""
-    evidence, slots, runs = await _evidence(session, benchmark, principal)
+    evidence, slots, runs = await benchmark_group_evidence(
+        session, benchmark, principal
+    )
 
     async def partitions(families: dict[tuple[str, str], str]) -> dict[str, Any]:
         """One partition per run, or per revision set for `separate` versions."""
@@ -854,7 +862,9 @@ async def comparison_leaderboard(
             owner_id=benchmark.benchmark_id,
             evidence=evidence,
             runs=runs,
-            visible_tasks=await _visible_tasks(session, benchmark, principal, slots),
+            visible_tasks=await visible_benchmark_group_tasks(
+                session, benchmark, principal, slots
+            ),
             stored=await benchmark_owner(benchmark).definitions(session),
             partitions=partitions,
         ),
@@ -997,7 +1007,7 @@ async def group_page(
     aggregated = []
     for key, configuration in scored.items():
         row = leaderboard_row(
-            _projected_identity(key),
+            projected_configuration_id(key),
             configuration,
             task_keys,
             include_pass_at_1=True,
@@ -1007,7 +1017,7 @@ async def group_page(
         # Review finding (PR 1140, a vanished provenance key indexes an empty list) is
         # invalid: with no rows both lists are empty, so neither `[0]` is evaluated and
         # the row keeps its own configuration; the status read first marks it updating.
-        _merged_configuration(row, merged[key])
+        merge_original_configurations(row, merged[key])
         aggregated.append(row)
     ranked = rank_rows(aggregated)
     page = await order_page(

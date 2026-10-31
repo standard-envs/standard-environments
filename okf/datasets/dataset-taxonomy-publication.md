@@ -701,6 +701,8 @@ standalone private or ungraded inserts leave unrelated setups unchanged. Communi
 evidence still reaches public and personal audiences. Privacy changes, removals and
 ambiguous source changes retain conservative cache invalidation. A REST read of a dirty
 saved page requests another owner rebuild after failed preparation.
+A late save from a closed audience editor cannot close a newer draft; its completed
+write still refreshes the original audience's data.
 Pooled dataset evidence links to its Trial page; its pool id is not a run-group id,
 so the view omits the Run link. Unavailable saved task scopes return 409.
 

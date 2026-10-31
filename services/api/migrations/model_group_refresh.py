@@ -46,6 +46,9 @@ JOIN canonical_dataset_tasks d ON d.dataset_id = s.dataset_id
 JOIN changed c ON c.task_id = d.task_id
 """
 
+# Review 4433370730: Zero retransforms resolve current roles and active status.
+# Revoked grants remove the row; an inactive account's 401 puts Zero in needs-auth.
+# The metadata hook invalidates on removal and restores fallback off connected.
 _PRINCIPAL_SETTINGS = """
 SELECT s.id FROM leaderboard_model_settings s
 JOIN changed c ON c.user_id = s.created_by
@@ -59,7 +62,7 @@ JOIN changed c ON c.user_id = g.user_id
 """
 
 # Reviews 4432636469/4432851702: the 20261027 migration adds task policy watches.
-# Commit-time family projection marks model settings and requests owner rebuilds.
+# Native score triggers project changed evidence; model invalidation wakes owners.
 #: Each source supplies only settings whose evidence or creator authorization can move.
 SOURCES = {
     "task_shares": (
@@ -140,10 +143,14 @@ BEGIN
   WITH changed AS (%s), affected AS (%s), invalidated AS (
    UPDATE leaderboard_model_settings s SET dirty = true, aggregate_page = NULL,
     updated_at = clock_timestamp() WHERE s.id IN (SELECT id FROM affected)
-   RETURNING s.definition)
-  INSERT INTO score_refresh_queue(task_org, task_name)
-  SELECT DISTINCT f.value->>0, f.value->>1 FROM invalidated s
-   CROSS JOIN LATERAL jsonb_each(s.definition->'task_families') f
+   RETURNING s.custom_benchmark_id, s.dataset_id), owners AS (
+   SELECT jsonb_build_array(
+    CASE WHEN custom_benchmark_id IS NULL THEN 'dataset' ELSE 'benchmark' END,
+    COALESCE(custom_benchmark_id, dataset_id)) AS value FROM invalidated
+   UNION SELECT value FROM jsonb_array_elements(COALESCE(NULLIF(
+    current_setting('ge.model_rebuild_owners', true), '')::jsonb, '[]'::jsonb)))
+  SELECT set_config('ge.model_rebuild_owners',
+   COALESCE(jsonb_agg(value), '[]'::jsonb)::text, true) FROM owners
  $query$, rows_sql, TG_ARGV[0]);
  RETURN NULL;
 END $$;
@@ -175,7 +182,7 @@ def _source_events(table: str) -> dict[str, str]:
 
 
 def upgrade_model_refresh() -> None:
-    """Install scoped invalidations and wake the existing family/owner workflow."""
+    """Install scoped invalidations and transactional owner rebuild requests."""
     op.execute(FUNCTION)
     op.execute(PERSONAL_DELETE)
     op.execute(

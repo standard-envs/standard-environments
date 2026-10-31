@@ -58,6 +58,9 @@ with duplicate subscribers sharing one registration per query client and prefix.
 Benchmark share grants, role changes and revokes update shared model metadata for
 every affected reader, including readers who did not prepare the saved setup.
 The subsequent REST read rechecks access and rejects a revoked reader.
+An unshared operator's role loss is rechecked at the next query transformation and
+removes the model metadata row. An inactive identity returns 401; Zero enters
+`needs-auth`, restoring the shared REST fallback without a global settings invalidation.
 
 The optional Zero service synchronizes bounded task, trial, job and run-group metadata and prepared task documents. Cloud SQL remains authoritative. All writes and large playback chunk reads use the existing API. Catalog discovery still uses REST; the client submits up to 100 visible IDs for live metadata.
 

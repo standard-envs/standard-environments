@@ -3,6 +3,7 @@ before it commits, using the live readers' own expressions so the two agree."""
 
 from __future__ import annotations
 
+import json
 import logging
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
@@ -738,9 +739,23 @@ async def project_pending(session: AsyncSession) -> None:
     change that removes nothing waits for the drain, and a failure marks its rows."""
     # `before_commit` runs before the commit's own flush, so pending writes go first.
     await session.flush()
-    xact = await session.scalar(sa.select(sa.func.txid_current_if_assigned()))
+    xact, model_owners = (
+        await session.execute(
+            sa.select(
+                sa.func.txid_current_if_assigned(),
+                sa.func.current_setting("ge.model_rebuild_owners", True),
+            )
+        )
+    ).one()
     if xact is None:
         return
+    if model_owners:
+        from ge_api.services.analyze_rebuild import request_rebuilds
+
+        request_rebuilds(
+            session,
+            [(kind, UUID(owner)) for kind, owner in json.loads(model_owners)],
+        )
     mine = sa.select(ScoreRefreshQueue.task_org, ScoreRefreshQueue.task_name).where(
         ScoreRefreshQueue.xact_id == xact
     )

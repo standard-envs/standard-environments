@@ -16,7 +16,12 @@ from ge_api.leaderboard_model_schemas import (
     LeaderboardModelGroupDefinition,
     LeaderboardModelSettingsWrite,
 )
-from ge_api.services import analyze_rebuild, analyze_stats, leaderboard_model_groups
+from ge_api.services import (
+    analyze_rebuild,
+    analyze_stats,
+    leaderboard_model_groups,
+    leaderboard_model_refresh,
+)
 from ge_api.services.analyze_rebuild import REBUILD_KEY
 from ge_api.testing import drain_score_queue, worker_sessions
 from ge_core.ports.identity import Principal, Role
@@ -170,7 +175,7 @@ async def test_many_model_invalidations_request_one_owner_workflow(session, user
     await drain_score_queue(session)
     session.sync_session.info.pop(REBUILD_KEY, None)
     for _ in range(3):
-        await analyze_stats.mark_model_group_settings(
+        await leaderboard_model_refresh.mark_model_group_settings(
             session, "benchmark", benchmark.benchmark_id
         )
     assert session.sync_session.info[REBUILD_KEY] == {
@@ -190,8 +195,8 @@ async def test_failed_model_refresh_keeps_mark_without_workflow_spin(
         """Represent a transient aggregate read failure."""
         raise RuntimeError("read failed")
 
-    monkeypatch.setattr(leaderboard_model_groups, "refresh_model_group_settings", fail)
-    assert not await analyze_stats._rebuild_model_settings(
+    monkeypatch.setattr(leaderboard_model_refresh, "refresh_model_group_settings", fail)
+    assert not await leaderboard_model_refresh.rebuild_model_group_settings(
         worker_sessions(session), "benchmark", benchmark.benchmark_id
     )
     assert (await _current(session, settings)).dirty
@@ -290,6 +295,7 @@ async def test_task_share_changes_invalidate_model_settings_and_request_owner(
 ):
     """Every task-share transition clears prepared output and wakes its one owner."""
     from ge_api.db.tables import TaskShare
+    from ge_api.services.score_projection import project_pending
 
     benchmark, tasks = await _benchmark(session, 1)
     unrelated, unrelated_tasks = await _benchmark(session, 1)
@@ -320,6 +326,8 @@ async def test_task_share_changes_invalidate_model_settings_and_request_owner(
     assert settings.aggregate_page is None
     assert not (await _current(session, untouched)).dirty
     assert untouched.aggregate_page == untouched_page
+    # The production commit hook also collects authorization-only owner requests.
+    await project_pending(session)
     await drain_score_queue(session, rebuild=False)
     assert session.sync_session.info[REBUILD_KEY] == {
         ("benchmark", benchmark.benchmark_id)

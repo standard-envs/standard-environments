@@ -18,6 +18,7 @@ from ge_api.leaderboard_model_schemas import (
 from ge_api.services import analyze_rebuild
 from ge_api.services import leaderboard_model_groups as groups
 from ge_api.services.analyze_rebuild import REBUILD_KEY
+from ge_api.services.score_projection import project_pending
 from ge_api.services.visibility import grant_share, revoke_share
 from ge_api.testing import drain_score_queue, worker_sessions
 from ge_core.models.task import TaskVisibility
@@ -117,6 +118,8 @@ async def test_unselected_member_share_updates_model_choices_and_preparation(
     else:
         assert settings.dirty and settings.aggregate_page is None
         assert settings.updated_at > before
+        # The production commit hook also collects authorization-only owner requests.
+        await project_pending(session)
         await drain_score_queue(session, rebuild=False)
         assert session.sync_session.info[REBUILD_KEY] == {
             ("benchmark" if audience == "benchmark" else "dataset", owner.owner_id)

@@ -233,6 +233,39 @@ it("keeps a failed draft and exposes retry and reload actions", /** Preserve uns
   expect(screen.getByRole("button", { name: "Reload model group settings" })).toBeInTheDocument();
 });
 
+it.each([
+  ["custom", "custom", "write"], ["custom", "custom", "refresh"],
+  ["dataset", "custom", "write"], ["dataset", "custom", "refresh"],
+  ["dataset", "public", "write"], ["dataset", "public", "refresh"],
+] as const)("preserves a newer %s/%s draft when an earlier save finishes its %s", /** Complete an unmounted editor's write or refresh without closing the replacement draft. */ async (ownerKind, audience, boundary) => {
+  modelUrl();
+  if (audience === "public") window.history.replaceState(null, "", "/?leaderboard_grouping=models&leaderboard_models_audience=public");
+  let release!: (value: object) => void;
+  const pending = new Promise<object>(/** Hold one save completion until a newer editor is open. */ (resolve) => { release = resolve; });
+  let saving = false; let held = false;
+  const { client } = mount(/** Delay either the settings write or its first settings refresh. */ (url, init) => {
+    if (init?.method === "PUT") { saving = true; if (boundary === "write") { held = true; return pending; } return settings(); }
+    if (saving && boundary === "refresh" && !held && url.includes("/settings")) { held = true; return pending; }
+    return url.includes("/settings") ? settings() : page();
+  }, ownerKind, true);
+  fireEvent.click(await screen.findByRole("button", { name: "Edit Reliable model" }));
+  fireEvent.change(screen.getByLabelText("Group name"), { target: { value: "Earlier saved name" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save model groups" }));
+  await waitFor(/** Wait until the requested save boundary is in flight. */ () => expect(held).toBe(true));
+  if (ownerKind === "dataset" && boundary === "write") {
+    fireEvent.change(screen.getByLabelText("Model group audience"), { target: { value: audience === "public" ? "custom" : "public" } });
+    expect(screen.queryByRole("region", { name: "Model group editor" })).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Model group audience"), { target: { value: audience } });
+  }
+  fireEvent.click(await screen.findByRole("button", { name: "Create model group" }));
+  expect(screen.getByLabelText("Group name")).toHaveValue("Model group 2");
+  fireEvent.change(screen.getByLabelText("Group name"), { target: { value: "New unsaved draft" } });
+  await act(/** Deliver the earlier editor's completion after the replacement mounts. */ async () => { release(settings()); });
+  await waitFor(/** Finish the saved owner's refresh before inspecting its replacement editor. */ () => expect(client.isFetching()).toBe(0));
+  expect(screen.getByRole("region", { name: "Model group editor" })).toBeInTheDocument();
+  expect(screen.getByLabelText("Group name")).toHaveValue("New unsaved draft");
+});
+
 it("reports aggregate and settings read errors with separate retry actions", /** Expose independent recovery for settings and aggregate failures. */ async () => {
   modelUrl(); mount(/** Fail both model-group reads. */ () => { throw new Error("offline"); });
   expect(await screen.findByRole("button", { name: "Retry model group leaderboard" })).toBeInTheDocument();

@@ -15,7 +15,7 @@ from test_leaderboard_model_membership import _dataset
 
 from ge_api.db.tables import LeaderboardModelSettings, Trial, User
 from ge_api.leaderboard_model_schemas import LeaderboardModelSettingsWrite
-from ge_api.services import analyze_rebuild, analyze_stats
+from ge_api.services import analyze_rebuild, leaderboard_model_refresh
 from ge_api.services import leaderboard_model_groups as groups
 from ge_api.services.evaluation_config import public_evaluation_configuration_digest
 from ge_core.models.trial import RewardStatus
@@ -91,14 +91,16 @@ async def test_committed_trial_noise_preserves_unaffected_model_pages(
         await seed.commit()
     await analyze_rebuild.rebuild_all_marked(factory)
     refreshes = []
-    original = groups.refresh_model_group_settings
+    original = leaderboard_model_refresh.refresh_model_group_settings
 
     async def counted(session, row):
         """Record actual model-page preparations during the real owner rebuild."""
         refreshes.append(row.id)
         await original(session, row)
 
-    monkeypatch.setattr(groups, "refresh_model_group_settings", counted)
+    monkeypatch.setattr(
+        leaderboard_model_refresh, "refresh_model_group_settings", counted
+    )
     scores = []
     score = groups.score_samples
 
@@ -109,14 +111,16 @@ async def test_committed_trial_noise_preserves_unaffected_model_pages(
 
     monkeypatch.setattr(groups, "score_samples", scored)
     admissions = []
-    admission = analyze_stats.scoped_evidence_candidates
+    admission = leaderboard_model_refresh.scoped_evidence_candidates
 
     def admitted(scope, changed):
         """Bound writer admission to changed roots instead of every saved setup."""
         admissions.append(True)
         return admission(scope, changed)
 
-    monkeypatch.setattr(analyze_stats, "scoped_evidence_candidates", admitted)
+    monkeypatch.setattr(
+        leaderboard_model_refresh, "scoped_evidence_candidates", admitted
+    )
     samples = []
     for index in range(3):
         async with factory() as before:

@@ -22,6 +22,7 @@ covers:
   - "services/api/src/ge_api/services/analyze_parts.py"
   - "services/api/src/ge_api/services/analyze_rebuild.py"
   - "services/api/src/ge_api/services/leaderboard_model_groups.py"
+  - "services/api/src/ge_api/services/leaderboard_model_refresh.py"
   - "services/api/migrations/model_group_refresh.py"
   - "services/api/src/ge_api/services/score_projection.py"
   - "services/api/migrations/versions/20261030_stored_flag_follows_mark.py"
@@ -60,6 +61,14 @@ Score-family, membership and authorization changes mark this setup dirty and ask
 existing benchmark or dataset owner workflow to rebuild it, even when no Standard
 group exists. The rebuild calls `refresh_model_group_settings` and commits each setup
 separately; a newer update keeps the setup dirty for another pass.
+`leaderboard_model_refresh` owns model audience selection, invalidation and preparation;
+the existing Analyze owner workflow dispatches to it alongside its board rebuilds.
+Model invalidation triggers record exact benchmark/dataset owners in transaction-local
+`ge.model_rebuild_owners`; the commit hook reads it with the existing transaction-id
+lookup and requests those workflows after commit. The trigger adds no score queue rows.
+Native score triggers still project the actual changed jobs or families. Rollback and
+savepoint rollback discard their owner hints; dirty settings remain the recovery mark
+for writes outside the application session.
 Task-share invalidation includes selectable members, retained benchmark run slots and
 dataset member families, so unselected member grants also refresh editor choices.
 Task visibility and state changes use the existing commit-time score-family projection.
@@ -78,6 +87,9 @@ because their evidence includes community trials. Family-wide changes, missing s
 and ambiguous identity changes retain conservative marking. Trial and job privacy or
 identity updates and deletes also hard-clear cached pages. Standard and Analyze marks
 keep their existing selection rules.
+Benchmark metadata is shared across readers: an eligible changed root belonging to
+one of its run groups signals that setup even when the preparer cannot see the trial.
+Per-reader evidence and prepared-page reuse still apply the normal visibility rules.
 
 REST checks the saved page against the viewer's current eligible evidence and visible
 task families before reusing it. PostgreSQL hashes the ordered evidence into one

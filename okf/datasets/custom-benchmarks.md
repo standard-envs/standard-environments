@@ -24,6 +24,7 @@ sources:
   - "services/api/src/ge_api/services/leaderboard_settings.py"
   - "services/api/src/ge_api/services/leaderboard_groups.py"
   - "services/api/src/ge_api/services/leaderboard_model_groups.py"
+  - "services/api/src/ge_api/services/leaderboard_model_refresh.py"
   - "services/api/src/ge_api/leaderboard_model_schemas.py"
   - "services/api/src/ge_api/routers/leaderboard_model_groups.py"
   - "services/api/src/ge_api/db/tables/leaderboard_model_groups.py"
@@ -913,6 +914,8 @@ definition token became outdated after the winner committed returns 409.
 Benchmark share changes invalidate shared model metadata for every reader; a revoked
 reader's subsequent REST request returns 404. Reading a dirty saved page requests its
 owner rebuild again, allowing a failed preparation to recover through the REST fallback.
+Shared metadata also signals eligible changes in benchmark run groups visible only to
+another reader; each reader's returned scores still use their own visibility rules.
 Model-group previews and saves accept at most 32 groups and 256 KiB of serialized
 group definitions. Each group allows 32 harness names (200 characters each), 256
 versions per harness (64 characters each), and a 32-character reasoning setting.
@@ -936,6 +939,10 @@ exists; the editor can select visible tasks without purging Standard's cached re
 Saved-scope unavailability or a model-page 409 clears dedicated page snapshots and
 old preview generations, including cached sort/history views; a newly authorized
 repair preview remains available.
+Finishing a save from a closed editor refreshes its saved owner's data without closing
+a newer draft, on custom benchmarks and either dataset audience.
+Standard and Model groups use the shared named evidence, task-visibility and
+configuration-projection APIs in `leaderboard_groups` without separate scoring rules.
 
 Saved comparison groups are named, owner-scoped settings on the benchmark, selected
 from a dropdown and carried in `leaderboard_group` and `leaderboard_partition` URL

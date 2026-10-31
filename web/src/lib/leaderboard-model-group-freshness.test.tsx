@@ -130,7 +130,7 @@ it("shares one timer across QueryClients and removes only the unmounted client",
   second.unmount(); expect(vi.getTimerCount()).toBe(0);
 });
 
-it("removes only ready owners and ignores obsolete metadata while other owners wait", /** Restore individual fallback subscriptions on removal and disconnect. */ () => {
+it.each(["disconnected", "needs-auth"] as const)("removes only ready owners and ignores obsolete metadata while other owners wait after %s", /** Restore shared fallback reconciliation when the replica loses connectivity or authorization. */ (connectionState) => {
   vi.useFakeTimers();
   const listeners: Array<(row: unknown) => void> = [];
   const connections = new Set<(state: { name: string }) => void>();
@@ -153,10 +153,14 @@ it("removes only ready owners and ignores obsolete metadata while other owners w
   first.invalidate.mockClear();
   act(/** Reconcile the revoked owner only. */ () => vi.advanceTimersByTime(30_000));
   expect(first.invalidate.mock.calls).toEqual([[{ queryKey: OWNER }]]);
-  act(/** Restore fallback for both owners when the replica disconnects. */ () => { for (const listener of connections) listener({ name: "disconnected" }); });
+  act(/** Restore fallback for both owners when the replica connection becomes unavailable. */ () => { for (const listener of connections) listener({ name: connectionState }); });
+  expect(vi.getTimerCount()).toBe(1);
+  first.invalidate.mockClear();
+  act(/** Reconcile both owner REST prefixes while the replica remains unavailable. */ () => vi.advanceTimersByTime(30_000));
+  expect(first.invalidate.mock.calls).toEqual([[{ queryKey: OWNER }], [{ queryKey: otherOwner }]]);
   act(/** Require new metadata subscriptions on reconnect. */ () => { for (const listener of connections) listener({ name: "connected" }); });
   first.invalidate.mockClear();
-  act(/** Ignore ready rows delivered by subscriptions closed during disconnect. */ () => { listeners[0]({ id: "settings-id" }); listeners[1]({ id: "other-settings" }); });
+  act(/** Ignore ready rows delivered by subscriptions closed while unavailable. */ () => { listeners[0]({ id: "settings-id" }); listeners[1]({ id: "other-settings" }); });
   expect(first.invalidate).not.toHaveBeenCalled();
   act(/** Keep both current owners waiting after obsolete metadata arrives. */ () => vi.advanceTimersByTime(30_000));
   expect(first.invalidate.mock.calls).toEqual([[{ queryKey: OWNER }], [{ queryKey: otherOwner }]]);

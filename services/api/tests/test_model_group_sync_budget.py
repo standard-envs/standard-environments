@@ -20,6 +20,10 @@ OWNER = "dev-contributor"
 READER = "dev-reviewer"
 
 
+def _ignore_rebuilds(_owners) -> None:
+    """Keep sync authorization checks independent of workflow startup."""
+
+
 def _benchmark(**changes):
     """An empty benchmark with the same required fields as an application write."""
     return CustomBenchmark(
@@ -56,7 +60,7 @@ async def test_one_hundred_model_sync_resources_use_two_queries(
     await session.flush()
     principal = Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
     resources = [SyncResource(kind="model_group_settings", id=row.id) for row in rows]
-    monkeypatch.setattr(sync_reads, "start_rebuilds", lambda _owners: None)
+    monkeypatch.setattr(sync_reads, "start_rebuilds", _ignore_rebuilds)
     counts, timings = [], []
     for _ in range(5):
         with statement_log(session) as statements:
@@ -180,7 +184,7 @@ async def test_sync_model_grants_recheck_share_and_parent_removal(
     await session.flush()
     resource = SyncResource(kind="model_group_settings", id=row.id)
     principal = Principal(user_id=READER, role=Role.CONTRIBUTOR)
-    monkeypatch.setattr(sync_reads, "start_rebuilds", lambda _owners: None)
+    monkeypatch.setattr(sync_reads, "start_rebuilds", _ignore_rebuilds)
     assert await readable_resources(session, principal, [resource]) == [resource]
     await session.delete(grant)
     await session.flush()

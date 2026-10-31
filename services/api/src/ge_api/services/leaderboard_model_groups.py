@@ -44,14 +44,14 @@ from ge_api.services.dataset_groups import DatasetGroupForbidden
 from ge_api.services.dataset_leaderboard import community_scope, creator_scope
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.leaderboard_groups import (
-    _evidence,
-    _merged_configuration,
-    _projected_identity,
-    _visible_tasks,
+    benchmark_group_evidence,
     classify_executions,
     group_evidence,
+    merge_original_configurations,
     observed_harness_choices,
+    projected_configuration_id,
     selected_family_rows,
+    visible_benchmark_group_tasks,
 )
 from ge_api.services.leaderboard_scoring import (
     BenchmarkRevisionNotFound,
@@ -125,10 +125,12 @@ async def model_group_context(
     """Load one authorized evidence source and the independent saved definitions."""
     if owner.benchmark is not None:
         assert owner.principal is not None
-        evidence, slots, _runs = await _evidence(
+        evidence, slots, _runs = await benchmark_group_evidence(
             session, owner.benchmark, owner.principal
         )
-        tasks = await _visible_tasks(session, owner.benchmark, owner.principal, slots)
+        tasks = await visible_benchmark_group_tasks(
+            session, owner.benchmark, owner.principal, slots
+        )
     else:
         if owner.kind == "public":
             scope = community_scope(owner.owner_id)
@@ -208,6 +210,15 @@ def _families(
     return families
 
 
+def _model_identity_key(identity: ModelIdentity) -> tuple[str, str, str]:
+    """Order provider, model and effort lexically, treating missing effort as empty."""
+    return (
+        identity.model_provider,
+        identity.model_name,
+        identity.reasoning_effort or "",
+    )
+
+
 async def read_model_settings(
     session: AsyncSession, context: ModelGroupContext
 ) -> LeaderboardModelSettingsRead:
@@ -255,13 +266,7 @@ async def read_model_settings(
         )
         if p and m
     ]
-    identities.sort(
-        key=lambda identity: (
-            identity.model_provider,
-            identity.model_name,
-            identity.reasoning_effort or "",
-        )
-    )
+    identities.sort(key=_model_identity_key)
     definition = _definition(context)
     unavailable = False
     try:
@@ -483,7 +488,7 @@ def _model_rows(
     """Project scored and empty groups with their saved identities and provenance."""
     aggregated: list[BenchmarkLeaderboardRow] = []
     for group in groups:
-        identity = _projected_identity(
+        identity = projected_configuration_id(
             json.dumps([group.model_provider, group.model_name, group.reasoning_effort])
         )
         if str(group.group_id) in scored:
@@ -494,7 +499,7 @@ def _model_rows(
                 include_pass_at_1=True,
                 round_group=round_group,
             )
-            _merged_configuration(row, merged[str(group.group_id)])
+            merge_original_configurations(row, merged[str(group.group_id)])
         else:
             placeholder_config: dict[str, Any] = {
                 "model_provider": group.model_provider,
