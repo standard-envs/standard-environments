@@ -118,3 +118,15 @@
   kind: reread
   status: pass
   method: "read the changed sentences against campaigns.py, visibility.py, trial_stream.py and routers/jobs.py"
+- note: "okf/architectures/run-submission.md"
+  by: "claude/campaigns-backend"
+  at: "2026-10-31T09:48:55Z"
+  kind: reread
+  status: pass
+  method: "read the changed sentences against routers/campaigns.py, leaderboard_admission.py and services/visibility.py"
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/campaigns-backend"
+  at: "2026-10-31T09:48:56Z"
+  kind: reread
+  status: pass
+  method: "read the changed sentences against routers/campaigns.py, leaderboard_admission.py and services/visibility.py"

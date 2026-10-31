@@ -3,11 +3,13 @@ Every signed-in user may read a campaign; a write goes through the ordinary laun
 
 from __future__ import annotations
 
+import asyncio
 from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, status
 
+from ge_api import leaderboard_admission
 from ge_api.deps import (
     ApiConfig,
     CoreServices,
@@ -171,9 +173,14 @@ async def list_campaign_tasks_route(
 async def read_campaign_comparison_route(
     principal: CurrentUser, session: DbSession, campaign_id: UUID
 ) -> CampaignComparisonRead:
-    """Each other run group's mean per task on this benchmark."""
+    """Each other run group's mean per task on this benchmark, queued before its first
+    read with the live leaderboard reads it shares a calculation with."""
+    slot = leaderboard_admission.PRINCIPAL_SLOTS.setdefault(
+        principal.user_id, asyncio.Semaphore(1)
+    )
     with http_refusals():
-        return await read_campaign_comparison(session, campaign_id)
+        async with leaderboard_admission.admission(slot):
+            return await read_campaign_comparison(session, campaign_id)
 
 
 @router.post(

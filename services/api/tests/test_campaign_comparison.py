@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import asyncio
 from uuid import uuid4
 
+import pytest
 import sqlalchemy as sa
 from run_groups_api_support import USER
 from test_campaign_cells import _campaign, _land, _plain_job
 
+from ge_api import leaderboard_admission
 from ge_api.db.tables import Task, Trial
 from ge_api.testing import as_user
 from ge_core.models.task import TaskVisibility
@@ -51,6 +54,23 @@ async def test_each_other_run_group_returns_its_mean_per_task(
     assert (two["harness"], two["harness_version"]) == ("codex", "0.156.1")
     assert (two["model_provider"], two["model_name"]) == ("openai", "gpt-5.4-mini")
     assert two["reasoning_effort"] == "high"
+
+
+async def test_the_comparison_queues_with_live_leaderboard_reads(
+    client, session, users, fake_catalogs
+) -> None:
+    """It runs the same live calculation, so a held process slot makes it wait."""
+    started, _ = await _campaign(client, session, fake_catalogs)
+    for _ in range(4):
+        await leaderboard_admission.PROCESS_SLOTS.acquire()
+    try:
+        with pytest.raises(asyncio.TimeoutError):
+            await asyncio.wait_for(_read(client, started), timeout=1)
+    finally:
+        for _ in range(4):
+            leaderboard_admission.PROCESS_SLOTS.release()
+
+    assert (await _read(client, started))["rows"] == []
 
 
 async def test_two_attempts_on_a_task_are_one_mean(
