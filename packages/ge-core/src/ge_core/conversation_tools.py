@@ -123,6 +123,8 @@ OPERATIONS: dict[str, Operation] = {
                 capability_keys=_TERMS,
                 environment_keys=_TERMS,
                 tags=_TERMS,
+                # Review (PR 1331): no item, length or per-chat limit on lists. No chat
+                # has measured a problem, and a cap needs a measured reason.
                 picks={
                     "type": "array",
                     "items": _arguments(

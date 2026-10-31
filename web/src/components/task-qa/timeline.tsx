@@ -64,6 +64,12 @@ export function TurnView({ turn, onFeedback, title = "Task QA", sources = true }
   sources?: boolean;
 }) {
   const running = ["queued", "running"].includes(turn.status);
+  const feedback = (
+    <div className="flex gap-2">
+      <button className="button-secondary" aria-pressed={turn.feedback === "positive"} onClick={() => onFeedback("positive")}>Useful</button>
+      <button className="button-secondary" aria-pressed={turn.feedback === "negative"} onClick={() => onFeedback("negative")}>Needs work</button>
+    </div>
+  );
   return (
     <div className="space-y-3">
       <div className={`${styles.userMessage} ml-auto max-w-[75ch] rounded-lg p-3`}>
@@ -73,7 +79,7 @@ export function TurnView({ turn, onFeedback, title = "Task QA", sources = true }
       <div className={`${styles.assistantMessage} p-1`} aria-busy={running || undefined}>
         <div className="mb-1 text-xs text-muted">{title}</div>
         <MarkdownText text={answerText(turn, sources)} />
-        {running || !sources ? null : (
+        {running ? null : !sources ? feedback : (
           <details className={styles.sources}>
             <summary>Sources · {turn.evidence.length}</summary>
             <div className="space-y-2 py-2">
@@ -90,10 +96,7 @@ export function TurnView({ turn, onFeedback, title = "Task QA", sources = true }
                 </div>
               ))}
               <pre className="overflow-auto">{JSON.stringify(turn.usage, null, 2)}</pre>
-              <div className="flex gap-2">
-                <button className="button-secondary" aria-pressed={turn.feedback === "positive"} onClick={() => onFeedback("positive")}>Useful</button>
-                <button className="button-secondary" aria-pressed={turn.feedback === "negative"} onClick={() => onFeedback("negative")}>Needs work</button>
-              </div>
+              {feedback}
             </div>
           </details>
         )}

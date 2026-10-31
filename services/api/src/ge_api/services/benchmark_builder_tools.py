@@ -572,6 +572,9 @@ class BuilderTools:
         order += [
             task_id for task_id in kept if task_id in live and task_id not in order
         ]
+        # Review (PR 1331): an earlier chunk's empty benchmark outlives this rollback.
+        # That needs all of 51+ checked picks to fail, the agent still reports why, and
+        # the user can delete it, so this stays.
         if not order:
             await self.db.rollback()
             return _refused("nothing_left", picks=statuses)
