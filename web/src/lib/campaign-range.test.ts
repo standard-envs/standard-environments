@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { nextOpenRange, openInRange } from "./campaign-range";
+import { lastOpenOrdinal, nextOpenRange, openInRange } from "./campaign-range";
 
 /** Tiles 1 to 10 are taken: zero-based ordinals 0 to 9. */
 const taken = Array.from({ length: 10 }, (_unused, ordinal) => ({ ordinal, state: "running" }));
@@ -8,6 +8,12 @@ const taken = Array.from({ length: 10 }, (_unused, ordinal) => ({ ordinal, state
 describe("campaign ranges", () => {
   it("counts only open tasks in the range (AE1)", () => {
     expect(openInRange(taken, { first: 5, last: 20 })).toBe(10);
+  });
+
+  it("ends a launch at the range's last open task, stepping back over a taken tail", () => {
+    expect(lastOpenOrdinal(taken, { first: 1, last: 12 })).toBe(11);
+    const tail = [{ ordinal: 8, state: "claimed" }, { ordinal: 9, state: "running" }];
+    expect(lastOpenOrdinal(tail, { first: 1, last: 10 })).toBe(7);
   });
 
   it("counts a task handed back as open", () => {

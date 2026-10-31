@@ -78,7 +78,6 @@ describe("CampaignStart", () => {
       target: { datasetId: APEX.id },
       fromOrdinal: 0,
       toOrdinal: 9,
-      openTasks: 10,
       idempotencyKey: "key",
       run: RUN,
     });

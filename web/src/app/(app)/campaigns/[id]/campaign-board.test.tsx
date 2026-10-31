@@ -509,10 +509,22 @@ describe("joining", () => {
       target: { campaignId: ID },
       fromOrdinal: 2,
       toOrdinal: 9,
-      openTasks: 8,
       idempotencyKey: "key",
       run: RUN,
     });
+  });
+
+  it("ends a join at the range's last open task, which a retry after a refusal also reaches", async () => {
+    const launch = vi.spyOn(campaignsApi, "launchCampaignRange").mockResolvedValue({ campaignId: ID, claimed: 8 });
+    renderBoard(campaign(), [tile(8), tile(9)]);
+    const user = userEvent.setup();
+
+    fireEvent.change(await screen.findByRole("spinbutton", { name: "To" }), { target: { value: "10" } });
+    await user.click(screen.getByRole("button", { name: "Set up my run" }));
+    await user.click(screen.getByRole("button", { name: "Join campaign" }));
+
+    await waitFor(() => expect(launch).toHaveBeenCalled());
+    expect(launch.mock.calls[0]?.[0]).toMatchObject({ fromOrdinal: 0, toOrdinal: 7 });
   });
 
   it("reloads the viewer's groups when a later piece is refused", async () => {

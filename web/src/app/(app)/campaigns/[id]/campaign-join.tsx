@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { launchCampaignRange, type Campaign, type CampaignTask } from "@/data/campaigns-client";
 import { campaignKeys } from "@/data/campaigns-hooks";
 import { cancelRunGroup, datasetSource } from "@/data/run-groups-client";
-import { openInRange, type CampaignRange } from "@/lib/campaign-range";
+import { lastOpenOrdinal, openInRange, type CampaignRange } from "@/lib/campaign-range";
 
 /** What every contributor agrees to by launching; the form says so before they do. */
 export const PUBLIC_NAME_NOTE =
@@ -99,14 +99,16 @@ export function CampaignJoin({
                   const result = await launchCampaignRange({
                     target: { campaignId },
                     fromOrdinal: range.first - 1,
-                    toOrdinal: range.last - 1,
-                    openTasks: open,
+                    toOrdinal: lastOpenOrdinal(tiles, range),
                     idempotencyKey: key,
                     run,
                   });
                   setClaimed(result.claimed);
                   setLaunching(false);
                 } finally {
+                  // Review finding shown invalid: a refused later piece leaves this form open.
+                  // The launcher shows "N tasks claimed, then: <reason>", which closing would
+                  // hide, and a retry replays the claimed pieces under their keys.
                   await refresh();
                 }
               },

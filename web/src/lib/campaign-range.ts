@@ -25,6 +25,15 @@ export function openInRange(tiles: readonly RangeTile[], range: CampaignRange): 
   return open;
 }
 
+/** The zero-based ordinal a launch of *range* ends on: its last open task, or its end if none is. */
+export function lastOpenOrdinal(tiles: readonly RangeTile[], range: CampaignRange): number {
+  const held = heldOrdinals(tiles);
+  for (let ordinal = range.last - 1; ordinal >= range.first - 1; ordinal -= 1) {
+    if (!held.has(ordinal)) return ordinal;
+  }
+  return range.last - 1;
+}
+
 /** How many tasks a start or a join offers before the person picks a range. */
 export const FIRST_RANGE = 10;
 

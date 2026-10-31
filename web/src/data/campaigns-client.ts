@@ -357,13 +357,12 @@ export interface CampaignRangeResult {
   readonly claimed: number;
 }
 
-/** Launch a range one piece at a time, each with its own key so a repeat replays it, until
- *  it holds *openTasks*; a refusal after a claim says how far it got. Ordinals are zero-based. */
+/** Launch a range one piece at a time, each with its own key so a repeat replays it; a
+ *  refusal after a claim says how far the range got. Ordinals are zero-based and inclusive. */
 export async function launchCampaignRange(input: {
   readonly target: { readonly campaignId: string } | { readonly datasetId: string };
   readonly fromOrdinal: number;
   readonly toOrdinal: number;
-  readonly openTasks: number;
   readonly idempotencyKey: string;
   readonly run: SubmitRunGroupInput["run"];
 }): Promise<CampaignRangeResult> {
@@ -387,7 +386,7 @@ export async function launchCampaignRange(input: {
           : await launchPiece(`${API_BASE_URL}/campaigns/${campaignId}/joins`, range);
       campaignId = reply.campaign_id;
       claimed += reply.claimed;
-      if (reply.claimed < CAMPAIGN_LAUNCH_TASKS || reply.last_ordinal >= input.toOrdinal || claimed >= input.openTasks) {
+      if (reply.claimed < CAMPAIGN_LAUNCH_TASKS || reply.last_ordinal >= input.toOrdinal) {
         return { campaignId, claimed };
       }
       fromOrdinal = reply.last_ordinal + 1;

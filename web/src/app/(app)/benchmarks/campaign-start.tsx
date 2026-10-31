@@ -46,7 +46,6 @@ export function CampaignStart({
         target: { datasetId },
         fromOrdinal: range.first - 1,
         toOrdinal: range.last - 1,
-        openTasks: range.last - range.first + 1,
         idempotencyKey: key,
         run,
       });
