@@ -697,7 +697,11 @@ async def _alone_in(
 
 
 def _read(
-    campaign: Campaign, benchmark: str, *, viewer: Principal | None = None
+    campaign: Campaign,
+    benchmark: str,
+    org: str,
+    *,
+    viewer: Principal | None = None,
 ) -> CampaignRead:
     """The stored campaign as a reader sees it, with no user id on it."""
     return CampaignRead.model_validate(
@@ -708,6 +712,7 @@ def _read(
                 if hasattr(campaign, name)
             },
             "benchmark": benchmark,
+            "benchmark_org": org,
             "viewer_ref": (
                 contributor_ref(campaign.campaign_id, viewer.user_id)
                 if viewer is not None
@@ -738,7 +743,7 @@ async def list_campaigns(
         sa.select(sa.func.count()).select_from(Campaign).where(listed)
     )
     rows = await session.execute(
-        sa.select(Campaign, Dataset.name)
+        sa.select(Campaign, Dataset.name, Dataset.org)
         .join(Dataset, Dataset.dataset_id == Campaign.dataset_id)
         .where(listed)
         .order_by(
@@ -750,7 +755,7 @@ async def list_campaigns(
         .offset(offset)
     )
     return Page(
-        items=[_read(campaign, name) for campaign, name in rows],
+        items=[_read(campaign, name, org) for campaign, name, org in rows],
         total=total or 0,
         limit=limit,
         offset=offset,
@@ -764,14 +769,14 @@ async def read_campaign(
     own groups to give tasks back through, and whether it may end the campaign."""
     row = (
         await session.execute(
-            sa.select(Campaign, Dataset.name)
+            sa.select(Campaign, Dataset.name, Dataset.org)
             .join(Dataset, Dataset.dataset_id == Campaign.dataset_id)
             .where(Campaign.campaign_id == campaign_id, campaign_readable())
         )
     ).one_or_none()
     if row is None:
         raise CampaignNotFound(f"no campaign {campaign_id}")
-    campaign, benchmark = row
+    campaign, benchmark, org = row
     groups = await session.scalars(
         sa.select(RunGroup.group_id).where(
             RunGroup.campaign_id == campaign_id,
@@ -779,7 +784,7 @@ async def read_campaign(
         )
     )
     alone = campaign.status == "open" and await _alone_in(session, campaign, principal)
-    return _read(campaign, benchmark, viewer=principal).model_copy(
+    return _read(campaign, benchmark, org, viewer=principal).model_copy(
         update={
             "viewer_group_ids": list(groups),
             "viewer_can_end": campaign.status == "open"

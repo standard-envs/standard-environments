@@ -4017,6 +4017,10 @@
             "title": "Benchmark",
             "type": "string"
           },
+          "benchmark_org": {
+            "title": "Benchmark Org",
+            "type": "string"
+          },
           "campaign_id": {
             "format": "uuid",
             "title": "Campaign Id",
@@ -4198,6 +4202,7 @@
           "campaign_id",
           "dataset_id",
           "benchmark",
+          "benchmark_org",
           "status",
           "harness",
           "harness_version",

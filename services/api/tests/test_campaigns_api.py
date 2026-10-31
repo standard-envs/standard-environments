@@ -914,6 +914,7 @@ async def test_the_list_shows_live_campaigns_first(
 
     assert listed.status_code == 200, listed.text
     rows = listed.json()["items"]
+    assert rows[0]["benchmark_org"]
     assert [row["campaign_id"] for row in rows] == [
         live.json()["campaign_id"],
         started["campaign_id"],

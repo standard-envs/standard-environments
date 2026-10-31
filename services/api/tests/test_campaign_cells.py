@@ -558,6 +558,32 @@ async def test_a_commit_of_many_jobs_recounts_each_campaign_once(
     assert calls == [{UUID(started["campaign_id"])}]
 
 
+async def test_a_job_outside_any_campaign_pays_one_read(
+    client, session, users, fake_catalogs
+) -> None:
+    """The drain step's ceiling: one query for a plain run, and nothing written."""
+    _started, jobs = await _campaign(client, session, fake_catalogs)
+    plain = await _plain_job(session, jobs[0].task_id)
+    await session.commit()
+    statements: list[str] = []
+
+    def record(_conn, _cursor, statement, *_rest) -> None:
+        """Keep every statement the step sends."""
+        statements.append(statement)
+
+    engine = (await session.connection()).sync_engine
+    sa.event.listen(engine, "before_cursor_execute", record)
+    try:
+        await campaign_cells.follow_queued_jobs(session, [plain.job_id])
+    finally:
+        sa.event.remove(engine, "before_cursor_execute", record)
+
+    reads = [
+        s for s in statements if not s.lstrip().startswith(("SAVEPOINT", "RELEASE"))
+    ]
+    assert len(reads) == 1, reads
+
+
 async def test_projecting_a_lineage_twice_changes_nothing(
     client, session, users, fake_catalogs
 ) -> None:

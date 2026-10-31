@@ -1292,6 +1292,7 @@ class CampaignRead(BaseModel):
     campaign_id: UUID
     dataset_id: UUID
     benchmark: str
+    benchmark_org: str
     status: str
     harness: str
     harness_version: str
