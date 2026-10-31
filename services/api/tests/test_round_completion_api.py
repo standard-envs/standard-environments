@@ -505,10 +505,13 @@ async def _newest_source_on(
     ids=["sign-in", "platform"],
 )
 async def test_completion_replays_the_source_on_a_route_the_caller_holds(
-    client, session, users, fake_catalogs, newest_route
+    client, session, users, fake_catalogs, newest_route, monkeypatch
 ) -> None:
     """A round can hold several routes: a caller with only a key completes it on that
-    key from the key's source, though a sign-in's or a platform-paid source is newer."""
+    key, past the job limit, though a sign-in's or a platform-paid source is newer."""
+    from ge_api.services import round_completion
+
+    monkeypatch.setattr(round_completion, "SOURCE_JOB_LIMIT", 1)
     dataset_id, children, _ = await _round_source(
         client, session, fake_catalogs, count=3
     )

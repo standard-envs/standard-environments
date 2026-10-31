@@ -2761,11 +2761,11 @@ async def test_leaderboard_lists_a_round_with_frozen_model_parameters(
     # Nor by a digest over their text: a guessed list could be checked against it.
     assert incomplete["configuration"]["digest"] != trials[0].evaluation_config_digest
     # Its digest is over the model fields the response publishes and the run's
-    # environment; the judges are listed but are not the round's identity.
+    # environment; the judges and route are listed but are not the round's identity.
     shown = {
         k: v
         for k, v in incomplete["configuration"].items()
-        if k not in ("digest", "judges")
+        if k not in ("digest", "judges", "credential_source")
     }
     shown["environment"] = trials[0].evaluation_config["environment"]
     assert incomplete["configuration"]["digest"] == (
