@@ -64,13 +64,28 @@ Task-share invalidation includes selectable members, retained benchmark run slot
 dataset member families, so unselected member grants also refresh editor choices.
 Task visibility and state changes use the existing commit-time score-family projection.
 Preparer changes and benchmark reader role/capability changes invalidate model metadata.
+Every benchmark share change invalidates its shared setup, including a grant or revoke
+for a reader who did not prepare it.
 Public preparation is account-independent; shared benchmark preparation can use its
 actual owner after the original preparer disappears, without deleting the saved rules.
+
+Ordinary job-scoped score changes retain old and new eligible lineage candidates before
+replacing stored outcomes. Model-group marks apply the shared audience rules to that
+candidate batch, without computing full-history fingerprints in the writer. An ungraded
+insert marks no model setups; private evidence marks only personal setups whose dataset
+run-group roots admit it. Community evidence can still mark every matching personal setup
+because their evidence includes community trials. Family-wide changes, missing sources
+and ambiguous identity changes retain conservative marking. Trial and job privacy or
+identity updates and deletes also hard-clear cached pages. Standard and Analyze marks
+keep their existing selection rules.
 
 REST checks the saved page against the viewer's current eligible evidence and visible
 task families before reusing it. PostgreSQL hashes the ordered evidence into one
 64-character SHA-256 digest; Python combines it with the task families and definitions.
 A changed definition or evidence scope requires fresh calculation.
+Reading a dirty saved setup also requests its owner rebuild, so a later REST read can
+repair a failed preparation while serving the live result. Preview and worker reads
+do not request that retry.
 Zero exposes only the setup id, dirty flag and update/computation times
 to an authorized viewer, so a mounted Model groups view can invalidate its REST page.
 The metadata contains no model definitions or trial evidence. Without a connected

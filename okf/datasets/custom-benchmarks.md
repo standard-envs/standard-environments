@@ -896,6 +896,8 @@ Model-group task-version bounds range from 1 through 2,147,483,647, matching the
 database version type; larger bounds return 422 before scoring or persistence.
 The dedicated response decoder requires each group's UUID and name in both ranked
 and incomplete rows; Standard's row schema carries no model-group identity fields.
+Saved model-group, settings and task ids also validate as UUIDs when settings load
+or save; the first unsaved setup may have a null settings id.
 Empty groups carry no judge history; the Model groups decoder accepts that empty
 history while Standard and community score rows keep their required-judge validation.
 
@@ -906,6 +908,11 @@ setup with an optimistic save token; `POST /preview` scores an unsaved setup. Th
 of Standard's group catalog. Existing benchmark edit permissions and archive rules apply.
 Settings and ordered group definitions are read in one statement, so concurrent
 replacements cannot combine two saved revisions.
+First saves serialize on the database owner/audience lock; a request whose initial
+definition token became outdated after the winner committed returns 409.
+Benchmark share changes invalidate shared model metadata for every reader; a revoked
+reader's subsequent REST request returns 404. Reading a dirty saved page requests its
+owner rebuild again, allowing a failed preparation to recover through the REST fallback.
 Model-group previews and saves accept at most 32 groups and 256 KiB of serialized
 group definitions. Each group allows 32 harness names (200 characters each), 256
 versions per harness (64 characters each), and a 32-character reasoning setting.

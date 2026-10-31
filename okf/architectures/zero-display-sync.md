@@ -55,6 +55,9 @@ REST after a metadata change; definitions and aggregate evidence are not replica
 Model settings authorization batches benchmark grants through the existing access
 predicate. One shared 30-second fallback timer covers all waiting owner prefixes,
 with duplicate subscribers sharing one registration per query client and prefix.
+Benchmark share grants, role changes and revokes update shared model metadata for
+every affected reader, including readers who did not prepare the saved setup.
+The subsequent REST read rechecks access and rejects a revoked reader.
 
 The optional Zero service synchronizes bounded task, trial, job and run-group metadata and prepared task documents. Cloud SQL remains authoritative. All writes and large playback chunk reads use the existing API. Catalog discovery still uses REST; the client submits up to 100 visible IDs for live metadata.
 

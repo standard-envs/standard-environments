@@ -67,10 +67,22 @@ SOURCES = {
         "(s.kind = 'custom' AND s.created_by = c.user_id))",
         "task_id, user_id, can_edit",
     ),
-    "trials": (_TASK_SETTINGS, "trial_id, task_id, submitted_by, owner_only"),
+    "trials": (
+        _TASK_SETTINGS,
+        "trial_id, task_id, job_id, task_digest, evaluation_config_digest, "
+        "evaluation_config, submitted_by, owner_only",
+    ),
+    "job_submissions": (
+        _TASK_SETTINGS.replace(
+            "JOIN tasks t ON t.task_id = c.task_id",
+            "JOIN trial_outcomes o ON o.job_id = c.job_id AND o.eligible"
+            " JOIN tasks t ON t.task_id = o.task_id",
+        ),
+        "job_id, submitted_by, harbor_job_config, purged_at",
+    ),
     "custom_benchmark_shares": (
         "SELECT s.id FROM leaderboard_model_settings s JOIN changed c"
-        " ON c.benchmark_id = s.custom_benchmark_id AND c.user_id = s.created_by",
+        " ON c.benchmark_id = s.custom_benchmark_id",
         "benchmark_id, user_id, can_edit",
     ),
     "custom_benchmarks": (
@@ -91,6 +103,8 @@ SOURCES = {
     "run_group_tasks": (_GROUP_TASK_SETTINGS, "group_id, task_id"),
     "run_group_task_revisions": (_GROUP_TASK_SETTINGS, "group_id, task_id"),
     "run_group_jobs": (_GROUP_SETTINGS, "group_id, job_id"),
+    # A pin's digest cannot move independently: fk_canonical_dataset_task_exact
+    # requires (task_id, task_digest) to match the referenced Task row.
     "canonical_dataset_tasks": (
         "SELECT s.id FROM leaderboard_model_settings s JOIN changed c"
         " ON c.dataset_id = s.dataset_id",
@@ -148,12 +162,16 @@ END $$;
 
 
 def _source_events(table: str) -> dict[str, str]:
-    """Only preparer updates can invalidate the settings table's own cached page."""
-    return (
-        {"UPDATE": EVENTS["UPDATE"]}
-        if table == "leaderboard_model_settings"
-        else EVENTS
-    )
+    """Project inserts; directly clear identity and privacy changes."""
+    if table == "leaderboard_model_settings":
+        return {"UPDATE": EVENTS["UPDATE"]}
+    if table in {"trials", "job_submissions"}:
+        return {
+            event: transition
+            for event, transition in EVENTS.items()
+            if event != "INSERT"
+        }
+    return EVENTS
 
 
 def upgrade_model_refresh() -> None:

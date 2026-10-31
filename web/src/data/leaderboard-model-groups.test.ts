@@ -3,7 +3,7 @@ import { pageSchema, fetchBenchmarkLeaderboard } from "./custom-benchmark-leader
 import { roundWire } from "./custom-benchmark-rounds.test-support";
 import { leaderboardConfigurationWireSchema } from "./dataset-client";
 import { GROUP_OWNERS } from "./leaderboard-group-owners";
-import { fetchModelGroupPage, previewModelGroups, type ModelGroupWrite } from "./leaderboard-model-groups";
+import { fetchModelGroupPage, fetchModelGroupSettings, modelGroupSettingsSchema, previewModelGroups, saveModelGroupSettings, type ModelGroupSettings, type ModelGroupWrite } from "./leaderboard-model-groups";
 import { apiUrl } from "./test-support";
 
 // Captured from the isolated API's preview before this model has any runs.
@@ -76,6 +76,43 @@ const pageFields = {
   "computed_at": null
 };
 const settings: ModelGroupWrite = { version: "v1", task_ids: [], groups: [] };
+const freshSettings: ModelGroupSettings = {
+  version: "sha256:0444a53e120f3d92d16fe2541af02cc0822a315e089d0ebc8097fcd9095c85c6",
+  task_ids: [],
+  groups: [],
+  settings_id: null,
+  archived: false,
+  editable: true,
+  unavailable: false,
+  tasks: [
+    { task_id: "06d5bf3a-39f2-409f-8dd0-ff730e9fb7b1", task_name: "t-e45e97", org: "dev-contributor", versions: [1] },
+    { task_id: "87864143-b8bb-468b-93e8-e0f9ee46c5df", task_name: "t-36c159", org: "dev-contributor", versions: [1] },
+  ],
+  task_versions: [1],
+  harness_versions: {},
+  models: [],
+};
+const savedGroup = {
+  group_id: "0361e248-3288-4e75-ab65-a7940fa83066",
+  name: "Terra before runs",
+  model_provider: "openai",
+  model_name: "gpt-6.1-terra",
+  reasoning_effort: "xhigh",
+  task_version_from: 1,
+  task_version_to: 1,
+  harness_versions: { codex: ["0.165.0"] },
+};
+const savedSettings: ModelGroupSettings = {
+  ...freshSettings,
+  settings_id: "dde12fbb-a452-4449-823c-5c8a6ca018a8",
+  task_ids: [freshSettings.tasks[0]!.task_id],
+  groups: [savedGroup],
+};
+const savedWrite: ModelGroupWrite = { version: savedSettings.version, task_ids: savedSettings.task_ids, groups: savedSettings.groups };
+const settingsCases: { state: string; response: ModelGroupSettings; write: ModelGroupWrite }[] = [
+  { state: "fresh", response: freshSettings, write: { version: freshSettings.version, task_ids: [], groups: [] } },
+  { state: "saved", response: savedSettings, write: savedWrite },
+];
 const owners = [
   { owner: "custom", audience: "custom", path: "/custom-benchmarks/empty/leaderboard/model-groups" },
   { owner: "dataset", audience: "public", path: "/datasets/empty/leaderboard/model-groups" },
@@ -111,6 +148,15 @@ async function rejectsInvalidModelGroupRow(row: unknown) {
   }
 }
 
+/** Reject malformed settings identities through every audience's real fetch path. */
+async function rejectsInvalidModelGroupSettings(body: unknown) {
+  serve(body);
+  for (const owner of owners) {
+    await expect(fetchModelGroupSettings(owner.owner, "empty", owner.audience)).rejects.toThrow();
+    await expect(saveModelGroupSettings(owner.owner, "empty", owner.audience, savedWrite)).rejects.toThrow();
+  }
+}
+
 /** Keep actual fetch serialization and response parsing in the exercised path. */
 function serve(body: unknown) {
   const fetchMock = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(/** Return a fresh successful API response. */ async () => new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } }));
@@ -134,6 +180,37 @@ it.each(owners.flatMap(/** Exercise both production transports for each audience
   const kind = owner === "dataset" ? `&kind=${audience}` : "";
   expect(fetchMock.mock.calls[0]?.[0]).toBe(apiUrl(operation === "page" ? `${path}?limit=50&offset=0${kind}` : `${path}/preview${owner === "dataset" ? `?kind=${audience}` : ""}`));
   if (operation === "preview") expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({ method: "POST", body: JSON.stringify(settings) });
+});
+
+it.each(owners.flatMap(/** Exercise settings for every owner and audience. */ (owner) => settingsCases.flatMap(/** Cover fresh and saved API response shapes. */ (settingsCase) => ["GET", "PUT"].map(/** Name the real transport method. */ (method) => ({ ...owner, ...settingsCase, method })))))("transports $state settings over $method for $owner/$audience", /** Parse production-shaped responses and retain request serialization. */ async ({ owner, audience, path, state, response, write, method }) => {
+  const fetchMock = serve(response);
+  const result = method === "GET"
+    ? await fetchModelGroupSettings(owner, "empty", audience)
+    : await saveModelGroupSettings(owner, "empty", audience, write);
+  expect(result).toEqual(response);
+  expect(fetchMock.mock.calls[0]?.[0]).toBe(apiUrl(`${path}/settings${owner === "dataset" ? `?kind=${audience}` : ""}`));
+  if (method === "PUT") expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({ method: "PUT", body: JSON.stringify(write) });
+  if (state === "saved") {
+    expect(result.models).toEqual([]);
+    expect(result.groups).toEqual([savedGroup]);
+  }
+});
+
+it.each([
+  ["group ID", { ...savedSettings, groups: [{ ...savedGroup, group_id: "not-a-uuid" }] }],
+  ["settings ID", { ...savedSettings, settings_id: "not-a-uuid" }],
+  ["selected task ID", { ...savedSettings, task_ids: ["not-a-uuid"] }],
+  ["task choice ID", { ...savedSettings, tasks: [{ ...savedSettings.tasks[0]!, task_id: "not-a-uuid" }] }],
+])("rejects malformed settings %s at response parsing", /** Match API UUID identity checks across all audiences. */ async (_field, body) => {
+  await rejectsInvalidModelGroupSettings(body);
+});
+
+it("keeps a missing fresh settings id optional", /** Preserve the wire schema's optional id compatibility. */ async () => {
+  const withoutSettingsId = { ...freshSettings };
+  delete withoutSettingsId.settings_id;
+  serve(withoutSettingsId);
+  await expect(fetchModelGroupSettings("custom", "empty", "custom")).resolves.toEqual(withoutSettingsId);
+  expect(modelGroupSettingsSchema.safeParse(withoutSettingsId).success).toBe(true);
 });
 
 it("preserves a populated model row's existing configuration transform", /** Compare every populated field with the shared Standard parser. */ async () => {

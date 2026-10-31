@@ -201,3 +201,45 @@
   status: pass
   method: "Read the changed Model groups input/response paragraphs against the integer-bound schema, dedicated required UUID/name parser and Standard row/view types; checked the real membership trigger path and final focused regressions. Unrelated note sections were not reread."
   details: "Bound task versions to the SQL integer range, require model-only response identity while preserving Standard schema, and verify canonical membership invalidation for both dataset audiences."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/leaderboard-model-groups"
+  at: "2026-10-31T20:47:53Z"
+  kind: reread
+  status: pass
+  method: "Read Model groups settings/optimistic-write paragraphs against the UUID response schemas, unchanged route owner/audience locks and independent-request regression. Read the three-lane green and advisory-only mutation outputs; unrelated note sections were not reread."
+  details: "Validate saved settings/group/task UUIDs while preserving unsaved nullable metadata; document first-save serialization and changed-token conflicts."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/leaderboard-model-groups"
+  at: "2026-10-31T20:47:53Z"
+  kind: reread
+  status: pass
+  method: "Read Model groups settings/optimistic-write paragraphs against the UUID response schemas, unchanged route owner/audience locks and independent-request regression. Read the three-lane green and advisory-only mutation outputs; unrelated note sections were not reread."
+  details: "Validate saved settings/group/task UUIDs while preserving unsaved nullable metadata; document first-save serialization and changed-token conflicts."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/leaderboard-model-groups"
+  at: "2026-10-31T21:19:49Z"
+  kind: reread
+  status: pass
+  method: "Read Model groups paragraphs against old/new eligible projection candidates, shared audience admission, trigger hard-clears, all-reader benchmark grant invalidation and dirty saved REST retry. Read the real-commit regressions, UUID schema tests and repeated warm before/after measurements; unrelated note sections were not reread."
+  details: "Document scoped trial inserts, conservative privacy/removal fallback, all-reader metadata invalidation, first-save conflict and UUID contracts, and REST recovery without history hashes in writers."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/leaderboard-model-groups"
+  at: "2026-10-31T21:19:49Z"
+  kind: reread
+  status: pass
+  method: "Read Model groups paragraphs against old/new eligible projection candidates, shared audience admission, trigger hard-clears, all-reader benchmark grant invalidation and dirty saved REST retry. Read the real-commit regressions, UUID schema tests and repeated warm before/after measurements; unrelated note sections were not reread."
+  details: "Document scoped trial inserts, conservative privacy/removal fallback, all-reader metadata invalidation, first-save conflict and UUID contracts, and REST recovery without history hashes in writers."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/leaderboard-model-groups"
+  at: "2026-10-31T21:19:49Z"
+  kind: reread
+  status: pass
+  method: "Read Model groups paragraphs against old/new eligible projection candidates, shared audience admission, trigger hard-clears, all-reader benchmark grant invalidation and dirty saved REST retry. Read the real-commit regressions, UUID schema tests and repeated warm before/after measurements; unrelated note sections were not reread."
+  details: "Document scoped trial inserts, conservative privacy/removal fallback, all-reader metadata invalidation, first-save conflict and UUID contracts, and REST recovery without history hashes in writers."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/leaderboard-model-groups"
+  at: "2026-10-31T21:19:49Z"
+  kind: reread
+  status: pass
+  method: "Read Model groups paragraphs against old/new eligible projection candidates, shared audience admission, trigger hard-clears, all-reader benchmark grant invalidation and dirty saved REST retry. Read the real-commit regressions, UUID schema tests and repeated warm before/after measurements; unrelated note sections were not reread."
+  details: "Document scoped trial inserts, conservative privacy/removal fallback, all-reader metadata invalidation, first-save conflict and UUID contracts, and REST recovery without history hashes in writers."

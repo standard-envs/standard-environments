@@ -71,10 +71,12 @@ from ge_api.services.custom_benchmark_leaderboard import benchmark_leaderboard
 from ge_api.services.custom_benchmark_run_scores import private_group_scope
 from ge_api.services.dataset_groups import readable_group, score_saved_group
 from ge_api.services.dataset_leaderboard import (
+    ModelEvidenceChanges,
     RoundScope,
     community_scope,
     creator_scope,
     eligible_round_trials,
+    scoped_evidence_candidates,
 )
 from ge_api.services.group_owners import benchmark_owner
 from ge_api.services.identity import DatabasePrincipalRepository
@@ -97,6 +99,7 @@ from ge_api.services.metric_registry import (
     metric_row,
 )
 from ge_api.services.observability import authorize_trial_set, trial_set_readable
+from ge_api.services.run_group_membership import group_job_membership
 from ge_api.services.run_visibility import job_visible_to
 from ge_api.services.score_state import scores_state
 from ge_api.services.stored_leaderboard import (
@@ -1444,17 +1447,94 @@ BOARD_OWNERS = (
 )
 
 
+async def _model_changed_settings(
+    session: AsyncSession, kind: str, owner_id: UUID, changes: ModelEvidenceChanges
+) -> list[UUID] | None:
+    """Admit changed roots once communally, then only their actual creator audiences."""
+    if changes.ambiguous:
+        return None
+    if not changes.trials:
+        return []
+    changed = changes.source()
+    if kind == "benchmark":
+        settings = await session.scalar(
+            sa.select(LeaderboardModelSettings).where(
+                LeaderboardModelSettings.custom_benchmark_id == owner_id
+            )
+        )
+        benchmark = await session.get(CustomBenchmark, owner_id)
+        if settings is None or benchmark is None:
+            return []
+        principal = await DatabasePrincipalRepository.read_principal(
+            session, settings.created_by or benchmark.owner_id
+        )
+        if principal is None:
+            return None
+        scope = private_group_scope(owner_id, benchmark.owner_id, principal)
+        visible = await session.scalar(
+            sa.select(scoped_evidence_candidates(scope, changed).exists())
+        )
+        return [settings.id] if visible else []
+    communal = await session.scalar(
+        sa.select(
+            scoped_evidence_candidates(community_scope(owner_id), changed).exists()
+        )
+    )
+    if communal:
+        return None
+    launched = group_job_membership(job_ids=sa.select(changed.c.root_agent_job_id))
+    creators = (
+        sa.select(RunGroup.submitted_by)
+        .join(launched, launched.c.group_id == RunGroup.group_id)
+        .where(RunGroup.dataset_id == owner_id)
+    )
+    personal = (
+        await session.execute(
+            sa.select(
+                LeaderboardModelSettings.id, LeaderboardModelSettings.created_by
+            ).where(
+                LeaderboardModelSettings.dataset_id == owner_id,
+                LeaderboardModelSettings.kind == "custom",
+                LeaderboardModelSettings.created_by.in_(creators),
+            )
+        )
+    ).all()
+    affected = []
+    for settings_id, creator in personal:
+        assert creator is not None
+        scope = creator_scope(owner_id, creator)
+        if await session.scalar(
+            sa.select(scoped_evidence_candidates(scope, changed).exists())
+        ):
+            affected.append(settings_id)
+    return affected
+
+
 async def mark_model_group_settings(
-    session: AsyncSession, kind: str, owner_id: UUID
+    session: AsyncSession,
+    kind: str,
+    owner_id: UUID,
+    *,
+    changes: ModelEvidenceChanges | None = None,
 ) -> bool:
-    """Invalidate model pages and coalesce their rebuild with the owner's boards."""
+    """Invalidate affected model pages and coalesce their owner's rebuild."""
     owner = next(row for row in BOARD_OWNERS if row.kind == kind)
     if owner.model_settings_column is None:
+        return False
+    affected = (
+        None
+        if changes is None
+        else await _model_changed_settings(session, kind, owner_id, changes)
+    )
+    if affected == []:
         return False
     changed = await session.scalars(
         sa.update(LeaderboardModelSettings)
         .where(
-            getattr(LeaderboardModelSettings, owner.model_settings_column) == owner_id
+            getattr(LeaderboardModelSettings, owner.model_settings_column) == owner_id,
+            sa.true()
+            if affected is None
+            else LeaderboardModelSettings.id == sa.any_(uuid_array(affected)),
         )
         .values(dirty=True, updated_at=sa.func.clock_timestamp())
         .returning(LeaderboardModelSettings.id)
@@ -1568,7 +1648,11 @@ def owner_of(row: StoredBoard) -> tuple[str, UUID]:
 
 
 async def mark_family_boards(
-    session: AsyncSession, families: Iterable[Family], why: str = DATA
+    session: AsyncSession,
+    families: Iterable[Family],
+    why: str = DATA,
+    *,
+    model_changes: ModelEvidenceChanges | None = None,
 ) -> list[tuple[str, UUID]]:
     """Mark stale every stored board holding one of these families; returns the
     (kind, owner) of each owner whose boards were marked. Nothing is rebuilt."""
@@ -1577,7 +1661,9 @@ async def mark_family_boards(
     for kind in BOARD_OWNERS:
         for owner_id in await kind.holdings(session, changed, None):
             boards = await kind.affected(session, owner_id, changed)
-            models = await mark_model_group_settings(session, kind.kind, owner_id)
+            models = await mark_model_group_settings(
+                session, kind.kind, owner_id, changes=model_changes
+            )
             if boards:
                 await mark_boards(session, boards, why)
             if boards or models:

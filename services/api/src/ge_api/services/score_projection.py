@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 from uuid import UUID
 
@@ -29,7 +29,11 @@ from ge_api.db.tables import (
     TrialOutcome,
     TrialReward,
 )
-from ge_api.services.dataset_leaderboard import RoundScope, compute_round_trials
+from ge_api.services.dataset_leaderboard import (
+    ModelEvidenceChanges,
+    RoundScope,
+    compute_round_trials,
+)
 from ge_api.services.leaderboard_usage import usage_by_root
 from ge_api.services.metric_registry import (
     CriterionInput,
@@ -88,6 +92,7 @@ class FamilyProjection:
     jobs: dict[UUID, dict[str, Any]]
     #: Keyed by (trial_id, metric_key).
     metric_values: dict[tuple[UUID, str], dict[str, Any]]
+    model_changes: ModelEvidenceChanges | None = None
 
 
 @dataclass(frozen=True)
@@ -504,8 +509,72 @@ def _job_best(
     )
 
 
+async def _model_evidence_changes(
+    session: AsyncSession, family: Any, projection: FamilyProjection
+) -> ModelEvidenceChanges:
+    """Retain old eligibility before replacement and detect identity changes."""
+    fields = ("task_id", "task_digest", "evaluation_config_digest")
+    old = (
+        (
+            await session.execute(
+                sa.select(
+                    TrialOutcome.trial_id,
+                    TrialOutcome.root_trial_id,
+                    TrialOutcome.root_agent_job_id,
+                    *(getattr(TrialOutcome, field) for field in fields),
+                ).where(family, TrialOutcome.eligible)
+            )
+        )
+        .mappings()
+        .all()
+    )
+    current = [row for row in projection.outcomes.values() if row["eligible"]]
+    ambiguous = any(
+        row["trial_id"] not in projection.outcomes
+        or any(
+            row[field] != projection.outcomes[row["trial_id"]][field]
+            for field in fields
+        )
+        for row in old
+    )
+    rows = [dict(row) for row in old] + current
+    trials = {row["trial_id"] for row in rows} | {row["root_trial_id"] for row in rows}
+    roots = {row["root_agent_job_id"] for row in rows}
+    if trials:
+        alive = set(
+            await session.scalars(
+                sa.select(Trial.trial_id).where(
+                    Trial.trial_id == sa.any_(uuid_array(trials))
+                )
+            )
+        )
+        jobs = set(
+            await session.scalars(
+                sa.select(JobSubmission.job_id).where(
+                    JobSubmission.job_id == sa.any_(uuid_array(roots - {None}))
+                )
+            )
+        )
+        ambiguous |= alive != trials or jobs != roots
+    candidates = tuple(
+        sorted(
+            {
+                (row["trial_id"], row["root_trial_id"], row["root_agent_job_id"])
+                for row in rows
+                if row["root_agent_job_id"] is not None
+            }
+        )
+    )
+    return ModelEvidenceChanges(candidates, ambiguous)
+
+
 async def project_family(
-    session: AsyncSession, org: str, name: str, jobs: Sequence[UUID] | None = None
+    session: AsyncSession,
+    org: str,
+    name: str,
+    jobs: Sequence[UUID] | None = None,
+    *,
+    capture_models: bool = False,
 ) -> FamilyProjection:
     """Replace one family's stored rows, or only *jobs*' rows, with a fresh projection
     inside the caller's transaction, serialized per family by an advisory lock."""
@@ -518,6 +587,11 @@ async def project_family(
     family = sa.and_(TrialOutcome.task_org == org, TrialOutcome.task_name == name)
     if jobs is not None:
         family = sa.and_(family, TrialOutcome.job_id == sa.any_(uuid_array(jobs)))
+    if capture_models and jobs is not None:
+        projection = replace(
+            projection,
+            model_changes=await _model_evidence_changes(session, family, projection),
+        )
     stored = sa.select(TrialOutcome.trial_id).where(family)
     await session.execute(
         sa.delete(TrialMetricValue).where(
@@ -600,8 +674,11 @@ async def lineage_jobs(session: AsyncSession, jobs: Sequence[UUID]) -> list[UUID
 
 
 async def project_changes(
-    session: AsyncSession, changes: Sequence[tuple[str, str, UUID | None]]
-) -> None:
+    session: AsyncSession,
+    changes: Sequence[tuple[str, str, UUID | None]],
+    *,
+    capture_models: bool = False,
+) -> dict[tuple[str, str], ModelEvidenceChanges | None] | None:
     """Project each family's changed lineages, or the whole family when a change names
     no job, in key order so two transactions take family locks the same way."""
     families: dict[tuple[str, str], set[UUID] | None] = {}
@@ -611,9 +688,17 @@ async def project_changes(
             families[(org, name)] = None
         else:
             families[(org, name)] = jobs | {job}
+    models: dict[tuple[str, str], ModelEvidenceChanges | None] | None = (
+        {} if capture_models else None
+    )
     for (org, name), jobs in sorted(families.items()):
         scope = None if jobs is None else await lineage_jobs(session, sorted(jobs))
-        await project_family(session, org, name, scope)
+        projection = await project_family(
+            session, org, name, scope, capture_models=capture_models
+        )
+        if models is not None:
+            models[org, name] = projection.model_changes
+    return models
 
 
 async def _removes(session: AsyncSession, rows: Sequence[Any]) -> bool:
@@ -705,12 +790,19 @@ async def drain(session: AsyncSession, queued: Sequence[Any]) -> int:
         for _attempt in range(TRANSIENT_ATTEMPTS):
             try:
                 async with session.begin_nested():
-                    await project_changes(
-                        session, [(org, name, row.job_id) for row in rows]
+                    models = await project_changes(
+                        session,
+                        [(org, name, row.job_id) for row in rows],
+                        capture_models=True,
                     )
                     removes = await _removes(session, rows)
                     if removes or await _holds_a_trial(session, rows):
-                        owners = await mark_family_boards(session, {(org, name)})
+                        assert models is not None
+                        owners = await mark_family_boards(
+                            session,
+                            {(org, name)},
+                            model_changes=None if removes else models[org, name],
+                        )
                         if removes:
                             request_rebuilds(session, owners)
                     await _dequeue(session, ids)

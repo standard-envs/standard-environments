@@ -19,14 +19,14 @@ const modelGroupPageSchema = pageSchema.extend({
 
 const identitySchema = z.object({ model_provider: z.string(), model_name: z.string(), reasoning_effort: z.string().nullable() });
 export const modelGroupSchema = identitySchema.extend({
-  group_id: z.string(), name: z.string(), task_version_from: z.number(), task_version_to: z.number(),
+  group_id: z.string().uuid(), name: z.string(), task_version_from: z.number(), task_version_to: z.number(),
   harness_versions: z.record(z.string(), z.array(z.string())),
 });
 export const modelGroupSettingsSchema = z.object({
-  settings_id: z.string().nullable().optional(),
-  version: z.string(), task_ids: z.array(z.string()), groups: z.array(modelGroupSchema),
+  settings_id: z.string().uuid().nullable().optional(),
+  version: z.string(), task_ids: z.array(z.string().uuid()), groups: z.array(modelGroupSchema),
   archived: z.boolean(), editable: z.boolean(), unavailable: z.boolean(),
-  tasks: z.array(z.object({ task_id: z.string(), task_name: z.string(), org: z.string(), versions: z.array(z.number()) })),
+  tasks: z.array(z.object({ task_id: z.string().uuid(), task_name: z.string(), org: z.string(), versions: z.array(z.number()) })),
   task_versions: z.array(z.number()), harness_versions: z.record(z.string(), z.array(z.string())), models: z.array(identitySchema),
 });
 export type ModelGroup = z.infer<typeof modelGroupSchema>;

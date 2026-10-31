@@ -695,6 +695,12 @@ including 32 groups and 256 KiB of definitions; excess input returns 422 before 
 or saving. Empty setups and bounded future identity/version allowlists remain valid.
 Public setups survive preparer deletion and rebuild from community evidence without
 that account; personal setups and their model groups are removed with their creator.
+Ordinary trial inserts invalidate model settings only when eligible lineage evidence
+reaches their audience. A private dataset run affects its creator's personal setup;
+standalone private or ungraded inserts leave unrelated setups unchanged. Community
+evidence still reaches public and personal audiences. Privacy changes, removals and
+ambiguous source changes retain conservative cache invalidation. A REST read of a dirty
+saved page requests another owner rebuild after failed preparation.
 Pooled dataset evidence links to its Trial page; its pool id is not a run-group id,
 so the view omits the Run link. Unavailable saved task scopes return 409.
 

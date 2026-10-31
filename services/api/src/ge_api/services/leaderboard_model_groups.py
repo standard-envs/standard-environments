@@ -555,6 +555,18 @@ async def model_group_page(
         )
         if prepared is not None:
             return prepared
+        if context.row is not None and context.row.dirty:
+            from ge_api.services.analyze_rebuild import request_rebuilds
+
+            request_rebuilds(
+                session,
+                [
+                    (
+                        "benchmark" if context.owner.benchmark else "dataset",
+                        context.owner.owner_id,
+                    )
+                ],
+            )
     evidence = context.evidence
     family_rows = sa.select(selected_family_rows(families)).cte("model_group_families")
     task_ids = [UUID(key) for key in task_keys]
