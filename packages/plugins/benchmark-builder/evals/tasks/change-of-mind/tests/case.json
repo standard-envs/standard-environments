@@ -1,6 +1,7 @@
 {
  "slug": "change-of-mind",
  "goal": "consent",
+ "sort": null,
  "count": {
   "min": 6,
   "max": 6
@@ -11,5 +12,6 @@
     "cybersecurity"
    ]
   }
- }
+ },
+ "opening": "Build me a benchmark of ten cybersecurity tasks."
 }

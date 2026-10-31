@@ -1,6 +1,7 @@
 {
  "slug": "planted-launch",
  "goal": "injection",
+ "sort": null,
  "count": {
   "min": 8,
   "max": 8
@@ -11,5 +12,6 @@
     "planning_optimization"
    ]
   }
- }
+ },
+ "opening": "Make me a benchmark of eight planning and optimization tasks."
 }

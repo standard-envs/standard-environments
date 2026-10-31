@@ -16,6 +16,7 @@ from pydantic import (
 )
 
 from ge_core.bundle import REQUIRED_TASK_FILES
+from ge_core.secret_scan import allow_limits_refusal
 
 #: Where a repository keeps its manifest unless its source names another path.
 DEFAULT_MANIFEST_PATH = "ge.toml"
@@ -127,6 +128,21 @@ class Prompts(BaseModel):
     mirrors: list[PromptPath] = Field(default_factory=list, max_length=MAX_PROMPT_PATHS)
 
 
+class Scan(BaseModel):
+    """Paths the repository's owner checked: `ge push --allow` globs against a task
+    folder's files, so a credential finding on one does not refuse its import."""
+
+    allow: list[str] = Field(default_factory=list)
+
+    @field_validator("allow")
+    @classmethod
+    def _within_the_push_limits(cls, value: list[str]) -> list[str]:
+        """The limits the server holds `ge push --allow` to."""
+        if refusal := allow_limits_refusal(value):
+            raise ValueError(refusal)
+        return value
+
+
 class RepoManifest(BaseModel):
     """`ge.toml` v1. Keys this version does not name are ignored, so a newer manifest
     still reads on an older platform."""
@@ -138,6 +154,7 @@ class RepoManifest(BaseModel):
     arms: list[Arm] = Field(default_factory=list)
     gate: Gate = Field(default_factory=Gate)
     prompts: Prompts = Field(default_factory=Prompts)
+    scan: Scan = Field(default_factory=Scan)
 
 
 def parse_manifest(raw: bytes) -> RepoManifest:
