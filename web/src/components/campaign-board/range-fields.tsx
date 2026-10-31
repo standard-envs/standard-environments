@@ -1,5 +1,7 @@
 "use client";
 
+import { useState } from "react";
+
 import { Button } from "@/components/ui/button";
 import { nextOpenRange, openInRange, type CampaignRange } from "@/lib/campaign-range";
 
@@ -16,6 +18,46 @@ interface RangeTile {
 function clamped(value: string, taskTotal: number): number {
   const parsed = Math.trunc(Number(value));
   return Math.min(Math.max(Number.isFinite(parsed) ? parsed : 1, 1), taskTotal);
+}
+
+/** One end of the range: typing stays a draft until it makes a valid range, so a half-typed
+ * number never moves the other end, and leaving the field settles whatever is left. */
+function RangeBound({
+  label,
+  value,
+  taskTotal,
+  fits,
+  onBound,
+}: {
+  label: string;
+  value: number;
+  taskTotal: number;
+  /** Whether this number keeps the range in order. */
+  fits: (bound: number) => boolean;
+  onBound: (bound: number) => void;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  return (
+    <label className="grid gap-1 font-mono text-[10.5px] text-faint">
+      {label}
+      <input
+        className="input w-24"
+        type="number"
+        min={1}
+        max={taskTotal}
+        value={draft ?? value}
+        onChange={(event) => {
+          setDraft(event.target.value);
+          const bound = Number(event.target.value);
+          if (Number.isInteger(bound) && bound >= 1 && bound <= taskTotal && fits(bound)) onBound(bound);
+        }}
+        onBlur={() => {
+          if (draft) onBound(clamped(draft, taskTotal));
+          setDraft(null);
+        }}
+      />
+    </label>
+  );
 }
 
 /** Picks a task range and says how much of it a launch would claim. */
@@ -35,34 +77,20 @@ export function CampaignRangeFields({
   return (
     <fieldset className="flex flex-wrap items-end gap-3">
       <legend className="section-label mb-2">Tasks</legend>
-      <label className="grid gap-1 font-mono text-[10.5px] text-faint">
-        From
-        <input
-          className="input w-24"
-          type="number"
-          min={1}
-          max={taskTotal}
-          value={range.first}
-          onChange={(event) => {
-            const first = clamped(event.target.value, taskTotal);
-            onChange({ first, last: Math.max(first, range.last) });
-          }}
-        />
-      </label>
-      <label className="grid gap-1 font-mono text-[10.5px] text-faint">
-        To
-        <input
-          className="input w-24"
-          type="number"
-          min={1}
-          max={taskTotal}
-          value={range.last}
-          onChange={(event) => {
-            const last = clamped(event.target.value, taskTotal);
-            onChange({ first: Math.min(range.first, last), last });
-          }}
-        />
-      </label>
+      <RangeBound
+        label="From"
+        value={range.first}
+        taskTotal={taskTotal}
+        fits={(first) => first <= range.last}
+        onBound={(first) => onChange({ first, last: Math.max(first, range.last) })}
+      />
+      <RangeBound
+        label="To"
+        value={range.last}
+        taskTotal={taskTotal}
+        fits={(last) => last >= range.first}
+        onBound={(last) => onChange({ first: Math.min(range.first, last), last })}
+      />
       <p role="status" className="pb-1 font-mono text-[11px] text-muted">
         {open} of {size} open
       </p>

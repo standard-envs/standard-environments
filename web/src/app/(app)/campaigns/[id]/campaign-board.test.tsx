@@ -716,8 +716,10 @@ describe("losing access", () => {
     const { rerender, client } = renderBoard(campaign(), [finished(0, 1)]);
     await screen.findByRole("region", { name: "Task grid" });
     vi.mocked(campaignsApi.fetchCampaign).mockImplementation(nextRead);
-    zero.campaign = { zeroReadRevokedAt: Date.now() };
-    zero.tiles = { zeroReadRevokedAt: Date.now() };
+    await new Promise((settle) => setTimeout(settle, 5));
+    const revokedAt = Date.now();
+    zero.campaign = { zeroReadRevokedAt: revokedAt };
+    zero.tiles = { zeroReadRevokedAt: revokedAt };
     rerender(
       <QueryClientProvider client={client}>
         <CampaignBoard campaignId={ID} duplicateOf={null} />

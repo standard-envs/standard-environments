@@ -12,7 +12,7 @@ interface TeamMember {
 }
 
 /** Everyone on the board in benchmark order, so nothing here reads as a ranking. */
-export function teamOf(tiles: readonly CampaignTask[]): readonly TeamMember[] {
+function teamOf(tiles: readonly CampaignTask[]): readonly TeamMember[] {
   const team = new Map<string, TeamMember>();
   for (const tile of tiles) {
     if (!tile.contributorRef) continue;

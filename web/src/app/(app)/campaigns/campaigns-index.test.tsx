@@ -102,8 +102,15 @@ describe("Campaigns tab", () => {
     expect(within(finished).getByRole("link", { name: "Analyze" })).toHaveAttribute("href", "/benchmarks/22222222-2222-4222-8222-222222222222?view=analyze");
   });
 
+  it("calls an ended campaign's score so far while its started tasks finish", async () => {
+    renderPage([campaign({ status: "ended", endedAt: 2, runningCount: 1 })]);
+
+    const finished = await screen.findByRole("region", { name: "Finished" });
+    expect(within(finished).getByText("Score so far")).toBeInTheDocument();
+  });
+
   it("gives an ended campaign no final score and no leaderboard links", async () => {
-    renderPage([campaign({ status: "ended", endedAt: 2 })]);
+    renderPage([campaign({ status: "ended", endedAt: 2, runningCount: 0 })]);
 
     const finished = await screen.findByRole("region", { name: "Finished" });
     expect(within(finished).getByText("Score when ended")).toBeInTheDocument();

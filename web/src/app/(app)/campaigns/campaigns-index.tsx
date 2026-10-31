@@ -53,7 +53,7 @@ function CampaignCard({ campaign }: { campaign: Campaign }) {
           <dd className="text-text">{campaign.contributorCount}</dd>
         </div>
         <div className="flex gap-1.5">
-          <dt>{live ? "Score so far" : campaign.status === "ended" ? "Score when ended" : "Final score"}</dt>
+          <dt>{live || runningCount > 0 ? "Score so far" : campaign.status === "ended" ? "Score when ended" : "Final score"}</dt>
           <dd className="text-text">{scoreSoFar === null ? "—" : scoreSoFar.toFixed(2)}</dd>
         </div>
       </dl>
