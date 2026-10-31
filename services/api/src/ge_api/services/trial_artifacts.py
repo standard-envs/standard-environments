@@ -914,6 +914,7 @@ def _is_tar_archive(name: str) -> bool:
 
 
 def _media_type(name: str, kind: str) -> str:
+    """The media type a file is served as: its artifact kind's, else its name's."""
     if kind in _ARTIFACT_KIND_MEDIA:
         return _ARTIFACT_KIND_MEDIA[kind]
     return media_type_of(name)

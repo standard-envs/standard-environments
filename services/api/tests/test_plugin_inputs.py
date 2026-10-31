@@ -989,7 +989,7 @@ async def _staged(  # noqa: ANN202
     paths,  # noqa: ANN001
     *,
     omit_natives=True,  # noqa: ANN001
-    system_state=(),  # noqa: ANN001
+    system_state="",  # noqa: ANN001
 ):
     """What `_stage_trial` stages from a listing of *paths*, and what it records."""
     from types import SimpleNamespace
@@ -1178,11 +1178,60 @@ async def test_system_state_files_stay_on_the_platform_and_the_agents_stay_stage
         monkeypatch,
         "codex",
         [*noise, *kept],
-        system_state=("usr/", "var/cache/", "var/lib/", "var/log/"),
+        system_state=RUN_ANALYSIS.system_state_paths,
     )
 
     assert staged == kept
     assert recorded["omitted_system_state"] == len(noise)
+
+
+async def test_a_stage_publishes_the_list_and_no_raw_run_file(
+    session, users, tmp_path: Path, api_app, monkeypatch
+) -> None:
+    """The overlay an agent's job reads names run files only through the list."""
+    from unittest.mock import AsyncMock
+    from uuid import uuid4
+
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+    from test_analyses_api import OWNER, _custom_run_group
+    from test_trial_artifacts_api import LEAKED
+
+    from ge_api import plugin_inputs
+    from ge_core.bundle import materialise_bundle, skill_reference_parts
+    from ge_core.layer_manifest import LayerEntry, decode_layer_manifest
+
+    storage = api_app.state.services.storage
+    raw = await storage.put_bytes(f"key {LEAKED}\n".encode())
+    path = f"files/{uuid4()}/{TRIAL}/agent/notes.txt"
+    monkeypatch.setattr(
+        plugin_inputs,
+        "record_inputs",
+        AsyncMock(return_value=[LayerEntry(path, raw.digest, raw.size_bytes)]),
+    )
+    target = plugin_inputs.StagingTarget(
+        AnalysisTargetSpec(
+            kind=AnalysisTarget.RUN_GROUP,
+            group_id=(await _custom_run_group(session, OWNER)).group_id,
+        ),
+        Principal(user_id=OWNER, role=Role.CONTRIBUTOR),
+    )
+    sessions = async_sessionmaker(
+        bind=await session.connection(),
+        expire_on_commit=False,
+        join_transaction_mode="create_savepoint",
+    )
+
+    reference, _ = await plugin_inputs.stage_plugin_run(
+        target, RUN_ANALYSIS, sessionmaker=sessions, reads=_reads(api_app, None)
+    )
+
+    parts = skill_reference_parts(reference)
+    assert parts is not None
+    folder = await materialise_bundle(storage, parts[0], tmp_path / "staged")
+    inputs = folder / parts[1] / RUN_ANALYSIS.inputs.folder
+    listed = decode_layer_manifest((inputs / RUN_FILES_LIST).read_bytes())
+    assert [entry.path for entry in listed] == [path]
+    assert not (inputs / "files").exists()
 
 
 async def test_a_stored_trial_is_listed_without_opening_a_file(

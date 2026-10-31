@@ -4211,4 +4211,4 @@ async def test_a_citation_masks_a_key_block_across_the_excerpt_cut(
 
     assert "MIIEowIBAAKCAQEA" not in shown["text"]
     assert len(shown["text"]) <= 16_000
-    assert shown["omitted_bytes"] == len(body) - 16_000
+    assert shown["omitted_bytes"] == 0

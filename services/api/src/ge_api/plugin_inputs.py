@@ -78,9 +78,6 @@ from ge_core.run_plugins import (
 RESPONSES_FILE = "responses.json"
 #: Where a run's files sit inside the inputs folder.
 _RUN_FILES = "files/"
-#: A container state record's files, in a trial folder or one of its steps
-#: (`ra_fetch.STATE_FILES`, `harbor.trial.container_state`).
-_STATE_FILES = re.compile(r"[^/]+/(?:steps/[^/]+/)?state/files/")
 #: An agent folder's ATIF copy of the run.
 ATIF_FILE = "trajectory.json"
 #: Lineage rows read per call while recording a run group's whole lineage.
@@ -312,7 +309,7 @@ async def record_inputs(
             UUID(trial_id),
             found.omit_suffixes,
             omit_natives=found.inputs.omit_native_logs,
-            system_state=found.system_state_folders,
+            system_state=found.system_state_paths,
         )
     if seen is not None:
         seen.update(recorder.responses)
@@ -328,7 +325,7 @@ async def _stage_trial(
     omit_suffixes: tuple[str, ...],
     *,
     omit_natives: bool = False,
-    system_state: tuple[str, ...] = (),
+    system_state: str = "",
 ) -> list[LayerEntry]:
     """Record a trial's listing and name each file the plugin would download under
     files/<trial_id>/: its stored object, or a scrubbed copy of a local lane's file."""
@@ -360,7 +357,8 @@ async def _stage_trial(
             listing["omitted_natives"] = sorted(natives)
             paths = [path for path in paths if path not in natives]
         if system_state:
-            kept = [path for path in paths if not _system_state(path, system_state)]
+            noise = re.compile(system_state)
+            kept = [path for path in paths if not noise.match(path)]
             listing["omitted_system_state"] = len(paths) - len(kept)
             paths = kept
         if resolved.tree is not None:
@@ -458,13 +456,6 @@ def _omitted(path: str, omit_suffixes: tuple[str, ...]) -> bool:
     parts = PurePosixPath(path).parts
     unsafe = not parts or path.startswith("/") or ".." in parts
     return unsafe or parts[-1].lower().endswith(omit_suffixes)
-
-
-def _system_state(path: str, folders: tuple[str, ...]) -> bool:
-    """Whether *path* is in a system folder of a state record (`ra_fetch.omit_reason`);
-    a regrade still reads it, and an agent's own files in the record stay evidence."""
-    state = _STATE_FILES.match(path)
-    return state is not None and path[state.end() :].startswith(folders)
 
 
 async def listed_run_files(

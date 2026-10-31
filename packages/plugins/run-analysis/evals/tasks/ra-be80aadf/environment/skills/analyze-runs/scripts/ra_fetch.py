@@ -43,8 +43,6 @@ DOWNLOAD_WORKERS = 8
 SIGNAL_FIELDS = ("failure_stage", "failure_reason", "exception_type", "attempt_failure", "score_reason")
 #: Entries per page of a task's file tree, the most the route serves.
 TREE_PAGE = 500
-#: A container state record's files, in a trial folder or one of its steps.
-STATE_FILES = re.compile(r"[^/]+/(?:steps/[^/]+/)?state/files/")
 
 
 def uid(value: Any, what: str) -> str:
@@ -510,7 +508,7 @@ def list_files(api: Api, trial_id: str) -> tuple[list[dict[str, Any]], list[dict
 
 
 def omit_reason(
-    row: dict[str, Any], archive_suffixes: tuple[str, ...], system_state: tuple[str, ...] = ()
+    row: dict[str, Any], archive_suffixes: tuple[str, ...], system_state: re.Pattern[str] | None = None
 ) -> str | None:
     """Why a listed file is left on the platform, or None when it is downloaded."""
     parts = PurePosixPath(row["path"]).parts
@@ -518,8 +516,7 @@ def omit_reason(
         return "unsafe_path"
     if parts[-1].lower().endswith(archive_suffixes):
         return "archive"
-    state = STATE_FILES.match(row["path"])
-    if state and row["path"][state.end() :].startswith(system_state):
+    if system_state and system_state.match(row["path"]):
         return "system_state"
     return None if row["downloadable"] else "not_downloadable"
 
@@ -529,7 +526,7 @@ def fetch_trial(
     trial_id: str,
     dest: Path,
     archive_suffixes: tuple[str, ...],
-    system_state: tuple[str, ...] = (),
+    system_state: re.Pattern[str] | None = None,
 ) -> tuple[dict[str, Any], int]:
     """Download one trial's files into its folder; returns the files record and how many were fetched now."""
     rows, omitted = list_files(api, trial_id)
@@ -620,7 +617,7 @@ def main(argv: list[str] | None = None) -> int:
 
     rules = load_config("fetch-rules.toml")
     archive_suffixes = tuple(rules["archive_suffixes"])
-    system_state = tuple(rules["system_state_folders"])
+    system_state = re.compile(rules["system_state_paths"])
     fetched = 0
     incomplete: list[str] = []
     for execution in index["executions"]:

@@ -218,8 +218,8 @@ class Plugin:
     skill_folders: tuple[Path, ...]
     omit_suffixes: tuple[str, ...]
     template: str
-    #: A container state record's folders that stay on the platform.
-    system_state_folders: tuple[str, ...] = ()
+    #: A pattern for the run-folder paths of a state record's system files.
+    system_state_paths: str = ""
 
     @property
     def name(self) -> str:
@@ -359,7 +359,7 @@ def _load(folder: Path) -> Plugin:
     except OSError as exc:
         raise PluginManifestError(f"{name}: no instruction template: {exc}") from exc
     suffixes = tuple(str(suffix) for suffix in suffixes)
-    state = tuple(str(path) for path in fetch_rules.get("system_state_folders", ()))
+    state = str(fetch_rules.get("system_state_paths", ""))
     return Plugin(manifest, folder, entry, folders, suffixes, text, state)
 
 

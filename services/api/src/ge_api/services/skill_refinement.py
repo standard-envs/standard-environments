@@ -1592,10 +1592,12 @@ async def source_excerpt(
                 409, "Retained refinement evidence is unavailable"
             ) from exc
         text = await asyncio.to_thread(scrub, body.decode("utf-8", errors="replace"))
-        shown = min(len(body), _EXCERPT_BYTES)
+        masked = text.encode()
+        fits = len(masked) <= _EXCERPT_BYTES
+        shown = len(body) if fits else min(len(body), _EXCERPT_BYTES)
         source = source.model_copy(
             update={
-                "text": text.encode()[:_EXCERPT_BYTES].decode(errors="replace"),
+                "text": masked[:_EXCERPT_BYTES].decode(errors="replace"),
                 "omitted_bytes": max(0, source.omitted_bytes - shown),
             }
         )

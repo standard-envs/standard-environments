@@ -51,3 +51,31 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named only by the impact check after temporal-orchestration.md changed. Searched the note for plugin-run staging and found no statement that depends on where staging runs. The note was not read in full."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/plugin-staging-in-job"
+  at: "2026-10-31T08:52:49Z"
+  kind: reread
+  status: pass
+  method: "Read the changed paragraphs against ra_fetch.omit_reason, plugin_inputs._stage_trial, secret_scan._word and skill_refinement.source_excerpt after the review fixes. The rest of each note was not re-read."
+  details: "Second commit: the system-state rule is one system_state_paths pattern row, the upload scan's word test follows the ASCII shapes, and a citation's omitted_bytes counts the window it showed."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/plugin-staging-in-job"
+  at: "2026-10-31T08:52:49Z"
+  kind: reread
+  status: pass
+  method: "Read the changed paragraphs against ra_fetch.omit_reason, plugin_inputs._stage_trial, secret_scan._word and skill_refinement.source_excerpt after the review fixes. The rest of each note was not re-read."
+  details: "Second commit: the system-state rule is one system_state_paths pattern row, the upload scan's word test follows the ASCII shapes, and a citation's omitted_bytes counts the window it showed."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/plugin-staging-in-job"
+  at: "2026-10-31T08:52:49Z"
+  kind: reread
+  status: pass
+  method: "Read the changed paragraphs against ra_fetch.omit_reason, plugin_inputs._stage_trial, secret_scan._word and skill_refinement.source_excerpt after the review fixes. The rest of each note was not re-read."
+  details: "Second commit: the system-state rule is one system_state_paths pattern row, the upload scan's word test follows the ASCII shapes, and a citation's omitted_bytes counts the window it showed."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/plugin-staging-in-job"
+  at: "2026-10-31T08:52:49Z"
+  kind: reread
+  status: pass
+  method: "Read the changed paragraphs against ra_fetch.omit_reason, plugin_inputs._stage_trial, secret_scan._word and skill_refinement.source_excerpt after the review fixes. The rest of each note was not re-read."
+  details: "Second commit: the system-state rule is one system_state_paths pattern row, the upload scan's word test follows the ASCII shapes, and a citation's omitted_bytes counts the window it showed."

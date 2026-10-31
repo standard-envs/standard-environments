@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -775,7 +776,7 @@ def test_a_task_whose_file_list_is_not_served_is_its_own_problem(api, out, capsy
     assert all(problems[t] is None for t in problems if t != TASK_PASSED_ONCE)
 
 
-SYSTEM_STATE = ("usr/", "var/cache/", "var/lib/", "var/log/")
+SYSTEM_STATE = re.compile(ra_fetch.load_config("fetch-rules.toml")["system_state_paths"])
 TRIAL_FOLDER = "sha256-877351a28a67464d9df02ae4c__Xz47WCp"
 
 

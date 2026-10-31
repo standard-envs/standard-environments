@@ -2533,7 +2533,7 @@ The import records that store's scope beside its private snapshot digest; the co
   trusted parent before the agent starts (`plugin_exec.stage_run_files`). A local lane's
   tree is the exception: the job cannot reach that host, so the worker uploads a scrubbed
   copy. A state record's `usr/`, `var/cache/`, `var/lib/` and `var/log/` stay out of plugin-run
-  inputs (`system_state_folders` in each plugin's `fetch-rules.toml`), on every lane that
+  inputs (`system_state_paths` in each plugin's `fetch-rules.toml`), on every lane that
   records one; a regrade still reads them. Its named objects sit beside each other under `plugin-runs/<analysis_id>/`: the
   result document `result.json` (`plugin_exec.result_name`) and the run's traces under
   `traces/` (`plugin_exec.trace_name`). Deleting the analysis removes that prefix, and the
