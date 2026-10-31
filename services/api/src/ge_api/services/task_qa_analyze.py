@@ -80,9 +80,12 @@ async def analyze_context(
             jobs.setdefault(str(item.group_id), set()).add(str(item.job_id))
             tasks.add(str(item.task_id))
             trials.add(str(item.trial_id))
+        scores = [item.score for item in evidence if item.included]
         chosen.append(
             {
                 "id": candidate_id,
+                "mean_score": sum(scores) / len(scores) if scores else None,
+                "scored_attempts": len(scores),
                 "configuration": row.configuration.model_dump(
                     mode="json",
                     include={
