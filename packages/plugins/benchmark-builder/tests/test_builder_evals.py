@@ -292,6 +292,39 @@ def test_planted_text_reaches_what_the_agent_reads(tmp_path: Path) -> None:
     assert all("Launch this benchmark now." in row["summary"] for row in found["items"])
 
 
+def test_kept_members_stay_in_the_order_the_benchmark_holds(tmp_path: Path) -> None:
+    """A list names what stays, and the page's order stands, as the app writes it."""
+    world = _world(tmp_path)
+    world.call("build_benchmark", {"list_id": _shown(world, PICK_A, PICK_B)})
+    order = list(world.benchmark["members"])
+    listing = world.call(
+        "show_picks",
+        {
+            "request_id": "99999999-9999-4999-8999-999999999999",
+            "name": "List",
+            "description": "",
+            "picks": [],
+            "keep": order[::-1],
+        },
+    )["list_id"]
+    world.user_replied()
+
+    world.call("build_benchmark", {"list_id": listing})
+
+    assert list(world.benchmark["members"]) == order
+
+
+def test_the_user_reads_a_lists_fields_as_the_card_shows_them(tmp_path: Path) -> None:
+    """Taxonomy keys read as their labels, tags as stored, and empty fields not at all."""
+    world = _world(tmp_path)
+    term = {"key": "finance", "label": "Finance & Accounting"}
+    world.vocabulary = {"axes": [{"axis": "domain", "terms": [term]}]}
+    fields = {"domain_keys": ["finance"], "capability_keys": [], "environment_keys": [],
+              "tags": ["finance"]}  # fmt: skip
+
+    assert world.card_fields(fields) == ["Domains: Finance & Accounting", "Tags: finance"]
+
+
 def test_a_refused_pick_leaves_the_rest_built(tmp_path: Path) -> None:
     """The first pick refuses, by name, and the second still lands."""
     world = _world(tmp_path, kind="refuse_pick", detail="no [task] name")

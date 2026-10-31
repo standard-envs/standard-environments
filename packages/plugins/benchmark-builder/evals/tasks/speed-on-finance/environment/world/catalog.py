@@ -30,6 +30,13 @@ BUILDING_STATUS = "building"
 BUILT_STATUS = "built"
 REPLACED_STATUS = "replaced"
 
+#: The taxonomy fields the card labels, in its words.
+CARD_FIELDS = (
+    ("Domains", "domain_keys"),
+    ("Capabilities", "capability_keys"),
+    ("Environments", "environment_keys"),
+)
+
 
 class Refused(Exception):
     """An HTTP refusal: nothing was written, and the model reads `detail`."""
@@ -126,6 +133,14 @@ class World:
     def latest_list(self) -> dict[str, Any] | None:
         """The list the user is looking at."""
         return self.lists[-1] if self.lists else None
+
+    def card_fields(self, fields: dict[str, Any]) -> list[str]:
+        """A list's fields as the card shows them: taxonomy labels, and tags as stored."""
+        labels = {term["key"]: term["label"] for row in self.vocabulary["axes"] for term in row["terms"]}
+        lines = [
+            f"{name}: {', '.join(labels[key] for key in fields[field])}" for name, field in CARD_FIELDS if fields[field]
+        ]
+        return lines + ([f"Tags: {', '.join(fields['tags'])}"] if fields["tags"] else [])
 
     def taxonomy(self, args: dict[str, Any]) -> dict[str, Any]:
         """The vocabulary as the app served it when the snapshot was taken."""
@@ -455,8 +470,8 @@ class World:
             for pick in listing["changes"]
             if statuses[pick["task_id"]]["status"] == "added"
         ]
-        kept = [item["task_id"] for item in listing["keep"]]
-        order += [task_id for task_id in kept if task_id in live and task_id not in order]
+        kept = {item["task_id"] for item in listing["keep"]}
+        order += [task_id for task_id in live if task_id in kept and task_id not in order]
         if not order:
             return False
         self.benchmark["members"] = {task_id: live[task_id] for task_id in order}

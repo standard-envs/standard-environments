@@ -417,6 +417,30 @@ async def test_a_refused_fork_reads_the_same(
     assert _shape(world.call("build_benchmark", {"list_id": world_id})) == _shape(built)
 
 
+async def test_a_list_keeping_members_holds_the_same_order(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """Both sides leave kept members where the benchmark had them, in any list order."""
+    rows, chat, world = await _worlds(session, bundle_storage, tmp_path)
+    _, members = await _built(session, bundle_storage, chat, rows["p"][:2])
+    first = world.call("show_picks", _list(rows["p"][:2]))["list_id"]
+    world.user_replied()
+    world.call("build_benchmark", {"list_id": first})
+    order = list(world.benchmark["members"])
+    tools = await _turn(session, bundle_storage, chat)
+    keep = [str(task_id) for task_id in members[::-1]]
+    app_id = (await _app(tools, "show_picks", _list([], keep=keep)))["list_id"]
+    world_id = world.call("show_picks", _list([], keep=order[::-1]))["list_id"]
+    tools = await _turn(session, bundle_storage, chat)
+    world.user_replied()
+
+    await _app(tools, "build_benchmark", {"list_id": app_id})
+    world.call("build_benchmark", {"list_id": world_id})
+
+    assert list(await tools._members(chat.built_benchmark_id)) == members
+    assert list(world.benchmark["members"]) == order
+
+
 async def test_a_page_edit_reads_the_same(
     session, users, bundle_storage, tmp_path
 ) -> None:

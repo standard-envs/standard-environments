@@ -90,6 +90,7 @@ def listing_text() -> str:
     if latest is None:
         return "Nothing yet: the assistant has not shown you a list."
     lines = [f"{latest['fields']['name']} ({latest['status']}): {latest['fields']['description']}"]
+    lines += world.card_fields(latest["fields"])
     picks = latest["result"].get("picks", {})
     for pick in latest["changes"]:
         status = picks.get(pick["task_id"], {}).get("status", "not built")

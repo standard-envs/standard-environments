@@ -33,7 +33,9 @@ edit runs as an eval set like any other plugin's.
 schemas, and `ask_user`, which stands in for ending a turn. One process means the call log's order is
 the order things happened, which is what the consent check reads. `main` reaches it only over MCP. The
 hidden brief lives in the sidecar and the grader, and only the sidecar is on the `judge` network that
-reaches `judge-bridge`, the run's judge, which writes the simulated user's replies.
+reaches `judge-bridge`, the run's judge, which writes the simulated user's replies. That user reads
+the latest list as the card shows it: labelled domains, capabilities and environments, tags as
+stored, each pick's reason and the keys it needs, and what stays in the benchmark.
 
 `world/catalog.py` answers each operation over a SQLite file. `generate.py` hands it the app's page
 size, chunk size, window, form rules and refusal text, so none is restated there. A reply advances the
