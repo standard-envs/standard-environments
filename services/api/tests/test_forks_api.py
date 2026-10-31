@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import sqlalchemy as sa
 
@@ -19,6 +19,7 @@ from ge_api.db.tables import (
 )
 from ge_api.services.bundles import ingest_bundle
 from ge_api.services.forks import _free_fork_name
+from ge_api.services.task_deletion import remove_version
 from ge_api.services.task_reads import task_reads
 from ge_api.testing import as_user, write_bundle
 from ge_core.models.review import ReviewState
@@ -527,6 +528,49 @@ async def test_a_task_in_two_publications_names_the_newest(
     assert forked.status_code == 201, forked.text
 
     assert await _forks_list(client) == {"widget-fork": "acme/newer"}
+
+
+async def test_a_fork_names_the_nearest_of_two_publications_up_its_lineage(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    """The walk stops at the first publication, so a farther one is never named."""
+    root = await _benchmark_task(session, bundle_storage, tmp_path, "widget")
+    await _publish(session, root, "acme/root-suite")
+    middle = (await _fork(client, [root.task_id])).json()["forks"][0]
+    await _publish(
+        session,
+        await session.get(Task, UUID(middle["task_id"])),
+        "acme/middle-suite",
+    )
+    child = (await _fork(client, [middle["task_id"]])).json()["forks"][0]
+
+    assert (await _forks_list(client))[child["name"]] == "acme/middle-suite"
+
+
+async def test_forks_that_name_each_other_still_answer(
+    session, client, users, bundle_storage, tmp_path: Path
+) -> None:
+    """A long name is cut to fit, so a fork can land on a deleted fork's name and bytes,
+    and the two then fork from each other. The timeout makes a regression fail."""
+    base = await _benchmark_task(session, bundle_storage, tmp_path, "t" * 121 + "-f")
+    await _publish(session, base, "acme/suite")
+    first = (await _fork(client, [base.task_id])).json()["forks"][0]
+    second = (await _fork(client, [first["task_id"]])).json()["forks"][0]
+    await remove_version(session, await session.get(Task, UUID(first["task_id"])))
+    await session.execute(sa.text("SET statement_timeout = '5s'"))
+    third = (await _fork(client, [second["task_id"]])).json()["forks"][0]
+    assert third["digest"] == first["digest"]
+    assert third["forked_from_digest"] == second["digest"]
+    assert second["forked_from_digest"] == third["digest"]
+
+    rows = await session.scalars(
+        sa.select(Task).where(
+            Task.task_id.in_([UUID(second["task_id"]), UUID(third["task_id"])])
+        )
+    )
+    reads = await task_reads(session, rows.all())
+
+    assert [read.source_benchmark for read in reads] == [None, None]
 
 
 async def test_only_a_fork_of_a_published_task_names_a_benchmark(
