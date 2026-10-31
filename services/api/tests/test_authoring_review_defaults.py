@@ -1,4 +1,4 @@
-"""Static authoring preserves declarations whose repository context is captured elsewhere."""
+"""Static authoring keeps declarations with context captured elsewhere."""
 
 import json
 from copy import deepcopy
@@ -29,7 +29,7 @@ repo = repository_fixtures.repo
 async def test_imported_repository_defaults_allow_static_draft_instruction_edits(
     client, session, users, repo, bundle_storage, fork
 ) -> None:
-    """Real imports remain editable while strict bundle resolution still needs context."""
+    """Imports stay editable while strict bundle resolution needs context."""
     for folder in repo.folders.values():
         task_toml = folder / "task.toml"
         source = task_toml.read_text()

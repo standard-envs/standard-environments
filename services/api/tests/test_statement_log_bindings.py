@@ -4,7 +4,16 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from ge_api.testing import database_url, engine, migrated_database, statement_log  # noqa: F401
+from ge_api.testing import (  # noqa: F401
+    database_url,
+    migrated_database,
+    statement_log,
+)
+from ge_api.testing import (
+    engine as shared_engine,
+)
+
+engine = shared_engine
 
 
 @pytest.mark.parametrize("binding", ["engine", "connection"])

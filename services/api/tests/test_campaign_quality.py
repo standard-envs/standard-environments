@@ -73,7 +73,7 @@ async def _outside_job(session, task_id, role):
 async def test_campaign_quality_keeps_raw_finished_tasks(
     client, session, users, fake_catalogs, roles, expected
 ):
-    """Every execution finishes and retains reward; only all-quality means are numeric."""
+    """Tasks finish with reward; only all-quality means are numeric."""
     started, jobs = await _campaign(client, session, fake_catalogs, total=2)
     for job, role in zip(jobs, roles, strict=True):
         await _group_role(session, started, job, role)

@@ -146,7 +146,7 @@ async def test_inherited_trial_grants_fall_back_without_cross_version_leaks(
 
 @pytest.mark.parametrize("privacy", ["trial", "job"])
 async def test_trial_query_privacy_and_retained_purge_rules(session, users, privacy):
-    """Neither shared nor admin access overrides private evidence; purge stays distinct."""
+    """Shared and admin access preserve private evidence and distinct purge rules."""
     group, task, _ = await _shared(session)
     job, trial = await _trial(session, group, task)
     if privacy == "trial":
@@ -183,7 +183,7 @@ async def test_trial_query_privacy_and_retained_purge_rules(session, users, priv
 async def test_public_and_additional_grading_grants_use_sufficient_query(
     session, users
 ):
-    """Public runs and another user's additional grading retain their original grants."""
+    """Public runs and additional grading retain their original grants."""
     group, task, grant = await _shared(session)
     await session.delete(grant)
     _, source = await _trial(session, group, task, submitted_by=STRANGER)
@@ -211,7 +211,7 @@ async def test_public_and_additional_grading_grants_use_sufficient_query(
 async def test_set_fallback_discards_fast_grants_revoked_between_statements(
     session, users, monkeypatch, isolated_engine
 ):
-    """A concurrent revocation cannot survive as the union of two permission snapshots."""
+    """A concurrent revocation cannot survive as a union of permission snapshots."""
     group, task, grant = await _shared(session)
     source, direct = await _trial(session, group, task)
     _, descendant = await _trial(session, group, task, retry_of=source, member=False)
@@ -222,7 +222,7 @@ async def test_set_fallback_discards_fast_grants_revoked_between_statements(
     observed = []
 
     async def revoke_after_fast(query, *args, **kwargs):
-        """Commit revocation only after the real sufficient query has returned its rows."""
+        """Commit revocation after the sufficient query returns its rows."""
         rows = list(await scalars(query, *args, **kwargs))
         observed.append((str(query), rows))
         if len(observed) == 1:

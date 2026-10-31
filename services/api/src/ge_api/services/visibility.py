@@ -208,7 +208,7 @@ def _trial_directly_visible_to(principal: Principal) -> sa.ColumnElement[bool]:
 async def trial_is_visible(
     session: AsyncSession, principal: Principal, trial_id: UUID
 ) -> bool:
-    """Check one visible trial with the original EXISTS fallback for inherited grants."""
+    """Check visibility with the original EXISTS fallback for inherited grants."""
     if await session.scalar(
         sa.select(
             sa.exists().where(

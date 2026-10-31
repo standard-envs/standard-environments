@@ -8,7 +8,9 @@ import test_human_reviews as cohorts
 from test_benchmark_sharing_authoring_locks import _wait_locked
 from test_human_review_credential_renewal import (
     _request_sessions,  # noqa: F401
-    session,  # noqa: F401
+)
+from test_human_review_credential_renewal import (
+    session as credential_session,
 )
 
 from ge_api.db.tables import CanonicalDatasetTask, RunGroup
@@ -18,6 +20,8 @@ from ge_api.testing import as_user
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal, Role
 
+session = credential_session
+
 
 async def test_admitted_dataset_opens_reuse_one_mapping(
     client, session, users, monkeypatch, bundle_storage, api_app
@@ -26,7 +30,7 @@ async def test_admitted_dataset_opens_reuse_one_mapping(
     original = cohorts._custom
 
     async def dataset_source(writer, actor, count=1):
-        """Use the fixture's real publication as the launch source instead of its copy."""
+        """Use the real fixture publication as the launch source."""
         benchmark, tasks, body = await original(writer, actor, count=count)
         dataset_id = await writer.scalar(
             sa.select(CanonicalDatasetTask.dataset_id).where(
@@ -62,7 +66,7 @@ async def test_admitted_dataset_opens_reuse_one_mapping(
     backend = []
 
     def waiting_group(connection, _cursor, statement, _parameters, _context, _many):
-        """Capture the second opener's actual group-lock backend without another query."""
+        """Capture the opener's group-lock backend without another query."""
         if "FROM run_groups" in statement and "FOR UPDATE" in statement:
             backend.append(connection.connection.driver_connection.get_server_pid())
             entered.set()

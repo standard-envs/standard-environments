@@ -291,6 +291,7 @@ async def _sample_scrub_contexts(
     """Recertify every frozen sample before exposing cached evidence or identity."""
     from ge_api.services.human_review_contract import ReviewArtifactError
     from ge_api.services.human_review_credentials import (
+        ReviewScrubContext,
         load_review_scrub_context,
         review_scrub_reservation,
         validate_review_scrub_context,
@@ -304,6 +305,7 @@ async def _sample_scrub_contexts(
             contexts = {}
             for sample in samples:
                 try:
+                    context: ReviewScrubContext | None
                     if prepared is None:
                         if require_binding:
                             context = await validate_review_scrub_context(

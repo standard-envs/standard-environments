@@ -206,7 +206,7 @@ async def review_scrub_reservation(
 
 
 class _ReviewSecretReader:
-    """Keep canonical credential policy while releasing sessions for actual vault I/O."""
+    """Apply credential policy while releasing sessions for vault I/O."""
 
     def __init__(self, session: AsyncSession, store: SecretStore) -> None:
         """Retain only the existing session and caller-provided secret port."""

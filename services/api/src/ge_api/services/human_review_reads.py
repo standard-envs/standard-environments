@@ -62,7 +62,7 @@ from ge_core.scrubber import scrub_structure
 async def _metadata_result(
     session: AsyncSession, result: HumanReviewRead, *, prepared: bool
 ) -> HumanReviewRead:
-    """Close external metadata reads while preserving internal callers' pending writes."""
+    """Release metadata read transactions while preserving internal writes."""
     from ge_api.services.human_review_contract import ReviewArtifactError
     from ge_api.services.human_review_credentials import release_review_session
 

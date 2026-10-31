@@ -1,6 +1,7 @@
 """Metadata vault reads share review capacity without retaining request transactions."""
 
 import asyncio
+
 import pytest
 import sqlalchemy as sa
 from test_human_review_credential_renewal import (
@@ -9,7 +10,9 @@ from test_human_review_credential_renewal import (
     _request_sessions,  # noqa: F401
     _rotate,
     _saved,
-    session,  # noqa: F401
+)
+from test_human_review_credential_renewal import (
+    session as credential_session,
 )
 from test_human_reviews import EDITOR, OWNER
 
@@ -21,6 +24,8 @@ from ge_api.services.human_review_contract import ReviewArtifactError
 from ge_api.services.human_review_credentials import load_review_scrub_context
 from ge_api.testing import as_user
 from ge_core.ports.identity import Principal, Role
+
+session = credential_session
 
 
 @pytest.fixture
@@ -59,7 +64,8 @@ async def test_metadata_vault_reads_release_request_transactions(
                             "SELECT a.state, a.xact_start, EXISTS ("
                             "SELECT 1 FROM pg_locks l WHERE l.pid=a.pid AND l.granted"
                             ") AS locked FROM pg_stat_activity a "
-                            "JOIN human_review_read_reservations r ON r.backend_pid=a.pid "
+                            "JOIN human_review_read_reservations "
+                            "r ON r.backend_pid=a.pid "
                             "AND r.backend_started_at=a.backend_start"
                         )
                     )
