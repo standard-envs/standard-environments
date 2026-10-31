@@ -21,8 +21,11 @@ from test_campaign_comparison import OTHER, _read
 from test_machine_measure_roles import _bind
 
 from ge_api.db.tables import Base, RunGroup, RunGroupTask, Task, TrialOutcome
-from ge_api.services.machine_measure_roles import MACHINE_MEASURE_CONFIG_KEY
-from ge_api.testing import API_ROOT, as_user
+from ge_api.services.machine_measure_roles import (
+    MACHINE_MEASURE_CONFIG_KEY,
+    trial_machine_contexts,
+)
+from ge_api.testing import API_ROOT, as_user, drain_score_queue
 
 
 async def _group_role(session, started, job, role):
@@ -190,6 +193,15 @@ async def test_campaign_quality_follows_original_output_after_regrade(
             response.json()["items"][0]["machine_result_role"] == "execution_integrity"
         )
     else:
+        assert original.task_digest == task.digest
+        assert graded.task_digest != task.digest
+        assert await _read(client, started) == {"rows": [], "outside_trials": 0}
+        graded.task_digest = original.task_digest
+        await session.flush()
+        await drain_score_queue(session)
+        assert graded.task_digest == task.digest
+        contexts = await trial_machine_contexts(session, [graded.trial_id])
+        assert contexts[graded.trial_id]["role"] == "execution_integrity"
         [row] = (await _read(client, started))["rows"]
         assert row["task_means"] == {"0": None}
 
