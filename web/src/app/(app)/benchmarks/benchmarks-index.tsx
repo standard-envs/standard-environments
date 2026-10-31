@@ -1,5 +1,7 @@
 "use client";
 
+import { LeaderboardGrouping } from "@/components/leaderboard-model-groups";
+
 import { BenchmarkFreshness } from "@/components/benchmark-freshness";
 import { accessFailure } from "@/lib/benchmark-cache/provider";
 
@@ -243,12 +245,13 @@ function BenchmarkCard({ benchmark }: { benchmark: DatasetSummary }) {
 }
 
 function BenchmarkLeaderboard({ datasetId }: { datasetId: string }) {
+  const { identity } = useIdentity();
   return (
     <div className="border-t border-border-soft px-5 py-4 font-mono text-[11px]">
       <p className="mb-3 text-faint">
         Each completed round uses one score per task and ranks by its mean score.
       </p>
-      <CompleteSnapshotLeaderboard datasetId={datasetId} />
+      <LeaderboardGrouping benchmarkId={datasetId} devUserId={identity.userId} ownerKind="dataset" isAdmin={capabilitiesFor(identity).isAdmin} canEdit={capabilitiesFor(identity).canWrite} standard={<CompleteSnapshotLeaderboard datasetId={datasetId} />} />
     </div>
   );
 }

@@ -367,6 +367,8 @@ __all__ = [
     "JobSandboxImage",
     "JobSubmission",
     "LeaderboardGroup",
+    "LeaderboardModelGroup",
+    "LeaderboardModelSettings",
     "LedgerEntry",
     "Listing",
     "ListingDomainTag",
@@ -450,6 +452,10 @@ __all__ = [
     "ValidityGateRun",
 ]
 
+from ge_api.db.tables.leaderboard_model_groups import (
+    LeaderboardModelGroup,
+    LeaderboardModelSettings,
+)
 from ge_api.db.tables.orgs import Org, OrgMember
 from ge_api.db.tables.prompt_workspaces import (
     PromptWorkspace,

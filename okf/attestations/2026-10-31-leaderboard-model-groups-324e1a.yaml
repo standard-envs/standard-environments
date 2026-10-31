@@ -1,0 +1,70 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/leaderboard-model-groups"
+  at: "2026-10-31T16:04:22Z"
+  kind: reread
+  status: pass
+  method: "Read the added Model groups paragraphs against leaderboard_model_groups service/router/schemas/tables, analyze_stats owner marks and rebuilds, model_group_refresh trigger registry, sync_reads metadata loader, Zero schema/kinds/query/publication and the shared web grouping/editor/table/freshness code; existing unrelated note sections were not re-read."
+  details: "Document separate saved model grouping, exact identity/version filters, complete rounds, Standard isolation, owner refresh and metadata-only subscriptions."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/leaderboard-model-groups"
+  at: "2026-10-31T16:04:22Z"
+  kind: reread
+  status: pass
+  method: "Read the added Model groups paragraphs against leaderboard_model_groups service/router/schemas/tables, analyze_stats owner marks and rebuilds, model_group_refresh trigger registry, sync_reads metadata loader, Zero schema/kinds/query/publication and the shared web grouping/editor/table/freshness code; existing unrelated note sections were not re-read."
+  details: "Document separate saved model grouping, exact identity/version filters, complete rounds, Standard isolation, owner refresh and metadata-only subscriptions."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/leaderboard-model-groups"
+  at: "2026-10-31T16:04:22Z"
+  kind: reread
+  status: pass
+  method: "Read the added Model groups paragraphs against leaderboard_model_groups service/router/schemas/tables, analyze_stats owner marks and rebuilds, model_group_refresh trigger registry, sync_reads metadata loader, Zero schema/kinds/query/publication and the shared web grouping/editor/table/freshness code; existing unrelated note sections were not re-read."
+  details: "Document separate saved model grouping, exact identity/version filters, complete rounds, Standard isolation, owner refresh and metadata-only subscriptions."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/leaderboard-model-groups"
+  at: "2026-10-31T16:04:22Z"
+  kind: reread
+  status: pass
+  method: "Read the added Model groups paragraphs against leaderboard_model_groups service/router/schemas/tables, analyze_stats owner marks and rebuilds, model_group_refresh trigger registry, sync_reads metadata loader, Zero schema/kinds/query/publication and the shared web grouping/editor/table/freshness code; existing unrelated note sections were not re-read."
+  details: "Document separate saved model grouping, exact identity/version filters, complete rounds, Standard isolation, owner refresh and metadata-only subscriptions."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/leaderboard-model-groups"
+  at: "2026-10-31T16:04:23Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched git diff for schema_revision.py, db/tables/__init__.py and main.py: only the additive Model groups migration head, new table exports and router registration changed; these dependent notes were not re-read."
+  details: "No execution, authoring, Task QA, WorkOS or control-plane behavior changed."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/leaderboard-model-groups"
+  at: "2026-10-31T16:04:23Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched git diff for schema_revision.py, db/tables/__init__.py and main.py: only the additive Model groups migration head, new table exports and router registration changed; these dependent notes were not re-read."
+  details: "No execution, authoring, Task QA, WorkOS or control-plane behavior changed."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/leaderboard-model-groups"
+  at: "2026-10-31T16:04:23Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched git diff for schema_revision.py, db/tables/__init__.py and main.py: only the additive Model groups migration head, new table exports and router registration changed; these dependent notes were not re-read."
+  details: "No execution, authoring, Task QA, WorkOS or control-plane behavior changed."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "codex/leaderboard-model-groups"
+  at: "2026-10-31T16:04:23Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched git diff for schema_revision.py, db/tables/__init__.py and main.py: only the additive Model groups migration head, new table exports and router registration changed; these dependent notes were not re-read."
+  details: "No execution, authoring, Task QA, WorkOS or control-plane behavior changed."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "codex/leaderboard-model-groups"
+  at: "2026-10-31T16:04:23Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched git diff for schema_revision.py, db/tables/__init__.py and main.py: only the additive Model groups migration head, new table exports and router registration changed; these dependent notes were not re-read."
+  details: "No execution, authoring, Task QA, WorkOS or control-plane behavior changed."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/leaderboard-model-groups"
+  at: "2026-10-31T16:11:09Z"
+  kind: reread
+  status: pass
+  method: "Read the Browser benchmark cache section against cacheableKey, observeInvalidation and the owner-key regression in provider.test.tsx; unrelated outcome/lineage sections were not re-read."
+  details: "Model-group settings and score queries stay memory-only so owner refresh signals preserve Standard persisted results."

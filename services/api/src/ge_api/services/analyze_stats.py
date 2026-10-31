@@ -39,6 +39,7 @@ from ge_api.db.tables import (
     TrialOutcome,
 )
 from ge_api.db.tables.analyze_stats import StoredBoard
+from ge_api.db.tables.leaderboard_model_groups import LeaderboardModelSettings
 from ge_api.schemas import (
     BenchmarkLeaderboardPage,
     BenchmarkLeaderboardRow,
@@ -958,6 +959,7 @@ async def mark_dataset_boards(
     """A group save or a publish changed what a dataset's groups compare: mark their
     boards stale by definition and ask for the rebuild once the save commits."""
     await _lock_dataset(session, dataset_id)
+    await mark_model_group_settings(session, "dataset", dataset_id)
     publication = await session.get(CanonicalDatasetPublication, dataset_id)
     groups = [] if publication is None else await _dataset_groups(session, dataset_id)
     await _drop_unsaved_dataset_boards(session, dataset_id, groups, publication is None)
@@ -1095,6 +1097,7 @@ async def mark_member_boards(
 ) -> None:
     """Mark the legacy group and each saved group naming a `changed` (added or dropped)
     member version or comparing its family, as the leaderboard resolves it."""
+    await mark_model_group_settings(session, "benchmark", benchmark.benchmark_id)
     changed = changed or {}
     families = set(changed.values())
     groups: set[UUID] = set()
@@ -1229,7 +1232,7 @@ async def rebuild_benchmark(
         if current is not None:
             await _refresh_judge(session, current)
 
-    return await _rebuild_marked(
+    remarked = await _rebuild_marked(
         sessions,
         ("benchmark", benchmark_id),
         (
@@ -1244,6 +1247,8 @@ async def rebuild_benchmark(
         refresh_group,
         refresh_judge,
     )
+    model_remarked = await _rebuild_model_settings(sessions, "benchmark", benchmark_id)
+    return remarked or model_remarked
 
 
 async def rebuild_dataset(
@@ -1283,7 +1288,7 @@ async def rebuild_dataset(
 
     async with sessions() as session:
         unpublished = await session.get(CanonicalDatasetPublication, dataset_id) is None
-    return await _rebuild_marked(
+    remarked = await _rebuild_marked(
         sessions,
         ("dataset", dataset_id),
         (
@@ -1299,6 +1304,8 @@ async def rebuild_dataset(
         refresh_judge,
         judge_always=unpublished,
     )
+    model_remarked = await _rebuild_model_settings(sessions, "dataset", dataset_id)
+    return remarked or model_remarked
 
 
 @dataclass(frozen=True, slots=True)
@@ -1317,6 +1324,7 @@ class BoardOwner:
     rebuild: Callable[[async_sessionmaker[AsyncSession], UUID], Awaitable[bool]]
     tables: tuple[Any, ...]
     owner_column: str
+    model_settings_column: str | None = None
 
 
 async def _benchmark_boards(
@@ -1422,6 +1430,7 @@ BOARD_OWNERS = (
         rebuild_benchmark,
         (AnalyzeGroupStats, AnalyzeJudgeStats),
         "benchmark_id",
+        "custom_benchmark_id",
     ),
     BoardOwner(
         "dataset",
@@ -1430,8 +1439,80 @@ BOARD_OWNERS = (
         rebuild_dataset,
         (AnalyzeDatasetStats, AnalyzeDatasetJudgeStats),
         "dataset_id",
+        "dataset_id",
     ),
 )
+
+
+async def mark_model_group_settings(
+    session: AsyncSession, kind: str, owner_id: UUID
+) -> bool:
+    """Invalidate model pages and coalesce their rebuild with the owner's boards."""
+    owner = next(row for row in BOARD_OWNERS if row.kind == kind)
+    if owner.model_settings_column is None:
+        return False
+    changed = await session.scalars(
+        sa.update(LeaderboardModelSettings)
+        .where(
+            getattr(LeaderboardModelSettings, owner.model_settings_column) == owner_id
+        )
+        .values(dirty=True, updated_at=sa.func.clock_timestamp())
+        .returning(LeaderboardModelSettings.id)
+    )
+    if not list(changed):
+        return False
+    request_rebuilds(session, [(kind, owner_id)])
+    return True
+
+
+async def _rebuild_model_settings(
+    sessions: async_sessionmaker[AsyncSession], kind: str, owner_id: UUID
+) -> bool:
+    """Refresh marked model settings under row locks; retain failed and racing marks."""
+    from ge_api.services.leaderboard_model_groups import refresh_model_group_settings
+
+    owner = next(row for row in BOARD_OWNERS if row.kind == kind)
+    if owner.model_settings_column is None:
+        return False
+    owned = getattr(LeaderboardModelSettings, owner.model_settings_column) == owner_id
+    async with sessions() as session:
+        seen = {
+            settings_id: updated_at
+            for settings_id, updated_at in (
+                await session.execute(
+                    sa.select(
+                        LeaderboardModelSettings.id, LeaderboardModelSettings.updated_at
+                    ).where(owned, LeaderboardModelSettings.dirty.is_(True))
+                )
+            ).all()
+        }
+    for settings_id in sorted(seen):
+        try:
+            async with sessions() as session, session.begin():
+                settings = await session.scalar(
+                    sa.select(LeaderboardModelSettings)
+                    .where(LeaderboardModelSettings.id == settings_id, owned)
+                    .with_for_update()
+                )
+                if settings is not None and settings.dirty:
+                    await refresh_model_group_settings(session, settings)
+        except Exception as exc:
+            logger.warning(
+                "model group rebuild failed kind=%s owner=%s settings=%s "
+                "type=%s error=%s",
+                kind,
+                owner_id,
+                settings_id,
+                type(exc).__name__,
+                exc,
+            )
+    async with sessions() as session:
+        pending = await session.execute(
+            sa.select(
+                LeaderboardModelSettings.id, LeaderboardModelSettings.updated_at
+            ).where(owned, LeaderboardModelSettings.dirty.is_(True))
+        )
+        return any(updated != seen.get(settings_id) for settings_id, updated in pending)
 
 
 async def marked_owners(
@@ -1448,6 +1529,14 @@ async def marked_owners(
             found = await session.scalars(
                 sa.select(getattr(table, kind.owner_column)).where(
                     table.board_id.in_(marked)
+                )
+            )
+            owners |= {(kind.kind, owner) for owner in found}
+        if board_ids is None and kind.model_settings_column is not None:
+            column = getattr(LeaderboardModelSettings, kind.model_settings_column)
+            found = await session.scalars(
+                sa.select(column).where(
+                    column.is_not(None), LeaderboardModelSettings.dirty.is_(True)
                 )
             )
             owners |= {(kind.kind, owner) for owner in found}
@@ -1488,8 +1577,10 @@ async def mark_family_boards(
     for kind in BOARD_OWNERS:
         for owner_id in await kind.holdings(session, changed, None):
             boards = await kind.affected(session, owner_id, changed)
+            models = await mark_model_group_settings(session, kind.kind, owner_id)
             if boards:
                 await mark_boards(session, boards, why)
+            if boards or models:
                 owners.append((kind.kind, owner_id))
     return owners
 

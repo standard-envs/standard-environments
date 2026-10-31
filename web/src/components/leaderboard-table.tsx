@@ -1,0 +1,166 @@
+"use client";
+
+import Link from "next/link";
+import { taskPageHref } from "@/lib/task-links";
+import { FourRowScroll } from "@/components/four-row-scroll";
+import { leaderboardCostLabel, leaderboardDurationLabel, leaderboardTokenLabel, leaderboardUsageTitle } from "@/lib/leaderboard-usage";
+import { frozenSuffix, judgesText, optionsText } from "@/lib/leaderboard-format";
+import { type BenchmarkLeaderboardRow } from "@/data/custom-benchmark-leaderboard";
+import { LEADERBOARD_SORT_COLUMNS, nextLeaderboardSort } from "@/lib/leaderboard-sort";
+
+type Column = { id: string | null; label: string };
+
+/** Each column's heading and the sort id the API knows it by; Details has none. */
+function leaderboardColumns(ks: readonly string[]): Column[] {
+  return [
+    ...LEADERBOARD_SORT_COLUMNS,
+    ...ks.map(/** Label each pass-at-k column. */ (k) => ({ id: `pass@${k}`, label: `pass@${k}` })),
+    { id: null, label: "Details" },
+  ];
+}
+
+/** A heading that cycles its column through descending, ascending and unsorted. */
+function SortHeader({ column, sort, onSort }: { column: Column; sort: readonly string[]; onSort: (column: string) => void }) {
+  if (column.id === null) return <th className="p-2">{column.label}</th>;
+  const id = column.id;
+  const priority = sort.findIndex(/** Find this column's place in the order. */ (item) => item.startsWith(`${id}:`));
+  const descending = priority >= 0 && sort[priority].endsWith(":desc");
+  const state = priority < 0 ? "" : `, sorted ${descending ? "descending" : "ascending"}${sort.length > 1 ? `, priority ${priority + 1}` : ""}`;
+  return (
+    <th className="p-2" aria-sort={priority === 0 ? (descending ? "descending" : "ascending") : "none"}>
+      <button type="button" className="text-left hover:text-text" aria-label={`${column.label}${state}`}
+        title={priority < 0 ? "Sort descending" : descending ? "Sort ascending" : "Remove this sort"} onClick={/** Advance this column's sort. */ () => onSort(id)}>
+        {column.label}{priority >= 0 ? (descending ? " ↓" : " ↑") : ""}{priority >= 0 && sort.length > 1 ? <sup>{priority + 1}</sup> : null}
+      </button>
+    </th>
+  );
+}
+
+/** The active order, each key removable on its own, and a reset to rank order. */
+function SortBar({ sort, columns, setSort }: { sort: readonly string[]; columns: readonly Column[]; setSort: (next: readonly string[]) => void }) {
+  if (!sort.length) return null;
+  return (
+    <div role="group" aria-label="Leaderboard sort" className="flex flex-wrap items-center gap-2 text-xs">
+      <span className="text-muted">Sorted by</span>
+      {sort.map(/** Render one sort key with its remove button. */ (item, index) => {
+        const [id, direction] = item.split(":");
+        const label = columns.find(/** Match the key to its heading. */ (column) => column.id === id)?.label ?? id;
+        return (
+          <span key={id} className="rounded border border-border-soft px-2 py-0.5">
+            {index + 1}. {label} {direction === "desc" ? "↓" : "↑"}{" "}
+            <button type="button" aria-label={`Remove ${label} sort`} onClick={/** Drop this key; later keys move up. */ () => setSort(sort.filter((other) => other !== item))}>×</button>
+          </span>
+        );
+      })}
+      <span className="text-muted">· Rank stays the mean-score rank.</span>
+      <button type="button" onClick={/** Return to rank order. */ () => setSort([])}>Clear sort</button>
+    </div>
+  );
+}
+
+/** Show the model and its uniform or mixed execution-setting labels. */
+export function modelLabel(configuration: BenchmarkLeaderboardRow["configuration"]) {
+  const quantization = configuration.modelQuantization ? ` · ${configuration.modelQuantization}` : "";
+  return `${configuration.modelName}${quantization}${frozenSuffix(configuration)}`;
+}
+
+/** Inspect the exact settings and task grades behind one ranked configuration. */
+export function Evidence({ row, benchmarkId, ownerKind = "custom" }: { row: BenchmarkLeaderboardRow; benchmarkId: string; ownerKind?: "custom" | "dataset" }) {
+  return (
+    <details>
+      <summary className="cursor-pointer text-accent">Details</summary>
+      <p className="my-2 whitespace-normal">
+        Provider: {row.configuration.modelProvider} · {optionsText(row.configuration.agentOptions)} · Judges: {judgesText(row.configuration.judges)}
+      </p>
+      {row.original_configurations.length > 1 && <p className="my-2 whitespace-normal">Execution settings vary across contributing runs. Original configurations retain each variant.</p>}
+      {row.original_configurations.length > 0 && <details><summary>Original configurations ({row.original_configurations.length})</summary><pre className="whitespace-pre-wrap">{JSON.stringify(row.original_configurations, null, 2)}</pre></details>}
+      {row.usage && row.usage.rounds > 0 && <div className="my-2 whitespace-normal" title={leaderboardUsageTitle(row.usage)}>
+        <p>Per round: input tokens {leaderboardTokenLabel(row.usage.per_round?.input_tokens, row.usage.input_covered_attempts, row.usage.scored_attempts)} · output tokens {leaderboardTokenLabel(row.usage.per_round?.output_tokens, row.usage.output_covered_attempts, row.usage.scored_attempts)} · cached input {leaderboardTokenLabel(row.usage.per_round?.cached_input_tokens, row.usage.cached_input_covered_attempts, row.usage.scored_attempts)} (included in input)</p>
+        <p>Average trial completion: {leaderboardDurationLabel(row.usage.average_completion_seconds, row.usage.completion_duration_covered_attempts, row.usage.scored_attempts)} · {row.usage.completion_duration_covered_attempts}/{row.usage.scored_attempts} attempts. Includes setup and grading; excludes queue time and earlier retries.</p>
+        <p>Means per complete round over {row.usage.rounds} {row.usage.rounds === 1 ? "round" : "rounds"}. Across all {row.usage.scored_attempts} scored attempts, including underlying agent retries: {leaderboardTokenLabel(row.usage.total_tokens, row.usage.total_tokens_covered_attempts, row.usage.scored_attempts)} tokens · {leaderboardCostLabel(row.usage, row.usage.cost_usd)}. Total tokens = input + output.</p>
+        <p>{row.usage.retained_metrics?.pricing_basis}</p>
+      </div>}
+      <p className="my-2 break-all">Configuration: {row.configuration_id}</p>
+      <FourRowScroll label={`Task grades by round for ${row.configuration_id.slice(7, 19)}`}>
+      <table className="w-full text-left">
+        <caption className="text-left">Task grades by round</caption>
+        <thead><tr><th>Task</th><th>Round</th><th>Grade</th><th>Completion</th><th>Evidence</th></tr></thead>
+        <tbody>
+          {row.evidence.map(/** Render the original task grade and its evidence links. */ (item) => (
+            <tr key={item.trial_id}>
+              <td><Link href={taskPageHref(item.task_id)}>{item.task_name}</Link>{item.task_version != null && <span> · v{item.task_version}</span>}{item.task_digest && <span className="block text-faint">{item.task_digest.slice(7, 19)}</span>}</td>
+              <td>{item.round_number}{!item.included ? " (in progress)" : ""}</td>
+              <td>{item.score.toFixed(4)}</td>
+              <td>{leaderboardDurationLabel(item.completion_seconds, item.completion_seconds === null ? 0 : 1, 1)}</td>
+              <td>
+                <Link className="underline" href={`/benchmarks/${ownerKind === "custom" ? "custom/" : ""}${benchmarkId}?view=runs&group=${item.group_id}`}>Run</Link>
+                {" · "}<Link className="underline" href={`/trials/${item.trial_id}`}>Trial</Link>
+                {item.configuration_id && <span className="block text-faint">Config {item.configuration_id.slice(7, 19)}</span>}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      </FourRowScroll>
+    </details>
+  );
+}
+
+/** Render shared score, usage and evidence columns for either grouping mode. */
+export function LeaderboardTable({ rows, benchmarkId, ownerKind = "custom", modelGroups = false, sort, setSort }: {
+  rows: BenchmarkLeaderboardRow[]; benchmarkId: string; ownerKind?: "custom" | "dataset"; modelGroups?: boolean;
+  sort: readonly string[]; setSort: (next: readonly string[]) => void;
+}) {
+  const displayedRanks = new Map<string, Set<number | null>>();
+  for (const row of rows) {
+    const label = row.mean_score?.toFixed(4) ?? "";
+    const ranks = displayedRanks.get(label) ?? new Set<number | null>();
+    ranks.add(row.rank);
+    displayedRanks.set(label, ranks);
+  }
+  const ks = [...new Set(rows.flatMap(/** Collect the pass-at-k columns present in these rows. */ (row) => Object.keys(row.pass_at_k)))]
+    .sort(/** Order pass-at-k columns by increasing k. */ (a, b) => Number(a) - Number(b));
+  const columns = leaderboardColumns(ks);
+  if (modelGroups) columns.splice(1, 0, { id: null, label: "Group" });
+
+  return (
+        <div className="space-y-2 overflow-x-auto">
+          <SortBar sort={sort} columns={columns} setSort={setSort} />
+          <table aria-label="Ranked configurations" className="w-full text-left font-mono text-xs">
+            <thead><tr>{columns.map(/** Render a sortable leaderboard column heading. */ (column) => <SortHeader key={column.label} column={column} sort={sort} onSort={/** Cycle this column in the URL's order. */ (id) => setSort(nextLeaderboardSort(sort, id))} />)}</tr></thead>
+            <tbody>
+              {rows.map(/** Render one ranked configuration and its evidence. */ (row) => (
+                <tr key={row.model_group_id ?? row.configuration_id} className="border-t border-border-soft align-top">
+                  <td className="p-2">{row.rank ?? "Unranked"}</td>
+                  {modelGroups && <td className="p-2">{row.model_group_name}</td>}
+                  <td className="p-2">{modelLabel(row.configuration)}</td>
+                  <td className="p-2">{row.configuration.harness} / {row.configuration.harnessVersion}</td>
+                  <td className="p-2">{row.configuration.reasoningEffort}</td>
+                  <td className="p-2" title={row.mean_score?.toFixed(12)}>
+                    {row.mean_score?.toFixed((displayedRanks.get(row.mean_score.toFixed(4))?.size ?? 0) > 1 ? 12 : 4)}
+                  </td>
+                  <td className="p-2">
+                    {row.completed_rounds}
+                    {row.next_round_covered_tasks > 0 ? (
+                      <p className="text-faint">Next: {row.next_round_covered_tasks}/{row.task_count}</p>
+                    ) : null}
+                  </td>
+                  <td className="p-2">{row.covered_tasks}/{row.task_count}</td>
+                  <td className="p-2" title={leaderboardUsageTitle(row.usage)}>
+                    {row.usage ? leaderboardTokenLabel(row.usage.per_round?.total_tokens, row.usage.total_tokens_covered_attempts, row.usage.scored_attempts) : "Not recorded"}
+                  </td>
+                  <td className="p-2" title={leaderboardUsageTitle(row.usage)}>{row.usage ? leaderboardDurationLabel(row.usage.per_round?.completion_seconds, row.usage.completion_duration_covered_attempts, row.usage.scored_attempts) : "Not recorded"}</td>
+                  <td className="p-2" title={leaderboardUsageTitle(row.usage)}>{leaderboardCostLabel(row.usage)}</td>
+                  {ks.map(/** Render the configuration pass-at-k estimate. */ (k) => (
+                    <td className="p-2" key={k}>
+                      {row.pass_at_k[k] === undefined ? "—" : `${(100 * row.pass_at_k[k]).toFixed(2)}%`}
+                    </td>
+                  ))}
+                  <td className="p-2"><Evidence row={row} benchmarkId={benchmarkId} ownerKind={ownerKind} /></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+  );
+}

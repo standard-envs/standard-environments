@@ -23,6 +23,17 @@ sources:
   - "services/api/src/ge_api/services/leaderboard_sources.py"
   - "services/api/src/ge_api/services/leaderboard_settings.py"
   - "services/api/src/ge_api/services/leaderboard_groups.py"
+  - "services/api/src/ge_api/services/leaderboard_model_groups.py"
+  - "services/api/src/ge_api/leaderboard_model_schemas.py"
+  - "services/api/src/ge_api/routers/leaderboard_model_groups.py"
+  - "services/api/src/ge_api/db/tables/leaderboard_model_groups.py"
+  - "services/api/migrations/versions/20261031_leaderboard_model_groups.py"
+  - "web/src/components/leaderboard-model-groups.tsx"
+  - "web/src/components/leaderboard-model-group-editor.tsx"
+  - "web/src/components/leaderboard-table.tsx"
+  - "web/src/data/leaderboard-model-groups.ts"
+  - "web/src/lib/leaderboard-grouping.ts"
+  - "web/src/lib/leaderboard-model-group-freshness.ts"
   - "services/api/src/ge_api/services/leaderboard_scoring.py"
   - "services/api/src/ge_api/services/leaderboard_usage.py"
   - "services/api/src/ge_api/services/leaderboard_sort.py"
@@ -858,6 +869,25 @@ rows through `group_owners.GroupOwner`. The `PUT` still replaces the whole list 
 benchmark lock: it updates kept rows, adds new ones and deletes the rest. SQL never queries
 a definition's fields, an explicit category-B JSONB exception alongside the existing
 validated configuration documents.
+
+The Leaderboard tab has `Grouping: Standard | Model groups`; Standard remains the
+default when `leaderboard_grouping=models` is absent. Standard's comparison groups,
+URLs, ranks, sorts and evidence keep their existing behavior.
+
+Model groups saves a separate shared task-family list and ordered named groups.
+Each group names one exact provider/model/reasoning identity, an inclusive task-version
+range and allowed harness versions. Matching runs contribute across days and allowed
+versions; new versions outside the saved boundaries remain excluded. Each group appears
+once, including groups with no eligible attempts. Only complete balanced rounds receive
+a rank, mean score and pass@k; partial coverage remains unranked. Details retains each
+attempt's executed version, original configuration and retry/regrade evidence.
+
+`GET /custom-benchmarks/{id}/leaderboard/model-groups` returns the groups in one globally
+ranked and sorted page. `GET` and `PUT` below `/settings` read and replace their shared
+setup with an optimistic save token; `POST /preview` scores an unsaved setup. The separate
+`leaderboard_model_settings` and `leaderboard_model_groups` tables keep these writes out
+of Standard's group catalog. Existing benchmark edit permissions and archive rules apply.
+Model-group navigation, sorting and caches are separate from Standard and Analyze.
 
 Saved comparison groups are named, owner-scoped settings on the benchmark, selected
 from a dropdown and carried in `leaderboard_group` and `leaderboard_partition` URL

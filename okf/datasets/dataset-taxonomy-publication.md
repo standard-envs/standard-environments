@@ -18,6 +18,10 @@ sources:
   - "services/api/src/ge_api/services/application_taxonomy_rollout.py"
   - "services/api/src/ge_api/services/dataset_filters.py"
   - "services/api/src/ge_api/services/dataset_reads.py"
+  - "services/api/src/ge_api/services/leaderboard_model_groups.py"
+  - "services/api/src/ge_api/routers/leaderboard_model_groups.py"
+  - "web/src/components/leaderboard-model-groups.tsx"
+  - "web/src/app/(app)/benchmarks/benchmarks-index.tsx"
   - "packages/ge-core/src/ge_core/task_taxonomy.py"
   - "packages/ge-core/src/ge_core/adapters/openrouter_taxonomy.py"
   - "packages/ge-core/src/ge_core/adapters/subscription_taxonomy.py"
@@ -676,6 +680,14 @@ remain unchanged.
 - **An update names the version it read**; a stale one is a 409. A group comparing a task its viewer cannot see is unavailable, and saving it back as read keeps its stored definition.
 
 `GET` lists the public groups, then the viewer's own, with the member families, the harness versions seen in the viewer's pool and the `[provider, model]` pairs run on each version (`harness_models`) as editor choices. A group's per-version model lists, refusals and "Model not allowed" exclusion follow the custom benchmark rule (`okf/datasets/custom-benchmarks.md`), on public and custom groups alike. `POST` creates one (`kind` public or custom), `PUT /{group_id}` replaces one, `DELETE /{group_id}` removes one, `POST /preview` scores an unsaved group without saving it, and `GET /{group_id}/leaderboard` is a saved group's ranked page with one partition. A save or delete recalculates that group's board before it commits.
+
+The public benchmark leaderboard also has the optional `Grouping: Model groups` view.
+Its `/datasets/{id}/leaderboard/model-groups` page, `/settings` reads and writes, and
+`/preview` use the same shared task selection, exact model/reasoning identities,
+version boundaries and complete-round scoring as custom benchmarks. `kind=custom`
+selects the viewer's own setup and community-plus-own evidence; `kind=public` selects
+the public setup and community evidence. Every signed-in user reads the public setup,
+and only admins change it. Standard's saved groups and Community remain separate.
 
 Outside `local`, only the owner starts a dataset pipeline: classification spends the owner's taxonomy OpenRouter key. `POST /dataset-pipelines/{id}/runs` answers 403 for anyone else, and the orchestrator's activity context refuses a queued run whose requester is not the owner (`dataset_requester_not_owner`).
 

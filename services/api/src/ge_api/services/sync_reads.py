@@ -20,6 +20,7 @@ from ge_api.db.tables import (
     AnalysisFile,
     Campaign,
     JobSubmission,
+    LeaderboardModelSettings,
     RunGroup,
     Task,
     Trial,
@@ -29,6 +30,7 @@ from ge_api.services.analyses import (
     analysis_facts,
     may_read_analysis_metrics,
 )
+from ge_api.services.analyze_rebuild import start_rebuilds
 from ge_api.services.analyze_stats import (
     start_marked,
     start_marked_pages,
@@ -55,6 +57,7 @@ ResourceKind = Literal[
     "analysis_evidence",
     "analyze_board",
     "campaign",
+    "model_group_settings",
 ]
 
 
@@ -195,6 +198,41 @@ async def _board_loader(
     return {"analyze_board": await zero_readable_boards(session, principal, ids)}
 
 
+async def _model_settings_loader(
+    session: AsyncSession,
+    principal: Principal,
+    ids: set[UUID],
+) -> dict[ResourceKind, set[UUID]]:
+    """Authorize metadata through each setup's parent owner and audience rules."""
+    rows = await session.scalars(
+        sa.select(LeaderboardModelSettings).where(LeaderboardModelSettings.id.in_(ids))
+    )
+    allowed: set[UUID] = set()
+    rebuilding: set[tuple[str, UUID]] = set()
+    for settings in rows:
+        if settings.custom_benchmark_id is not None:
+            try:
+                benchmark = await load_owned(
+                    session, principal, settings.custom_benchmark_id, edit=False
+                )
+            except CustomBenchmarkNotFound:
+                continue
+            if benchmark.deletion_started_at is not None:
+                continue
+            owner = ("benchmark", settings.custom_benchmark_id)
+        elif settings.dataset_id is not None and (
+            settings.kind == "public" or settings.created_by == principal.user_id
+        ):
+            owner = ("dataset", settings.dataset_id)
+        else:
+            continue
+        allowed.add(settings.id)
+        if settings.dirty:
+            rebuilding.add(owner)
+    start_rebuilds(rebuilding)
+    return {"model_group_settings": allowed}
+
+
 READ_KINDS: tuple[ReadKind, ...] = (
     ReadKind("task", ("task",), _policy_loader("task", Task.task_id, visible_to)),
     ReadKind(
@@ -210,6 +248,7 @@ READ_KINDS: tuple[ReadKind, ...] = (
     ReadKind("run_group", ("run_group",), _run_group_loader),
     ReadKind("analysis", ("analysis", "analysis_evidence"), _analysis_loader),
     ReadKind("analyze_board", ("analyze_board",), _board_loader),
+    ReadKind("model_group_settings", ("model_group_settings",), _model_settings_loader),
     ReadKind(
         "campaign",
         ("campaign",),

@@ -21,6 +21,8 @@ covers:
   - "services/api/migrations/versions/20261028_analyze_board_parts.py"
   - "services/api/src/ge_api/services/analyze_parts.py"
   - "services/api/src/ge_api/services/analyze_rebuild.py"
+  - "services/api/src/ge_api/services/leaderboard_model_groups.py"
+  - "services/api/migrations/model_group_refresh.py"
   - "services/api/src/ge_api/services/score_projection.py"
   - "services/api/migrations/versions/20261030_stored_flag_follows_mark.py"
   - "services/worker/src/ge_worker/workflows/analyze_rebuild.py"
@@ -49,6 +51,22 @@ parts and rewrites only the parts that changed. The page reads the parts through
 when the viewer is served there, and the assembled document over REST otherwise. The
 browser calculates nothing and runs nothing in a container. GE Analyze (the agent
 report) is separate and unchanged.
+
+## Model-group leaderboard refresh
+
+The optional Model groups leaderboard stores its own aggregate page on
+`leaderboard_model_settings`; it does not add groups or boards to Standard or Analyze.
+Score-family, membership and authorization changes mark this setup dirty and ask the
+existing benchmark or dataset owner workflow to rebuild it, even when no Standard
+group exists. The rebuild calls `refresh_model_group_settings` and commits each setup
+separately; a newer update keeps the setup dirty for another pass.
+
+REST checks the saved page against the viewer's current eligible evidence and visible
+task families before reusing it. A changed definition or evidence scope requires fresh
+calculation. Zero exposes only the setup id, dirty flag and update/computation times
+to an authorized viewer, so a mounted Model groups view can invalidate its REST page.
+The metadata contains no model definitions or trial evidence. Without a connected
+replica, one batched reconcile refreshes the owner's displayed page.
 
 ## When a board is marked and when it is calculated
 

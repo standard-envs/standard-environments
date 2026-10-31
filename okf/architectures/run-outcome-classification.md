@@ -1831,6 +1831,10 @@ origin, schema version, identity and complete query parameters. Editor drafts,
 settings tokens, credentials and raw trajectories are excluded. Only a requested
 entry is restored into TanStack Query; the whole database is never hydrated.
 
+The optional Model groups leaderboard keeps its settings and aggregate scores in
+memory. Its owner-scoped metadata invalidations refresh those queries without clearing
+Standard's persisted browsing results; both modes retain authorization-failure purges.
+
 A shared worker owns storage and request scheduling. The dedicated-worker fallback
 uses Web Locks across tabs. Two benchmark GETs may run at once, including at most
 one leaderboard read. Concurrent identical reads share a response; a later manual
