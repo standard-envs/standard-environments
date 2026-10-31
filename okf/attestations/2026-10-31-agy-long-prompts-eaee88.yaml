@@ -50,3 +50,10 @@
   status: pass
   method: "Reread both paragraphs against _sync_one and _with_new_platforms in services/api/src/ge_api/services/harness_releases.py, run_group_retries.py's deepcopy of harbor_job_config, and submit_task_job's release_digests call."
   details: "The sync fills a platform a recorded release lacks; a group retry keeps its source job's version_digests."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/agy-long-prompts"
+  at: "2026-10-31T03:45:07Z"
+  kind: reread
+  status: pass
+  method: "Reread the pin-move section against harbor-patches 7661e47a: grok_build.py's ERROR_PATTERNS row, BackgroundWaitRanOut and run, plus the raw grok-build.txt from a production trial."
+  details: "Pin moved to 7661e47a; a Grok run stopped after its background wait now goes to the verifier."
