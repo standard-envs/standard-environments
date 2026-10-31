@@ -74,6 +74,7 @@ class PreparedReviewArtifacts(BaseModel):
     baseline_sha256: str
     documents: dict[str, str]
     document_sha256: dict[str, str]
+    raster_documents: tuple[str, ...] = ()
     changes: dict[str, Any] | list[Any]
     provenance: dict[str, Any]
     completion: dict[str, Any]
@@ -261,6 +262,8 @@ class _Evidence:
         self.total = 0
         self.raster_hashes: set[str] = set()
         self.raster_pixels = 0
+        self.raster_uses = 0
+        self.raster_documents: set[str] = set()
 
     def read(self, name: str) -> bytes:
         """Read a complete safe member once and account for the combined evidence
@@ -446,6 +449,7 @@ def prepare_review_artifacts(
         },
         baseline_sha256=baseline,
         documents=documents,
+        raster_documents=tuple(sorted(evidence.raster_documents)),
         document_sha256={
             name: _digest(document.encode()) for name, document in documents.items()
         },

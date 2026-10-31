@@ -35,6 +35,11 @@ from ge_api.services.human_review_reads import read_human_review
 from ge_core.ports.identity import Principal
 from ge_core.ports.secrets import SecretStore
 
+MAX_PRESENTATION_REVISIONS = 128
+REVISION_LIMIT_MESSAGE = (
+    "This review has reached its revision limit. Your saved history remains available."
+)
+
 
 async def open_human_review(
     session: AsyncSession,
@@ -170,6 +175,8 @@ async def save_human_review(
     )
     if not set(body.selected_candidate_ids) <= members:
         raise HumanReviewConflict("a selected candidate is outside this presentation")
+    if presentation.revision >= MAX_PRESENTATION_REVISIONS:
+        raise HumanReviewConflict(REVISION_LIMIT_MESSAGE)
     presentation.revision += 1
     presentation.revealed_at = presentation.revealed_at or datetime.now(UTC)
     session.add(

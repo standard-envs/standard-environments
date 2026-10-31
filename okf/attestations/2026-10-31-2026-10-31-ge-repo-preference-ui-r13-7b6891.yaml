@@ -1,0 +1,21 @@
+- note: "okf/architectures/repository-human-review.md"
+  by: "codex/pr-1302-r13"
+  at: "2026-10-31T20:46:44Z"
+  kind: reread
+  status: warning
+  method: "Read changed R13 retention/export, raster ownership and access-invalidation paragraphs against the named source diff; checked follower admission ordering and UI permanent conflicts. Did not reread complete long notes or verify runtime, hosted, migration or performance acceptance."
+  details: "Adds bounded per-presentation saves and paged admitted exports, private raster markers and owner checks, access/publication event separation and lookup indexes, permanent-conflict UI, and early authorized preparation joins. Native before/after checks remain pending; no full-note attestation."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "codex/pr-1302-r13"
+  at: "2026-10-31T20:46:44Z"
+  kind: reread
+  status: warning
+  method: "Read changed R13 retention/export, raster ownership and access-invalidation paragraphs against the named source diff; checked follower admission ordering and UI permanent conflicts. Did not reread complete long notes or verify runtime, hosted, migration or performance acceptance."
+  details: "Adds bounded per-presentation saves and paged admitted exports, private raster markers and owner checks, access/publication event separation and lookup indexes, permanent-conflict UI, and early authorized preparation joins. Native before/after checks remain pending; no full-note attestation."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/pr-1302-r13"
+  at: "2026-10-31T20:46:44Z"
+  kind: reread
+  status: warning
+  method: "Read changed R13 retention/export, raster ownership and access-invalidation paragraphs against the named source diff; checked follower admission ordering and UI permanent conflicts. Did not reread complete long notes or verify runtime, hosted, migration or performance acceptance."
+  details: "Adds bounded per-presentation saves and paged admitted exports, private raster markers and owner checks, access/publication event separation and lookup indexes, permanent-conflict UI, and early authorized preparation joins. Native before/after checks remain pending; no full-note attestation."

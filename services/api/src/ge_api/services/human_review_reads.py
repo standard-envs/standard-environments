@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import json
+import sys
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
+from functools import partial
+from io import BytesIO
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -256,6 +259,7 @@ class _DocumentReference:
     prepared_size: int
     renderer_policy_version: str
     scrub_context: dict[str, Any]
+    raster_documents: tuple[str, ...] | None
     contexts: dict[UUID, Any] = field(compare=False, repr=False)
 
 
@@ -334,8 +338,27 @@ async def _document_reference(
         prepared_size=sample.prepared_size,
         renderer_policy_version=collection.renderer_policy_version,
         scrub_context=contexts[sample.sample_id].binding(),
+        raster_documents=_raster_documents(sample.evidence),
         contexts=contexts,
     )
+
+
+RASTER_OWNER_MESSAGE = (
+    "Images from another run owner are unavailable. The text redline remains available."
+)
+
+
+def _raster_documents(payload: dict[str, Any]) -> tuple[str, ...] | None:
+    """Accept only the renderer's explicit private per-document raster certificate."""
+    marker = payload.get("raster_documents")
+    if (
+        not isinstance(marker, list)
+        or any(not isinstance(kind, str) for kind in marker)
+        or marker != sorted(set(marker))
+        or not set(marker) <= {"original", "revised"}
+    ):
+        return None
+    return tuple(marker)
 
 
 @asynccontextmanager
@@ -390,6 +413,17 @@ async def read_human_review_document(
                     raise HumanReviewConflict(
                         "cached review credential context does not match"
                     )
+                marker = _raster_documents(payload)
+                if marker is None or marker != reference.raster_documents:
+                    raise HumanReviewConflict(
+                        "cached review raster certificate does not match"
+                    )
+                context = reference.contexts[reference.sample_id]
+                if document in marker and any(
+                    contributor.owner_id != principal.user_id
+                    for contributor in (context.contributors or (context,))
+                ):
+                    raise HumanReviewConflict(RASTER_OWNER_MESSAGE)
                 selected = (
                     {
                         key: payload[key]
@@ -433,7 +467,7 @@ async def read_human_review_document(
             yield EncodedReviewJSON(handle, size)
 
 
-async def export_human_review(
+async def _export_header(
     session: AsyncSession,
     principal: Principal,
     group_id: UUID,
@@ -442,7 +476,7 @@ async def export_human_review(
     collection_id: UUID | None = None,
     secrets: SecretStore | None = None,
 ) -> dict[str, Any]:
-    """Export exact categorical history and provenance only after identities reveal."""
+    """Project frozen identities and source metadata for a revealed review export."""
     await _authorize(session, principal, group_id, task_id)
     current = await read_human_review(
         session,
@@ -458,13 +492,6 @@ async def export_human_review(
         session, group_id, task_id, collection_id=collection_id
     )
     assert collection is not None
-    revisions = list(
-        await session.scalars(
-            sa.select(HumanReviewDecision)
-            .where(HumanReviewDecision.presentation_id == current.presentation_id)
-            .order_by(HumanReviewDecision.revision)
-        )
-    )
     from ge_api.services.machine_measure_roles import machine_measure_projection
     from ge_api.services.runs import trial_reward_summaries
 
@@ -525,16 +552,122 @@ async def export_human_review(
         machine_measures=machine_measures,
         coverage=collection.coverage,
         presentation=current.model_dump(mode="json"),
-        revisions=[
-            HumanReviewDecisionRead.model_validate(row).model_dump(mode="json")
-            for row in revisions
-        ],
     )
 
     from ge_api.services.human_review_credentials import release_review_session
 
     await release_review_session(session)
     return result
+
+
+EXPORT_PAGE_REVISIONS = 64
+
+
+@asynccontextmanager
+async def export_human_review(
+    session: AsyncSession,
+    principal: Principal,
+    group_id: UUID,
+    task_id: UUID,
+    *,
+    data_dir: Path,
+    collection_id: UUID | None = None,
+    secrets: SecretStore | None = None,
+) -> AsyncIterator[EncodedReviewJSON]:
+    """Spool every retained revision in bounded pages under owned read admission."""
+    from ge_api.services.human_review_read_admission import (
+        complete_owned_work,
+        read_reservation,
+    )
+
+    await _authorize(session, principal, group_id, task_id)
+    await session.close()
+    async with read_reservation(session, principal.user_id) as admitted:
+        if not admitted:
+            raise HumanReviewConflict(
+                "review document read capacity is occupied; retry"
+            )
+        header = await _export_header(
+            session,
+            principal,
+            group_id,
+            task_id,
+            collection_id=collection_id,
+            secrets=secrets,
+        )
+        presentation = header["presentation"]
+        presentation_id = UUID(presentation["presentation_id"])
+        maximum = presentation["revision"]
+        await session.close()
+        with json_spool(data_dir) as handle:
+
+            def begin() -> None:
+                """Encode the bounded header after the request transaction closes."""
+                encode_json(header, handle, sys.maxsize)
+                handle.seek(-1, 2)
+                handle.write(b',"revisions":[')
+
+            await complete_owned_work(asyncio.create_task(asyncio.to_thread(begin)))
+            cursor = 0
+            while cursor < maximum:
+                rows = list(
+                    await session.scalars(
+                        sa.select(HumanReviewDecision)
+                        .where(
+                            HumanReviewDecision.presentation_id == presentation_id,
+                            HumanReviewDecision.revision > cursor,
+                            HumanReviewDecision.revision <= maximum,
+                        )
+                        .order_by(HumanReviewDecision.revision)
+                        .limit(EXPORT_PAGE_REVISIONS)
+                    )
+                )
+                await session.close()
+                if not rows:
+                    raise HumanReviewConflict("retained review history is incomplete")
+
+                def page(page_rows: list[HumanReviewDecision], after: int) -> None:
+                    """Convert one detached bounded page and append its JSON members."""
+                    values = [
+                        HumanReviewDecisionRead.model_validate(row).model_dump(
+                            mode="json"
+                        )
+                        for row in page_rows
+                    ]
+                    with BytesIO() as encoded:
+                        encode_json(values, encoded, sys.maxsize)
+                        if after:
+                            handle.write(b",")
+                        handle.write(encoded.getbuffer()[1:-1])
+
+                await complete_owned_work(
+                    asyncio.create_task(asyncio.to_thread(partial(page, rows, cursor)))
+                )
+                cursor = rows[-1].revision
+            refreshed = await read_human_review(
+                session,
+                principal,
+                group_id,
+                task_id,
+                collection_id=UUID(header["collection_id"]),
+                secrets=secrets,
+            )
+            await session.close()
+            if refreshed.model_dump(mode="json") != presentation:
+                raise HumanReviewConflict("review export binding changed during read")
+
+            def finish() -> int:
+                """Finish complete JSON before any response bytes become visible."""
+                handle.write(b"]}")
+                size = handle.tell()
+                handle.flush()
+                handle.seek(0)
+                return size
+
+            size = await complete_owned_work(
+                asyncio.create_task(asyncio.to_thread(finish))
+            )
+            yield EncodedReviewJSON(handle, size)
 
 
 async def read_human_review_history(
@@ -575,7 +708,16 @@ async def read_human_review_history(
     decisions = {
         (row.presentation_id, row.revision): row
         for row in await session.scalars(
-            sa.select(HumanReviewDecision).where(
+            sa.select(HumanReviewDecision)
+            .join(
+                HumanReviewPresentation,
+                sa.and_(
+                    HumanReviewPresentation.presentation_id
+                    == HumanReviewDecision.presentation_id,
+                    HumanReviewPresentation.revision == HumanReviewDecision.revision,
+                ),
+            )
+            .where(
                 HumanReviewDecision.presentation_id.in_(
                     [presentation.presentation_id for _, presentation in rows]
                 )

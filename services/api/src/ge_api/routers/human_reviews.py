@@ -249,32 +249,44 @@ async def review_document(
 
 
 @router.get(
-    "/{group_id}/human-review/{task_id}/reveal", operation_id="revealHumanReview"
+    "/{group_id}/human-review/{task_id}/reveal",
+    operation_id="revealHumanReview",
+    response_model=dict[str, Any],
 )
 @router.get(
-    "/{group_id}/human-review/{task_id}/export", operation_id="exportHumanReview"
+    "/{group_id}/human-review/{task_id}/export",
+    operation_id="exportHumanReview",
+    response_model=dict[str, Any],
 )
 async def reveal_review(
     group_id: UUID,
     task_id: UUID,
     principal: CurrentUser,
-    session: DbSession,
-    response: Response,
+    session: _DocumentSession,
+    settings: _ReadSettings,
     services: CoreServices,
     collection_id: UUID | None = None,
-) -> dict[str, Any]:
+) -> Response:
     """Reveal/export the caller's history with frozen execution identities."""
-    with _refusals():
-        result = await export_human_review(
-            session,
-            principal,
-            group_id,
-            task_id,
-            collection_id=collection_id,
-            secrets=services.secrets,
-        )
+
+    @asynccontextmanager
+    async def content() -> AsyncIterator[EncodedReviewJSON]:
+        """Translate refusals while retaining export and session ownership."""
+        with _refusals():
+            async with export_human_review(
+                session,
+                principal,
+                group_id,
+                task_id,
+                data_dir=settings.data_dir,
+                collection_id=collection_id,
+                secrets=services.secrets,
+            ) as encoded:
+                yield encoded
+
+    response = HumanReviewJSONResponse(content)
     _private(response)
-    return result
+    return response
 
 
 @router.get(

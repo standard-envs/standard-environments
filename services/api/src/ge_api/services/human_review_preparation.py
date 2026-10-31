@@ -747,21 +747,24 @@ async def prepare_human_review(
     )
 
     await _authorize(session, principal, group_id, task_id, write=True)
-    existing = await _collection(session, group_id, task_id)
-    if existing is not None and existing.state == "ready":
-        contexts = await _renewal_contexts(session, principal, existing, secrets)
-        if contexts is not None:
-            return await read_human_review(
-                session,
-                principal,
-                group_id,
-                task_id,
-                secrets=secrets,
-                _scrub_contexts=contexts,
-            )
     key = group_id, task_id, renderer_policy_version()
     await session.close()
     pending = _IN_FLIGHT.get(key)
+    if pending is None:
+        existing = await _collection(session, group_id, task_id)
+        if existing is not None and existing.state == "ready":
+            contexts = await _renewal_contexts(session, principal, existing, secrets)
+            if contexts is not None:
+                return await read_human_review(
+                    session,
+                    principal,
+                    group_id,
+                    task_id,
+                    secrets=secrets,
+                    _scrub_contexts=contexts,
+                )
+        await session.close()
+        pending = _IN_FLIGHT.get(key)
     if pending is not None:
         await asyncio.shield(pending)
         return await read_human_review(

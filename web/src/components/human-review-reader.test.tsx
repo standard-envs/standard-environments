@@ -289,6 +289,33 @@ it("removes previously loaded iframe bytes when the server rejects an obsolete d
   expect(screen.queryByTitle("Candidate C revised document")).toBeNull();
 });
 
+it("keeps redline, evidence, history, and preferences available when images are unavailable", async () => {
+  const message = "Images from another run owner are unavailable. The text redline remains available.";
+  const initial = review({ revealed: true, revision: 1, decision: { revision: 1, outcome: "skip",
+    selectedCandidateIds: [], notes: "Saved notes", createdAt: "2026-10-30T12:00:00Z" } });
+  vi.mocked(fetchHumanReviewDocument).mockRejectedValueOnce(new ApiRequestError(message, 409));
+  vi.mocked(fetchHumanReviewCandidateEvidence).mockResolvedValue({ changes: "Retained explanation", provenance: {}, completion: {} });
+  vi.mocked(fetchHumanReviewHistory).mockResolvedValue({ previouslyRevealed: true, presentations: [{
+    collectionId: IDS[1], rendererPolicyVersion: "older-policy", isCurrentPolicy: false, presentationId: IDS[2],
+    revision: 1, revealed: true, createdAt: "2026-10-29T12:00:00Z", decision: { revision: 1, outcome: "skip",
+      selected_candidate_ids: [], notes: "Earlier notes", created_at: "2026-10-29T12:00:00Z" },
+  }] });
+  show(initial);
+  expect(await screen.findByRole("alert")).toHaveTextContent(message);
+  expect(screen.queryByRole("button", { name: "Rebuild review display" })).toBeNull();
+  fireEvent.click(screen.getByRole("tab", { name: "Text redline" }));
+  expect(await screen.findByTitle("Candidate C redline document")).toBeInTheDocument();
+  expect(openHumanReview).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Show explanations and provenance" }));
+  await screen.findByText("Explanation and provenance details");
+  fireEvent.click(screen.getByRole("button", { name: "Earlier reviews" }));
+  expect(await screen.findByText("Saved skip · revision 1 · earlier display version")).toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText("Notes (optional)"), { target: { value: "Unsaved raster note" } });
+  expect(screen.getByLabelText("Notes (optional)")).toHaveValue("Unsaved raster note");
+  expect(screen.getByRole("button", { name: "Save updated decision" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Export review JSON" })).toBeEnabled();
+});
+
 it.each<[string, Partial<HumanReview>]>([
   ["obsolete policy", { isCurrentPolicy: false }],
   ["preparation readiness", { state: "awaiting_preparation", presentationId: null, candidates: [] }],
@@ -408,6 +435,41 @@ it.each([
   expect(screen.getByLabelText("Notes (optional)")).toHaveValue("Keep local notes");
   expect(fetchHumanReview).not.toHaveBeenCalled();
   expect(openHumanReview).not.toHaveBeenCalled();
+});
+
+it("keeps history and export available but disables saves at the revision limit", async () => {
+  const message = "This review has reached its revision limit. Your saved history remains available.";
+  const initial = review({ revealed: true, revision: 1, decision: { revision: 1, outcome: "skip",
+    selectedCandidateIds: [], notes: "Saved notes", createdAt: "2026-10-30T12:00:00Z" } });
+  vi.mocked(saveHumanReview).mockRejectedValueOnce(new ApiRequestError(message, 409));
+  vi.mocked(fetchHumanReviewHistory).mockResolvedValue({ previouslyRevealed: true, presentations: [{
+    collectionId: IDS[1], rendererPolicyVersion: "older-policy", isCurrentPolicy: false, presentationId: IDS[2],
+    revision: 1, revealed: true, createdAt: "2026-10-29T12:00:00Z", decision: { revision: 1, outcome: "skip",
+      selected_candidate_ids: [], notes: "Earlier notes", created_at: "2026-10-29T12:00:00Z" },
+  }] });
+  vi.mocked(fetchHumanReviewEvidence).mockRejectedValueOnce(new Error("Export temporarily unavailable"));
+  show(initial);
+  const frame = await screen.findByTitle("Candidate C revised document");
+  fireEvent.change(screen.getByLabelText("Notes (optional)"), { target: { value: "Unsaved quota note" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save updated decision" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(message);
+  expect(screen.getByLabelText("Notes (optional)")).toHaveValue("Unsaved quota note");
+  expect(screen.getByRole("button", { name: "Save updated decision" })).toBeDisabled();
+  expect(screen.queryByRole("button", { name: "Reload saved decision" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Rebuild review display" })).toBeNull();
+  expect(screen.getByTitle("Candidate C revised document")).toBe(frame);
+  expect(openHumanReview).not.toHaveBeenCalled();
+  expect(fetchHumanReview).not.toHaveBeenCalled();
+  fireEvent.change(screen.getByLabelText("Notes (optional)"), { target: { value: "Keep editing locally" } });
+  expect(screen.getByLabelText("Notes (optional)")).toHaveValue("Keep editing locally");
+  expect(screen.getByRole("button", { name: "Save updated decision" })).toBeDisabled();
+  fireEvent.click(screen.getByRole("button", { name: "Earlier reviews" }));
+  expect(await screen.findByText("Saved skip · revision 1 · earlier display version")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Export earlier review JSON" }));
+  await waitFor(() => expect(fetchHumanReviewEvidence).toHaveBeenCalledExactlyOnceWith(GROUP, TASK, "export", undefined, IDS[1]));
+  expect(screen.queryByRole("button", { name: "Reload saved decision" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Rebuild review display" })).toBeNull();
+  expect(screen.getByTitle("Candidate C revised document")).toBe(frame);
 });
 
 it("withholds local document bytes and saving when a current read switches presentations", async () => {

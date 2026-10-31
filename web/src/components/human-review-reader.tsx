@@ -11,10 +11,25 @@ import {
 
 import { buttonClass, EarlierReviewHistory, RevealedReviewEvidence } from "./human-review-panels";
 
+const RASTER_DOCUMENT_UNAVAILABLE = "Images from another run owner are unavailable. The text redline remains available.";
+const REVIEW_REVISION_LIMIT = "This review has reached its revision limit. Your saved history remains available.";
+
 /** Recognize conflicts that require preparation rather than a saved-decision reload. */
 function requiresPreparation(error: Error | null) {
   return error instanceof ApiRequestError && error.status === 409
     && /credential|display|prepared comparison|open your comparison/i.test(error.message);
+}
+
+/** A raster refusal affects this document, not the current review display. */
+function isRasterDocumentRefusal(error: Error | null) {
+  return error instanceof ApiRequestError && error.status === 409
+    && error.message === RASTER_DOCUMENT_UNAVAILABLE;
+}
+
+/** A capped presentation cannot accept another saved revision. */
+function isRevisionLimit(error: Error | null) {
+  return error instanceof ApiRequestError && error.status === 409
+    && error.message === REVIEW_REVISION_LIMIT;
 }
 
 /** Display complete passive documents alongside host-owned categorical review controls. */
@@ -117,12 +132,15 @@ export function HumanReviewReader({ initialReview, devUserId, onSaved, onClose }
     .some((error) => error instanceof ApiRequestError && [403, 404].includes(error.status))
     || [save.error, rebuild.error].some((error) => error instanceof ApiRequestError && error.status === 404);
   const currentExportError = exporting.variables === undefined || exporting.variables === review.collectionId ? exporting.error : null;
-  const displayConflict = [current.error, document.error, reload.error, reveal.error, currentExportError]
-    .some((error) => error instanceof ApiRequestError && error.status === 409) || requiresPreparation(save.error);
+  const displayConflict = [current.error, reload.error, reveal.error, currentExportError]
+    .some((error) => error instanceof ApiRequestError && error.status === 409)
+    || (document.error instanceof ApiRequestError && document.error.status === 409 && !isRasterDocumentRefusal(document.error))
+    || requiresPreparation(save.error);
   if ((!compatibleDisplay || displayConflict) && !invalidDisplay) setInvalidDisplay(true);
   const needsRebuild = !compatibleDisplay || displayConflict || invalidDisplay || rebuild.isPending || rebuild.isError;
-  const conflict = !needsRebuild && save.error instanceof ApiRequestError && save.error.status === 409;
-  const canSave = review.presentationId !== null && !needsRebuild && canReview && !save.isPending && !reload.isPending && !current.isFetching && !conflict
+  const revisionLimit = isRevisionLimit(save.error);
+  const conflict = !needsRebuild && save.error instanceof ApiRequestError && save.error.status === 409 && !revisionLimit;
+  const canSave = review.presentationId !== null && !needsRebuild && canReview && !save.isPending && !reload.isPending && !current.isFetching && !conflict && !revisionLimit
     && (outcome !== "preferred" || selected.length > 0);
   /** Reuse the same idempotency key when an identical save is retried after a transport failure. */
   function record() {

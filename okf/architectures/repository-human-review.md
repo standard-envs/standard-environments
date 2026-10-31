@@ -152,9 +152,18 @@ across launches or inherit a saved comparison into an independent fork.
 
 Host controls save favorite, tied subset, none or skip with authenticated identity,
 expected revision and idempotency key. Candidate membership and outcome shape have
-DB constraints/triggers; decision revisions are append-only. All saved outcomes
+DB constraints/triggers; decision revisions are append-only. A presentation accepts
+at most 128 revisions. Exact idempotent replays still work at the limit; further saves
+return a stable conflict while preserving local notes and all saved history. This is a
+per-presentation bound, not a principal-wide storage quota. Legacy presentations above
+the limit retain every revision. Reveal/export spools all revisions in keyset pages under
+shared read admission, retaining ownership through outer delivery and cancellation.
+History reads select only each presentation's latest decision. All saved outcomes
 reveal under v1, including skip. Explanations and provenance require reveal.
 Documents use authenticated JSON srcdoc handles and the passive renderer policy.
+Raster-bearing Original/Revised documents require the reviewer to own every contributing
+run. Other reviewers receive an explanatory refusal, without a rebuild loop; text redline,
+explanations and saved history remain available. Same-owner image bytes are unchanged.
 The group reader prepares the task before opening its presentation. If a display is
 refused or its presentation changes, the reader offers Rebuild review display. A successful
 rebuild adopts the server's candidate IDs, keeps unsaved notes and records whether an
@@ -200,7 +209,9 @@ it does not change the frozen human-review inputs or decisions.
 
 The public service facade delegates access checks, preparation, personal decisions
 and read/export operations to separate modules. Before artifact I/O, preparation
-coalesces local callers and takes a database-wide admission reservation. Preparation
+coalesces local callers and takes a database-wide admission reservation. An authorized
+follower joins an existing preparation before requesting credential-read capacity,
+then checks current access and credentials after the owner finishes. Preparation
 and document/evidence reads share a limit of four active operations overall and one
 per principal; a preparation also has a 128 MiB retained-input budget per cohort.
 The dedicated reservation connection is committed and idle during I/O; no transaction

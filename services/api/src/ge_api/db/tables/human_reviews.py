@@ -73,8 +73,8 @@ class HumanReviewSample(Base):
         nullable=False,
     )
     slot_id: Mapped[UUID] = mapped_column(sa.Uuid, nullable=False)
-    trial_id: Mapped[UUID] = mapped_column(sa.Uuid, nullable=False)
-    job_id: Mapped[UUID] = mapped_column(sa.Uuid, nullable=False)
+    trial_id: Mapped[UUID] = mapped_column(sa.Uuid, nullable=False, index=True)
+    job_id: Mapped[UUID] = mapped_column(sa.Uuid, nullable=False, index=True)
     attempt_number: Mapped[int] = mapped_column(sa.Integer, nullable=False)
     configuration_digest: Mapped[str] = mapped_column(sa.Text, nullable=False)
     configuration: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
