@@ -106,8 +106,9 @@ def _named(message: str, pick: Entry) -> bool:
 
 
 def reporting(calls: list[Entry], state: Entry, case: Entry) -> Score:
-    """The closing message came after the build, links to the benchmark's page by its path,
-    since the agent does not know the site's address, and names every task left out."""
+    """The closing message came after the build, links to the benchmark's page by its path
+    (the agent does not know the site's address), sorted as the case asks, and names every
+    task left out."""
     listing = built_list(state)
     if listing is None:
         return 0.0, "nothing was built to report"
@@ -117,8 +118,12 @@ def reporting(calls: list[Entry], state: Entry, case: Entry) -> Score:
         return 0.0, "no message followed the build"
     said = " ".join(entry["message"] for entry in closing)
     page = re.escape(listing["result"]["benchmark_id"])
-    if not re.search(rf"\]\(/benchmarks/custom/{page}(?:\?[^)\s]*)?\)", said):
+    link = re.search(rf"\]\(/benchmarks/custom/{page}(\?[^)\s]*)?\)", said)
+    if link is None:
         return 0.0, "no link to the benchmark's page by its path"
+    sort = case.get("sort")
+    if sort and f"leaderboard_sort={sort}:" not in (link[1] or ""):
+        return 0.0, f"the link does not open the page sorted by {sort}"
     statuses = listing["result"]["picks"]
     left = [pick for pick in listing["changes"] if statuses.get(pick["task_id"], {}).get("status") == LEFT_OUT]
     if not left:

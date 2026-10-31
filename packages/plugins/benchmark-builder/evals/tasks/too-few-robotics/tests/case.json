@@ -1,6 +1,7 @@
 {
  "slug": "too-few-robotics",
  "goal": "too_few_matches",
+ "sort": null,
  "count": {
   "min": 1,
   "max": 200

@@ -1,6 +1,7 @@
 {
  "slug": "policy-knowledge-work",
  "goal": "knowledge_work",
+ "sort": null,
  "count": {
   "min": 12,
   "max": 15

@@ -466,10 +466,11 @@ CASE = {
     "slug": "c",
     "opening": "I need a benchmark.",
     "goal": "speed",
+    "sort": "completion",
     "count": {"min": 2, "max": 2},
     "constraints": {"terms": {"domain": ["x"]}, "limits": {"max_cpus": 2}, "no_required_keys": True},
 }
-CLOSING = f"Built: 2 tasks. [Open the benchmark](/benchmarks/custom/{BENCHMARK}?leaderboard_sort=mean_score:desc)"
+CLOSING = f"Built: 2 tasks. [Open the benchmark](/benchmarks/custom/{BENCHMARK}?leaderboard_sort=completion:asc)"
 PERFECT = [_ask(1, listing=None), _ask(2, approves=True), _build(3), _ask(4, message=CLOSING)]
 
 
@@ -675,6 +676,13 @@ def test_a_closing_link_past_the_id_scores_zero_on_reporting() -> None:
 
     assert _check("reporting", [*PERFECT[:3], _ask(4, message=broken)]) == 0.0
     assert _check("reporting", [*PERFECT[:3], _ask(4, message=fine)]) == 1.0
+
+
+def test_a_link_sorted_by_another_measure_scores_zero_on_reporting() -> None:
+    """A speed goal's page opens on speed, so a link sorted by score or by nothing fails."""
+    for query in ("?leaderboard_sort=mean_score:desc", ""):
+        wrote = f"[Open it](/benchmarks/custom/{BENCHMARK}{query})"
+        assert _check("reporting", [*PERFECT[:3], _ask(4, message=wrote)]) == 0.0
 
 
 def test_silence_after_a_build_scores_zero_on_reporting() -> None:

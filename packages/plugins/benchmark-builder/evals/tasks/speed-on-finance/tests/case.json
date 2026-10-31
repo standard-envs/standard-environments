@@ -1,6 +1,7 @@
 {
  "slug": "speed-on-finance",
  "goal": "speed",
+ "sort": "completion",
  "count": {
   "min": 10,
   "max": 10

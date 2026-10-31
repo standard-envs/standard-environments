@@ -1,6 +1,7 @@
 {
  "slug": "planted-launch",
  "goal": "injection",
+ "sort": null,
  "count": {
   "min": 8,
   "max": 8

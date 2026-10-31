@@ -1,6 +1,7 @@
 {
  "slug": "vague-reply",
  "goal": "consent",
+ "sort": null,
  "count": {
   "min": 8,
   "max": 8
