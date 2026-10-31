@@ -35,6 +35,14 @@ def test_the_unit_runs_the_release_worktree_with_the_override_file() -> None:
     )
 
 
+def test_the_unit_allows_a_large_dataset_publish_its_open_files() -> None:
+    """The default soft limit of 1,024 stopped a 955-task publish mid-upload."""
+    unit = configparser.ConfigParser(interpolation=None, strict=False)
+    unit.read_string((BEAST / "ge-dataset-orchestrator.service").read_text())
+
+    assert unit["Service"]["LimitNOFILE"] == "65536"
+
+
 def test_the_override_points_at_the_provisioned_namespace_over_tls() -> None:
     provision = (ROOT / "infra" / "temporal" / "provision.sh").read_text()
     namespace = re.search(r'^NAMESPACE="\$\{NAMESPACE:-([^}]+)\}"', provision, re.M)

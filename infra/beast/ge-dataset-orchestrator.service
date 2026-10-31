@@ -14,6 +14,7 @@ Environment=PATH=%h/ge-release/.ge-data/tools/clis/bin:/usr/local/bin:/usr/bin:/
 ExecStart=%h/ge-release/.venv/bin/python -m ge_orchestrator.main
 Restart=on-failure
 RestartSec=10
+LimitNOFILE=65536
 
 [Install]
 WantedBy=default.target
