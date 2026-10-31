@@ -323,8 +323,8 @@ async def _hold_open(session: AsyncSession, join: _Join) -> None:
 async def _claim(
     session: AsyncSession, join: _Join, principal: Principal
 ) -> list[tuple[UUID, int]]:
-    """Claim the open tasks of the range in benchmark order, up to one launch's worth.
-    Rows lost to an overlapping join are replaced, so a short claim means none left."""
+    """Claim the range's open tasks in order, up to one launch or the join's count.
+    A row lost to another join is replaced, so it stops short only with none left."""
     await _hold_open(session, join)
     display_name = await session.scalar(
         sa.select(User.display_name).where(User.user_id == principal.user_id)

@@ -606,7 +606,7 @@ describe("joining", () => {
     });
   });
 
-  it("ends a join at the range's last open task, which a retry after a refusal also reaches", async () => {
+  it("sends the whole range, so a task given back past the last open tile can be claimed", async () => {
     const launch = vi.spyOn(campaignsApi, "launchCampaignRange").mockResolvedValue({ campaignId: ID, claimed: 8 });
     renderBoard(campaign(), [tile(8), tile(9)]);
     const user = userEvent.setup();
@@ -616,7 +616,27 @@ describe("joining", () => {
     await user.click(screen.getByRole("button", { name: "Join campaign" }));
 
     await waitFor(() => expect(launch).toHaveBeenCalled());
-    expect(launch.mock.calls[0]?.[0]).toMatchObject({ fromOrdinal: 0, toOrdinal: 7 });
+    expect(launch.mock.calls[0]?.[0]).toMatchObject({ fromOrdinal: 0, toOrdinal: 9, maxTasks: 8 });
+  });
+
+  it("keeps the count a join first showed when a retry replays its claimed pieces", async () => {
+    const launch = vi
+      .spyOn(campaignsApi, "launchCampaignRange")
+      .mockImplementationOnce(async () => {
+        zero.tiles = [tile(0), tile(1), tile(2)];
+        throw new campaignsApi.CampaignRangeError("3 tasks claimed, then: refused", ID, 3);
+      })
+      .mockResolvedValue({ campaignId: ID, claimed: 10 });
+    renderBoard(campaign(), []);
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole("button", { name: "Set up my run" }));
+    await user.click(screen.getByRole("button", { name: "Join campaign" }));
+    await screen.findByText("launching 7 of 10");
+    await user.click(screen.getByRole("button", { name: "Join campaign" }));
+
+    await waitFor(() => expect(launch).toHaveBeenCalledTimes(2));
+    expect(launch.mock.calls.map(([input]) => input.maxTasks)).toEqual([10, 10]);
   });
 
   it("holds the range and the form while a join is in flight", async () => {

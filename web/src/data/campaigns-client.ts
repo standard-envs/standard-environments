@@ -401,11 +401,11 @@ export async function launchCampaignRange(input: {
       campaignId = reply.campaign_id;
       claimed += reply.claimed;
       // A short piece means the count is met or nothing is left: the server replaces rows
-      // it loses to a join. A retry's replayed pieces can already cover a smaller count.
+      // it loses to a join.
       if (
         reply.claimed < CAMPAIGN_LAUNCH_TASKS ||
         reply.last_ordinal >= input.toOrdinal ||
-        (input.maxTasks !== undefined && claimed >= input.maxTasks)
+        claimed === input.maxTasks
       ) {
         return { campaignId, claimed };
       }

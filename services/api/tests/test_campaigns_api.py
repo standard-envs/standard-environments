@@ -361,8 +361,7 @@ async def test_a_self_hosted_judge_cannot_start_a_campaign(
 async def test_a_cli_judge_with_no_named_model_cannot_start_a_campaign(
     client, session, users, fake_catalogs, judge: str
 ) -> None:
-    """The CLI's default is a model no record can name, so no task of it could finish:
-    production's first campaign returned all four of its scored tasks this way."""
+    """A CLI's default is a model no record names, so no task of it could finish."""
     dataset_id, run = await _bench(client, session, fake_catalogs)
     judged = {**run, "env": {"REWARDKIT_JUDGE": judge}}
 

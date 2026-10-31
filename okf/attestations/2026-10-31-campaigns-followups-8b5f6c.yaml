@@ -56,3 +56,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched for leaderboard-group-bar, ComparisonScope, Contributing and run_group_ids: the note lists leaderboard-group-bar.tsx as a source at line 29 and mentions none of the others. The diff only leaves a zero run count out of a header line, which touches no sync path. Did not re-read the rest of the note."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/campaigns-followups"
+  at: "2026-10-31T22:49:23Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Claims rule against campaign-join.tsx submit and launchCampaignRange."
+  details: "A join sends the picked range and a retry keeps the first count."

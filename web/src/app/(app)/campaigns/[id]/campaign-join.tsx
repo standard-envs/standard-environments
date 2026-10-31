@@ -1,7 +1,7 @@
 "use client";
 
 import { useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { BenchmarkRunLauncher } from "@/app/(app)/runs/benchmark-run-launcher";
 import { CampaignRangeFields } from "@/components/campaign-board/range-fields";
@@ -10,7 +10,7 @@ import { launchCampaignRange, type Campaign, type CampaignTask } from "@/data/ca
 import { campaignKeys } from "@/data/campaigns-hooks";
 import { cancelRunGroup, datasetSource } from "@/data/run-groups-client";
 import { PUBLIC_NAME_NOTE } from "@/lib/campaign-copy";
-import { lastOpenOrdinal, openInRange, type CampaignRange } from "@/lib/campaign-range";
+import { openInRange, type CampaignRange } from "@/lib/campaign-range";
 
 /** The range form, the locked launcher, and handing back tasks that have not started. */
 export function CampaignJoin({
@@ -39,6 +39,8 @@ export function CampaignJoin({
   const { campaignId, setup, taskTotal, viewerRef, viewerGroupIds } = campaign;
   const waiting = tiles.filter((tile) => tile.contributorRef === viewerRef && tile.state === "claimed").length;
   const open = openInRange(tiles, range);
+  // A retry replays its claimed pieces under their keys, so it keeps the count first shown.
+  const approved = useRef({ key: "", tasks: 0 });
 
   /** Bring this viewer's own fields and the stored tiles up to date. */
   function refresh() {
@@ -99,12 +101,13 @@ export function CampaignJoin({
               intent: `join:${campaignId}:${range.first}-${range.last}`,
               notice: PUBLIC_NAME_NOTE,
               submit: async (run, key) => {
+                if (approved.current.key !== key) approved.current = { key, tasks: open };
                 try {
                   const result = await launchCampaignRange({
                     target: { campaignId },
                     fromOrdinal: range.first - 1,
-                    toOrdinal: lastOpenOrdinal(tiles, range),
-                    maxTasks: open,
+                    toOrdinal: range.last - 1,
+                    maxTasks: approved.current.tasks,
                     idempotencyKey: key,
                     run,
                   });
