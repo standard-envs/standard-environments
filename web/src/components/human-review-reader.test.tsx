@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { defaultScheduler, notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { ApiRequestError } from "@/data/client";
 import { fetchHumanReview, fetchHumanReviewHistory, fetchHumanReviewCandidateEvidence, fetchHumanReviewDocument,
@@ -35,6 +35,18 @@ function show(initialReview = review()) {
     <HumanReviewReader initialReview={initialReview} devUserId="reviewer" onSaved={onSaved} onClose={vi.fn()} />
   </QueryClientProvider>);
   return { ...result, onSaved, client };
+}
+
+/** Hold observer notifications until a test delivers the current batch inside act. */
+function queueReviewNotifications() {
+  const callbacks: Array<() => void> = [];
+  notifyManager.setScheduler((callback) => callbacks.push(callback));
+  onTestFinished(() => notifyManager.setScheduler(defaultScheduler));
+  return () => {
+    expect(callbacks).not.toHaveLength(0);
+    notifyManager.setScheduler(defaultScheduler);
+    act(() => { for (const callback of callbacks.splice(0)) callback(); });
+  };
 }
 
 beforeEach(() => {
@@ -319,7 +331,10 @@ it("rebuilds a refused display explicitly, keeping unsaved notes and earlier his
   expect(screen.queryByText(/Model: openai\/secret-model/)).toBeNull();
   expect(screen.getByRole("button", { name: "Save updated decision" })).toBeDisabled();
   expect(openHumanReview).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole("button", { name: "Rebuild review display" }));
+  const deliverNotifications = queueReviewNotifications();
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Rebuild review display" })); });
+  expect(openHumanReview).toHaveBeenCalledExactlyOnceWith(GROUP, TASK);
+  deliverNotifications();
   expect(screen.getByRole("button", { name: "Rebuilding review display…" })).toBeDisabled();
   expect(screen.getByLabelText("Notes (optional)")).toHaveValue("Keep my unsaved notes");
   const next = review({ collectionId: IDS[1], presentationId: IDS[2], previouslyRevealed: true,
@@ -401,7 +416,12 @@ it("withholds local document bytes and saving when a current read switches prese
   fireEvent.click(screen.getByRole("checkbox", { name: "Candidate C" }));
   fireEvent.change(screen.getByLabelText("Notes (optional)"), { target: { value: "Local comparison notes" } });
   vi.mocked(fetchHumanReview).mockResolvedValue(review({ collectionId: IDS[1], presentationId: IDS[2] }));
-  await act(async () => { await view.client.invalidateQueries({ queryKey: humanReviewKeys.task("reviewer", GROUP, TASK), exact: true }); });
+  const deliverNotifications = queueReviewNotifications();
+  await act(async () => {
+    await view.client.invalidateQueries({ queryKey: humanReviewKeys.task("reviewer", GROUP, TASK), exact: true });
+    expect(view.client.getQueryData(humanReviewKeys.task("reviewer", GROUP, TASK))).toMatchObject({ collectionId: IDS[1], presentationId: IDS[2] });
+  });
+  deliverNotifications();
   expect(screen.queryByTitle("Candidate C revised document")).toBeNull();
   expect(screen.getByRole("button", { name: "Save decision and reveal identities" })).toBeDisabled();
   expect(screen.getByRole("button", { name: "Rebuild review display" })).toBeEnabled();
