@@ -4,10 +4,11 @@ import Link from "next/link";
 import { useMemo, useState } from "react";
 
 import { LivePaused } from "@/components/campaign-board/live-paused";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { WorkspaceHeader } from "@/components/workspace-header";
 import { CAMPAIGN_PAGE_SIZE, type Campaign } from "@/data/campaigns-client";
 import { useCampaigns } from "@/data/campaigns-hooks";
+import { prettyBenchmarkName } from "@/lib/benchmark-name";
 import { useIdentity } from "@/lib/identity";
 import { useZeroCampaignCards, useZeroReadClient } from "@/lib/zero-reads";
 
@@ -27,13 +28,14 @@ function Segment({ count, total, className }: { count: number; total: number; cl
 /** A campaign's card: live ones show how far along it is, finished ones the result. */
 function CampaignCard({ campaign }: { campaign: Campaign }) {
   const { campaignId, datasetId, taskTotal, finishedCount, runningCount, claimedCount, scoreSoFar } = campaign;
+  const name = prettyBenchmarkName({ name: campaign.benchmark, org: campaign.benchmarkOrg });
   const open = Math.max(0, taskTotal - finishedCount - runningCount - claimedCount);
   const live = campaign.status === "open";
   return (
-    <article className="rounded-lg border border-border-soft bg-panel p-4" aria-label={campaign.benchmark}>
+    <article className="rounded-lg border border-border-soft bg-panel p-4" aria-label={name}>
       <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
         <Link href={`/campaigns/${campaignId}`} className="text-[14px] font-semibold text-text hover:underline">
-          {campaign.benchmark}
+          {name}
         </Link>
         <span className="font-mono text-[11px] text-muted">{campaignSetupLine(campaign)}</span>
       </div>
@@ -62,8 +64,8 @@ function CampaignCard({ campaign }: { campaign: Campaign }) {
       </dl>
       {live ? null : (
         <p className="mt-3 flex flex-wrap gap-4 font-mono text-[11px]">
-          <Link href={`/benchmarks/${datasetId}`} className="underline">Leaderboard</Link>
-          <Link href={`/benchmarks/${datasetId}?view=analyze`} className="underline">Analyze</Link>
+          <Link href={`/benchmarks/${datasetId}`} className="text-accent hover:underline">Leaderboard</Link>
+          <Link href={`/benchmarks/${datasetId}?view=analyze`} className="text-accent hover:underline">Analyze</Link>
         </p>
       )}
     </article>
@@ -104,7 +106,7 @@ export function CampaignsIndex() {
       <WorkspaceHeader
         title="Campaigns"
         description="Public benchmarks people are running together, each on their own credential."
-        actions={<Link href={START_HREF} className="font-mono text-[11px] underline">Start A Campaign</Link>}
+        actions={<Link href={START_HREF} className={buttonVariants({ variant: "primary" })}>Start A Campaign</Link>}
       />
       <div className="mx-auto max-w-5xl p-5">
         {paused ? <LivePaused onRefresh={() => void campaigns.refetch()} refreshing={campaigns.isFetching} /> : null}
@@ -114,7 +116,7 @@ export function CampaignsIndex() {
           <p className="mt-5 font-mono text-[11.5px] text-faint">loading…</p>
         ) : shown.length === 0 ? (
           <p className="mt-5 font-mono text-[11.5px] text-faint">
-            No campaigns yet. <Link href={START_HREF} className="underline">Start A Campaign</Link> on a public benchmark.
+            No campaigns yet. <Link href={START_HREF} className="text-accent hover:underline">Start A Campaign</Link> on a public benchmark.
           </p>
         ) : (
           <>

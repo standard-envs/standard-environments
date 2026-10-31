@@ -227,9 +227,9 @@ export type ZeroCampaign = { campaignId: string; datasetId: string; status: stri
 export type ZeroCampaignTask = { campaignId: string; taskId: string; ordinal: number; taskName: string; state: string; contributorRef: string | null; contributorLabel: string | null; jobId: string | null; trialId: string | null; reward: number | null; returnCount: number; lastFailure: string | null; finishedAt: number | null; updatedAt: number };
 
 /** A campaign's live row; a missing or revoked replica leaves REST to answer. */
-export function useZeroCampaign(campaignId: string | undefined, enabled: boolean) {
+export function useZeroCampaign(campaignId: string | undefined, enabled: boolean): ZeroCampaign | { zeroReadRevokedAt: number } | undefined {
   const materialize = useCallback((zero: Zero<Schema>) => zero.materialize(queries.campaigns.get({ campaignId: campaignId as string }), { ttl: 60 }), [campaignId]);
-  return useZeroDisplay(campaignId, materialize, enabled);
+  return useZeroDisplay(campaignId, materialize, enabled) as ZeroCampaign | { zeroReadRevokedAt: number } | undefined;
 }
 
 /** The replica view of the cards on screen, keyed by their joined ids. */

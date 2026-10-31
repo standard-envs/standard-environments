@@ -28,7 +28,8 @@ function campaign(overrides: Partial<Campaign> = {}): Campaign {
   return {
     campaignId: "11111111-1111-4111-8111-111111111111",
     datasetId: "22222222-2222-4222-8222-222222222222",
-    benchmark: "Apex Agents",
+    benchmark: "apex-agents/apex-agents",
+    benchmarkOrg: "mercor",
     status: "open",
     harness: "codex",
     harnessVersion: "0.156.1",
@@ -86,7 +87,7 @@ describe("Campaigns tab", () => {
   it("lands a live and a finished campaign in their sections", async () => {
     renderPage([
       campaign(),
-      campaign({ campaignId: "33333333-3333-4333-8333-333333333333", benchmark: "DeepSWE", status: "complete", finishedCount: 10, runningCount: 0, claimedCount: 0, scoreSoFar: 0.75 }),
+      campaign({ campaignId: "33333333-3333-4333-8333-333333333333", benchmark: "deep-swe", status: "complete", finishedCount: 10, runningCount: 0, claimedCount: 0, scoreSoFar: 0.75 }),
     ]);
 
     const live = await screen.findByRole("region", { name: "Live" });

@@ -1,0 +1,217 @@
+"use client";
+
+import { useQueryClient } from "@tanstack/react-query";
+import Link from "next/link";
+import { useMemo, useState } from "react";
+
+import { CampaignLiveFeed } from "@/components/campaign-board/live-feed";
+import { LivePaused } from "@/components/campaign-board/live-paused";
+import { CampaignScoreboard } from "@/components/campaign-board/scoreboard";
+import { CampaignStandings, placeLabel } from "@/components/campaign-board/standings";
+import { CampaignTaskGrid } from "@/components/campaign-board/task-grid";
+import { CampaignTeamPanel } from "@/components/campaign-board/team-panel";
+import { Button } from "@/components/ui/button";
+import { WorkspaceHeader } from "@/components/workspace-header";
+import { endCampaign, type Campaign } from "@/data/campaigns-client";
+import { campaignKeys, useCampaign, useCampaignComparison, useCampaignTasks } from "@/data/campaigns-hooks";
+import { prettyBenchmarkName } from "@/lib/benchmark-name";
+import { nextOpenRange, type CampaignRange } from "@/lib/campaign-range";
+import { campaignStanding, type CampaignStanding } from "@/lib/campaign-standing";
+import { useIdentity } from "@/lib/identity";
+import { useZeroCampaign, useZeroCampaignTasks, useZeroReadClient } from "@/lib/zero-reads";
+
+import { campaignSetupLine } from "../campaigns-index";
+import { CampaignJoin } from "./campaign-join";
+
+/** How many tasks a new joiner's range starts at. */
+const FIRST_RANGE = 10;
+
+/** The server's name for a locked field, as a reader would say it. */
+const LOCKED_FIELD: Readonly<Record<string, string>> = {
+  reasoning_effort: "reasoning effort",
+  options: "harness options",
+  n_attempts: "attempts",
+  judge: "judge",
+  lane: "lane",
+};
+
+/** The finish line: where the team landed, and whether it has reached the leaderboard. */
+function FinishBanner({ campaign, standing }: { campaign: Campaign; standing: CampaignStanding }) {
+  const { status, datasetId, publishedAt, publishError } = campaign;
+  if (status === "open") return null;
+  if (status === "ended") {
+    return (
+      <p role="status" className="rounded-lg border border-border-soft bg-panel p-4 font-mono text-[12px] text-muted">
+        This campaign was ended. It does not publish, and its scored trials stay public.
+      </p>
+    );
+  }
+  return (
+    <section aria-label="Final standing" className="rounded-lg border border-ok/40 bg-ok-dim p-4 font-mono text-[12px] text-text">
+      <p>
+        Campaign complete.
+        {standing.position !== null ? ` Final standing: ${placeLabel(standing.position)} of ${standing.outOf}.` : ""}
+      </p>
+      {publishError ? (
+        <p role="alert" className="mt-2 text-err">Publishing failed: {publishError}</p>
+      ) : publishedAt === null ? (
+        <p className="mt-2 text-muted">Publishing to the leaderboard and the Analyze board.</p>
+      ) : (
+        <p className="mt-2 flex flex-wrap gap-4">
+          <Link href={`/benchmarks/${datasetId}`} className="text-accent hover:underline">Leaderboard</Link>
+          <Link href={`/benchmarks/${datasetId}?view=analyze`} className="text-accent hover:underline">Analyze</Link>
+        </p>
+      )}
+    </section>
+  );
+}
+
+/** Ends a campaign after one confirming click. */
+function EndCampaignAction({ campaignId, onEnded }: { campaignId: string; onEnded: () => Promise<unknown> }) {
+  const [confirming, setConfirming] = useState(false);
+  const [ending, setEnding] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  /** End it, and say why if the server refuses. */
+  async function end() {
+    setEnding(true);
+    setError(null);
+    try {
+      await endCampaign(campaignId);
+      await onEnded();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "This campaign could not be ended.");
+      setEnding(false);
+    }
+  }
+  return (
+    <span className="flex items-center gap-2">
+      {error ? <span role="alert" className="font-mono text-[11px] text-err">{error}</span> : null}
+      {confirming ? (
+        <Button type="button" variant="danger" size="sm" disabled={ending} onClick={() => void end()}>
+          End for good
+        </Button>
+      ) : (
+        <Button type="button" variant="ghost" size="sm" onClick={() => setConfirming(true)}>
+          End campaign
+        </Button>
+      )}
+    </span>
+  );
+}
+
+/** A campaign's live page: Zero moves the tiles, REST answers when it cannot. */
+export function CampaignBoard({
+  campaignId,
+  duplicateOf,
+}: {
+  campaignId: string;
+  duplicateOf: readonly string[] | null;
+}) {
+  const { identity } = useIdentity();
+  const queryClient = useQueryClient();
+  const stored = useCampaign(identity.userId, campaignId);
+  const replica = useZeroReadClient();
+  const liveCampaign = useZeroCampaign(campaignId, true);
+  const liveTiles = useZeroCampaignTasks(campaignId, true);
+  const live = Array.isArray(liveTiles);
+  const paused = !replica || (liveTiles !== undefined && !live);
+  const storedTiles = useCampaignTasks(identity.userId, campaignId, paused);
+  const comparison = useCampaignComparison(identity.userId, campaignId);
+  const tiles = useMemo(() => (live ? liveTiles : (storedTiles.data ?? [])), [live, liveTiles, storedTiles.data]);
+  const tilesLoaded = live || storedTiles.data !== undefined;
+  const rows = comparison.data?.rows;
+  const standing = useMemo(() => campaignStanding(tiles, rows ?? []), [tiles, rows]);
+  const [picked, setPicked] = useState<CampaignRange | null>(null);
+
+  if (stored.error) {
+    return <p role="alert" className="p-5 font-mono text-[11.5px] text-err">{stored.error.message}</p>;
+  }
+  if (!stored.data) return <p className="p-5 font-mono text-[11.5px] text-faint">loading…</p>;
+
+  const campaign: Campaign = {
+    ...stored.data,
+    ...(liveCampaign && "status" in liveCampaign ? liveCampaign : undefined),
+  };
+  const { status, taskTotal, viewerCanEnd, viewerRef } = campaign;
+  const isOpen = status === "open";
+  const range = picked ?? nextOpenRange(tiles, taskTotal, FIRST_RANGE) ?? { first: 1, last: 1 };
+  const running = tiles.filter((tile) => tile.state === "running").length;
+  const outside = comparison.data?.outsideTrials ?? 0;
+
+  /** Reread everything this viewer sees from the stored rows. */
+  const refresh = () => queryClient.invalidateQueries({ queryKey: campaignKeys.detail(identity.userId, campaignId) });
+
+  return (
+    <div className="h-full overflow-y-auto">
+      <WorkspaceHeader
+        title={prettyBenchmarkName({ name: campaign.benchmark, org: campaign.benchmarkOrg })}
+        description={campaignSetupLine(campaign)}
+        actions={viewerCanEnd && isOpen ? <EndCampaignAction campaignId={campaignId} onEnded={refresh} /> : undefined}
+      />
+      <div className="mx-auto flex max-w-6xl flex-col gap-4 p-5">
+        {paused && isOpen ? <LivePaused onRefresh={() => void refresh()} refreshing={stored.isFetching || storedTiles.isFetching} /> : null}
+        {duplicateOf ? (
+          <p role="status" className="rounded-lg border border-warn/40 bg-panel p-3 font-mono text-[11.5px] text-text">
+            This campaign was already open, so nothing new started.
+            {duplicateOf.length > 0
+              ? ` It differs from what you picked on ${duplicateOf.map((name) => LOCKED_FIELD[name] ?? name).join(", ")}.`
+              : " Its setup matches what you picked."}
+          </p>
+        ) : null}
+        <FinishBanner campaign={campaign} standing={standing} />
+        <CampaignScoreboard
+          score={standing.score}
+          finished={standing.finished}
+          running={running}
+          taskTotal={taskTotal}
+          provisional={isOpen}
+        />
+        <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
+          <section aria-label="Task grid" className="rounded-lg border border-border-soft bg-panel p-4">
+            {tilesLoaded ? (
+              <CampaignTaskGrid
+                taskTotal={taskTotal}
+                tiles={tiles}
+                range={isOpen ? range : null}
+                onRange={isOpen ? setPicked : undefined}
+              />
+            ) : storedTiles.error ? (
+              <p role="alert" className="font-mono text-[11.5px] text-err">{storedTiles.error.message}</p>
+            ) : (
+              <p className="font-mono text-[11.5px] text-faint">loading…</p>
+            )}
+          </section>
+          <div className="flex min-w-0 flex-col gap-4">
+            <CampaignStandings
+              standing={standing}
+              provisional={isOpen}
+              loading={comparison.isPending}
+            />
+            {comparison.error ? (
+              <p role="alert" className="font-mono text-[11px] text-err">{comparison.error.message}</p>
+            ) : null}
+            {outside > 0 ? (
+              <p className="font-mono text-[11px] text-muted">
+                {outside} other trials of this setup are already public. They join this row on the
+                leaderboard and fill no tile here.
+              </p>
+            ) : null}
+          </div>
+          {isOpen && tilesLoaded ? (
+            <div className="min-w-0 lg:col-span-2">
+              <CampaignJoin
+                campaign={campaign}
+                tiles={tiles}
+                range={range}
+                onRange={setPicked}
+                devUserId={identity.userId}
+              />
+            </div>
+          ) : null}
+          <CampaignLiveFeed tiles={tiles} />
+          <CampaignTeamPanel tiles={tiles} viewerRef={viewerRef} />
+        </div>
+      </div>
+    </div>
+  );
+}

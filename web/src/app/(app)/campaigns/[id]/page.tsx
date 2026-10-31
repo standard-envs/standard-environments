@@ -1,0 +1,17 @@
+import { CampaignBoard } from "./campaign-board";
+
+export default async function CampaignPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ id: string }>;
+  searchParams: Promise<{ duplicate?: string }>;
+}) {
+  const [{ id }, { duplicate }] = await Promise.all([params, searchParams]);
+  return (
+    <CampaignBoard
+      campaignId={id}
+      duplicateOf={duplicate === undefined ? null : duplicate.split(",").filter(Boolean)}
+    />
+  );
+}
