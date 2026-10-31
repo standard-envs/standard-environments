@@ -5,9 +5,10 @@ Each folder here is one plugin the app ships and runs as an ordinary Harbor run.
 
 - `plugin.toml`: name, version, accepted analysis targets, the skill folder the agent installs,
   where inputs are staged, and which output files make the report. A plugin with
-  `conversational = true` holds chats instead of runs, so it needs only its name, version, skill
-  and timeout; its `[conversation]` table lists the broker operations its agent may call
-  (`ge_core.conversation_tools.OPERATIONS`), describes them, and says whether it shows evidence.
+  `conversational = true` holds chats instead of runs, so it needs only its name, title, version,
+  description, skill and timeout; its `[conversation]` table lists the broker operations its
+  agent may call (`ge_core.conversation_tools.OPERATIONS`), describes them, and says whether it
+  shows evidence.
 - `src/`: the plugin itself; its skills sit in `src/plugin/skills/`, as in `code-review/`.
 - `tests/`: the plugin's tests.
 - `evals/`: eval tasks for the plugin.
