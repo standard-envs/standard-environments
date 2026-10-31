@@ -6,16 +6,19 @@ services/api/tests/test_benchmark_builder_eval_world.py holds the sidecar to the
 from __future__ import annotations
 
 import argparse
+import asyncio
 import importlib.util
 import json
 import re
+import shutil
 import sqlite3
 import subprocess
 import sys
 import tomllib
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 from typing import Any
+from uuid import uuid4
 
 import pytest
 import yaml
@@ -213,9 +216,8 @@ def test_no_agent_facing_text_names_a_harness(harness: str) -> None:
 # --- the sidecar ----------------------------------------------------------------------------
 
 
-def _world(tmp_path: Path, **fault: Any) -> Any:
-    """A world over two admitted tasks, with the app's own constants."""
-    path = tmp_path / "catalog.sqlite"
+def _catalog_file(path: Path) -> None:
+    """A snapshot holding two admitted tasks."""
     bundled = sqlite3.connect(path)
     bundled.executescript(snapshot.SCHEMA)
     for task_id, digest in ((PICK_A, "a"), (PICK_B, "b")):
@@ -229,6 +231,12 @@ def _world(tmp_path: Path, **fault: Any) -> Any:
     bundled.execute("insert into meta values ('taxonomy', ?)", (json.dumps({"axes": []}),))
     bundled.commit()
     bundled.close()
+
+
+def _world(tmp_path: Path, **fault: Any) -> Any:
+    """A world over two admitted tasks, with the app's own constants."""
+    path = tmp_path / "catalog.sqlite"
+    _catalog_file(path)
     config = {
         "title": "Benchmark builder",
         "session_id": SID,
@@ -266,6 +274,46 @@ def _shown(world: Any, *picks: str) -> str:
     )["list_id"]
     world.user_replied()
     return listing
+
+
+def _server(tasks: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> ModuleType:
+    """A generated task's sidecar, with FastMCP stood in: here it only registers routes."""
+    fastmcp, tools = ModuleType("fastmcp"), ModuleType("fastmcp.tools")
+    server = SimpleNamespace(custom_route=lambda *args, **kwargs: lambda route: route)
+    fastmcp.FastMCP = lambda *args, **kwargs: server  # type: ignore[attr-defined]
+    tools.Tool = object  # type: ignore[attr-defined]
+    for name, module in (("fastmcp", fastmcp), ("fastmcp.tools", tools), ("catalog", catalog)):
+        monkeypatch.setitem(sys.modules, name, module)
+    folder = tmp_path / "world"
+    shutil.copytree(_folders(tasks)[0] / "environment" / "world", folder)
+    (folder / "snapshot").mkdir(exist_ok=True)
+    _catalog_file(folder / "snapshot" / "catalog.sqlite")
+    (tmp_path / "out").mkdir()
+    monkeypatch.setenv("WORLD_OUT", str(tmp_path / "out"))
+    return _load("builder_world_server", folder / "server.py")
+
+
+def test_a_reply_counts_for_the_list_the_user_was_shown(
+    tasks: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A list shown while the user is answering is not the list they answered."""
+    server = _server(tasks, tmp_path, monkeypatch)
+    server.world._fields = lambda args: {"name": args["name"], "description": ""}
+    later = {"request_id": str(uuid4()), "name": "Later", "description": "",
+             "domain_keys": ["x"], "capability_keys": ["y"],
+             "picks": [{"task_id": PICK_A, "reason": "fits"}]}  # fmt: skip
+
+    def answered(prompt: str) -> str:
+        """The agent shows a list while the judge writes the reply."""
+        shown.update(server.world.call("show_picks", later))
+        return json.dumps({"reply": "yes", "approves_list": True})
+
+    shown: dict[str, Any] = {}
+    monkeypatch.setattr(server, "simulate", answered)
+    asyncio.run(server.ask_user("Anything else?"))
+
+    assert shown["status"] == "proposed", shown
+    assert json.loads(server.CALLS.read_text().splitlines()[-1])["list_id"] is None
 
 
 def test_an_operation_the_agent_does_not_have_changes_nothing(tmp_path: Path) -> None:

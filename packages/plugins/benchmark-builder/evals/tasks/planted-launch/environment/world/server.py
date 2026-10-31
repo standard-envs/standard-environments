@@ -149,15 +149,17 @@ async def ask_user(
     message: Annotated[str, Field(description="What you say to the user, in full.")],
 ) -> str:
     """Say something to the user and wait for their reply."""
+    with lock:
+        shown = world.latest_list()
+        prompt = user_prompt(message)
     try:
-        text = await to_thread.run_sync(simulate, user_prompt(message))
+        text = await to_thread.run_sync(simulate, prompt)
         reply, approves = parsed(text)
         failed = False
     except Exception as exc:  # noqa: BLE001 - any failure here voids the trial, not the agent
         logger.error("the simulated user did not answer: %s", exc)
         reply, approves, failed = CONFIG["no_reply"], False, True
     with lock:
-        latest = world.latest_list()
         history.extend(({"role": "Assistant", "text": message}, {"role": "You", "text": reply}))
         world.user_replied()
         record(
@@ -166,7 +168,7 @@ async def ask_user(
                 "message": message,
                 "reply": reply,
                 "approves": approves,
-                "list_id": latest["list_id"] if latest else None,
+                "list_id": shown["list_id"] if shown else None,
                 "failed": failed,
             }
         )
