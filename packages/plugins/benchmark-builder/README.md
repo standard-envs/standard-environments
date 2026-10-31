@@ -7,5 +7,5 @@ Settings → Plugins.
 
 The chat reaches GE through one `ge` tool, whose operations `plugin.toml` lists. A list is stored
 before anything is written, and the server refuses a build in the turn that showed it, so a
-benchmark always follows a user's reply. Deployment and limits are in
+benchmark always follows a user's reply. What each result means and the rules users see are in
 [the architecture note](../../../okf/architectures/benchmark-builder.md).

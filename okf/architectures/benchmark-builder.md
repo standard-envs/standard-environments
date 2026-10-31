@@ -72,12 +72,12 @@ message, so an earlier turn proves the user replied after seeing it; the model j
 reply means go. A pick counts as built when a member's `forked_from_digest` equals its digest, so a
 repeated call forks only what is missing. Each chunk re-applies the catalog check through
 `catalog_tasks`, never `runnable_to`, which is true for every task for an admin. When nothing remains,
-the members are put in the list's order with its `keep` members after them, a member on neither is
-dropped, and the fields are set. A dropped member's fork stays in My tasks.
+the members are put in the list's order with its `keep` members after them, each once, a member on
+neither is dropped, and the fields are set. A dropped member's fork stays in My tasks.
 
 | Result | Meaning |
 |---|---|
-| `in progress` as `building` | `remaining` is above 0; call again. |
+| `building` | `remaining` is above 0; call again. |
 | `built` | Nothing remains. `refused` and `stale` name what was left out. |
 | `refused`, `not_confirmed` | The list was stored in this turn. |
 | `refused`, `replaced` | A later list exists; `latest` names it. |
