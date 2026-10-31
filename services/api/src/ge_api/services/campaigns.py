@@ -30,7 +30,7 @@ from ge_api.db.tables import (
 from ge_api.schemas import (
     RUN_GROUP_SUBSET_LIMIT,
     CampaignJoinRead,
-    CampaignRangeRequest,
+    CampaignJoinRequest,
     CampaignRead,
     CampaignStartRequest,
     CampaignTaskRead,
@@ -44,6 +44,7 @@ from ge_api.schemas import (
 from ge_api.services.campaign_cells import open_cell, recount_campaigns
 from ge_api.services.credentials import read_credential
 from ge_api.services.dataset_leaderboard import contributor_label
+from ge_api.services.evaluation_config import judge_model_unnamed
 from ge_api.services.harness_releases import freeze_launch_versions
 from ge_api.services.run_groups import (
     ExecutionSnapshot,
@@ -107,6 +108,8 @@ class _Join:
     provider: str
     model: str
     run: RunGroupLaunchRequest
+    #: The count a join's form showed; a start has no form to bound it.
+    max_tasks: int | None = None
 
 
 def _launch_target(run: RunGroupLaunchRequest) -> tuple[str, str]:
@@ -197,6 +200,8 @@ async def _refuse_unsupported(
         raise CampaignRefused("a campaign cannot run on a self-hosted model")
     if is_self_hosted_judge_route(run.env.as_mapping().get("REWARDKIT_JUDGE", "")):
         raise CampaignRefused("a campaign cannot use a self-hosted judge")
+    if judge_model_unnamed(run.env.as_mapping()):
+        raise CampaignRefused("a campaign needs a named judge model")
     if run.credential_id is None:
         raise CampaignRefused("a campaign runs on your own API key or sign-in")
     # Review finding shown invalid: this reads ownership, not a credential's health. The
@@ -355,14 +360,13 @@ async def _claim(
         )
         .order_by(CanonicalDatasetTask.ordinal)
     )
+    wanted = min(RUN_GROUP_SUBSET_LIMIT, join.max_tasks or RUN_GROUP_SUBSET_LIMIT)
     tasks: list[tuple[UUID, int]] = []
     # An overlapping join waits on the key, then finds the row no longer open. The next
     # statement sees its commit, so this ends with a full launch or nothing open.
-    while len(tasks) < RUN_GROUP_SUBSET_LIMIT and await session.scalar(
-        sa.select(open_tasks.exists())
-    ):
+    while len(tasks) < wanted and await session.scalar(sa.select(open_tasks.exists())):
         statement = insert(CampaignTask).from_select(
-            list(fields), open_tasks.limit(RUN_GROUP_SUBSET_LIMIT - len(tasks))
+            list(fields), open_tasks.limit(wanted - len(tasks))
         )
         rows = await session.execute(
             statement.on_conflict_do_update(
@@ -647,7 +651,7 @@ async def join_campaign(
     session: AsyncSession,
     principal: Principal,
     campaign_id: UUID,
-    body: CampaignRangeRequest,
+    body: CampaignJoinRequest,
     *,
     launch: Launch,
 ) -> CampaignJoinRead:
@@ -672,6 +676,7 @@ async def join_campaign(
         provider=campaign.provider,
         model=campaign.model,
         run=body.run,
+        max_tasks=body.max_tasks,
     )
     if (replayed := await _replay(session, join, principal)) is not None:
         return replayed

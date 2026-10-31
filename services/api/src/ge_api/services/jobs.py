@@ -50,6 +50,8 @@ from ge_api.adapters.harbor_roster import native_agent_definitions, native_key_p
 from ge_api.db.tables import (
     ADDITIONAL_GRADING,
     REPLACE_GRADING,
+    Campaign,
+    CampaignTask,
     DraftRevision,
     DraftRevisionRun,
     JobCredential,
@@ -238,6 +240,8 @@ ADDITIONAL_GRADING_UNSCORED = "another judge grades only a run that scored"
 JUDGE_REQUIRED = "name the judge to add (REWARDKIT_JUDGE)"
 #: Why another user's grading of a run offers no Retry: a replace is the run owner's.
 OWNER_REGRADES_THE_RUN = "only the run's owner regrades it; add another judge instead"
+#: Why a counted regrade cannot leave the setup of a campaign that has not published.
+CAMPAIGN_REGRADE_LOCKED = "a campaign keeps its judge and lane until it publishes"
 OTHERS_RUN_OWN_VERSION = (
     "a judge added to another user's run grades its own task version on its own lane"
 )
@@ -1727,6 +1731,32 @@ async def retry_agent_job(
     return replacement
 
 
+async def campaign_regrade_refusal(
+    session: AsyncSession,
+    job_id: UUID,
+    env: Mapping[str, str] | None,
+    lane: str | None,
+) -> str | None:
+    """Why a counted regrade of *job_id* cannot run: until it publishes, a campaign
+    keeps the judge and lane it locked, so one regrade cannot hold the team's result."""
+    setup = await session.scalar(
+        sa.select(Campaign.setup)
+        .join(CampaignTask, CampaignTask.campaign_id == Campaign.campaign_id)
+        .where(
+            CampaignTask.job_id == job_id,
+            Campaign.status.in_(("open", "complete")),
+            Campaign.published_at.is_(None),
+        )
+    )
+    if setup is None:
+        return None
+    judge = setup["judge"]
+    moved = any(judge.get(name) != value for name, value in (env or {}).items())
+    return (
+        CAMPAIGN_REGRADE_LOCKED if moved or lane not in (None, setup["lane"]) else None
+    )
+
+
 async def retry_grading_job(
     session: AsyncSession,
     source_trial_id: UUID,
@@ -1772,6 +1802,16 @@ async def retry_grading_job(
     # someone added is their trial, but a replace of it would replace the owner's grade.
     if not await may_grade(session, root, principal, purpose):
         raise JobSubmissionRefused(f"no trial {source_trial_id}")
+    if (
+        purpose == REPLACE_GRADING
+        and root.job_id is not None
+        and (
+            locked := await campaign_regrade_refusal(
+                session, root.job_id, env, environment
+            )
+        )
+    ):
+        raise JobSubmissionRefused(locked)
     if root.submitted_by != submitted_by and (
         (task_id is not None and task_id not in (trial.task_id, root.task_id))
         or (environment is not None and environment != grading.environment)

@@ -981,7 +981,6 @@ describe("BenchmarksPage", () => {
         models: [{ slug: "gpt-5.6-sol", efforts: ["low"], defaultEffort: "low" }],
         label: "codex — Codex CLI",
         credentialProvider: "openai",
-        judgeSelector: "cli_name",
         credentialRequired: true,
       }];
       const credential: Credential = {

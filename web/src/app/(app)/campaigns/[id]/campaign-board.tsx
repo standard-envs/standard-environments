@@ -132,8 +132,8 @@ export function CampaignBoard({
     if (revoked !== undefined) void reread({ cancelRefetch: false });
   }, [revoked, reread]);
   // Review finding shown invalid: stored tiles carry no notice while a connected replica warms
-  // up, since that view is moments old and the notice would flash on every load. A join rereads
-  // them before spending, and a claim skips taken tasks.
+  // up, since that view is moments old and the notice would flash on every load. A join claims
+  // at most the count the form showed, and a claim skips taken tasks.
   const paused = !replica || (liveTiles !== undefined && !live);
   const storedTiles = useCampaignTasks(identity.userId, campaignId, !live);
   const liveStatus = liveCampaign && "status" in liveCampaign ? liveCampaign.status : undefined;
@@ -233,7 +233,6 @@ export function CampaignBoard({
                 range={range}
                 onRange={setPicked}
                 devUserId={identity.userId}
-                stale={!live}
                 inFlight={joining}
                 onInFlightChange={setJoining}
               />

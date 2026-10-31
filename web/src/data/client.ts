@@ -913,7 +913,6 @@ const judgeSourceWireSchema = z.object({
     .default([]),
   label: z.string().default(""),
   credential_provider: z.string().default(""),
-  judge_selector: z.enum(["cli_name", "provider_route"]).default("cli_name"),
   credential_required: z.boolean().default(true),
   judge_route_prefix: z.string().min(1).nullable().optional(),
   disabled_reason: z.string().nullable().optional(),
@@ -936,7 +935,6 @@ export interface JudgeSourceCatalog {
   }[];
   readonly label: string;
   readonly credentialProvider: string;
-  readonly judgeSelector: "cli_name" | "provider_route";
   /** False for rows the platform gateway key alone reaches (self-hosted). */
   readonly credentialRequired: boolean;
   /** `REWARDKIT_JUDGE` prefix for provider-route judges, from the provider row. */
@@ -971,7 +969,6 @@ export async function fetchJudgeCatalog(
     })),
     label: source.label || source.id,
     credentialProvider: source.credential_provider,
-    judgeSelector: source.judge_selector,
     credentialRequired: source.credential_required,
     ...(source.judge_route_prefix
       ? { judgeRoutePrefix: source.judge_route_prefix }

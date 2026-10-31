@@ -1281,6 +1281,13 @@ class CampaignStartRequest(CampaignRangeRequest):
     dataset_id: UUID
 
 
+class CampaignJoinRequest(CampaignRangeRequest):
+    """Join a campaign; *max_tasks* is the count the form showed, so tasks given back
+    just before the click stay open instead of spending on the joiner's key."""
+
+    max_tasks: int | None = Field(default=None, ge=1)
+
+
 class CampaignJoinRead(BaseModel):
     """What a start or join took: a range bigger than one launch continues past
     `last_ordinal` with a new key."""

@@ -357,6 +357,26 @@ async def test_a_self_hosted_judge_cannot_start_a_campaign(
     assert await session.scalar(sa.select(sa.func.count()).select_from(Campaign)) == 0
 
 
+@pytest.mark.parametrize("judge", ["codex", "claude-code", "agy"])
+async def test_a_cli_judge_with_no_named_model_cannot_start_a_campaign(
+    client, session, users, fake_catalogs, judge: str
+) -> None:
+    """The CLI's default is a model no record can name, so no task of it could finish:
+    production's first campaign returned all four of its scored tasks this way."""
+    dataset_id, run = await _bench(client, session, fake_catalogs)
+    judged = {**run, "env": {"REWARDKIT_JUDGE": judge}}
+
+    refused = await client.post(
+        "/campaigns",
+        json=_range(judged, 0, 1, "start", dataset_id=dataset_id),
+        headers=as_user(USER),
+    )
+
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"] == "a campaign needs a named judge model"
+    assert await session.scalar(sa.select(sa.func.count()).select_from(Campaign)) == 0
+
+
 async def test_a_refused_start_leaves_no_campaign(
     client, session, users, fake_catalogs, monkeypatch
 ) -> None:
@@ -556,6 +576,27 @@ async def test_a_join_over_a_partly_taken_range_claims_only_the_open_tasks(
         (3, OTHER),
         (4, OTHER),
     ]
+
+
+async def test_a_join_claims_no_more_than_its_form_showed(
+    client, session, users, fake_catalogs
+) -> None:
+    """Tasks given back just before the click stay open: this is the count approved."""
+    dataset_id, run = await _bench(client, session, fake_catalogs)
+    started = await _start(client, dataset_id, run, first=0, last=1)
+    other = await _other_run(client, session, run)
+
+    joined = await client.post(
+        f"/campaigns/{started['campaign_id']}/joins",
+        json=_range(other, 2, 5, "join", max_tasks=2),
+        headers=as_user(OTHER),
+    )
+
+    assert joined.status_code == 202, joined.text
+    assert joined.json()["claimed"] == 2
+    assert joined.json()["last_ordinal"] == 3
+    cells = await _cells(session, started["campaign_id"])
+    assert [c.ordinal for c in cells if c.contributor_user_id == OTHER] == [2, 3]
 
 
 async def test_a_start_and_a_join_reach_the_counts_in_their_own_commit(

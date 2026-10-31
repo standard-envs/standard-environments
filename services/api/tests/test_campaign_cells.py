@@ -24,6 +24,7 @@ from ge_api.db.tables import (
     TrialReward,
 )
 from ge_api.services import campaign_cells
+from ge_api.services.jobs import CAMPAIGN_REGRADE_LOCKED, campaign_regrade_refusal
 from ge_api.testing import as_user
 from ge_core.harbor.attempt_outcome import TIMEOUT_ZERO_KEY
 from ge_core.models.trial import CredentialSource, RewardStatus
@@ -270,6 +271,49 @@ async def test_a_scored_trial_finishes_its_task_in_that_commit(
     assert campaign.score_so_far == 0.25
     assert campaign.config_digest == ROUND_DIGEST
     assert campaign.status == "open"
+
+
+async def test_a_regrade_cannot_leave_the_judge_a_campaign_locked(
+    client, session, users, fake_catalogs
+) -> None:
+    """One person's regrade could hold the whole team's result, so until it publishes a
+    counted one keeps the campaign's judge; a grade added beside it replaces nothing."""
+    started, jobs = await _campaign(client, session, fake_catalogs)
+    trial = await _land(session, jobs[0], reward=0.25)
+    other_judge = {
+        "env": {"REWARDKIT_JUDGE": "claude-code", "REWARDKIT_MODEL": "claude-opus-5-5"}
+    }
+    url = f"/trials/{trial.trial_id}/retry-grading"
+
+    refused = await client.post(url, json=other_judge, headers=as_user(USER))
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"] == CAMPAIGN_REGRADE_LOCKED
+
+    beside = {**other_judge, "purpose": "additional"}
+    added = await client.post(url, json=beside, headers=as_user(USER))
+    assert added.json().get("detail") != CAMPAIGN_REGRADE_LOCKED
+
+    campaign = await _fresh_campaign(session, started)
+    campaign.published_at = FINISHED
+    await session.commit()
+    published = await client.post(url, json=other_judge, headers=as_user(USER))
+    assert published.json().get("detail") != CAMPAIGN_REGRADE_LOCKED
+
+
+async def test_a_regrade_cannot_leave_the_lane_a_campaign_locked(
+    client, session, users, fake_catalogs
+) -> None:
+    """The lane is locked with the judge, and its own lane and judge stay open to it."""
+    started, jobs = await _campaign(client, session, fake_catalogs)
+    await _land(session, jobs[0], reward=0.25)
+    campaign = await _fresh_campaign(session, started)
+    lane = campaign.setup["lane"]
+
+    assert await campaign_regrade_refusal(session, jobs[0].job_id, None, "other") == (
+        CAMPAIGN_REGRADE_LOCKED
+    )
+    assert await campaign_regrade_refusal(session, jobs[0].job_id, None, lane) is None
+    assert await campaign_regrade_refusal(session, jobs[0].job_id, None, None) is None
 
 
 async def test_a_started_job_runs_its_cell(

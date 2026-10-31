@@ -24,7 +24,7 @@ from ge_api.routers.run_groups import http_refusals, submit_group
 from ge_api.schemas import (
     CampaignComparisonRead,
     CampaignJoinRead,
-    CampaignRangeRequest,
+    CampaignJoinRequest,
     CampaignRead,
     CampaignStartRequest,
     CampaignTaskRead,
@@ -199,7 +199,7 @@ async def join_campaign_route(
     image_publisher: ImagePublisher,
     image_liveness: ImageLivenessDep,
     campaign_id: UUID,
-    body: CampaignRangeRequest,
+    body: CampaignJoinRequest,
 ) -> CampaignJoinRead:
     """Claim what is open in the range and launch it on the caller's credential."""
     launch = _launcher(

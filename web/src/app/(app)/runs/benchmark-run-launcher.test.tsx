@@ -98,7 +98,6 @@ const JUDGE_SOURCES: readonly JudgeSourceCatalog[] = [
     ],
     label: "codex — Codex CLI",
     credentialProvider: "openai",
-    judgeSelector: "cli_name",
     credentialRequired: true,
   },
 ];
@@ -110,7 +109,6 @@ const OPENROUTER_JUDGE_SOURCES: readonly JudgeSourceCatalog[] = [
     models: [{ slug: "openai/gpt-5", efforts: [] }],
     label: "OpenRouter",
     credentialProvider: "openrouter",
-    judgeSelector: "provider_route",
     credentialRequired: true,
   },
 ];
@@ -2341,7 +2339,7 @@ describe("BenchmarkRunLauncher", () => {
     ]}]);
     vi.mocked(api.fetchJudgeCatalog).mockResolvedValue([{
       id: "self-hosted", state: "live", label: "Self-hosted", credentialProvider: "openai",
-      credentialRequired: false, judgeSelector: "provider_route", judgeRoutePrefix: "openai",
+      credentialRequired: false, judgeRoutePrefix: "openai",
       models: [{slug: judgeAlias, efforts: []}],
     }]);
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
@@ -2440,7 +2438,7 @@ describe("BenchmarkRunLauncher", () => {
     const alias = "sh-1a2b3c4d-muse";
     vi.mocked(api.fetchJudgeCatalog).mockResolvedValue([{
       id: "self-hosted", state: "live", label: "Self-hosted", credentialProvider: "openai",
-      credentialRequired: false, judgeSelector: "provider_route", judgeRoutePrefix: "openai", models: [{slug: alias, efforts: []}],
+      credentialRequired: false, judgeRoutePrefix: "openai", models: [{slug: alias, efforts: []}],
     }]);
     vi.mocked(api.fetchEndpoints).mockResolvedValue([{
       id: "1a2b3c4d-0000-4000-8000-000000000001", label: "Studio", access: "relay",
@@ -2475,7 +2473,7 @@ describe("BenchmarkRunLauncher", () => {
     const alias = "sh-1a2b3c4d-muse";
     vi.mocked(api.fetchJudgeCatalog).mockResolvedValue([{
       id: "self-hosted", state: "live", label: "Self-hosted", credentialProvider: "openai",
-      credentialRequired: false, judgeSelector: "provider_route", judgeRoutePrefix: "openai", models: [{slug: alias, efforts: []}],
+      credentialRequired: false, judgeRoutePrefix: "openai", models: [{slug: alias, efforts: []}],
     }]);
     vi.mocked(api.fetchEndpoints).mockResolvedValue([{
       id: "1a2b3c4d-0000-4000-8000-000000000001", label: "Studio", access: "relay",
@@ -2524,7 +2522,7 @@ describe("BenchmarkRunLauncher", () => {
     const alias = "sh-1a2b3c4d-muse";
     vi.mocked(api.fetchJudgeCatalog).mockResolvedValue([{
       id: "self-hosted", state: "live", label: "Self-hosted", credentialProvider: "openai",
-      credentialRequired: false, judgeSelector: "provider_route", judgeRoutePrefix: "openai", models: [{slug: alias, efforts: []}],
+      credentialRequired: false, judgeRoutePrefix: "openai", models: [{slug: alias, efforts: []}],
     }]);
     vi.mocked(api.fetchEndpoints).mockResolvedValue([{
       id: "1a2b3c4d-0000-4000-8000-000000000001", label: "Studio", access: "relay",
@@ -2554,7 +2552,7 @@ describe("BenchmarkRunLauncher", () => {
           harborModelName: `openai/${updatedAlias}`}))})));
       vi.mocked(api.fetchJudgeCatalog).mockResolvedValue([{
         id: "self-hosted", state: "live", label: "Self-hosted", credentialProvider: "openai",
-        credentialRequired: false, judgeSelector: "provider_route", judgeRoutePrefix: "openai", models: [{slug: updatedAlias, efforts: []}],
+        credentialRequired: false, judgeRoutePrefix: "openai", models: [{slug: updatedAlias, efforts: []}],
       }]);
       return {state: original[0]!.models[0]!.gatewayAlias === alias ? outcome : "loaded", phase: null, fraction: null, bytesLoaded: null, bytesTotal: null, startedAt: null, error: null};
     });
@@ -3232,6 +3230,7 @@ describe("BenchmarkRunLauncher", () => {
       screen.getByRole("combobox", { name: "judge credential" }),
       JUDGE_CREDENTIAL_ID,
     );
+    await user.selectOptions(screen.getByRole("combobox", { name: /^judge model/ }), "gpt-5.6-sol");
     await waitFor(() =>
       expect(screen.getByRole("button", { name: "Launch run group" })).toBeEnabled(),
     );
@@ -3417,6 +3416,7 @@ describe("BenchmarkRunLauncher", () => {
       screen.getByRole("combobox", { name: "judge" }),
       "codex",
     );
+    await user.selectOptions(screen.getByRole("combobox", { name: /^judge model/ }), "gpt-5.6-sol");
 
     expect(
       screen.getByText(/no openai credential in the vault/),
