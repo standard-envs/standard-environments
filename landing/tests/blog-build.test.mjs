@@ -145,7 +145,7 @@ describe("index, topics and feed", () => {
       assert.ok(readBuilt(mixed.out, `assets/blog-agent-path-${width}.webp`), `the ${width}px artwork is built`);
     }
   }
-  test("the lead article does not appear a second time in the index", checkLeadArticle);
+  test("the blog index shows one lead entry, discoverable feed and responsive artwork", checkLeadArticle);
 
   test("a post with two revisions shows Updated with the later date; one with none shows no mark", () => {
     const html = readBuilt(mixed.out, "blog/index.html");
