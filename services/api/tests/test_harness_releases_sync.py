@@ -805,10 +805,12 @@ async def test_a_recorded_release_gains_a_platform_its_row_now_names(
     sessions = _sessions(isolated_engine)
 
     async def sync(body: list) -> HarnessSyncReport:
+        """One full sync with `body` as GitHub's release listing."""
         async with httpx.AsyncClient(transport=_router(agy=body)) as http:
             return await sync_harness_releases(sessions, http=http)
 
     async def artifact() -> dict:
+        """The stored artifact of the release this test follows."""
         async with sessions() as session:
             row = await session.get(HarnessReleaseRow, ("antigravity-cli", "1.2.14"))
         return row.artifact

@@ -41,6 +41,5 @@ class HarnessReleaseRow(Base):
     #: while the release is live. A row that becomes live again is cleared.
     withdrawn_at: Mapped[datetime | None] = mapped_column(Timestamp)
     #: The linux build, `{url, digest, member}` plus `platform_digests` for trial
-    #: installers; NULL when none. A held digest never moves: a different one is
-    #: refused, and only a platform the row lacks is added.
+    #: installers; NULL when none. A held digest never moves; a new platform is added.
     artifact: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
