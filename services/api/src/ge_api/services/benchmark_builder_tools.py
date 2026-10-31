@@ -513,18 +513,19 @@ class BuilderTools:
         details: BenchmarkFields,
         statuses: dict[str, dict[str, Any]],
         benchmark_id: UUID,
+        before: Iterable[UUID],
     ) -> dict[str, Any] | None:
-        """Put the members in the list's order and set the fields, or undo this call."""
+        """Put the members in the list's order and set the fields, or undo this call,
+        whose forks then never existed: *before* is what the page could have moved."""
         live = await self._members(benchmark_id)
         order = [
             UUID(str(statuses[pick["task_id"]]["fork_id"]))
             for pick in listing.changes
             if statuses[pick["task_id"]]["status"] == "added"
         ]
+        kept = [UUID(task_id) for task_id in listing.experiment["keep"]]
         order += [
-            UUID(task_id)
-            for task_id in listing.experiment["keep"]
-            if UUID(task_id) in live
+            task_id for task_id in kept if task_id in live and task_id not in order
         ]
         try:
             await set_member_order(
@@ -535,7 +536,7 @@ class BuilderTools:
             )
         except MembersChanged:
             await self.db.rollback()
-            written = [str(task_id) for task_id in live]
+            written = [str(task_id) for task_id in before]
             return await self._members_changed(
                 await self._members(benchmark_id), written
             )
@@ -596,7 +597,9 @@ class BuilderTools:
         }
         remaining = len(missing) - len(chunk)
         if not remaining:
-            undone = await self._finish(listing, details, statuses, benchmark_id)
+            undone = await self._finish(
+                listing, details, statuses, benchmark_id, list(live)
+            )
             if undone is not None:
                 return undone
         listing.status = BUILDING_STATUS if remaining else BUILT_STATUS

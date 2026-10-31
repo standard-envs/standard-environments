@@ -576,8 +576,28 @@ async def test_a_page_edit_during_the_last_call_undoes_that_call(
 
     await session.refresh(chat)
     assert result["status"] == "conflict"
+    assert (result["added"], result["removed"]) == ([], [])
     assert await _member_names(session, chat) == written
     assert (await session.get(TaskQaProposal, UUID(list_id))).status == "proposed"
+
+
+async def test_a_kept_member_the_list_also_picks_lands_once(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """A model may keep every member, forks of the tasks it picks again included."""
+    parents = await _parents(session, bundle_storage, tmp_path, 1)
+    chat = await _chat(session)
+    tools, list_id = await _replied(session, bundle_storage, chat, parents)
+    built = await tools.call("build_benchmark", {"list_id": list_id})
+    fork_id = built["added"][str(parents[0].task_id)]
+    tools, list_id = await _replied(
+        session, bundle_storage, chat, parents, keep=[str(fork_id)]
+    )
+
+    result = await tools.call("build_benchmark", {"list_id": list_id})
+
+    assert result["status"] == "built"
+    assert await _member_names(session, chat) == ["p-task-0-fork"]
 
 
 async def test_one_refused_task_leaves_the_rest_forked(
