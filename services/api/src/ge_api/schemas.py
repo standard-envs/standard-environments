@@ -1245,6 +1245,99 @@ class RunGroupSubmitRequest(BaseModel):
         return nonblank_idempotency_key(value)
 
 
+class CampaignRangeRequest(BaseModel):
+    """One contributor's range: benchmark ordinals, zero-based and inclusive."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    from_ordinal: int = Field(ge=0)
+    to_ordinal: int = Field(ge=0)
+    #: Stored under `campaign:<id>:<key>`, so this leaves room for the prefix.
+    idempotency_key: str = Field(min_length=1, max_length=150)
+    run: RunGroupLaunchRequest
+
+    @model_validator(mode="after")
+    def _range_runs_forward(self) -> Self:
+        """Refuses a range that ends before it starts."""
+        if self.to_ordinal < self.from_ordinal:
+            raise ValueError("to_ordinal cannot come before from_ordinal")
+        return self
+
+    @field_validator("idempotency_key")
+    @classmethod
+    def key_is_not_blank(cls, value: str) -> str:
+        """Refuses a key of only whitespace."""
+        return nonblank_idempotency_key(value)
+
+
+class CampaignStartRequest(CampaignRangeRequest):
+    """Start a campaign on a benchmark and launch the starter's own range."""
+
+    dataset_id: UUID
+
+
+class CampaignJoinRead(BaseModel):
+    """What a start or join took: a range bigger than one launch continues past
+    `last_ordinal` with a new key."""
+
+    campaign_id: UUID
+    group_id: UUID
+    claimed: int
+    last_ordinal: int
+
+
+class CampaignRead(BaseModel):
+    """One campaign; the reader's own fields are filled only on a single read."""
+
+    campaign_id: UUID
+    dataset_id: UUID
+    benchmark: str
+    status: str
+    harness: str
+    harness_version: str
+    provider: str
+    model: str
+    reasoning_effort: str | None
+    task_total: int
+    finished_count: int
+    running_count: int
+    claimed_count: int
+    score_so_far: float | None
+    config_digest: str | None
+    publish_error: str | None
+    created_at: datetime
+    updated_at: datetime
+    completed_at: datetime | None
+    ended_at: datetime | None
+    published_at: datetime | None
+    #: The named fields a join must match.
+    setup: dict[str, Any] | None = None
+    #: This reader's `contributor_ref`, to pick out their own task rows.
+    viewer_ref: str | None = None
+    #: This reader's run groups, which give back their waiting tasks through cancel.
+    viewer_group_ids: list[UUID] = Field(default_factory=list)
+    viewer_can_end: bool = False
+
+
+class CampaignTaskRead(BaseModel):
+    """One claimed task, the same columns Zero publishes: no user id, no join key."""
+
+    campaign_id: UUID
+    task_id: UUID
+    ordinal: int
+    task_name: str
+    state: str
+    contributor_ref: str | None
+    contributor_label: str | None
+    job_id: UUID | None
+    trial_id: UUID | None
+    reward: float | None
+    return_count: int
+    last_failure: str | None
+    finished_at: datetime | None
+    updated_at: datetime
+
+
 class RunGroupComparisonSubmitRequest(BaseModel):
     """Create every sibling group of one harness-version comparison, all or none."""
 

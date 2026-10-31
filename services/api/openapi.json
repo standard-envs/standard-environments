@@ -3877,6 +3877,449 @@
         "title": "CalibrationSummaryRead",
         "type": "object"
       },
+      "CampaignJoinRead": {
+        "description": "What a start or join took: a range bigger than one launch continues past\n`last_ordinal` with a new key.",
+        "properties": {
+          "campaign_id": {
+            "format": "uuid",
+            "title": "Campaign Id",
+            "type": "string"
+          },
+          "claimed": {
+            "title": "Claimed",
+            "type": "integer"
+          },
+          "group_id": {
+            "format": "uuid",
+            "title": "Group Id",
+            "type": "string"
+          },
+          "last_ordinal": {
+            "title": "Last Ordinal",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "campaign_id",
+          "group_id",
+          "claimed",
+          "last_ordinal"
+        ],
+        "title": "CampaignJoinRead",
+        "type": "object"
+      },
+      "CampaignRangeRequest": {
+        "additionalProperties": false,
+        "description": "One contributor's range: benchmark ordinals, zero-based and inclusive.",
+        "properties": {
+          "from_ordinal": {
+            "minimum": 0.0,
+            "title": "From Ordinal",
+            "type": "integer"
+          },
+          "idempotency_key": {
+            "maxLength": 150,
+            "minLength": 1,
+            "title": "Idempotency Key",
+            "type": "string"
+          },
+          "run": {
+            "$ref": "#/components/schemas/RunGroupLaunchRequest-Input"
+          },
+          "to_ordinal": {
+            "minimum": 0.0,
+            "title": "To Ordinal",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "from_ordinal",
+          "to_ordinal",
+          "idempotency_key",
+          "run"
+        ],
+        "title": "CampaignRangeRequest",
+        "type": "object"
+      },
+      "CampaignRead": {
+        "description": "One campaign; the reader's own fields are filled only on a single read.",
+        "properties": {
+          "benchmark": {
+            "title": "Benchmark",
+            "type": "string"
+          },
+          "campaign_id": {
+            "format": "uuid",
+            "title": "Campaign Id",
+            "type": "string"
+          },
+          "claimed_count": {
+            "title": "Claimed Count",
+            "type": "integer"
+          },
+          "completed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completed At"
+          },
+          "config_digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Config Digest"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "dataset_id": {
+            "format": "uuid",
+            "title": "Dataset Id",
+            "type": "string"
+          },
+          "ended_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ended At"
+          },
+          "finished_count": {
+            "title": "Finished Count",
+            "type": "integer"
+          },
+          "harness": {
+            "title": "Harness",
+            "type": "string"
+          },
+          "harness_version": {
+            "title": "Harness Version",
+            "type": "string"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "provider": {
+            "title": "Provider",
+            "type": "string"
+          },
+          "publish_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Publish Error"
+          },
+          "published_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published At"
+          },
+          "reasoning_effort": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reasoning Effort"
+          },
+          "running_count": {
+            "title": "Running Count",
+            "type": "integer"
+          },
+          "score_so_far": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Score So Far"
+          },
+          "setup": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Setup"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "task_total": {
+            "title": "Task Total",
+            "type": "integer"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "viewer_can_end": {
+            "default": false,
+            "title": "Viewer Can End",
+            "type": "boolean"
+          },
+          "viewer_group_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Viewer Group Ids",
+            "type": "array"
+          },
+          "viewer_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Viewer Ref"
+          }
+        },
+        "required": [
+          "campaign_id",
+          "dataset_id",
+          "benchmark",
+          "status",
+          "harness",
+          "harness_version",
+          "provider",
+          "model",
+          "reasoning_effort",
+          "task_total",
+          "finished_count",
+          "running_count",
+          "claimed_count",
+          "score_so_far",
+          "config_digest",
+          "publish_error",
+          "created_at",
+          "updated_at",
+          "completed_at",
+          "ended_at",
+          "published_at"
+        ],
+        "title": "CampaignRead",
+        "type": "object"
+      },
+      "CampaignStartRequest": {
+        "additionalProperties": false,
+        "description": "Start a campaign on a benchmark and launch the starter's own range.",
+        "properties": {
+          "dataset_id": {
+            "format": "uuid",
+            "title": "Dataset Id",
+            "type": "string"
+          },
+          "from_ordinal": {
+            "minimum": 0.0,
+            "title": "From Ordinal",
+            "type": "integer"
+          },
+          "idempotency_key": {
+            "maxLength": 150,
+            "minLength": 1,
+            "title": "Idempotency Key",
+            "type": "string"
+          },
+          "run": {
+            "$ref": "#/components/schemas/RunGroupLaunchRequest-Input"
+          },
+          "to_ordinal": {
+            "minimum": 0.0,
+            "title": "To Ordinal",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "from_ordinal",
+          "to_ordinal",
+          "idempotency_key",
+          "run",
+          "dataset_id"
+        ],
+        "title": "CampaignStartRequest",
+        "type": "object"
+      },
+      "CampaignTaskRead": {
+        "description": "One claimed task, the same columns Zero publishes: no user id, no join key.",
+        "properties": {
+          "campaign_id": {
+            "format": "uuid",
+            "title": "Campaign Id",
+            "type": "string"
+          },
+          "contributor_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Contributor Label"
+          },
+          "contributor_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Contributor Ref"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "job_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id"
+          },
+          "last_failure": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Failure"
+          },
+          "ordinal": {
+            "title": "Ordinal",
+            "type": "integer"
+          },
+          "return_count": {
+            "title": "Return Count",
+            "type": "integer"
+          },
+          "reward": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reward"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "task_id": {
+            "format": "uuid",
+            "title": "Task Id",
+            "type": "string"
+          },
+          "task_name": {
+            "title": "Task Name",
+            "type": "string"
+          },
+          "trial_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trial Id"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "campaign_id",
+          "task_id",
+          "ordinal",
+          "task_name",
+          "state",
+          "contributor_ref",
+          "contributor_label",
+          "job_id",
+          "trial_id",
+          "reward",
+          "return_count",
+          "last_failure",
+          "finished_at",
+          "updated_at"
+        ],
+        "title": "CampaignTaskRead",
+        "type": "object"
+      },
       "CandidateResult": {
         "additionalProperties": false,
         "description": "A candidate's trusted creation or validation outcome and artifact references.",
@@ -15359,6 +15802,68 @@
           "benchmarkId"
         ],
         "title": "PageSelection",
+        "type": "object"
+      },
+      "Page_CampaignRead_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CampaignRead"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset"
+        ],
+        "title": "Page[CampaignRead]",
+        "type": "object"
+      },
+      "Page_CampaignTaskRead_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CampaignTaskRead"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset"
+        ],
+        "title": "Page[CampaignTaskRead]",
         "type": "object"
       },
       "Page_CatalogAppRead_": {
@@ -32608,6 +33113,305 @@
         "summary": "Look up a bundle by digest",
         "tags": [
           "bundles"
+        ]
+      }
+    },
+    "/campaigns": {
+      "get": {
+        "description": "Live campaigns, then finished ones.",
+        "operationId": "listCampaignsRoute",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_CampaignRead_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List campaigns",
+        "tags": [
+          "campaigns"
+        ]
+      },
+      "post": {
+        "description": "A duplicate answers with the campaign to land on and how its setup differs.",
+        "operationId": "startCampaignRoute",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CampaignStartRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CampaignJoinRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Start a campaign and launch the starter's range",
+        "tags": [
+          "campaigns"
+        ]
+      }
+    },
+    "/campaigns/{campaign_id}": {
+      "get": {
+        "description": "One campaign, with what this viewer can act on.",
+        "operationId": "readCampaignRoute",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "campaign_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Campaign Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CampaignRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read one campaign",
+        "tags": [
+          "campaigns"
+        ]
+      }
+    },
+    "/campaigns/{campaign_id}/end": {
+      "post": {
+        "description": "An admin at any time, or the starter while they are the only contributor.",
+        "operationId": "endCampaignRoute",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "campaign_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Campaign Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "End a campaign without publishing it",
+        "tags": [
+          "campaigns"
+        ]
+      }
+    },
+    "/campaigns/{campaign_id}/joins": {
+      "post": {
+        "description": "Claim what is open in the range and launch it on the caller's credential.",
+        "operationId": "joinCampaignRoute",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "campaign_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Campaign Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CampaignRangeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CampaignJoinRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Join a campaign with a task range",
+        "tags": [
+          "campaigns"
+        ]
+      }
+    },
+    "/campaigns/{campaign_id}/tasks": {
+      "get": {
+        "description": "The stored rows of the board, for a viewer the live connection cannot serve.",
+        "operationId": "listCampaignTasksRoute",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "campaign_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Campaign Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 1000,
+              "maximum": 1000,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_CampaignTaskRead_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List a campaign's claimed tasks",
+        "tags": [
+          "campaigns"
         ]
       }
     },
