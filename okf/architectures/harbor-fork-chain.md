@@ -208,6 +208,18 @@ verifier retains its own network policy. These changes do not change the Harbor
 pin, wheel manifests or installed-commit proof rules.
 
 
+## 2026-10-31 pin move for dependency folders
+
+The pin moved from `e8d60a56` to `4402459d`, the head of `patched/v0.24.0` after harbor-patches PR
+68 merged. `artifact-dependency-exclude`: a directory artifact leaves `node_modules`, `__pycache__`,
+`.pytest_cache`, `.mypy_cache` and `.ruff_cache` out, and a separate verifier keeps its image's copy
+of them when its target is emptied. The manifest keeps recording only the task's declared `exclude`,
+so runs stored earlier still regrade. A pack that fails copies the folder whole, and Windows
+environments keep the old behavior.
+`test_the_pin_leaves_dependency_folders_out_of_directory_artifacts` in
+`packages/ge-core/tests/test_harbor_pin.py` reads the installed Harbor, so a later replay that loses
+this fails at the pin move.
+
 ## 2026-10-31 pin move for GPU sidecars
 
 The pin moved from `e2212a50` to `e8d60a56`, the head of `patched/v0.24.0` after harbor-patches PR

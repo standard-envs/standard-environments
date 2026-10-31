@@ -27,7 +27,7 @@ import {
   useRepoSources,
 } from "@/components/repo-imports";
 import { ForkDialog } from "@/components/fork-dialog";
-import { capabilityColumn, domainColumn, isSelectable, TaskRowActions, TaskSetTable } from "@/components/task-set-table";
+import { benchmarkColumn, capabilityColumn, domainColumn, isSelectable, TaskRowActions, TaskSetTable } from "@/components/task-set-table";
 import { GradedRunsToggle, useGradedRunExpansion } from "@/components/task-graded-runs";
 import { useRowDrag } from "@/components/use-row-drag";
 import { PageSizeSelect } from "@/components/page-size-select";
@@ -842,6 +842,7 @@ function MemberTable({
             },
           ]}
           columns={[
+            benchmarkColumn(),
             domainColumn(),
             capabilityColumn(),
             {

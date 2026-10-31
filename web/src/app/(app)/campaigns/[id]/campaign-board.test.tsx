@@ -1,0 +1,844 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import type { ReactNode } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { CampaignTaskGrid, sameTile } from "@/components/campaign-board/task-grid";
+import * as campaignsApi from "@/data/campaigns-client";
+import type { Campaign, CampaignComparisonRow, CampaignTask } from "@/data/campaigns-client";
+import { campaignKeys } from "@/data/campaigns-hooks";
+import * as runGroupsApi from "@/data/run-groups-client";
+import * as identityStore from "@/lib/identity-store";
+
+import { CampaignBoard } from "./campaign-board";
+
+const ID = "11111111-1111-4111-8111-111111111111";
+const JOB = "55555555-5555-4555-8555-555555555555";
+const TRIAL = "66666666-6666-4666-8666-666666666666";
+const ME = "my-ref";
+const RUN = { agents: ["codex"], nAttempts: 1, sandbox: "docker" };
+
+const push = vi.hoisted(() => vi.fn());
+const zero = vi.hoisted(() => ({ client: {} as object | undefined, campaign: undefined as unknown, tiles: undefined as unknown }));
+
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }));
+vi.mock("@/lib/zero-reads", () => ({
+  useZeroReadClient: () => zero.client,
+  useZeroCampaign: () => zero.campaign,
+  useZeroCampaignTasks: () => zero.tiles,
+}));
+vi.mock("@/app/(app)/runs/benchmark-run-launcher", () => ({
+  BenchmarkRunLauncher: ({ campaign, selectedTaskCount, totalTaskCount, onLaunchingChange }: { campaign: { action: string; notice: ReactNode; submit: (run: unknown, key: string) => Promise<void> }; selectedTaskCount: number; totalTaskCount: number; onLaunchingChange: (launching: boolean) => void }) => (
+    <div>
+      <p>launching {selectedTaskCount} of {totalTaskCount}</p>
+      <p>{campaign.notice}</p>
+      <button
+        type="button"
+        onClick={() => {
+          onLaunchingChange(true);
+          void campaign.submit(RUN, "key").catch(() => undefined).finally(() => onLaunchingChange(false));
+        }}
+      >
+        {campaign.action}
+      </button>
+    </div>
+  ),
+}));
+
+/** An open campaign as a single read returns it. */
+function campaign(overrides: Partial<Campaign> = {}): Campaign {
+  return {
+    campaignId: ID,
+    datasetId: "22222222-2222-4222-8222-222222222222",
+    benchmark: "apex-agents/apex-agents",
+    benchmarkOrg: "mercor",
+    status: "open",
+    harness: "codex",
+    harnessVersion: "0.156.1",
+    provider: "openai",
+    model: "gpt-6-luna",
+    reasoningEffort: "high",
+    taskTotal: 10,
+    finishedCount: 0,
+    runningCount: 0,
+    claimedCount: 0,
+    contributorCount: 1,
+    scoreSoFar: null,
+    publishError: null,
+    createdAt: 1,
+    updatedAt: 1,
+    completedAt: null,
+    endedAt: null,
+    publishedAt: null,
+    setup: {
+      harness: "codex",
+      harnessVersion: "0.156.1",
+      provider: "openai",
+      model: "gpt-6-luna",
+      reasoningEffort: "high",
+      options: {},
+      nAttempts: 1,
+      judge: {},
+      lane: "gcpbatch",
+      continueUntilBudget: null,
+    },
+    viewerRef: ME,
+    viewerGroupIds: [],
+    viewerCanEnd: false,
+    ...overrides,
+  };
+}
+
+/** One tile of a board. */
+function tile(ordinal: number, overrides: Partial<CampaignTask> = {}): CampaignTask {
+  return {
+    campaignId: ID,
+    taskId: `${String(ordinal).padStart(8, "0")}-4444-4444-8444-444444444444`,
+    ordinal,
+    taskName: `task-${ordinal}`,
+    state: "claimed",
+    contributorRef: ME,
+    contributorLabel: "Ana",
+    jobId: null,
+    trialId: null,
+    reward: null,
+    returnCount: 0,
+    lastFailure: null,
+    finishedAt: null,
+    updatedAt: 1,
+    ...overrides,
+  };
+}
+
+/** A finished tile at *reward*. */
+function finished(ordinal: number, reward: number, overrides: Partial<CampaignTask> = {}): CampaignTask {
+  return tile(ordinal, { state: "finished", reward, trialId: TRIAL, finishedAt: 1000 + ordinal, ...overrides });
+}
+
+/** Another run group with *reward* on the first *count* tasks. */
+function run(digest: string, count: number, reward: number): CampaignComparisonRow {
+  return {
+    configDigest: digest,
+    harness: "codex",
+    harnessVersion: "0.150.0",
+    modelProvider: "openai",
+    modelName: digest,
+    reasoningEffort: "high",
+    taskMeans: Object.fromEntries(Array.from({ length: count }, (_unused, ordinal) => [String(ordinal), reward])),
+  };
+}
+
+/** Render a board with these stored and live rows. */
+function renderBoard(
+  stored: Campaign,
+  tiles: readonly CampaignTask[],
+  rows: readonly CampaignComparisonRow[] = [],
+  {
+    duplicateOf = null,
+    outsideTrials = 0,
+    comparisonError,
+  }: { duplicateOf?: readonly string[] | null; outsideTrials?: number; comparisonError?: Error } = {},
+) {
+  zero.tiles = tiles;
+  vi.spyOn(campaignsApi, "fetchCampaign").mockResolvedValue(stored);
+  const comparison = vi.spyOn(campaignsApi, "fetchCampaignComparison");
+  if (comparisonError) comparison.mockRejectedValue(comparisonError);
+  else comparison.mockResolvedValue({ rows, outsideTrials });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+  return {
+    client,
+    ...render(
+      <QueryClientProvider client={client}>
+        <CampaignBoard campaignId={ID} duplicateOf={duplicateOf} />
+      </QueryClientProvider>,
+    ),
+  };
+}
+
+/** The tile for a benchmark ordinal. */
+function tileAt(ordinal: number): HTMLElement {
+  const element = document.querySelector<HTMLElement>(`[data-ordinal="${ordinal}"]`);
+  if (!element) throw new Error(`no tile ${ordinal}`);
+  return element;
+}
+
+beforeEach(() => {
+  identityStore.setIdentity(identityStore.PRESETS.contributor);
+  push.mockClear();
+  zero.client = {};
+  zero.campaign = undefined;
+  zero.tiles = undefined;
+});
+afterEach(() => vi.restoreAllMocks());
+
+describe("campaign standings", () => {
+  it("reads third of nine and a difference for the tenth row (AE4)", async () => {
+    const tiles = Array.from({ length: 57 }, (_unused, ordinal) => finished(ordinal, 0.5));
+    const others = [
+      run("top", 57, 0.9),
+      run("second", 57, 0.8),
+      ...Array.from({ length: 6 }, (_unused, index) => run(`below-${index}`, 57, 0.4 - index / 100)),
+      run("tenth", 12, 0.25),
+    ];
+
+    renderBoard(campaign({ taskTotal: 240 }), tiles, others);
+
+    const standings = await screen.findByRole("region", { name: "Standings" });
+    await within(standings).findByText("3rd of 9 on these 57 tasks");
+    expect(standings).toHaveTextContent("+0.25 on 12 shared tasks");
+    expect(within(standings).getByText(/This campaign/).closest("li")).toHaveAttribute("aria-current", "true");
+  });
+
+  it("says when nothing is comparable and still shows the score", async () => {
+    renderBoard(campaign(), [finished(0, 1), finished(1, 0)]);
+
+    const standings = await screen.findByRole("region", { name: "Standings" });
+    await within(standings).findByText("No other run group covers these 2 tasks yet.");
+    expect(screen.getByRole("region", { name: "Scoreboard" })).toHaveTextContent("0.50");
+  });
+
+  it("leaves out a run group sharing one task", async () => {
+    renderBoard(campaign(), [finished(0, 0.5), finished(1, 0.5), finished(2, 0.5)], [run("one", 1, 1)]);
+
+    const standings = await screen.findByRole("region", { name: "Standings" });
+    await within(standings).findByText("No other run group covers these 3 tasks yet.");
+    expect(standings).not.toHaveTextContent("one");
+  });
+
+  it("shows an arrow when a landed task moves the team up the ladder", async () => {
+    const low = [finished(0, 0.1), finished(1, 0.1)];
+    const { rerender, client } = renderBoard(campaign(), low, [run("above", 3, 0.5)]);
+    await screen.findByText("2nd of 2 on these 2 tasks");
+
+    zero.tiles = [finished(0, 0.9), finished(1, 0.9)];
+    rerender(
+      <QueryClientProvider client={client}>
+        <CampaignBoard campaignId={ID} duplicateOf={null} />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("1st of 2 on these 2 tasks")).toHaveTextContent("up 1");
+  });
+});
+
+describe("the task grid", () => {
+  it("rings only the tasks a launch would claim, and says what each tile means", async () => {
+    renderBoard(campaign(), [tile(1, { state: "running", contributorRef: "other", jobId: JOB })]);
+    await screen.findByRole("group", { name: "Benchmark tasks" });
+
+    fireEvent.pointerDown(tileAt(0), { button: 0, buttons: 1 });
+    fireEvent.pointerOver(tileAt(2), { buttons: 1 });
+
+    expect(tileAt(0)).toHaveClass("ring-2");
+    expect(tileAt(1)).not.toHaveClass("ring-2");
+    expect(screen.getByRole("group", { name: "Benchmark tasks" })).toHaveClass("max-h-[28rem]", "overflow-y-auto");
+    expect(screen.getByRole("list", { name: "Tile states" })).toHaveTextContent("Returned");
+    expect(screen.getByText("Drag across open tasks to pick a range.")).toBeInTheDocument();
+  });
+
+  it("draws every task with its state and fills a range across a drag", async () => {
+    renderBoard(campaign(), [tile(2, { state: "running", contributorRef: "other", jobId: JOB })]);
+    await screen.findByRole("group", { name: "Benchmark tasks" });
+
+    fireEvent.pointerDown(tileAt(0), { button: 0, buttons: 1 });
+    fireEvent.pointerOver(tileAt(2), { buttons: 1 });
+    fireEvent.pointerOver(tileAt(4), { buttons: 1 });
+    fireEvent.click(tileAt(4), { detail: 1 });
+
+    expect(screen.getByRole("spinbutton", { name: "From" })).toHaveValue(1);
+    expect(screen.getByRole("spinbutton", { name: "To" })).toHaveValue(5);
+    expect(screen.getByText("4 of 5 open")).toBeInTheDocument();
+    expect(push).not.toHaveBeenCalled();
+  });
+
+  it("does not open a run a drag ended on", async () => {
+    renderBoard(campaign(), [tile(1, { state: "running", contributorRef: "other", jobId: JOB })]);
+    await screen.findByRole("group", { name: "Benchmark tasks" });
+
+    fireEvent.pointerDown(tileAt(0), { button: 0, buttons: 1 });
+    fireEvent.pointerOver(tileAt(1), { buttons: 1 });
+    fireEvent.click(tileAt(1), { detail: 1 });
+
+    expect(push).not.toHaveBeenCalled();
+  });
+
+  it("lets the keyboard pick a tile after a drag let go outside the grid", async () => {
+    renderBoard(campaign(), []);
+    await screen.findByRole("group", { name: "Benchmark tasks" });
+
+    fireEvent.pointerDown(tileAt(0), { button: 0, buttons: 1 });
+    fireEvent.pointerOver(tileAt(2), { buttons: 1 });
+    fireEvent.click(tileAt(6), { detail: 0 });
+
+    expect(screen.getByRole("spinbutton", { name: "From" })).toHaveValue(7);
+    expect(screen.getByRole("spinbutton", { name: "To" })).toHaveValue(7);
+  });
+
+  it("opens the live run from a running tile and the score from a finished one", async () => {
+    renderBoard(campaign(), [
+      tile(0, { state: "running", jobId: JOB }),
+      finished(1, 0.75),
+    ]);
+    await screen.findByRole("group", { name: "Benchmark tasks" });
+
+    fireEvent.click(tileAt(0));
+    fireEvent.click(tileAt(1));
+
+    expect(push.mock.calls.map((call) => call[0])).toEqual([
+      `/tasks/${tile(0).taskId}?job=${JOB}`,
+      `/trials/${TRIAL}`,
+    ]);
+  });
+
+  it("names who ran a task and that it came back", async () => {
+    renderBoard(campaign(), [
+      finished(0, 0.75, { contributorLabel: "Sam" }),
+      tile(1, { state: "open", contributorRef: null, contributorLabel: null, returnCount: 2, lastFailure: "infrastructure" }),
+    ]);
+    await screen.findByRole("group", { name: "Benchmark tasks" });
+
+    expect(tileAt(0)).toHaveAccessibleName("Task 1: task-0 · finished · Sam · 0.75");
+    expect(tileAt(1)).toHaveAccessibleName("Task 2: task-1 · open · returned 2x (infrastructure)");
+    expect(tileAt(2)).toHaveAccessibleName("Task 3: open");
+  });
+
+  it("draws a 10,000-task benchmark, and one row's update changes one tile", () => {
+    const tiles = [tile(0, { state: "running", jobId: JOB }), finished(9_999, 1)];
+    const client = new QueryClient();
+    const grid = (rows: readonly CampaignTask[]) => (
+      <QueryClientProvider client={client}>
+        <CampaignTaskGrid taskTotal={10_000} tiles={rows} range={null} />
+      </QueryClientProvider>
+    );
+
+    const { rerender } = render(grid(tiles));
+
+    expect(document.querySelectorAll("[data-ordinal]")).toHaveLength(10_000);
+    const neighbour = tileAt(5_000);
+    expect(tileAt(0).className).toContain("bg-accent");
+    expect(tileAt(9_999)).toHaveAccessibleName(/finished/);
+
+    rerender(grid([{ ...tiles[0]!, state: "finished", reward: 0.5, trialId: TRIAL, updatedAt: 2 }, tiles[1]!]));
+
+    expect(tileAt(0)).toHaveAccessibleName(/0\.50/);
+    expect(tileAt(5_000)).toBe(neighbour);
+  });
+
+  it("repaints a tile only when something it draws has moved", () => {
+    const base = { ordinal: 0, tile: tile(0), selected: false, numbered: true };
+
+    expect(sameTile(base, { ...base, tile: { ...tile(0) } })).toBe(true);
+    expect(sameTile(base, { ...base, tile: tile(0, { state: "running" }) })).toBe(false);
+    expect(sameTile(base, { ...base, tile: tile(0, { updatedAt: 2 }) })).toBe(false);
+    expect(sameTile(base, { ...base, selected: true })).toBe(false);
+  });
+});
+
+describe("the team panel", () => {
+  it("lists who holds what, in no ranked order, and marks the viewer", async () => {
+    renderBoard(campaign(), [
+      tile(0),
+      tile(1),
+      finished(2, 1, { contributorRef: "sam", contributorLabel: "Sam" }),
+      finished(3, 1, { contributorRef: "sam", contributorLabel: "Sam" }),
+    ]);
+
+    const team = await screen.findByRole("region", { name: "Team" });
+    const members = within(team).getAllByRole("listitem");
+    expect(members[0]).toHaveTextContent("Ana (you)0 of 2 finished");
+    expect(members[1]).toHaveTextContent("Sam2 of 2 finished");
+    expect(team).not.toHaveTextContent(/rank|position|1st|#1/i);
+  });
+});
+
+describe("the finish", () => {
+  it("leaves what only a live board needs off a finished one", async () => {
+    zero.client = undefined;
+    vi.spyOn(campaignsApi, "fetchCampaignTasks").mockResolvedValue([finished(0, 0.5)]);
+    renderBoard(campaign({ status: "complete", publishedAt: 5 }), []);
+    zero.tiles = undefined;
+
+    await waitFor(() => expect(screen.getByRole("region", { name: "Scoreboard" })).toHaveTextContent("0.50"));
+    expect(screen.getByRole("region", { name: "Scoreboard" })).not.toHaveTextContent("running now");
+    expect(screen.queryByText(/Live updates are paused/)).not.toBeInTheDocument();
+    expect(screen.queryByText("Drag across open tasks to pick a range.")).not.toBeInTheDocument();
+  });
+
+  it("marks the score provisional only while the campaign runs", async () => {
+    renderBoard(campaign(), [finished(0, 1), finished(1, 1)], [run("other", 2, 0.5)]);
+
+    const board = await screen.findByRole("region", { name: "Scoreboard" });
+    expect(board).toHaveTextContent("provisional");
+    expect(screen.queryByRole("region", { name: "Final standing" })).not.toBeInTheDocument();
+  });
+
+  it("links a published campaign out, with its final standing", async () => {
+    renderBoard(
+      campaign({ status: "complete", publishedAt: 5 }),
+      [finished(0, 1), finished(1, 1)],
+      [run("other", 2, 0.5)],
+    );
+
+    const banner = await screen.findByRole("region", { name: "Final standing" });
+    await within(banner).findByText(/Final standing: 1st of 2/);
+    expect(within(banner).getByRole("link", { name: "Leaderboard" })).toHaveAttribute("href", `/benchmarks/${campaign().datasetId}`);
+    expect(within(banner).getByRole("link", { name: "Analyze" })).toHaveAttribute("href", `/benchmarks/${campaign().datasetId}?view=analyze`);
+    expect(screen.getByRole("region", { name: "Scoreboard" })).not.toHaveTextContent("provisional");
+    expect(screen.queryByRole("region", { name: "Join this campaign" })).not.toBeInTheDocument();
+  });
+
+  it("says while it publishes, and shows a failed publish", async () => {
+    const { unmount } = renderBoard(campaign({ status: "complete" }), [finished(0, 1)]);
+    await screen.findByText(/Publishing to the leaderboard/);
+    unmount();
+
+    renderBoard(campaign({ status: "complete", publishError: "group write refused" }), [finished(0, 1)]);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Publishing failed: group write refused");
+  });
+
+  it("does not call a standing final when the leaderboard row pools other trials", async () => {
+    renderBoard(
+      campaign({ status: "complete", publishedAt: 5 }),
+      [finished(0, 1), finished(1, 1)],
+      [run("other", 2, 0.5)],
+      { outsideTrials: 3 },
+    );
+
+    const banner = await screen.findByRole("region", { name: "On its own trials" });
+    await within(banner).findByText(/On its own trials: 1st of 2/);
+    expect(banner).not.toHaveTextContent("Final standing");
+  });
+
+  it("keeps an ended campaign's score provisional while its started tasks finish", async () => {
+    renderBoard(campaign({ status: "ended" }), [finished(0, 1), tile(1, { state: "running" })]);
+
+    expect(await screen.findByRole("region", { name: "Scoreboard" })).toHaveTextContent("provisional");
+    expect(screen.getByRole("region", { name: "Standings" })).toHaveTextContent("provisional");
+  });
+
+  it("says an ended campaign does not publish", async () => {
+    renderBoard(campaign({ status: "ended" }), [finished(0, 1)]);
+
+    expect(await screen.findByText(/It does not publish, and its scored trials stay public/)).toBeInTheDocument();
+  });
+
+  it("claims nothing about other run groups when their read fails", async () => {
+    renderBoard(campaign(), [finished(0, 1), finished(1, 1)], [], {
+      comparisonError: new Error("comparison unavailable"),
+    });
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("comparison unavailable");
+    expect(screen.queryByText(/No other run group covers/)).not.toBeInTheDocument();
+  });
+
+  it("shows no final standing from the open campaign's rows while the finish rereads them", async () => {
+    const { rerender, client } = renderBoard(campaign(), [finished(0, 1), finished(1, 1)], [run("other", 2, 0.5)]);
+    await screen.findByText("1st of 2 on these 2 tasks");
+    vi.mocked(campaignsApi.fetchCampaignComparison).mockReturnValue(new Promise(() => undefined));
+
+    zero.campaign = { status: "complete" };
+    rerender(
+      <QueryClientProvider client={client}>
+        <CampaignBoard campaignId={ID} duplicateOf={null} />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByRole("region", { name: "Final standing" })).not.toHaveTextContent("Final standing:");
+  });
+
+  it("rereads the ladder when a watched campaign finishes, so its final standing is current", async () => {
+    const { rerender, client } = renderBoard(campaign(), [finished(0, 0.5)]);
+    await waitFor(() => expect(campaignsApi.fetchCampaignComparison).toHaveBeenCalledTimes(1));
+
+    zero.campaign = { status: "complete" };
+    rerender(
+      <QueryClientProvider client={client}>
+        <CampaignBoard campaignId={ID} duplicateOf={null} />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => expect(campaignsApi.fetchCampaignComparison).toHaveBeenCalledTimes(2));
+  });
+
+  it("moves to the replica's status with no second read", async () => {
+    const stored = campaign();
+    zero.campaign = { campaignId: ID, status: "complete", taskTotal: 10, publishError: null };
+    renderBoard(stored, [finished(0, 1)]);
+
+    expect(await screen.findByRole("region", { name: "Final standing" })).toBeInTheDocument();
+    expect(campaignsApi.fetchCampaign).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("with no replica", () => {
+  it("shows the stored board, says live updates paused, and only a click rereads it", async () => {
+    zero.client = undefined;
+    const read = vi.spyOn(campaignsApi, "fetchCampaignTasks").mockResolvedValue([finished(0, 0.5)]);
+    const { client } = renderBoard(campaign(), []);
+    zero.tiles = undefined;
+
+    expect(await screen.findByText(/Live updates are paused/)).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("region", { name: "Scoreboard" })).toHaveTextContent("0.50"));
+    expect(read).toHaveBeenCalledTimes(1);
+    const query = client.getQueryCache().find({ queryKey: campaignKeys.tasks(identityStore.PRESETS.contributor.userId, ID) });
+    expect((query?.options as { refetchInterval?: unknown }).refetchInterval).toBeUndefined();
+
+    await userEvent.setup().click(screen.getByRole("button", { name: "Refresh" }));
+
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+  });
+
+  it("falls back the same way when the replica revokes this viewer", async () => {
+    const read = vi.spyOn(campaignsApi, "fetchCampaignTasks").mockResolvedValue([finished(0, 0.5)]);
+    renderBoard(campaign(), []);
+    zero.tiles = { zeroReadRevokedAt: 1 };
+
+    await screen.findByRole("region", { name: "Scoreboard" });
+    expect(read).toHaveBeenCalled();
+  });
+});
+
+describe("before the tiles arrive", () => {
+  it("reads the stored tiles while a connected replica delivers none", async () => {
+    vi.spyOn(campaignsApi, "fetchCampaignTasks").mockResolvedValue([finished(0, 0.5)]);
+    const { rerender, client } = renderBoard(campaign(), []);
+    zero.tiles = undefined;
+    rerender(
+      <QueryClientProvider client={client}>
+        <CampaignBoard campaignId={ID} duplicateOf={null} />
+      </QueryClientProvider>,
+    );
+
+    await screen.findByRole("group", { name: "Benchmark tasks" });
+    expect(document.querySelector("[data-ordinal]")).not.toBeNull();
+  });
+
+  it("draws no tile, so a taken task never reads as open", async () => {
+    vi.spyOn(campaignsApi, "fetchCampaignTasks").mockReturnValue(new Promise(() => undefined));
+    const { rerender, client } = renderBoard(campaign(), []);
+    await screen.findByRole("region", { name: "Scoreboard" });
+    zero.tiles = undefined;
+    rerender(
+      <QueryClientProvider client={client}>
+        <CampaignBoard campaignId={ID} duplicateOf={null} />
+      </QueryClientProvider>,
+    );
+
+    await screen.findByText("loading…");
+    expect(document.querySelector("[data-ordinal]")).toBeNull();
+    expect(screen.queryByRole("region", { name: "Join this campaign" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Scoreboard" })).not.toBeInTheDocument();
+  });
+
+  it("shows a failed tile read in place of an empty board", async () => {
+    vi.spyOn(campaignsApi, "fetchCampaignTasks").mockRejectedValue(new Error("tiles unavailable"));
+    const { rerender, client } = renderBoard(campaign(), []);
+    zero.tiles = undefined;
+    rerender(
+      <QueryClientProvider client={client}>
+        <CampaignBoard campaignId={ID} duplicateOf={null} />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("tiles unavailable");
+    expect(screen.queryByRole("region", { name: "Scoreboard" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Task grid" })).not.toBeInTheDocument();
+  });
+});
+
+describe("joining", () => {
+  it("closes the launcher without launching anything", async () => {
+    const launch = vi.spyOn(campaignsApi, "launchCampaignRange");
+    renderBoard(campaign(), []);
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole("button", { name: "Set up my run" }));
+    await user.click(screen.getByRole("button", { name: "Close" }));
+
+    expect(screen.getByRole("button", { name: "Set up my run" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Join campaign" })).not.toBeInTheDocument();
+    expect(launch).not.toHaveBeenCalled();
+  });
+
+  it("counts a single claimed task in the singular", async () => {
+    vi.spyOn(campaignsApi, "launchCampaignRange").mockResolvedValue({ campaignId: ID, claimed: 1 });
+    renderBoard(campaign(), []);
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole("button", { name: "Set up my run" }));
+    await user.click(screen.getByRole("button", { name: "Join campaign" }));
+
+    await screen.findByText("1 task claimed.");
+  });
+
+  it("says the name is public before anything launches, and starts on the next open tasks", async () => {
+    renderBoard(campaign(), [tile(0), tile(1)]);
+
+    const join = await screen.findByRole("region", { name: "Join this campaign" });
+    expect(join).toHaveTextContent("Your display name, these tasks' transcripts and their scores are public");
+    expect(screen.getByRole("spinbutton", { name: "From" })).toHaveValue(3);
+    expect(screen.getByRole("spinbutton", { name: "To" })).toHaveValue(10);
+    expect(screen.getByText("8 of 8 open")).toBeInTheDocument();
+  });
+
+  it("launches the open tasks of the range and says how many it claimed", async () => {
+    const launch = vi.spyOn(campaignsApi, "launchCampaignRange").mockResolvedValue({ campaignId: ID, claimed: 8 });
+    renderBoard(campaign(), [tile(0), tile(1)]);
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole("button", { name: "Set up my run" }));
+    expect(screen.getByText("launching 8 of 10")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Join campaign" }));
+
+    await screen.findByText("8 tasks claimed.");
+    expect(launch).toHaveBeenCalledWith({
+      target: { campaignId: ID },
+      fromOrdinal: 2,
+      toOrdinal: 9,
+      idempotencyKey: "key",
+      run: RUN,
+    });
+  });
+
+  it("ends a join at the range's last open task, which a retry after a refusal also reaches", async () => {
+    const launch = vi.spyOn(campaignsApi, "launchCampaignRange").mockResolvedValue({ campaignId: ID, claimed: 8 });
+    renderBoard(campaign(), [tile(8), tile(9)]);
+    const user = userEvent.setup();
+
+    fireEvent.change(await screen.findByRole("spinbutton", { name: "To" }), { target: { value: "10" } });
+    await user.click(screen.getByRole("button", { name: "Set up my run" }));
+    await user.click(screen.getByRole("button", { name: "Join campaign" }));
+
+    await waitFor(() => expect(launch).toHaveBeenCalled());
+    expect(launch.mock.calls[0]?.[0]).toMatchObject({ fromOrdinal: 0, toOrdinal: 7 });
+  });
+
+  it("holds the range and the form while a join is in flight", async () => {
+    vi.spyOn(campaignsApi, "launchCampaignRange").mockReturnValue(new Promise(() => undefined));
+    renderBoard(campaign(), [tile(0)]);
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole("button", { name: "Set up my run" }));
+    await user.click(screen.getByRole("button", { name: "Join campaign" }));
+
+    expect(screen.getByRole("spinbutton", { name: "To" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Close" })).toBeDisabled();
+    const before = (screen.getByRole("spinbutton", { name: "From" }) as HTMLInputElement).value;
+
+    fireEvent.click(tileAt(7), { detail: 1 });
+
+    expect(screen.getByRole("spinbutton", { name: "From" })).toHaveValue(Number(before));
+  });
+
+  it("says compute is metered and not charged before anyone joins", async () => {
+    renderBoard(campaign(), []);
+
+    const join = await screen.findByRole("region", { name: "Join this campaign" });
+
+    expect(join).toHaveTextContent("Compute is metered and not charged yet.");
+  });
+
+  it("rereads a stale board before spending, and launches nothing when the count moved", async () => {
+    zero.client = undefined;
+    const read = vi.spyOn(campaignsApi, "fetchCampaignTasks").mockResolvedValue([tile(3)]);
+    const launch = vi.spyOn(campaignsApi, "launchCampaignRange").mockResolvedValue({ campaignId: ID, claimed: 9 });
+    renderBoard(campaign(), []);
+    zero.tiles = undefined;
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole("button", { name: "Set up my run" }));
+    expect(screen.getByText("launching 9 of 10")).toBeInTheDocument();
+    read.mockResolvedValue([]);
+    await user.click(screen.getByRole("button", { name: "Join campaign" }));
+
+    await screen.findByText("launching 10 of 10");
+    expect(launch).not.toHaveBeenCalled();
+  });
+
+  it("launches from a stale board when the reread matches what the form showed", async () => {
+    zero.client = undefined;
+    vi.spyOn(campaignsApi, "fetchCampaignTasks").mockResolvedValue([tile(3)]);
+    const launch = vi.spyOn(campaignsApi, "launchCampaignRange").mockResolvedValue({ campaignId: ID, claimed: 9 });
+    renderBoard(campaign(), []);
+    zero.tiles = undefined;
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole("button", { name: "Set up my run" }));
+    await user.click(screen.getByRole("button", { name: "Join campaign" }));
+
+    await waitFor(() => expect(launch).toHaveBeenCalledTimes(1));
+  });
+
+  it("bounds a stale join by the reread, so a reopened last task is claimed", async () => {
+    zero.client = undefined;
+    const read = vi.spyOn(campaignsApi, "fetchCampaignTasks").mockResolvedValue([tile(9)]);
+    const launch = vi.spyOn(campaignsApi, "launchCampaignRange").mockResolvedValue({ campaignId: ID, claimed: 9 });
+    renderBoard(campaign(), []);
+    zero.tiles = undefined;
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole("button", { name: "Set up my run" }));
+    fireEvent.change(screen.getByRole("spinbutton", { name: "To" }), { target: { value: "10" } });
+    expect(screen.getByText("launching 9 of 10")).toBeInTheDocument();
+    read.mockResolvedValue([tile(3)]);
+    await user.click(screen.getByRole("button", { name: "Join campaign" }));
+
+    await waitFor(() => expect(launch).toHaveBeenCalledWith(expect.objectContaining({ toOrdinal: 9 })));
+  });
+
+  it("does not reread a live board before a join", async () => {
+    const read = vi.spyOn(campaignsApi, "fetchCampaignTasks");
+    vi.spyOn(campaignsApi, "launchCampaignRange").mockResolvedValue({ campaignId: ID, claimed: 8 });
+    renderBoard(campaign(), [tile(0), tile(1)]);
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole("button", { name: "Set up my run" }));
+    await user.click(screen.getByRole("button", { name: "Join campaign" }));
+
+    await screen.findByText("8 tasks claimed.");
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it("reloads the viewer's groups when a later piece is refused", async () => {
+    vi.spyOn(campaignsApi, "launchCampaignRange").mockRejectedValue(
+      new campaignsApi.CampaignRangeError("500 tasks claimed, then: refused", ID, 500),
+    );
+    renderBoard(campaign(), [tile(0)]);
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole("button", { name: "Set up my run" }));
+    const reads = vi.mocked(campaignsApi.fetchCampaign).mock.calls.length;
+    await user.click(screen.getByRole("button", { name: "Join campaign" }));
+
+    await waitFor(() => expect(campaignsApi.fetchCampaign).toHaveBeenCalledTimes(reads + 1));
+  });
+
+  it("refuses a range with nothing open", async () => {
+    renderBoard(campaign({ taskTotal: 2 }), [tile(0), tile(1)]);
+
+    expect(await screen.findByRole("button", { name: "Set up my run" })).toBeDisabled();
+  });
+
+  it("gives back the viewer's waiting tasks through their groups", async () => {
+    const cancel = vi.spyOn(runGroupsApi, "cancelRunGroup").mockResolvedValue({} as never);
+    renderBoard(campaign({ viewerGroupIds: ["g1", "g2"] }), [
+      tile(0),
+      tile(1, { state: "running" }),
+      tile(2, { contributorRef: "sam" }),
+    ]);
+
+    await screen.findByText(/You have 1 task that has not started/);
+    await userEvent.setup().click(screen.getByRole("button", { name: "Give them back" }));
+
+    await waitFor(() => expect(cancel).toHaveBeenCalledTimes(2));
+    expect(cancel.mock.calls.map((call) => call[0])).toEqual(["g1", "g2"]);
+  });
+
+  it("waits for every give-back and rereads the board when one is refused", async () => {
+    let finish: (value: never) => void = () => undefined;
+    vi.spyOn(runGroupsApi, "cancelRunGroup")
+      .mockRejectedValueOnce(new Error("refused"))
+      .mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
+    renderBoard(campaign({ viewerGroupIds: ["g1", "g2"] }), [tile(0)]);
+    const button = await screen.findByRole("button", { name: "Give them back" });
+    const reads = vi.mocked(campaignsApi.fetchCampaign).mock.calls.length;
+
+    await userEvent.setup().click(button);
+
+    expect(button).toBeDisabled();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    finish({} as never);
+    expect(await screen.findByRole("alert")).toHaveTextContent("refused");
+    await waitFor(() => expect(vi.mocked(campaignsApi.fetchCampaign).mock.calls.length).toBeGreaterThan(reads));
+  });
+});
+
+describe("losing access", () => {
+  /** Show the board, then take its replica reads away while it stays open. */
+  async function revokeBoard(nextRead: () => Promise<Campaign>) {
+    const { rerender, client } = renderBoard(campaign(), [finished(0, 1)]);
+    await screen.findByRole("region", { name: "Task grid" });
+    vi.mocked(campaignsApi.fetchCampaign).mockImplementation(nextRead);
+    await new Promise((settle) => setTimeout(settle, 5));
+    const revokedAt = Date.now();
+    zero.campaign = { zeroReadRevokedAt: revokedAt };
+    zero.tiles = { zeroReadRevokedAt: revokedAt };
+    rerender(
+      <QueryClientProvider client={client}>
+        <CampaignBoard campaignId={ID} duplicateOf={null} />
+      </QueryClientProvider>,
+    );
+  }
+
+  it("shows the refusal in place of the cached board when the reread is refused", async () => {
+    await revokeBoard(() => Promise.reject(new Error("gone")));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("gone");
+    expect(screen.queryByRole("region", { name: "Task grid" })).not.toBeInTheDocument();
+  });
+
+  it("hides the cached board until the reread lands", async () => {
+    await revokeBoard(() => new Promise(() => undefined));
+
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Task grid" })).not.toBeInTheDocument());
+  });
+
+  it("keeps the board when the reread still allows it", async () => {
+    vi.spyOn(campaignsApi, "fetchCampaignTasks").mockResolvedValue([finished(0, 1)]);
+    await revokeBoard(() => Promise.resolve(campaign()));
+
+    await waitFor(() => expect(campaignsApi.fetchCampaign).toHaveBeenCalledTimes(2));
+    expect(await screen.findByRole("region", { name: "Task grid" })).toBeInTheDocument();
+    expect(tileAt(0)).toHaveAttribute("title", expect.stringContaining("finished"));
+  });
+});
+
+describe("the rest of the board", () => {
+  it("shows a duplicate start how this campaign differs", async () => {
+    renderBoard(campaign(), [], [], { duplicateOf: ["reasoning_effort", "lane"] });
+
+    expect(await screen.findByText(/differs from what you picked on reasoning effort, lane/)).toBeInTheDocument();
+  });
+
+  it("says a duplicate start matched when nothing differs", async () => {
+    renderBoard(campaign(), [], [], { duplicateOf: [] });
+
+    expect(await screen.findByText(/Its setup matches what you picked/)).toBeInTheDocument();
+  });
+
+  it("notes other public trials of this setup", async () => {
+    renderBoard(campaign(), [], [], { outsideTrials: 12 });
+
+    expect(await screen.findByText(/12 other trials of this setup are already public/)).toBeInTheDocument();
+  });
+
+  it("lists the newest finished tasks first", async () => {
+    renderBoard(campaign(), [finished(0, 0.25), finished(1, 0.75, { contributorLabel: "Sam" })]);
+
+    const feed = await screen.findByRole("region", { name: "Live feed" });
+    const rows = within(feed).getAllByRole("listitem");
+    expect(rows[0]).toHaveTextContent("task-1Sam · 0.75");
+    expect(rows[1]).toHaveTextContent("task-0Ana · 0.25");
+  });
+
+  it("ends a campaign after a second click, for one who may", async () => {
+    const end = vi.spyOn(campaignsApi, "endCampaign").mockResolvedValue();
+    renderBoard(campaign({ viewerCanEnd: true }), []);
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole("button", { name: "End campaign" }));
+    expect(end).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "End for good" }));
+
+    await waitFor(() => expect(end).toHaveBeenCalledWith(ID));
+  });
+
+  it("offers no end to one who may not", async () => {
+    renderBoard(campaign(), []);
+
+    await screen.findByRole("region", { name: "Scoreboard" });
+    expect(screen.queryByRole("button", { name: "End campaign" })).not.toBeInTheDocument();
+  });
+});

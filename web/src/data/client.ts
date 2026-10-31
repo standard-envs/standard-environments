@@ -578,6 +578,8 @@ export const taskReadWireSchema = z.object({
   app_slugs: z.array(z.string()),
   /** Absent until the API reports a pre-run check (`RunReadinessRead`); an absent field leaves every task selectable, which is the intended default. */
   run_readiness: runReadinessWireSchema.nullish(),
+  /** The published benchmark a fork's lineage leads to; null on anything else. */
+  source_benchmark: z.string().min(1).nullish(),
   created_at: z.string().datetime({ offset: true }),
   superseded_by_task_id: z.string().uuid().nullable(),
 });
@@ -668,7 +670,8 @@ export function requestErrorDetail(
     | "Skill2Env"
     | "Skill overlay"
     | "Repository"
-    | "Grading retry",
+    | "Grading retry"
+    | "Campaign",
 ): string {
   if (!payload || typeof payload !== "object" || !("detail" in payload)) {
     return `${subject} request failed with HTTP ${status}`;

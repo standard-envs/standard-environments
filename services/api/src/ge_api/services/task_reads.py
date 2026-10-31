@@ -1,12 +1,19 @@
-"""Task API responses: taxonomy projection and run readiness, attached in batches."""
+"""Task API responses: taxonomy, run readiness and fork origin, attached in batches."""
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
-from ge_api.db.tables import Task, TaskTaxonomyAssignment, TaskTaxonomyRegistryTerm
+from ge_api.db.tables import (
+    CanonicalDatasetPublication,
+    CanonicalDatasetTask,
+    Task,
+    TaskTaxonomyAssignment,
+    TaskTaxonomyRegistryTerm,
+)
 from ge_api.schemas import TaskRead, TaskTaxonomyAssignmentRead
 from ge_api.services.run_admission import run_readiness
 from ge_core.task_taxonomy import TAXONOMY_REGISTRY, TaxonomyAxis
@@ -77,15 +84,91 @@ async def attach_run_readiness(
         read.run_readiness = readiness[read.task_id]
 
 
+def _nearest_names(
+    parent_of: Mapping[str, str | None], named: Mapping[str, str]
+) -> dict[str, str | None]:
+    """Each digest's nearest published name, each link read once; a loop gets none."""
+    nearest: dict[str, str | None] = dict(named)
+    for start in parent_of:
+        walked: list[str] = []
+        digest: str | None = start
+        while digest is not None and digest in parent_of and digest not in nearest:
+            nearest[digest] = None  # Met again on this walk, it is a loop.
+            walked.append(digest)
+            digest = parent_of[digest]
+        answer = nearest.get(digest) if digest else None
+        nearest.update(dict.fromkeys(walked, answer))
+    return nearest
+
+
+async def attach_source_benchmark(
+    session: AsyncSession, reads: Sequence[TaskRead]
+) -> None:
+    """Set each fork's `source_benchmark` to the nearest publication up its lineage, in
+    one query. A task in several takes the newest, as `current_publication_ids` does."""
+    parents = {read.forked_from_digest for read in reads if read.forked_from_digest}
+    if not parents:
+        return
+    ancestor = aliased(Task)
+    # A deleted middle fork ends the walk, so its descendants show no benchmark. That
+    # takes a fork of a fork and a delete; keeping the name would mean storing it.
+    lineage = (
+        sa.select(Task.digest, Task.task_id, Task.forked_from_digest)
+        .where(Task.digest.in_(parents))
+        .cte("fork_lineage", recursive=True)
+    )
+    # `union` reads each ancestor once: forks on one chain share the walk, and a chain
+    # that loops still ends, which a fork landing on a deleted fork's bytes can cause.
+    lineage = lineage.union(
+        sa.select(ancestor.digest, ancestor.task_id, ancestor.forked_from_digest).where(
+            ancestor.digest == lineage.c.forked_from_digest
+        )
+    )
+    # Every publication counts, not only the current one: a re-publish that drops a
+    # task leaves its forks' origin alone (11 forks held such a parent, 2026-10-31).
+    rows = await session.execute(
+        sa.select(
+            lineage.c.digest,
+            lineage.c.forked_from_digest,
+            CanonicalDatasetPublication.name,
+        )
+        .select_from(lineage)
+        .outerjoin(
+            CanonicalDatasetTask, CanonicalDatasetTask.task_id == lineage.c.task_id
+        )
+        .outerjoin(
+            CanonicalDatasetPublication,
+            CanonicalDatasetPublication.dataset_id == CanonicalDatasetTask.dataset_id,
+        )
+        .distinct(lineage.c.digest)
+        .order_by(
+            lineage.c.digest,
+            CanonicalDatasetPublication.created_at.desc().nulls_last(),
+            CanonicalDatasetPublication.dataset_id.desc(),
+        )
+    )
+    parent_of: dict[str, str | None] = {}
+    named: dict[str, str] = {}
+    for digest, parent, name in rows.tuples():
+        parent_of[digest] = parent
+        if name is not None:
+            named[digest] = name
+    nearest = _nearest_names(parent_of, named)
+    for read in reads:
+        if read.forked_from_digest is not None:
+            read.source_benchmark = nearest.get(read.forked_from_digest)
+
+
 async def task_reads(
     session: AsyncSession,
     tasks: Iterable[Task],
 ) -> list[TaskRead]:
-    """Serialize task rows with their controlled taxonomy and run readiness."""
+    """Serialize task rows with their taxonomy, run readiness and fork origin."""
     rows = list(tasks)
     reads = [TaskRead.model_validate(task) for task in rows]
     await attach_task_taxonomy(session, reads)
     await attach_run_readiness(session, rows, reads)
+    await attach_source_benchmark(session, reads)
     return reads
 
 
@@ -96,6 +179,7 @@ async def task_read(session: AsyncSession, task: Task) -> TaskRead:
 
 __all__ = [
     "attach_run_readiness",
+    "attach_source_benchmark",
     "attach_task_taxonomy",
     "task_read",
     "task_reads",

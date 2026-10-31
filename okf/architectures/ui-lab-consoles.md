@@ -79,7 +79,7 @@ The user interface of `general-environments` (`web/`) is built on Next.js (App R
 |  | Live Trajectory Streamer  |  | Dataset Imports (Settings, 117)        |  |
 |  | - Multi-agent SSE feed    |  | - Catalog snapshot sync                |  |
 |  | - Tool call inspections   |  | - Pipeline runs: start, cancel         |  |
-|  | - Real-time reward scoring|  | - /catalog, /review: route stubs       |  |
+|  | - Real-time reward scoring|  | - /review: route stub                  |  |
 |  +---------------------------+  +----------------------------------------+  |
 +-----------------------------------------------------------------------------+
 ```
@@ -104,7 +104,7 @@ Allows benchmark engineers to select certified software bases (e.g., Python 3.12
 The admin-audience "Dataset imports" section of Settings (`web/src/app/(app)/settings/dataset-imports.tsx`) publishes catalog datasets through the Temporal pipeline:
 - **Catalog snapshot**: "Sync catalog" reads the configured local catalog file and reports active and blocked counts and the catalog digest.
 - **Definitions and runs**: a paged definition table (readiness, source, blockers) starts a publication run, and a paged run table shows status and offers Cancel or Retry cancel.
-- **Route stubs**: `/catalog` and `/review` under `web/src/app/(app)/` are `RouteStub` pages that describe the intended surface; no console sits behind them, and the web has no private-MCP promotion control.
+- **Route stubs**: `/review` under `web/src/app/(app)/` is a `RouteStub` page that describes the intended surface; no console sits behind it, and the web has no private-MCP promotion control.
 
 ### 4. Streaming Trajectory Console (Tickets 137, 414)
 Provides real-time tool telemetry for active evaluation trials on every lane:
@@ -306,7 +306,7 @@ page offers Open on every member and Fork only where the viewer can write and th
 member read's `can_run` is true, so a View grantee sees no Fork. Each page still loads its
 own rows from its own route and owns its selection, cap, launcher and extra
 columns (the dataset page's graded-run toggle and metadata columns, the custom
-page's `#`, Runs and move/remove controls), so only the rendering is shared. The
+page's `#`, Benchmark, Runs and move/remove controls), so only the rendering is shared. The
 checkbox now sits inside the Task cell on both pages; the custom page's separate
 checkbox column is gone. A row whose task read carries `run_readiness` with
 `runnable: false` shows a "not runnable: <reason>" chip and a disabled checkbox

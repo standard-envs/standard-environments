@@ -1,0 +1,243 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { useState, type ReactNode } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import * as campaignsApi from "@/data/campaigns-client";
+import { TEST_TAXONOMY } from "@/data/custom-benchmarks.test-support";
+import * as customBenchmarksApi from "@/data/custom-benchmarks-client";
+import * as datasetApi from "@/data/dataset-client";
+import type { DatasetSummary } from "@/data/dataset-client";
+import * as identityStore from "@/lib/identity-store";
+
+import { CampaignStart } from "./campaign-start";
+import BenchmarksPage from "./page";
+
+const push = vi.hoisted(() => vi.fn());
+const RUN = { agents: ["codex"], nAttempts: 1, sandbox: "docker" };
+
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }));
+vi.mock("@/app/(app)/runs/benchmark-run-launcher", () => ({
+  BenchmarkRunLauncher: ({ campaign, selectedTaskCount, totalTaskCount, onLaunchingChange }: { campaign: { action: string; notice: ReactNode; submit: (run: unknown, key: string) => Promise<void> }; selectedTaskCount: number; totalTaskCount: number; onLaunchingChange: (launching: boolean) => void }) => (
+    <div>
+      <p>launching {selectedTaskCount} of {totalTaskCount}</p>
+      <p>{campaign.notice}</p>
+      <button
+        type="button"
+        onClick={() => {
+          onLaunchingChange(true);
+          void campaign.submit(RUN, "key").catch(() => undefined).finally(() => onLaunchingChange(false));
+        }}
+      >
+        {campaign.action}
+      </button>
+    </div>
+  ),
+}));
+
+const APEX: DatasetSummary = {
+  id: "22222222-2222-4222-8222-222222222222",
+  org: "mercor",
+  name: "apex-agents",
+  version: "1",
+  taskCount: 63,
+  scoredRunCount: 4,
+  licenseExpression: null,
+  sourceRevision: null,
+  description: null,
+  sourcePublishedAt: null,
+  derived: false,
+};
+
+/** A wrapper with a fresh query client. */
+function Wrapper({ children }: { children: ReactNode }) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+  return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+}
+
+/** The form with the in-flight state its screen holds. */
+function StartForm({
+  initialDatasetId,
+  benchmarks = [APEX],
+}: {
+  initialDatasetId: string;
+  benchmarks?: readonly DatasetSummary[];
+}) {
+  const [launching, setLaunching] = useState(false);
+  return (
+    <CampaignStart
+      benchmarks={benchmarks}
+      devUserId="dev-contributor"
+      initialDatasetId={initialDatasetId}
+      onClose={() => undefined}
+      launching={launching}
+      onLaunchingChange={setLaunching}
+    />
+  );
+}
+
+/** Render the form opened on Apex. */
+function renderStart(initialDatasetId = APEX.id) {
+  return render(<StartForm initialDatasetId={initialDatasetId} />, { wrapper: Wrapper });
+}
+
+beforeEach(() => {
+  identityStore.setIdentity(identityStore.PRESETS.contributor);
+  push.mockClear();
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+  window.history.replaceState(null, "", "/");
+});
+
+describe("CampaignStart", () => {
+  it("starts on the first ten tasks, as a join does, and lands on the new board", async () => {
+    const launch = vi.spyOn(campaignsApi, "launchCampaignRange").mockResolvedValue({ campaignId: "c1", claimed: 63 });
+    renderStart();
+
+    expect(screen.getByText("10 of 10 open")).toBeInTheDocument();
+    await userEvent.setup().click(screen.getByRole("button", { name: "Start campaign" }));
+
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/campaigns/c1"));
+    expect(launch).toHaveBeenCalledWith({
+      target: { datasetId: APEX.id },
+      fromOrdinal: 0,
+      toOrdinal: 9,
+      idempotencyKey: "key",
+      run: RUN,
+    });
+  });
+
+  it("launches only the range the starter picked", async () => {
+    const launch = vi.spyOn(campaignsApi, "launchCampaignRange").mockResolvedValue({ campaignId: "c1", claimed: 10 });
+    renderStart();
+    const user = userEvent.setup();
+
+    await user.click(screen.getByRole("button", { name: "Next 50 open" }));
+    expect(screen.getByText("launching 50 of 63")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Start campaign" }));
+
+    await waitFor(() => expect(launch).toHaveBeenCalled());
+    expect(launch.mock.calls[0]?.[0]).toMatchObject({ fromOrdinal: 0, toOrdinal: 49 });
+  });
+
+  it("lands a duplicate on the open campaign, carrying what differs", async () => {
+    vi.spyOn(campaignsApi, "launchCampaignRange").mockRejectedValue(
+      new campaignsApi.CampaignDuplicateError("already open", "c2", ["reasoning_effort"]),
+    );
+    renderStart();
+
+    await userEvent.setup().click(screen.getByRole("button", { name: "Start campaign" }));
+
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/campaigns/c2?duplicate=reasoning_effort"));
+  });
+
+  it("says how far a start got and why it stopped, and links its board", async () => {
+    vi.spyOn(campaignsApi, "launchCampaignRange").mockRejectedValue(
+      new campaignsApi.CampaignRangeError("500 tasks claimed, then: refused", "c3", 500),
+    );
+    renderStart();
+
+    await userEvent.setup().click(screen.getByRole("button", { name: "Start campaign" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("500 tasks claimed, then: refused");
+    expect(screen.getByRole("link", { name: "Open the campaign" })).toHaveAttribute("href", "/campaigns/c3");
+    expect(push).not.toHaveBeenCalled();
+  });
+
+  it("keeps the picked benchmark and its launcher when a filter drops it from the list", async () => {
+    const { rerender } = renderStart();
+    expect(screen.getByText("launching 10 of 63")).toBeInTheDocument();
+
+    rerender(<StartForm initialDatasetId={APEX.id} benchmarks={[]} />);
+
+    expect(screen.getByText("launching 10 of 63")).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Benchmark" })).toHaveValue(APEX.id);
+  });
+
+  it("holds the launch when a filter drops its benchmark while it is in flight", async () => {
+    vi.spyOn(campaignsApi, "launchCampaignRange").mockReturnValue(new Promise(() => undefined));
+    const { rerender } = renderStart();
+    await userEvent.setup().click(screen.getByRole("button", { name: "Start campaign" }));
+
+    rerender(<StartForm initialDatasetId={APEX.id} benchmarks={[]} />);
+
+    expect(screen.getByRole("button", { name: "Start campaign" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Close" })).toBeDisabled();
+  });
+
+  it("holds the benchmark, the range and Close while a start is in flight", async () => {
+    vi.spyOn(campaignsApi, "launchCampaignRange").mockReturnValue(new Promise(() => undefined));
+    renderStart();
+
+    await userEvent.setup().click(screen.getByRole("button", { name: "Start campaign" }));
+
+    expect(screen.getByRole("combobox", { name: "Benchmark" })).toBeDisabled();
+    expect(screen.getByRole("spinbutton", { name: "To" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Close" })).toBeDisabled();
+  });
+
+  it("states the name rule before anything launches", () => {
+    renderStart();
+
+    expect(screen.getByText(/Your display name, these tasks' transcripts and their scores are public/)).toBeInTheDocument();
+  });
+
+  it("asks for a benchmark before offering a launch", async () => {
+    renderStart("");
+
+    expect(screen.queryByRole("button", { name: "Start campaign" })).not.toBeInTheDocument();
+    await userEvent.setup().selectOptions(screen.getByRole("combobox", { name: "Benchmark" }), APEX.id);
+
+    expect(screen.getByRole("button", { name: "Start campaign" })).toBeInTheDocument();
+  });
+});
+
+describe("the Benchmarks screen", () => {
+  beforeEach(() => {
+    vi.spyOn(datasetApi, "fetchDatasetFacets").mockResolvedValue({ domains: [], capabilities: [], categories: [] } as never);
+    vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarks").mockResolvedValue([]);
+    vi.spyOn(customBenchmarksApi, "fetchTaxonomyRegistry").mockResolvedValue(TEST_TAXONOMY);
+    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue({ items: [APEX], total: 1 });
+  });
+
+  it("opens the form from its button", async () => {
+    render(<BenchmarksPage />, { wrapper: Wrapper });
+    await screen.findByText("apex-agents", { exact: false });
+
+    await userEvent.setup().click(screen.getAllByRole("button", { name: "Start A Campaign" })[0]!);
+
+    expect(await screen.findByRole("region", { name: "Start A Campaign" })).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Benchmark" })).toHaveValue("");
+  });
+
+  it("prefills the benchmark from its card", async () => {
+    render(<BenchmarksPage />, { wrapper: Wrapper });
+    await screen.findByText("apex-agents", { exact: false });
+
+    await userEvent.setup().click(screen.getAllByRole("button", { name: "Start A Campaign" })[1]!);
+
+    expect(await screen.findByRole("combobox", { name: "Benchmark" })).toHaveValue(APEX.id);
+  });
+
+  it("holds every card's start while a start is in flight, so the form cannot remount", async () => {
+    vi.spyOn(campaignsApi, "launchCampaignRange").mockReturnValue(new Promise(() => undefined));
+    render(<BenchmarksPage />, { wrapper: Wrapper });
+    await screen.findByText("apex-agents", { exact: false });
+    const user = userEvent.setup();
+
+    await user.click(screen.getAllByRole("button", { name: "Start A Campaign" })[1]!);
+    await user.click(await screen.findByRole("button", { name: "Start campaign" }));
+
+    expect(screen.getByRole("button", { name: "Start A Campaign" })).toBeDisabled();
+  });
+
+  it("opens straight on the form from the Campaigns tab's link", async () => {
+    window.history.replaceState(null, "", "/benchmarks?campaign=start");
+
+    render(<BenchmarksPage />, { wrapper: Wrapper });
+
+    expect(await screen.findByRole("region", { name: "Start A Campaign" })).toBeInTheDocument();
+  });
+});

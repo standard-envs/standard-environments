@@ -26479,6 +26479,17 @@
           "run_readiness": {
             "$ref": "#/components/schemas/RunReadinessRead"
           },
+          "source_benchmark": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Benchmark"
+          },
           "state": {
             "$ref": "#/components/schemas/ReviewState"
           },
@@ -26973,6 +26984,17 @@
           },
           "run_readiness": {
             "$ref": "#/components/schemas/RunReadinessRead"
+          },
+          "source_benchmark": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Benchmark"
           },
           "state": {
             "$ref": "#/components/schemas/ReviewState"
@@ -37672,7 +37694,7 @@
     "/datasets/{dataset_id}/leaderboard/groups": {
       "get": {
         "description": "The dataset's public groups and this viewer's own custom groups, with choices.",
-        "operationId": "readLeaderboardGroups",
+        "operationId": "readDatasetLeaderboardGroups",
         "parameters": [
           {
             "in": "path",
@@ -37707,7 +37729,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Read Leaderboard Groups",
+        "summary": "Read Dataset Leaderboard Groups",
         "tags": [
           "datasets"
         ]
@@ -37768,7 +37790,7 @@
     "/datasets/{dataset_id}/leaderboard/groups/preview": {
       "post": {
         "description": "Score an unsaved group over its kind's pool without saving it.",
-        "operationId": "previewLeaderboardGroup",
+        "operationId": "previewDatasetLeaderboardGroup",
         "parameters": [
           {
             "in": "path",
@@ -37813,7 +37835,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Preview Leaderboard Group",
+        "summary": "Preview Dataset Leaderboard Group",
         "tags": [
           "datasets"
         ]

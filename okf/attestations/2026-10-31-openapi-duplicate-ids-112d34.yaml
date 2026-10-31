@@ -1,0 +1,42 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/openapi-duplicate-ids"
+  at: "2026-10-31T17:20:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because openapi.json or routers/datasets.py changed. Searched each body for read_leaderboard_groups, preview_leaderboard_group and their operation ids and found none; the routes' paths and behavior do not change. These notes were not re-read."
+  details: "Two dataset route handlers renamed so their OpenAPI operation ids are unique."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/openapi-duplicate-ids"
+  at: "2026-10-31T17:20:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because openapi.json or routers/datasets.py changed. Searched each body for read_leaderboard_groups, preview_leaderboard_group and their operation ids and found none; the routes' paths and behavior do not change. These notes were not re-read."
+  details: "Two dataset route handlers renamed so their OpenAPI operation ids are unique."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/openapi-duplicate-ids"
+  at: "2026-10-31T17:20:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because openapi.json or routers/datasets.py changed. Searched each body for read_leaderboard_groups, preview_leaderboard_group and their operation ids and found none; the routes' paths and behavior do not change. These notes were not re-read."
+  details: "Two dataset route handlers renamed so their OpenAPI operation ids are unique."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/openapi-duplicate-ids"
+  at: "2026-10-31T17:20:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because openapi.json or routers/datasets.py changed. Searched each body for read_leaderboard_groups, preview_leaderboard_group and their operation ids and found none; the routes' paths and behavior do not change. These notes were not re-read."
+  details: "Two dataset route handlers renamed so their OpenAPI operation ids are unique."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/openapi-duplicate-ids"
+  at: "2026-10-31T17:20:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because openapi.json or routers/datasets.py changed. Searched each body for read_leaderboard_groups, preview_leaderboard_group and their operation ids and found none; the routes' paths and behavior do not change. These notes were not re-read."
+  details: "Two dataset route handlers renamed so their OpenAPI operation ids are unique."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/openapi-duplicate-ids"
+  at: "2026-10-31T17:20:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because openapi.json or routers/datasets.py changed. Searched each body for read_leaderboard_groups, preview_leaderboard_group and their operation ids and found none; the routes' paths and behavior do not change. These notes were not re-read."
+  details: "Two dataset route handlers renamed so their OpenAPI operation ids are unique."

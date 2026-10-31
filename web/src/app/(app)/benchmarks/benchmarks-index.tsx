@@ -9,7 +9,7 @@ import { configurationModelLabel } from "@/lib/self-hosted";
 import { retainedCostLabel } from "@/lib/retained-metrics";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 
 import { FourRowScroll } from "@/components/four-row-scroll";
 import { AnalyzeButton } from "@/components/analyze-control";
@@ -41,6 +41,7 @@ import {
   useDatasets,
 } from "@/data/hooks";
 import { useSpendLimit } from "@/data/spend-limit-hooks";
+import { prettyBenchmarkName } from "@/lib/benchmark-name";
 import { capabilitiesFor, useIdentity } from "@/lib/identity";
 import { spendLimitPlaceholder, spendLimitRefusal } from "@/lib/spend-limit";
 import { formatSeconds, formatViewerDate } from "@/lib/utils";
@@ -48,6 +49,14 @@ import { formatSeconds, formatViewerDate } from "@/lib/utils";
 import { BenchmarkFilters, useBenchmarkFilters } from "./benchmark-filters";
 import { frozenSuffix, judgesText, optionsText } from "@/lib/leaderboard-format";
 import { ScoresStatus } from "@/components/scores-status";
+
+import { CampaignStart } from "./campaign-start";
+
+/** No subscription: the address is read once, when the page opens. */
+const noSubscription = () => () => undefined;
+
+/** Whether the page was opened to start a campaign, as the Campaigns tab links it. */
+const startLinked = () => new URLSearchParams(window.location.search).get("campaign") === "start";
 
 /**
  * Benchmarks — the front door of the hierarchy. One card per BENCHMARK.
@@ -70,6 +79,12 @@ export function BenchmarksIndex() {
   const filtered = Boolean(filters.q || filters.domain?.length || filters.capability?.length || filters.category);
   const rows = benchmarks.data?.items;
   const derived = rows?.some((row) => row.derived) ?? false;
+  const startable = useMemo(() => rows?.filter((row) => !row.derived && row.id !== DERIVED_CORPUS_ID) ?? [], [rows]);
+  const linkedStart = useSyncExternalStore(noSubscription, startLinked, () => false);
+  const [startFor, setStartFor] = useState<string | null>(null);
+  const [startClosed, setStartClosed] = useState(false);
+  const [startLaunching, setStartLaunching] = useState(false);
+  const startOpen = startFor !== null || (linkedStart && !startClosed);
 
   return (
     <div className="h-full overflow-y-auto">
@@ -90,6 +105,25 @@ export function BenchmarksIndex() {
           every run recorded against it.
         </p>
 
+        {startOpen ? (
+          <CampaignStart
+            key={startFor}
+            benchmarks={startable}
+            devUserId={identity.userId}
+            initialDatasetId={startFor ?? ""}
+            launching={startLaunching}
+            onLaunchingChange={setStartLaunching}
+            onClose={() => {
+              setStartFor(null);
+              setStartClosed(true);
+            }}
+          />
+        ) : (
+          <p className="mt-3">
+            <Button type="button" variant="primary" onClick={() => setStartFor("")}>Start A Campaign</Button>
+          </p>
+        )}
+
         <BenchmarkFilters filters={filters} update={update} facets={facets.data} facetsLoading={facets.isPending} />
         {facets.error ? <p role="alert" className="mt-3 text-xs text-err">Domain and capability options could not be loaded. <button type="button" className="underline" onClick={() => void facets.refetch()}>Retry</button></p> : null}
 
@@ -107,7 +141,12 @@ export function BenchmarksIndex() {
         ) : (
           <div className="mt-5 flex flex-col gap-3">
             {rows.map((benchmark) => (
-              <BenchmarkCard key={benchmark.id} benchmark={benchmark} />
+              <BenchmarkCard
+                key={benchmark.id}
+                benchmark={benchmark}
+                onStartCampaign={setStartFor}
+                startHeld={startLaunching}
+              />
             ))}
           </div>
         )}
@@ -122,39 +161,6 @@ export function BenchmarksIndex() {
       </div>
     </div>
   );
-}
-
-/**
- * The live wire already qualifies `name` with its own org prefix — e.g.
- * `org: "gair"`, `name: "gair/agencybench"` — so the pretty name is derived
- * from the basename after the last `/`, never the whole qualified string
- * (which would title-case to something like "Gair/agencybench").
- *
- * "apex-agents/apex-agents" -> "Apex Agents". AgencyBench also keeps its
- * product spelling when an older publication identifies its edition as `lite`.
- */
-function prettyBenchmarkName(benchmark: DatasetSummary): string {
-  const { name } = benchmark;
-  const basename = name.includes("/") ? name.slice(name.lastIndexOf("/") + 1) : name;
-  if (
-    benchmark.org.toLowerCase() === "gair" &&
-    ["agencybench", "lite"].includes(basename.toLowerCase())
-  ) {
-    return "AgencyBench";
-  }
-  const displaySlug =
-    basename.toLowerCase() === "lite" && name.includes("/")
-      ? `${benchmark.org}-${basename}`
-      : basename;
-  const words = displaySlug.split(/[-_]+/).filter(Boolean);
-  if (words.length === 0) return basename;
-  return words
-    .map((word) =>
-      word.toLowerCase() === "aa"
-        ? "AA"
-        : word[0]!.toUpperCase() + word.slice(1),
-    )
-    .join(" ");
 }
 
 /**
@@ -180,7 +186,16 @@ export function publishedLine(value: string, timeZone?: string): string {
   }).format(date)}`;
 }
 
-function BenchmarkCard({ benchmark }: { benchmark: DatasetSummary }) {
+/** One benchmark's card: its summary, Start A Campaign unless it is derived, and its leaderboard. */
+function BenchmarkCard({
+  benchmark,
+  onStartCampaign,
+  startHeld,
+}: {
+  benchmark: DatasetSummary;
+  onStartCampaign: (datasetId: string) => void;
+  startHeld: boolean;
+}) {
   const license = knownLicense(benchmark.licenseExpression);
   const [showLeaderboard, setShowLeaderboard] = useState(false);
   return (
@@ -227,6 +242,16 @@ function BenchmarkCard({ benchmark }: { benchmark: DatasetSummary }) {
       </Link>
       {benchmark.id !== DERIVED_CORPUS_ID ? (
         <>
+          {benchmark.derived ? null : (
+            <button
+              type="button"
+              className="w-full border-t border-border-soft px-6 py-2 text-left font-mono text-[11px] font-medium text-muted hover:bg-elev"
+              disabled={startHeld}
+              onClick={() => onStartCampaign(benchmark.id)}
+            >
+              Start A Campaign
+            </button>
+          )}
           <button
             type="button"
             className="w-full border-t border-border-soft px-6 py-2 text-left font-mono text-[11px] font-medium text-accent hover:bg-elev"

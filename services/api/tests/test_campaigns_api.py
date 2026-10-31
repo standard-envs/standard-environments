@@ -37,6 +37,7 @@ from ge_api.db.tables import (
 )
 from ge_api.routers import campaigns as campaigns_router
 from ge_api.schemas import RunGroupLaunchRequest
+from ge_api.services import campaigns as campaigns_service
 from ge_api.services.campaigns import (
     CampaignRefused,
     _claim,
@@ -586,6 +587,70 @@ async def test_a_start_and_a_join_reach_the_counts_in_their_own_commit(
     assert await counts() == (5, 2)
 
 
+async def _race_campaign(
+    sessions: async_sessionmaker, people: list[Principal], seed: str
+) -> tuple[UUID, UUID]:
+    """A committed five-task campaign for two real connections to race over."""
+    async with sessions() as session:
+        session.add_all([User(user_id=p.user_id, role=p.role) for p in people])
+        await session.execute(
+            insert(User)
+            .values(user_id=CURATOR, role=Role.ADMIN)
+            .on_conflict_do_nothing()
+        )
+        await session.execute(
+            insert(Contributor)
+            .values(user_id=CURATOR, handle=CURATOR, status=ContributorStatus.ACTIVE)
+            .on_conflict_do_nothing()
+        )
+        dataset_id = await _publication(
+            session, name=f"race-{seed}", seed=seed, task_count=5
+        )
+        for ordinal in range(5):
+            await _member(session, dataset_id, ordinal=ordinal, seed=seed)
+        # A real commit runs the deferred app binding check; these name no app.
+        await session.execute(
+            sa.update(CanonicalDatasetTask)
+            .where(CanonicalDatasetTask.dataset_id == dataset_id)
+            .values(app_identities=[])
+        )
+        campaign = Campaign(
+            dataset_id=dataset_id,
+            started_by=people[0].user_id,
+            status="open",
+            setup={},
+            harness="codex",
+            harness_version="0.156.1",
+            provider="openai",
+            model="gpt-5.4-mini",
+            task_total=5,
+        )
+        session.add(campaign)
+        await session.flush()
+        campaign_id = campaign.campaign_id
+        await session.commit()
+    return campaign_id, dataset_id
+
+
+def _race_join(
+    campaign_id: UUID, dataset_id: UUID, key: str, first: int, last: int
+) -> _Join:
+    """One range of a racing campaign under its own key."""
+    return _Join(
+        campaign_id=campaign_id,
+        dataset_id=dataset_id,
+        task_total=5,
+        key=key,
+        from_ordinal=first,
+        to_ordinal=last,
+        harness="codex",
+        version="0.156.1",
+        provider="openai",
+        model="gpt-5.4-mini",
+        run=None,  # type: ignore[arg-type]
+    )
+
+
 async def test_two_joins_over_one_range_never_share_a_task(race_database) -> None:
     """Two real connections: the second waits on the first's claim, then takes only
     what stayed open, so no task lands with both."""
@@ -597,62 +662,11 @@ async def test_two_joins_over_one_range_never_share_a_task(race_database) -> Non
         for name in ("first", "second")
     ]
     try:
-        async with sessions() as session:
-            session.add_all([User(user_id=p.user_id, role=p.role) for p in people])
-            await session.execute(
-                insert(User)
-                .values(user_id=CURATOR, role=Role.ADMIN)
-                .on_conflict_do_nothing()
-            )
-            await session.execute(
-                insert(Contributor)
-                .values(
-                    user_id=CURATOR, handle=CURATOR, status=ContributorStatus.ACTIVE
-                )
-                .on_conflict_do_nothing()
-            )
-            dataset_id = await _publication(
-                session, name=f"race-{seed}", seed=seed, task_count=5
-            )
-            for ordinal in range(5):
-                await _member(session, dataset_id, ordinal=ordinal, seed=seed)
-            # A real commit runs the deferred app binding check; these name no app.
-            await session.execute(
-                sa.update(CanonicalDatasetTask)
-                .where(CanonicalDatasetTask.dataset_id == dataset_id)
-                .values(app_identities=[])
-            )
-            campaign = Campaign(
-                dataset_id=dataset_id,
-                started_by=people[0].user_id,
-                status="open",
-                setup={},
-                harness="codex",
-                harness_version="0.156.1",
-                provider="openai",
-                model="gpt-5.4-mini",
-                task_total=5,
-            )
-            session.add(campaign)
-            await session.flush()
-            campaign_id = campaign.campaign_id
-            await session.commit()
+        campaign_id, dataset_id = await _race_campaign(sessions, people, seed)
 
         def join(key: str, first: int, last: int) -> _Join:
             """One range of this campaign under its own key."""
-            return _Join(
-                campaign_id=campaign_id,
-                dataset_id=dataset_id,
-                task_total=5,
-                key=key,
-                from_ordinal=first,
-                to_ordinal=last,
-                harness="codex",
-                version="0.156.1",
-                provider="openai",
-                model="gpt-5.4-mini",
-                run=None,  # type: ignore[arg-type]
-            )
+            return _race_join(campaign_id, dataset_id, key, first, last)
 
         async def overlapping() -> list[tuple[UUID, int]]:
             """The second join, in its own transaction, over the first's tail."""
@@ -689,6 +703,46 @@ async def test_two_joins_over_one_range_never_share_a_task(race_database) -> Non
             3: people[1].user_id,
             4: people[1].user_id,
         }
+    finally:
+        await engine.dispose()
+
+
+async def test_a_join_that_loses_its_rows_claims_the_next_open_ones(
+    race_database, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rows an overlapping join held are lost only after the second has picked them, so
+    it looks again: a short claim always means the range has nothing left."""
+    monkeypatch.setattr(campaigns_service, "RUN_GROUP_SUBSET_LIMIT", 2)
+    engine = create_async_engine(race_database, poolclass=sa.pool.NullPool)
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    seed = uuid4().hex
+    people = [
+        Principal(user_id=f"race-{seed}-{name}", role=Role.CONTRIBUTOR)
+        for name in ("first", "second")
+    ]
+    try:
+        campaign_id, dataset_id = await _race_campaign(sessions, people, seed)
+
+        async def overlapping() -> list[tuple[UUID, int]]:
+            """The second join, over the tasks the first still holds uncommitted."""
+            async with sessions() as session:
+                claim = _race_join(campaign_id, dataset_id, "second", 0, 4)
+                taken = await _claim(session, claim, people[1])
+                await session.commit()
+                return taken
+
+        async with sessions() as session:
+            first = _race_join(campaign_id, dataset_id, "first", 0, 1)
+            mine = await _claim(session, first, people[0])
+            waiting = asyncio.create_task(overlapping())
+            await asyncio.sleep(0.5)
+            assert not waiting.done()
+            await session.commit()
+
+        theirs = await asyncio.wait_for(waiting, timeout=10)
+
+        assert [ordinal for _, ordinal in mine] == [0, 1]
+        assert [ordinal for _, ordinal in theirs] == [2, 3]
     finally:
         await engine.dispose()
 

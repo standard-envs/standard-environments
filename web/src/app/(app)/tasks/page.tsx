@@ -17,6 +17,7 @@ import {
 import { repoImportKeys, useFreeRepoSets } from "@/components/repo-imports";
 import { Skill2EnvSection } from "@/components/skill2env-section";
 import {
+  benchmarkColumn,
   capabilityColumn,
   domainColumn,
   isSelectable,
@@ -606,7 +607,7 @@ function IdentityTasksPage({
             <TaskSetTable
               rows={forks.data.items.map((task) => ({ task }))}
               selection={selectionFor(forks.data.items, "Select this page of forks")}
-              columns={[domainColumn(), capabilityColumn(), updatedColumn()]}
+              columns={[benchmarkColumn(), domainColumn(), capabilityColumn(), updatedColumn()]}
               actions={({ task }) => (
                 <span className="flex items-center gap-1.5">
                   <TaskRowActions task={task} canFork={false} onFork={() => undefined} />
