@@ -35,6 +35,7 @@ def _provisioned_namespace() -> str:
 
 
 def test_temporal_clients_use_the_provisioned_namespace_and_their_own_pair() -> None:
+    """Each Temporal client uses the provisioned namespace and its own pair."""
     services = _services()
     for name, pair in (
         ("api", "main-api"),

@@ -2192,6 +2192,8 @@ async def test_missing_success_result_is_bounded_without_relaunch(
 async def test_tick_attempts_a_deferred_cancellation_only_once(
     session, users, worker_settings
 ) -> None:
+    """A run whose ingest fails spends one attempt and is not launched again."""
+
     class CompletedRunner(FakeRunner):
         async def runtime_state(self, job_id: UUID) -> RuntimeState:
             return RuntimeState.INACTIVE
@@ -5085,6 +5087,7 @@ async def test_a_rollback_inside_one_poll_does_not_break_the_rest_of_the_tick(
     real_poll = service.poll
 
     async def poll_with_a_rollback(poll_session, job, *, finish=True):
+        """Roll back the first job's poll; pass the others to the real one."""
         job_id = job.job_id  # read before the rollback, as production does
         polled.append(job_id)
         if job_id == first_id:

@@ -83,6 +83,7 @@ class JobWorkflow:
 
     @workflow.run
     async def run(self, request: JobInput) -> str:
+        """Walk one job through its phases until its row is finished."""
         step = JobStep(
             job_id=request.job_id, run_id=workflow.info().first_execution_run_id
         )

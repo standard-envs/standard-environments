@@ -22,6 +22,8 @@ from ge_core.plugins.registry import task_creation_plugins
 
 
 class WorkerSettings(BaseSettings):
+    """Worker process settings, read from `GE_WORKER_*` variables and `.env`."""
+
     model_config = SettingsConfigDict(
         env_prefix="GE_WORKER_",
         env_file=".env",

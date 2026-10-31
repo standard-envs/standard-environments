@@ -36,6 +36,7 @@ class FakeRow:
     """One `job_submissions` row, moved the way each real step moves it."""
 
     def __init__(self, phase: Phase, *, owner: str | None = None) -> None:
+        """Start the row at *phase* with nothing recorded."""
         self.phase = phase
         self.not_before: datetime | None = None
         self.owner = owner
@@ -68,6 +69,7 @@ class FakeRow:
 
     @activity.defn(name="job_state")
     async def state(self, step: JobStep) -> JobState:
+        """Return the row's phase, due time and finish queue."""
         return JobState(self.phase, self.not_before, self.finish_queue)
 
     async def _wake(self) -> None:
@@ -144,12 +146,14 @@ class FakeRow:
 
     @activity.defn(name="job_terminalize")
     async def terminalize(self, step: JobStep) -> None:
+        """Record the queue this ran on, and end the row once it is unstuck."""
         self.finished_on.append(activity.info().task_queue)
         if self._record("terminalize"):
             self.phase = Phase.DONE
 
     @activity.defn(name="job_cancel")
     async def cancel(self, step: JobStep) -> None:
+        """Record the queue this ran on and end the row."""
         self.finished_on.append(activity.info().task_queue)
         self.calls.append("cancel")
         self.phase = Phase.DONE

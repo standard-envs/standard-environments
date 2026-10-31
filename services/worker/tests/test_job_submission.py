@@ -6258,6 +6258,7 @@ class CollectCountingRunner(FakeRunner):
     """A fake runner that records which jobs reached ingest."""
 
     def __init__(self, result: dict[str, Any] | None = None) -> None:
+        """Start with no job collected."""
         super().__init__(result)
         self.collected: list[UUID] = []
 

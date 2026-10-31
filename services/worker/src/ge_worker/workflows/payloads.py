@@ -26,6 +26,8 @@ class Phase(StrEnum):
 
 @dataclass(frozen=True)
 class JobState:
+    """What `job_state` read from the row: the phase to run next and when."""
+
     phase: Phase
     not_before: datetime | None = None
     #: Where `job_terminalize` runs; None keeps it on the workflow's queue.
