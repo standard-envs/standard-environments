@@ -224,6 +224,7 @@ async def test_a_holder_gone_by_the_lookup_is_a_refusal_not_a_crash(
             model="gpt-5.4-mini",
             harness="codex",
             version="0.155.0",
+            effort=None,
             task_total=1,
         )
 
@@ -255,6 +256,54 @@ async def test_a_start_meeting_one_still_starting_is_told_to_retry(
 
     assert second.status_code == 409, second.text
     assert "try again" in second.json()["detail"]
+
+
+@pytest.mark.parametrize("field", ["credential_id", "judge_credential_id"])
+async def test_an_unknown_credential_is_refused_before_anything_is_written(
+    client, session, users, fake_catalogs, monkeypatch, field
+) -> None:
+    """A launch would refuse it too, but only after the claims had committed."""
+    dataset_id, run = await _bench(client, session, fake_catalogs)
+    launch = campaigns_router.submit_group
+    launched = []
+
+    async def recorded(*args, **kwargs):
+        """Note that the request got as far as launching."""
+        launched.append(True)
+        return await launch(*args, **kwargs)
+
+    monkeypatch.setattr(campaigns_router, "submit_group", recorded)
+
+    refused = await client.post(
+        "/campaigns",
+        json=_range({**run, field: str(uuid4())}, 0, 1, "start", dataset_id=dataset_id),
+        headers=as_user(USER),
+    )
+
+    assert refused.status_code == 404, refused.text
+    assert not launched
+
+
+async def test_a_start_names_its_effort_before_it_launches(
+    client, session, users, fake_catalogs, monkeypatch
+) -> None:
+    """Round completion matches a start's committed claims on it."""
+    dataset_id, run = await _bench(client, session, fake_catalogs)
+    launch = campaigns_router.submit_group
+    seen = []
+
+    async def peek(*args, **kwargs):
+        """Read the stored row at the moment the launch begins."""
+        seen.append(await session.scalar(sa.select(Campaign.reasoning_effort)))
+        return await launch(*args, **kwargs)
+
+    monkeypatch.setattr(campaigns_router, "submit_group", peek)
+
+    await _start(
+        client, dataset_id, {**run, "agent_options": {"reasoning_effort": "high"}}
+    )
+
+    assert seen == ["high"]
 
 
 def test_every_launch_field_is_locked_refused_or_the_contributors_own() -> None:

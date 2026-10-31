@@ -533,7 +533,7 @@ reachable configurations, and pages visible task links independently so a contri
 can launch only the work needed to complete that configuration. An open panel
 refreshes when its browser window regains focus, and clamps a selection whose
 round completed between refreshes so remaining incomplete rounds stay reachable.
-A completion leaves out tasks an open campaign of the same round holds as claimed or
+A completion leaves out tasks a starting or open campaign of the same round holds as claimed or
 running, matched on the campaign's digest once a task scored and on its locked harness,
 version, effort and model before that, so nobody pays for one task twice (since
 2026-10-31, on every lane). When those tasks are all that is missing, the plan answers 409

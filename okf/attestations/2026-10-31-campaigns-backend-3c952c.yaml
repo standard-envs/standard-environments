@@ -142,3 +142,15 @@
   kind: reread
   status: pass
   method: "read the changed sentences against campaign_reconcile.py, score_projection.py and campaigns.py"
+- note: "okf/architectures/run-submission.md"
+  by: "claude/campaigns-backend"
+  at: "2026-10-31T10:25:45Z"
+  kind: reread
+  status: pass
+  method: "read the changed sentences against campaigns.py and round_completion.py"
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/campaigns-backend"
+  at: "2026-10-31T10:25:46Z"
+  kind: reread
+  status: pass
+  method: "read the changed sentences against campaigns.py and round_completion.py"

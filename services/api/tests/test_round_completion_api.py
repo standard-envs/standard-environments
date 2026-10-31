@@ -1828,13 +1828,17 @@ async def test_a_task_a_matching_campaign_holds_is_not_planned(
     assert "campaign" in preview.json()["detail"]
 
 
+@pytest.mark.parametrize("status", ["open", "starting"])
 async def test_a_campaign_with_no_score_yet_matches_on_its_setup(
-    client, session, users, fake_catalogs
+    client, session, users, fake_catalogs, status
 ) -> None:
-    """Before a first score it has no digest, so its locked setup names the round."""
+    """Before a first score it has no digest, so its locked setup names the round; a
+    start commits its claims before it launches, so those count from then."""
     dataset_id, children, _ = await _round_source(client, session, fake_catalogs)
     await _own_api_key(client, session, OTHER)
-    await _held_by_campaign(session, dataset_id, children[1].task_id, digest=None)
+    await _held_by_campaign(
+        session, dataset_id, children[1].task_id, digest=None, status=status
+    )
 
     preview = await client.get(_completion_url(dataset_id), headers=as_user(OTHER))
 

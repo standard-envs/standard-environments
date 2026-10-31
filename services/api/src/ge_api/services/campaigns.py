@@ -26,7 +26,6 @@ from ge_api.db.tables import (
     RunGroupJob,
     Task,
     User,
-    UserCredential,
 )
 from ge_api.schemas import (
     RUN_GROUP_SUBSET_LIMIT,
@@ -43,6 +42,7 @@ from ge_api.schemas import (
     RunGroupSubsetSelection,
 )
 from ge_api.services.campaign_cells import open_cell, recount_campaigns
+from ge_api.services.credentials import read_credential
 from ge_api.services.dataset_leaderboard import contributor_label
 from ge_api.services.harness_releases import freeze_launch_versions
 from ge_api.services.run_groups import (
@@ -187,7 +187,7 @@ def _differences(locked: Mapping[str, Any], other: Mapping[str, Any]) -> list[st
 
 
 async def _refuse_unsupported(
-    session: AsyncSession, run: RunGroupLaunchRequest, model: str
+    session: AsyncSession, principal: Principal, run: RunGroupLaunchRequest, model: str
 ) -> None:
     """Refuse what a campaign cannot lock or publish, before anything is written."""
     if run.skill_overlay_id is not None or run.use_active_skill:
@@ -200,13 +200,18 @@ async def _refuse_unsupported(
         raise CampaignRefused("a campaign cannot use a self-hosted judge")
     if run.credential_id is None:
         raise CampaignRefused("a campaign runs on your own API key or sign-in")
-    credential = await session.get(UserCredential, run.credential_id)
-    if credential is not None and (
-        credential.provider is CredentialProvider.SELF_HOSTED
-        or credential.kind
-        not in (CredentialKind.API_KEY, CredentialKind.OAUTH_SUBSCRIPTION)
+    credential = await read_credential(
+        session, credential_id=run.credential_id, user_id=principal.user_id
+    )
+    if credential.provider is CredentialProvider.SELF_HOSTED or credential.kind not in (
+        CredentialKind.API_KEY,
+        CredentialKind.OAUTH_SUBSCRIPTION,
     ):
         raise CampaignRefused("a campaign runs on an API key or a sign-in")
+    if run.judge_credential_id is not None:
+        await read_credential(
+            session, credential_id=run.judge_credential_id, user_id=principal.user_id
+        )
 
 
 async def _public_task_total(session: AsyncSession, dataset_id: UUID) -> int:
@@ -509,6 +514,7 @@ async def _reserve(
     model: str,
     harness: str,
     version: str,
+    effort: str | None,
     task_total: int,
 ) -> UUID:
     """Write the campaign as `starting` so the unique index decides who holds the setup;
@@ -522,6 +528,7 @@ async def _reserve(
         harness_version=version,
         provider=provider,
         model=model,
+        reasoning_effort=effort,
         task_total=task_total,
     )
     session.add(campaign)
@@ -564,7 +571,7 @@ async def start_campaign(
     """Create the campaign and launch the starter's range as one action: the setup is
     locked from what resolved, and a refused launch leaves no campaign behind."""
     harness, target = _launch_target(body.run)
-    await _refuse_unsupported(session, body.run, target)
+    await _refuse_unsupported(session, principal, body.run, target)
     task_total = await _public_task_total(session, body.dataset_id)
     provider, model = neutral_model(harness, target)
     frozen = await freeze_launch_versions(
@@ -586,6 +593,7 @@ async def start_campaign(
         model=model,
         harness=harness,
         version=version,
+        effort=_picked_setup(body.run)["reasoning_effort"],
         task_total=task_total,
     )
     join = _Join(
@@ -659,7 +667,7 @@ async def join_campaign(
     if campaign.status != "open":
         raise CampaignRefused(f"this campaign is {campaign.status}")
     harness, target = _launch_target(body.run)
-    await _refuse_unsupported(session, body.run, target)
+    await _refuse_unsupported(session, principal, body.run, target)
     named = (harness, *neutral_model(harness, target))
     if named != (join.harness, join.provider, join.model):
         raise CampaignRefused(
