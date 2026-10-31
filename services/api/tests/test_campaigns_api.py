@@ -36,6 +36,7 @@ from ge_api.db.tables import (
     UserCredential,
 )
 from ge_api.routers import campaigns as campaigns_router
+from ge_api.schemas import RunGroupLaunchRequest
 from ge_api.services.campaigns import (
     CampaignRefused,
     _claim,
@@ -65,6 +66,32 @@ SETUP_FIELDS = {
     "judge",
     "lane",
     "continue_until_budget",
+}
+# Each launch field is decided here, so a new one cannot skip the lock unnoticed.
+LOCKED_LAUNCH_FIELDS = {
+    "agents",
+    "models",
+    "targets",
+    "agent_options",
+    "model_effort",
+    "continue_until_budget",
+    "n_attempts",
+    "env",
+    "sandbox",
+    "harness_versions",
+}
+REFUSED_LAUNCH_FIELDS = {"skill_overlay_id", "use_active_skill", "task_drafts"}
+# A contributor's own credential, route and spend; `compaction` lands only on a
+# self-hosted route, which a campaign refuses.
+OWN_LAUNCH_FIELDS = {
+    "automatic_retry",
+    "compaction",
+    "credential_id",
+    "estimated_usd",
+    "gateway",
+    "judge_credential_id",
+    "max_concurrency",
+    "max_spend_per_run_usd",
 }
 
 
@@ -228,6 +255,12 @@ async def test_a_start_meeting_one_still_starting_is_told_to_retry(
 
     assert second.status_code == 409, second.text
     assert "try again" in second.json()["detail"]
+
+
+def test_every_launch_field_is_locked_refused_or_the_contributors_own() -> None:
+    """A new launch field fails here until someone decides what a campaign does."""
+    decided = LOCKED_LAUNCH_FIELDS | REFUSED_LAUNCH_FIELDS | OWN_LAUNCH_FIELDS
+    assert set(RunGroupLaunchRequest.model_fields) == decided
 
 
 async def test_a_join_choosing_other_continuation_is_refused(

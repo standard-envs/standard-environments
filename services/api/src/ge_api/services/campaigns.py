@@ -149,10 +149,10 @@ def resolved_setup(
     the launch's override of each task's default, which a snapshot does not carry."""
     harness = snapshot.targets[0][0]
     options = dict(snapshot.agent_kwargs)
-    # Review finding shown invalid: sampling and sandbox fields stay out of this lock.
-    # Neither reaches the digest. A campaign refuses every self-hosted route, which is
-    # all that carries sampling, and the sandbox only feeds the group fingerprint: a
-    # trial's environment records its type and source build alone.
+    # Review finding shown invalid: sampling, compaction and sandbox fields stay out of
+    # this lock. Sampling and compaction reach only a self-hosted route, which a
+    # campaign refuses, and the sandbox only feeds the group fingerprint: a trial's
+    # environment records its type and source build alone.
     return {
         "harness": harness,
         "harness_version": dict(snapshot.harness_versions).get(harness),
