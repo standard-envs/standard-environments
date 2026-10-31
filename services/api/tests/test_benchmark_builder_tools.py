@@ -24,6 +24,7 @@ from ge_api.db.tables.task_qa import (
     TaskQaTurn,
 )
 from ge_api.services import benchmark_builder_tools, forks
+from ge_api.services.authoring import create_or_resume_draft, write_draft_file
 from ge_api.services.benchmark_builder_tools import UNTRUSTED, BuilderTools
 from ge_api.services.bundles import ingest_bundle
 from ge_api.services.custom_benchmarks import (
@@ -33,6 +34,7 @@ from ge_api.services.custom_benchmarks import (
     set_member_order,
     update_custom_benchmark,
 )
+from ge_api.services.private_versions import save_private_version
 from ge_api.testing import write_bundle
 from ge_core.conversation_tools import OPERATIONS, argument_problem
 from ge_core.layer_manifest import LayerEntry, digest_bytes, encode_layer_manifest
@@ -884,6 +886,94 @@ async def test_a_later_list_leaves_kept_members_in_the_page_order(
         "p-task-1-fork",
         "p-task-0-fork",
     ]
+
+
+async def _edited(session, storage, fork_id) -> Task:
+    """Save an edit of a member fork, which moves the benchmark to its next version."""
+    draft = await create_or_resume_draft(session, storage, OWNER, fork_id)
+    draft = await write_draft_file(
+        session,
+        storage,
+        OWNER,
+        draft.draft_id,
+        "instruction.md",
+        "Edited on the page.\n",
+        expected_revision=draft.current_revision_id,
+    )
+    return await save_private_version(
+        session,
+        storage,
+        OWNER,
+        draft.draft_id,
+        expected_revision_id=draft.current_revision_id,
+    )
+
+
+async def test_a_pick_replaces_an_edited_fork_the_list_does_not_keep(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """The edit is no longer the catalog task the list names; it stays in My tasks."""
+    parents = await _parents(session, bundle_storage, tmp_path, 1)
+    chat = await _chat(session)
+    _, members = await _built(session, bundle_storage, chat, parents)
+    await _edited(session, bundle_storage, members[0])
+    tools, later = await _replied(session, bundle_storage, chat, parents)
+    conflict = await tools.call("build_benchmark", {"list_id": later})
+    tools, settled = await _replied(
+        session, bundle_storage, chat, parents, settles=conflict["member_digest"]
+    )
+
+    built = await tools.call("build_benchmark", {"list_id": settled})
+
+    assert built["status"] == "built"
+    assert await _member_names(session, chat) == ["p-task-0-fork-2"]
+
+
+async def test_a_list_keeping_an_edited_fork_does_not_fork_it_again(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """A kept edit stands for its parent, so a list that also picks it lands it once."""
+    parents = await _parents(session, bundle_storage, tmp_path, 1)
+    chat = await _chat(session)
+    _, members = await _built(session, bundle_storage, chat, parents)
+    edited = await _edited(session, bundle_storage, members[0])
+    tools, later = await _replied(session, bundle_storage, chat, parents)
+    conflict = await tools.call("build_benchmark", {"list_id": later})
+    tools, settled = await _replied(
+        session,
+        bundle_storage,
+        chat,
+        parents,
+        keep=[str(edited.task_id)],
+        settles=conflict["member_digest"],
+    )
+
+    built = await tools.call("build_benchmark", {"list_id": settled})
+
+    assert built["status"] == "built"
+    assert await _member_names(session, chat) == ["p-task-0-fork"]
+
+
+async def test_a_name_the_list_left_alone_is_not_checked(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """The page renamed the benchmark, so the list's old name is never written."""
+    parents = await _parents(session, bundle_storage, tmp_path, 2)
+    chat = await _chat(session)
+    await _built(session, bundle_storage, chat, parents[:1])
+    await _renamed(session, chat.built_benchmark_id, name="Renamed")
+    await create_custom_benchmark(
+        session,
+        OWNER,
+        BenchmarkFields("Ledger work", "", (DOMAIN,), (CAPABILITY,), (), ()),
+    )
+    tools, later = await _replied(session, bundle_storage, chat, parents)
+
+    built = await tools.call("build_benchmark", {"list_id": later})
+
+    assert built["status"] == "built"
+    benchmark = await session.get(CustomBenchmark, chat.built_benchmark_id)
+    assert benchmark.name == "Renamed"
 
 
 async def test_a_kept_id_named_twice_builds_once(

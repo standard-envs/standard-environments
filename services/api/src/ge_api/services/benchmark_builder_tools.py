@@ -422,6 +422,7 @@ class BuilderTools:
                 Task.task_id,
                 Task.qualified_name.label("name"),
                 Task.forked_from_digest,
+                Task.version,
             )
             .join(CustomBenchmarkTask, CustomBenchmarkTask.task_id == Task.task_id)
             .where(CustomBenchmarkTask.benchmark_id == benchmark_id)
@@ -514,7 +515,10 @@ class BuilderTools:
         return {}, refused
 
     async def _target(
-        self, listing: TaskQaProposal, details: BenchmarkFields
+        self,
+        lists: list[TaskQaProposal],
+        listing: TaskQaProposal,
+        details: BenchmarkFields,
     ) -> CustomBenchmark | dict[str, Any]:
         """The benchmark this chat builds, made on the first call, or a refusal."""
         built = self.conversation.built_benchmark_id
@@ -537,16 +541,17 @@ class BuilderTools:
             return _refused("deleted")
         if benchmark.archived_at or benchmark.deletion_started_at:
             return _refused("archived")
-        if details.name != benchmark.name:
+        name = (await self._revised(lists, listing, built)).name
+        if name != benchmark.name:
             taken = await self.db.scalar(
                 sa.select(CustomBenchmark.benchmark_id).where(
                     CustomBenchmark.owner_id == benchmark.owner_id,
-                    CustomBenchmark.name == details.name,
+                    CustomBenchmark.name == name,
                     CustomBenchmark.archived_at.is_(None),
                 )
             )
             if taken is not None:
-                return _refused("name_taken", name=details.name)
+                return _refused("name_taken", name=name)
         return benchmark
 
     async def _page_edit(
@@ -654,7 +659,7 @@ class BuilderTools:
         if listing.turn_id == self.turn.turn_id:
             return _refused("not_confirmed")
         details = BenchmarkFields(**listing.experiment["fields"])
-        target = await self._target(listing, details)
+        target = await self._target(lists, listing, details)
         if isinstance(target, dict):
             return target
         benchmark_id = target.benchmark_id
@@ -663,7 +668,14 @@ class BuilderTools:
         if edited is not None:
             return edited
         statuses = dict(listing.result.get("picks", {}))
-        made = {row.forked_from_digest: task_id for task_id, row in live.items()}
+        # An edited fork is no longer the task a pick names, so a pick forks that task
+        # again, unless the list keeps the edit and it stands in for the task.
+        kept = {UUID(item["task_id"]) for item in listing.experiment["keep"]}
+        made = {
+            row.forked_from_digest: task_id
+            for task_id, row in live.items()
+            if row.version == 1 or task_id in kept
+        }
         missing = []
         for pick in listing.changes:
             fork_id = made.get(pick["digest"])
