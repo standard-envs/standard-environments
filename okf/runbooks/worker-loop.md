@@ -417,7 +417,7 @@ and the job keeps waiting, bounded by the 45-minute ceiling from submit
 or being restarted (472). A Temporal outage leaves the job waiting with the
 error in `last_error` and looks again after `retry_backoff_seconds`. The cause is scrubbed and cut to 1000 characters. A
 deferred registry probe (`wait_reason='sandbox_preflight'`, 427) resolves in the
-same step.
+same step, for a launch and for every retry or regrade that carries images.
 `temporal workflow describe -w job-<job_id>` shows the step a job is on.
 The local ingestion CLI exposes `ge-ingest job-submit`; consult its `--help`
 for current submission arguments. The web run detail links an exact job using

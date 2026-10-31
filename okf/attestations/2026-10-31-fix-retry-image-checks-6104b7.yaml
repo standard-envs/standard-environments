@@ -1,0 +1,63 @@
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/fix-retry-image-checks"
+  at: "2026-10-31T09:01:46Z"
+  kind: reread
+  status: pass
+  method: "Read the prepare-step paragraph against phases.py, _prepare_sandbox_preflight and replacement_hold; searched the body for liveness, preflight, requeue and project_on_commit. The rest of the note was not read."
+  details: "One clause: a retry or regrade with images now takes the sandbox_preflight wait a launch takes."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/fix-retry-image-checks"
+  at: "2026-10-31T09:01:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for liveness, no longer live, preflight, refused at, requeue, dead image, since-deleted and project_on_commit; none of the hits describes a retry probing in its request. The rest of the note was not read."
+  details: "Named by the impact check for changes to retry code, tests and run-submission.md; no text here changes."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/fix-retry-image-checks"
+  at: "2026-10-31T09:01:48Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for liveness, no longer live, preflight, refused at, requeue, dead image, since-deleted and project_on_commit; none of the hits describes a retry probing in its request. The rest of the note was not read."
+  details: "Named by the impact check for changes to retry code, tests and run-submission.md; no text here changes."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/fix-retry-image-checks"
+  at: "2026-10-31T09:01:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for liveness, no longer live, preflight, refused at, requeue, dead image, since-deleted and project_on_commit; none of the hits describes a retry probing in its request. The rest of the note was not read."
+  details: "Named by the impact check for changes to retry code, tests and run-submission.md; no text here changes."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix-retry-image-checks"
+  at: "2026-10-31T09:01:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for liveness, no longer live, preflight, refused at, requeue, dead image, since-deleted and project_on_commit; none of the hits describes a retry probing in its request. The rest of the note was not read."
+  details: "Named by the impact check for changes to retry code, tests and run-submission.md; no text here changes."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/fix-retry-image-checks"
+  at: "2026-10-31T09:01:51Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for liveness, no longer live, preflight, refused at, requeue, dead image, since-deleted and project_on_commit; none of the hits describes a retry probing in its request. The rest of the note was not read."
+  details: "Named by the impact check for changes to retry code, tests and run-submission.md; no text here changes."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/fix-retry-image-checks"
+  at: "2026-10-31T09:01:52Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for liveness, no longer live, preflight, refused at, requeue, dead image, since-deleted and project_on_commit; none of the hits describes a retry probing in its request. The rest of the note was not read."
+  details: "Named by the impact check for changes to retry code, tests and run-submission.md; no text here changes."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/fix-retry-image-checks"
+  at: "2026-10-31T09:01:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for liveness, no longer live, preflight, refused at, requeue, dead image, since-deleted and project_on_commit; none of the hits describes a retry probing in its request. The rest of the note was not read."
+  details: "Named by the impact check for changes to retry code, tests and run-submission.md; no text here changes."
+- note: "okf/runbooks/worker-poll-order-test.md"
+  by: "claude/fix-retry-image-checks"
+  at: "2026-10-31T09:01:54Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for liveness, no longer live, preflight, refused at, requeue, dead image, since-deleted and project_on_commit; none of the hits describes a retry probing in its request. The rest of the note was not read."
+  details: "Named by the impact check for changes to retry code, tests and run-submission.md; no text here changes."

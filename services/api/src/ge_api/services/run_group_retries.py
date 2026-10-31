@@ -58,15 +58,13 @@ from ge_api.services.credentials import (
 from ge_api.services.endpoints import self_hosted_route_refusal
 from ge_api.services.group_trial_outcomes import read_job_trial_outcomes
 from ge_api.services.jobs import (
-    ImageLiveness,
     JobSubmissionRefused,
-    dead_sandbox_image_reason,
     regrade_root_trial,
     replacement_gradings,
+    replacement_hold,
     replacement_images,
     retry_grading_job,
     run_spend_cap_usd,
-    sandbox_preflight_hold,
 )
 from ge_api.services.platform_spend import (
     PLATFORM_SPEND_REFUSAL,
@@ -1372,6 +1370,7 @@ def _build_frozen_replacement(
         (cid for role, cid in resolved_credentials if role is CredentialRole.AGENT),
         None,
     )
+    images = _images_or_copy(source, sandbox_images)
     return JobSubmission(
         job_id=replacement_job_id,
         kind=HARBOR_RUN_KIND,
@@ -1408,9 +1407,8 @@ def _build_frozen_replacement(
             max_budget_usd,
             compaction=compaction,
         ),
-        sandbox_images=_images_or_copy(source, sandbox_images),
-        **(publish_hold or {}),
-        **sandbox_preflight_hold(source),
+        sandbox_images=images,
+        **replacement_hold(images, publish_hold),
     )
 
 
@@ -1440,6 +1438,7 @@ def _build_frozen_grading_replacement(
     judge_credential_id = next(
         (cid for role, cid in credentials if role is CredentialRole.JUDGE), None
     )
+    images = _images_or_copy(source, sandbox_images)
     return JobSubmission(
         job_id=uuid4(),
         kind=HARBOR_RUN_KIND,
@@ -1473,8 +1472,8 @@ def _build_frozen_grading_replacement(
             if judge_credential_id is not None
             else []
         ),
-        sandbox_images=_images_or_copy(source, sandbox_images),
-        **(publish_hold or {}),
+        sandbox_images=images,
+        **replacement_hold(images, publish_hold),
     )
 
 
@@ -1541,7 +1540,6 @@ async def _trial_regrade_job(
     regrade: GradingRegrade,
     *,
     gateway_route_lifecycle: GatewayRouteLifecycle | None,
-    image_liveness: ImageLiveness | None,
 ) -> JobSubmission:
     """Queue the task page's regrade of one trial for the run's *owner*, under
     every refusal it applies, and word a refusal as a run-group one."""
@@ -1581,7 +1579,6 @@ async def _trial_regrade_job(
             # A slot is one round's version of the task; its regrade stays there.
             task_id=trial.task_id if trial is not None else None,
             gateway_route_lifecycle=gateway_route_lifecycle,
-            image_liveness=image_liveness,
             estimated_tokens_per_trial=regrade.estimated_tokens_per_trial,
             blended_usd_per_million_tokens=regrade.blended_usd_per_million_tokens,
             may_spend_platform=regrade.may_spend_platform,
@@ -1623,7 +1620,6 @@ async def create_run_group_attempt_replacement(
     jitter: timedelta = timedelta(0),
     provider_retry_after: timedelta | None = None,
     gateway_route_lifecycle: GatewayRouteLifecycle | None = None,
-    image_liveness: ImageLiveness | None = None,
 ) -> AttemptReplacementResult:
     return await _create_run_group_attempt_replacement(
         session,
@@ -1636,7 +1632,6 @@ async def create_run_group_attempt_replacement(
         provider_retry_after=provider_retry_after,
         gateway_route_lifecycle=gateway_route_lifecycle,
         operator_request_id=None,
-        image_liveness=image_liveness,
     )
 
 
@@ -1653,7 +1648,6 @@ async def _create_run_group_attempt_replacement(
     gateway_route_lifecycle: GatewayRouteLifecycle | None = None,
     operator_request_id: UUID | None,
     acquire_idempotency_lock: bool = True,
-    image_liveness: ImageLiveness | None = None,
     regrade: GradingRegrade | None = None,
     replaces_trial_id: UUID | None = None,
 ) -> AttemptReplacementResult:
@@ -1840,7 +1834,6 @@ async def _create_run_group_attempt_replacement(
             await _owner_principal(session, source.submitted_by or principal.user_id),
             regrade,
             gateway_route_lifecycle=gateway_route_lifecycle,
-            image_liveness=image_liveness,
         )
     else:
         if source.gateway_route is not None:
@@ -1894,10 +1887,6 @@ async def _create_run_group_attempt_replacement(
         except CredentialUnusable as exc:
             raise RunGroupCredentialRefused(str(exc)) from exc
         images, hold = await replacement_images(session, source)
-        if reason := await dead_sandbox_image_reason(
-            session, source, images, image_liveness
-        ):
-            raise RunGroupRefused(reason)
         replacement = (
             _build_frozen_grading_replacement(
                 source, slot, credentials, images, publish_hold=hold
@@ -2024,7 +2013,6 @@ async def retry_run_group_failures(
     max_replacements: int,
     now: datetime,
     gateway_route_lifecycle: GatewayRouteLifecycle | None = None,
-    image_liveness: ImageLiveness | None = None,
     may_spend_platform: bool = True,
     lane_refusal: Callable[[str], str | None] = lambda lane: None,
     regrade: GradingRegrade | None = None,
@@ -2042,7 +2030,6 @@ async def retry_run_group_failures(
             max_replacements=max_replacements,
             now=now,
             gateway_route_lifecycle=gateway_route_lifecycle,
-            image_liveness=image_liveness,
             may_spend_platform=may_spend_platform,
             lane_refusal=lane_refusal,
             regrade=regrade,
@@ -2068,7 +2055,6 @@ async def _retry_run_group_failures(
     max_replacements: int,
     now: datetime,
     gateway_route_lifecycle: GatewayRouteLifecycle | None = None,
-    image_liveness: ImageLiveness | None = None,
     may_spend_platform: bool = True,
     lane_refusal: Callable[[str], str | None] = lambda lane: None,
     regrade: GradingRegrade | None = None,
@@ -2314,7 +2300,6 @@ async def _retry_run_group_failures(
                         gateway_route_lifecycle=gateway_route_lifecycle,
                         operator_request_id=request.request_id,
                         acquire_idempotency_lock=False,
-                        image_liveness=image_liveness,
                         regrade=regrade,
                         replaces_trial_id=void_pairs.get(candidate.slot.slot_id),
                     )
@@ -2367,7 +2352,6 @@ async def retry_run_group_job(
     meter: CostMeter,
     principal: Principal,
     gateway_route_lifecycle: GatewayRouteLifecycle | None,
-    image_liveness: ImageLiveness | None,
     may_spend_platform: bool,
     lane_refusal: Callable[[str], str | None],
 ) -> JobSubmission:
@@ -2424,7 +2408,6 @@ async def retry_run_group_job(
             max_replacements=256,
             now=datetime.now(UTC),
             gateway_route_lifecycle=gateway_route_lifecycle,
-            image_liveness=image_liveness,
             may_spend_platform=may_spend_platform,
             lane_refusal=lane_refusal,
             job_ids=frozenset({source.job_id}),
@@ -2448,7 +2431,6 @@ async def schedule_automatic_run_group_retries(
     now: datetime,
     limit: int,
     gateway_route_lifecycle: GatewayRouteLifecycle | None = None,
-    image_liveness: ImageLiveness | None = None,
     source_job_ids: Sequence[UUID] | None = None,
     deployment: str | None = None,
 ) -> AutomaticRetryBatchResult:
@@ -2692,7 +2674,6 @@ async def schedule_automatic_run_group_retries(
                             slot.slot_id, current.attempt_number, source.job_id
                         ),
                         gateway_route_lifecycle=gateway_route_lifecycle,
-                        image_liveness=image_liveness,
                     )
         except RunGroupRetryExhausted as exc:
             decision = exc.reason.value

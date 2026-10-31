@@ -26,7 +26,6 @@ from ge_api.services.credentials import CredentialForbidden, CredentialNotFound
 from ge_api.services.job_env import JobEnvRefused, build_job_env
 from ge_api.services.jobs import (
     JUDGE_REQUIRED,
-    ImageLiveness,
     JobSubmissionRefused,
     grading_estimate_usd,
     grading_evidence_refusal,
@@ -147,7 +146,6 @@ async def add_judge_to_run_group(
     dry_run: bool,
     regrade: GradingRegrade,
     gateway_route_lifecycle: GatewayRouteLifecycle | None = None,
-    image_liveness: ImageLiveness | None = None,
 ) -> AdditionalGradingResult:
     """Queue the judge in *env* on every scored trial of the group, or on a dry run
     say how many that would be; a repeated key replays its result."""
@@ -258,7 +256,6 @@ async def add_judge_to_run_group(
                     # The version the slot ran: another judge grades the same task.
                     task_id=trial.task_id,
                     gateway_route_lifecycle=gateway_route_lifecycle,
-                    image_liveness=image_liveness,
                     estimated_tokens_per_trial=regrade.estimated_tokens_per_trial,
                     blended_usd_per_million_tokens=(
                         regrade.blended_usd_per_million_tokens
