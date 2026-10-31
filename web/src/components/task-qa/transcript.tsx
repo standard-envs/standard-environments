@@ -19,20 +19,23 @@ export function MarkdownText({ text }: { text: string }) {
   );
 }
 
+/** What a running turn says when its plugin reads evidence. */
+export const READING_EVIDENCE = "Reading selected evidence…";
+
 /** The assistant text a turn shows, including a failed turn's reason and pending states. */
-export function answerText(turn: QaTurn): string {
+export function answerText(turn: QaTurn, evidence = true): string {
   return turn.status === "failed" && turn.error
     ? [turn.answer, turn.error].filter(Boolean).join("\n\n")
     : turn.answer ||
       (turn.status === "queued"
         ? "Waiting for the conversation runtime…"
         : turn.status === "running"
-          ? "Reading selected evidence…"
+          ? (evidence ? READING_EVIDENCE : "Working…")
           : `Turn ${turn.status}.`);
 }
 
 /** Translate durable turns into the external store runtime's presentation messages. */
-export function messages(turns: QaTurn[]): ThreadMessageLike[] {
+export function messages(turns: QaTurn[], evidence = true): ThreadMessageLike[] {
   return turns.flatMap((turn): ThreadMessageLike[] => [
     {
       id: `${turn.turn_id}:user`,
@@ -42,7 +45,7 @@ export function messages(turns: QaTurn[]): ThreadMessageLike[] {
     {
       id: turn.turn_id,
       role: "assistant",
-      content: [{ type: "text", text: answerText(turn) }],
+      content: [{ type: "text", text: answerText(turn, evidence) }],
       status:
         turn.status === "running" || turn.status === "queued"
           ? { type: "running" }

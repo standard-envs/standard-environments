@@ -29,7 +29,7 @@ import { BenchmarkPicksCard } from "./benchmark-picks-card";
 import { EvidencePicker } from "./evidence-picker";
 import { Refinement, refinementObjectiveError, type RefinementHandle } from "./refinement";
 import { Experiment } from "./experiment";
-import { messages } from "./transcript";
+import { READING_EVIDENCE, messages } from "./transcript";
 import { RevisionSlot, TurnView, timeline, type RevisionAnchor } from "./timeline";
 import { SelectorDivider, useSelectorLayout } from "./selector-divider";
 import styles from "./conversation.module.css";
@@ -83,7 +83,11 @@ function PrepareProposal({ disabled, lastObjective, onPrepare }: {
 }
 
 /** Conversation downloads: the export bundle and each retained trace. */
-function ConversationExports({ sessionId, artifacts }: { sessionId: string; artifacts: QaSession["artifacts"] }) {
+function ConversationExports({ sessionId, artifacts, evidence }: {
+  sessionId: string;
+  artifacts: QaSession["artifacts"];
+  evidence: boolean;
+}) {
   const menu = useRef<HTMLDetailsElement>(null);
   const [open, setOpen] = useState(false);
   /** Close the menu on a press outside it. */
@@ -100,7 +104,7 @@ function ConversationExports({ sessionId, artifacts }: { sessionId: string; arti
     <details ref={menu} className={styles.exports} onToggle={(event) => setOpen(event.currentTarget.open)}>
       <summary className="button-secondary">Export</summary>
       <div className={styles.exportMenu} onClick={() => menu.current?.removeAttribute("open")}>
-        <a href={`${API_BASE_URL}/task-qa/sessions/${sessionId}/export`} download>Export conversation and evidence</a>
+        <a href={`${API_BASE_URL}/task-qa/sessions/${sessionId}/export`} download>{evidence ? "Export conversation and evidence" : "Export conversation"}</a>
         {artifacts?.map((artifact, index) => (
           <a key={artifact.path} download href={`${API_BASE_URL}/task-qa/sessions/${sessionId}/artifacts/${index}`}>
             {artifact.format.toUpperCase()} trace {index + 1}
@@ -290,7 +294,7 @@ export function Conversation({
           },
         );
         if (event.kind === "started") setActivity("");
-        if (event.kind === "activity") setActivity("Reading selected evidence…");
+        if (event.kind === "activity" && evidence) setActivity(READING_EVIDENCE);
         if (event.kind === "refinement") void client.invalidateQueries({ queryKey: ["refinements", sessionId] });
         if (event.kind !== "text" && event.kind !== "activity")
           void client.invalidateQueries({
@@ -302,7 +306,7 @@ export function Conversation({
         if (open) setOpened(true);
       },
     );
-  }, [ready, sessionId, identity.userId, client]);
+  }, [ready, sessionId, identity.userId, client, evidence]);
 
   /** Send a retry-safe question using the exact evidence revision displayed. */
   async function send(text: string) {
@@ -446,7 +450,7 @@ export function Conversation({
   }
 
   const runtime = useExternalStoreRuntime({
-    messages: messages(turns),
+    messages: messages(turns, evidence),
     convertMessage: (message) => message,
     isRunning: active || sending,
     isLoading: query.isPending,
@@ -488,7 +492,7 @@ export function Conversation({
           }}>Show selection</button>
       </div> : null}
       <span aria-live="polite" className="min-w-0 truncate text-xs text-muted">{status}</span>
-      <ConversationExports sessionId={sessionId} artifacts={row?.artifacts ?? []} />
+      <ConversationExports sessionId={sessionId} artifacts={row?.artifacts ?? []} evidence={evidence} />
     </div>
   );
   return (

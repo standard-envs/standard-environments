@@ -102,6 +102,27 @@ describe("the builder page", () => {
     expect(calls("/sessions/task-qa-chat")).toEqual([]);
   });
 
+  it("never says a chat with no evidence is reading evidence", async () => {
+    localStorage.setItem("ge.task-qa:admin:benchmark-builder", "chat");
+    const turn = {
+      turn_id: "turn", message: "Measure ledger work", answer: "", status: "running",
+      context_revision: 1, usage: {}, evidence: [], feedback: null,
+    };
+    vi.mocked(qa.qaRequest).mockImplementation(async (path) => (path.startsWith("/sessions?")
+      ? { items: [], next_offset: null }
+      : { ...row, status: "running", proposals: [], turns: [turn] }));
+    vi.mocked(qa.qaStream).mockImplementationOnce((_id, _cursor, onEvent) => {
+      onEvent({ sequence: 1, kind: "activity", turn_id: "turn", payload: {} } as Parameters<typeof onEvent>[0]);
+      return vi.fn();
+    });
+
+    mount();
+
+    expect(await screen.findByText("Working…")).toBeInTheDocument();
+    expect(screen.getByText("Benchmark builder is working…")).toBeInTheDocument();
+    expect(screen.queryByText(/evidence/)).not.toBeInTheDocument();
+  });
+
   it("offers a plugin with evidence off no selection, refinement or prompt card", async () => {
     localStorage.setItem("ge.task-qa:admin:benchmark-builder", "chat");
 
@@ -113,5 +134,6 @@ describe("the builder page", () => {
     expect(screen.queryByRole("combobox", { name: "Message action" })).not.toBeInTheDocument();
     expect(screen.queryByText(/Prompt proposal/)).not.toBeInTheDocument();
     expect(screen.getByRole("textbox", { name: "Message Benchmark builder" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Export conversation" })).toBeInTheDocument();
   });
 });

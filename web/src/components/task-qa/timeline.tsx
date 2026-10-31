@@ -72,7 +72,7 @@ export function TurnView({ turn, onFeedback, title = "Task QA", sources = true }
       </div>
       <div className={`${styles.assistantMessage} p-1`} aria-busy={running || undefined}>
         <div className="mb-1 text-xs text-muted">{title}</div>
-        <MarkdownText text={answerText(turn)} />
+        <MarkdownText text={answerText(turn, sources)} />
         {running || !sources ? null : (
           <details className={styles.sources}>
             <summary>Sources · {turn.evidence.length}</summary>
