@@ -295,6 +295,8 @@ async def _score(
     judge_source: CredentialSource = CredentialSource.PLATFORM,
     route: CredentialSource = CredentialSource.PLATFORM,
 ) -> Trial:
+    """Record one graded trial of `job` on `task`; `route` is the agent's credential
+    route, kept on the stored document and left out of the round's digest."""
     session.add(
         Job(
             job_id=job.job_id,
