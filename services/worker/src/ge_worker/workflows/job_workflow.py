@@ -51,6 +51,7 @@ class JobWorkflow:
         retry: RetryPolicy = _STEP_RETRY,
         task_queue: str | None = None,
     ) -> None:
+        """Run one activity, on `task_queue` when set, else on this workflow's queue."""
         await workflow.execute_activity(
             name,
             step,

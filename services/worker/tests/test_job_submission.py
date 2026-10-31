@@ -71,7 +71,7 @@ from ge_api.services.jobs import (
 )
 from ge_api.testing import SuiteSession, write_bundle
 from ge_core.bundle import resolve_task_references, task_reference
-from ge_core.config import RunnerEnvironment, Settings
+from ge_core.config import RunnerEnvironment, Settings, TemporalSettings
 from ge_core.harbor.harness_registry import HarnessRegistryRow, HarnessRegistryView
 from ge_core.harbor.provider_support import (
     PINNED_HARNESS_PROVIDER_SUPPORT,
@@ -95,6 +95,7 @@ from ge_core.ports.meter import CeilingDecision, SpendRefused
 from ge_core.ports.runner import JobSpec, RunHandle, RunStatus
 from ge_core.task_tree import ManifestPath, ManifestTree
 from ge_worker import store
+from ge_worker.activities import JobActivities
 from ge_worker.service import JobService
 from ge_worker.settings import WorkerSettings
 from ge_worker.testing import claim, drive, run_id_for
@@ -6253,26 +6254,28 @@ async def test_a_demoted_jobs_durable_terminal_status_agrees_with_the_demotion(
     assert job.failure_reason == "agent_no_model_calls"
 
 
-async def test_a_workflow_poll_commits_proof_and_leaves_ingest_to_terminalize(
-    session, users, ingested_task, bundle_storage, tmp_path
-) -> None:
-    """Ingest walks every entry of a run's tree, so a poll, which runs beside the
-    workflows, only records that the run ended."""
-    collected: list[UUID] = []
+class CollectCountingRunner(FakeRunner):
+    """A fake runner that records which jobs reached ingest."""
 
-    class CountingRunner(FakeRunner):
-        async def collect(self, handle: RunHandle) -> dict[str, Any]:
-            """Record that ingest began."""
-            collected.append(handle.job_id)
-            return await super().collect(handle)
+    def __init__(self, result: dict[str, Any] | None = None) -> None:
+        super().__init__(result)
+        self.collected: list[UUID] = []
 
-    runner = CountingRunner(
+    async def collect(self, handle: RunHandle) -> dict[str, Any]:
+        """Record that ingest began."""
+        self.collected.append(handle.job_id)
+        return await super().collect(handle)
+
+
+async def _running_counted_job(
+    session, ingested_task, bundle_storage, data_dir: Path
+) -> tuple[CollectCountingRunner, JobService, JobSubmission, str]:
+    """A launched job on a runner that counts ingest, and the run that owns it."""
+    runner = CollectCountingRunner(
         job_result([rung_trial("nop", 0.0, task_name=ingested_task.qualified_name)])
     )
     runner.status_value = RunStatus.RUNNING
-    service = make_service(
-        session, runner, data_dir=tmp_path / "poll-split", storage=bundle_storage
-    )
+    service = make_service(session, runner, data_dir=data_dir, storage=bundle_storage)
     job = await submit_task_job(
         session,
         ingested_task,
@@ -6284,8 +6287,18 @@ async def test_a_workflow_poll_commits_proof_and_leaves_ingest_to_terminalize(
     )
     await drive(service)  # claim + materialise + launch
     await session.refresh(job)
-    run_id = job.workflow_run_id
     assert job.status is RunStatus.RUNNING
+    return runner, service, job, job.workflow_run_id
+
+
+async def test_a_workflow_poll_commits_proof_and_leaves_ingest_to_terminalize(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    """Ingest walks every entry of a run's tree, so a poll, which runs beside the
+    workflows, only records that the run ended."""
+    runner, service, job, run_id = await _running_counted_job(
+        session, ingested_task, bundle_storage, tmp_path / "poll-split"
+    )
     runner.status_value = RunStatus.SUCCEEDED
 
     assert not await service.poll_once(job.job_id, run_id, arm=True)
@@ -6293,7 +6306,7 @@ async def test_a_workflow_poll_commits_proof_and_leaves_ingest_to_terminalize(
     await session.refresh(job)
     assert job.status is RunStatus.RUNNING
     assert job.terminal_status is RunStatus.SUCCEEDED
-    assert collected == []
+    assert runner.collected == []
     state = await service.job_state(job.job_id, run_id)
     assert state.phase is Phase.TERMINALIZE
     assert state.finish_queue == finish_queue_for(
@@ -6304,7 +6317,63 @@ async def test_a_workflow_poll_commits_proof_and_leaves_ingest_to_terminalize(
 
     await session.refresh(job)
     assert job.status is RunStatus.SUCCEEDED
-    assert collected == [job.job_id]
+    assert runner.collected == [job.job_id]
+
+
+async def test_a_cancel_stops_the_run_and_leaves_ingest_to_terminalize(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    """A cancel runs beside the workflows to stop a paid VM, so the run's tree still
+    waits for `job_terminalize`, on the finish queue for a shared lane."""
+    runner, service, job, run_id = await _running_counted_job(
+        session, ingested_task, bundle_storage, tmp_path / "cancel-split"
+    )
+    job.cancel_requested_at = datetime.now(UTC)
+    await session.commit()
+
+    await service.cancel(job.job_id, run_id)
+
+    await session.refresh(job)
+    assert job.status is RunStatus.RUNNING
+    assert job.terminal_status is RunStatus.CANCELLED
+    assert runner.collected == []
+    state = await service.job_state(job.job_id, run_id)
+    assert state.phase is Phase.TERMINALIZE
+    assert state.finish_queue == finish_queue_for(
+        job.environment, service._services.settings.job_temporal
+    )
+
+    await service.terminalize(job.job_id, run_id)
+
+    await session.refresh(job)
+    assert job.status is RunStatus.CANCELLED
+    assert runner.collected == [job.job_id]
+
+
+async def test_a_cancel_wake_skips_a_run_with_terminal_proof(
+    session, users, ingested_task, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """Such a row waits on `job_terminalize`, and waking it each pass would spend the
+    pass's limit that a new cancel needs."""
+    _, service, job, _ = await _running_counted_job(
+        session, ingested_task, bundle_storage, tmp_path / "cancel-wake"
+    )
+    job.cancel_requested_at = datetime.now(UTC)
+    job.terminal_status = RunStatus.SUCCEEDED
+    await session.commit()
+    activities = JobActivities(service, None, TemporalSettings(), host_queue=None)
+    woken: list[list[UUID]] = []
+
+    async def record(job_ids: list[UUID]) -> int:
+        """Capture the pass's rows in place of a Temporal signal."""
+        woken.append(job_ids)
+        return len(job_ids)
+
+    monkeypatch.setattr(activities, "_wake", record)
+
+    await activities.deliver_cancellations()
+
+    assert woken == [[]]
 
 
 async def test_a_suspended_owner_has_queued_jobs_refused_at_claim(

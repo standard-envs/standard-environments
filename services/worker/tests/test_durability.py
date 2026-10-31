@@ -2209,7 +2209,7 @@ async def test_tick_attempts_a_deferred_cancellation_only_once(
 
     touched = await drive(service)
 
-    assert touched == 1
+    assert touched == 2  # The cancel stops at the proof; terminalize then tries once.
     assert job.status is RunStatus.RUNNING
     assert job.terminalization_attempts == 1
     assert len(runner.submissions) == 1

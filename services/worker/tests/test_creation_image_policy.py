@@ -481,6 +481,7 @@ async def test_inactive_generation_cancel_does_not_start_validation(image_case):
         job.cancel_requested_at = datetime.now(UTC)
         await session.commit()
     await asyncio.wait_for(case.service.cancel(case.job_id, "old-owner"), 5)
+    await asyncio.wait_for(case.service.terminalize(case.job_id, "old-owner"), 5)
     async with case.factory() as session:
         job = await session.get(JobSubmission, case.job_id)
         assert job.status is RunStatus.CANCELLED

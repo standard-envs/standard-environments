@@ -12,6 +12,16 @@ ROOT = Path(__file__).resolve().parents[3]
 COMPOSE = ROOT / "infra" / "main-vm" / "compose.yaml"
 
 
+#: Every container that runs the app's code against the database.
+CONTROL_PLANE_SERVICES = (
+    "api",
+    "worker",
+    "score-worker",
+    "finish-worker",
+    "identity-sync",
+)
+
+
 def _services() -> dict[str, Any]:
     return yaml.safe_load(COMPOSE.read_text())["services"]
 
@@ -134,7 +144,7 @@ def test_no_service_mounts_or_names_an_aws_key() -> None:
 def test_every_database_client_opens_cloud_sql_in_process() -> None:
     """No proxy socket: each client gets the release's instance and logs in itself."""
     services = _services()
-    for name in ("api", "worker", "score-worker", "finish-worker", "identity-sync"):
+    for name in CONTROL_PLANE_SERVICES:
         service = services[name]
         assert service["environment"]["GE_API_CLOUD_SQL_INSTANCE"] == (
             "${GE_CLOUD_SQL_INSTANCE:?set in deploy.env}"
@@ -255,7 +265,7 @@ def test_no_service_binds_a_host_data_path() -> None:
 def test_each_control_plane_service_writes_only_capped_memory() -> None:
     """Each service gets one tmpfs at the scratch folder: capped, private to the
     image's user, and gone with the container."""
-    for name in ("api", "worker", "score-worker", "finish-worker", "identity-sync"):
+    for name in CONTROL_PLANE_SERVICES:
         (mount,) = _services()[name]["tmpfs"]
         target, _, raw = mount.partition(":")
         options = dict(option.partition("=")[::2] for option in raw.split(","))
@@ -269,7 +279,7 @@ def test_each_control_plane_service_writes_only_capped_memory() -> None:
 def test_a_control_plane_container_can_write_nowhere_else() -> None:
     """The root filesystem is read-only, so a write outside the tmpfs fails, and
     `TMPDIR` sends library temp files to the tmpfs (a read-only root has no `/tmp`)."""
-    for name in ("api", "worker", "score-worker", "finish-worker", "identity-sync"):
+    for name in CONTROL_PLANE_SERVICES:
         service = _services()[name]
         assert service["read_only"] is True, name
         assert service["environment"]["TMPDIR"] == SCRATCH, name
@@ -278,7 +288,7 @@ def test_a_control_plane_container_can_write_nowhere_else() -> None:
 def test_the_data_dir_is_the_scratch_folder() -> None:
     """Compose sets `GE_DATA_DIR` to the tmpfs it mounts, in one file, and the secret's
     template does not: a value there could name a folder no container has."""
-    for name in ("api", "worker", "score-worker", "finish-worker", "identity-sync"):
+    for name in CONTROL_PLANE_SERVICES:
         assert _services()[name]["environment"]["GE_DATA_DIR"] == SCRATCH, name
     template = (COMPOSE.parent / "env.example").read_text().splitlines()
 

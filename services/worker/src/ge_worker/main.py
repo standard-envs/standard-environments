@@ -453,6 +453,7 @@ def locked_queues(queues: Mapping[str, str]) -> list[str]:
 
 #: The one step that only walks a run's tree. `job_cancel` stays on the job queue: it
 #: stops a paid VM, which must not wait on this worker. The job queue keeps both.
+#: Review note: a set, not one handler: the next heavy step is one name added here.
 FINISH_ACTIVITIES = frozenset({"job_terminalize"})
 
 

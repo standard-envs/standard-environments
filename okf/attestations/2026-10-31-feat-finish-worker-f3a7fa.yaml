@@ -145,3 +145,10 @@
   status: pass
   method: "Re-read the finish queue row, the finish paragraph, the GE_WORKER_SERVES sentence and the lane sentence against main.py FINISH_ACTIVITIES, job_workflow.py and service.job_state after job_cancel moved back to the job queue; the rest of each note was not re-read."
   details: "Finish worker review fix (2026-10-31): only job_terminalize runs on the finish queue; job_cancel stays on the job's own queue because it stops a paid VM."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/finish-worker"
+  at: "2026-10-31T19:01:56Z"
+  kind: reread
+  status: pass
+  method: "Re-read the phase list and the finish paragraph against phases.phase_of, service.cancel, _finish_cancellation and activities.deliver_cancellations after a cancel moved its ingest to job_terminalize; the rest of the note was not re-read."
+  details: "Finish worker review fix (2026-10-31): a cancel stops at the terminal proof, and phase_of ranks that proof above a cancel request."

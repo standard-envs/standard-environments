@@ -3551,9 +3551,10 @@ class JobService:
         return durable.model_copy(update={"external_ref": external_ref.strip()}), False
 
     async def _finish_cancellation(
-        self, session: AsyncSession, job: JobSubmission
+        self, session: AsyncSession, job: JobSubmission, *, finish: bool = True
     ) -> PollOutcome:
-        """Prove shutdown, destroy credentials, and terminalize a request."""
+        """Prove shutdown, destroy credentials, and terminalize a request; without
+        *finish* a run that ended stops at its proof, for `job_terminalize`."""
         handle = RunHandle(
             job_id=job.job_id,
             status=RunStatus.RUNNING,
@@ -3562,8 +3563,12 @@ class JobService:
             started_at=job.started_at,
         )
         if job.terminal_status is not None:
-            return await self._claim_and_finish_observed_terminal(
-                session, job, handle, _terminal_handle_from_row(job, handle)
+            return await self._end_observed_terminal(
+                session,
+                job,
+                handle,
+                _terminal_handle_from_row(job, handle),
+                finish=finish,
             )
         runtime_state = await self._runtime_state(job)
         if runtime_state is RuntimeState.UNKNOWN:
@@ -3629,8 +3634,8 @@ class JobService:
                         "cancellation deferred; inactive runtime has no terminal result"
                     ),
                 )
-            return await self._claim_and_finish_observed_terminal(
-                session, job, rehydrated or handle, current
+            return await self._end_observed_terminal(
+                session, job, rehydrated or handle, current, finish=finish
             )
 
         # An external handle, or a probe that found a residual runtime before
@@ -3654,8 +3659,8 @@ class JobService:
                 RunStatus.FAILED,
                 RunStatus.CANCELLED,
             ):
-                return await self._claim_and_finish_observed_terminal(
-                    session, job, handle, cancelled
+                return await self._end_observed_terminal(
+                    session, job, handle, cancelled, finish=finish
                 )
             if cancelled.status is not RunStatus.CANCELLED:
                 await session.flush()
@@ -4566,6 +4571,23 @@ class JobService:
         remembered = _terminal_handle_from_row(claimed, current)
         return await self._finish_terminal(session, claimed, handle, remembered)
 
+    async def _end_observed_terminal(
+        self,
+        session: AsyncSession,
+        job: JobSubmission,
+        handle: RunHandle,
+        current: RunHandle,
+        *,
+        finish: bool,
+    ) -> PollOutcome:
+        """Finish a run that ended, or stop at its proof for `job_terminalize`."""
+        if finish:
+            return await self._claim_and_finish_observed_terminal(
+                session, job, handle, current
+            )
+        await self._commit_terminal_proof(session, job, current)
+        return PollOutcome(job_id=job.job_id, status=RunStatus.RUNNING)
+
     async def _commit_terminal_proof(
         self, session: AsyncSession, job: JobSubmission, current: RunHandle
     ) -> None:
@@ -5114,7 +5136,7 @@ class JobService:
         in-process state to lose.
         """
         if job.cancel_requested_at is not None:
-            outcome = await self._finish_cancellation(session, job)
+            outcome = await self._finish_cancellation(session, job, finish=finish)
             self._retire_live_if_terminal(job, outcome)
             return outcome
 
@@ -5227,11 +5249,8 @@ class JobService:
         # Commit Harbor's terminal observation before collect/ingest. A crash
         # at any later instruction is now a bookkeeping retry, never a lease
         # reclaim that can submit a second paid run.
-        if not finish:
-            await self._commit_terminal_proof(session, job, current)
-            return PollOutcome(job_id=job.job_id, status=current.status)
-        outcome = await self._claim_and_finish_observed_terminal(
-            session, job, handle, current
+        outcome = await self._end_observed_terminal(
+            session, job, handle, current, finish=finish
         )
         self._retire_live_if_terminal(job, outcome)
         return outcome
@@ -6054,7 +6073,8 @@ class JobService:
             await session.commit()
 
     async def cancel(self, job_id: UUID, run_id: str) -> None:
-        """Prove shutdown, destroy credentials, and terminalize a request."""
+        """Prove shutdown and destroy credentials; a run that ended waits at its proof
+        for `job_terminalize`, because this step runs beside the workflows."""
         async with self._owned_session(job_id, run_id) as session:
             job = await self._relock_owned(session, job_id, run_id)
             if (
@@ -6070,7 +6090,7 @@ class JobService:
             job.cancellation_started_at = job.cancellation_started_at or datetime.now(
                 UTC
             )
-            outcome = await self._finish_cancellation(session, job)
+            outcome = await self._finish_cancellation(session, job, finish=False)
             self._retire_live_if_terminal(job, outcome)
             await session.commit()
 

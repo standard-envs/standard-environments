@@ -15,14 +15,14 @@ _TERMINAL = (RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED)
 
 
 def phase_of(row: JobSubmission | None, now: datetime) -> JobState:
-    """Precedence is the order below: a missing row or terminal status wins,
-    then cancellation, then Harbor's own terminal proof."""
+    """Precedence is the order below: a missing row or terminal status wins, then
+    Harbor's own terminal proof, then cancellation: an ended run has no VM to stop."""
     if row is None or row.status in _TERMINAL:
         return JobState(Phase.DONE)
-    if row.cancel_requested_at is not None:
-        return JobState(Phase.CANCEL)
     if row.terminal_status is not None:
         return JobState(Phase.TERMINALIZE)
+    if row.cancel_requested_at is not None:
+        return JobState(Phase.CANCEL)
     if row.status is RunStatus.RUNNING:
         return JobState(Phase.POLL if row.external_ref is not None else Phase.LAUNCH)
     if row.available_at > now:

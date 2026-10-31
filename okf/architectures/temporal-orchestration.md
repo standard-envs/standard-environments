@@ -278,7 +278,7 @@ running so the receipt survives completed-history expiry. The preparation build
 still has its finite deadline, and old unversioned results are not receipts.
 
 The `job_submissions` row stays the read model and the only state machine:
-`phases.phase_of(row, now)` names the next step (DONE, CANCEL, TERMINALIZE,
+`phases.phase_of(row, now)` names the next step (DONE, TERMINALIZE, CANCEL,
 POLL, LAUNCH, WAIT, PREPARE, ADMIT), and `JobWorkflow` loops "read the phase, run
 that step's activity". Steps are `JobService` methods wrapped by
 `activities.JobActivities`; each opens its own session, re-locks its row and
@@ -369,8 +369,10 @@ names the finish queue (`JobState.finish_queue`, from `ge_core.lanes.finish_queu
 `JobWorkflow` schedules the step there. A host lane gets None, so its step stays on the host
 queue, whose disk holds its tree. `job_poll_once` commits `terminal_status` and returns, so
 ingest never runs in a workflow's poll. `job_cancel` stays on the job's own queue, because it
-stops a paid VM and must not wait on another worker, so a cancelled run's ingest still runs
-beside the workflows. The legacy `job_poll` loop of older histories also finishes in line.
+stops a paid VM and must not wait on another worker, and it also stops at the terminal proof,
+so a cancelled run's ingest goes to `job_terminalize` too. `phases.phase_of` therefore ranks
+terminal proof above a cancel request: a run that ended has no VM left to stop. The legacy
+`job_poll` loop of older histories still finishes in line.
 
 `Settings.job_temporal` (`TemporalSettings.for_deployment`) derives the shared,
 control, score and finish queues, the dispatcher id and the score drain id from
