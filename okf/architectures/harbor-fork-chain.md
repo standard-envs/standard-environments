@@ -208,6 +208,17 @@ verifier retains its own network policy. These changes do not change the Harbor
 pin, wheel manifests or installed-commit proof rules.
 
 
+## 2026-10-31 pin move for GPU sidecars
+
+The pin moved from `e2212a50` to `e8d60a56`, the head of `patched/v0.24.0` after harbor-patches PR
+67 merged. `docker-gpu-service-label`: a task service labelled `harbor.gpu` shares the GPUs the task
+reserves for `main`. Our PR 22 first added the label; upstream's #3504 then added a reservation for
+`main` only, and the label did not survive the move to v0.24.0. worldauditbench-threejs keeps its
+renderer in a `world` service beside the agent, so on a T4 VM it fell back to llvmpipe, one view took
+200 to 1500 seconds, and agents ended with empty reports graded 0.
+`test_the_pin_keeps_gpus_for_a_labelled_sidecar` in `packages/ge-core/tests/test_harbor_pin.py` reads
+the installed Harbor, so a later replay that loses this fails at the pin move.
+
 ## 2026-10-31 pin move for stdbuf
 
 The pin moved from `7661e47a` to `e2212a50`, the head of `patched/v0.24.0` after harbor-patches PR

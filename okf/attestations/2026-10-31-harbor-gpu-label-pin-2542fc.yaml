@@ -1,0 +1,35 @@
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "claude/harbor-gpu-label-pin"
+  at: "2026-10-31T15:28:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for the old pin and harbor-patches and found neither; uv.lock moved only the Harbor git pin. The notes were not re-read."
+  details: "Harbor pin moved to e8d60a56."
+- note: "okf/research/aikido-2026-10-23.md"
+  by: "claude/harbor-gpu-label-pin"
+  at: "2026-10-31T15:28:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for the old pin and harbor-patches and found neither; uv.lock moved only the Harbor git pin. The notes were not re-read."
+  details: "Harbor pin moved to e8d60a56."
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "claude/harbor-gpu-label-pin"
+  at: "2026-10-31T15:28:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for the old pin and harbor-patches and found neither; uv.lock moved only the Harbor git pin. The notes were not re-read."
+  details: "Harbor pin moved to e8d60a56."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/harbor-gpu-label-pin"
+  at: "2026-10-31T15:28:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for the old pin and harbor-patches and found neither; uv.lock moved only the Harbor git pin. The notes were not re-read."
+  details: "Harbor pin moved to e8d60a56."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/harbor-gpu-label-pin"
+  at: "2026-10-31T15:28:21Z"
+  kind: reread
+  status: pass
+  method: "Read the new section against harbor-patches PR 67, the job evidence for 8b8f1778, and test_the_pin_keeps_gpus_for_a_labelled_sidecar."
+  details: "Pin move for GPU sidecars."
