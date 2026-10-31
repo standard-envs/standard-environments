@@ -156,10 +156,20 @@ def upgrade() -> None:
         ["campaign_id"],
         postgresql_where=sa.text("campaign_id IS NOT NULL"),
     )
+    op.add_column("leaderboard_groups", sa.Column("system_key", sa.Text()))
+    op.create_index(
+        "uq_leaderboard_groups_system_key",
+        "leaderboard_groups",
+        ["dataset_id", "system_key"],
+        unique=True,
+        postgresql_where=sa.text("system_key IS NOT NULL"),
+    )
 
 
 def downgrade() -> None:
     """Drop the campaign tables; the run groups stay as ordinary runs."""
+    op.drop_index("uq_leaderboard_groups_system_key", table_name="leaderboard_groups")
+    op.drop_column("leaderboard_groups", "system_key")
     op.drop_index("ix_run_groups_campaign_id", table_name="run_groups")
     op.drop_constraint(
         "fk_run_groups_campaign_id_campaigns", "run_groups", type_="foreignkey"

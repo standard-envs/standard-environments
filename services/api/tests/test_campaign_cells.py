@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
+from run_groups_api_support import USER
 from test_campaigns_api import _bench, _other_run, _range, _start
 from test_round_completion_api import OTHER, ROUND_DIGEST, _task_digest
 
@@ -138,6 +139,22 @@ async def _trial(
         )
         await session.flush()
     return trial
+
+
+async def _plain_job(session, task_id, *, by: str = USER) -> JobSubmission:
+    """A running job outside any campaign, on `task_id`."""
+    job = JobSubmission(
+        job_id=uuid4(),
+        kind="harbor_run",
+        submitted_by=by,
+        task_id=task_id,
+        status=RunStatus.RUNNING,
+        harbor_job_config={},
+        estimated_usd=None,
+    )
+    session.add(job)
+    await session.flush()
+    return job
 
 
 async def _finish(session, job: JobSubmission, status=RunStatus.SUCCEEDED, **failure):
