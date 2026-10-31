@@ -4,6 +4,7 @@ and the build that reconciles a benchmark to that list."""
 from __future__ import annotations
 
 import hashlib
+import json
 from collections.abc import Iterable
 from dataclasses import asdict, dataclass, fields
 from datetime import UTC, datetime
@@ -104,6 +105,11 @@ def _member_digest(task_ids: Iterable[UUID | str]) -> str:
     """One value for a member set, which a later list can name as settled."""
     ids = sorted(str(task_id) for task_id in task_ids)
     return hashlib.sha256("\n".join(ids).encode()).hexdigest()
+
+
+def _request_digest(args: dict[str, Any]) -> str:
+    """One value for a `show_picks` call, which a retry must repeat exactly."""
+    return hashlib.sha256(json.dumps(args, sort_keys=True).encode()).hexdigest()
 
 
 def _form_problems(args: dict[str, Any]) -> str | None:
@@ -300,6 +306,7 @@ class BuilderTools:
     async def show_picks(self, args: dict[str, Any]) -> dict[str, Any]:
         """Store the list the user will answer, replacing any earlier one."""
         request_id = UUID(args["request_id"])
+        digest = _request_digest(args)
         existing = await self.db.scalar(
             sa.select(TaskQaProposal).where(
                 TaskQaProposal.turn_id == self.turn.turn_id,
@@ -307,6 +314,10 @@ class BuilderTools:
             )
         )
         if existing is not None:
+            if existing.experiment["request_digest"] != digest:
+                raise HTTPException(
+                    409, "List request ID already names a different list"
+                )
             return {"list_id": existing.proposal_id, "status": existing.status}
         if problems := _form_problems(args):
             raise HTTPException(422, problems)
@@ -363,6 +374,7 @@ class BuilderTools:
                     "title": found[task_id][0].title,
                     "benchmark": found[task_id][1],
                     "reason": pick["reason"],
+                    "required_keys": list(found[task_id][0].declared_env_names or ()),
                 }
                 for pick, task_id in zip(args["picks"], ids, strict=True)
             ],
@@ -373,6 +385,7 @@ class BuilderTools:
                     for task_id in keep
                 ],
                 "settles": args.get("settles"),
+                "request_digest": digest,
             },
             result={},
             status=SHOWN_STATUS,
@@ -552,10 +565,31 @@ class BuilderTools:
             return None
         return await self._members_changed(live, written)
 
+    async def _revised(
+        self, lists: list[TaskQaProposal], listing: TaskQaProposal, benchmark_id: UUID
+    ) -> BenchmarkFields:
+        """The fields to write: a list carries them all, so one it left as this chat
+        last wrote it is the page's to keep, and only what it changed is written."""
+        written = [
+            row
+            for row in lists
+            if row is not listing
+            and row.result.get("benchmark_id") == str(benchmark_id)
+        ]
+        ours = listing.experiment["fields"]
+        base = written[-1].experiment["fields"] if written else ours
+        live = await self.db.get(CustomBenchmark, benchmark_id, populate_existing=True)
+        return BenchmarkFields(
+            **{
+                name: value if value != base[name] else getattr(live, name)
+                for name, value in ours.items()
+            }
+        )
+
     async def _finish(
         self,
+        lists: list[TaskQaProposal],
         listing: TaskQaProposal,
-        details: BenchmarkFields,
         statuses: dict[str, dict[str, Any]],
         benchmark_id: UUID,
         before: Iterable[UUID],
@@ -578,6 +612,7 @@ class BuilderTools:
         if not order:
             await self.db.rollback()
             return _refused("nothing_left", picks=statuses)
+        details = await self._revised(lists, listing, benchmark_id)
         try:
             await set_member_order(
                 self.db, self.principal, benchmark_id, order, list(live)
@@ -656,7 +691,7 @@ class BuilderTools:
         remaining = len(missing) - len(chunk)
         if not remaining:
             undone = await self._finish(
-                listing, details, statuses, benchmark_id, list(live)
+                lists, listing, statuses, benchmark_id, list(live)
             )
             if undone is not None:
                 return undone

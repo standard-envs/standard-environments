@@ -35,7 +35,7 @@ const row: qa.QaSession = {
     proposal_id: "list",
     turn_id: null,
     status: "proposed",
-    picks: [{ task_id: "one", name: "acme/ledger", title: "Ledger", benchmark: "finance-work", reason: "Fits" }],
+    picks: [{ task_id: "one", name: "acme/ledger", title: "Ledger", benchmark: "finance-work", reason: "Fits", required_keys: [] }],
     keep: [],
     benchmark: { name: "Ledger work", description: "Ledger tasks." },
     build: {},

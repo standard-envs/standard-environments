@@ -31,6 +31,7 @@ from ge_api.services.custom_benchmarks import (
     archive_custom_benchmark,
     create_custom_benchmark,
     set_member_order,
+    update_custom_benchmark,
 )
 from ge_api.testing import write_bundle
 from ge_core.conversation_tools import OPERATIONS, argument_problem
@@ -733,6 +734,128 @@ async def test_a_page_edit_returns_the_difference_and_writes_nothing(
     assert built["added"] == []
     assert await _member_names(session, chat) == ["p-task-0-fork"]
     assert await _forks_held(session) == ["p-task-0-fork", "p-task-1-fork"]
+
+
+async def test_a_reused_request_id_with_a_different_list_is_refused(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """The agent cannot describe one list while the card and the build hold another."""
+    parents = await _parents(session, bundle_storage, tmp_path, 2)
+    chat = await _chat(session)
+    tools = await _turn(session, bundle_storage, chat)
+    body = {
+        "request_id": str(uuid4()),
+        "name": "Ledger work",
+        "description": "Ledger tasks.",
+        "domain_keys": [DOMAIN],
+        "capability_keys": [CAPABILITY],
+        "picks": [{"task_id": str(parents[0].task_id), "reason": "fits"}],
+    }
+    first = await tools.call("show_picks", body)
+
+    with pytest.raises(HTTPException) as refused:
+        await tools.call("show_picks", {**body, "name": "Another list"})
+
+    assert refused.value.status_code == 409
+    assert "different list" in refused.value.detail
+    assert (await tools.call("show_picks", body))["list_id"] == first["list_id"]
+
+
+async def test_a_list_names_the_keys_its_picks_need(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """The card reads these from the task, so a model cannot leave one out."""
+    parents = await _parents(session, bundle_storage, tmp_path, 2)
+    parents[0].declared_env_names = ["HF_TOKEN"]
+    parents[1].declared_env_names = None
+    await session.flush()
+    chat = await _chat(session)
+
+    list_id = await _show(await _turn(session, bundle_storage, chat), parents)
+
+    stored = await session.get(TaskQaProposal, list_id)
+    assert [row["required_keys"] for row in stored.changes] == [["HF_TOKEN"], []]
+
+
+async def _renamed(session, benchmark_id, **changes) -> None:
+    """Save the benchmark's fields as its page does, changing *changes*."""
+    row = await session.get(CustomBenchmark, benchmark_id)
+    fields = {
+        "name": row.name,
+        "description": row.description,
+        "domain_keys": tuple(row.domain_keys),
+        "capability_keys": tuple(row.capability_keys),
+        "environment_keys": tuple(row.environment_keys),
+        "tags": tuple(row.tags),
+    }
+    await update_custom_benchmark(
+        session, OWNER, benchmark_id, BenchmarkFields(**{**fields, **changes})
+    )
+
+
+async def test_a_later_list_keeps_a_field_the_page_changed(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """A list carries every field, so one it left alone must not undo a page edit."""
+    parents = await _parents(session, bundle_storage, tmp_path, 2)
+    chat = await _chat(session)
+    await _built(session, bundle_storage, chat, parents[:1])
+    await _renamed(
+        session, chat.built_benchmark_id, name="Renamed", tags=("from-the-page",)
+    )
+    tools, later = await _replied(
+        session,
+        bundle_storage,
+        chat,
+        parents,
+        description="A wider list.",
+    )
+
+    built = await tools.call("build_benchmark", {"list_id": later})
+
+    row = await session.get(CustomBenchmark, chat.built_benchmark_id)
+    await session.refresh(row)
+    assert built["status"] == "built"
+    assert (row.name, row.tags) == ("Renamed", ["from-the-page"])
+    assert row.description == "A wider list."
+
+
+async def test_a_field_the_list_changed_wins_over_the_page(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """What the user said yes to on a later list is still what is written."""
+    parents = await _parents(session, bundle_storage, tmp_path, 2)
+    chat = await _chat(session)
+    await _built(session, bundle_storage, chat, parents[:1])
+    await _renamed(session, chat.built_benchmark_id, name="Renamed")
+    tools, later = await _replied(
+        session, bundle_storage, chat, parents, name="Asked for in the chat"
+    )
+
+    await tools.call("build_benchmark", {"list_id": later})
+
+    row = await session.get(CustomBenchmark, chat.built_benchmark_id)
+    await session.refresh(row)
+    assert row.name == "Asked for in the chat"
+
+
+async def test_a_page_edit_between_chunks_survives_the_last_one(
+    session, users, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """A chunked build's own last step must not undo an edit made while it ran."""
+    monkeypatch.setattr(benchmark_builder_tools, "FORK_BATCH_LIMIT", 1)
+    parents = await _parents(session, bundle_storage, tmp_path, 2)
+    chat = await _chat(session)
+    tools, list_id = await _replied(session, bundle_storage, chat, parents)
+    await tools.call("build_benchmark", {"list_id": list_id})
+    await _renamed(session, chat.built_benchmark_id, tags=("from-the-page",))
+
+    built = await tools.call("build_benchmark", {"list_id": list_id})
+
+    row = await session.get(CustomBenchmark, chat.built_benchmark_id)
+    await session.refresh(row)
+    assert built["status"] == "built"
+    assert row.tags == ["from-the-page"]
 
 
 async def test_a_kept_id_named_twice_builds_once(

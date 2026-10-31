@@ -11,8 +11,8 @@ function list(overrides: Partial<QaBenchmarkList> = {}): QaBenchmarkList {
     turn_id: "turn",
     status: "proposed",
     picks: [
-      { task_id: "one", name: "acme/ledger", title: "Ledger", benchmark: "finance-work", reason: "Short and keyless" },
-      { task_id: "two", name: "acme/audit", title: "Audit", benchmark: "office-work", reason: "Covers review" },
+      { task_id: "one", name: "acme/ledger", title: "Ledger", benchmark: "finance-work", reason: "Short and keyless", required_keys: [] },
+      { task_id: "two", name: "acme/audit", title: "Audit", benchmark: "office-work", reason: "Covers review", required_keys: ["HF_TOKEN"] },
     ],
     keep: [],
     benchmark: { name: "Ledger work", description: "Quickest model on ledger tasks." },
@@ -34,6 +34,13 @@ describe("BenchmarkPicksCard", () => {
     expect(pick("acme/ledger").getByText(/finance-work/)).toBeInTheDocument();
     expect(pick("acme/ledger").getByText("Short and keyless")).toBeInTheDocument();
     expect(pick("acme/audit").getByText(/office-work/)).toBeInTheDocument();
+  });
+
+  it("names the keys a pick needs, from the task and not the agent's reason", () => {
+    render(<BenchmarkPicksCard list={list()} />);
+
+    expect(pick("acme/audit").getByText("Needs HF_TOKEN")).toBeInTheDocument();
+    expect(pick("acme/ledger").queryByText(/^Needs/)).not.toBeInTheDocument();
   });
 
   it("shows the members a settled list keeps", () => {

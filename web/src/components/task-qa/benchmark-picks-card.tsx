@@ -33,6 +33,7 @@ export function BenchmarkPicksCard({ list, builtBenchmarkId }: {
               <span className="font-medium">{pick.name}</span>
               <span className="text-muted"> · {pick.benchmark}{shown ? "" : ` · ${state?.status ?? "queued"}`}</span>
               <p>{pick.reason}</p>
+              {pick.required_keys.length ? <p className="text-muted">Needs {pick.required_keys.join(", ")}</p> : null}
               {state?.detail ? <p className="text-muted">{state.detail}</p> : null}
               {state?.successor ? <p className="text-muted">Replaced by {state.successor}</p> : null}
             </li>

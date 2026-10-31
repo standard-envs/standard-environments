@@ -84,7 +84,11 @@ what they want, and to treat a change, a doubt or a question as no. A pick count
 repeated call forks only what is missing. Each chunk re-applies the catalog check through
 `catalog_tasks`, never `runnable_to`, which is true for every task for an admin. When nothing remains,
 the members are put in the list's order with its `keep` members after them, each once, a member on
-neither is dropped, and the fields are set. A dropped member's fork stays in My tasks.
+neither is dropped, and the fields are set. A dropped member's fork stays in My tasks. A list carries
+every field, so only the ones it changed from what this chat last wrote are set; a field it left alone
+keeps whatever the page holds. A retry of `show_picks` must repeat the call exactly: the same
+`request_id` with a different list is a 409. Each pick stores `required_keys` from the task itself, and
+the card names them, so what a list needs does not rest on the agent's reason.
 
 | Result | Meaning |
 |---|---|

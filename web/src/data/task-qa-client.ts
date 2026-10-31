@@ -84,7 +84,7 @@ export interface QaBenchmarkList {
   status: string;
   /** Members the user added on the page and chose to keep; the build leaves them in. */
   keep: { task_id: string; name: string }[];
-  picks: { task_id: string; name: string; title: string; benchmark: string; reason: string }[];
+  picks: { task_id: string; name: string; title: string; benchmark: string; reason: string; required_keys: string[] }[];
   benchmark: { name: string; description: string };
   build: { benchmark_id?: string; picks?: Record<string, QaPickState> };
 }
