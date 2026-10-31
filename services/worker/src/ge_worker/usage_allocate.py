@@ -9,10 +9,11 @@ latest run per (service, day).
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
+from typing import Any
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
@@ -214,23 +215,25 @@ async def write_billed(session: AsyncSession) -> int:
     matched = sa.select(ComputeUsageAmount.bill_line_id).where(
         ComputeUsageAmount.bill_line_id.is_not(None)
     )
+    unmatched = (
+        ComputeBillLine.cost_class == CostClass.RUN_COMPUTE,
+        sa.or_(
+            ComputeBillLine.batch_job_id.is_not(None),
+            ComputeBillLine.ge_job_id.is_not(None),
+        ),
+        ComputeBillLine.line_id.not_in(matched),
+    )
     lines = list(
         await session.scalars(
             sa.select(ComputeBillLine)
-            .where(
-                ComputeBillLine.cost_class == CostClass.RUN_COMPUTE,
-                sa.or_(
-                    ComputeBillLine.batch_job_id.is_not(None),
-                    ComputeBillLine.ge_job_id.is_not(None),
-                ),
-                ComputeBillLine.line_id.not_in(matched),
-            )
+            .where(*unmatched)
             .order_by(ComputeBillLine.exported_at, ComputeBillLine.line_key)
         )
     )
-    written = 0
+    attempts_of = await _line_attempts(session, unmatched)
+    amounts: list[dict[str, Any]] = []
     for line in lines:
-        attempts = await _line_attempts(session, line)
+        attempts = attempts_of(line)
         if not attempts or any(a.close is None for a in attempts):
             continue
         part = part_of(line.sku)
@@ -251,22 +254,26 @@ async def write_billed(session: AsyncSession) -> int:
             _signed_split(_cents(line.cost_micros), tracked),
             strict=True,
         ):
-            added = await session.scalar(
-                insert(ComputeUsageAmount)
-                .values(
-                    attempt_id=attempt.row.attempt_id,
-                    kind=kind,
-                    account=attempt.account,
-                    cents=cents,
-                    booked_month=line.booked_month,
-                    bill_line_id=line.line_id,
-                    split_ratio=ratio if len(attempts) > 1 else None,
-                )
-                .on_conflict_do_nothing()
-                .returning(ComputeUsageAmount.amount_id)
+            amounts.append(
+                {
+                    "attempt_id": attempt.row.attempt_id,
+                    "kind": kind,
+                    "account": attempt.account,
+                    "cents": cents,
+                    "booked_month": line.booked_month,
+                    "bill_line_id": line.line_id,
+                    "split_ratio": ratio if len(attempts) > 1 else None,
+                }
             )
-            written += added is not None
-    return written
+    if not amounts:
+        return 0
+    added = await session.scalars(
+        insert(ComputeUsageAmount)
+        .on_conflict_do_nothing()
+        .returning(ComputeUsageAmount.amount_id),
+        amounts,
+    )
+    return len(added.all())
 
 
 def _signed_split(total: int, weights: Sequence[Decimal]) -> list[int]:
@@ -276,24 +283,49 @@ def _signed_split(total: int, weights: Sequence[Decimal]) -> list[int]:
 
 
 async def _line_attempts(
-    session: AsyncSession, line: ComputeBillLine
-) -> list[_Attempt]:
-    """The attempts one bill line bills: its exact Batch job, or for a label-only line
-    the job and phase; an exact line with no attempt bills nobody."""
-    if line.batch_job_id:
-        return await _attempts(
-            session, [ComputeUsageAttempt.attempt_key == line.batch_job_id]
-        )
-    if not line.ge_job_id:
-        return []
-    return await _attempts(
+    session: AsyncSession, unmatched: Iterable[sa.ColumnElement[bool]]
+) -> Callable[[ComputeBillLine], list[_Attempt]]:
+    """One read of every attempt the *unmatched* lines bill; the lookup gives a line its
+    exact Batch job, or for a label-only line the job and phase. An exact line with no
+    attempt bills nobody."""
+    lines = (
+        sa.select(ComputeBillLine.batch_job_id, ComputeBillLine.ge_job_id)
+        .where(*unmatched)
+        .subquery()
+    )
+    found = await _attempts(
         session,
         [
-            ComputeUsageAttempt.subject_kind == "job",
-            ComputeUsageAttempt.subject_id == line.ge_job_id,
-            ComputeUsageAttempt.phase.is_not_distinct_from(line.ge_phase),
+            sa.or_(
+                ComputeUsageAttempt.attempt_key.in_(sa.select(lines.c.batch_job_id)),
+                sa.and_(
+                    ComputeUsageAttempt.subject_kind == "job",
+                    ComputeUsageAttempt.subject_id.in_(
+                        sa.select(lines.c.ge_job_id).where(
+                            lines.c.batch_job_id.is_(None)
+                        )
+                    ),
+                ),
+            )
         ],
     )
+    exact = {attempt.row.attempt_key: attempt for attempt in found}
+    labelled: dict[tuple[str, str | None], list[_Attempt]] = {}
+    for attempt in found:
+        if attempt.row.subject_kind == "job":
+            key = (attempt.row.subject_id, attempt.row.phase)
+            labelled.setdefault(key, []).append(attempt)
+
+    def attempts_of(line: ComputeBillLine) -> list[_Attempt]:
+        """The attempts *line* bills, in attempt-key order."""
+        if line.batch_job_id:
+            one = exact.get(line.batch_job_id)
+            return [one] if one is not None else []
+        if not line.ge_job_id:
+            return []
+        return labelled.get((line.ge_job_id, line.ge_phase), [])
+
+    return attempts_of
 
 
 def _day_bounds(day: date) -> tuple[datetime, datetime]:
@@ -438,7 +470,7 @@ async def _lock_books(session: AsyncSession) -> None:
 async def allocate_usage(
     sessions: async_sessionmaker[AsyncSession], *, now: datetime
 ) -> int:
-    """One `usage-allocate` pass: estimates, billed matches, then every open day's
+    """One pass over the books: estimates, billed matches, then every open day's
     split, each in its own transaction; the rows and runs written."""
     written = 0
     async with sessions() as session, session.begin():

@@ -20,7 +20,7 @@ from ge_api.db.tables import (
 from ge_core.metering.cost_classes import CostClass
 from ge_core.metering.payer import PAYER_RULE_VERSION, AttemptOutcome, Payer
 from ge_core.metering.usage import AmountKind, UsageSource
-from ge_worker.usage_allocate import allocate_usage, split_cents
+from ge_worker.usage_allocate import allocate_usage, split_cents, write_billed
 
 JOB = "c50ca9ba-6026-41cb-9d33-11a235d6316e"
 #: 2026-08-01 10:00 in Los Angeles, the bill's day.
@@ -465,3 +465,30 @@ async def test_a_label_only_gpu_line_bills_the_attempt_that_ran_that_gpu(
     billed = await _amounts(sessions, AmountKind.BILLED)
     assert [row.cents for row in billed[l4]] == [50]
     assert t4 not in billed
+
+
+async def test_a_pass_reads_every_lines_attempts_at_once(
+    sessions, isolated_engine
+) -> None:
+    """Lines waiting on an attempt cost one read, however many a pass walks."""
+    await _attempt(sessions, "ge-one-agent", 10)
+    for key in ("ge-one-agent", "ge-two-agent", "ge-three-agent"):
+        await _bill(sessions, 100, batch_job_id=key)
+    reads: list[str] = []
+
+    def record(conn, cursor, statement, *_) -> None:  # noqa: ANN001, ANN002
+        """Keep each read of the attempts table."""
+        if (
+            statement.startswith("SELECT")
+            and "FROM compute_usage_attempts" in statement
+        ):
+            reads.append(statement)
+
+    sa.event.listen(isolated_engine.sync_engine, "before_cursor_execute", record)
+    try:
+        async with sessions() as session, session.begin():
+            await write_billed(session)
+    finally:
+        sa.event.remove(isolated_engine.sync_engine, "before_cursor_execute", record)
+
+    assert len(reads) == 1

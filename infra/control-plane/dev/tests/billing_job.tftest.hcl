@@ -1,0 +1,70 @@
+mock_provider "google" {}
+
+override_resource {
+  target          = google_iam_workload_identity_pool.github_migrations
+  override_during = plan
+  values = {
+    name = "projects/test/locations/global/workloadIdentityPools/ge-dev-github"
+  }
+}
+
+override_resource {
+  target          = google_service_account.deployer
+  override_during = plan
+  values = {
+    email = "ge-dev-deployer@test.iam.gserviceaccount.com"
+    name  = "projects/test/serviceAccounts/ge-dev-deployer@test.iam.gserviceaccount.com"
+  }
+}
+
+run "the_job_runs_one_pass_and_keeps_its_released_image" {
+  command = plan
+
+  assert {
+    condition = (
+      google_cloud_run_v2_job.billing["ge-dev-main"].template[0].task_count == 1
+      && google_cloud_run_v2_job.billing["ge-dev-main"].template[0].template[0].max_retries == 0
+      && google_cloud_run_v2_job.billing["ge-dev-main"].template[0].template[0].timeout == "21600s"
+    )
+    error_message = "A pass is one task, never retried, and ends within one schedule period."
+  }
+
+  assert {
+    condition = (
+      google_cloud_run_v2_job.billing["ge-dev-main"].template[0].template[0].containers[0].command
+      == tolist(["python", "-m", "ge_worker.billing_job"])
+    )
+    error_message = "The job runs the billing pass."
+  }
+
+  assert {
+    condition = contains(
+      google_cloud_run_v2_job.billing["ge-dev-main"].template[0].template[0].containers[0].env[*].name,
+      "GE_WORKER_BILLING_EXPORT_TABLE",
+    )
+    error_message = "The job names the export table it imports."
+  }
+}
+
+run "the_schedule_follows_the_worker_sweep" {
+  command = plan
+
+  assert {
+    condition     = google_cloud_scheduler_job.billing["ge-dev-main"].schedule == "30 */6 * * *"
+    error_message = "A pass runs half an hour after the worker's usage-close sweep."
+  }
+}
+
+run "the_deployer_sets_the_image" {
+  command = plan
+
+  assert {
+    condition     = google_cloud_run_v2_job_iam_member.deployer_updates_billing_job["ge-dev-main"].role == "roles/run.developer"
+    error_message = "Each release points the job at its image."
+  }
+
+  assert {
+    condition     = google_service_account_iam_member.deployer_acts_as_runtime["ge-dev-main"].role == "roles/iam.serviceAccountUser"
+    error_message = "Setting the image deploys the job as the runtime account."
+  }
+}

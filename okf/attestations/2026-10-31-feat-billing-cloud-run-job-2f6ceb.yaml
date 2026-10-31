@@ -1,0 +1,14 @@
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/billing-job"
+  at: "2026-10-31T00:57:16Z"
+  kind: reread
+  status: pass
+  method: "Read the Billing export dataset section against billing_export.tf and the new Billing job section against billing_job.tf, variables.tf and deploy.yml; did not re-read the rest of the note."
+  details: "Billing job (2026-10-30): a section on billing_job.tf, and the dataset paragraph now names the runtime account's READER grant."
+- note: "okf/runbooks/cloud-sql-database-cutover.md"
+  by: "claude/billing-job"
+  at: "2026-10-31T00:57:17Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for billing, Cloud Run, billing_export_table and variables.tf: no passage names the billing job or the new variable; the rest was not read."
+  details: "Attestation only: the dev stack gains billing_job.tf and one variable, neither part of the cutover."

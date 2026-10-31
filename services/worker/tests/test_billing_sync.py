@@ -285,6 +285,26 @@ async def test_a_late_price_compares_with_the_row_in_force_on_its_date(
     ]
 
 
+async def test_a_window_writes_its_lines_in_batches(sessions, isolated_engine) -> None:
+    """One bulk insert a window: 500 lines cost no 500 round trips."""
+    inserts: list[str] = []
+
+    def record(conn, cursor, statement, *_) -> None:  # noqa: ANN001, ANN002
+        """Keep each insert into the bill lines."""
+        if statement.startswith("INSERT INTO compute_bill_lines"):
+            inserts.append(statement)
+
+    lines = [_line(resource_name=f"ge-c50ca9ba-group0-{i}") for i in range(500)]
+    sa.event.listen(isolated_engine.sync_engine, "before_cursor_execute", record)
+    try:
+        assert await sync_billing(sessions, _Export(*lines), now=NOW) == 500
+    finally:
+        sa.event.remove(isolated_engine.sync_engine, "before_cursor_execute", record)
+
+    assert len(await _lines(sessions)) == 500
+    assert 0 < len(inserts) < 10
+
+
 async def test_a_window_past_the_drivers_parameter_limit_still_imports(
     sessions,
 ) -> None:

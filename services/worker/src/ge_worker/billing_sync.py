@@ -11,10 +11,10 @@ from __future__ import annotations
 
 import hashlib
 import logging
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Mapping, Sequence
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
-from typing import Protocol
+from typing import Any, Protocol
 from uuid import uuid4
 
 import sqlalchemy as sa
@@ -39,7 +39,7 @@ KEYS_PER_LOOKUP = 10_000
 EXPORT_LAG = timedelta(hours=1)
 
 
-class _Export(Protocol):
+class Export(Protocol):
     """The part of `BillingExport` the sync reads."""
 
     def pages(
@@ -70,7 +70,7 @@ async def _watermark(session: AsyncSession) -> datetime | None:
 
 async def sync_billing(
     sessions: async_sessionmaker[AsyncSession],
-    export: _Export,
+    export: Export,
     *,
     now: datetime,
 ) -> int:
@@ -118,7 +118,7 @@ async def import_window(session: AsyncSession, lines: Sequence[ExportLine]) -> i
                 .distinct()
             )
         )
-    rows = []
+    rows: list[dict[str, Any]] = []
     for key, line in keyed:
         booked = line.invoice_month
         while booked in closed:
@@ -132,7 +132,7 @@ async def import_window(session: AsyncSession, lines: Sequence[ExportLine]) -> i
             )
         )
         rows.append(
-            ComputeBillLine(
+            dict(
                 line_key=key,
                 usage_date=line.usage_date,
                 invoice_month=line.invoice_month,
@@ -159,26 +159,24 @@ async def import_window(session: AsyncSession, lines: Sequence[ExportLine]) -> i
             )
         )
         seen.add(key)
-    session.add_all(rows)
-    await _refresh_prices(session, [r for r in rows if not r.is_restatement])
+    await session.execute(sa.insert(ComputeBillLine), rows)
+    await _refresh_prices(session, [r for r in rows if not r["is_restatement"]])
     return len(rows)
 
 
 async def _refresh_prices(
-    session: AsyncSession, rows: Sequence[ComputeBillLine]
+    session: AsyncSession, rows: Sequence[Mapping[str, Any]]
 ) -> None:
     """Insert a dated price row for each SKU whose learned unit price moved (KTD6),
     one learned price per usage date, oldest first."""
     totals: dict[tuple[str, str, str | None, str, date], tuple[Decimal, Decimal]] = {}
     for row in rows:
-        if row.cost_micros <= 0 or row.usage_amount <= 0 or not prices_sku(row.sku):
+        sku, micros, used = row["sku"], row["cost_micros"], row["usage_amount"]
+        if micros <= 0 or used <= 0 or not prices_sku(sku):
             continue  # free, rounded away, or a SKU no estimate prices
-        key = (row.sku, row.sku_id, row.region, row.usage_unit, row.usage_date)
+        key = (sku, row["sku_id"], row["region"], row["usage_unit"], row["usage_date"])
         cost, amount = totals.get(key, (Decimal(0), Decimal(0)))
-        totals[key] = (
-            cost + Decimal(row.cost_micros) / 1_000_000,
-            amount + row.usage_amount,
-        )
+        totals[key] = (cost + Decimal(micros) / 1_000_000, amount + used)
     for (sku, sku_id, region, unit, day), (cost, amount) in sorted(
         totals.items(), key=lambda item: item[0][4]
     ):
@@ -213,4 +211,4 @@ async def _refresh_prices(
         )
 
 
-__all__ = ["BILLING_START", "import_window", "line_key", "sync_billing"]
+__all__ = ["BILLING_START", "Export", "import_window", "line_key", "sync_billing"]

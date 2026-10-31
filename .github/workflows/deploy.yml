@@ -253,6 +253,21 @@ jobs:
           gcloud beta run jobs update "$job" --region "$region" \
             --image "$image" --sandbox-launcher --quiet
 
+      - name: Point the billing job at the release
+        if: env.SUPERSEDED != 'true'
+        run: |
+          set -euo pipefail
+          image="$(jq -r '.control_plane' "$RUNNER_TEMP/payload.json")"
+          # The job Terraform made, named in the VM's metadata (main_vm.tf), not here.
+          metadata="$(gcloud compute instances describe "$MAIN_VM_INSTANCE" --zone "$MAIN_VM_ZONE" --format=json)"
+          job="$(jq -r '.metadata.items[] | select(.key == "ge-billing-job") | .value' <<<"$metadata")"
+          region="$(jq -r '.metadata.items[] | select(.key == "ge-billing-region") | .value' <<<"$metadata")"
+          if [ -z "$job" ]; then
+            echo "this VM names no billing job yet; Terraform creates it after the merge"
+            exit 0
+          fi
+          gcloud run jobs update "$job" --region "$region" --image "$image" --quiet
+
       # A rollback's web is already out, so zero-cache stays at least as new as it; nothing
       # here blocks the rollback, and the next release retries a skipped or failed write.
       - name: Point the Zero VM at the release

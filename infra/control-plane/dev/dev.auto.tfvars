@@ -1,5 +1,6 @@
 project_id                   = "general-envs-poc-20260824"
 region                       = "us-east1"
+billing_export_table         = "general-envs-poc-20260824.billing_export.gcp_billing_export_resource_v1_01F136_DF2216_38A26E"
 tier                         = "db-custom-2-13312"
 disk_size_gb                 = 20
 backup_start_time            = "07:00"
