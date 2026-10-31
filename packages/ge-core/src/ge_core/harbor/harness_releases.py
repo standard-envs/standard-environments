@@ -237,12 +237,13 @@ HARNESS_RELEASES: dict[str, HarnessRelease] = {
             version_shape=_NPM_STABLE,
             # Its trajectory echoes `self.version()`, the request, not the CLI's report.
             self_reports_version=False,
-            # Releases ship glibc builds only; a musl container is refused by name.
             artifact=ReleaseArtifact(
                 member="antigravity",
                 github_assets={
                     "linux_x64": "agy_cli_linux_x64.tar.gz",
+                    "linux_x64_musl": "agy_cli_linux_x64_musl.tar.gz",
                     "linux_arm64": "agy_cli_linux_arm64.tar.gz",
+                    "linux_arm64_musl": "agy_cli_linux_arm64_musl.tar.gz",
                 },
             ),
             digests_kwarg="version_digests",

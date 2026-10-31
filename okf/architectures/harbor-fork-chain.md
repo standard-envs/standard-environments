@@ -208,6 +208,16 @@ verifier retains its own network policy. These changes do not change the Harbor
 pin, wheel manifests or installed-commit proof rules.
 
 
+## 2026-10-30 pin move for long prompts and agy platforms
+
+The pin moved from `319558c5` to `59acf437`, the head of `patched/v0.24.0` after harbor-patches
+PR 64 merged. `long-prompts`: a prompt past the 128 KiB limit on one Linux argument failed at
+`docker exec` before the agent started, on every harness but Codex. It now goes through a file:
+Grok reads it with `--prompt-file`, Antigravity as one `stream-json` turn on stdin, and Claude Code
+through its stdin pipe. `gemini-cli` keeps its inline prompt, because no Gemini sign-in was available
+to probe its stdin route. `agy-unrecorded-platform`: a platform with no recorded digest installs
+unchecked and prints `no recorded digest`, because a retry's frozen `version_digests` cannot gain one.
+
 ## 2026-10-30 pin move for regrade links
 
 The pin moved from `38590588` to `319558c5`, the head of `patched/v0.24.0` after harbor-patches
