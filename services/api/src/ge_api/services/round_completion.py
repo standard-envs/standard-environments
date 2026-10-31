@@ -14,7 +14,14 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, selectinload
 
-from ge_api.db.tables import JobCredential, JobSubmission, Task, Trial, UserCredential
+from ge_api.db.tables import (
+    JobCredential,
+    JobGatewayRoute,
+    JobSubmission,
+    Task,
+    Trial,
+    UserCredential,
+)
 from ge_api.db.tables.model_routes import JobModelRoute
 from ge_api.db.tables.run_groups import (
     RunGroup,
@@ -349,19 +356,25 @@ async def _source_job(
     session: AsyncSession, principal: Principal, config_digest: str
 ) -> JobSubmission:
     """The newest replayable job that produced this digest: a round can hold several
-    routes, so one the caller holds comes first, then a platform-paid one."""
+    routes, so one the caller holds comes first, then one naming no credential."""
     produced = (
         Trial.evaluation_config_digest == config_digest,
         JobSubmission.kind == HARBOR_RUN_KIND,
     )
-    agent = (
-        JobCredential.job_id == JobSubmission.job_id,
-        JobCredential.role == CredentialRole.AGENT,
-    )
+    # An own-key gateway run names its key on the route, not as a job credential.
+    funded = sa.union_all(
+        sa.select(JobCredential.job_id, JobCredential.credential_id).where(
+            JobCredential.role == CredentialRole.AGENT
+        ),
+        sa.select(JobGatewayRoute.job_id, JobGatewayRoute.credential_id).where(
+            JobGatewayRoute.credential_id.is_not(None)
+        ),
+    ).subquery()
+    this_job = funded.c.job_id == JobSubmission.job_id
     source = aliased(UserCredential)
     held = (
         sa.exists()
-        .where(*agent, source.credential_id == JobCredential.credential_id)
+        .where(this_job, source.credential_id == funded.c.credential_id)
         .where(*_usable(principal, source.provider, source.kind))
     )
     jobs = (
@@ -381,7 +394,7 @@ async def _source_job(
             .group_by(JobSubmission.job_id)
             .order_by(
                 held.desc(),
-                (~sa.exists().where(*agent)).desc(),
+                (~sa.exists().where(this_job)).desc(),
                 sa.func.max(Trial.finished_at).desc().nulls_last(),
                 JobSubmission.job_id,
             )
@@ -492,7 +505,11 @@ async def _replayed_launch(
         gateway="litellm" if snapshot.gateway else None,
         n_attempts=1,
         credential_id=await _own_credential(
-            session, principal, credentials.get(CredentialRole.AGENT), "agent"
+            session,
+            principal,
+            credentials.get(CredentialRole.AGENT)
+            or (gateway_route.credential_id if gateway_route is not None else None),
+            "agent",
         ),
         judge_credential_id=(
             judge.credential_id

@@ -547,8 +547,9 @@ produced the round's persisted digest (targets or the persisted model route, age
 env, gateway, lane), pins `harness_versions` to the round's observed CLI version, and
 binds the caller's own usable credential with the source's provider and kind per role. A
 round can hold several agent routes, so the source is the newest job whose agent route the
-caller holds a credential for, then the newest platform-paid job; with neither, the newest
-job's refusal names the route to add.
+caller holds a credential for (a job credential, or the key on an own-key gateway route), then
+the newest job naming no credential; with neither, the newest job's refusal names the route
+to add, on every lane.
 A gateway run's target is rebuilt from its `job_gateway_routes` model through
 `gateway_selection_id`, the id the launcher sends: its Harbor model name is the gateway's
 wrapped one (`openai/openrouter/...`), which `POST /run-groups` refuses, so until

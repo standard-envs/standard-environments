@@ -536,6 +536,74 @@ async def test_completion_replays_the_source_on_a_route_the_caller_holds(
     assert request["run"]["credential_id"] == own_key
 
 
+async def test_completion_funds_an_own_key_gateway_round_with_the_callers_key(
+    client, session, users, fake_catalogs, monkeypatch
+) -> None:
+    """An own-key gateway run names its key on the route, not as a job credential, so
+    the caller's matching key funds the replay, ahead of a newer platform source."""
+    from ge_api.db.tables import JobGatewayRoute
+    from ge_api.services import round_completion
+
+    monkeypatch.setattr(round_completion, "SOURCE_JOB_LIMIT", 1)
+    dataset_id, children, _ = await _round_source(
+        client, session, fake_catalogs, count=3
+    )
+    source, newer, missing = children
+    await _newest_source_on(session, newer, CredentialSource.PLATFORM, None)
+    keys = [
+        UserCredential(
+            user_id=owner,
+            provider=CredentialProvider.CHEAPERINFERENCE,
+            kind=CredentialKind.API_KEY,
+            label=f"{owner} key",
+            secret_ref=f"test:{uuid4().hex}",
+            fingerprint=uuid4().hex,
+            hint="sk-c",
+        )
+        for owner in (USER, OTHER)
+    ]
+    session.add_all(keys)
+    await session.flush()
+    await session.execute(
+        sa.delete(JobCredential).where(
+            JobCredential.job_id == source.job_id,
+            JobCredential.role == CredentialRole.AGENT,
+        )
+    )
+    session.add(
+        JobGatewayRoute(
+            job_id=source.job_id,
+            gateway_id="https://gateway.test",
+            key_alias=f"ge-job-{source.job_id}",
+            model="openai/gpt-5.4-mini",
+            max_budget_usd=1.0,
+            token_id=f"gateway-token-{source.job_id}",
+            secret_ref=f"secret://gateway/{source.job_id}",
+            funding_route="byo_api_key",
+            credential_id=keys[0].credential_id,
+            provider=CredentialProvider.CHEAPERINFERENCE,
+            upstream_model="openai/gpt-5.4-mini",
+            deployment_alias=f"ge-byok-{source.job_id}",
+            input_cost_per_token=0.000000085,
+            output_cost_per_token=0.00000034,
+            catalog_endpoint="https://api.cheaperinference.com/v1/models",
+            catalog_observed_at=datetime.now(UTC),
+        )
+    )
+    missing_task = str(missing.task_id)
+    own_key = str(keys[1].credential_id)
+    await session.commit()
+    session.expire_all()
+
+    preview = await client.get(_completion_url(dataset_id), headers=as_user(OTHER))
+
+    assert preview.status_code == 200, preview.text
+    [request] = preview.json()["requests"]
+    assert request["selection"]["task_ids"] == [missing_task]
+    assert request["run"]["credential_id"] == own_key
+    assert request["run"]["gateway"] == "litellm"
+
+
 async def test_retired_sources_do_not_use_up_the_source_limit(
     client, session, users, fake_catalogs, monkeypatch
 ) -> None:
