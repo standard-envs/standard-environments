@@ -591,15 +591,6 @@ async def test_structural_bounds_still_trip_on_ignored_extras(mutate) -> None:
     assert catalog.models == ()
 
 
-async def test_oversized_body_is_refused_before_parsing() -> None:
-    module = _gateway_module()
-
-    catalog = await _list_models(b"x" * (2 * 1024 * 1024 + 1))
-
-    assert catalog.reason is module.CatalogUnavailableReason.RESPONSE_TOO_LARGE
-    assert catalog.models == ()
-
-
 def test_provider_response_item_cap_is_retained() -> None:
     from ge_core.adapters.direct_openrouter_gateway import (
         _CATALOG_SAFETY_CEILING,

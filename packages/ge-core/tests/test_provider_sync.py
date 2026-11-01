@@ -152,6 +152,26 @@ async def test_deepseek_sync_registers_the_recorded_models_at_the_rows_prices() 
     assert all("deepseek-secret" not in w.content.decode() for w in writes)
 
 
+async def test_deepseek_sync_reads_a_listing_above_two_mib() -> None:
+    """A listing is never refused for its size: the row registers what it prices."""
+    document = json.loads(json.dumps(DEEPSEEK_MODELS))
+    document["data"] += [
+        {
+            "id": f"deepseek-unpriced-{index}",
+            "object": "model",
+            "owned_by": "deepseek",
+            "description": "x" * 1024,
+        }
+        for index in range(2100)
+    ]
+    assert len(json.dumps(document)) > 2 * 1024 * 1024
+
+    result, writes = await _run_deepseek_sync(document)
+
+    assert result.provider_models == 2
+    assert len(writes) == 2
+
+
 async def test_deepseek_sync_skips_a_listed_model_the_row_does_not_price() -> None:
     document = json.loads(json.dumps(DEEPSEEK_MODELS))
     document["data"].append({**document["data"][0], "id": "deepseek-v5-next"})

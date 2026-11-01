@@ -305,13 +305,11 @@ async def test_a_second_search_inside_the_fresh_window_serves_the_cache() -> Non
         # `data` that is not a list of models is still malformed.
         (b'{"data": {"openai/gpt-4.1": {}}}', "invalid_response"),
         (b'{"data": [], "data": []}', "invalid_response"),
-        (b"x" * (2 * 1024 * 1024 + 1), "response_too_large"),
+        (b"x" * (2 * 1024 * 1024 + 1), "invalid_response"),
     ],
-    ids=["data-is-not-a-list", "duplicate-data-key", "response-exceeds-2mib"],
+    ids=["data-is-not-a-list", "duplicate-data-key", "junk-above-2mib"],
 )
-async def test_malformed_or_oversized_response_fails_closed(
-    body: bytes, expected: str
-) -> None:
+async def test_malformed_response_fails_closed(body: bytes, expected: str) -> None:
     port, adapter = _modules()
     gateway = adapter.DirectOpenRouterGateway(
         secret_store=FakeStore("sk-or-v1-shape-A9x_Kd3Qw8Ex2m"),
@@ -328,6 +326,31 @@ async def test_malformed_or_oversized_response_fails_closed(
     assert catalog.reason.value == expected
     assert catalog.models == ()
     assert body[:40].decode(errors="ignore") not in repr(catalog)
+
+
+async def test_catalog_above_two_mib_is_served_whole() -> None:
+    """The live list was 804 KB on 2026-10-31; growing past 2 MiB must not blank it."""
+    port, adapter = _modules()
+    row = json.loads(_body())["data"][0]
+    rows = [
+        {**row, "id": f"openai/model-{index}", "description": "x" * 3000}
+        for index in range(800)
+    ]
+    body = json.dumps({"data": rows}).encode()
+    assert len(body) > 2 * 1024 * 1024
+    gateway = adapter.DirectOpenRouterGateway(
+        secret_store=FakeStore("sk-or-v1-shape-A9x_Kd3Qw8Ex2m"),
+        transport=ControlledTransport([_response(adapter, body)]),
+        resolver=ControlledResolver("8.8.8.8"),
+        base_url="https://openrouter.example/api/v1",
+    )
+
+    catalog = await gateway.list_models(
+        _credential(port), port.FreshnessRequirement.DISPLAY_ALLOW_STALE
+    )
+
+    assert catalog.freshness is port.CatalogFreshness.FRESH
+    assert len(catalog.models) == 800
 
 
 async def test_http_client_timeout_maps_to_closed_timeout_reason() -> None:

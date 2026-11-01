@@ -93,9 +93,11 @@ __all__ = ["list_agent_roster"]
 #: Bounds provider I/O and response size per roster call (Codex, PR 379).
 MAX_CREDENTIAL_CHOICES = 8
 
-# The roster embeds a bounded page per row (ticket 169 review); search and
-# admission read the adapter's full retained catalog, never this page.
+# The roster embeds a bounded page only for a provider with a search route (ticket
+# 169 review); search and admission read the adapter's full retained catalog.
 _ROSTER_CATALOG_PAGE_SIZE = 200
+#: Providers with a search route past that page; every other list is embedded whole.
+_SEARCHABLE_CATALOG_PROVIDERS = frozenset({CredentialProvider.OPENROUTER})
 
 _OPENROUTER = CredentialProvider.OPENROUTER.value
 _UNPROVEN_CREDENTIAL_PATH = (
@@ -143,10 +145,14 @@ def _live_catalog(
     state: ModelCatalogState = ModelCatalogState.CREDENTIAL_DERIVED,
     include_models: bool = True,
 ) -> AgentModelCatalogRead:
-    """Bounds the embedded page; ``models`` is expected pre-sorted by id so
-    the page is deterministic and the live search endpoint reaches the rest."""
+    """Bounds the embedded page only where live search reaches the rest;
+    ``models`` is expected pre-sorted by id so that page is deterministic."""
     total = len(models)
-    page = models[:_ROSTER_CATALOG_PAGE_SIZE]
+    page = (
+        models[:_ROSTER_CATALOG_PAGE_SIZE]
+        if catalog.provider in _SEARCHABLE_CATALOG_PROVIDERS
+        else models
+    )
     result = AgentModelCatalogRead(
         state=state,
         choices=[model.harbor_model_name for model in page],
@@ -156,7 +162,7 @@ def _live_catalog(
         fresh_until=catalog.fresh_until,
         stale_until=catalog.stale_until,
         provider_total=total,
-        truncated=catalog.truncated or total > _ROSTER_CATALOG_PAGE_SIZE,
+        truncated=catalog.truncated or total > len(page),
     )
     if not include_models:
         return result
@@ -193,7 +199,8 @@ def _platform_gateway_catalog(
     ]
     if not models:
         return None
-    page = models[:_ROSTER_CATALOG_PAGE_SIZE]
+    # Registered rows have no search route, so all sit ahead of OpenRouter's own page.
+    page = models[: len(registered_models) + _ROSTER_CATALOG_PAGE_SIZE]
     observed = [
         model.price.observed_at for model in registered if model.price is not None
     ]
@@ -229,7 +236,7 @@ def _platform_gateway_catalog(
             else None
         ),
         provider_total=len(models),
-        truncated=len(models) > _ROSTER_CATALOG_PAGE_SIZE,
+        truncated=len(models) > len(page),
     )
 
 
