@@ -97,7 +97,7 @@ class ImprovementIssue(Base):
     suggestion_id: Mapped[str] = mapped_column(sa.Text, nullable=False)
     suggestion: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
     #: The task names the suggestion applies to; empty means the whole run.
-    tasks: Mapped[list[str]] = mapped_column(JSONB, nullable=False)
+    tasks: Mapped[list[str]] = mapped_column(sa.ARRAY(sa.Text), nullable=False)
     state: Mapped[IssueState] = mapped_column(sa.Text, nullable=False)
     first_seen_at: Mapped[datetime] = mapped_column(
         sa.DateTime(timezone=True), nullable=False

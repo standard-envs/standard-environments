@@ -3086,6 +3086,8 @@ async def test_category_b_tables_have_no_jsonb(session) -> None:
     * Human review keeps each frozen contract, coverage list, sample configuration
       and evidence record, and each declared review block, as a validated document
       read whole; state and membership stay relational and SQL reads inside none.
+    * `improvement_issues.suggestion` is the suggestion as its report wrote it, handed
+      whole to the next analysis; state, scope and tasks stay relational.
     """
     offenders = list(
         await session.execute(
@@ -3123,6 +3125,7 @@ async def test_category_b_tables_have_no_jsonb(session) -> None:
         ("human_review_samples", "configuration"),
         ("human_review_samples", "evidence"),
         ("import_attempts", "diagnostics"),
+        ("improvement_issues", "suggestion"),
         ("job_submissions", "harbor_job_config"),
         # A saved group's validated definition is replaced whole by its owner's save;
         # SQL reads the relational owner, kind and position, never this JSON.

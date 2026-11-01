@@ -61,7 +61,7 @@ def upgrade() -> None:
         sa.Column("origin_analysis_id", sa.Uuid(), nullable=False),
         sa.Column("suggestion_id", sa.Text(), nullable=False),
         sa.Column("suggestion", JSONB(), nullable=False),
-        sa.Column("tasks", JSONB(), nullable=False),
+        sa.Column("tasks", sa.ARRAY(sa.Text()), nullable=False),
         sa.Column("state", sa.Text(), nullable=False),
         sa.Column("first_seen_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("last_seen_at", sa.DateTime(timezone=True), nullable=False),
