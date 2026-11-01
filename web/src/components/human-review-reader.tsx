@@ -70,7 +70,9 @@ export function HumanReviewReader({ initialReview, devUserId, onSaved, onClose }
       if (active.current && error instanceof ApiRequestError && error.status === 403) void current.refetch();
     },
   });
-  // Opening reuses this reviewer's presentation, or makes one on a newer round.
+  // Opening reuses this reviewer's presentation, or makes one on a newer round. The
+  // reader is Edit-only (the panel opens it through open, never for View), so losing
+  // Edit closes it here instead of a GET reload leaving it open.
   const reload = useMutation({
     mutationFn: () => openHumanReview(review.groupId, review.taskId),
     onSuccess: (next) => {

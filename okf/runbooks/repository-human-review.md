@@ -81,7 +81,9 @@ resources must already be captured into the retained output. See the
 
 1. Import the committed repository and choose the exact task versions.
 2. Launch each model with one attempt, together or in separate launches; every run
-   group on the benchmark that ran the task joins its review.
+   group on the benchmark that ran the task joins its review, except that a group
+   with private credentials or a draft revision compares only with its owner's own
+   such groups.
 3. Open **Runs → any of those groups → Review outputs** once two runs have usable
    outputs. Runs still going do not hold the review.
 4. Inspect Original, Full revised output and Text redline for each candidate;
@@ -92,9 +94,10 @@ resources must already be captured into the retained output. See the
    version, so its runs form a new review.
 
 Each task version has one review per benchmark and deployment (a local worker's
-groups review apart from production's), built in rounds. A run that finishes
-after a round is ready starts the next round with every usable output, and the panel
-opens the newest round; earlier rounds keep their decisions. Article and landing
+groups review apart from production's), built in rounds. A run that finishes after a
+round is ready with a new usable output starts the next round with every usable
+output, and the panel opens the newest round; earlier rounds keep their decisions. A
+failed or unusable late run only adds to the current round's coverage. Article and landing
 tasks stay separate. A round needs at least two eligible outputs; failed or missing
 outputs appear as coverage, without a quality zero. The same model from two groups is
 two blind candidates. A run whose captured review settings or draft revision differ

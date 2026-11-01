@@ -239,6 +239,9 @@ async def _mark_prepared(
 ) -> None:
     """Record the scope's task as prepared through *stamped_at*, or only the *refused*
     groups when nobody prepared; a failure leaves it for the next sweep."""
+    # Stamping the whole scope loses no run that committed after the inventory read:
+    # its own finish step (`JobService.finish`, a retried Temporal activity) prepares
+    # the task after that commit, with no watermark filter.
     groups = sa.select(RunGroup.group_id).where(scope_key() == key)
     await session.execute(
         sa.update(RunGroupTask)

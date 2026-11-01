@@ -165,3 +165,10 @@
   status: pass
   method: "Review round 6 (2026-11-01): read the scope paragraph against human_review_access.launch_deployment (coalesce of run_groups.deployment with the first job's stack, ordered by job_id like the migration backfill), _scope, _groups_in and scope_key, and the migration's now nullable, default-free column; read the readiness paragraph against ge_worker.human_reviews._other_submitters (submitters, then the benchmark owner when the scope is shared). Rest of the note not re-read."
   details: "A group written without a deployment reads its first job's stack; a shared scope falls back to the benchmark owner."
+- note: "okf/runbooks/repository-human-review.md"
+  by: "claude/fix-review-across-run-groups"
+  at: "2026-11-01T19:57:02Z"
+  kind: reread
+  status: pass
+  method: "Review round 6 (2026-11-01): read 'Iterate with groups' step 2 against benchmark_access.private_group and human_review_access._scope/_groups_in (owner_only or draft-revision groups compare only with their owner's own), and the rounds paragraph against human_review_preparation (a new round only when the result is ready and its eligible trial ids differ; otherwise the current round's coverage updates). Rest of the runbook not re-read."
+  details: "Private groups compare with their owner's own; only a new usable output starts a round."
