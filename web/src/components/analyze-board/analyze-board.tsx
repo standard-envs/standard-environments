@@ -7,7 +7,7 @@ import { CustomBenchmarkRequestError } from "@/data/custom-benchmarks-client";
 import { DatasetRequestError } from "@/data/dataset-client";
 import { CARDS, SECTORS, type Card } from "./board-cards";
 import type { View } from "./board-charts";
-import { buildModel, distinguish, EFFORTS, fmt, modelShort, whatWhy, type Model } from "./board-model";
+import { buildModel, distinguish, EFFORTS, fmt, meta, modelShort, whatWhy, type Model } from "./board-model";
 import { PALETTE, readTheme, type Theme } from "./board-theme";
 import { EChart, type ChartHub } from "./echart";
 import { useZeroBoardParts, useZeroReadClient } from "@/lib/zero-reads";
@@ -50,6 +50,7 @@ function BoardCard({ card, v, judge, hub, toggle, tau, setTau }: {
   const scope = pressed ?? (v.lineup.length && v.lineup.length < v.m.ids.length ? "lineup" : "all");
   const [chosen, setChosen] = useState<string | null>(null);
   const list = card.list?.(v, judge) ?? [];
+  const flat = card.flat?.(v) ?? [];
   const metric = chosen && list.includes(chosen) ? chosen : list[0] ?? card.info ?? "";
   const state = { scope, metric, tau };
   const built = useMemo(() => card.build?.(v, state, judge), [card, v, judge, scope, metric, tau]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -75,6 +76,7 @@ function BoardCard({ card, v, judge, hub, toggle, tau, setTau }: {
       {built.missing?.length ? <p className="text-xs text-muted">No value here for: {built.missing.map((id) => v.m.label[id]).join(", ")}.</p> : null}
       {built.note ? <p className="text-xs text-muted">{built.note}</p> : null}
     </> : null}
+    {flat.length ? <p className="text-xs text-muted">Not offered, one value for every run group on every task: {flat.map((k) => `${whatWhy(v.m, k).label} (${fmt(meta(v.m, k).unit, v.m.peak(k))})`).join(", ")}.</p> : null}
     <p className="text-xs text-muted"><b className="text-text">{card.why[0]}</b> {card.why[1]}</p>
   </article>;
 }

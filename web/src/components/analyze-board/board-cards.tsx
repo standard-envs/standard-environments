@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import type { Board, BoardJudge } from "@/data/analyze-board";
 import {
-  curveLine, curves, frontierScatter, headToHead, judgeCases, judgeDumbbell, lengthBias, linesByTask, logUnit, metricRows, outcomes,
+  curveLine, curves, frontierScatter, headToHead, judgeCases, judgeDumbbell, lengthBias, linesByTask, logScale, metricRows, outcomes,
   pairName, rankChart, ranked, REBUILDING, rerun, roundTotals, scopeIds, spread, stacked, taskCorr, taskDifficulty, taskGrid, taskQuality, type Built, type View,
 } from "./board-charts";
 import { DIRECTION, fmt, fp, meta, pIs, signed, whatWhy } from "./board-model";
@@ -12,6 +12,8 @@ export interface CardState { scope: string; metric: string; tau: string }
 export interface Card {
   sector: string; id: string; title: string; why: [string, string]; wide?: boolean; scope?: boolean; taus?: boolean; info?: string;
   list?: (v: View, judge: BoardJudge | null) => string[];
+  /** Measures the list leaves out because each holds one value everywhere; the card names them. */
+  flat?: (v: View) => string[];
   sub: (v: View, metric: string, tau: string) => string;
   show?: (v: View, judge: BoardJudge | null) => boolean;
   build?: (v: View, c: CardState, judge: BoardJudge | null) => Built;
@@ -25,7 +27,7 @@ const perTrial = (v: View, k: string) => `${whatWhy(v.m, k).label}, per trial, $
 const byTask = (v: View, k: string, single: string, many: string) => {
   const field = v.m.d.task_field.some((r) => r.key === k);
   return one(v) ? `${v.m.label[v.lineup[0]]}, tasks ${single}${field ? ", against the field's range" : ""}.`
-    : `One line per run group${field ? `, tasks ${many}` : ""}. Hover a task to compare.`;
+    : `One line per run group, tasks ${field ? many : "from the lowest median across them to the highest"}. Hover a task to compare.`;
 };
 /** A ranking's note for a measure with no better direction: its order is by size alone. */
 const bySize = (v: View, k: string) => (meta(v.m, k).direction === "neutral" ? " Neither direction is better, so the order is by size alone." : "");
@@ -55,8 +57,10 @@ const PER_LINE = ["retry_gain", "luck", "consistency", "mixed_share"] as const s
 const PER_CONFIG = ["stable_share", "run_sd", "best_minus_mean", "cvar20", "resource_consistency", "action_consistency", "icc", "effective_attempts"] as const satisfies readonly (keyof ConfigStats)[];
 const RELIAB: string[] = [...PER_LINE, ...PER_CONFIG];
 
-/** The measures of a list that have a stored value for some run group. */
-const avail = (v: View, keys: (v: View) => string[]) => keys(v).filter(v.m.has);
+/** The measures of a list that have a stored value for some run group and compare something. */
+const avail = (v: View, keys: (v: View) => string[]) => keys(v).filter((k) => v.m.has(k) && !v.m.flat(k));
+/** The measures of a list that hold one value in every run group's cells, which a card names instead of offering. */
+const flatOf = (v: View, keys: (v: View) => string[]) => keys(v).filter((k) => v.m.has(k) && v.m.flat(k));
 /** The usage measures the board totals per round and per pair, in reading order. */
 const USAGE = ["cost_usd", "total_tokens", "input_tokens", "cached_tokens", "output_tokens", "reasoning_tokens"];
 /** The usage measures this board has totals for; one stored before them lists cost alone, so its cards say it is rebuilding. */
@@ -92,11 +96,11 @@ export const SECTORS = [
 
 /** Every card on the board. */
 export const CARDS: Card[] = [
-  { sector: "outcome", id: "q-rank", wide: true, scope: true, list: (v) => avail(v, QUALITY), title: "Ranked, with 95% intervals",
+  { sector: "outcome", id: "q-rank", wide: true, scope: true, list: (v) => avail(v, QUALITY), flat: (v) => flatOf(v, QUALITY), title: "Ranked, with 95% intervals",
     sub: (v, k) => `${whatWhy(v.m, k).label}: mean over tasks, 95% Student t interval across tasks (shown at five or more tasks). Hollow marks covered fewer tasks.${bySize(v, k)}`,
     why: ["Dot and interval, ranked.", "The order is the leaderboard; overlapping intervals say when neighbours are not really apart."],
     build: (v, c) => ranked(v, metricRows(v, c.metric, c.scope), c.metric, { ci: true }) },
-  { sector: "outcome", id: "q-task", wide: true, list: (v) => avail(v, QUALITY), title: "By task",
+  { sector: "outcome", id: "q-task", wide: true, list: (v) => avail(v, QUALITY), flat: (v) => flatOf(v, QUALITY), title: "By task",
     sub: (v, k) => byTask(v, k, "from its lowest to its highest value", "from the lowest field median to the highest"),
     why: ["Interaction plot.", "Lines across ordered tasks show where run groups cross; with categories on the axis, read the points, not the slopes."],
     build: (v, c) => linesByTask(v, c.metric) },
@@ -136,10 +140,14 @@ export const CARDS: Card[] = [
       const pts = (r: Record<string, number | null>) => Object.entries(r).map(([k, x]) => [Number(k), x]);
       return [curveLine(v, id, `${v.m.label[id]} pass@k`, pts(p.pass_at_k)), curveLine(v, id, `${v.m.label[id]} pass^k`, pts(p.pass_hat_k), true)];
     }, { xName: "Attempts k", yName: "Probability", xMin: 1, xMinInterval: 1, xFmt: (x) => String(Math.round(x)), infoKey: "pass_at_k",
-      emptyText: `None of the lineup reran tasks. Run groups with reruns: ${v.m.ids.filter((id) => (v.m.d.stats.config[id]?.k_min ?? 0) > 1).map((id) => v.m.label[id]).join(", ") || "none"}` }) },
-  { sector: "reliability", id: "r-measures", scope: true, taus: true, list: () => RELIAB, title: "Reliability measures",
-    sub: (v, k, tau) => `${whatWhy(v.m, k).label}.${bySize(v, k)}` + (v.m.ids.some((id) => v.m.d.stats.config[id]?.k_min === 1 && relValue(v, id, k, tau) === null)
-      ? " Run groups that ran each task once have no value here." : ""),
+      emptyText: `None of the lineup reran every task. Run groups that reran every task: ${v.m.ids.filter((id) => (v.m.d.stats.config[id]?.k_min ?? 0) > 1).map((id) => v.m.label[id]).join(", ") || "none"}` }) },
+  { sector: "reliability", id: "r-measures", scope: true, taus: true, title: "Reliability measures",
+    list: (v) => RELIAB.filter((k) => v.m.ids.some((id) => relValue(v, id, k, v.tau) !== null)),
+    sub: (v, k, tau) => {
+      const lacking = v.m.ids.filter((id) => v.m.d.stats.config[id]?.k_min === 1 && relValue(v, id, k, tau) === null);
+      return `${whatWhy(v.m, k).label}.${bySize(v, k)}` + (!lacking.length ? "" : lacking.every((id) => v.m.d.stats.config[id].k_max === 1)
+        ? " Run groups that ran each task once have no value here." : " Run groups that did not rerun every task have no value here.");
+    },
     why: ["Sorted bar.", "One number per run group; switch the measure above."],
     build: (v, c) => ranked(v, scopeIds(v, c.scope).map((id) => {
       const s = v.m.d.stats.config[id];
@@ -153,8 +161,8 @@ export const CARDS: Card[] = [
     sub: (v) => (v.m.d.outcomes.every((o) => o.outcome_class === "scored" && !o.no_answer) ? "Counted trials by outcome. Every counted trial in this group scored." : "Counted trials by outcome."),
     why: ["Stacked count.", "Failures and voids show up as coloured segments next to the scored ones."],
     build: (v, c) => outcomes(v, c.scope) },
-  { sector: "reliability", id: "r-fail", scope: true, list: (v) => avail(v, FAIL), title: "Failure signals",
-    sub: (v, k) => `${whatWhy(v.m, k).label}. Recorded for ${v.m.metricField(k)?.n ?? 0} of ${v.m.complete.length} complete run groups.`,
+  { sector: "reliability", id: "r-fail", scope: true, list: (v) => avail(v, FAIL), flat: (v) => flatOf(v, FAIL), title: "Failure signals",
+    sub: (v, k) => `${whatWhy(v.m, k).label}. Recorded for ${v.m.ids.filter((id) => v.m.row(k, id)).length} of ${v.m.ids.length} run groups.`,
     why: ["Sorted bar with coverage.", "Rare events; the count of run groups that record them is stated."],
     build: (v, c) => ranked(v, metricRows(v, c.metric, c.scope), c.metric) },
 
@@ -185,50 +193,51 @@ export const CARDS: Card[] = [
     sub: () => "Mean reward against mean cost per trial, log scale. Dashed step: the frontier, where no cheaper run group scores higher. Whiskers: 95% intervals.",
     why: ["Scatter with a frontier.", "Names the run groups worth considering at each budget."],
     build: (v, c) => frontierScatter(v, "cost", "cost_frontier", { scope: c.scope, unit: "usd", xName: "Mean cost per trial (log)" }) },
-  { sector: "cost", id: "c-rank", scope: true, list: (v) => avail(v, COST), title: "Ranked",
+  { sector: "cost", id: "c-rank", scope: true, list: (v) => avail(v, COST), flat: (v) => flatOf(v, COST), title: "Ranked",
     sub: (v, k) => perTrial(v, k),
     why: ["Sorted bar, or dots on a log scale.", "Bar length means nothing on a log axis, so log metrics get dots."],
-    build: (v, c) => ranked(v, metricRows(v, c.metric, c.scope), c.metric, { log: logUnit(v, c.metric) }) },
-  { sector: "cost", id: "c-tenth", scope: true, info: "cost_usd", title: "Cost per 0.1 reward",
+    build: (v, c) => { const rows = metricRows(v, c.metric, c.scope); return ranked(v, rows, c.metric, { log: logScale(v, c.metric, rows.map((r) => r.value)) }); } },
+  { sector: "cost", id: "c-tenth", scope: true, info: "cost_per_tenth", title: "Cost per 0.1 reward",
     sub: () => "Mean cost per trial divided by mean reward in tenths. Log scale; lower is better.",
     why: ["Ranked dots on a log scale.", "The column that matters for a budget."],
     // Review finding (PR 1175, a zero-reward run group drops out here) does not apply: no stored
     // frontier row has a cost and a reward of exactly 0 (2026-10-26).
-    build: (v, c) => ranked(v, scopeIds(v, c.scope).map((id) => ({ config: id, value: v.m.frontier(id)?.cost_per_tenth ?? null })), "cost_usd", { log: true, dir: "lower", label: "Cost per 0.1 reward" }) },
-  { sector: "cost", id: "c-task", wide: true, list: (v) => avail(v, COST), title: "By task",
+    build: (v, c) => ranked(v, scopeIds(v, c.scope).map((id) => ({ config: id, value: v.m.frontier(id)?.cost_per_tenth ?? null })), "cost_per_tenth", { log: true, unit: "usd", dir: "lower", label: "Cost per 0.1 reward" }) },
+  { sector: "cost", id: "c-task", wide: true, list: (v) => avail(v, COST), flat: (v) => flatOf(v, COST), title: "By task",
     sub: (v, k) => byTask(v, k, "from its lowest to its highest value", "from the lowest field median to the highest"),
-    why: ["Interaction plot.", "Shows whether cost is spread evenly or driven by a few tasks."], build: (v, c) => linesByTask(v, c.metric) },
+    why: ["Interaction plot.", "Shows whether a measure is spread evenly or driven by a few tasks."], build: (v, c) => linesByTask(v, c.metric) },
   { sector: "cost", id: "c-tokens", scope: true, info: "uncached_input_tokens", title: "Where the tokens go",
-    sub: () => "Tokens per trial, the median across tasks: uncached input, cached input, output.",
-    why: ["Stacked bar.", "The cached share explains most of the price gap between run groups with similar totals."],
+    sub: () => "Share of tokens per trial, the median across tasks: uncached input, cached input, output. The total per trial ends each bar.",
+    why: ["Stacked share.", "Every bar is the same length, so run groups of any size compare; the cached share explains most of the price gap."],
     build: (v, c) => stacked(v, [{ key: "uncached_input_tokens", label: "Uncached input", color: "#3fa7d6" }, { key: "cached_tokens", label: "Cached input", color: "#a9d8ee" },
-      { key: "output_tokens", label: "Output", color: "#ef9a5f" }], { scope: c.scope, sortKey: "input_tokens", unit: "tokens", infoKey: "uncached_input_tokens" }) },
+      { key: "output_tokens", label: "Output", color: "#ef9a5f" }], { scope: c.scope, sortKey: "input_tokens", unit: "tokens", infoKey: "uncached_input_tokens", share: true }) },
 
   { sector: "time", id: "t-frontier", wide: true, scope: true, info: "wall_seconds", title: "Reward against waiting time",
     sub: () => "Mean reward against wall time, the median across tasks of each task's mean, log scale. Dashed step: the frontier, where nothing faster scores higher.",
     why: ["Scatter with a frontier.", "The cost trade-off, for teams where waiting is the constraint."],
     build: (v, c) => frontierScatter(v, "wall", "time_frontier", { scope: c.scope, unit: "seconds", xName: "Median task wall time (log)" }) },
   { sector: "time", id: "t-spread", scope: true, info: "wall_seconds", title: "Wall time per trial",
-    sub: () => "Across tasks: box for the middle half, whiskers for the fastest and slowest task, a dot per task.",
+    sub: () => "Across tasks, on a log scale: box for the middle half, whiskers for the fastest and slowest task, a dot per task.",
     why: ["Box plot with the points.", "Times are skewed; the median and the slow tail matter more than the mean."], build: (v, c) => spread(v, "wall_seconds", c.scope) },
   { sector: "time", id: "t-split", scope: true, info: "agent_execution_seconds", title: "Where the time goes",
-    sub: () => "Mean time per trial in each phase: environment setup, agent setup, the agent working, and grading.",
-    why: ["Stacked bar.", "Separates the agent's own speed from overhead."],
+    sub: () => "Share of the mean time per trial in each phase: environment setup, agent setup, the agent working, and grading. The total ends each bar.",
+    why: ["Stacked share.", "Separates the agent's own working time from overhead, however long a trial runs."],
     build: (v, c) => stacked(v, [{ key: "setup_seconds", label: "Environment setup", color: "#d7dce2" }, { key: "agent_setup_seconds", label: "Agent setup", color: "#a9b4c2" },
-      { key: "agent_execution_seconds", label: "Agent working", color: "#3fa7d6" }, { key: "verifier_seconds", label: "Grading", color: "#8f7be0" }], { scope: c.scope, sortKey: "wall_seconds", unit: "seconds", infoKey: "agent_execution_seconds" }) },
-  { sector: "time", id: "t-task", wide: true, list: (v) => avail(v, TIME), title: "By task",
+      { key: "agent_execution_seconds", label: "Agent working", color: "#3fa7d6" }, { key: "verifier_seconds", label: "Grading", color: "#8f7be0" }], { scope: c.scope, sortKey: "wall_seconds", unit: "seconds", infoKey: "agent_execution_seconds", share: true }) },
+  { sector: "time", id: "t-task", wide: true, list: (v) => avail(v, TIME), flat: (v) => flatOf(v, TIME), title: "By task",
     sub: (v, k) => byTask(v, k, "from fastest to slowest", "from the fastest field median to the slowest"),
     why: ["Interaction plot.", "Finds the tasks where a run group stalls."], build: (v, c) => linesByTask(v, c.metric) },
 
-  { sector: "behaviour", id: "b-rank", scope: true, list: (v) => avail(v, BEHAV), title: "Ranked",
+  { sector: "behaviour", id: "b-rank", scope: true, list: (v) => avail(v, BEHAV), flat: (v) => flatOf(v, BEHAV), title: "Ranked",
     sub: (v, k) => perTrial(v, k),
-    why: ["Sorted bar.", "Switch the measure above; one value per run group."], build: (v, c) => ranked(v, metricRows(v, c.metric, c.scope), c.metric) },
+    why: ["Sorted bar, or dots on a log scale.", "Switch the measure above; a count spanning ten times or more draws as dots on a log scale."],
+    build: (v, c) => { const rows = metricRows(v, c.metric, c.scope); return ranked(v, rows, c.metric, { log: logScale(v, c.metric, rows.map((r) => r.value)) }); } },
   { sector: "behaviour", id: "b-mix", scope: true, info: "share_read", title: "Tool mix",
     sub: () => "Share of tool calls that read, search, edit, run, or do something else.",
     why: ["Stacked share.", "Parts of a whole; every bar is the same length, so the mix is what you compare."],
     build: (v, c) => stacked(v, [{ key: "share_read", label: "Read", color: "#3fa7d6" }, { key: "share_search", label: "Search", color: "#a9d8ee" }, { key: "share_edit", label: "Edit", color: "#ef9a5f" },
       { key: "share_run", label: "Run", color: "#8f7be0" }, { key: "share_other", label: "Other", color: "#d7dce2" }], { scope: c.scope, sortKey: "share_read", unit: "fraction", infoKey: "share_read" }) },
-  { sector: "behaviour", id: "b-task", wide: true, list: (v) => avail(v, BEHAV), title: "By task",
+  { sector: "behaviour", id: "b-task", wide: true, list: (v) => avail(v, BEHAV), flat: (v) => flatOf(v, BEHAV), title: "By task",
     sub: (v, k) => byTask(v, k, "from its lowest to its highest value", "from the lowest field median to the highest"),
     why: ["Interaction plot.", "Shows which tasks make an agent loop or explore."], build: (v, c) => linesByTask(v, c.metric) },
 
@@ -248,7 +257,7 @@ export const CARDS: Card[] = [
 
   { sector: "tasks", id: "k-grid", wide: true, info: "reward", title: "Every task, every run group",
     sub: (v) => `Mean reward per task and run group. Run groups from highest mean reward to lowest; ${v.m.d.task_field.some((r) => r.key === "reward")
-      ? "tasks from highest field mean to lowest" : "tasks by name, since no run group is complete to give a field mean"}.`,
+      ? "tasks from highest field mean to lowest" : "tasks from the highest mean across the run groups that ran them, since no run group is complete to give a field mean"}.`,
     why: ["Heatmap with values.", "The full matrix at once."], build: (v) => taskGrid(v, "reward") },
   { sector: "tasks", id: "k-disc", info: "discrimination", title: "Task discrimination",
     sub: () => "How well each task agrees with the rest at ranking run groups. Amber: saturated. Orange: below 0.2.",
@@ -369,7 +378,9 @@ function SharedTotals({ v, metric }: { v: View; metric: string }) {
   });
   // A pair the stored sums hold no row for has no task both ran with a value, so the card names it.
   const unmatched = pairs.filter(([a, b]) => !rows.some((r) => r.a === a && r.b === b)).map(([a, b]) => `${v.m.label[a]} vs ${v.m.label[b]}`);
-  const none = unmatched.length ? <p className="mt-2 text-sm text-muted">{`No task both ran has a value for: ${unmatched.join("; ")}.`}</p> : null;
+  // Many pairs at a large lineup (28 at 8 run groups), so the list opens from a one-line count.
+  const none = unmatched.length ? <details className="mt-2 text-sm text-muted"><summary>{`${unmatched.length} pair${unmatched.length === 1 ? " has" : "s have"} no task both ran with a value`}</summary>
+    <p>{`No task both ran has a value for: ${unmatched.join("; ")}.`}</p></details> : null;
   if (!rows.length) return none ?? <p className="text-sm text-muted">Add two run groups to compare their totals.</p>;
   const unit = metric === "cost_usd" ? "usd" : "tokens";
   return <div className="overflow-x-auto"><table className="w-full text-sm">
