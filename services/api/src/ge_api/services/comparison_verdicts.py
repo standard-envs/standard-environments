@@ -243,6 +243,9 @@ async def _readable_origin(
         and analysis.analysis_id
         in (await analysis_facts(session, [analysis], principal)).readable
     )
+    # Review note (Codex, PR 1368): reading the issue is enough, on purpose. Its state
+    # is one value for all the benchmark's readers, and any reader's filed analysis
+    # already moves it (`analysis_findings.py`); a measured comparison adds no power.
     reads_issue = origin.issue_id is not None and await readable_issue_on(
         session,
         principal,
