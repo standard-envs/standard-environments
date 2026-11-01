@@ -447,9 +447,10 @@ def invocations(
                 continue
             value = named[1]
         count_key(found[row[0]], label_key(value))
-    # Review finding (PR 1370, a commented `tools.mcp__` call counts) does not hold
-    # here: of 5,674 Codex exec scripts in 168 recent trials (2026-11-01), none held a
-    # tools call inside a comment; every `//` or `/*` near one sat in a quoted string.
+    # Review findings (PR 1370: a tools call in a comment counts; one in a template's
+    # `${...}`, which `inner_calls` skips, is missed) do not hold here. None of 5,674
+    # exec scripts in 168 recent Codex trials had one in a comment, and none of 72,985
+    # in 565 (every 4th finished trial) had one inside `${...}` (2026-11-01).
     for tool, line in _entries(calls):
         if (
             pattern is not None
