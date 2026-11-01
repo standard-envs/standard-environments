@@ -133,3 +133,10 @@
   status: pass
   method: "Re-read the Claims rule against campaign-join.tsx and CampaignJoinRequest."
   details: "The join cap is a task count, not a spend limit."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/campaigns-followups"
+  at: "2026-11-01T01:26:41Z"
+  kind: reread
+  status: pass
+  method: "Re-read the round and slot regrade sentences against round_completion._regradable and run_group_retries._trial_regrade_job."
+  details: "A round plans a regrade only on the latest version the user may run."

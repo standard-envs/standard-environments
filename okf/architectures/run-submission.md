@@ -902,8 +902,10 @@ do not become retryable. This adds no credential substitution or budget authorit
   images: it keeps every valid digest the source froze, whether or not
   the stored index names it, and resolves the rest through the version's own bindings
   (`jobs.replacement_images`, 2026-10-30), so a later inspector fix reaches it. A regrade against another version or lane takes its admission's images.
-  A run-group slot's regrade and a benchmark round's regrade name the
-  trial's own `task_id`, because a slot is one round's version. A round plans a
+  A run-group slot's regrade names the trial's own `task_id`, because a slot is one
+  round's version. A benchmark round plans a regrade only for a trial on the latest
+  version the user may run and re-runs the others, since a regrade elsewhere could
+  never fill that round. It plans a
   multi-step trial as a regrade when every step's agent recorded a result
   (`round_completion._regradable` reads `step_results`, `agent_outputs_recorded`),
   and the run-group Regrade offers a job graded in place when it kept its trial
