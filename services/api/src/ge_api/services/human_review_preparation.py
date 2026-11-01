@@ -343,6 +343,8 @@ async def _prepare_human_review(
             .execution_options(populate_existing=True)
         )
     )
+    # Each slot scans these trials for its own job; production's largest review covers
+    # 4 runs of a task (2026-11-01), so a per-job index waits for a measured need.
     try:
         eligible, coverage, waiting = await _prepare_cohort(
             session,

@@ -109,6 +109,8 @@ export function HumanReviewReader({ initialReview, devUserId, onSaved, onClose }
     .some((error) => error instanceof ApiRequestError && [403, 404].includes(error.status))
     || (save.error instanceof ApiRequestError && save.error.status === 404);
   const conflict = save.error instanceof ApiRequestError && save.error.status === 409;
+  // A superseded round takes no new decision: the server saves only on the newest round,
+  // so an unsent save is made there instead, and one that did land stays on its round.
   const canSave = review.presentationId !== null && canReview && !superseded && !save.isPending && !reload.isPending && !current.isFetching && !conflict
     && (outcome !== "preferred" || selected.length > 0);
   /** Reuse the same idempotency key when an identical save is retried after a transport failure. */

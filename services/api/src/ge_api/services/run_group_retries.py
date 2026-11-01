@@ -522,6 +522,8 @@ class RunGroupRetryExhausted(RunGroupRefused):
 
 @dataclass(frozen=True, slots=True)
 class AutomaticRetryBatchResult:
+    """Counts from one automatic retry batch, with the source jobs it decided."""
+
     evaluated: int
     created: int
     exhausted: int
