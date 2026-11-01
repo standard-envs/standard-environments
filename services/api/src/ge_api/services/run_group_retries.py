@@ -526,6 +526,8 @@ class AutomaticRetryBatchResult:
     created: int
     exhausted: int
     refused: int
+    #: Source jobs whose decision this batch wrote; reported, never compared.
+    sources: tuple[UUID, ...] = field(default=(), compare=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -2593,6 +2595,7 @@ async def schedule_automatic_run_group_retries(
     created = 0
     exhausted = 0
     refused = 0
+    settled: list[UUID] = []
     retained_trial_jobs = set(
         await session.scalars(
             sa.select(Trial.job_id).where(Trial.job_id.in_(source_job_ids)).distinct()
@@ -2628,6 +2631,7 @@ async def schedule_automatic_run_group_retries(
         if source_job_id not in locked_source_ids:
             continue
         evaluated += len(source_rows)
+        settled.append(source_job_id)
         slot_ids = [row.slot.slot_id for row in source_rows]
         decision: str
         error: str | None = None
@@ -2699,4 +2703,6 @@ async def schedule_automatic_run_group_retries(
             )
         )
     await session.flush()
-    return AutomaticRetryBatchResult(evaluated, created, exhausted, refused)
+    return AutomaticRetryBatchResult(
+        evaluated, created, exhausted, refused, sources=tuple(settled)
+    )

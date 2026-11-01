@@ -203,7 +203,9 @@ housekeeping sweep repairs pending work every minute in bounded batches ordered 
 pair's last attempt. The sweep takes only tasks with a job that finished after their
 `review_prepared_at`, a slot whose automatic retry decision the retry sweep settled
 after it (`automatic_retry_evaluated_at`, with no new finish), or a newest round with
-`artifacts_pending`; a running job is
+`artifacts_pending`. The retry sweep itself prepares each source it settles once its
+decisions commit, as a finish does, so the sweep's check only covers a crash in
+between; a running job is
 never polled, and a worker takes only its own deployment's runs. One scope's task is
 prepared once per pass, as the first selected submitter who still has Edit access, with
 that submitter's own role; when every selected submitter is refused, the scope's other

@@ -28,6 +28,7 @@ from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
 from ge_api.db.tables.human_reviews import HumanReviewCollection
 from ge_api.services.human_review_artifacts import POLICY_VERSION as POLICY
 from ge_api.services.human_review_bindings import review_binding
+from ge_api.services.run_group_retries import AutomaticRetryBatchResult
 from ge_core.ports.runner import RunStatus
 from ge_worker import human_reviews
 from ge_worker.schedules import housekeeping
@@ -478,6 +479,32 @@ async def test_a_retry_decision_the_sweep_settles_is_prepared_again(
     assert [call.args[2:4] for call in prepare.await_args_list] == [
         (group.group_id, task.task_id)
     ]
+
+
+async def test_a_retry_sweep_prepares_the_reviews_of_the_sources_it_settled():
+    """A decision the retry sweep makes has no finish event, so the sweep prepares
+    each evaluated source's reviews once its decisions commit, as a finish does."""
+    source = uuid4()
+    calls = []
+    session = AsyncMock()
+    session.commit.side_effect = lambda: calls.append("commit")
+
+    @asynccontextmanager
+    async def sessions():
+        """Yield the sweep's one session."""
+        yield session
+
+    worker = SimpleNamespace(
+        _sessionmaker=sessions,
+        _schedule_automatic_retries=AsyncMock(
+            return_value=AutomaticRetryBatchResult(1, 0, 1, 0, sources=(source,))
+        ),
+        prepare_human_reviews=AsyncMock(
+            side_effect=lambda *, job_id: calls.append(job_id)
+        ),
+    )
+    assert await JobService.sweep_automatic_retries(worker) == 1
+    assert calls == ["commit", source]
 
 
 async def test_finish_survives_review_selection_failure(monkeypatch, caplog):

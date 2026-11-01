@@ -200,3 +200,10 @@
   status: pass
   method: "Review round 9 (2026-11-01): read the readiness paragraph's sweep sentence against ge_worker.human_reviews.prepare_reviews (sweep mode now also selects a task whose RunGroupAttemptExecution.automatic_retry_evaluated_at is after review_prepared_at, for this deployment's jobs). Rest of the note not re-read."
   details: "The sweep also takes a task whose retry decision the retry sweep settled."
+- note: "okf/architectures/repository-human-review.md"
+  by: "claude/fix-review-across-run-groups"
+  at: "2026-11-01T20:37:09Z"
+  kind: reread
+  status: pass
+  method: "Review round 10 (2026-11-01): read the readiness paragraph's sweep sentences against JobService.sweep_automatic_retries (prepares each AutomaticRetryBatchResult.sources job after its commit) and run_group_retries.schedule_automatic_run_group_retries (sources lists every evaluated source). Rest of the note not re-read."
+  details: "The retry sweep prepares the reviews of the sources it settles after its commit."
