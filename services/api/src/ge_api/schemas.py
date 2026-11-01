@@ -46,6 +46,7 @@ from pydantic import (
 from pydantic.json_schema import SkipJsonSchema
 
 from ge_api.analysis_targets import (
+    IssueState,
     ANALYZE_PLUGIN,
     AnalysisStatus,
     AnalysisTarget,
@@ -4860,6 +4861,43 @@ class AnalysisFileRead(ORMModel):
     path: str
     digest: str
     size_bytes: int
+
+
+class IssueVerdictRead(BaseModel):
+    """One analyst verdict in an issue's trail."""
+
+    analysis_id: UUID
+    group_id: UUID | None
+    verdict: str
+    evidence: str
+    configuration: str | None
+    at: datetime | None
+
+
+class ImprovementIssueRead(BaseModel):
+    """A durable issue with the verdicts its reader may read, oldest first."""
+
+    issue_id: UUID
+    state: IssueState
+    tasks: list[str]
+    where: str | None
+    change: str | None
+    expect: str | None
+    configuration: str | None
+    origin_analysis_id: UUID
+    group_id: UUID | None
+    first_seen_at: datetime
+    last_seen_at: datetime
+    dismissed_reason: str | None
+    dismissed_at: datetime | None
+    may_dismiss: bool
+    verdicts: list[IssueVerdictRead]
+
+
+class IssueDismissal(BaseModel):
+    """Why an issue is being set aside; later analyses are shown this reason."""
+
+    reason: str = Field(min_length=1)
 
 
 class AnalysisFilesPage(BaseModel):

@@ -489,6 +489,10 @@ class Run:
         ]
         return "\n".join(lines) or "(none: no previous analysis was given, or it made no run suggestions)"
 
+    def run_settled(self) -> str:
+        """What the app says not to raise again, for the master brief."""
+        return "\n".join(f"- {line}" for line in ra_common.do_not_raise(self.out)) or "(none)"
+
     def run_block_problems(self) -> list[str]:
         """Problems with the master summary's json block; empty for one job, which has no master."""
         if ra_common.single_task(self.index):
@@ -648,6 +652,7 @@ class Run:
             self.agent_tools(),
             self.habits_table(),
             self.run_prior(),
+            self.run_settled(),
             self.unanalyzed(),
             *summaries,
         )
@@ -749,6 +754,7 @@ def write_master_brief(run: Run) -> dict[str, Any]:
                 "agent_tools": run.agent_tools(),
                 "habits": run.habits_table(),
                 "run_prior": run.run_prior(),
+                "run_settled": run.run_settled(),
                 "unanalyzed": run.unanalyzed(),
                 "summaries": "\n".join(f"- {run.label(c)}: `{run.group_files(c)[1]}`" for c in run.reported()),
                 "files": file_list(
