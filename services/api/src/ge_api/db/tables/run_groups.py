@@ -183,8 +183,9 @@ class RunGroup(Base):
     #: The `run` part of the submit request, replayed by Run again; null before it.
     launch_request: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     #: The stack that launched the group; unlike its jobs' rows, a retag never moves it.
-    deployment: Mapped[str] = mapped_column(
-        sa.Text, nullable=False, default=current_deployment, server_default="local"
+    #: NULL from an API older than the column; `launch_deployment` reads its jobs' then.
+    deployment: Mapped[str | None] = mapped_column(
+        sa.Text, nullable=True, default=current_deployment
     )
     created_at: Mapped[datetime] = created_at()
 

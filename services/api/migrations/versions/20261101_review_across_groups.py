@@ -126,11 +126,9 @@ def upgrade() -> None:
         "run_group_tasks",
         sa.Column("review_prepared_at", sa.DateTime(timezone=True), nullable=True),
     )
-    # The stack that launched each group: a review scope must outlive a job retag.
-    op.add_column(
-        "run_groups",
-        sa.Column("deployment", sa.Text(), nullable=False, server_default="local"),
-    )
+    # The stack that launched each group: a review scope must outlive a job retag. No
+    # default: the old API, live until the deploy, leaves NULL for its jobs' stack.
+    op.add_column("run_groups", sa.Column("deployment", sa.Text(), nullable=True))
     op.execute(_BACKFILL_DEPLOYMENT)
 
 

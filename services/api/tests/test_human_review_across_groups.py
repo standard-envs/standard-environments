@@ -510,6 +510,42 @@ async def test_groups_from_two_deployments_compare_apart(
     assert prepared[0]["collection_id"] != prepared[1]["collection_id"]
 
 
+async def test_a_group_written_without_a_deployment_compares_with_its_jobs_stack(
+    client, session, users, monkeypatch, bundle_storage, api_app
+):
+    """An API image older than the column, still serving between the migration and
+    the deploy, leaves it out; that group compares under its jobs' stack."""
+    _, task, body, _ = await _groups(
+        client, session, monkeypatch, bundle_storage, api_app
+    )
+    launched = [await _launch(client, session, body, ["nop", "oracle"]) for _ in "ab"]
+    groups = [group_id for group_id, _ in launched]
+    jobs = {c.job_id for _, rows in launched for _, c, _ in rows}
+    await session.execute(
+        sa.update(JobSubmission)
+        .where(JobSubmission.job_id.in_(jobs))
+        .values(deployment="prod")
+    )
+    await session.execute(
+        sa.update(RunGroup)
+        .where(RunGroup.group_id == groups[0])
+        .values(deployment="prod")
+    )
+    await session.execute(
+        sa.text("UPDATE run_groups SET deployment = DEFAULT WHERE group_id = :group"),
+        {"group": groups[1]},
+    )
+    await session.commit()
+
+    prepared = [
+        await prepare_as_worker(client, group_id, task.task_id, OWNER)
+        for group_id in groups
+    ]
+
+    assert [row["eligible_count"] for row in prepared] == [4, 4]
+    assert prepared[0]["collection_id"] == prepared[1]["collection_id"]
+
+
 async def test_a_job_retag_keeps_a_saved_review_reachable(
     client, session, users, monkeypatch, bundle_storage, api_app
 ):
