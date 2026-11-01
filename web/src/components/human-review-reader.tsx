@@ -56,7 +56,8 @@ export function HumanReviewReader({ initialReview, devUserId, onSaved, onClose }
   }
   /** Adopt a saved revision and clear edits made against the previous one. */
   function adopt(next: HumanReview) {
-    queryClient.setQueryData(taskKey, next);
+    // A replayed save answers from its own, older round; the task view keeps the newest.
+    if ((next.roundNumber ?? 1) >= (current.data.roundNumber ?? 1)) queryClient.setQueryData(taskKey, next);
     if (next.presentationId !== review.presentationId) setCandidateId(next.candidates[0]?.candidateId ?? "");
     setReview(next); setSelected(next.decision?.selectedCandidateIds ?? []);
     setOutcome(next.decision?.outcome === "none" || next.decision?.outcome === "skip" ? next.decision.outcome : "preferred");
@@ -109,17 +110,19 @@ export function HumanReviewReader({ initialReview, devUserId, onSaved, onClose }
     .some((error) => error instanceof ApiRequestError && [403, 404].includes(error.status))
     || (save.error instanceof ApiRequestError && save.error.status === 404);
   const conflict = save.error instanceof ApiRequestError && save.error.status === 409;
-  // A superseded round takes no new decision: the server saves only on the newest round,
-  // so an unsent save is made there instead, and one that did land stays on its round.
-  const canSave = review.presentationId !== null && canReview && !superseded && !save.isPending && !reload.isPending && !current.isFetching && !conflict
+  const choice: HumanReviewOutcome = outcome === "preferred" ? selected.length === 1 ? "favorite" : "tie" : outcome;
+  const input = { presentationId: review.presentationId!, expectedRevision: review.revision, outcome: choice,
+    selectedCandidateIds: outcome === "preferred" ? selected : [], notes };
+  const body = JSON.stringify(input);
+  // A superseded round takes no new decision, since the server saves only on the newest
+  // round; the one retry it takes is the same save whose reply was lost, which it replays.
+  const lostReply = save.isError && !conflict && save.variables !== undefined
+    && JSON.stringify({ ...save.variables, idempotencyKey: undefined }) === body;
+  const canSave = review.presentationId !== null && canReview && (!superseded || lostReply) && !save.isPending && !reload.isPending && !current.isFetching && !conflict
     && (outcome !== "preferred" || selected.length > 0);
   /** Reuse the same idempotency key when an identical save is retried after a transport failure. */
   function record() {
     if (!canSave) return;
-    const choice: HumanReviewOutcome = outcome === "preferred" ? selected.length === 1 ? "favorite" : "tie" : outcome;
-    const input = { presentationId: review.presentationId!, expectedRevision: review.revision, outcome: choice,
-      selectedCandidateIds: outcome === "preferred" ? selected : [], notes };
-    const body = JSON.stringify(input);
     if (saveIntent.current?.body !== body) saveIntent.current = { body, key: crypto.randomUUID() };
     save.mutate({ ...input, idempotencyKey: saveIntent.current.key });
   }

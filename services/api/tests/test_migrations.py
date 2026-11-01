@@ -6016,8 +6016,13 @@ def test_review_rekey_sees_a_presentation_saved_while_it_waits(
             migrating = pool.submit(command.upgrade, config, "head")
             with engine.connect() as watcher:
                 for _ in range(200):
+                    # Only this test database's waits: other workers share the server.
                     waiting = watcher.scalar(
-                        sa.text("SELECT count(*) FROM pg_locks WHERE NOT granted")
+                        sa.text(
+                            "SELECT count(*) FROM pg_locks WHERE NOT granted AND "
+                            "database = (SELECT oid FROM pg_database "
+                            "WHERE datname = current_database())"
+                        )
                     )
                     if waiting:
                         break

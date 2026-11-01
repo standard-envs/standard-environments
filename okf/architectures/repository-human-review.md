@@ -106,9 +106,10 @@ not hold the review. `inventory_digest` hashes the final slots, their trials, ea
 running slot's id and the newest launch's contract digest, so a launch that joins the
 scope or changes its review settings moves it, while a running slot's own progress
 does not. A
-pass in which nothing new finished writes nothing and bumps no event. The exception is
-a newest round with `artifacts_pending` set: its files can land without any row
-changing, so it is prepared again.
+pass whose inventory has not moved writes nothing and bumps no event. Besides a finish,
+the inventory moves when a retry decision settles a slot or a launch joins the scope.
+The exception is a newest round with `artifacts_pending` set: its files can land without
+any row changing, so it is prepared again (see Readiness for what the sweep selects).
 
 Before a task's first ready round there is one working row whose state, coverage and
 digests move in place. Once a round is ready, a different set of eligible runs becomes

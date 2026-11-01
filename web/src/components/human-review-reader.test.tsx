@@ -268,3 +268,19 @@ it("does not download a pending export after the review closes", async () => {
   await act(async () => { finish({ collection_id: GROUP }); await Promise.resolve(); });
   expect(click).not.toHaveBeenCalled();
 });
+
+it("retries a save whose reply was lost after a newer round forms, replaying it from its round", async () => {
+  vi.mocked(saveHumanReview).mockRejectedValueOnce(new Error("Network interrupted")).mockResolvedValueOnce(review({
+    revision: 1, revealed: true, decision: { revision: 1, outcome: "skip", selectedCandidateIds: [], notes: "", createdAt: "2026-11-01T00:00:00Z" } }));
+  const { client } = show(); fireEvent.click(screen.getByRole("radio", { name: "Skip" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save decision and reveal identities" }));
+  expect(await screen.findByText("Network interrupted")).toBeVisible();
+  vi.mocked(fetchHumanReview).mockResolvedValue(review({ collectionId: TASK, roundNumber: 2, presentationId: null, candidates: [] }));
+  await act(() => client.invalidateQueries({ queryKey: humanReviewKeys.task("reviewer", GROUP, TASK) }));
+  expect(await screen.findByText(/Round 2 of this comparison is ready/)).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Save decision and reveal identities" }));
+  await waitFor(() => expect(saveHumanReview).toHaveBeenCalledTimes(2));
+  expect(vi.mocked(saveHumanReview).mock.calls[1][2].idempotencyKey).toBe(vi.mocked(saveHumanReview).mock.calls[0][2].idempotencyKey);
+  expect(await screen.findByText(/Saved revision 1/)).toBeVisible();
+  expect(screen.getByText(/Round 2 of this comparison is ready/)).toBeVisible();
+});

@@ -249,3 +249,10 @@
   status: pass
   method: "Review round 14 (2026-11-01): read the human-review repair sweep's stamp sentence against ge_worker.human_reviews._prepare_scope and _mark_prepared (the scope stamp skips a never-prepared group not among the pass's seen groups). Rest of the note not re-read."
   details: "A launch that joined mid-pass stays due instead of being stamped."
+- note: "okf/architectures/repository-human-review.md"
+  by: "claude/fix-review-across-run-groups"
+  at: "2026-11-01T23:07:50Z"
+  kind: reread
+  status: pass
+  method: "Review round 15 (2026-11-01): read the rounds paragraph's no-write sentence against human_review_preparation.prepare_human_review (_unchanged on an unmoved inventory_digest) and human_review_access._inventory (identity moves on finishes, settled retry decisions through _final, and running slot ids from joining launches), and the readiness sweep triggers in ge_worker.human_reviews.prepare_reviews. Rest of the note not re-read."
+  details: "The rounds paragraph names every inventory move, not only finishes."
