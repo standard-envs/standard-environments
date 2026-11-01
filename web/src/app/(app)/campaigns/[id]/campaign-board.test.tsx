@@ -398,6 +398,7 @@ describe("what is tested and who is up", () => {
 });
 
 describe("a filling campaign", () => {
+  /** A campaign still filling, so nothing has fired. */
   const filling = (overrides: Partial<Campaign> = {}) => campaign({ status: "filling", firedAt: null, ...overrides });
 
   it("shows what is pledged and left, and nothing running or scored", async () => {

@@ -69,6 +69,8 @@ def _pledged_to_a_filling_campaign() -> sa.Exists:
         RunGroupAttemptExecution.job_id == JobSubmission.job_id,
         RunGroup.group_id == RunGroupAttemptExecution.group_id,
         Campaign.campaign_id == RunGroup.campaign_id,
+        # Review finding shown invalid: a starter's jobs never commit while it is
+        # `starting`; start_campaign flips it to `filling` in the launch's own commit.
         Campaign.status == "filling",
     )
 

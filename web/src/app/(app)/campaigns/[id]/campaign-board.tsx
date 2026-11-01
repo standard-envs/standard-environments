@@ -179,12 +179,12 @@ export function CampaignBoard({
   };
   const { status, taskTotal, viewerCanEnd, viewerRef } = campaign;
   const filling = status === "filling";
-  const isOpen = filling || status === "open";
+  const isLive = filling || status === "open";
   const range = picked ?? nextOpenRange(tiles, taskTotal, FIRST_RANGE) ?? { first: 1, last: 1 };
   const running = tiles.filter((tile) => tile.state === "running").length;
   const pledged = tiles.filter((tile) => tile.state !== "open").length;
   // Ending a campaign lets its started tasks finish, so its score can still move.
-  const provisional = isOpen || running > 0;
+  const provisional = isLive || running > 0;
   const outside = comparison.data?.outsideTrials ?? 0;
 
   /** Reread everything this viewer sees from the stored rows. */
@@ -196,7 +196,7 @@ export function CampaignBoard({
         title={prettyBenchmarkName({ name: campaign.benchmark, org: campaign.benchmarkOrg })}
         meta={<CampaignStatusChip status={status} />}
         actions={
-          viewerCanEnd && isOpen && stored.data.status === status ? (
+          viewerCanEnd && isLive && stored.data.status === status ? (
             <EndCampaignAction campaignId={campaignId} filling={filling} onEnded={refresh} />
           ) : undefined
         }
@@ -205,7 +205,7 @@ export function CampaignBoard({
         <section aria-label="Setup" className="rounded-lg border border-border-soft bg-panel px-4 py-3">
           <CampaignSetupFields campaign={campaign} />
         </section>
-        {paused && isOpen ? <LivePaused onRefresh={() => void refresh()} refreshing={stored.isFetching || storedTiles.isFetching} /> : null}
+        {paused && isLive ? <LivePaused onRefresh={() => void refresh()} refreshing={stored.isFetching || storedTiles.isFetching} /> : null}
         {duplicateOf ? (
           <p role="status" className="rounded-lg border border-warn/40 bg-panel p-3 font-mono text-[11.5px] text-text">
             This campaign already holds this setup, so no second one was made.
@@ -234,8 +234,8 @@ export function CampaignBoard({
             <CampaignTaskGrid
               taskTotal={taskTotal}
               tiles={tiles}
-              range={isOpen ? range : null}
-              onRange={isOpen && !joining ? setPicked : undefined}
+              range={isLive ? range : null}
+              onRange={isLive && !joining ? setPicked : undefined}
               filling={filling}
             />
           </section>
@@ -257,7 +257,7 @@ export function CampaignBoard({
               </p>
             ) : null}
           </div>
-          {isOpen ? (
+          {isLive ? (
             <div className="min-w-0 lg:col-span-2">
               <CampaignJoin
                 campaign={campaign}
