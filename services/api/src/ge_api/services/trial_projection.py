@@ -64,7 +64,7 @@ from ge_api.services.jobs import (
 )
 from ge_api.services.regrade import (
     RegradeEligibilityUnavailable,
-    default_regrade_choice,
+    latest_regrade_choice,
     regrade_task_choices,
 )
 from ge_api.services.reward_rules import display_reward, reward_rows, row_of
@@ -271,7 +271,7 @@ async def load_trial_detail(
                         "grading retry eligibility is temporarily unavailable"
                     )
                 else:
-                    chosen = default_regrade_choice(choices, root)
+                    chosen = latest_regrade_choice(choices)
                     detail.grading_task_versions = [
                         GradingTaskVersionRead(
                             task_id=choice.task.task_id,

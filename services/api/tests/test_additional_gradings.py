@@ -362,11 +362,12 @@ async def test_someone_elses_run_is_graded_on_its_own_task_version_and_lane(
     instruction.write_text(instruction.read_text() + "\nVersion two.\n")
     other = await ingest_bundle(session, bundle_storage, CONTRIBUTOR, bundle)
 
+    key = await _admin_key(client)
     named = await client.post(
         f"/trials/{trial.trial_id}/retry-grading",
         json={
             "env": JUDGE_A,
-            "judge_credential_id": await _admin_key(client),
+            "judge_credential_id": key,
             "purpose": "additional",
             "task_id": str(other.task.task_id),
         },
@@ -376,6 +377,21 @@ async def test_someone_elses_run_is_graded_on_its_own_task_version_and_lane(
     assert other.task.task_id != trial.task_id
     assert named.status_code == 409, named.text
     assert named.json()["detail"] == OTHERS_RUN_OWN_VERSION
+
+    # Only a counted regrade moves to the latest: an added grade stays on its version.
+    added = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading",
+        json={
+            "env": JUDGE_A,
+            "judge_credential_id": key,
+            "purpose": "additional",
+        },
+        headers=as_user(ADMIN),
+    )
+
+    assert added.status_code == 202, added.text
+    job = await session.get(JobSubmission, added.json()["job_id"])
+    assert job is not None and job.task_id == trial.task_id
 
 
 async def test_a_reader_never_borrows_or_sees_the_owners_judge_credential(

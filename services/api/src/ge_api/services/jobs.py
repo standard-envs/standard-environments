@@ -107,7 +107,7 @@ from ge_api.services.model_catalogs import (
     user_listed_catalog,
 )
 from ge_api.services.platform_spend import PLATFORM_SPEND_REFUSAL, platform_funded
-from ge_api.services.regrade import regrade_task_choices
+from ge_api.services.regrade import latest_regrade_choice, regrade_task_choices
 from ge_api.services.run_outputs import (
     LOCAL_SHIP_PHASE,
     WORKER_LOCAL_ENVIRONMENTS,
@@ -1786,7 +1786,7 @@ async def retry_grading_job(
     purpose: str = REPLACE_GRADING,
 ) -> JobSubmission:
     """Queue one native Harbor regrade against retained agent evidence. *env* may
-    pick another reviewed judge, *task_id* another version, *environment* a lane;
+    pick another reviewed judge, *task_id* pin a version, *environment* pick a lane;
     an `additional` *purpose* grades beside the counted grade and never replaces it."""
     if purpose not in GRADING_PURPOSES:
         raise JobSubmissionRefused(f"unknown grading purpose {purpose}")
@@ -1887,10 +1887,13 @@ async def retry_grading_job(
     choices = await regrade_task_choices(
         session, trial, principal=principal, storage=storage
     )
-    # Only a named task_id runs another version's verifier (Codex security review);
-    # the page names its preselected default, and an API call without one stays put.
-    wanted = task_id if task_id is not None else trial.task_id
-    choice = next((c for c in choices if c.task.task_id == wanted), None)
+    # A counted regrade grades the latest version, no matter what (principal, Oct 31);
+    # only a run group's slot, one version by its foreign key, and an added grade pin.
+    if task_id is None and purpose == REPLACE_GRADING:
+        choice = latest_regrade_choice(choices)
+    else:
+        wanted = task_id if task_id is not None else trial.task_id
+        choice = next((c for c in choices if c.task.task_id == wanted), None)
     if choice is None:
         raise JobSubmissionRefused(f"no task {task_id or trial.task_id}")
     task = choice.task

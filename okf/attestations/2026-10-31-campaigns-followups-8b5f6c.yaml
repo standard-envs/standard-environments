@@ -77,3 +77,38 @@
   status: pass
   method: "Re-read the Campaign contributions section against campaign_regrade_refusal."
   details: "Names the cell the agent job's run group still holds."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/campaigns-followups"
+  at: "2026-11-01T00:23:46Z"
+  kind: reread
+  status: pass
+  method: "Re-read the retry-grading paragraph against retry_grading_job, latest_regrade_choice and the trials route."
+  details: "A counted regrade grades the latest version; slots and added grades pin theirs."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/campaigns-followups"
+  at: "2026-11-01T00:23:47Z"
+  kind: reread
+  status: pass
+  method: "Re-read the lock sentence against campaign_regrade_refusal and retry_grading_job."
+  details: "A counted regrade of a campaign trial takes the latest version like any other."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/campaigns-followups"
+  at: "2026-11-01T00:23:48Z"
+  kind: reread
+  status: pass
+  method: "Re-read the round completion paragraph against round_completion._regradable and latest_task_versions."
+  details: "A round on an older version re-runs the task instead of regrading it."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/campaigns-followups"
+  at: "2026-11-01T00:24:40Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the body for regrade, task version, another version and retry-grading; no passage describes which version a regrade grades. The dependency is routers/trials.py, whose loading paths did not change."
+  details: "routers/trials.py now passes no version for a counted regrade."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/campaigns-followups"
+  at: "2026-11-01T00:24:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the body for trial, regrade and test_jobs_api; no setup step reads them."
+  details: "test_jobs_api.py changed its regrade version tests."

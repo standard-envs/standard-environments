@@ -82,8 +82,6 @@ export function TrialGradingRetryControl({
 }) {
   const queryClient = useQueryClient();
   const [pickingJudge, setPickingJudge] = useState(false);
-  // null keeps the server's default version (the trial's own when regradable).
-  const [pickedTaskId, setPickedTaskId] = useState<string | null>(null);
   // "" keeps the run's own lane; a lane is admitted as a fresh run's would be.
   const [pickedLane, setPickedLane] = useState("");
   const state = useQuery({
@@ -181,9 +179,7 @@ export function TrialGradingRetryControl({
   // Only a judge-named failure is cured by another judge; a non-retryable
   // verifier failure of any other kind (a task image that will not build)
   // repeats under every judge, so it is shown but does not steer to the picker.
-  const regradable = state.data.taskVersions.filter((row) => row.refusal === null);
-  const taskId =
-    pickedTaskId ?? regradable.find((row) => row.isDefault)?.taskId ?? undefined;
+  const latest = state.data.taskVersions.find((row) => row.isDefault);
   const verifierFailed =
     attemptFailure?.phase === "verifier" && !attemptFailure.retryable;
   const repeats = verifierFailed && JUDGE_FAILURE_CODES.has(attemptFailure.code);
@@ -204,22 +200,14 @@ export function TrialGradingRetryControl({
         <HeaderNote tone="faint" text={NO_JUDGE_HINT} />
       ) : null}
       {/* Shown whenever the task has other versions, so the version that will
-          grade the trial is never picked out of sight (security review). */}
-      {state.data.taskVersions.length > 1 && regradable.length > 0 ? (
-        <select
-          className="input h-7 font-mono text-[10.5px]"
-          aria-label="Task version to grade against"
-          title="Harbor regrades the recorded run against this version of the task"
-          value={taskId ?? ""}
-          disabled={retry.isPending}
-          onChange={(event) => setPickedTaskId(event.target.value)}
+          grade the trial is never out of sight (security review). */}
+      {state.data.taskVersions.length > 1 && latest ? (
+        <span
+          className="font-mono text-[10.5px] text-faint"
+          title="Harbor regrades the recorded run against the latest version of the task"
         >
-          {regradable.map((row) => (
-            <option key={row.taskId} value={row.taskId}>
-              {`task v${row.version}${row.isDefault ? " (default)" : ""}`}
-            </option>
-          ))}
-        </select>
+          {`task v${latest.version} (latest)`}
+        </span>
       ) : null}
       {lanes.length > 0 ? (
         <select
@@ -247,7 +235,7 @@ export function TrialGradingRetryControl({
       {repeats ? null : (
         <Button
           disabled={retry.isPending}
-          onClick={() => retry.mutate({ taskId, environment: pickedLane || undefined })}
+          onClick={() => retry.mutate({ environment: pickedLane || undefined })}
         >
           {retry.isPending ? "Retrying…" : "Retry grading"}
         </Button>
@@ -267,7 +255,7 @@ export function TrialGradingRetryControl({
               devUserId={devUserId}
               pending={retry.isPending}
               onSubmit={(request) =>
-                retry.mutate({ ...request, taskId, environment: pickedLane || undefined })
+                retry.mutate({ ...request, environment: pickedLane || undefined })
               }
               onCancel={() => setPickingJudge(false)}
             />

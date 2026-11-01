@@ -51,6 +51,7 @@ from ge_api.services.jobs import (
     replacement_gradings,
 )
 from ge_api.services.regrade import (
+    latest_task_versions,
     regrade_refusals,
     stored_task_toml,
     task_regrade_refusal_reason,
@@ -257,6 +258,14 @@ async def _regradable(
         (trial, source, stored)
         for trial, source, stored in rows.tuples()
         if trial.task_id is not None and agent_outputs_recorded(trial.harbor_payload)
+    ]
+    # A regrade grades the latest version, so on an older round it could never fill
+    # the task, and the plan would offer it again: those tasks are re-run instead.
+    latest = await latest_task_versions(
+        session, [stored for _, _, stored in found], principal
+    )
+    found = [
+        row for row in found if row[2].version == latest.get((row[2].org, row[2].name))
     ]
     # One concurrent read per distinct bundle; an unreadable one raises (a 503).
     bundles = {stored.archive_digest: stored for _, _, stored in found}

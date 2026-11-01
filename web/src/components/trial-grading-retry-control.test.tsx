@@ -112,15 +112,15 @@ function retryState(versions: object[]) {
   };
 }
 
-it("grades against the chosen version of the task", async () => {
-  /** Picking v5 in the select sends its task_id with the retry. */
+it("names the latest version and offers no other", async () => {
+  /** The server grades the latest, so the page names it and sends no version. */
   // Nemotron 9936ea3f ran on v4; v5 and v6 can both grade its recorded run.
   const posts: unknown[] = [];
   vi.stubGlobal(
     "fetch",
     vi.fn(async (_url: string, init?: RequestInit) => {
       if (init?.method === "POST") {
-        posts.push(JSON.parse(String(init.body)));
+        posts.push(init.body);
         return Response.json({ job_id: REPLACEMENT }, { status: 202 });
       }
       return Response.json(
@@ -139,47 +139,16 @@ it("grades against the chosen version of the task", async () => {
   );
   mount();
 
-  const select = await screen.findByRole("combobox", {
-    name: "Task version to grade against",
-  });
+  expect(await screen.findByText("task v6 (latest)")).toBeVisible();
   expect(
-    [...select.querySelectorAll("option")].map((o) => o.textContent),
-  ).toEqual(["task v6 (default)", "task v5"]);
-  await userEvent.selectOptions(select, V5);
+    screen.queryByRole("combobox", { name: "Task version to grade against" }),
+  ).toBeNull();
   await userEvent.click(screen.getByRole("button", { name: "Retry grading" }));
 
-  await vi.waitFor(() => expect(posts).toEqual([{ task_id: V5 }]));
+  await vi.waitFor(() => expect(posts).toEqual([undefined]));
 });
 
-it("names the grading version even when only one of several can grade", async () => {
-  /** The select shows the one regradable version so the target is never hidden. */
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async () =>
-      Response.json(
-        retryState([
-          { task_id: V5, version: 5, refusal: null, default: true },
-          {
-            task_id: V4,
-            version: 4,
-            refusal: "shared-mode verifier step(s)",
-            default: false,
-          },
-        ]),
-      ),
-    ),
-  );
-  mount();
-
-  const select = await screen.findByRole("combobox", {
-    name: "Task version to grade against",
-  });
-  expect(
-    [...select.querySelectorAll("option")].map((o) => o.textContent),
-  ).toEqual(["task v5 (default)"]);
-});
-
-it("shows no version choice for a task with one version", async () => {
+it("shows no version note for a task with one version", async () => {
   /** A single-version task keeps the plain Retry grading button. */
   vi.stubGlobal(
     "fetch",
@@ -194,7 +163,7 @@ it("shows no version choice for a task with one version", async () => {
   expect(
     await screen.findByRole("button", { name: "Retry grading" }),
   ).toBeEnabled();
-  expect(screen.queryByRole("combobox")).toBeNull();
+  expect(screen.queryByText(/\(latest\)/)).toBeNull();
 });
 
 it("polls lane readiness only for a trial it can regrade", async () => {

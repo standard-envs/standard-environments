@@ -251,4 +251,4 @@ async def test_the_version_harbor_already_refused_names_that_refusal(monkeypatch
     assert own.refusal.startswith("task cannot be regraded: Harbor already refused")
     assert "trajectory.json: collection failed" in own.refusal
     assert other.refusal is None
-    assert regrade.default_regrade_choice([own, other], trial) is other
+    assert regrade.latest_regrade_choice([own, other]) is own

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
@@ -216,14 +216,25 @@ async def regrade_task_choices(
         await asyncio.gather(*tasks, return_exceptions=True)
 
 
-def default_regrade_choice(
-    choices: Sequence[RegradeTaskChoice], trial: Trial
-) -> RegradeTaskChoice | None:
-    """The trial's own version when it is regradable, else the newest that is;
-    with none regradable, the own version (or the newest) to name the refusal."""
-    own = next((c for c in choices if c.task.task_id == trial.task_id), None)
-    if own is not None and own.refusal is None:
-        return own
-    return next(
-        (c for c in choices if c.refusal is None), own or next(iter(choices), None)
+async def latest_task_versions(
+    session: AsyncSession, tasks: Iterable[Task], principal: Principal
+) -> dict[tuple[str, str], int]:
+    """The newest version of each task the principal can see, by org and name, for a
+    caller that cannot afford `regrade_task_choices`' bundle reads per trial."""
+    names = list({(task.org, task.name) for task in tasks})
+    if not names:
+        return {}
+    rows = await session.execute(
+        sa.select(Task.org, Task.name, sa.func.max(Task.version))
+        .where(sa.tuple_(Task.org, Task.name).in_(names), visible_to(principal))
+        .group_by(Task.org, Task.name)
     )
+    return {(org, name): version for org, name, version in rows.tuples()}
+
+
+def latest_regrade_choice(
+    choices: Sequence[RegradeTaskChoice],
+) -> RegradeTaskChoice | None:
+    """The version a counted regrade grades against: always the newest, whose refusal
+    stops the regrade, since it never falls back to an older version."""
+    return next(iter(choices), None)

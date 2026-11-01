@@ -884,12 +884,13 @@ do not become retryable. This adds no credential substitution or budget authorit
   open, since only Harbor can judge their declared inputs. A record nothing has refused
   is still asked of Harbor once. Before this, seven Gemini trials whose agent never ran
   each booted a grader VM that Harbor refused.
-  Since 2026-10-15 the request may name `task_id`, any version of the trial's task
-  (same org and name) the user can see, and the job grades against that archive;
-  without it the request stays on the trial's own version, so only a named
-  `task_id` runs another version's verifier. The trial page preselects the own
-  version when Harbor can regrade it, else the newest that can
-  (`regrade.default_regrade_choice`), and sends that choice by id. A version whose
+  Since 2026-10-31 a counted regrade grades against the latest version of the trial's
+  task (same org and name) the user can see, whatever the request names
+  (`regrade.latest_regrade_choice`): the trials route passes it no version, and the
+  trial page names the latest and offers no other. A latest version Harbor cannot
+  regrade refuses the regrade, with no fallback to an older one. A slot's regrade from
+  a run group stays on the slot's version, which an execution's foreign key holds, and
+  an added grade may name `task_id`, staying on the trial's own without it. A version whose
   ordered step names differ from the recorded trial's is refused, since Harbor
   replays the same steps. Another version is admitted on the source's lane exactly
   as a fresh run of it would be (the trials route passes `resolve_sandbox` to
