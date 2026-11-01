@@ -63,8 +63,10 @@ export interface HumanReviewSave {
 export const humanReviewKeys = {
   /** Invalidate one identity's complete review projection for a group. */
   group: (userId: string, groupId: string) => ["human-review", userId, groupId] as const,
-  /** Isolate a frozen task presentation and its lazy document reads. */
+  /** Isolate a frozen task presentation. */
   task: (userId: string, groupId: string, taskId: string) => ["human-review", userId, groupId, taskId] as const,
+  /** Key a frozen document outside the group prefix, so a review event never downloads it again. */
+  document: (userId: string, ...frozen: unknown[]) => ["human-review-document", userId, ...frozen] as const,
 };
 
 /** Read private review data through the authenticated bridge without a persistent browser cache. */

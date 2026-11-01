@@ -181,18 +181,6 @@ async def test_review_helper_forwards_the_protected_evidence_store(
     assert prepare.await_args.kwargs["original_storage"] is evidence
 
 
-async def _prepare_reviews_with_available_dependencies(session, secrets):
-    """Supply the store only when the frozen/current helper accepts that dependency."""
-    import inspect
-
-    options = {"deployment": "reviews"}
-    if "secrets" in inspect.signature(human_reviews.prepare_reviews).parameters:
-        options["secrets"] = secrets
-    return await human_reviews.prepare_reviews(
-        _sessions(session), object(), object(), **options
-    )
-
-
 async def test_review_service_forwards_its_existing_secret_store(monkeypatch):
     """Automatic preparation receives the same store already owned by the worker."""
     secrets = object()
@@ -220,7 +208,16 @@ async def test_review_helper_forwards_its_secret_store(session, users, monkeypat
     secrets = object()
     prepare = AsyncMock(return_value=SimpleNamespace(state="ready"))
     monkeypatch.setattr(human_reviews, "prepare_human_review", prepare)
-    assert await _prepare_reviews_with_available_dependencies(session, secrets) == 1
+    assert (
+        await human_reviews.prepare_reviews(
+            _sessions(session),
+            object(),
+            object(),
+            deployment="reviews",
+            secrets=secrets,
+        )
+        == 1
+    )
     prepare.assert_awaited_once()
     assert prepare.await_args.args[2:4] == (group.group_id, task.task_id)
     assert prepare.await_args.kwargs.get("secrets") is secrets

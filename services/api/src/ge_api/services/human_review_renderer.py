@@ -141,6 +141,7 @@ _CSS_FUNCTIONS = _words(
 
 
 _MISSING_ASSET = "A local asset the output never wrote was removed."
+_UNSUPPORTED_IMAGE = "Unsupported embedded image was removed."
 
 
 def _raster_type(payload: bytes) -> str | None:
@@ -157,12 +158,13 @@ def _raster_type(payload: bytes) -> str | None:
     return None
 
 
-def _data_image(payload: bytes, evidence: _ReviewEvidence) -> str:
-    """Encode only a recognized raster whose complete bytes survive credential
-    scrubbing."""
+def _data_image(payload: bytes, evidence: _ReviewEvidence) -> str | None:
+    """Encode a recognized raster whose complete bytes survive credential scrubbing;
+    anything else is removed with a notice and returns None."""
     media = _raster_type(payload)
     if media is None:
-        raise ReviewArtifactError("unsupported_asset", "Image format is unsupported")
+        evidence.notices.add(_UNSUPPORTED_IMAGE)
+        return None
     if evidence.scrub(payload.decode("latin-1")).encode("latin-1") != payload:
         raise ReviewArtifactError(
             "scrubbed_asset",
@@ -179,14 +181,13 @@ def _asset(evidence: _ReviewEvidence, document: str, reference: str) -> str | No
             r"data:(image/(?:png|jpeg|gif|webp));base64,([A-Za-z0-9+/=\s]+)", reference
         )
         if match is None:
-            evidence.notices.add("Unsupported embedded image was removed.")
+            evidence.notices.add(_UNSUPPORTED_IMAGE)
             return None
         try:
             payload = base64.b64decode(re.sub(r"\s", "", match[2]), validate=True)
-        except (ValueError, binascii.Error) as exc:
-            raise ReviewArtifactError(
-                "invalid_asset", "Embedded image has invalid base64"
-            ) from exc
+        except (ValueError, binascii.Error):
+            evidence.notices.add(_UNSUPPORTED_IMAGE)
+            return None
         return _data_image(payload, evidence)
     try:
         name = (
@@ -208,7 +209,7 @@ def _asset(evidence: _ReviewEvidence, document: str, reference: str) -> str | No
         except ReviewArtifactError as exc:
             if exc.code != "invalid_encoding":
                 raise
-            evidence.notices.add("Unsupported embedded image was removed.")
+            evidence.notices.add(_UNSUPPORTED_IMAGE)
             return None
         parser = _PassiveHTML(evidence, name, svg_only=True)
         parser.feed(safe)
@@ -216,11 +217,9 @@ def _asset(evidence: _ReviewEvidence, document: str, reference: str) -> str | No
         encoded = rendered.encode()
         evidence.record(name, safe.encode(), encoded)
         return "data:image/svg+xml;base64," + base64.b64encode(encoded).decode()
-    if _raster_type(payload) is None:
-        evidence.notices.add("Unsupported embedded image was removed.")
-        return None
     data = _data_image(payload, evidence)
-    evidence.record(name, payload, payload)
+    if data is not None:
+        evidence.record(name, payload, payload)
     return data
 
 

@@ -20,6 +20,14 @@ from ge_api.services import human_review_artifacts as review
         ('<img src="icon.bmp"><p>Body</p>', "Unsupported embedded image"),
         ('<img src="bad.svg"><p>Body</p>', "Unsupported embedded image"),
         ('<link rel="stylesheet" href="bad.css"><p>Body</p>', "Unsupported stylesheet"),
+        (
+            '<img src="data:image/png;base64,iVBORw0KGgo"><p>Body</p>',
+            "Unsupported embedded image",
+        ),
+        (
+            '<img src="data:image/png;base64,bm90IGFuIGltYWdl"><p>Body</p>',
+            "Unsupported embedded image",
+        ),
     ],
 )
 def test_unusable_local_asset_is_removed_with_a_notice(tmp_path, markup, notice):

@@ -71,7 +71,7 @@ export function HumanReviewReader({ initialReview, devUserId, onSaved, onClose }
     onSuccess: (next) => { if (!acceptCompletion()) return; adopt(next); save.reset(); setNotice("Loaded the saved decision. Local edits were replaced."); },
   });
   const document = useQuery({
-    queryKey: [...taskKey, "document", review.collectionId, review.presentationId, candidateId, view],
+    queryKey: humanReviewKeys.document(devUserId, review.collectionId, review.presentationId, candidateId, view),
     queryFn: ({ signal }) => fetchHumanReviewDocument(review.groupId, review.taskId, candidateId, view, signal),
     enabled: candidate !== undefined && review.presentationId !== null,
     retry: false, gcTime: 0, refetchOnWindowFocus: false,

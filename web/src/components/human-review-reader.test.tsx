@@ -3,7 +3,7 @@ import { defaultScheduler, notifyManager, QueryClient, QueryClientProvider } fro
 import { beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { ApiRequestError } from "@/data/client";
 import { fetchHumanReview, fetchHumanReviewCandidateEvidence, fetchHumanReviewDocument,
-  fetchHumanReviewEvidence, saveHumanReview, type HumanReview } from "@/data/human-reviews-client";
+  fetchHumanReviewEvidence, humanReviewKeys, saveHumanReview, type HumanReview } from "@/data/human-reviews-client";
 import { HumanReviewReader } from "./human-review-reader";
 
 vi.mock("@/data/human-reviews-client", async (importOriginal) => ({
@@ -191,6 +191,15 @@ it("reuses an idempotency key for the same decision after a transport error", as
   fireEvent.click(screen.getByRole("button", { name: "Save decision and reveal identities" }));
   await waitFor(() => expect(saveHumanReview).toHaveBeenCalledTimes(2));
   expect(vi.mocked(saveHumanReview).mock.calls[0][2].idempotencyKey).toBe(vi.mocked(saveHumanReview).mock.calls[1][2].idempotencyKey);
+});
+
+it("never downloads a frozen document again on a group review event", async () => {
+  const { client } = show();
+  await waitFor(() => expect(fetchHumanReviewDocument).toHaveBeenCalledTimes(1));
+  await screen.findByTitle(/candidate/i);
+  await act(() => client.invalidateQueries({ queryKey: humanReviewKeys.group("reviewer", GROUP) }));
+  await waitFor(() => expect(fetchHumanReview).toHaveBeenCalled());
+  expect(fetchHumanReviewDocument).toHaveBeenCalledTimes(1);
 });
 
 it("keeps View access read-only while allowing complete document inspection", async () => {
