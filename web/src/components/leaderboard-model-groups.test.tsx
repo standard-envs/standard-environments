@@ -148,6 +148,18 @@ it("opens the management panel by default when saved tasks are unavailable", /**
   expect(screen.getByRole("button", { name: "Edit shared tasks" })).toBeInTheDocument();
 });
 
+it("reopens a collapsed panel when a refresh reports the saved tasks unavailable", /** Keep the alert's Edit shared tasks in view once access to the saved tasks is lost. */ async () => {
+  modelUrl(); let unavailable = false;
+  const { client } = mount(/** Report the saved tasks available, then unavailable. */ (url) => url.includes("/settings") ? settings(unavailable ? { version: "v2", unavailable: true } : {}) : page());
+  const toggle = await screen.findByRole("button", { name: /Manage model groups/ });
+  fireEvent.click(toggle); fireEvent.click(toggle);
+  expect(toggle).toHaveAttribute("aria-expanded", "false");
+  unavailable = true;
+  await act(/** Deliver the owner-scoped settings refresh. */ async () => { await client.invalidateQueries({ queryKey: modelGroupKey("custom", "owner", ID, "custom") }); });
+  expect(await screen.findByText(/includes unavailable tasks/)).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: /Manage model groups/ })).toHaveAttribute("aria-expanded", "true");
+});
+
 it("starts each dataset audience's panel from its own default", /** Keep a panel choice made on one audience from hiding another audience's setup. */ async () => {
   modelUrl();
   mount(/** Return an empty personal setup and a public setup with one group. */ (url) => url.includes("/settings") ? (url.includes("kind=public") ? settings() : settings({ groups: [], task_ids: [] })) : page(), "dataset");

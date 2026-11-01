@@ -18,11 +18,13 @@ function harnessSummary(group: ModelGroup): string {
  *  only while no group exists or the saved tasks are unavailable and need replacing. */
 export function ModelGroupManager({ settings, writable, editorOpen, children, onCreate, onEditTasks, onEditGroup, onDuplicate }: Props) {
   const panelId = useId();
-  const [chosen, setChosen] = useState<boolean>();
-  const open = editorOpen || (chosen ?? (settings.groups.length === 0 || settings.unavailable));
+  const needsSetup = settings.groups.length === 0 || settings.unavailable;
+  // A click overrides only the default it was made against; a new default (tasks lost, first group saved) wins.
+  const [chosen, setChosen] = useState<{ open: boolean; over: boolean }>();
+  const open = editorOpen || (chosen?.over === needsSetup ? chosen.open : needsSetup);
   const taskCount = isNewModelGroupSettings(settings) ? settings.tasks.length : settings.task_ids.length;
   return <div className="space-y-3">
-    <button type="button" aria-expanded={open} aria-controls={panelId} disabled={editorOpen} onClick={/** Show or hide the management panel. */ () => setChosen(!open)} className={`${SECONDARY} gap-2`}>
+    <button type="button" aria-expanded={open} aria-controls={panelId} disabled={editorOpen} onClick={/** Show or hide the management panel. */ () => setChosen({ open: !open, over: needsSetup })} className={`${SECONDARY} gap-2`}>
       <span aria-hidden className={`inline-block text-[10px] transition-transform ${open ? "rotate-90" : ""}`}>▶</span>
       Manage model groups
       <span className="rounded-full bg-accent-dim px-1.5 font-mono text-[11px] text-accent">{settings.groups.length}</span>
@@ -41,7 +43,7 @@ export function ModelGroupManager({ settings, writable, editorOpen, children, on
       <section aria-label="Model group rules" className="space-y-2">
         <h3 className="text-xs font-semibold uppercase tracking-wide text-faint">Model group rules ({settings.groups.length})</h3>
         {settings.groups.length > 0 && <ul className="divide-y divide-border-soft overflow-hidden rounded-lg border border-border-soft">{settings.groups.map(/** Show every group's saved identity and closed allowed-value choices. */ (group) => <li key={group.group_id} className="flex flex-wrap items-center justify-between gap-3 bg-elev px-3 py-2.5">
-          <div className="min-w-0 space-y-0.5">
+          <div className="min-w-0 space-y-0.5 [overflow-wrap:anywhere]">
             <p className="text-sm text-text"><strong className="font-semibold">{group.name}</strong> · <span className="font-mono text-[13px] text-muted">{group.model_provider} / {group.model_name}</span> · <span className="text-muted">{group.reasoning_effort ?? "No reasoning setting"}</span></p>
             <p className="text-xs text-faint">Task versions v{group.task_version_from}–v{group.task_version_to} inclusive · {harnessSummary(group)}</p>
           </div>
