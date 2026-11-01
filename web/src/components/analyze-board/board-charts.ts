@@ -340,7 +340,8 @@ export function stacked(v: View, parts: Part[], o: { scope: string; sortKey?: st
   return { h: rowsHeight(ids.length) + 20, missing, opt: { ...base(v),
     grid: { left: 18, right: o.share ? 70 : 30, top: 34, bottom: 28, containLabel: true },
     legend: { top: 0, left: 0, itemWidth: 10, itemHeight: 10, icon: "roundRect", textStyle: { color: v.T.ink, fontSize: 12 } },
-    xAxis: o.share ? valueAxis(v, "fraction", { min: 0, max: 1, fmt: pct, splitNumber: 4 }) : valueAxis(v, o.unit, { min: 0, max: o.unit === "fraction" ? 1 : undefined, splitNumber: 4 }),
+    // Quarter steps end on 100%; four automatic splits put 90% against it.
+    xAxis: o.share ? { ...valueAxis(v, "fraction", { min: 0, max: 1, fmt: pct }), interval: 0.25 } : valueAxis(v, o.unit, { min: 0, max: o.unit === "fraction" ? 1 : undefined, splitNumber: 4 }),
     yAxis: configAxis(v, ids),
     tooltip: tooltip(v, { trigger: "axis", axisPointer: { type: "shadow", shadowStyle: { color: alpha(v.T.muted, 0.08) } },
       formatter: (ps: Params[]) => {
