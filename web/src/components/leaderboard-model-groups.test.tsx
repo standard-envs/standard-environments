@@ -148,6 +148,21 @@ it("opens the management panel by default when saved tasks are unavailable", /**
   expect(screen.getByRole("button", { name: "Edit shared tasks" })).toBeInTheDocument();
 });
 
+it("starts each dataset audience's panel from its own default", /** Keep a panel choice made on one audience from hiding another audience's setup. */ async () => {
+  modelUrl();
+  mount(/** Return an empty personal setup and a public setup with one group. */ (url) => url.includes("/settings") ? (url.includes("kind=public") ? settings() : settings({ groups: [], task_ids: [] })) : page(), "dataset");
+  const toggle = /** Read the current panel toggle. */ () => screen.getByRole("button", { name: /Manage model groups/ });
+  await screen.findByRole("button", { name: "Create model group" });
+  expect(toggle()).toHaveAttribute("aria-expanded", "true");
+  fireEvent.change(screen.getByLabelText("Model group audience"), { target: { value: "public" } });
+  await waitFor(/** Wait for the public setup's closed default. */ () => expect(toggle()).toHaveAttribute("aria-expanded", "false"));
+  fireEvent.click(toggle()); fireEvent.click(toggle());
+  expect(toggle()).toHaveAttribute("aria-expanded", "false");
+  fireEvent.change(screen.getByLabelText("Model group audience"), { target: { value: "custom" } });
+  await waitFor(/** Wait for the cached personal setup with no group. */ () => expect(toggle()).toHaveTextContent(/groups\s*0$/));
+  expect(toggle()).toHaveAttribute("aria-expanded", "true");
+});
+
 it("captures all current task families and explicit versions on the first setup save", /** Freeze the first setup's current task and version choices. */ async () => {
   modelUrl();
   const { fetch } = mount(/** Return settings and evidence for this scenario. */ (url, init) => url.includes("/settings") ? settings(init?.method === "PUT" ? {} : { groups: [], task_ids: [] }) : page({ items: [], total: 0 }));

@@ -118,7 +118,7 @@ export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "cu
     {settings && <>
       {settings.unavailable && <p role="alert" className="rounded-lg border border-warn/40 bg-warn-dim px-3 py-2 text-sm text-text">The saved task selection includes unavailable tasks. Edit shared tasks to choose visible replacements.</p>}
       {settings.tasks.length === 0 && <p role="status" className="rounded-lg border border-warn/40 bg-warn-dim px-3 py-2 text-sm text-text">No visible task families are available. Restore task source access before saving this setup.</p>}
-      <ModelGroupManager settings={settings} writable={!!writable} editorOpen={!!editing}
+      <ModelGroupManager key={audience} settings={settings} writable={!!writable} editorOpen={!!editing}
         onCreate={/** Open a new exact model tuple draft. */ () => setEditing({ group: newModelGroup(settings), key: Date.now(), scope: editorScope })}
         onEditTasks={/** Edit membership shared by every model group. */ () => setEditing({ key: Date.now(), scope: editorScope })}
         onEditGroup={/** Edit this saved group using the current setup token. */ (group) => setEditing({ group, key: Date.now(), scope: editorScope })}
