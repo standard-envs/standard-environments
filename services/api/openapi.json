@@ -4095,6 +4095,18 @@
             "title": "Finished Count",
             "type": "integer"
           },
+          "fired_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fired At"
+          },
           "harness": {
             "title": "Harness",
             "type": "string"
@@ -34526,7 +34538,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Start a campaign and launch the starter's range",
+        "summary": "Start a campaign and pledge the starter's range",
         "tags": [
           "campaigns"
         ]
@@ -34659,7 +34671,7 @@
     },
     "/campaigns/{campaign_id}/joins": {
       "post": {
-        "description": "Claim what is open in the range and launch it on the caller's credential.",
+        "description": "Claim what is open in the range and launch it on the caller's credential, held\nwhile the campaign fills.",
         "operationId": "joinCampaignRoute",
         "parameters": [
           {

@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -46,6 +46,7 @@ function campaign(overrides: Partial<Campaign> = {}): Campaign {
     publishError: null,
     createdAt: 1,
     updatedAt: 1,
+    firedAt: 1,
     completedAt: null,
     endedAt: null,
     publishedAt: null,
@@ -86,35 +87,59 @@ describe("Campaigns tab", () => {
     }
   });
 
-  it("lands a live and a finished campaign in their sections", async () => {
+  it("lands a filling, a running and a finished campaign in their tile sections", async () => {
     renderPage([
+      campaign({ campaignId: "44444444-4444-4444-8444-444444444444", benchmark: "swe-lite", status: "filling", firedAt: null, finishedCount: 0, runningCount: 0, claimedCount: 6, scoreSoFar: null }),
       campaign(),
       campaign({ campaignId: "33333333-3333-4333-8333-333333333333", benchmark: "deep-swe", status: "complete", finishedCount: 10, runningCount: 0, claimedCount: 0, scoreSoFar: 0.75, publishedAt: 2 }),
     ]);
 
-    const live = await screen.findByRole("region", { name: "Live" });
-    const finished = screen.getByRole("region", { name: "Finished" });
-    expect(within(live).getByRole("link", { name: "Apex Agents" })).toHaveAttribute("href", "/campaigns/11111111-1111-4111-8111-111111111111");
-    expect(within(live).getByText("Score so far")).toBeInTheDocument();
-    expect(within(live).getByRole("img", { name: "2 finished, 3 running, 1 claimed, 4 open" })).toBeInTheDocument();
-    expect(within(finished).getByText("Final score")).toBeInTheDocument();
-    expect(within(finished).getByText("0.75")).toBeInTheDocument();
-    expect(within(finished).getByRole("link", { name: "Analyze" })).toHaveAttribute("href", "/benchmarks/22222222-2222-4222-8222-222222222222?view=analyze");
+    const filling = await screen.findByRole("region", { name: "Filling" });
+    const running = screen.getByRole("region", { name: "Running" });
+    const history = screen.getByRole("region", { name: "History" });
+    expect(within(filling).getByRole("img", { name: "6 of 10 pledged" })).toBeInTheDocument();
+    expect(within(filling).getByText("6 of 10")).toBeInTheDocument();
+    expect(within(filling).getByText("Fires when every task is pledged.")).toBeInTheDocument();
+    expect(within(within(filling).getByRole("article")).getByText("Filling")).toBeInTheDocument();
+    expect(within(running).getByRole("link", { name: "Apex Agents" })).toHaveAttribute("href", "/campaigns/11111111-1111-4111-8111-111111111111");
+    expect(within(running).getByText("Benchmark score so far")).toBeInTheDocument();
+    expect(within(running).getByRole("img", { name: "2 finished, 3 running, 1 waiting, 4 open" })).toBeInTheDocument();
+    expect(within(history).getByText("Benchmark score")).toBeInTheDocument();
+    expect(within(history).getByText("0.75")).toBeInTheDocument();
+    expect(within(history).getByRole("link", { name: "Analyze" })).toHaveAttribute("href", "/benchmarks/22222222-2222-4222-8222-222222222222?view=analyze");
+    expect(screen.queryByText(/team/i)).not.toBeInTheDocument();
+  });
+
+  it("names the model, harness and reasoning on every tile, default when none is locked", async () => {
+    renderPage([campaign({ reasoningEffort: null })]);
+
+    const fields = await screen.findByLabelText("What this campaign tests");
+    expect(within(fields).getByText("openai/gpt-6-luna")).toBeInTheDocument();
+    expect(within(fields).getByText("codex 0.156.1")).toBeInTheDocument();
+    expect(within(fields).getByText("default")).toBeInTheDocument();
   });
 
   it("calls an ended campaign's score so far while its started tasks finish", async () => {
     renderPage([campaign({ status: "ended", endedAt: 2, runningCount: 1 })]);
 
-    const finished = await screen.findByRole("region", { name: "Finished" });
-    expect(within(finished).getByText("Score so far")).toBeInTheDocument();
+    const history = await screen.findByRole("region", { name: "History" });
+    expect(within(history).getByText("Benchmark score so far")).toBeInTheDocument();
   });
 
   it("gives an ended campaign no final score and no leaderboard links", async () => {
     renderPage([campaign({ status: "ended", endedAt: 2, runningCount: 0 })]);
 
-    const finished = await screen.findByRole("region", { name: "Finished" });
-    expect(within(finished).getByText("Score when ended")).toBeInTheDocument();
-    expect(within(finished).queryByRole("link", { name: "Analyze" })).not.toBeInTheDocument();
+    const history = await screen.findByRole("region", { name: "History" });
+    expect(within(history).getByText("Benchmark score when ended")).toBeInTheDocument();
+    expect(within(history).queryByRole("link", { name: "Analyze" })).not.toBeInTheDocument();
+  });
+
+  it("says a campaign cancelled while it filled ran nothing", async () => {
+    renderPage([campaign({ status: "ended", endedAt: 2, firedAt: null, finishedCount: 0, runningCount: 0, claimedCount: 0 })]);
+
+    const history = await screen.findByRole("region", { name: "History" });
+    expect(within(history).getByText("Cancelled before it filled; nothing ran.")).toBeInTheDocument();
+    expect(within(history).queryByText(/Benchmark score/)).not.toBeInTheDocument();
   });
 
   it("moves a card when its replica row changes, with no second read", async () => {
@@ -125,9 +150,26 @@ describe("Campaigns tab", () => {
     rerender(<CampaignsPage />);
 
     expect(await screen.findByText("7 of 10")).toBeInTheDocument();
-    expect(screen.getByRole("region", { name: "Finished" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "History" })).toBeInTheDocument();
     expect(read).toHaveBeenCalledTimes(1);
     expect(zero.asked.at(-1)).toEqual(["11111111-1111-4111-8111-111111111111"]);
+  });
+
+  it("keeps Running newest first when an older filling campaign fires", async () => {
+    const older = campaign({ campaignId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", status: "filling", firedAt: null, createdAt: 1 });
+    const newer = campaign({ campaignId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", createdAt: 2 });
+    const { rerender } = renderPage([older, newer]);
+    await screen.findByRole("region", { name: "Filling" });
+
+    zero.cards = [{ ...older, status: "open", firedAt: 3 }, newer];
+    rerender(<CampaignsPage />);
+
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Filling" })).not.toBeInTheDocument());
+    const running = within(screen.getByRole("region", { name: "Running" }));
+    expect(running.getAllByRole("link").map((link) => link.getAttribute("href"))).toEqual([
+      `/campaigns/${newer.campaignId}`,
+      `/campaigns/${older.campaignId}`,
+    ]);
   });
 
   it("keeps Previous after a later page fails, so the reader can go back", async () => {

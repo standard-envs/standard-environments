@@ -14,6 +14,7 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.base import uuid_array
+from ge_api.db.session import wake_dispatcher_on_commit
 from ge_api.db.tables import (
     Campaign,
     CampaignTask,
@@ -269,8 +270,8 @@ async def follow_jobs(session: AsyncSession, job_ids: Collection[UUID]) -> set[U
 async def recount_campaigns(
     session: AsyncSession, campaign_ids: Collection[UUID]
 ) -> None:
-    """Recount *campaign_ids* in one statement, record the first scored digest and
-    complete a campaign with no task left; a racing miss is the sweep's to repair."""
+    """Recount *campaign_ids*: keep the first scored digest, fire a full filling
+    campaign, complete one with no task left; a racing miss is the sweep's to repair."""
     ids = uuid_array(campaign_ids)
     finished = CampaignTask.state == "finished"
     tally = (
@@ -279,9 +280,17 @@ async def recount_campaigns(
             sa.func.count().filter(finished).label("finished"),
             sa.func.count().filter(CampaignTask.state == "running").label("running"),
             sa.func.count().filter(CampaignTask.state == "claimed").label("claimed"),
+            sa.func.count()
+            .filter(
+                CampaignTask.state == "claimed",
+                JobSubmission.status.in_((RunStatus.PENDING, RunStatus.RUNNING)),
+                JobSubmission.cancel_requested_at.is_(None),
+            )
+            .label("live"),
             sa.func.count(CampaignTask.contributor_ref.distinct()).label("team"),
             sa.func.avg(CampaignTask.reward).filter(finished).label("score"),
         )
+        .outerjoin(JobSubmission, JobSubmission.job_id == CampaignTask.job_id)
         .where(CampaignTask.campaign_id == sa.any_(ids))
         .group_by(CampaignTask.campaign_id)
         .subquery()
@@ -298,13 +307,21 @@ async def recount_campaigns(
     # reopens a cell. The approved plan keeps it that way, and publishing only adds the
     # model to a group that reads live trials, so the lost score still shows there.
     done = sa.and_(Campaign.status == "open", tally.c.finished >= Campaign.task_total)
+    # A claim counts while its bound job is live: not yet launched, given back or
+    # failed, its cell can still reopen before the worker moves it.
+    held = tally.c.finished + tally.c.running + tally.c.live
+    fire = sa.and_(Campaign.status == "filling", held >= Campaign.task_total)
+    # The old API can write an open row with no fired_at between Migrate and Deploy.
+    unstamped = sa.and_(Campaign.status == "open", Campaign.fired_at.is_(None))
     now = datetime.now(UTC)
-    await session.execute(
+    fired = await session.scalars(
         sa.update(Campaign)
         .where(
             Campaign.campaign_id == tally.c.campaign_id,
             sa.or_(
                 done,
+                fire,
+                unstamped,
                 Campaign.finished_count != tally.c.finished,
                 Campaign.running_count != tally.c.running,
                 Campaign.claimed_count != tally.c.claimed,
@@ -320,12 +337,21 @@ async def recount_campaigns(
             contributor_count=tally.c.team,
             score_so_far=tally.c.score,
             config_digest=sa.func.coalesce(Campaign.config_digest, first_digest),
-            status=sa.case((done, "complete"), else_=Campaign.status),
+            status=sa.case((done, "complete"), (fire, "open"), else_=Campaign.status),
             completed_at=sa.case((done, now), else_=Campaign.completed_at),
+            fired_at=sa.case(
+                (fire, now),
+                (unstamped, Campaign.created_at),
+                else_=Campaign.fired_at,
+            ),
             updated_at=now,
         )
+        .returning(Campaign.fired_at == now)
         .execution_options(synchronize_session=False)
     )
+    # The held jobs wait on admission, so the commit that fires asks for a pass.
+    if any(fired):
+        wake_dispatcher_on_commit(session.sync_session)
 
 
 async def follow_queued_jobs(session: AsyncSession, job_ids: Collection[UUID]) -> None:
