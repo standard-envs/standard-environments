@@ -54,6 +54,7 @@ verified:
 stale_after: "2027-08-29"
 covers:
   - "packages/ge-core/src/ge_core/gcp_batch/handle.py"
+  - "packages/ge-core/src/ge_core/gcp_batch/usage.py"
   # Deleted in SN-U11; kept so a change at this path still maps here.
   - "packages/ge-core/src/ge_core/batch_scratch.py"
   - "packages/ge-core/src/ge_core/harbor/compose_networks.py"
@@ -136,10 +137,12 @@ The Two-VM GCP Batch Execution Architecture provides cryptographic isolation, an
    storage + 20 GB, at least the default, refused above the estate cap; every phase ships a
    `disk.json` in its job dir with the disk's used GiB after staging, before the image-build cleanup
    and at the end, and its size, kept out of `done.json` because a worker's `PhaseDone` refuses
-   unknown keys), the machine type (the
-   smallest type in the family holding the declared CPUs and memory, never smaller than the
-   starting type; a `machine_type` the launch names wins, and a derived type's fallbacks resize
-   within their family, and a group decision of the other kind, GPU against CPU, reaches a resized
+   unknown keys), the machine type (since 2026-11-01, for a job running one trial at a time, the
+   cheapest type in the configured family holding what the phase runs plus a 2 GiB host reserve,
+   `shape.HOST_RESERVE_MIB`, highmem included; a job running several at once, as
+   `shape.trials_at_once` reads its config, keeps at least the configured type, as every job did
+   before; a `machine_type` the launch names wins, and a derived type's fallbacks resize
+   within their family, smaller as well as larger, and a group decision of the other kind, GPU against CPU, reaches a resized
    sibling as its candidate only, so the sibling keeps its own type), and each phase's `maxRunDuration` (build + agent or verifier timeout, times Harbor's
    multipliers, + 1,800 s of measured overhead; never below the 4 h `max_run_seconds`, refused
    above Batch's 14-day ceiling, 7 for FLEX_START and A3). The limit rides
@@ -149,7 +152,8 @@ The Two-VM GCP Batch Execution Architecture provides cryptographic isolation, an
    decided on a GPU shape sizes its CPU siblings from the configured CPU family, not from
    that shape; before
    2026-10-30 none did). A resized sibling reads each shape its group's observer answers fitted
-   to its own type, the rule its fallbacks follow, so following the group never shrinks it. Harbor's deprecated `memory = "16G"` and `storage = "20G"` strings are
+   to its own type, the rule its fallbacks follow, so following the group neither grows nor
+   shrinks it. Harbor's deprecated `memory = "16G"` and `storage = "20G"` strings are
    read in MB the way Harbor converts them. A task graded in place adds its verifier timeout to the
    agent phase. A regrade-only submit sizes its grader the same way. A configured family
    with no sizing row in `shape._FAMILIES` keeps the configured type instead of refusing.
@@ -163,13 +167,37 @@ The Two-VM GCP Batch Execution Architecture provides cryptographic isolation, an
    the runner's setting, else 4) runs them in waves, and each phase's limit counts every wave (`shape.trial_waves`). Both submit paths settle the shape in
    `GcpBatchRunner._submit_shape` before writing a manifest or the credential secret, so a
    refused task leaves nothing for terminal cleanup to miss.
+   Since 2026-11-01 each phase is sized for what it runs. The agent phase holds the task
+   environment, and every verifier environment too when graded in place. The grader holds its
+   verify passes: a separate verifier's own environment (the step's table, else the task
+   verifier's, else a copy of the task's, as Harbor's `resolve_effective_verifier_env_config`
+   resolves it) and a shared one's task environment; a separate verifier whose table declares no
+   size, which Harbor runs with no limit, takes the configured type. The grader's type rides
+   `GcpBatchHandle.grader_machine_type` with no schema bump (an older worker ignores it and grades
+   on the agent's type), and placement reads the requested and derived flags per live phase.
+   For the grader only, the worker stamps the launch's `grader_peak` with the largest peak cores
+   and memory the same task, agent and model's graders reached at their declared limits
+   (`ge_worker.metering.measured_grader_peak`; none after any out-of-memory kill), and
+   `shape.sized_from_peak` sizes the grader to it in whole cores and GiB, never above the
+   declaration, summed over the trials at once. When that type holds less than the declaration,
+   the grader manifest's `container_limits` carries the lower CPU and memory limits; the VM runner
+   puts them in Harbor's environment as `GE_BATCH_CONTAINER_CPUS` and
+   `GE_BATCH_CONTAINER_MEMORY_MB`, and `GuardedDockerEnvironment` lowers Harbor's
+   `_effective_cpus` and `_effective_memory_mb` to them. Nothing enters Harbor's job config, so
+   the evaluation identity does not move, and an agent phase always keeps its declared limits.
+   Every phase also records what it used: the runner samples `docker stats` for each trial's
+   containers (grouped by compose project) and `/proc/meminfo` every 5 s and counts Docker's `oom`
+   events (`gcp_batch/usage.py`), then writes the peaks, the disk's highest reading and any
+   lowered limits to `jobs/<id>/<phase>/usage.json` before `done.json`. The adapter reads it with
+   `done.json` onto `PhaseRecord.usage`, and the usage books keep it
+   (`compute-usage-metering.md`); a missing file records nothing and fails nothing.
 2. **Container Launch**: The runner container initializes the agent container (`<dataset>-env:<ver>`).
 3. **Credential Scoping**: Only agent-scoped credentials (e.g., OpenRouter API key, model gateway token, or subscription OAuth session) are injected into the agent environment. The agent container never holds judge credentials or rubrics, except for a task graded in place (below), whose verifier runs on this VM, or a task whose own Compose file writes a judge name into `main`, which nothing refuses. A task's Compose services are the other holder: the runner offers them the judge's names through `service-channel.json`, and Compose substitutes a name wherever the task's file writes `${NAME}`, so a simulator runs on this VM beside the agent.
 4. **Execution & Streaming**: The agent harness interacts with the environment tools and shell. The runner monitors execution and streams trajectory chunks back to the central platform.
 5. **Artifact Extraction**: Upon completion or timeout, the runner extracts only the file paths explicitly declared in `task.toml` under `artifacts = [...]`. These files are hashed, bundled, and uploaded to CAS. Since 2026-10-28 the job dir ships through `put_run_tree`: a link to a file inside its own trial (or, outside any trial, in the folder) ships as that file, and any other link, socket or fifo is left out and listed in the tree's `unshipped-paths.json`. Before, one such link lost the run (2aa783dd, 0d6d24b8, 184d873d). Each phase's `done.json` also names the Harbor its VM ran (`harbor_commit`); the adapter copies it to the phase's `PhaseRecord`, and ingest stamps the grading phase's commit on each trial as `_ge_harbor_commit`.
 
 ### Phase 2: The Grader Virtual Machine
-1. **VM Provisioning**: GCP Batch provisions a clean, isolated grader instance running the grader image family. The grader starts at the agent's final candidate and zone and never moves the run group's placement decision. After a successful reservation insert it keeps its hold and creates, even while the agent group's decision reads a zero wave (2026-09-28; placement itself is in the worker runbook's run-group placement section).
+1. **VM Provisioning**: GCP Batch provisions a clean, isolated grader instance running the grader image family, sized for what the grader runs (Phase 1's sizing paragraph). The grader starts at the agent's final candidate and zone and never moves the run group's placement decision. After a successful reservation insert it keeps its hold and creates, even while the agent group's decision reads a zero wave (2026-09-28; placement itself is in the worker runbook's run-group placement section).
 2. **Verifier Build**: The runner mounts the Phase 1 CAS artifacts into the workspace and builds the task verifier (`tests/Dockerfile`) on top of the resident base image (`<dataset>-grader:<ver>`).
 3. **Judge Ingestion & Execution**: The runner injects LLM judge credentials (`REWARDKIT_JUDGE`, `OPENAI_API_KEY`, etc.) and executes `tests/test.sh`.
 4. **Scoring & Reward Packaging**: RewardKit executes deterministic checks, heuristic evaluations, or LLM-based rubric grading, emitting structured `reward.json` and `reward-details.json`.

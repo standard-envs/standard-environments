@@ -69,7 +69,7 @@ starting credit reads them without a change to the records.
 
 ## The books
 
-Seven append-only tables (`services/api/src/ge_api/db/tables/compute_usage.py`), each
+Eight append-only tables (`services/api/src/ge_api/db/tables/compute_usage.py`), each
 refusing `UPDATE` and `DELETE` through `compute_usage_append_only()`, with soft
 references only, so a deleted job, analysis or user keeps its usage (R20):
 
@@ -79,6 +79,10 @@ references only, so a deleted job, analysis or user keeps its usage (R20):
   plugin (`conversation_feature`), so Task QA stays `task_qa`.
 - `compute_usage_closes`, written once when the attempt stops, carrying the outcome,
   the payer and the payer rule's version.
+- `compute_usage_measurements` (since 2026-11-01), written with the close of an attempt
+  its lane measured: the largest trial's peak memory and cores, the VM's peak memory,
+  out-of-memory kills, the disk's highest use and any lowered container limits, keyed by
+  the job's one task digest, agent and model (NULL for a job of several).
 - `compute_usage_amounts`: estimate, billed, allocated and adjustment, in whole cents.
 - `compute_bill_lines`: the export summed per import key, in micro-dollars, so a
   month's lines sum to the invoice exactly.
@@ -105,6 +109,13 @@ A failed record (a template read error, a database error) is logged and the laun
 goes ahead, since the books never refuse a run; a failed Cloud Run close is logged the
 same way and leaves the attempt open until the backfill is rerun. A missed Batch record shows up as an
 unmatched bill line, and a missed Cloud Run record on the Cloud Run by day view.
+
+A close carries what the attempt used when its lane measured it. The Batch runner reads
+each phase's `usage.json` with its `done.json` (`two-vm-gcp-batch.md`), and the phase's
+ending or its phase-report record hands it to `record_close`, which appends the
+measurement row in the same transaction; no file, no row. The grader's sizing lookup
+(`measured_grader_peak`) reads only rows that ran at the declared limits, since a run
+under lowered limits peaks below them, and stops lowering after any out-of-memory kill.
 
 A lane that keeps a phase report but names no phase for an attempt means that attempt
 never started. A lane with no report falls back to launch-to-terminal time, marked

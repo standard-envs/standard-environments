@@ -1,0 +1,112 @@
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/perf-right-size-trial-vms"
+  at: "2026-11-01T23:05:32Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentences and the new paragraph against shape.sized_for, trials_at_once, sized_from_peak and declared_task, GcpBatchRunner._derived_shape, _fit_to, _SizedSiblingObserver, _chosen, _machine_type_of and the done branch, gcp_batch/usage.py, gcp_batch/runner.run_phase, GuardedDockerEnvironment and LocalHarborRunner._child_env; test_gcp_batch_shape.py, test_gcp_batch_usage.py, test_gcp_batch_metering.py, test_guarded_limits.py and test_gcp_batch_runner_script.py pass, each new behavior test red first. The rest of the note was not re-read."
+  details: "Right-sized trial VMs (2026-11-01): the Phase 1 VM Provisioning sizing sentence now says a one-trial job gets the cheapest type holding its need plus the 2 GiB host reserve and a multi-trial job keeps the configured floor; fallbacks and group answers resize either way; a new paragraph covers per-phase sizing (agent: task environment; grader: its verify passes as Harbor resolves them), grader_machine_type on the handle, the measured grader peak and container limits, and usage.json; Phase 2 points to it; usage.py joins covers."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/perf-right-size-trial-vms"
+  at: "2026-11-01T23:05:33Z"
+  kind: reread
+  status: pass
+  method: "Read the books list and the new paragraph against tables/compute_usage.py, migration 20261101_compute_usage_measurements (c5d81e7a3f24), ge_worker.metering.record_close, _record_measurement, job_task_and_agent and measured_grader_peak; test_compute_usage_books.py (append-only over every books table) and test_compute_metering_batch.py pass, the new tests red first. The rest of the note was not re-read."
+  details: "Measurements (2026-11-01): the books are eight tables with compute_usage_measurements; Recording launches says a close carries the lane's measured usage and that measured_grader_peak reads only runs at declared limits and stops after an out-of-memory kill."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/perf-right-size-trial-vms"
+  at: "2026-11-01T23:05:34Z"
+  kind: reread
+  status: pass
+  method: "Read that bullet against manifest.usage_object and gcp_batch/runner.run_phase (written before done.json); schema_revision.py's new head c5d81e7a3f24 is named nowhere in the body (searched ALEMBIC_HEAD, schema_revision, e4c7a2f19b63). The rest of the note was not re-read."
+  details: "Run files (2026-11-01): the GCP Batch bucket bullet of Where run files live names usage.json beside manifest.json and done.json."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/perf-right-size-trial-vms"
+  at: "2026-11-01T23:05:35Z"
+  kind: reread
+  status: pass
+  method: "Read both passages against LocalHarborRunner._child_env, GcpBatchRunner._derived_shape and the worker's _with_grader_peak beside _with_placement_candidate; test_placement_decision.py (65 with metering) passes, test_a_measured_graders_peak_reaches_the_lane red without the stamp. Searched the rest for metering, PhaseEnding and local_runner: no other claim moves. The rest of the note was not re-read."
+  details: "Right-sized trial VMs (2026-11-01): the Harbor process environment sentence names the two container-limit variables a Batch grader VM may add; the run-group sibling sentence says a one-trial sibling that needs less gets a smaller type and that the worker stamps grader_peak."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/perf-right-size-trial-vms"
+  at: "2026-11-01T23:05:46Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for machine type, sized_like, n2-standard, cpus, memory_mb, _effective_cpus, child_env, PhaseManifest, container_limits, PhaseEnding, record_close, usage.json, placement_machine_type, _with_placement_candidate, LocalHarborRunner and sandbox_machine_type and allowlist: the phase-scoped credentials row still holds, since Harbor's environment stays a fixed allowlist with no HOME and the two names carry no task or credential value. The rest was not read."
+  details: "Dependency only (right-sized trial VMs, 2026-11-01): local_runner._child_env adds two fixed names holding the grader VM's container limits (numbers) when set."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/perf-right-size-trial-vms"
+  at: "2026-11-01T23:05:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for machine type, sized_like, n2-standard, cpus, memory_mb, _effective_cpus, child_env, PhaseManifest, container_limits, PhaseEnding, record_close, usage.json, placement_machine_type, _with_placement_candidate, LocalHarborRunner and sandbox_machine_type and the schema head: hits are Skill2Env's own VM defaults, PhaseManifest.source_build_protocol and the metering port's existence, none of which this diff changes. The rest was not read."
+  details: "Dependency only (right-sized trial VMs, 2026-11-01): named because local_runner.py, gcp_batch/manifest.py, gcp_batch/runner.py, ports/runner.py, schema_revision.py, db/tables or the worker's service.py changed; the changes add per-phase VM sizing, usage measurement and grader container limits."
+- note: "okf/architectures/per-task-image-builds.md"
+  by: "claude/perf-right-size-trial-vms"
+  at: "2026-11-01T23:05:48Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for machine type, sized_like, n2-standard, cpus, memory_mb, _effective_cpus, child_env, PhaseManifest, container_limits, PhaseEnding, record_close, usage.json, placement_machine_type, _with_placement_candidate, LocalHarborRunner and sandbox_machine_type and the schema head: hits are Skill2Env's own VM defaults, PhaseManifest.source_build_protocol and the metering port's existence, none of which this diff changes. The rest was not read."
+  details: "Dependency only (right-sized trial VMs, 2026-11-01): named because local_runner.py, gcp_batch/manifest.py, gcp_batch/runner.py, ports/runner.py, schema_revision.py, db/tables or the worker's service.py changed; the changes add per-phase VM sizing, usage measurement and grader container limits."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/perf-right-size-trial-vms"
+  at: "2026-11-01T23:05:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for machine type, sized_like, n2-standard, cpus, memory_mb, _effective_cpus, child_env, PhaseManifest, container_limits, PhaseEnding, record_close, usage.json, placement_machine_type, _with_placement_candidate, LocalHarborRunner and sandbox_machine_type and the schema head: hits are Skill2Env's own VM defaults, PhaseManifest.source_build_protocol and the metering port's existence, none of which this diff changes. The rest was not read."
+  details: "Dependency only (right-sized trial VMs, 2026-11-01): named because local_runner.py, gcp_batch/manifest.py, gcp_batch/runner.py, ports/runner.py, schema_revision.py, db/tables or the worker's service.py changed; the changes add per-phase VM sizing, usage measurement and grader container limits."
+- note: "okf/architectures/source-image-approval.md"
+  by: "claude/perf-right-size-trial-vms"
+  at: "2026-11-01T23:05:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for machine type, sized_like, n2-standard, cpus, memory_mb, _effective_cpus, child_env, PhaseManifest, container_limits, PhaseEnding, record_close, usage.json, placement_machine_type, _with_placement_candidate, LocalHarborRunner and sandbox_machine_type and the schema head: hits are Skill2Env's own VM defaults, PhaseManifest.source_build_protocol and the metering port's existence, none of which this diff changes. The rest was not read."
+  details: "Dependency only (right-sized trial VMs, 2026-11-01): named because local_runner.py, gcp_batch/manifest.py, gcp_batch/runner.py, ports/runner.py, schema_revision.py, db/tables or the worker's service.py changed; the changes add per-phase VM sizing, usage measurement and grader container limits."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/perf-right-size-trial-vms"
+  at: "2026-11-01T23:05:51Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for machine type, sized_like, n2-standard, cpus, memory_mb, _effective_cpus, child_env, PhaseManifest, container_limits, PhaseEnding, record_close, usage.json, placement_machine_type, _with_placement_candidate, LocalHarborRunner and sandbox_machine_type and the schema head: hits are Skill2Env's own VM defaults, PhaseManifest.source_build_protocol and the metering port's existence, none of which this diff changes. The rest was not read."
+  details: "Dependency only (right-sized trial VMs, 2026-11-01): named because local_runner.py, gcp_batch/manifest.py, gcp_batch/runner.py, ports/runner.py, schema_revision.py, db/tables or the worker's service.py changed; the changes add per-phase VM sizing, usage measurement and grader container limits."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/perf-right-size-trial-vms"
+  at: "2026-11-01T23:05:52Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for machine type, sized_like, n2-standard, cpus, memory_mb, _effective_cpus, child_env, PhaseManifest, container_limits, PhaseEnding, record_close, usage.json, placement_machine_type, _with_placement_candidate, LocalHarborRunner and sandbox_machine_type and the schema head: hits are Skill2Env's own VM defaults, PhaseManifest.source_build_protocol and the metering port's existence, none of which this diff changes. The rest was not read."
+  details: "Dependency only (right-sized trial VMs, 2026-11-01): named because local_runner.py, gcp_batch/manifest.py, gcp_batch/runner.py, ports/runner.py, schema_revision.py, db/tables or the worker's service.py changed; the changes add per-phase VM sizing, usage measurement and grader container limits."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "claude/perf-right-size-trial-vms"
+  at: "2026-11-01T23:05:54Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for machine type, sized_like, n2-standard, cpus, memory_mb, _effective_cpus, child_env, PhaseManifest, container_limits, PhaseEnding, record_close, usage.json, placement_machine_type, _with_placement_candidate, LocalHarborRunner and sandbox_machine_type and the schema head: hits are Skill2Env's own VM defaults, PhaseManifest.source_build_protocol and the metering port's existence, none of which this diff changes. The rest was not read."
+  details: "Dependency only (right-sized trial VMs, 2026-11-01): named because local_runner.py, gcp_batch/manifest.py, gcp_batch/runner.py, ports/runner.py, schema_revision.py, db/tables or the worker's service.py changed; the changes add per-phase VM sizing, usage measurement and grader container limits."
+- note: "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md"
+  by: "claude/perf-right-size-trial-vms"
+  at: "2026-11-01T23:05:55Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for machine type, sized_like, n2-standard, cpus, memory_mb, _effective_cpus, child_env, PhaseManifest, container_limits, PhaseEnding, record_close, usage.json, placement_machine_type, _with_placement_candidate, LocalHarborRunner and sandbox_machine_type and the schema head: hits are Skill2Env's own VM defaults, PhaseManifest.source_build_protocol and the metering port's existence, none of which this diff changes. The rest was not read."
+  details: "Dependency only (right-sized trial VMs, 2026-11-01): named because local_runner.py, gcp_batch/manifest.py, gcp_batch/runner.py, ports/runner.py, schema_revision.py, db/tables or the worker's service.py changed; the changes add per-phase VM sizing, usage measurement and grader container limits."
+- note: "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
+  by: "claude/perf-right-size-trial-vms"
+  at: "2026-11-01T23:05:56Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for machine type, sized_like, n2-standard, cpus, memory_mb, _effective_cpus, child_env, PhaseManifest, container_limits, PhaseEnding, record_close, usage.json, placement_machine_type, _with_placement_candidate, LocalHarborRunner and sandbox_machine_type and the schema head: hits are Skill2Env's own VM defaults, PhaseManifest.source_build_protocol and the metering port's existence, none of which this diff changes. The rest was not read."
+  details: "Dependency only (right-sized trial VMs, 2026-11-01): named because local_runner.py, gcp_batch/manifest.py, gcp_batch/runner.py, ports/runner.py, schema_revision.py, db/tables or the worker's service.py changed; the changes add per-phase VM sizing, usage measurement and grader container limits."
+- note: "okf/architectures/auth-byok-run-security-spec.md"
+  by: "claude/perf-right-size-trial-vms"
+  at: "2026-11-01T23:05:57Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for machine type, sized_like, n2-standard, cpus, memory_mb, _effective_cpus, child_env, PhaseManifest, container_limits, PhaseEnding, record_close, usage.json, placement_machine_type, _with_placement_candidate, LocalHarborRunner and sandbox_machine_type and the schema head: hits are Skill2Env's own VM defaults, PhaseManifest.source_build_protocol and the metering port's existence, none of which this diff changes. The rest was not read."
+  details: "Dependency only (right-sized trial VMs, 2026-11-01): named because local_runner.py, gcp_batch/manifest.py, gcp_batch/runner.py, ports/runner.py, schema_revision.py, db/tables or the worker's service.py changed; the changes add per-phase VM sizing, usage measurement and grader container limits."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/perf-right-size-trial-vms"
+  at: "2026-11-01T23:05:58Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for machine type, sized_like, n2-standard, cpus, memory_mb, _effective_cpus, child_env, PhaseManifest, container_limits, PhaseEnding, record_close, usage.json, placement_machine_type, _with_placement_candidate, LocalHarborRunner and sandbox_machine_type and the schema head: hits are Skill2Env's own VM defaults, PhaseManifest.source_build_protocol and the metering port's existence, none of which this diff changes. The rest was not read."
+  details: "Dependency only (right-sized trial VMs, 2026-11-01): named because local_runner.py, gcp_batch/manifest.py, gcp_batch/runner.py, ports/runner.py, schema_revision.py, db/tables or the worker's service.py changed; the changes add per-phase VM sizing, usage measurement and grader container limits."
