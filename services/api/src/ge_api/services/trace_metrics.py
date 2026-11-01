@@ -242,6 +242,9 @@ def _outline_row(
         "index": index,
         "step_id": step.get("step_id"),
         "source": step.get("source"),
+        # Review (PR 1359): no bound on a page's names. The most tool calls any of the
+        # 6,035 recorded trials made is 1,328, so a page sits far under a chat's 4 MiB
+        # reply limit, and a cap needs a measured reason.
         "tool_names": [
             label_key(str(call.get("function_name", "unknown")))
             for call in objects(step.get("tool_calls"))

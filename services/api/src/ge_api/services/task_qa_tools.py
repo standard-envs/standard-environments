@@ -560,7 +560,7 @@ def _trajectory(raw: bytes) -> tuple[dict[str, Any] | None, str | None]:
     """A parsed ATIF trajectory, or None and why these bytes are not one."""
     try:
         trajectory = json.loads(raw)
-    except (ValueError, UnicodeDecodeError):
+    except (ValueError, UnicodeDecodeError, RecursionError):
         return None, "Malformed trajectory JSON; try other artifacts."
     if not isinstance(trajectory, dict) or not isinstance(
         trajectory.get("steps"), list

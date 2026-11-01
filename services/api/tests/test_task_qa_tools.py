@@ -30,7 +30,9 @@ def evidence(monkeypatch):
 
 
 @pytest.mark.parametrize("method", ["trial_file", "trial_outline"])
-@pytest.mark.parametrize("raw", [b"{bad", b"[]", b'{"steps":[null]}', b"\xff"])
+@pytest.mark.parametrize(
+    "raw", [b"{bad", b"[]", b'{"steps":[null]}', b"\xff", b"[" * 200_000]
+)
 async def test_malformed_trajectory_is_unavailable_not_a_score(
     evidence, monkeypatch, raw, method
 ):
