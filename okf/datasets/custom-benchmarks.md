@@ -896,6 +896,14 @@ once, including groups with no eligible attempts, whose row names the whole allo
 harness and version set, marked `Mixed (...)` when it holds more than one. Only complete
 balanced rounds receive a rank, mean score and pass@k; partial coverage remains unranked. Details retains each
 attempt's executed version, original configuration and retry/regrade evidence.
+In the Model groups view, setup sits behind one `Manage model groups` button that shows the
+group count. Its panel holds the explanation, the shared-task count, `Create model group`,
+`Edit shared tasks` and each group's rules with Edit and Duplicate. It starts closed when the
+setup has groups, and open when it has none or its saved tasks are unavailable (so the alert's
+`Edit shared tasks` is in view); it stays open, with the button disabled, while an editor is open. The unavailable-tasks alert, the no-visible-task-families status
+and the settings load error stay outside it. Custom benchmarks and dataset cards (`Yours`
+and `Public`) share this component, and a viewer who cannot edit sees the same panel with
+its actions disabled.
 Model-group task-version bounds range from 1 through 2,147,483,647, matching the
 database version type; larger bounds return 422 before scoring or persistence.
 The dedicated response decoder requires each group's UUID and name in both ranked
