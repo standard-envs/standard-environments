@@ -266,7 +266,13 @@ The document's `usage` section is built from its own cells (`usage_totals`). `ro
 each run group's one-round total of cost and of input, cached, output, reasoning and total
 tokens: each task's mean summed over the tasks it covered, with that task count. `shared`
 holds, for every two run groups and measure, both totals over only the tasks both ran.
-Total tokens is input plus output, on the tasks that record both. A board stored before
+Total tokens is input plus output, on the tasks that record both. A task's mean here also
+carries what its runs' earlier, retried attempts spent (`RETRIED`): each receipt the
+projector stores on a run's outcome (`trial_outcomes.usage`), counted once per run group
+and task, at its own `trial_metric_values` row, as the leaderboard's usage charges a run
+its retries. The per-trial cells stay each trial's own. On RandomBench (read-only,
+2026-11-01) that adds 81 earlier attempts and $64.02, the leaderboard's $589.22 against
+the cells' $525.19; the query takes 85 to 334 ms on its 773 trials. A board stored before
 `usage` has none until it is rebuilt. The worker's start-up pass (`project_queued`) marks
 every stored board whose `board` part lacks a section `BOARD_SECTIONS` names and asks its
 owner's rebuild, in one commit (`backfill_board_sections`). It reads only group and dataset
@@ -501,8 +507,8 @@ reruns, Head to head and significance, Behaviour, Grader agreement, then Tasks. 
 tokens opens with two cards read from `usage`. Per round ranks each run group's one-round
 total on a log axis, and a total summed over fewer tasks than the benchmark holds prints
 its count beside it ("$50.50 · 2 of 255 tasks"). Shared-task totals is a table of the lineup's
-pairs, or a lone lineup run group against every other. Each row gives the tasks both ran,
-both totals, their difference and their ratio; a ratio over a zero is "not computable".
+pairs, or a lone lineup run group against every other. Each row gives the tasks both
+measured, both totals, their difference and their ratio; a ratio over a zero is "not computable".
 A pair with no task both ran that has a value is named under the table ("No task both ran
 has a value for: …"); on RandomBench, 18 of the 28 pairs of its 8 run groups have no cost
 row (computed read-only from its stored cells, 2026-11-01).
@@ -510,9 +516,11 @@ A run group is named by its model and effort. Where two share that name, each ga
 next part that tells them apart: harness, provider, harness version, full model name,
 then its key. A part every same-named run group shares is skipped, so
 RandomBench's four Terra run groups read "Terra 6.1 xhigh · c0347cd33" and the like. A
-chart cuts a name at 180 px and shows it whole on hover, and "By task" task names lie
-flat, cut at 88 px. A card that draws some lineup run groups but not others names the
-missing ones under it ("No value here for: …").
+chart cuts a name at 180 px and shows it whole on hover, the grader dumbbell's axis
+included, and "By task" task names lie flat, cut at 88 px. A card that draws some lineup
+run groups but not others names the missing ones under it ("No value here for: …"), and
+so does a card that draws none of them. The shared table's count column reads "Tasks
+both measured": the tasks where both run groups have a value for the measure.
 Every run group keeps one colour on every card, set by its place on the board, so joining
 or leaving the lineup never repaints it. The lineup adds weight instead: its members are
 drawn heavier and labelled, and stacked bars dim the rest.

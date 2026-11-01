@@ -513,6 +513,26 @@ it("names a lineup run group the spread, stacked, frontier and curve cards have 
   expect(curve.missing).toEqual([absent]);
 });
 
+it("names the lineup run groups a ranking, frontier or curve card draws nothing for", () => {
+  const v = patched({}), [zero, ...rest] = v.lineup;
+  const built = ranked(v, [{ config: zero, value: 0 }], "cost_usd", { log: true });
+  expect(built.skipped?.map((s) => s.config)).toEqual([zero]);
+  expect(built.missing).toEqual(rest);
+  const front = patched({ frontier: stored.frontier.filter((r) => r.config === zero).map((r) => ({ ...r, cost: 0 })) });
+  expect(frontierScatter(front, "cost", "cost_frontier", { scope: "all", unit: "usd", xName: "Cost" }).missing).toEqual(rest);
+  const curve = curves(v, () => null, { xName: "k", yName: "pass@k", xFmt: String, infoKey: "reward", emptyText: "none" });
+  expect(curve.missing).toEqual(v.lineup);
+});
+
+it("cuts a run group's name on the grader dumbbell's axis, and names it in full on hover", () => {
+  const v = patched({}), [x] = v.m.ids;
+  const opt = judgeDumbbell(v, pairing([{ config: v.m.cfg[x].id, a: 0.6, b: 0.5 }]), "recall vs review").opt;
+  const axis = groupAxis(opt) as { axisLabel: Option; tooltip?: { formatter: (p: { value: string }) => string } };
+  expect(axis.axisLabel.overflow).toBe("truncate");
+  expect(axis.axisLabel.width).toBeLessThanOrEqual(180);
+  expect(axis.tooltip?.formatter({ value: v.m.label[x] })).toContain(v.m.label[x]);
+});
+
 it("names a lineup run group the ranking has no value for, and draws the rest", () => {
   const v = patched({}), [drawn, absent] = v.m.ids;
   const built = ranked(v, [{ config: drawn, value: 0.5 }], "reward");
@@ -552,6 +572,7 @@ it("compares a lineup pair's totals on the tasks both ran, and calls a ratio ove
   expect(screen.getByText("2.00×")).toBeTruthy();
   table("c-shared", patched({ usage: usage(0) }));
   expect(screen.getByText("not computable")).toBeTruthy();
+  expect(screen.getAllByText("Tasks both measured")).toHaveLength(2);
 });
 
 it("pairs a lone lineup run group with every other, and names a pair with no task both measured", () => {

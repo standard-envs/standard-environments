@@ -33,3 +33,10 @@
   status: pass
   method: "Re-read the Shared-task totals sentences against board-cards SharedTotals after the unmatched-pair change; other sections were not re-read."
   details: "A compared pair with no task both ran that has a value is named under the table."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/cost-first-charts"
+  at: "2026-11-01T20:08:33Z"
+  kind: reread
+  status: pass
+  method: "Re-read the usage paragraph in 'What is stored' against analyze_queries.RETRIED, analyze_stats.usage_totals and _document after review round 4, and the page-layout paragraph against board-charts ranked, frontierScatter, curves and judgeDumbbell and board-cards SharedTotals; other sections were not re-read."
+  details: "Round totals now carry each run's earlier, retried attempts' spend from its stored receipts (the per-trial cells stay each trial's own); the dumbbell axis cuts names; a card that draws no lineup run group names them; the shared count column reads Tasks both measured."

@@ -60,6 +60,8 @@ const avail = (v: View, keys: (v: View) => string[]) => keys(v).filter(v.m.has);
 /** The usage measures the board totals per round and per pair, in reading order. */
 const USAGE = ["cost_usd", "total_tokens", "input_tokens", "cached_tokens", "output_tokens", "reasoning_tokens"];
 /** The usage measures this board has totals for; one stored before them lists cost alone, so its cards say it is rebuilding. */
+// Review finding (PR 1371, keep the cards when no usage measure has a value) does not hold: the board
+// hides every list card with no measured key (`cards` in analyze-board.tsx), Ranked and By task cost too.
 const usageKeys = (v: View) => (v.m.d.usage ? USAGE.filter((k) => v.m.d.usage!.rounds.some((r) => r.key === k)) : ["cost_usd"]);
 /** Whether the lineup holds a single run group. */
 const one = (v: View) => v.lineup.length === 1;
@@ -359,6 +361,8 @@ function SharedTotals({ v, metric }: { v: View; metric: string }) {
   if (!usage) return <p className="text-sm text-muted">{REBUILDING}</p>;
   const pairs = one(v) ? v.m.ids.filter((id) => id !== v.lineup[0]).map((id) => [v.lineup[0], id])
     : v.lineup.flatMap((a, i) => v.lineup.slice(i + 1).map((b) => [a, b]));
+  // Review finding (PR 1371, the lone-lineup scan is cubic) stands as built: production's largest board
+  // has 14 run groups (2026-11-01), so a render scans at most 13 pairs against 546 stored rows.
   const rows = pairs.flatMap(([a, b]) => {
     const r = usage.shared.find((x) => x.key === metric && ((x.a === a && x.b === b) || (x.a === b && x.b === a)));
     return r ? [{ a, b, tasks: r.tasks, x: r.a === a ? r.a_total : r.b_total, y: r.a === a ? r.b_total : r.a_total }] : [];
@@ -369,7 +373,7 @@ function SharedTotals({ v, metric }: { v: View; metric: string }) {
   if (!rows.length) return none ?? <p className="text-sm text-muted">Add two run groups to compare their totals.</p>;
   const unit = metric === "cost_usd" ? "usd" : "tokens";
   return <div className="overflow-x-auto"><table className="w-full text-sm">
-    <thead><tr className="border-b border-border-soft">{["Pair (first against second)", "Tasks both ran", "First", "Second", "Difference", "Ratio"].map((h) => <th key={h} className={TH}>{h}</th>)}</tr></thead>
+    <thead><tr className="border-b border-border-soft">{["Pair (first against second)", "Tasks both measured", "First", "Second", "Difference", "Ratio"].map((h) => <th key={h} className={TH}>{h}</th>)}</tr></thead>
     <tbody>{rows.map((r) => <tr key={`${r.a}|${r.b}`} className="border-b border-border-soft">
       <td className="px-2 py-1.5">{v.m.label[r.a]} vs {v.m.label[r.b]}</td><td className={TD}>{r.tasks}</td>
       <td className={TD}>{fmt(unit, r.x)}</td><td className={TD}>{fmt(unit, r.y)}</td>

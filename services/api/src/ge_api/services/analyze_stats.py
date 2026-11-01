@@ -313,15 +313,21 @@ USAGE_KEYS = (
 TOTAL_TOKENS = "total_tokens"
 
 
-def usage_totals(cells: Sequence[dict[str, Any]], ids: Sequence[str]) -> dict[str, Any]:
-    """Each run group's one-round usage, its task means summed, and each pair's sums
-    over the tasks both have a value on, per usage measure; nothing is extrapolated."""
+def usage_totals(
+    cells: Sequence[dict[str, Any]],
+    ids: Sequence[str],
+    retried: Sequence[dict[str, Any]] = (),
+) -> dict[str, Any]:
+    """Each run group's one-round usage (task means plus the `RETRIED` spend, summed)
+    and each pair's sums over the tasks both have a value on; none is extrapolated."""
+    spent = {(r["config"], r["task"], r["key"]): r["spent"] for r in retried}
     means: dict[tuple[str, str], dict[str, float]] = {}
     for cell in cells:
         if cell["key"] in USAGE_KEYS:
-            means.setdefault((cell["config"], cell["key"]), {})[cell["task"]] = cell[
-                "mean"
-            ]
+            extra = spent.get((cell["config"], cell["task"], cell["key"]), 0.0)
+            means.setdefault((cell["config"], cell["key"]), {})[cell["task"]] = (
+                cell["mean"] + extra / cell["n"]
+            )
     for config in ids:
         given = means.get((config, "input_tokens"), {})
         made = means.get((config, "output_tokens"), {})
@@ -340,9 +346,10 @@ def usage_totals(cells: Sequence[dict[str, Any]], ids: Sequence[str]) -> dict[st
         if (tasks := means.get((config, key)))
     ]
     shared = []
-    # Review finding (PR 1371, this blocks the event loop) does not hold: on the three
-    # largest production boards (up to 22,880 cells, 14 run groups) the whole function
-    # takes 1.5 to 3 ms (2026-11-01), so it runs inline rather than in a thread.
+    # Review findings (PR 1371: blocks the event loop; bound the pairs) do not hold: on
+    # the largest production boards (up to 22,880 cells, 14 run groups) this takes 1.5
+    # to 3 ms (2026-11-01), and pairs grow as `PAIRS` rows do, with no cap without a
+    # measured reason, so it runs inline and uncapped.
     for i, a in enumerate(ids):
         for b in ids[i + 1 :]:
             for key in keys:
@@ -455,7 +462,12 @@ async def _document(
         )
     ]
     ids = [c["key"] for c in chosen["meta"]]
-    document["usage"] = usage_totals(document["cells"], ids)
+    retried = await session.execute(
+        sa.text(q.RETRIED), params | {"usage": list(USAGE_KEYS)}
+    )
+    document["usage"] = usage_totals(
+        document["cells"], ids, [dict(row._mapping) for row in retried]
+    )
     # Review finding (PR 1174, repeat pairs grow as R squared) stands without a cap:
     # none without a measured reason, and the largest stored cell holds 5 attempts.
     # Up to a second of numpy work per group: off the event loop, so requests move.

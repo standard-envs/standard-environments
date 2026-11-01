@@ -130,9 +130,9 @@ export function ranked(v: View, input: Row[], key: string, o: { log?: boolean; u
   const rows = sortBest(input.filter((r) => !bad(r.value) && (!o.log || r.value! > 0)), o.dir ?? meta(v.m, key).direction, (r) => r.value!);
   // A recorded zero (a self-hosted $0) has no place on a log axis; the card names it instead.
   const skipped = o.log ? input.filter((r) => !bad(r.value) && r.value! <= 0).map((r) => ({ config: r.config, value: r.value!, why: unit === "usd" ? "$0, self-hosted" : fmt(unit, r.value) })) : [];
-  if (!rows.length) return { ...empty(v, skipped.length ? "Every recorded value is zero, which a log axis cannot draw" : "No values recorded for these run groups"), skipped };
   const ids = rows.map((r) => r.config);
   const missing = v.lineup.filter((id) => !ids.includes(id) && !skipped.some((s) => s.config === id));
+  if (!rows.length) return { ...empty(v, skipped.length ? "Every recorded value is zero, which a log axis cannot draw" : "No values recorded for these run groups"), skipped, missing };
   /** A value in the ranking's unit. */
   const fv = (n: number | null | undefined) => fmt(unit, n);
   // A mean of 0-1 values stays in 0-1: a fraction or reward measure (unit "reward" covers counts)
@@ -327,9 +327,9 @@ export function frontierScatter(v: View, field: "cost" | "wall", flag: "cost_fro
   // frontier row has a zero wall time (2026-10-26), so a zero here is a $0 cost.
   const skipped = all.filter((r) => !((r[field] ?? 0) > 0)).map((r) => ({ config: r.config, value: r[field],
     why: bad(r[field]) ? "no value" : "$0, self-hosted" }));
-  if (!rows.length) return { ...empty(v, all.length ? "No run group here has a value above zero, which a log axis needs"
-    : o.scope === "lineup" ? "Add a run group to compare it" : "No values recorded for these run groups"), skipped };
   const missing = v.lineup.filter((id) => !rows.some((r) => r.config === id) && !skipped.some((s) => s.config === id));
+  if (!rows.length) return { ...empty(v, all.length ? "No run group here has a value above zero, which a log axis needs"
+    : o.scope === "lineup" ? "Add a run group to compare it" : "No values recorded for these run groups"), skipped, missing };
   const front = rows.filter((r) => r[flag]).sort((a, b) => a[field]! - b[field]!);
   /** Run group *id*'s stored reward row. */
   const rw = (id: string) => v.m.row("reward", id);
@@ -369,8 +369,9 @@ export function frontierScatter(v: View, field: "cost" | "wall", flag: "cost_fro
 /** Lines over a numeric x: the coverage curve and pass@k. */
 export function curves(v: View, build: (id: string) => Option[] | null, o: { xName: string; yName: string; xMin?: number; xMax?: number; xMinInterval?: number; xFmt: (x: number) => string; infoKey: string; emptyText: string }): Built {
   const built = v.lineup.map((id) => [id, build(id)] as const), ss = built.flatMap(([, s]) => s ?? []);
-  if (!ss.length) return empty(v, o.emptyText, 220);
-  return { h: 340, missing: built.filter(([, s]) => !s).map(([id]) => id), opt: { ...base(v),
+  const missing = built.filter(([, s]) => !s).map(([id]) => id);
+  if (!ss.length) return { ...empty(v, o.emptyText, 220), missing };
+  return { h: 340, missing, opt: { ...base(v),
     grid: { left: 20, right: 150, top: 30, bottom: 40, containLabel: true },
     xAxis: { ...valueAxis(v, "plain", { min: o.xMin, max: o.xMax, fmt: o.xFmt, name: o.xName, nameGap: 28 }), minInterval: o.xMinInterval },
     yAxis: valueAxis(v, "fraction", { min: 0, max: 1, name: o.yName, nameEnd: true }),
@@ -608,7 +609,8 @@ export function judgeDumbbell(v: View, judge: BoardJudge, name: string): Built {
     grid: { left: 18, right: 30, top: 30, bottom: 30, containLabel: true },
     legend: { top: 0, left: 0, itemWidth: 10, itemHeight: 10, data: [pair.a, pair.b], textStyle: { color: v.T.ink, fontSize: 12 } },
     xAxis: valueAxis(v, "fraction", { min: 0, max: 1 }),
-    yAxis: { type: "category", inverse: true, data: names, axisLabel: { color: v.T.ink }, axisLine: { lineStyle: { color: v.T.rule } }, axisTick: { show: false } },
+    yAxis: { type: "category", inverse: true, data: names, triggerEvent: true, ...groupNames(v), axisLabel: { ...groupNames(v).axisLabel, color: v.T.ink },
+      axisLine: { lineStyle: { color: v.T.rule } }, axisTick: { show: false } },
     tooltip: tooltip(v, { formatter: (p: Params) => { const r = rows[Array.isArray(item(p)?.value) ? item(p).value[1] : p.dataIndex];
       return `<b>${esc(v.m.label[own(r)])}</b><br>${esc(pair.a)} ${fmt("fraction", r.a)}<br>${esc(pair.b)} ${fmt("fraction", r.b)}<br>Gap ${signed(r.b! - r.a!)}` + tipNote(v, "judge_dumbbell"); } }),
     series: [

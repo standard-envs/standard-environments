@@ -965,6 +965,46 @@ async def test_a_regraded_runs_measurements_come_from_its_run_not_the_regrade(
     assert 9999 not in cells.values()
 
 
+async def test_a_rounds_usage_adds_what_the_runs_retried_attempts_spent(session, users):
+    """Per round charges a run its retried attempt's spend too, as the leaderboard's
+    usage does (cost 1 + 2); the per-trial cost cell stays the run's own 2."""
+    benchmark, tasks = await _benchmark(session, 1)
+    group = await _launch(session, benchmark, tasks, tasks)
+    failed, _ = await _trial(
+        session, group, tasks[0], reward=None, failed=True, tokens=(100, 80, 10), cost=1
+    )
+    source, run = await _trial(
+        session,
+        group,
+        tasks[0],
+        reward=0.5,
+        tokens=(200, 160, 20),
+        cost=2,
+        retry_of=failed,
+        member=False,
+    )
+    regrade, _ = await _trial(
+        session,
+        group,
+        tasks[0],
+        reward=0.8,
+        tokens=(9999, 9999, 9999),
+        cost=9999,
+        member=False,
+        finished_at=FINISHED + timedelta(days=1),
+    )
+    regrade.retry_of_trial_id = run.trial_id
+    regrade.source_agent_job_id = source.job_id
+    await session.flush()
+    await drain_score_queue(session)
+    board = await _rebuilt(session, benchmark)
+    cells = {c["key"]: c["mean"] for c in board["cells"]}
+    assert cells["cost_usd"] == pytest.approx(2)
+    rounds = {r["key"]: r["total"] for r in board["usage"]["rounds"]}
+    assert rounds["cost_usd"] == pytest.approx(3)
+    assert rounds["input_tokens"] == pytest.approx(cells["input_tokens"] + 100)
+
+
 async def test_a_regraded_run_counts_as_regraded(client, session, users):
     """The board counts a run graded twice once, as regraded, whichever of its grades
     the leaderboard counts."""
