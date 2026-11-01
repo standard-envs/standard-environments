@@ -338,9 +338,9 @@ async def _record_verdicts(
             issue.last_seen_at = max(issue.last_seen_at, report.seen)
         if issue.state == IssueState.DISMISSED:
             continue
-        # One state for every reader, by the owner's choice: a private report's verdict moves it
-        # too, and the verdict's text stays private. Skipping private reports would leave an issue
-        # open for everyone after a private run showed it fixed.
+        # One state for every reader, by the owner's choice: a private report's verdict
+        # moves it too, and the verdict's text stays private. Skipping private reports
+        # would leave an issue open for everyone after a private run showed it fixed.
         if said & _STILL_THERE:
             issue.state = IssueState.OPEN
         elif "improved" in said:
