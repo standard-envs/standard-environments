@@ -269,10 +269,11 @@ holds, for every two run groups and measure, both totals over only the tasks bot
 Total tokens is input plus output, on the tasks that record both. A board stored before
 `usage` has none until it is rebuilt. The worker's start-up pass (`project_queued`) marks
 every stored board whose `board` part lacks a section `BOARD_SECTIONS` names and asks its
-owner's rebuild, in one commit (`backfill_board_sections`). That covers custom and dataset
-boards alike, since a mark names a `board_id` in any of the four tables. Until then the
-cost cards say the board is being rebuilt. The pass's query found 16 such boards among 1,855 parts
-in 12.8 ms on production (read-only, 2026-11-01).
+owner's rebuild, in one commit (`backfill_board_sections`). It reads only group and dataset
+boards (`analyze_group_stats`, `analyze_dataset_stats`), whose build writes the sections; a
+judge board's document never carries `usage`. Until then the cost cards say the board is
+being rebuilt. On production (read-only, 2026-11-01) the scan finds 15 boards (14 group, 1
+dataset; the one judge board is left alone) among 1,854 parts, in about 11 ms warm.
 `analyze_judge_stats` holds one row per benchmark, rewritten under a per-benchmark
 advisory lock so two groups' commits take turns. Under that lock the refresh reads the
 benchmark's saved groups again and deletes the rows of any group no longer saved, so a

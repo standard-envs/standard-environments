@@ -1111,11 +1111,16 @@ BOARD_SECTIONS = ("usage",)
 async def backfill_board_sections(sessions: async_sessionmaker[AsyncSession]) -> int:
     """Mark every built board missing a section `BOARD_SECTIONS` names and ask for its
     owner's rebuild, in one commit; returns how many boards."""
+    # Only group and dataset documents get these sections; a judge board's never does.
+    built = sa.union_all(
+        sa.select(AnalyzeGroupStats.board_id), sa.select(AnalyzeDatasetStats.board_id)
+    )
     async with sessions() as session, session.begin():
         boards = list(
             await session.scalars(
                 sa.select(AnalyzeBoardPart.board_id).where(
                     AnalyzeBoardPart.part == BOARD_PART,
+                    AnalyzeBoardPart.board_id.in_(built),
                     sa.not_(AnalyzeBoardPart.content.has_all(array(BOARD_SECTIONS))),
                 )
             )

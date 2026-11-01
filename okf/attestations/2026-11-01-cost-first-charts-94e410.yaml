@@ -19,3 +19,10 @@
   status: pass
   method: "Re-read the page-layout paragraph after review round 1 against board-model labelFor and distinguish and board-charts ranked, spread, stacked, frontierScatter, curves and linesByTask; other sections were not re-read."
   details: "Run groups are named by model and effort (no stored name is read yet); the missing-row note now covers spread, stacked, frontier and curve cards too."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/cost-first-charts"
+  at: "2026-11-01T19:35:51Z"
+  kind: reread
+  status: pass
+  method: "Re-read the usage paragraph in 'What is stored' against analyze_stats.backfill_board_sections after the judge-board fix; other sections were not re-read."
+  details: "The start-up pass reads only group and dataset boards; a judge board is never marked for usage."

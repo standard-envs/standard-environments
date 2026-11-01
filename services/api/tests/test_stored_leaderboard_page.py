@@ -204,6 +204,17 @@ async def test_start_up_pass_rebuilds_boards_stored_before_a_section(
     assert await backfill(_sessions(session)) == 0
 
 
+async def test_start_up_pass_leaves_judge_boards_alone(client, session, users):
+    """A judge board's document never carries usage, so the pass never marks it."""
+    from ge_api.db.tables import AnalyzeJudgeStats
+
+    benchmark, _group, _runs = await _saved(client, session)
+    judge = AnalyzeJudgeStats(benchmark_id=benchmark.benchmark_id)
+    await analyze_stats._store_board(session, judge, [], [], {"pairs": []})
+    await session.commit()
+    assert await analyze_stats.backfill_board_sections(_sessions(session)) == 0
+
+
 async def test_slow_live_leaderboard_read_is_not_503(
     client, session, users, monkeypatch
 ):
