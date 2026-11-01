@@ -138,7 +138,8 @@ export interface Model {
   peak: (key: string) => number;
   /** The lowest value any run group's cell holds for a metric, complete or not. */
   floor: (key: string) => number;
-  /** Whether two or more run groups have cells for a metric and every cell holds one value, so it compares nothing. */
+  /** Whether a metric has two or more cells and every one holds one value, so it says nothing a run group or task
+      differs on; a model group's lone row counts too. */
   flat: (key: string) => boolean;
   pair: (key: string, a: string, b: string) => Board["pairs"][number] | undefined;
   frontier: (id: string) => Board["frontier"][number] | undefined;
@@ -155,11 +156,11 @@ export function buildModel(d: Board): Model {
   const cfg = Object.fromEntries(d.configurations.map((c) => [c.key, c]));
   const ids = d.configurations.map((c) => c.key);
   const cellIdx = new Map<string, Map<string, Cell>>(), peaks = new Map<string, number>(), floors = new Map<string, number>();
-  const holders = new Map<string, Set<string>>();
+  const counts = new Map<string, number>();
   for (const c of d.cells) {
     peaks.set(c.key, Math.max(peaks.get(c.key) ?? -Infinity, c.hi ?? c.mean));
     floors.set(c.key, Math.min(floors.get(c.key) ?? Infinity, c.lo ?? c.mean));
-    holders.set(c.key, (holders.get(c.key) ?? new Set()).add(c.config));
+    counts.set(c.key, (counts.get(c.key) ?? 0) + 1);
     const k = `${c.key}|${c.config}`;
     if (!cellIdx.has(k)) cellIdx.set(k, new Map());
     cellIdx.get(k)!.set(c.task, c);
@@ -200,7 +201,7 @@ export function buildModel(d: Board): Model {
     metricField: (key) => mfIdx.get(key),
     peak: (key) => peaks.get(key) ?? 0,
     floor: (key) => floors.get(key) ?? 0,
-    flat: (key) => (holders.get(key)?.size ?? 0) >= 2 && peaks.get(key) === floors.get(key),
+    flat: (key) => (counts.get(key) ?? 0) >= 2 && peaks.get(key) === floors.get(key),
     pair: (key, a, b) => pairIdx.get(`${key}|${a}|${b}`),
     frontier: (id) => frontierIdx.get(id),
     repeat: (key, id) => repIdx.get(`${key}|${id}`),

@@ -619,9 +619,11 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   the "By task" charts draw every task some configuration has a value for; the field's
   bands and median come from complete configurations, so a group of only incomplete
   ones shows its lines without them.
-- **A measure with one value everywhere is not offered.** Where two or more run groups have
-  cells for a measure and every cell holds one value, the measure buttons of Ranked, By task
-  and Failure signals leave it out, and the card names it with its value under the chart. On
+- **A measure with one value everywhere is not offered.** Where a measure has two or more cells
+  and every cell holds one value, the measure buttons of Ranked, By task and Failure signals
+  leave it out, and the card names it with its value under the chart. A model group's lone row
+  counts the same way, so a single cell is the only case kept. The headline reward is always
+  offered, so its cards stay when every run group scored alike. On
   RandomBench (2026-11-01) that is cache write tokens (0), models used (1), a grader's
   `max_score` (100), `passed` (0) and `scorer_internal_errors` (0), its gates (1) and two judge
   criteria every run group passed. Reliability measures offers only measures with a value for

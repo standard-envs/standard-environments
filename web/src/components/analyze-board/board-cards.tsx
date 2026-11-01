@@ -57,10 +57,12 @@ const PER_LINE = ["retry_gain", "luck", "consistency", "mixed_share"] as const s
 const PER_CONFIG = ["stable_share", "run_sd", "best_minus_mean", "cvar20", "resource_consistency", "action_consistency", "icc", "effective_attempts"] as const satisfies readonly (keyof ConfigStats)[];
 const RELIAB: string[] = [...PER_LINE, ...PER_CONFIG];
 
+/** Whether a measure holds one value everywhere and is left out; the headline reward is always offered, so its card stays. */
+const dropped = (v: View, k: string) => k !== "reward" && v.m.flat(k);
 /** The measures of a list that some run group has a stored value for, less those holding one value everywhere. */
-const avail = (v: View, keys: (v: View) => string[]) => keys(v).filter((k) => v.m.has(k) && !v.m.flat(k));
-/** The measures of a list that hold one value in every run group's cells, which a card names instead of offering. */
-const flatOf = (v: View, keys: (v: View) => string[]) => keys(v).filter((k) => v.m.has(k) && v.m.flat(k));
+const avail = (v: View, keys: (v: View) => string[]) => keys(v).filter((k) => v.m.has(k) && !dropped(v, k));
+/** The measures of a list that hold one value in every cell, which a card names instead of offering. */
+const flatOf = (v: View, keys: (v: View) => string[]) => keys(v).filter((k) => v.m.has(k) && dropped(v, k));
 /** The usage measures the board totals per round and per pair, in reading order. */
 const USAGE = ["cost_usd", "total_tokens", "input_tokens", "cached_tokens", "output_tokens", "reasoning_tokens"];
 /** The usage measures this board has totals for; one stored before them lists cost alone, so its cards say it is rebuilding. */

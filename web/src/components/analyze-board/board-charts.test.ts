@@ -660,8 +660,17 @@ it("leaves out a measure holding one value for every run group on every task, an
   expect(card.list!(v, null)).toContain("turns");
   expect(card.list!(v, null)).not.toContain("models_used");
   expect(card.flat!(v)).toEqual(["models_used"]);
-  // One run group's cells compare nothing with another, so a lone holder is never called flat.
+  // A model group's lone row on two tasks with one value is flat as well; a single cell is not.
+  const [, other] = modelTasks();
+  expect(patched({ cells: [...stored.cells, taskCell("models_used", "c0", task, 1), taskCell("models_used", "c0", other, 1)] }).m.flat("models_used")).toBe(true);
   expect(patched({ cells: [...stored.cells, taskCell("models_used", "c0", task, 1)] }).m.flat("models_used")).toBe(false);
+});
+
+it("keeps offering the headline reward when every run group scored the same on every task", () => {
+  const v = rewards([1, 1, 1]);
+  expect(v.m.flat("reward")).toBe(true);
+  expect(CARDS.find((c) => c.id === "q-rank")!.list!(v, null)).toContain("reward");
+  expect(CARDS.find((c) => c.id === "q-rank")!.flat!(v)).not.toContain("reward");
 });
 
 it("names a provider's default effort in words, not as its stored value", () => {
