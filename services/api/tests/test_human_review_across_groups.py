@@ -1,20 +1,31 @@
 """A task's review compares its runs across every run group on the benchmark."""
 
 from datetime import timedelta
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import sqlalchemy as sa
 from human_review_artifact_fixtures import prepare_as_worker
 from test_human_reviews import OWNER, _benchmark, _finish, _launch, _stub_preparation
 
-from ge_api.db.tables import RunGroup, RunGroupTask
+from ge_api.db.tables import (
+    DraftRevision,
+    JobSubmission,
+    RunGroup,
+    RunGroupTask,
+    RunGroupTaskRevision,
+    TaskDraft,
+    Trial,
+)
 from ge_api.db.tables.human_reviews import (
     HumanReviewCollection,
+    HumanReviewDecision,
     HumanReviewPresentation,
+    HumanReviewSample,
 )
 from ge_api.db.tables.run_groups import RunGroupReviewEvent
 from ge_api.services import human_review_reads as reads
 from ge_api.services.human_review_access import _inventory
+from ge_api.services.human_review_bindings import executed_review_snapshot
 from ge_api.testing import as_user
 
 
@@ -168,6 +179,20 @@ async def test_a_later_run_starts_a_new_round_and_keeps_the_old_decision(
         )
     ).all()
     assert [tuple(row) for row in rounds] == [(1, 1), (2, 0)]
+    kept = (
+        await session.execute(
+            sa.select(
+                HumanReviewDecision.revision,
+                HumanReviewDecision.outcome,
+                HumanReviewDecision.selected_candidate_ids,
+            ).where(
+                HumanReviewDecision.presentation_id == UUID(opened["presentation_id"])
+            )
+        )
+    ).all()
+    assert [tuple(row) for row in kept] == [
+        (1, "favorite", [UUID(opened["candidates"][0]["candidate_id"])])
+    ]
 
 
 async def test_a_private_group_stays_out_of_the_shared_comparison(
@@ -316,3 +341,168 @@ async def test_a_launch_that_changes_the_contract_moves_the_identity(
 
     assert contract.group_id == late
     assert after != before
+
+
+async def _draft(session, task):
+    """The task's draft at two revisions, as authoring writes it: revision 1 reuses
+    the task's own digest, and an edit's revision 2 derives a new one."""
+    draft_id = uuid4()
+    manifest = task.archive_digest or f"sha256:{uuid4().hex * 2}"
+    first, second = (
+        DraftRevision(
+            revision_id=uuid4(),
+            draft_id=draft_id,
+            sequence=sequence,
+            manifest_digest=manifest if sequence == 1 else f"sha256:{uuid4().hex * 2}",
+            harbor_digest=task.digest if sequence == 1 else f"sha256:{uuid4().hex * 2}",
+            created_by=OWNER,
+        )
+        for sequence in (1, 2)
+    )
+    second.parent_revision_id = first.revision_id
+    draft = TaskDraft(
+        draft_id=draft_id,
+        contributor_id=OWNER,
+        org=task.org,
+        name=task.name,
+        base_task_id=task.task_id,
+        current_revision_id=second.revision_id,
+    )
+    session.add_all([draft, first, second])
+    await session.flush()
+    return first, second
+
+
+async def _as_draft(session, group_id, task, rows, revision, *, later_than=None):
+    """Make a launched group run *revision*, as a draft launch records it: the revision
+    row, its digest in the group's review snapshot, and trials of that digest."""
+    session.add(
+        RunGroupTaskRevision(
+            group_id=group_id,
+            task_id=task.task_id,
+            draft_id=revision.draft_id,
+            revision_id=revision.revision_id,
+            revision_digest=revision.harbor_digest,
+            manifest_digest=revision.manifest_digest,
+        )
+    )
+    row = await session.scalar(
+        sa.select(RunGroupTask).where(
+            RunGroupTask.group_id == group_id, RunGroupTask.task_id == task.task_id
+        )
+    )
+    row.review_snapshot = executed_review_snapshot(
+        row.review_snapshot, revision.harbor_digest
+    )
+    await session.execute(
+        sa.update(Trial)
+        .where(Trial.job_id.in_({current.job_id for _, current, _ in rows}))
+        .values(task_digest=revision.harbor_digest)
+    )
+    if later_than is not None:
+        # One test transaction stamps every launch at one now(); production does not.
+        group = await session.get(RunGroup, group_id)
+        group.created_at = later_than + timedelta(minutes=5)
+    await session.commit()
+
+
+async def test_draft_runs_compare_only_with_their_own_revision(
+    client, session, users, monkeypatch, bundle_storage, api_app
+):
+    """Draft runs stay out of the shared comparison, and a later draft revision starts
+    its own round: an older revision's runs are left out, not mixed in."""
+    _, task, body, groups = await _groups(
+        client, session, monkeypatch, bundle_storage, api_app, "nop", "oracle"
+    )
+    task_id = task.task_id
+    revisions = await _draft(session, task)
+    first, first_rows = await _launch(client, session, body, ["nop", "oracle"])
+    await _as_draft(session, first, task, first_rows, revisions[0])
+    second, second_rows = await _launch(client, session, body, ["nop", "oracle"])
+    started = (await session.get(RunGroup, first)).created_at
+    await _as_draft(
+        session, second, task, second_rows, revisions[1], later_than=started
+    )
+    digest = revisions[1].harbor_digest
+    second_jobs = {current.job_id for _, current, _ in second_rows}
+
+    shared = await prepare_as_worker(client, groups[0], task_id, OWNER)
+    newest = await prepare_as_worker(client, second, task_id, OWNER)
+
+    assert (shared["eligible_count"], shared["intended_count"]) == (2, 2)
+    assert (newest["state"], newest["eligible_count"]) == ("ready", 2)
+    assert {
+        "state": "unavailable",
+        "reason": "contract_changed",
+        "count": 2,
+    } in newest["coverage"]
+    session.expire_all()
+    collection = await session.get(HumanReviewCollection, UUID(newest["collection_id"]))
+    sampled = set(
+        await session.scalars(
+            sa.select(HumanReviewSample.job_id).where(
+                HumanReviewSample.collection_id == collection.collection_id
+            )
+        )
+    )
+    assert collection.task_digest == digest
+    assert sampled == second_jobs
+
+
+async def test_the_group_panel_loads_only_each_tasks_newest_round(
+    client, session, users, monkeypatch, bundle_storage, api_app
+):
+    """The panel reads each task's newest round in SQL, not every round before it."""
+    _, task, body, groups = await _groups(
+        client, session, monkeypatch, bundle_storage, api_app, "nop", "oracle"
+    )
+    task_id = task.task_id
+    late, late_rows = await _launch(client, session, body, ["nop"], finish=False)
+    await prepare_as_worker(client, groups[0], task_id, OWNER)
+    await _finish(session, late_rows)
+    assert (await prepare_as_worker(client, late, task_id, OWNER))["round_number"] == 2
+    loaded = []
+
+    def count(target, _context):
+        """Record each round the read materializes."""
+        loaded.append(target.round_number)
+
+    sa.event.listen(HumanReviewCollection, "load", count)
+    try:
+        panel = await client.get(
+            f"/run-groups/{groups[0]}/human-review", headers=as_user(OWNER)
+        )
+    finally:
+        sa.event.remove(HumanReviewCollection, "load", count)
+
+    assert panel.status_code == 200, panel.text
+    assert loaded == [2]
+
+
+async def test_groups_from_two_deployments_compare_apart(
+    client, session, users, monkeypatch, bundle_storage, api_app
+):
+    """A worker reads only its own deployment's buckets, so each deployment's groups
+    on one benchmark form their own comparison."""
+    _, task, body, _ = await _groups(
+        client, session, monkeypatch, bundle_storage, api_app
+    )
+    here, _ = await _launch(client, session, body, ["nop", "oracle"])
+    there, there_rows = await _launch(client, session, body, ["nop", "oracle"])
+    await session.execute(
+        sa.update(JobSubmission)
+        .where(JobSubmission.job_id.in_({c.job_id for _, c, _ in there_rows}))
+        .values(deployment="another-deployment")
+    )
+    await session.commit()
+
+    prepared = [
+        await prepare_as_worker(client, group_id, task.task_id, OWNER)
+        for group_id in (here, there)
+    ]
+
+    assert [(row["eligible_count"], row["intended_count"]) for row in prepared] == [
+        (2, 2),
+        (2, 2),
+    ]
+    assert prepared[0]["collection_id"] != prepared[1]["collection_id"]

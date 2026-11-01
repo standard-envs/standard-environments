@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Awaitable, Callable
 from datetime import datetime
 from uuid import UUID
 
@@ -11,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.tables import JobSubmission, RunGroup, RunGroupTask
 from ge_api.db.tables.human_reviews import HumanReviewCollection
+from ge_api.human_review_schemas import HumanReviewRead
 from ge_api.services.human_review_access import scope_key
 from ge_api.services.human_reviews import (
     HumanReviewNotFound,
@@ -24,6 +26,9 @@ from ge_core.ports.secrets import SecretStore
 from ge_core.ports.storage import ObjectStorage
 
 logger = logging.getLogger(__name__)
+
+#: Prepare one group's task as its submitter: (session, group, task, submitter).
+_Prepare = Callable[[AsyncSession, UUID, UUID, str], Awaitable[HumanReviewRead]]
 
 
 async def prepare_reviews(
@@ -108,56 +113,82 @@ async def prepare_reviews(
     pending: dict[tuple[str, UUID], list[tuple[UUID, str]]] = {}
     for group_id, task_id, owner, key in selected:
         pending.setdefault((key, task_id), []).append((group_id, owner))
+
+    async def prepare(
+        session: AsyncSession, group_id: UUID, task_id: UUID, owner: str
+    ) -> HumanReviewRead:
+        """Prepare as *owner*, with this worker's own storage and secrets."""
+        return await prepare_human_review(
+            session,
+            await owner_principal(session, owner),
+            group_id,
+            task_id,
+            storage,
+            original_storage=original_storage,
+            lane_output_storage=lane_outputs,
+            secrets=secrets,
+        )
+
     prepared = 0
     for (key, task_id), candidates in pending.items():
-        settled: list[UUID] | None = None
-        queue, widened = list(candidates), False
-        while queue:
-            group_id, owner = queue.pop(0)
-            try:
-                async with sessions() as session:
-                    result = await prepare_human_review(
-                        session,
-                        await owner_principal(session, owner),
-                        group_id,
-                        task_id,
-                        storage,
-                        original_storage=original_storage,
-                        lane_output_storage=lane_outputs,
-                        secrets=secrets,
-                    )
-                    await session.commit()
-                prepared += result.state == "ready"
-                settled = []
-                break
-            except (HumanReviewReadOnly, HumanReviewNotFound) as exc:
-                # A refusal only a new finish can change; the next submitter may pass.
-                logger.warning(
-                    "human review preparation refused group=%s task=%s (%s)",
-                    group_id,
-                    task_id,
-                    type(exc).__name__,
-                )
-                settled = [*(settled or []), group_id]
-                if not queue and not widened:
-                    # The scope's other submitters, so one revoked grant strands no run.
-                    tried = {submitter for _, submitter in candidates}
-                    others = await _other_submitters(sessions, key, task_id)
-                    queue = [row for row in others if row[1] not in tried]
-                    widened = True
-            except Exception as exc:  # noqa: BLE001 -- a display failure cannot fail the run
-                logger.warning(
-                    "human review preparation failed group=%s task=%s (%s)",
-                    group_id,
-                    task_id,
-                    type(exc).__name__,
-                )
-                settled = None
-                break
-        if settled is not None:
-            async with sessions() as session:
-                await _mark_prepared(session, key, task_id, stamped_at, settled)
+        prepared += await _prepare_scope(
+            sessions, prepare, key, task_id, candidates, stamped_at
+        )
     return prepared
+
+
+async def _prepare_scope(
+    sessions: async_sessionmaker[AsyncSession],
+    prepare: _Prepare,
+    key: str,
+    task_id: UUID,
+    candidates: list[tuple[UUID, str]],
+    stamped_at: datetime,
+) -> bool:
+    """Prepare one scope's task as the first submitter allowed to, then mark it settled,
+    or due again after a failure; returns whether its newest round is ready."""
+    settled: list[UUID] | None = None
+    ready = False
+    queue, widened = list(candidates), False
+    while queue:
+        group_id, owner = queue.pop(0)
+        try:
+            async with sessions() as session:
+                result = await prepare(session, group_id, task_id, owner)
+                await session.commit()
+            ready = result.state == "ready"
+            settled = []
+            break
+        except (HumanReviewReadOnly, HumanReviewNotFound) as exc:
+            # A refusal only a new finish can change; the next submitter may pass.
+            logger.warning(
+                "human review preparation refused group=%s task=%s (%s)",
+                group_id,
+                task_id,
+                type(exc).__name__,
+            )
+            settled = [*(settled or []), group_id]
+            if not queue and not widened:
+                # The scope's other submitters, so one revoked grant strands no run.
+                tried = {submitter for _, submitter in candidates}
+                others = await _other_submitters(sessions, key, task_id)
+                queue = [row for row in others if row[1] not in tried]
+                widened = True
+        except Exception as exc:  # noqa: BLE001 -- a display failure cannot fail the run
+            logger.warning(
+                "human review preparation failed group=%s task=%s (%s)",
+                group_id,
+                task_id,
+                type(exc).__name__,
+            )
+            settled = None
+            break
+    async with sessions() as session:
+        if settled is not None:
+            await _mark_prepared(session, key, task_id, stamped_at, settled)
+        else:
+            await _mark_due(session, task_id, [group for group, _ in candidates])
+    return ready
 
 
 async def _other_submitters(
@@ -198,5 +229,16 @@ async def _mark_prepared(
             RunGroupTask.group_id.in_(refused or groups),
         )
         .values(review_prepared_at=stamped_at)
+    )
+    await session.commit()
+
+
+async def _mark_due(session: AsyncSession, task_id: UUID, groups: list[UUID]) -> None:
+    """Leave a failed preparation's groups to the sweep: another preparation may have
+    stamped past a finish whose transaction had not committed when it looked."""
+    await session.execute(
+        sa.update(RunGroupTask)
+        .where(RunGroupTask.task_id == task_id, RunGroupTask.group_id.in_(groups))
+        .values(review_prepared_at=None)
     )
     await session.commit()

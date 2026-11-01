@@ -109,3 +109,24 @@
   status: pass
   method: "Re-read the changed paragraphs against human_review_access.py (identity with the contract digest), human_review_decisions.py (save takes the scope lock), human_review_reads.py (export reads the checked round) and the worker sweep (deployment-scoped publishing, fallback submitters) for the PR review round."
   details: "Identity covers the newest launch's contract; saves serialize with round creation; exports keep the revealed round; the sweep stays in its deployment and falls back to the scope's other submitters."
+- note: "okf/architectures/repository-human-review.md"
+  by: "claude/fix-review-across-run-groups"
+  at: "2026-11-01T18:49:59Z"
+  kind: reread
+  status: pass
+  method: "Review round 3 (2026-11-01): re-read the changed paragraphs against the code. Scope key and _groups_in now carry the group's deployment (human_review_access._Scope, _deployment, scope_key). contract_changed covers the draft revision a launch ran (_executed_digest in _prepare_cohort and the identity). A failed preparation clears review_prepared_at (worker _mark_due). The group panel uses DISTINCT ON. Paragraphs this round did not touch were not re-read."
+  details: "Added the deployment split, draft-revision exclusion, failed-preparation un-mark and DISTINCT ON newest-round read."
+- note: "okf/runbooks/repository-human-review.md"
+  by: "claude/fix-review-across-run-groups"
+  at: "2026-11-01T18:49:59Z"
+  kind: reread
+  status: pass
+  method: "Review round 3 (2026-11-01): re-read the changed paragraphs against the code. Scope key and _groups_in now carry the group's deployment (human_review_access._Scope, _deployment, scope_key). contract_changed covers the draft revision a launch ran (_executed_digest in _prepare_cohort and the identity). A failed preparation clears review_prepared_at (worker _mark_due). The group panel uses DISTINCT ON. Paragraphs this round did not touch were not re-read."
+  details: "Added the deployment split, draft-revision exclusion, failed-preparation un-mark and DISTINCT ON newest-round read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/fix-review-across-run-groups"
+  at: "2026-11-01T18:49:59Z"
+  kind: reread
+  status: pass
+  method: "Review round 3 (2026-11-01): re-read the changed paragraphs against the code. Scope key and _groups_in now carry the group's deployment (human_review_access._Scope, _deployment, scope_key). contract_changed covers the draft revision a launch ran (_executed_digest in _prepare_cohort and the identity). A failed preparation clears review_prepared_at (worker _mark_due). The group panel uses DISTINCT ON. Paragraphs this round did not touch were not re-read."
+  details: "Added the deployment split, draft-revision exclusion, failed-preparation un-mark and DISTINCT ON newest-round read."

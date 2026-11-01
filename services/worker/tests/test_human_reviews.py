@@ -127,18 +127,28 @@ async def _group(session, *, age=1, deployment="reviews", declared=True, states=
     )
     for policy, state in states:
         session.add(
-            _round(benchmark, task, snapshot, state, policy=policy, updated_at=created)
+            _round(
+                benchmark,
+                task,
+                snapshot,
+                state,
+                policy=policy,
+                updated_at=created,
+                deployment=deployment,
+            )
         )
     await session.commit()
     return group, task, job
 
 
-def _round(benchmark, task, snapshot, state, *, policy=POLICY, updated_at=None):
+def _round(
+    benchmark, task, snapshot, state, *, policy=POLICY, updated_at=None, deployment
+):
     """A benchmark-scoped round as preparation writes it."""
     return HumanReviewCollection(
         collection_id=uuid4(),
         custom_benchmark_id=benchmark.benchmark_id,
-        scope_key=f"benchmark:{benchmark.benchmark_id}",
+        scope_key=f"benchmark:{benchmark.benchmark_id}:deployment:{deployment}",
         task_id=task.task_id,
         round_number=1,
         task_digest=task.digest,
@@ -280,7 +290,15 @@ async def test_retry_event_recovers_only_its_insufficient_task(
     )
     await session.flush()
     benchmark = await session.get(CustomBenchmark, group.custom_benchmark_id)
-    session.add(_round(benchmark, sibling, snapshot, "insufficient_eligible_outputs"))
+    session.add(
+        _round(
+            benchmark,
+            sibling,
+            snapshot,
+            "insufficient_eligible_outputs",
+            deployment="reviews",
+        )
+    )
     session.add_all(
         [
             RunGroupTarget(group_id=group.group_id, ordinal=0, harness="nop"),
@@ -508,6 +526,30 @@ async def test_a_failed_preparation_is_taken_again(session, users, monkeypatch):
         await human_reviews.prepare_reviews(
             _sessions(session), object(), object(), deployment="reviews"
         )
+    assert [call.args[2:4] for call in prepare.await_args_list] == [
+        (group.group_id, task.task_id)
+    ] * 2
+
+
+async def test_a_finish_stamped_past_before_it_committed_survives_its_failed_event(
+    session, users, monkeypatch
+):
+    """Another job's preparation can stamp the scope while this job's terminal
+    transaction is still open; if this job's own event fails, the sweep takes it."""
+    group, task, job = await _group(session, age=10)
+    row = await session.get(RunGroupTask, (group.group_id, 0))
+    row.review_prepared_at = job.finished_at + timedelta(seconds=1)
+    await session.commit()
+    prepare = AsyncMock(
+        side_effect=[RuntimeError("unavailable CAS"), SimpleNamespace(state="ready")]
+    )
+    monkeypatch.setattr(human_reviews, "prepare_human_review", prepare)
+    await human_reviews.prepare_reviews(
+        _sessions(session), object(), object(), deployment="reviews", job_id=job.job_id
+    )
+    await human_reviews.prepare_reviews(
+        _sessions(session), object(), object(), deployment="reviews"
+    )
     assert [call.args[2:4] for call in prepare.await_args_list] == [
         (group.group_id, task.task_id)
     ] * 2

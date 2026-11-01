@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.db.tables import (
     JobSubmission,
     RunGroup,
+    RunGroupJob,
     RunGroupTarget,
     RunGroupTask,
     Task,
@@ -149,10 +150,12 @@ async def _authorize(
 
 @dataclass(frozen=True)
 class _Scope:
-    """Run groups compared together: a benchmark's shared groups, or one owner's own."""
+    """Run groups compared together: a benchmark's shared groups, or one owner's own,
+    within the one deployment whose worker can read their runs' files."""
 
     benchmark_id: UUID | None
     owner_id: str | None
+    deployment: str | None
 
     @property
     def key(self) -> str:
@@ -162,38 +165,66 @@ class _Scope:
             parts.append(f"benchmark:{self.benchmark_id}")
         if self.owner_id is not None:
             parts.append(f"owner:{self.owner_id}")
+        parts.append(f"deployment:{self.deployment or ''}")
         return ":".join(parts)
+
+
+def _deployment(group: Any = RunGroup) -> sa.ScalarSelect[str]:
+    """The deployment whose worker runs a group's jobs and stores their files."""
+    return (
+        sa.select(JobSubmission.deployment)
+        .join(RunGroupJob, RunGroupJob.job_id == JobSubmission.job_id)
+        .where(RunGroupJob.group_id == group.group_id)
+        .order_by(JobSubmission.job_id)
+        .limit(1)
+        .correlate_except(JobSubmission, RunGroupJob)
+        .scalar_subquery()
+    )
 
 
 def scope_key(group: Any = RunGroup) -> sa.ColumnElement[str]:
     """Compute a group's review scope key in SQL, matching `_Scope.key`."""
     benchmark = sa.literal("benchmark:") + sa.cast(group.custom_benchmark_id, sa.Text)
     owner = sa.literal("owner:") + group.submitted_by
-    return sa.case(
-        (group.custom_benchmark_id.is_(None), owner),
-        (private_group(group), benchmark + sa.literal(":") + owner),
-        else_=benchmark,
+    deployment = sa.literal(":deployment:") + sa.func.coalesce(_deployment(group), "")
+    return (
+        sa.case(
+            (group.custom_benchmark_id.is_(None), owner),
+            (private_group(group), benchmark + sa.literal(":") + owner),
+            else_=benchmark,
+        )
+        + deployment
     )
 
 
 async def _scope(session: AsyncSession, group: RunGroup) -> _Scope:
     """Shared groups compare across the benchmark; private ones with the owner's."""
+    deployment = await session.scalar(
+        sa.select(_deployment()).where(RunGroup.group_id == group.group_id)
+    )
     if group.custom_benchmark_id is None:
-        return _Scope(None, group.submitted_by)
+        return _Scope(None, group.submitted_by, deployment)
     private = await session.scalar(
         sa.select(private_group()).where(RunGroup.group_id == group.group_id)
     )
-    return _Scope(group.custom_benchmark_id, group.submitted_by if private else None)
+    return _Scope(
+        group.custom_benchmark_id, group.submitted_by if private else None, deployment
+    )
 
 
 def _groups_in(scope: _Scope) -> sa.ColumnElement[bool]:
     """Filter run groups to *scope*."""
+    # One worker reads one deployment's buckets, so groups across two never compare.
+    same_deployment = _deployment() == scope.deployment
     if scope.benchmark_id is None:
         return sa.and_(
             RunGroup.custom_benchmark_id.is_(None),
             RunGroup.submitted_by == scope.owner_id,
+            same_deployment,
         )
-    on_benchmark = RunGroup.custom_benchmark_id == scope.benchmark_id
+    on_benchmark = sa.and_(
+        RunGroup.custom_benchmark_id == scope.benchmark_id, same_deployment
+    )
     if scope.owner_id is None:
         # An unapproved generated task stays out of private_group: approval would move
         # its group to another scope and strand its rounds, and until approval a
@@ -312,6 +343,8 @@ async def _inventory_rows(
     session: AsyncSession, scope: _Scope, task_ids: Collection[UUID]
 ) -> list[_InventoryRow]:
     """Read every review-declared group's current slots for *task_ids* in one query."""
+    # Uncapped on purpose (PR 1369 review): a limit needs a measured reason, and the
+    # largest production scope held 4 slots per task on 2026-11-01.
     statement = (
         sa.select(
             RunGroup,
@@ -389,10 +422,20 @@ def _contract_task(rows: list[_InventoryRow]) -> RunGroupTask:
     return max(rows, key=lambda row: row.group.created_at).task
 
 
+def _executed_digest(task: RunGroupTask) -> str:
+    """The task version a launch ran: its draft revision's digest, or the task's own."""
+    return str(
+        (task.review_snapshot or {}).get("executed_task_digest", task.task_digest)
+    )
+
+
 def _waiting_state(rows: list[_InventoryRow]) -> str:
     """Name an unprepared task's state from its slots, without reading any output."""
     final = [row for row in rows if _final(row)]
     succeeded = sum(row.job.status == RunStatus.SUCCEEDED for row in final)
+    # Rows are every slot (PR 1369 review): launch writes each slot with its current
+    # execution in one transaction and nothing deletes one; production had 0 slots
+    # without one on 2026-11-01.
     done = bool(rows) and len(final) == len(rows)
     return "awaiting_preparation" if succeeded >= 2 or done else "collecting_runs"
 
@@ -432,7 +475,7 @@ async def _inventory(
     # Running slots stay out, so a sweep pass while they run changes nothing; the
     # newest launch's contract stays in, so a launch that changes it is seen at once.
     identity = _digest(
-        [[(contract.review_snapshot or {}).get("digest")]]
+        [[(contract.review_snapshot or {}).get("digest"), _executed_digest(contract)]]
         + [
             [
                 str(row.slot.slot_id),

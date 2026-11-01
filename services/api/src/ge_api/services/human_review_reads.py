@@ -278,15 +278,18 @@ async def read_group_human_reviews(
         )
     )
     declared = [task.task_id for task in group_tasks if task.review_snapshot]
-    newest: dict[UUID, HumanReviewCollection] = {}
-    for collection in await session.scalars(
-        sa.select(HumanReviewCollection)
-        .where(_rounds_in(scope), HumanReviewCollection.task_id.in_(declared))
-        .order_by(
-            HumanReviewCollection.task_id, HumanReviewCollection.round_number.desc()
+    newest = {
+        collection.task_id: collection
+        for collection in await session.scalars(
+            sa.select(HumanReviewCollection)
+            .where(_rounds_in(scope), HumanReviewCollection.task_id.in_(declared))
+            .distinct(HumanReviewCollection.task_id)
+            .order_by(
+                HumanReviewCollection.task_id,
+                HumanReviewCollection.round_number.desc(),
+            )
         )
-    ):
-        newest.setdefault(collection.task_id, collection)
+    }
     ids = [collection.collection_id for collection in newest.values()]
     samples = list(
         await session.scalars(
@@ -328,6 +331,8 @@ async def read_group_human_reviews(
                 0,
             )
         else:
+            # A closed round keeps its counts (PR 1369 review): they count launched
+            # slots the run group pages already list, and carry no run's evidence.
             state = (
                 "unavailable"
                 if collection.collection_id in closed

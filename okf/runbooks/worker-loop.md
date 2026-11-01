@@ -1156,8 +1156,10 @@ private groups) are prepared once per pass, as the first selected submitter who 
 has Edit access; when every selected submitter is refused, the scope's other submitters
 are tried before the task settles. A worker selects only its own deployment's runs. `review_prepared_at` moves only after a preparation commits, or after
 a refusal that only a new finish can change. A crash or an unexpected error therefore
-leaves the task for the next sweep, behind tasks attempted earlier. Failures never
-change an agent outcome or a frozen round.
+leaves the task for the next sweep, behind tasks attempted earlier, and an error clears
+the mark on the selected groups, since another preparation may have stamped past a
+finish that had not committed yet. Failures never change an agent outcome or a frozen
+round.
 
 ## Stored score projection (2026-10-20; in the writing transaction since 2026-10-22)
 

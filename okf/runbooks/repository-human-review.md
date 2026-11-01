@@ -91,13 +91,14 @@ resources must already be captured into the retained output. See the
    publish the repository changes and reimport them. A changed task is a new task
    version, so its runs form a new review.
 
-Each task version has one review per benchmark, built in rounds. A run that finishes
+Each task version has one review per benchmark and deployment (a local worker's
+groups review apart from production's), built in rounds. A run that finishes
 after a round is ready starts the next round with every usable output, and the panel
 opens the newest round; earlier rounds keep their decisions. Article and landing
 tasks stay separate. A round needs at least two eligible outputs; failed or missing
 outputs appear as coverage, without a quality zero. The same model from two groups is
-two blind candidates. A run whose captured review settings differ from the newest
-launch's is left out as `contract_changed`. Outside a benchmark, a review covers the
+two blind candidates. A run whose captured review settings or draft revision differ
+from the newest launch's is left out as `contract_changed`. Outside a benchmark, a review covers the
 launching user's own groups.
 Only the worker prepares: a job's finish event first, then the one-minute repair sweep,
 which takes only tasks with a job finished since their last attempt or an output still

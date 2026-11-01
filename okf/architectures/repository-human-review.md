@@ -77,15 +77,20 @@ group is one model's unit, so comparison happens across groups, and any group's 
 opens the same review. A group the benchmark's shares hide (`private_group`: private
 credentials or a draft task revision) stays out of the shared comparison, which its
 collaborators read. It is compared only with the same owner's private groups on that
-benchmark. A preference group still refuses repeated attempts; a group
+benchmark. Groups compare only within one deployment (the `deployment` of their jobs),
+since one worker reads only its own estate's buckets: a local worker's groups on a
+benchmark form their own review beside production's. A preference group still refuses
+repeated attempts; a group
 with more than one attempt is left out. A revision or source refresh is authored,
 committed and imported, which makes a new task version and so a new review.
 
 ## Rounds
 
 Collections are keyed by `scope_key` (`benchmark:<id>`, `benchmark:<id>:owner:<id>`
-for private groups, or `owner:<id>`), task and `round_number`. Inventory
-reads every in-scope group's current slots for the task in one query. A slot is final
+for private groups, or `owner:<id>`, each ending `:deployment:<name>`), task and
+`round_number`. Inventory reads every in-scope group's current slots for the task in
+one query, with no cap. The group panel reads each task's newest round with
+`DISTINCT ON`. A slot is final
 once its job is terminal and no automatic retry decision is pending; running slots do
 not hold the review. `inventory_digest` hashes the final slots, their trials and the
 newest launch's contract digest, so a launch under changed review settings moves it at
@@ -110,7 +115,8 @@ a trial with no sealed `result.json` stays pending. Each job folder ships as one
 once that result is readable a declared output still absent is unavailable coverage with reason
 `missing_output`. A problem with one run's own evidence leaves only that run out:
 `ambiguous_execution`, `not_visible`, or `contract_changed` when its captured settings
-differ from the newest launch's. Different Originals across candidates freeze nothing and record
+or the draft revision it ran differ from the newest launch's, so a round never mixes two
+revisions of a task. Different Originals across candidates freeze nothing and record
 `original_mismatch` on every slot. The same model from two groups is two candidates.
 
 Each ready round is immutable, enforced by guard triggers on the review tables. A
@@ -194,8 +200,9 @@ launch of someone else's benchmark therefore prepares. Selection locks task rows
 `SKIP LOCKED` and commits `review_last_attempted_at` first, so a revoked grant or a
 failing task cannot monopolize the window. `review_prepared_at` moves only after a
 preparation commits, or after a refusal only a new finish can change. A crash or error
-leaves the task for the next sweep. A preparation failure never changes a run's
-outcome.
+leaves the task for the next sweep, and a preparation that raises clears the mark on its
+selected groups: another preparation may have stamped past a finish whose transaction had
+not committed when it looked. A preparation failure never changes a run's outcome.
 
 ## Events
 

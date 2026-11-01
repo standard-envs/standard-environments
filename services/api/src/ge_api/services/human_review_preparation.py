@@ -34,6 +34,7 @@ from ge_api.services.human_review_access import (
     _authorize,
     _collection,
     _digest,
+    _executed_digest,
     _final,
     _intended,
     _inventory,
@@ -239,7 +240,12 @@ async def _prepare_cohort(
         }
         coverage.append(entry)
         row_snapshot = row.task.review_snapshot or {}
-        if row_snapshot.get("digest") != snapshot["digest"]:
+        executed = _executed_digest(row.task)
+        # A round compares one task version, so another draft revision's runs stay out.
+        if (row_snapshot.get("digest"), executed) != (
+            snapshot["digest"],
+            _executed_digest(contract_task),
+        ):
             entry["reason"] = "contract_changed"
             continue
         candidate = await _match_slot(
@@ -251,7 +257,7 @@ async def _prepare_cohort(
             row.target,
             trials,
             receipt_counts.get(row.job.job_id, 0),
-            row_snapshot.get("executed_task_digest", row.task.task_digest),
+            executed,
             secrets,
         )
         if isinstance(candidate, _UnavailableSlot):
@@ -362,15 +368,14 @@ async def _prepare_human_review(
         for row in rows
         if not _final(row)
     ]
-    state = (
-        "ready"
-        if len(eligible) >= 2
-        else "waiting_for_artifacts"
-        if waiting
-        else "collecting_runs"
-        if running
-        else "insufficient_eligible_outputs"
-    )
+    if len(eligible) >= 2:
+        state = "ready"
+    elif waiting:
+        state = "waiting_for_artifacts"
+    elif running:
+        state = "collecting_runs"
+    else:
+        state = "insufficient_eligible_outputs"
     prepared = _Prepared(identity, state, eligible, coverage, waiting, _intended(rows))
     return await _record_preparation(
         session, principal, group_id, task_id, scope, prepared
@@ -386,7 +391,7 @@ def _round_fields(task: RunGroupTask, prepared: _Prepared) -> dict[str, Any]:
         "membership_digest": _membership(prepared.eligible),
         "contract_digest": snapshot["digest"],
         "contract_snapshot": snapshot,
-        "task_digest": snapshot.get("executed_task_digest", task.task_digest),
+        "task_digest": _executed_digest(task),
     }
 
 
