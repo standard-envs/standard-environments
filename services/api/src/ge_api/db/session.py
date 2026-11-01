@@ -103,7 +103,10 @@ def _note_job_failures(session: Session, _context: Any) -> None:
 
 @event.listens_for(Session, "after_rollback")
 def _forget_job_changes(session: Session) -> None:
-    session.info.pop(_WAKE_KEY, None)
+    """A rolled-back transaction changed no job rows, so it wakes nothing."""
+    # A rolled-back savepoint also fires after_rollback: the outer ask still stands.
+    if session.get_nested_transaction() is None:
+        session.info.pop(_WAKE_KEY, None)
 
 
 @event.listens_for(Session, "after_soft_rollback")
