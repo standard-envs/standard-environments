@@ -1049,6 +1049,7 @@ const comparisonWireSchema = z.object({
   groups: z.array(groupWireSchema).min(1),
 });
 
+/** Launch one comparison's sibling runs; `origin` names the report and issue they test. */
 export async function submitComparison(
   input: SubmitComparisonInput,
 ): Promise<RunGroupComparison> {

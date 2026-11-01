@@ -954,6 +954,7 @@ describe("BenchmarkRunLauncher", () => {
       promptArms: {
         ...(proposal ? { qaProposalId: "qa-proposal" } : {}),
         committedOverlayId: null, editedOverlayId: null, taskDrafts: {},
+        origin: { issueId: "issue" },
       },
     });
     await screen.findByRole("option", { name: /aider/ });
@@ -974,6 +975,8 @@ describe("BenchmarkRunLauncher", () => {
       await waitFor(() => expect(compare).toHaveBeenCalledOnce());
       expect(compare.mock.calls[0]![0].runs).toHaveLength(expectedRuns);
       expect(compare.mock.calls[0]![0].qaProposalId).toBe(proposal ? "qa-proposal" : undefined);
+      // Verdicts read every run against the first, so only one pair speaks to the issue.
+      expect(compare.mock.calls[0]![0].origin).toEqual(expectedRuns === 2 ? { issueId: "issue" } : undefined);
     }
   });
 

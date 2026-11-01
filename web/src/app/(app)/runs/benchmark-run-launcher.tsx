@@ -734,7 +734,8 @@ function BenchmarkRunLauncherIntent({
                 idempotencyKey: key,
                 runs: requests,
                 qaProposalId: promptArms?.qaProposalId,
-                origin: promptArms?.origin,
+                // Verdicts read every run against the first, so only one pair tests the origin.
+                origin: requests.length === 2 ? promptArms?.origin : undefined,
               })
             ).groups
           : [

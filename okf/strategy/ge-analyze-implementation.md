@@ -160,7 +160,9 @@ Prompts sends the `previous_analysis` of its URL and the issue its applied refin
 refinement evaluation reads its issue from the proposal (`experiment_origin`), and a rerun copies its
 source's row. An origin the launcher cannot read, or an issue of another benchmark, is dropped and the
 launch goes ahead. A comparison with neither holds no row, which covers a plain Task QA prompt
-experiment, a launch from the benchmark page and any comparison from before this table.
+experiment, a launch from the benchmark page and any comparison from before this table. A two-version
+Prompts launch also sends no origin: its arms pair per version, but every verdict reads against the
+first run, so only a single committed and edited pair speaks to what the origin names.
 
 An issue origin moves that issue on mean reward alone. A dismissed issue keeps its state, and a
 comparison with only an analysis behind it moves nothing. A sibling that shares fewer tasks than the
@@ -191,6 +193,8 @@ and comparisons launched from `previous_analysis` with no issue land in a top-le
 Run-analysis 0.14.0 prints "Measured by the app: ..." beside each one and in `run_prior`, and its master
 brief tells the analyst to explain the number and never recompute it. Each staged row names its
 `group_id`, and the printed clauses end in `(run <first 8 characters>)` when they cover several runs.
+A picked task suggestion prints it in the task brief. `read_recommendations` drops any `measured` a
+report wrote itself, so that label only ever carries the app's rows.
 
 ## Shared analysis reads
 

@@ -112,6 +112,8 @@ export function AnalyzeIssues({ source, reports }: { source: BenchmarkSource; re
   const { refetch } = listed;
   useEffect(() => {
     // Zero carries the state alone; a verdict's numbers come with the list.
+    // Review note (PR 1368): a regrade that leaves the state as it was shows on the next
+    // read. Nothing polls per issue (Code rule 10), and verdict rows are not on Zero.
     if (ahead) void refetch();
   }, [ahead, refetch]);
   if (listed.error) return <p role="alert">{listed.error.message}</p>;
