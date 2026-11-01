@@ -237,9 +237,12 @@ group's source run), `board_id` and `computed_at`, its document stored as parts
 partition's whole ranked leaderboard page, usage summed, calculated live as the owner
 with the same refresh (2026-10-27); `task_ids` are the tasks it names or compares. Each
 attempt in a page's evidence, ranked row or unranked, carries its stored completion time,
-counted or not (2026-11-01); migration `7c3e5a1f9b24` marked every board whose stored page lacked an
-in-progress attempt's time, and dirtied each such model-group page, so its next read
-rebuilds it. Since
+counted or not (2026-11-01). The score worker's start-up pass (`project_queued`, after
+`backfill_stored_pages`) runs `analyze_stats.mark_untimed_pages`: it marks every board whose
+stored page holds an attempt with no time while its run's root has stored usage, and dirties
+each such model-group page, so the next read rebuilds it. A migration would let the older
+release take those marks between Migrate and Deploy; a rebuilt page no longer matches, so each
+is marked once. Since
 2026-10-28 the row also stores what Zero and the REST reader need without a computation:
 `page_orders` (the row order of every sortable column, both directions, built by
 `leaderboard_sort.sort_rows`), `named_run_group_ids` (the owner's runs the page names in

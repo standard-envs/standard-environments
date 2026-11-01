@@ -2,8 +2,6 @@
 
 from copy import deepcopy
 from datetime import timedelta
-from pathlib import Path
-from runpy import run_path
 from uuid import uuid4
 
 import pytest
@@ -24,16 +22,9 @@ from test_leaderboard_groups import _settings as _group_settings
 
 from ge_api.db.tables import LeaderboardModelSettings
 from ge_api.leaderboard_model_schemas import LeaderboardModelSettingsWrite
+from ge_api.services.analyze_stats import mark_untimed_pages
 from ge_api.services.leaderboard_model_groups import refresh_model_group_settings
-from ge_api.testing import as_user
-
-#: The statements of the migration that marks pages stored without in-progress times.
-ATTEMPT_TIMES = run_path(
-    str(
-        Path(__file__).parents[1]
-        / "migrations/versions/20261101_time_in_progress_attempts.py"
-    )
-)
+from ge_api.testing import as_user, worker_sessions
 
 
 def _url(benchmark):
@@ -457,8 +448,8 @@ async def test_in_progress_attempt_reports_its_stored_completion_time(
 async def test_a_model_page_stored_without_in_progress_times_is_marked_dirty(
     client, session, users
 ):
-    """Only a shared model page whose in-progress attempt has no time is dirtied, so
-    its next read scores live and rebuilds it."""
+    """The score worker's start dirties only a shared model page missing an in-progress
+    time, so its next read scores live and rebuilds it."""
     benchmark, tasks = await _benchmark(session, 2)
     run = await _launch(session, benchmark, tasks, tasks)
     for task in tasks:
@@ -486,7 +477,7 @@ async def test_a_model_page_stored_without_in_progress_times_is_marked_dirty(
         if not e["included"]
     ]
     assert pending and all(e["completion_seconds"] is not None for e in pending)
-    await session.execute(sa.text(ATTEMPT_TIMES["DIRTY_MODEL_PAGES"]))
+    await mark_untimed_pages(worker_sessions(session))
     await session.refresh(stored)
     assert stored.dirty is False
     old = deepcopy(stored.aggregate_page)
@@ -496,7 +487,7 @@ async def test_a_model_page_stored_without_in_progress_times_is_marked_dirty(
                 attempt["completion_seconds"] = None
     stored.aggregate_page = old
     await session.flush()
-    await session.execute(sa.text(ATTEMPT_TIMES["DIRTY_MODEL_PAGES"]))
+    await mark_untimed_pages(worker_sessions(session))
     await session.refresh(stored)
     assert stored.dirty is True
 

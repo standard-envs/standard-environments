@@ -3,8 +3,6 @@
 import asyncio
 from copy import deepcopy
 from datetime import timedelta
-from pathlib import Path
-from runpy import run_path
 from unittest.mock import AsyncMock
 from uuid import UUID
 
@@ -27,11 +25,13 @@ from ge_api.db.tables import (
     ScoreRefreshQueue,
     Task,
     Trial,
+    TrialOutcome,
     User,
 )
 from ge_api.services import analyze_stats, custom_benchmark_leaderboard
 from ge_api.services.analyze_parts import marks_of
 from ge_api.services.analyze_rebuild import rebuild_all_marked
+from ge_api.services.analyze_stats import mark_untimed_pages
 from ge_api.services.leaderboard_groups import read_groups
 from ge_api.services.score_state import scores_state
 from ge_api.testing import (
@@ -44,13 +44,6 @@ from ge_api.testing import (
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal, Role
 
-#: The statements of the migration that marks pages stored without in-progress times.
-ATTEMPT_TIMES = run_path(
-    str(
-        Path(__file__).parents[1]
-        / "migrations/versions/20261101_time_in_progress_attempts.py"
-    )
-)
 EVIDENCE = "numbered_stored_trials"
 SORTS = ["", "mean_score:asc", "model:desc,rounds:asc", "pass@1:desc"]
 
@@ -680,23 +673,51 @@ def _in_progress(page):
 async def test_a_page_stored_without_in_progress_times_is_rebuilt_with_them(
     client, session, users
 ):
-    """Only a stored page whose in-progress attempt has no time is marked, and the
-    board's rebuild stores that attempt's time."""
+    """The score worker's start marks only a stored page missing a time its run's usage
+    gives, and the board's rebuild stores that attempt's time."""
     benchmark, _group_id, _page, _uncounted = await _with_uncounted_sample(
         client, session
     )
-    await rebuild_all_marked(worker_sessions(session))
+    sessions = worker_sessions(session)
+    await rebuild_all_marked(sessions)
     stored = next(r for r in await _rows(session, benchmark) if r.is_default)
     assert _in_progress(stored.page)
     assert all(e["completion_seconds"] is not None for e in _in_progress(stored.page))
-    await session.execute(sa.text(ATTEMPT_TIMES["MARK_STORED_PAGES"]))
+    await mark_untimed_pages(sessions)
     assert stored.board_id not in await marks_of(session, [stored.board_id])
     old = deepcopy(stored.page)
     for attempt in _in_progress(old):
         attempt["completion_seconds"] = None
     stored.page = old
     await session.flush()
-    await session.execute(sa.text(ATTEMPT_TIMES["MARK_STORED_PAGES"]))
+    # A rebuild cannot time an attempt whose run has no stored usage: left unmarked.
+    attempts = [UUID(e["trial_id"]) for e in _in_progress(old)]
+    roots = list(
+        await session.scalars(
+            sa.select(TrialOutcome.root_trial_id).where(
+                TrialOutcome.trial_id.in_(attempts)
+            )
+        )
+    )
+    usage = dict(
+        (
+            await session.execute(
+                sa.select(TrialOutcome.trial_id, TrialOutcome.usage).where(
+                    TrialOutcome.trial_id.in_(roots)
+                )
+            )
+        ).all()
+    )
+    for usage_value in (None, usage):
+        for root, value in usage.items():
+            await session.execute(
+                sa.update(TrialOutcome)
+                .where(TrialOutcome.trial_id == root)
+                .values(usage=None if usage_value is None else value)
+            )
+        await mark_untimed_pages(sessions)
+        if usage_value is None:
+            assert stored.board_id not in await marks_of(session, [stored.board_id])
     assert (await marks_of(session, [stored.board_id]))[stored.board_id][1] == "data"
     await rebuild_all_marked(worker_sessions(session))
     rebuilt = next(r for r in await _rows(session, benchmark) if r.is_default)

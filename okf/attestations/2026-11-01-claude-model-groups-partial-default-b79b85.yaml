@@ -76,3 +76,17 @@
   status: pass
   method: "After the #1364 merge (2026-11-01): re-read the no-complete-round usage sentence against leaderboardRoundUsageCells (web/src/lib/leaderboard-usage.ts) and score_leaderboard's per_config CTE (leaderboard_scoring.py), where rounds is 0 exactly when covered_tasks is below task_count. Other sections were not re-read."
   details: "The dash title now names how many selected tasks have no counted attempt, and drops 'yet'."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/model-groups-partial-default"
+  at: "2026-11-01T19:50:49Z"
+  kind: reread
+  status: pass
+  method: "Read the rewritten untimed-page sentence against analyze_stats.mark_untimed_pages/_untimed (boards with an untimed attempt whose root outcome has usage; model pages dirtied), score_projection.project_queued (runs it after backfill_stored_pages at the score worker's start), and the removed migration 7c3e5a1f9b24; the production scan (8 boards, 0 model pages, 45-66 ms) by a read-only query. test_a_page_stored_without_in_progress_times_is_rebuilt_with_them and test_a_model_page_stored_without_in_progress_times_is_marked_dirty cover it. Other sections were not re-read."
+  details: "Codex review (9efee5ad45): the untimed-page repair moves from migration 7c3e5a1f9b24 to the score worker's start-up pass, so the older release cannot take the marks between Migrate and Deploy; an attempt whose run has no stored usage is left unmarked."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/model-groups-partial-default"
+  at: "2026-11-01T19:55:49Z"
+  kind: reread
+  status: pass
+  method: "Re-read the untimed-page sentence after the predicate fix: _untimed now requires jsonb_typeof(root usage) = 'object', since production stores a root's missing usage as JSON null (2,261 of 6,616 outcomes); production scan 8 boards and 1 model page, 37-75 ms. The stored-page test's no-usage case failed with IS NOT NULL and passes. Other sections were not re-read."
+  details: "Correction to the previous record's production numbers (8 boards, 0 model pages, 45-66 ms), which used IS NOT NULL."

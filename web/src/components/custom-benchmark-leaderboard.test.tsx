@@ -48,6 +48,7 @@ function lastPageRead(fetch: ReturnType<typeof mount>) {
 /** These benchmarks have no saved model group, so the leaderboard opens on Standard. */
 beforeEach(() => { vi.spyOn(modelGroupsApi, "fetchModelGroupDefault").mockResolvedValue(null); });
 
+/** Unmount, restore stubs and spies, and reset storage and the URL between tests. */
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); localStorage.clear(); window.history.replaceState(null, "", "/"); });
 
 // Test titles document these callbacks, matching surrounding tests; repeated prose adds no contract.
