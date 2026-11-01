@@ -31,7 +31,7 @@ from ge_api.services.analyses import (
 )
 from ge_core.ports.identity import Principal, Role
 
-#: How the suggestion id the next analysis judges names its issue.
+#: How a known issue's id, and a verdict on it, name the issue.
 ISSUE_PREFIX = "issue:"
 #: Reports that judge runs; a comparison or a refinement reads other analyses.
 JUDGING_TARGETS = (AnalysisTarget.ROUND, AnalysisTarget.RUN_GROUP, AnalysisTarget.JOBS)
@@ -255,6 +255,15 @@ async def dismiss_issue(
     return view
 
 
+def _known(row: ImprovementIssue) -> dict[str, Any]:
+    """An issue as the analyst sees it in the known list, to add to or skip."""
+    return {
+        **row.suggestion,
+        "id": f"{ISSUE_PREFIX}{row.issue_id}",
+        "state": str(row.state),
+    }
+
+
 def _listed(row: ImprovementIssue, reason: str | None) -> dict[str, Any]:
     """An issue as the analyst sees it in the do-not-raise list."""
     suggestion = row.suggestion
@@ -313,7 +322,8 @@ async def issue_context(
     recommendations: dict[str, Any] | None,
 ) -> dict[str, Any] | None:
     """What the next analysis is handed, in the `recommendations.json` shape: the issues
-    to judge beside *recommendations*, and those it should not raise again, with why."""
+    it knows of beside *recommendations*, and those it should not raise again, with why.
+    Only *recommendations*, which a person picked, are owed a verdict each."""
     if spec.kind not in JUDGING_TARGETS:
         return recommendations
     scope = await scope_of(
@@ -340,33 +350,28 @@ async def issue_context(
         and not origins[row.origin_analysis_id].owner_only
     ]
     same_runs = await _read_same_runs(session, spec, list(origins))
-    judged: list[dict[str, Any]] = []
+    known: list[dict[str, Any]] = []
     held: list[dict[str, Any]] = []
+    withheld: set[str] = set()
     for row in kept:
-        if row.state == IssueState.DISMISSED:
-            held.append(_listed(row, row.dismissed_reason))
-        elif row.origin_analysis_id in same_runs:
-            held.append(_listed(row, SAME_RUNS))
-        else:
-            judged.append({**row.suggestion, "id": f"{ISSUE_PREFIX}{row.issue_id}"})
-    if not judged and not held:
+        picked = row.origin_analysis_id == previous_analysis_id
+        if row.state == IssueState.DISMISSED or row.origin_analysis_id in same_runs:
+            dismissed = row.state == IssueState.DISMISSED
+            held.append(_listed(row, row.dismissed_reason if dismissed else SAME_RUNS))
+            if picked:
+                withheld.add(row.suggestion_id)
+        elif not picked:
+            known.append(_known(row))
+    if not known and not held:
         return recommendations
-    # An earlier report's suggestion that became an issue is judged once, as the issue.
-    carried = {
-        row.suggestion_id
-        for row in kept
-        if row.origin_analysis_id == previous_analysis_id
-    }
     earlier = recommendations or {"schema": 1, "suggestions": []}
     return {
         **earlier,
         "suggestions": [
-            *judged,
-            *(
-                item
-                for item in earlier["suggestions"]
-                if not (isinstance(item, dict) and item.get("id") in carried)
-            ),
+            item
+            for item in earlier["suggestions"]
+            if not (isinstance(item, dict) and item.get("id") in withheld)
         ],
+        "known_issues": known,
         "do_not_raise": held,
     }

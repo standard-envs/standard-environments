@@ -52,6 +52,7 @@ class FakeRow:
         #: Where `job_state` says the finishing steps run, and where they ran.
         self.finish_queue: str | None = None
         self.finished_on: list[str] = []
+        self.finish_timeout: timedelta | None = None
 
     def _record(self, name: str) -> bool:
         self.calls.append(name)
@@ -161,6 +162,7 @@ class FakeRow:
     @activity.defn(name="job_finish")
     async def finish(self, step: JobStep) -> None:
         self.calls.append("finish")
+        self.finish_timeout = activity.info().start_to_close_timeout
 
     def all(self) -> list[object]:
         return [
@@ -231,6 +233,16 @@ async def test_a_pending_row_is_admitted_launched_polled_and_terminalized() -> N
         "terminalize",
         "finish",
     ]
+
+
+async def test_finishing_can_outlast_ten_minutes_so_a_large_copy_is_not_restarted() -> (
+    None
+):
+    """Saving a run's copies is the last step; only its heartbeat bounds it."""
+    row = FakeRow(Phase.ADMIT)
+    await _run(row)
+    assert row.finish_timeout is not None
+    assert row.finish_timeout > timedelta(minutes=10)
 
 
 async def test_a_reservation_this_run_did_not_admit_is_recovered_not_relaunched() -> (

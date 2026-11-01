@@ -271,7 +271,7 @@ async def _judged_issues(
     or an earlier report's suggestion id when this analysis followed that report."""
     # Review note (Claude, PR 2): a follow-up projected before the report it followed
     # finds no issue here and loses that verdict. That takes a failed projection first,
-    # and the next analysis judges the open issue again, so nothing orders them.
+    # and the open issue stays known to the next analysis, so nothing orders them.
     ids = {str(item.get("id")) for item in verdicts}
     own = {
         parsed

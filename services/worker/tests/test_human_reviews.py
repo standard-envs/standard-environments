@@ -413,7 +413,7 @@ async def test_finish_survives_review_selection_failure(monkeypatch, caplog):
     worker = SimpleNamespace(
         _owned_session=owned,
         _release_gateway_route=AsyncMock(),
-        _save_trial_metrics=AsyncMock(),
+        _save_trial_copies=AsyncMock(),
         _sessionmaker=object(),
         _services=SimpleNamespace(storage=object(), secrets=object()),
         _lane_output_storage=object(),
@@ -426,7 +426,7 @@ async def test_finish_survives_review_selection_failure(monkeypatch, caplog):
     with caplog.at_level(logging.WARNING):
         await JobService.finish(worker, job_id, "finished-run")
     assert session.commit.await_count == 2
-    worker._save_trial_metrics.assert_awaited_once_with(job_id)
+    worker._save_trial_copies.assert_awaited_once_with(job_id)
     prepare.assert_awaited_once()
     assert "RuntimeError" in caplog.text
     assert session.get.return_value.status is RunStatus.SUCCEEDED

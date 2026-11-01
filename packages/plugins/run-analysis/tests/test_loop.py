@@ -101,6 +101,31 @@ def test_the_brief_lists_each_tasks_earlier_suggestions(api, out, tmp_path, caps
     assert f"`{earlier}` (task_prompt, task version 1): Name the output file in the first sentence." in briefs
 
 
+def test_a_known_issue_is_listed_and_owes_no_verdict(api, out, tmp_path, capsys):
+    """An app run stages a benchmark's issues as memory: the brief lists them, an analysis that
+    says nothing about one stays valid, and one that gives a verdict keeps it."""
+    index = fetch(out, EARLY)
+    issue = {**_earlier(out, index)["suggestions"][0], "id": "issue:1", "state": "resolved"}
+    source = tmp_path / "known.json"
+    source.write_text(json.dumps({"schema": 1, "suggestions": [], "verdicts": [], "known_issues": [issue]}))
+    assert ra_previous.main(["--file", str(source), "--out", str(out), "--json"]) == 0
+    capsys.readouterr()
+
+    assert ra_plan.main(["--out", str(out), "--json"]) == 0
+    capsys.readouterr()
+    briefs = "".join(p.read_text() for p in (out / "briefs").glob("helper-*.md"))
+    assert "`issue:1` (resolved, task_prompt, task version 1): Name the output file" in briefs
+    assert "skip any this run says nothing about" in briefs
+
+    write_analysis(out, index, TASK_PASSED_ONCE)
+    assert _problems(out)[TASK_PASSED_ONCE] == []
+
+    block = block_for(index, TASK_PASSED_ONCE)
+    block["verdicts"] = [{"id": "issue:1", "verdict": "no_change", "evidence": "Round 1 missed the file again."}]
+    write_analysis(out, index, TASK_PASSED_ONCE, block)
+    assert _problems(out)[TASK_PASSED_ONCE] == []
+
+
 def test_the_task_brief_keeps_the_graders_answers_out_of_suggestions(api, out, capsys):
     """The rendered task brief forbids carrying what a criterion checks into a suggestion, and
     hand counts (the group and master briefs: test_report.py)."""

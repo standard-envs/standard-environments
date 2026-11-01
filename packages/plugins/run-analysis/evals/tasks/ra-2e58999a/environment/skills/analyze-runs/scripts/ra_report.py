@@ -489,6 +489,16 @@ class Run:
         ]
         return "\n".join(lines) or "(none: no previous analysis was given, or it made no run suggestions)"
 
+    def run_known(self) -> str:
+        """The benchmark's known run issues, for the master brief; none is owed a verdict."""
+        clean = ra_common.one_line
+        lines = [
+            f"- `{clean(item['id'])}` ({clean(item.get('state'))}, {clean(item.get('where'))}; tasks"
+            f" {clean(', '.join(map(str, item['tasks'])) or ra_common.WHOLE_RUN)}): {clean(item.get('change', ''))}"
+            for item in ra_common.prior_run_suggestions(self.out, ra_common.KNOWN_ISSUES)
+        ]
+        return "\n".join(lines) or "(none)"
+
     def run_settled(self) -> str:
         """What the app says not to raise again, for the master brief."""
         return "\n".join(f"- {line}" for line in ra_common.do_not_raise(self.out)) or "(none)"
@@ -501,7 +511,8 @@ class Run:
         if not path.is_file():
             return ["no SUMMARY.md yet"]
         prior = ra_common.prior_run_suggestions(self.out)
-        return ra_check.check_run_block(path.read_text(encoding="utf-8"), self.habits(), prior)
+        known = ra_common.prior_run_suggestions(self.out, ra_common.KNOWN_ISSUES)
+        return ra_check.check_run_block(path.read_text(encoding="utf-8"), self.habits(), prior, known)
 
     def held_back(self) -> dict[int, list[str]]:
         """The run suggestions an app run publishes without, by number, each with the check's reasons;
@@ -619,7 +630,7 @@ class Run:
         the master's own verdicts are left out, since the master brief is built from this table."""
         verdicts = self.task_recommendations()["verdicts"]
         if not verdicts:
-            return "(none: no previous analysis was given)"
+            return "(none: no task analysis gave a verdict)"
         counts = ", ".join(
             f"{name.replace('_', ' ')} {sum(v['verdict'] == name for v in verdicts)}" for name in ra_common.VERDICTS
         )
@@ -652,6 +663,7 @@ class Run:
             self.agent_tools(),
             self.habits_table(),
             self.run_prior(),
+            self.run_known(),
             self.run_settled(),
             self.unanalyzed(),
             *summaries,
@@ -754,6 +766,7 @@ def write_master_brief(run: Run) -> dict[str, Any]:
                 "agent_tools": run.agent_tools(),
                 "habits": run.habits_table(),
                 "run_prior": run.run_prior(),
+                "run_known": run.run_known(),
                 "run_settled": run.run_settled(),
                 "unanalyzed": run.unanalyzed(),
                 "summaries": "\n".join(f"- {run.label(c)}: `{run.group_files(c)[1]}`" for c in run.reported()),

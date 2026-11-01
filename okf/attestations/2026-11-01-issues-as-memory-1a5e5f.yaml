@@ -1,0 +1,14 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/issues-as-memory"
+  at: "2026-11-01T12:52:31Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for issue, previous-recommendations, plugin_inputs, recommendation and analysis_findings. analyze-board.md names no improvement issue. task-qa.md's issues and issue operations (lines 539-542) read rows this PR leaves unchanged. Neither note was re-read whole."
+  details: "This PR moves improvement issues from staged suggestions to a staged known_issues list, and changes one comment in plugin_inputs.py."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/issues-as-memory"
+  at: "2026-11-01T12:52:31Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for issue, previous-recommendations, plugin_inputs, recommendation and analysis_findings. analyze-board.md names no improvement issue. task-qa.md's issues and issue operations (lines 539-542) read rows this PR leaves unchanged. Neither note was re-read whole."
+  details: "This PR moves improvement issues from staged suggestions to a staged known_issues list, and changes one comment in plugin_inputs.py."
