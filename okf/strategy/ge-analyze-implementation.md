@@ -49,6 +49,78 @@ changed revisions. These are analysis means, not the leaderboard's selected-atte
 score. A repository benchmark can carry recommendations into manual prompt editing
 and subsequent analyses through `previous_analysis`.
 
+## Findings and issues (2026-11-01)
+
+An analyst's conclusions are rows; traces, logs and reports stay in the content store. A plugin
+declares which report files hold them in a `[findings]` table, so another analyst needs no code:
+`attempts` (run-analysis: `results.csv`), `misses` (`findings.json`, written by `ra_report finish`
+from the blocks it already parses) and `suggestions` (`recommendations.json`).
+
+| Table | One row per | Read by |
+| --- | --- | --- |
+| `analysis_attempts` | Attempt the report read | Later coverage reads; nothing shows it yet |
+| `analysis_misses` | Miss, with cause and habit | Later reads; nothing shows it yet |
+| `improvement_issues` | Suggestion, kept on its benchmark or dataset | The Analyze panel, Task QA, the next analysis |
+| `issue_verdicts` | Analyst verdict on an issue from one analysis | The panel's trail, Task QA |
+
+`keep_findings` runs after a run is filed (`plugin_run_finish`). An uploaded report has no execution
+and stays a report: anyone who reads a target may post one, so it raises no issue and moves no
+verdict. Every report production held on 2026-11-01 came from a run. A suggestion whose `where`,
+`change`, `expect` or `configuration` is not text raises no issue, since the list shows them as text.
+Attempts stream into rows a batch at a time, each batch in its own transaction, so no transaction
+holds across a storage read, and a retry skips what is written. Misses, issues, verdicts and
+`analyses.findings_at` then land in one transaction, so whoever sets the mark writes them once. A
+report that cannot be projected, for a bad file or a storage error, stays filed and unprojected with
+the error logged, and `ge-ingest analysis-findings-backfill` reads it again. Comparison and refinement
+reports are not projected: they read other analyses. Chosen jobs with any job outside a run
+group, or in groups on several benchmarks, keep their attempts and misses and raise no issue.
+`ge-ingest analysis-findings-backfill` projects reports filed earlier, oldest first so a verdict finds
+the issue it names, and lists any it could not read. Production held 94 analyses on 2026-11-01, 13
+of them with these files.
+
+Each analysis judges its scope's issues. A launch of a round, run group or jobs target stages them
+issues into `previous-recommendations.json`, in the shape `ra_previous.py` already reads and with
+ids `issue:<uuid>`, so `ra_check` demands a verdict on each as on any earlier suggestion. A
+suggestion from an explicit previous analysis that became an issue is judged once, as the issue.
+Task suggestions reach the pages of their task and configuration; run suggestions reach the master
+only when they name one of the run's tasks or the whole run. A `do_not_raise` list carries what
+should not come back, with why: dismissed issues with their reason, and issues whose raising report
+already read every job the new target reads, since those runs cannot show a change. That compares
+jobs from `analysis_attempts`, so a jobs target over a group's jobs counts as the same runs, and a
+group that gained a job or a round revised to new members does not. A private overlay's run stages
+nothing.
+
+| Analyst verdict | Issue state |
+| --- | --- |
+| `improved` | Resolved |
+| `no_change`, `worse` | Open, and last seen moves; a resolved issue reopens |
+| `cant_tell` | Unchanged |
+
+In one report, a verdict that it is still there outweighs an improved one, so a fix that worked on
+one configuration and not another stays open. A dismissed issue keeps its state. A verdict can only
+reach its own scope's issues, by `issue:<uuid>` or by a suggestion id of the analysis it followed.
+
+Who reads what: an issue is read by whoever reads the analysis that raised it, and a verdict by
+whoever reads the analysis that wrote it, so a private report's rows reach nobody else. The state
+is one value for everyone who reads the benchmark's reports, so the people a custom benchmark is
+shared with, a benchmark of forks included, see the same issues, verdicts and state. `owner_only`
+marks private skill overlay work, not a private benchmark: an overlay's analysis is handed no issue.
+Only a private report that follows a shared one could still move that issue's state for readers who
+cannot see its verdict, and no filed private report holds a verdict.
+Staging is narrower than reading, because the new report may reach readers the
+old one did not: an issue is handed on only if its launcher reads it without admin rights and its
+report is not owner-only. Dismiss follows `may_cancel`: the raising analysis's launcher or an admin.
+Deleting the raising analysis, its run group or its benchmark deletes the issue and its verdicts;
+deleting an analysis that only judged an issue deletes that verdict and leaves the state as it was.
+
+The panel sits on the GE Analyze workspace of `BenchmarkAnalyze` for custom benchmarks and public
+datasets, and shows nothing until a scope has issues. It lists state, tasks, the raising run group
+and the verdict trail, with Dismiss asking for a reason, and keeps dismissed issues in a collapsed
+list. A report reads `ready` before the worker keeps its findings, so each change to the reports
+re-reads the list once more after 5 seconds; slower findings appear on the next focus or report
+change. The next analysis judges every open and resolved issue on its tasks, so the verdict load grows
+with a benchmark's issues; no cap is set, since none has been measured as a problem.
+
 ## Shared analysis reads
 
 Report controls, in-page results and standalone reports share analysis histories

@@ -1,0 +1,173 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import type { ReactNode } from "react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+
+import { customBenchmarkSource } from "@/data/run-groups-client";
+
+import { AnalyzeIssues } from "./analyze-issues";
+
+const zero = vi.hoisted(() => ({ rows: undefined as unknown, asked: [] as string[][] }));
+vi.mock("@/lib/identity", () => ({ useIdentity: () => ({ identity: { userId: "me" } }) }));
+vi.mock("@/lib/zero-reads", () => ({
+  useZeroImprovementIssues: (ids: string[]) => { zero.asked.push(ids); return zero.rows; },
+}));
+
+const BENCHMARK = "11111111-1111-4111-8111-111111111111";
+const GROUP = "22222222-2222-4222-8222-222222222222";
+
+/** An issue as `GET /improvement-issues` returns it. */
+function wire(overrides: Record<string, unknown> = {}) {
+  return {
+    issue_id: "i1",
+    state: "open",
+    tasks: ["reviewer/ge-x540"],
+    where: "agent_setup",
+    change: "Test the failing edge before reporting",
+    expect: "Fewer missed cases",
+    configuration: null,
+    origin_analysis_id: "a1",
+    group_id: GROUP,
+    first_seen_at: "2026-10-27T12:00:00Z",
+    last_seen_at: "2026-10-28T12:00:00Z",
+    dismissed_reason: null,
+    dismissed_at: null,
+    may_dismiss: true,
+    verdicts: [],
+    ...overrides,
+  };
+}
+
+/** Answer the list with *issues*, and record what a dismissal posts. */
+function serve(...issues: unknown[]) {
+  const posted: { url: string; body: string }[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (init?.method === "POST") {
+      posted.push({ url, body: String(init.body) });
+      return Response.json(wire({ state: "dismissed" }));
+    }
+    return Response.json(issues);
+  }));
+  return posted;
+}
+
+/** The panel inside a fresh query client. */
+function panel(): ReactNode {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return <QueryClientProvider client={client}><AnalyzeIssues source={customBenchmarkSource(BENCHMARK)} reports="a1:ready" /></QueryClientProvider>;
+}
+
+beforeEach(() => { zero.rows = undefined; zero.asked = []; });
+afterEach(() => { vi.unstubAllGlobals(); });
+
+it("shows nothing on a benchmark with no issues", async () => {
+  serve();
+  const { container } = render(panel());
+  await waitFor(() => expect(vi.mocked(fetch)).toHaveBeenCalled());
+  expect(container).toBeEmptyDOMElement();
+});
+
+it("counts open and resolved issues and names the whole run when an issue has no tasks", async () => {
+  serve(wire(), wire({ issue_id: "i2", state: "resolved", tasks: [], change: "Keep the cache warm", expect: null }));
+  render(panel());
+  expect(await screen.findByRole("heading", { name: "Issues · 1 open, 1 resolved" })).toBeInTheDocument();
+  expect(screen.getByText(/agent setup · reviewer\/ge-x540/)).toBeInTheDocument();
+  expect(screen.getByText(/Whole run/)).toBeInTheDocument();
+  expect(screen.getByText("Expected: Fewer missed cases", { exact: false })).toBeInTheDocument();
+});
+
+it("lists the verdict trail with its evidence and run", async () => {
+  serve(wire({ verdicts: [{ analysis_id: "a2", group_id: GROUP, verdict: "no_change", evidence: "The same miss came back", configuration: "codex", at: "2026-10-29T12:00:00Z" }] }));
+  render(panel());
+  expect(await screen.findByText("Verdicts (1)")).toBeInTheDocument();
+  expect(screen.getByText("no change")).toBeInTheDocument();
+  expect(screen.getByText("The same miss came back")).toBeInTheDocument();
+  expect(screen.getByText(/run 22222222/, { selector: "span" })).toBeInTheDocument();
+});
+
+it("needs a reason to dismiss, and posts it", async () => {
+  const posted = serve(wire());
+  const user = userEvent.setup();
+  render(panel());
+  await user.click(await screen.findByRole("button", { name: "Dismiss" }));
+  const confirm = screen.getByRole("button", { name: "Dismiss issue" });
+  expect(confirm).toBeDisabled();
+  await user.type(screen.getByLabelText("Reason for dismissing"), "  We tune the skill  ");
+  await user.click(confirm);
+  await waitFor(() => expect(posted).toHaveLength(1));
+  expect(posted[0].url).toContain("/improvement-issues/i1/dismiss");
+  expect(JSON.parse(posted[0].body)).toEqual({ reason: "We tune the skill" });
+});
+
+it("offers no dismiss to a reader who did not launch the analysis", async () => {
+  serve(wire({ may_dismiss: false }));
+  render(panel());
+  await screen.findByRole("heading", { name: /Issues/ });
+  expect(screen.queryByRole("button", { name: "Dismiss" })).not.toBeInTheDocument();
+});
+
+it("keeps dismissed issues in a collapsed list with their reasons", async () => {
+  serve(wire(), wire({ issue_id: "i2", state: "dismissed", dismissed_reason: "Not our harness", change: "Pin the model" }));
+  render(panel());
+  const summary = await screen.findByText("Dismissed (1)");
+  const list = summary.closest("details") as HTMLDetailsElement;
+  expect(list.open).toBe(false);
+  expect(within(list).getByText("Dismissed: Not our harness")).toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "Issues · 1 open, 0 resolved" })).toBeInTheDocument();
+});
+
+it("lets the replica move a listed issue, and keeps the list while it is revoked", async () => {
+  serve(wire());
+  zero.rows = [{ issueId: "i1", state: "resolved", lastSeenAt: 0, dismissedReason: null, dismissedAt: null }];
+  const { unmount } = render(panel());
+  expect(await screen.findByRole("heading", { name: "Issues · 0 open, 1 resolved" })).toBeInTheDocument();
+  expect(zero.asked.at(-1)).toEqual(["i1"]);
+  unmount();
+  zero.rows = { zeroReadRevokedAt: 1 };
+  render(panel());
+  expect(await screen.findByRole("heading", { name: "Issues · 1 open, 0 resolved" })).toBeInTheDocument();
+});
+
+it("shows no row of the previous source while another source loads", async () => {
+  serve(wire());
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const shown = (benchmark: string) => <QueryClientProvider client={client}><AnalyzeIssues source={customBenchmarkSource(benchmark)} reports="a1:ready" /></QueryClientProvider>;
+  const view = render(shown(BENCHMARK));
+  await screen.findByRole("heading", { name: "Issues · 1 open, 0 resolved" });
+  vi.stubGlobal("fetch", vi.fn(() => new Promise(() => undefined)));
+
+  view.rerender(shown("33333333-3333-4333-8333-333333333333"));
+
+  await waitFor(() => expect(screen.queryByRole("heading", { name: /^Issues/ })).not.toBeInTheDocument());
+});
+
+it("reads the list once more after a report settles, for issues kept just after it", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    serve();
+    render(panel());
+    await waitFor(() => expect(vi.mocked(fetch)).toHaveBeenCalledTimes(1));
+
+    serve(wire());
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(await screen.findByRole("heading", { name: "Issues · 1 open, 0 resolved" })).toBeInTheDocument();
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    expect(vi.mocked(fetch)).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("shows the API's reason when a dismissal is refused", async () => {
+  serve(wire());
+  render(panel());
+  await userEvent.click(await screen.findByRole("button", { name: "Dismiss" }));
+  await userEvent.type(screen.getByRole("textbox", { name: "Reason for dismissing" }), "Out of scope");
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ detail: "only the analysis's launcher or an admin may dismiss its issue" }, { status: 403 })));
+
+  await userEvent.click(screen.getByRole("button", { name: "Dismiss issue" }));
+
+  expect(await screen.findByRole("alert")).toHaveTextContent("only the analysis's launcher or an admin may dismiss its issue");
+});

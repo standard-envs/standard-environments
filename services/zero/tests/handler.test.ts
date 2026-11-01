@@ -262,7 +262,7 @@ test('no exported query reads a grant or epoch table, and each kind takes its li
     const args = single ? {[single[1]]: taskId} : {[row.ids!.at(-1)!]: [taskId, deniedId]};
     const result = await handleQueryRequest({schema, userID: 'u', query: new URLSearchParams(), body: ['transform', [{id: 'q', name, args: [args]}]],
       handler: (queryName, queryArgs) => mustGetQuery(queries, queryName).fn({args: queryArgs, ctx: {userId: 'u', [row.context]: [deniedId]}})});
-    requireScalar((result as unknown as {queries: {ast: QueryAST}[]}).queries[0].ast, ({analysis: 'analysis_id', analyze_board: 'board_id', run_group: 'group_id', model_group_settings: 'id'} as Record<string, string | undefined>)[row.kind] ?? `${row.kind}_id`, 'IN', [deniedId]);
+    requireScalar((result as unknown as {queries: {ast: QueryAST}[]}).queries[0].ast, ({improvement_issue: 'issue_id', analysis: 'analysis_id', analyze_board: 'board_id', run_group: 'group_id', model_group_settings: 'id'} as Record<string, string | undefined>)[row.kind] ?? `${row.kind}_id`, 'IN', [deniedId]);
   }
 });
 
@@ -351,6 +351,15 @@ test('board parts take the endpoint\'s analyze_board list, and a denied board se
   requireAuthorization(ast, 'board_id', 'analyze_board');
   const denied = await handleRequest(request('analyzeBoards.parts', {boardId: deniedId}), 'https://api.example.test', authorize([]));
   requireScalar((await denied.json()).queries[0].ast, 'board_id', 'IN', []);
+});
+
+test('issue rows take the endpoint\'s list, and a denied issue selects nothing', async () => {
+  const response = await handleRequest(request('improvementIssues.viewport', {issueIds: [taskId, deniedId]}), 'https://api.example.test',
+    authorize([{kind: 'improvement_issue', id: taskId}]));
+  assert.equal(response.status, 200);
+  const ast: QueryAST = (await response.json()).queries[0].ast;
+  assert.equal(ast.table, 'improvement_issues');
+  requireAuthorization(ast, 'issue_id', 'improvement_issue');
 });
 
 test('model-group freshness metadata requires its live settings grant', /** Enforce both granted and denied metadata reads. */ async () => {

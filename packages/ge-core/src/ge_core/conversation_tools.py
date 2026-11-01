@@ -76,6 +76,10 @@ OPERATIONS: dict[str, Operation] = {
                 offset=_OFFSET,
             ),
         ),
+        Operation("issues", "evidence", arguments=_arguments()),
+        Operation(
+            "issue", "evidence", arguments=_arguments("issue_id", issue_id=_UUID)
+        ),
         Operation("prompts", "prompt"),
         Operation("read_prompt", "prompt"),
         Operation("prepare_proposal", "prompt", writes=True),

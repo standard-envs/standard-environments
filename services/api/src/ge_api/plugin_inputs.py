@@ -51,6 +51,7 @@ from ge_api.services.analyses import (
     resolve_target,
 )
 from ge_api.services.cli_evidence_storage import build_private_evidence_storage
+from ge_api.services.improvement_issues import issue_context
 from ge_api.services.job_logs import lane_output_storage_for, live_relay_store_for
 from ge_api.services.run_outputs import LaneOutputStorage, LiveRelayStore
 from ge_api.services.trial_artifacts import (
@@ -698,6 +699,7 @@ async def stage_plugin_run(
         entries = await record_inputs(
             reading, reads, target.principal, target.spec, found, seen=recorded
         )
+    staged: dict[str, Any] | None = None
     if target.previous_analysis_id is not None:
         async with sessionmaker() as reading:
             previous = await reading.get(Analysis, target.previous_analysis_id)
@@ -708,13 +710,25 @@ async def stage_plugin_run(
                 raise ValueError("previous analysis is no longer readable")
             if error := recommendation_followup_error(target.spec, previous):
                 raise ValueError(error)
-            recommendations = await read_recommendations(
+            staged = await read_recommendations(
                 reading, reads.services.storage, previous
             )
+        staged["source_analysis_id"] = str(target.previous_analysis_id)
+    findings = found.manifest.findings
+    # A private overlay's run is a trial of that overlay, so it judges no shared issue.
+    if findings and findings.suggestions and target.skill_overlay_id is None:
+        async with sessionmaker() as reading:
+            staged = await issue_context(
+                reading,
+                target.principal,
+                target.spec,
+                previous_analysis_id=target.previous_analysis_id,
+                recommendations=staged,
+            )
+    if staged is not None:
         # TM-30 accepts contributor-controlled context in this credentialed agent;
         # readable recommendations are evidence, not trusted instructions.
-        recommendations["source_analysis_id"] = str(target.previous_analysis_id)
-        body = json.dumps(recommendations).encode()
+        body = json.dumps(staged).encode()
         stored = await reads.services.storage.put_bytes(body)
         entries.append(
             LayerEntry("previous-recommendations.json", stored.digest, len(body))

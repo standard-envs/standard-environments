@@ -160,6 +160,12 @@ from ge_api.db.tables.identity import (
     User,
     UserCapability,
 )
+from ge_api.db.tables.improvement import (
+    AnalysisAttempt,
+    AnalysisMiss,
+    ImprovementIssue,
+    IssueVerdict,
+)
 from ge_api.db.tables.jobs import (
     ADDITIONAL_GRADING,
     REPLACE_GRADING,
@@ -271,6 +277,8 @@ __all__ = [
     "Analysis",
     "AnalysisFile",
     "AnalysisJob",
+    "AnalysisAttempt",
+    "AnalysisMiss",
     "AnalysisTrial",
     "AnalysisSource",
     "DeletedAnalysisTree",
@@ -363,6 +371,8 @@ __all__ = [
     "ImageBuildSpec",
     "ImageBuildSpecMcp",
     "ImportAttempt",
+    "ImprovementIssue",
+    "IssueVerdict",
     "Job",
     "JobCredential",
     "JobEnv",

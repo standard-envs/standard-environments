@@ -13,6 +13,14 @@ class AnalysisTarget(StrEnum):
     REFINEMENT = "refinement"
 
 
+class IssueState(StrEnum):
+    """Where an improvement issue stands; the analyst's verdicts move the first two."""
+
+    OPEN = "open"
+    RESOLVED = "resolved"
+    DISMISSED = "dismissed"
+
+
 class AnalysisStatus(StrEnum):
     """Where an analysis stands: an upload is `ready` at once; a launched one is
     `queued` until its run files the report, fails, or is cancelled."""

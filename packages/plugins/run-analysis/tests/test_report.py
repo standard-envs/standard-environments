@@ -38,6 +38,11 @@ def report(step, out, capsys, *extra):
     return code, json.loads(capsys.readouterr().out)
 
 
+def block_config(index, task_id):
+    """The configuration of *task_id*'s only page."""
+    return ra_common.configuration(next(e for e in index["executions"] if e["task_id"] == task_id))
+
+
 def rows(out):
     """results.csv parsed back into dict rows."""
     return list(csv.DictReader(io.StringIO((out / "results.csv").read_text())))
@@ -394,6 +399,38 @@ def test_finish_counts_csv_rows_even_when_a_cell_holds_a_line_break(analyzed, ou
     write_all_reports(out, capsys)
     _, printed = report("finish", out, capsys)
     assert printed["csv_lines"] == len(rows(out)) == printed["executions"]
+
+
+def test_finish_writes_each_valid_pages_misses_for_the_app_to_keep_as_rows(analyzed, out, capsys):
+    """`findings.json` holds one row per miss with its page's task and configuration; `misses` itself
+    is checked, so a cause is always a known one and a blank habit reads as none."""
+    block = block_for(analyzed, TASK_PASSED_ONCE)
+    block["misses"] = [
+        {"cause": "examined_not_tested", "habit": "  Read the code and ran nothing  "},
+        {"cause": "unreachable", "habit": ""},
+    ]
+    write_analysis(out, analyzed, TASK_PASSED_ONCE, block)
+    write_all_reports(out, capsys)
+    report("finish", out, capsys)
+    found = json.loads((out / "findings.json").read_text(encoding="utf-8"))
+    assert found["schema"] == 1
+    name = analyzed["tasks"][TASK_PASSED_ONCE]["name"]
+    assert [row for row in found["misses"] if row["task"] == name] == [
+        {
+            "task_id": TASK_PASSED_ONCE,
+            "task": name,
+            "configuration": block_config(analyzed, TASK_PASSED_ONCE),
+            "cause": "examined_not_tested",
+            "habit": "Read the code and ran nothing",
+        },
+        {
+            "task_id": TASK_PASSED_ONCE,
+            "task": name,
+            "configuration": block_config(analyzed, TASK_PASSED_ONCE),
+            "cause": "unreachable",
+            "habit": None,
+        },
+    ]
 
 
 def test_a_round_brief_names_the_round_and_its_unreadable_executions(api, out, capsys):

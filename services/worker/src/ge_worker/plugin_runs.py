@@ -35,6 +35,7 @@ from ge_api.plugin_inputs import (
     staging_target,
 )
 from ge_api.plugin_result_files import read_plugin_result
+from ge_api.services.analysis_findings import keep_findings
 from ge_api.services.analysis_usage import retain_final_usage
 from ge_api.services.credentials import (
     REFRESHABLE,
@@ -632,6 +633,7 @@ class PluginRunActivities:
         finally:
             if completed:
                 await deps.secrets.delete_secret(f"{SECRET_PREFIX}{analysis_id}")
+        await keep_findings(deps.sessions, deps.storage, UUID(analysis_id))
         await _collect_refinement(deps, analysis_id)
 
     def all(self) -> list[Any]:

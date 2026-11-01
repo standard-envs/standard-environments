@@ -133,6 +133,8 @@ class Analysis(Base):
     look_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
     started_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
     ended_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
+    #: When its report's findings became rows (`analysis_findings`); NULL until then.
+    findings_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
     #: Token counts the CLI reported for the run; NULL when it reported none.
     input_tokens: Mapped[int | None] = mapped_column(sa.BigInteger)
     cached_input_tokens: Mapped[int | None] = mapped_column(sa.BigInteger)

@@ -58,6 +58,7 @@ from ge_api.routers import (
     health,
     human_reviews,
     identity,
+    improvement_issues,
     jobs,
     judges,
     leaderboard_model_groups,
@@ -454,6 +455,8 @@ def _apply_private_cache_boundary(request: Request, response: Response) -> Respo
         or path.startswith("/task-qa/")
         or path == "/analyses"
         or path.startswith("/analyses/")
+        # An issue follows the report that raised it, so each reader sees their own.
+        or path == "/improvement-issues"
         # `/datasets/{id}/tasks` is `visible_to`-filtered, so two principals
         # get different bodies from one URL -- exactly R0's shared-cache
         # hazard. The publication routes carry no principal-scoped body, but
@@ -639,6 +642,7 @@ def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
     app.include_router(task_qa.router)
     app.include_router(analyses.router)
     app.include_router(analyses.legacy_router)
+    app.include_router(improvement_issues.router)
     app.include_router(run_purge.router)
     app.include_router(people.router)
     app.include_router(compute_usage.router)

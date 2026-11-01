@@ -466,6 +466,31 @@ async def test_a_finish_files_the_result_and_deletes_the_secret(
     assert secrets.deleted == [f"ge-plugin-{analysis_id}"]
 
 
+async def test_a_finish_keeps_the_reports_findings_after_filing_it(
+    sessions, store, tmp_path, monkeypatch
+) -> None:
+    """Findings are projected once the report is filed, so a filed run is never held
+    up by them; `keep_findings` itself is covered by `test_analysis_findings`."""
+    analysis_id = await _seed(sessions, store)
+    deps = _deps(sessions, store, tmp_path, FakeJobs(), FakeSecrets())
+    kept: list[tuple[UUID, AnalysisStatus]] = []
+
+    async def keep(found_sessions, storage, found_id) -> None:  # noqa: ANN001
+        """Record what the run's row said when findings were asked for."""
+        async with found_sessions() as session:
+            row = await session.get(Analysis, found_id)
+        assert storage is deps.storage and row is not None
+        kept.append((found_id, row.status))
+
+    monkeypatch.setattr("ge_worker.plugin_runs.keep_findings", keep)
+
+    await PluginRunActivities(deps).finish(
+        str(analysis_id), Seen(state=ExecutionState.SUCCEEDED)
+    )
+
+    assert kept == [(analysis_id, AnalysisStatus.FAILED)]
+
+
 async def test_a_finish_without_a_result_keeps_cloud_runs_reason(
     sessions, store, tmp_path
 ) -> None:

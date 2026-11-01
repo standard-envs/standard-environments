@@ -25,6 +25,7 @@ def test_a_round_report_posts_only_the_report_against_its_revision(api, out, cap
     (out / "results.csv").write_text("task_id,outcome\n")
     (out / "ledger.tsv").write_text("task_id\tstate\n")
     (out / "metrics.json").write_text('{"schema": 1, "executions": []}\n')
+    (out / "findings.json").write_text('{"schema": 1, "misses": []}\n')
     (out / "recommendations.json").write_text('{"schema": 1, "suggestions": [], "verdicts": []}\n')
     (out / "sections" / "tool_api_use").mkdir(parents=True)
     (out / "sections" / "tool_api_use" / "summary.md").write_text("# Tool & API Use\n")
@@ -52,6 +53,7 @@ def test_a_round_report_posts_only_the_report_against_its_revision(api, out, cap
         names = sorted(archive.getnames())
     assert names == [
         "SUMMARY.md",
+        "findings.json",
         "ledger.tsv",
         "metrics.json",
         "recommendations.json",
@@ -67,6 +69,7 @@ def _report(out) -> None:
     (out / "results.csv").write_text("task_id,outcome\n")
     (out / "ledger.tsv").write_text("task_id\tstate\n")
     (out / "metrics.json").write_text('{"schema": 1, "executions": []}\n')
+    (out / "findings.json").write_text('{"schema": 1, "misses": []}\n')
     (out / "recommendations.json").write_text('{"schema": 1, "suggestions": [], "verdicts": []}\n')
 
 

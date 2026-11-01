@@ -13311,6 +13311,150 @@
         "title": "ImageOrigin",
         "type": "string"
       },
+      "ImprovementIssueRead": {
+        "description": "A durable issue with the verdicts its reader may read, oldest first.",
+        "properties": {
+          "change": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Change"
+          },
+          "configuration": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Configuration"
+          },
+          "dismissed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dismissed At"
+          },
+          "dismissed_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dismissed Reason"
+          },
+          "expect": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expect"
+          },
+          "first_seen_at": {
+            "format": "date-time",
+            "title": "First Seen At",
+            "type": "string"
+          },
+          "group_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Id"
+          },
+          "issue_id": {
+            "format": "uuid",
+            "title": "Issue Id",
+            "type": "string"
+          },
+          "last_seen_at": {
+            "format": "date-time",
+            "title": "Last Seen At",
+            "type": "string"
+          },
+          "may_dismiss": {
+            "title": "May Dismiss",
+            "type": "boolean"
+          },
+          "origin_analysis_id": {
+            "format": "uuid",
+            "title": "Origin Analysis Id",
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/IssueState"
+          },
+          "tasks": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Tasks",
+            "type": "array"
+          },
+          "verdicts": {
+            "items": {
+              "$ref": "#/components/schemas/IssueVerdictRead"
+            },
+            "title": "Verdicts",
+            "type": "array"
+          },
+          "where": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Where"
+          }
+        },
+        "required": [
+          "issue_id",
+          "state",
+          "tasks",
+          "where",
+          "change",
+          "expect",
+          "configuration",
+          "origin_analysis_id",
+          "group_id",
+          "first_seen_at",
+          "last_seen_at",
+          "dismissed_reason",
+          "dismissed_at",
+          "may_dismiss",
+          "verdicts"
+        ],
+        "title": "ImprovementIssueRead",
+        "type": "object"
+      },
       "InstructionOutcome": {
         "description": "What a bulk edit did to one task.",
         "properties": {
@@ -13432,6 +13576,94 @@
           "created_at"
         ],
         "title": "InvitationRead",
+        "type": "object"
+      },
+      "IssueDismissal": {
+        "description": "Why an issue is being set aside; later analyses are shown this reason.",
+        "properties": {
+          "reason": {
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "IssueDismissal",
+        "type": "object"
+      },
+      "IssueState": {
+        "description": "Where an improvement issue stands; the analyst's verdicts move the first two.",
+        "enum": [
+          "open",
+          "resolved",
+          "dismissed"
+        ],
+        "title": "IssueState",
+        "type": "string"
+      },
+      "IssueVerdictRead": {
+        "description": "One analyst verdict in an issue's trail.",
+        "properties": {
+          "analysis_id": {
+            "format": "uuid",
+            "title": "Analysis Id",
+            "type": "string"
+          },
+          "at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "At"
+          },
+          "configuration": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Configuration"
+          },
+          "evidence": {
+            "title": "Evidence",
+            "type": "string"
+          },
+          "group_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Id"
+          },
+          "verdict": {
+            "title": "Verdict",
+            "type": "string"
+          }
+        },
+        "required": [
+          "analysis_id",
+          "group_id",
+          "verdict",
+          "evidence",
+          "configuration",
+          "at"
+        ],
+        "title": "IssueVerdictRead",
         "type": "object"
       },
       "JobEnvSelectorVariant": {
@@ -26387,6 +26619,7 @@
               "analysis_evidence",
               "analyze_board",
               "campaign",
+              "improvement_issue",
               "model_group_settings"
             ],
             "title": "Kind",
@@ -41349,6 +41582,132 @@
         "summary": "Name and role for up to 100 account ids",
         "tags": [
           "identity"
+        ]
+      }
+    },
+    "/improvement-issues": {
+      "get": {
+        "description": "The issues of one benchmark or dataset the caller may read.",
+        "operationId": "listIssues",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "custom_benchmark_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Custom Benchmark Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "dataset_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Dataset Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ImprovementIssueRead"
+                  },
+                  "title": "Response Listissues",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "A scope's issues",
+        "tags": [
+          "analyses"
+        ]
+      }
+    },
+    "/improvement-issues/{issue_id}/dismiss": {
+      "post": {
+        "description": "Dismiss one issue: the launcher of the analysis that raised it, or an admin.",
+        "operationId": "dismiss",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "issue_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Issue Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IssueDismissal"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImprovementIssueRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set an issue aside, with the reason",
+        "tags": [
+          "analyses"
         ]
       }
     },
