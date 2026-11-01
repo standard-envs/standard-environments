@@ -280,6 +280,9 @@ async def recount_campaigns(
             sa.func.count().filter(finished).label("finished"),
             sa.func.count().filter(CampaignTask.state == "running").label("running"),
             sa.func.count().filter(CampaignTask.state == "claimed").label("claimed"),
+            sa.func.count()
+            .filter(CampaignTask.state == "claimed", CampaignTask.group_id.is_not(None))
+            .label("bound"),
             sa.func.count(CampaignTask.contributor_ref.distinct()).label("team"),
             sa.func.avg(CampaignTask.reward).filter(finished).label("score"),
         )
@@ -299,7 +302,8 @@ async def recount_campaigns(
     # reopens a cell. The approved plan keeps it that way, and publishing only adds the
     # model to a group that reads live trials, so the lost score still shows there.
     done = sa.and_(Campaign.status == "open", tally.c.finished >= Campaign.task_total)
-    held = tally.c.finished + tally.c.running + tally.c.claimed
+    # A claim counts once its launch binds it; until then the launch can be refused.
+    held = tally.c.finished + tally.c.running + tally.c.bound
     fire = sa.and_(Campaign.status == "filling", held >= Campaign.task_total)
     now = datetime.now(UTC)
     fired = await session.scalars(

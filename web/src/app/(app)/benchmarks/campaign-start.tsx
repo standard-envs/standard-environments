@@ -131,8 +131,7 @@ export function CampaignStart({
               setup: null,
               action: "Start campaign",
               intent: `start:${datasetId}:${range.first}-${range.last}`,
-              notice:
-                range.first === 1 && range.last === taskTotal ? PUBLIC_NAME_NOTE : `${PLEDGE_NOTE} ${PUBLIC_NAME_NOTE}`,
+              notice: `${PLEDGE_NOTE} ${PUBLIC_NAME_NOTE}`,
               submit,
             }}
           />

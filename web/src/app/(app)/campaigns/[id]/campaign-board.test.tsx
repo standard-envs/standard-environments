@@ -413,13 +413,14 @@ describe("a filling campaign", () => {
     expect(screen.getByText("Filling")).toBeInTheDocument();
   });
 
-  it("pledges a range and says nothing runs until the benchmark fills", async () => {
+  it("pledges a range and says the pledge that fills the benchmark starts every one", async () => {
     const launch = vi.spyOn(campaignsApi, "launchCampaignRange").mockResolvedValue({ campaignId: ID, claimed: 2 });
     renderBoard(filling(), []);
     const user = userEvent.setup();
 
     await user.click(await screen.findByRole("button", { name: "Pledge tasks" }));
-    expect(screen.getByText(/Nothing runs yet\./)).toBeInTheDocument();
+    expect(screen.getByText(/The pledge that takes the last open task starts every pledge at once\./)).toBeInTheDocument();
+    expect(screen.queryByText(/Nothing runs yet/)).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Pledge tasks" }));
 
     await waitFor(() => expect(launch).toHaveBeenCalled());

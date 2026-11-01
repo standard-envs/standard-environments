@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import replace
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from uuid import UUID, uuid4
 
@@ -1393,6 +1394,53 @@ async def test_the_pledge_that_fills_the_benchmark_fires_the_campaign(
     campaign = await _campaign_row(session, started)
     assert campaign.status == "open"
     assert campaign.fired_at is not None
+    assert campaign.claimed_count == campaign.task_total == 6
+
+
+async def test_claims_whose_launch_has_not_bound_do_not_fire_the_campaign(
+    client, session, users, fake_catalogs
+) -> None:
+    """A join commits its claims before it launches; until they bind, that launch can
+    still be refused and reopen them, so the campaign keeps filling."""
+    dataset_id, run = await _bench(client, session, fake_catalogs)
+    started = await _start(client, dataset_id, run)
+    campaign_id = UUID(started["campaign_id"])
+    pending = await session.execute(
+        sa.select(
+            CanonicalDatasetTask.task_id,
+            CanonicalDatasetTask.ordinal,
+            CanonicalDatasetTask.harbor_name,
+        ).where(
+            CanonicalDatasetTask.dataset_id == UUID(str(dataset_id)),
+            CanonicalDatasetTask.ordinal.between(2, 3),
+        )
+    )
+    session.add_all(
+        CampaignTask(
+            campaign_id=campaign_id,
+            task_id=task_id,
+            ordinal=ordinal,
+            task_name=name,
+            state="claimed",
+            contributor_user_id=ADMIN,
+            contributor_ref="admin-ref",
+            contributor_label="Admin",
+            join_key="mid-launch",
+            claimed_at=datetime.now(UTC),
+        )
+        for task_id, ordinal, name in pending
+    )
+    await session.commit()
+
+    last = await client.post(
+        f"/campaigns/{campaign_id}/joins",
+        json=_range(await _other_run(client, session, run), 4, 5, "last"),
+        headers=as_user(OTHER),
+    )
+
+    assert last.status_code == 202, last.text
+    campaign = await _campaign_row(session, started)
+    assert (campaign.status, campaign.fired_at) == ("filling", None)
     assert campaign.claimed_count == campaign.task_total == 6
 
 

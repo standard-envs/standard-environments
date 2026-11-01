@@ -10,9 +10,9 @@ export function campaignSetupLine(campaign: Pick<Campaign, "harness" | "harnessV
   return `${campaign.provider}/${campaign.model} · ${campaign.harness} ${campaign.harnessVersion}${effort}`;
 }
 
-/** What a filling campaign's forms say: a pledge runs nothing until the benchmark fills. */
+/** What a filling campaign's forms say, true whether or not this pledge fills it. */
 export const PLEDGE_NOTE =
-  "Nothing runs yet. Your tasks wait, ready on this credential, and launch together with everyone's once every task is pledged.";
+  "Pledged tasks wait, ready on this credential, until every task is pledged. The pledge that takes the last open task starts every pledge at once.";
 
 /** How a campaign's status reads on its tile and its board. */
 export const CAMPAIGN_STATUS: Readonly<Record<string, { label: string; tone: "warn" | "accent" | "ok" | "neutral" }>> = {
