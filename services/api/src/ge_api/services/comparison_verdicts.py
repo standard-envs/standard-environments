@@ -37,6 +37,7 @@ from ge_api.services.metric_registry import (
     STORED_METRICS,
     VERDICT_MEASURES,
     VERDICT_PASS_LINE,
+    Direction,
     VerdictMeasure,
 )
 from ge_api.services.run_group_reruns import unsettled
@@ -50,7 +51,9 @@ ALPHA = 0.05
 TrialValues = dict[str, dict[UUID, dict[str, list[float]]]]
 
 
-def _called(row: Mapping[str, Any], adjusted: float, better: str) -> MeasuredVerdict:
+def _called(
+    row: Mapping[str, Any], adjusted: float, better: Direction
+) -> MeasuredVerdict:
     """One pair's verdict: the interval decides, held to the Holm-adjusted p."""
     low, high = row["ci_low"], row["ci_high"]
     if low is None or high is None or adjusted >= ALPHA:
@@ -235,6 +238,9 @@ async def _readable_origin(
 ) -> tuple[UUID | None, UUID | None]:
     """The analysis and issue of *origin* its launcher reads, the issue only on this
     run's own benchmark; anything else is left out and the launch goes ahead."""
+    # Review note (Codex, PR 1368): an analysis is not held to this run's benchmark. The
+    # app only links a report from its own benchmark's Analyze, so only a hand-edited
+    # URL differs, and `_by_origin` still shows the numbers only to a reader of both.
     analysis = (
         await session.get(Analysis, origin.analysis_id) if origin.analysis_id else None
     )
@@ -343,14 +349,37 @@ async def _move_issue(
     issue.state = IssueState.RESOLVED if gained else IssueState.OPEN
 
 
+async def _reward_result(
+    session: AsyncSession, comparison_id: UUID
+) -> set[tuple[UUID, str, int]]:
+    """Each sibling's stored mean-reward verdict and tasks, none before the first."""
+    stored = await session.execute(
+        sa.select(
+            ComparisonVerdict.group_id,
+            ComparisonVerdict.verdict,
+            ComparisonVerdict.tasks,
+        ).where(
+            ComparisonVerdict.comparison_id == comparison_id,
+            ComparisonVerdict.measure == REWARD_MEASURE.key,
+        )
+    )
+    return {(group, str(verdict), tasks) for group, verdict, tasks in stored}
+
+
 async def measure_comparison(session: AsyncSession, comparison_id: UUID) -> bool:
-    """Write a settled comparison's verdicts and move its issue; False while a job of
-    it is still going. Overwrites, so a regrade or retry recomputes in place."""
+    """Write a settled comparison's verdicts, moving its issue if the result changed;
+    False while a job is still going. A regrade or retry recomputes in place."""
     groups = await _siblings(session, comparison_id)
     if len(groups) < 2 or await unsettled(session, groups):
         return False
     means = _means(await _trial_values(session, groups))
     rows = verdict_rows(groups, means)
+    result = {
+        (row["group_id"], str(row["verdict"]), row["tasks"])
+        for row in rows
+        if row["measure"] == REWARD_MEASURE.key
+    }
+    changed = result != await _reward_result(session, comparison_id)
     statement = insert(ComparisonVerdict).values(
         [{**row, "comparison_id": comparison_id} for row in rows]
     )
@@ -369,8 +398,9 @@ async def measure_comparison(session: AsyncSession, comparison_id: UUID) -> bool
             | {"computed_at": sa.func.now()},
         )
     )
-    baseline_tasks = means.get(REWARD_MEASURE.key, {}).get(groups[0], {})
-    await _move_issue(session, comparison_id, rows, len(baseline_tasks))
+    if changed:
+        baseline_tasks = means.get(REWARD_MEASURE.key, {}).get(groups[0], {})
+        await _move_issue(session, comparison_id, rows, len(baseline_tasks))
     return True
 
 
@@ -405,6 +435,9 @@ async def follow_comparisons(session: AsyncSession, job_ids: Collection[UUID]) -
     own; a failed one loses its rows, so the reconcile measures it again."""
     if not job_ids:
         return
+    # Review note (PR 1368): a failed lookup leaves a regrade's rows until the next
+    # score change, on purpose. As in `follow_queued_jobs`, a comparison fault never
+    # fails a score commit; a lost connection fails that commit, so its queue row stays.
     try:
         async with session.begin_nested():
             comparisons = await _comparisons_of(session, job_ids)

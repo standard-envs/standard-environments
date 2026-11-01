@@ -472,11 +472,12 @@ export function Conversation({
     },
   });
   const objectivePlaced = useRef(false);
+  const untouched = row !== undefined && turns.length === 0;
   useEffect(() => {
-    if (!objective || objectivePlaced.current) return;
+    if (!objective || !untouched || objectivePlaced.current) return;
     objectivePlaced.current = true;
     runtime.thread.composer.setText(objective);
-  }, [objective, runtime]);
+  }, [objective, untouched, runtime]);
   if (query.error)
     return (
       <p role="alert" className="p-4 text-err">

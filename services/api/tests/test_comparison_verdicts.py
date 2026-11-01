@@ -386,6 +386,26 @@ async def test_a_regrade_of_an_older_comparison_leaves_the_newer_result_standing
     assert issue.state == IssueState.RESOLVED
 
 
+async def test_a_regrade_that_changes_no_verdict_leaves_the_issue_alone(
+    client, session, users, fake_catalogs
+) -> None:
+    """An analyst may have spoken since; the same result is not new evidence."""
+    comparison_id, (base, edit) = await _launched(client, session, fake_catalogs)
+    issue = await _issue(session, comparison_id, base[0])
+    await _land_arm(session, base, [0.2, 0.3, 0.1])
+    trials = await _land_arm(session, edit, [0.7, 0.8, 0.75])
+    await session.refresh(issue)
+    assert issue.state == IssueState.RESOLVED
+    issue.state = IssueState.OPEN
+    await session.commit()
+
+    await _land(session, await _grading(session, edit[0], trials[0]), reward=0.72)
+
+    assert (await _reward(session, comparison_id, edit[0])).delta is not None
+    await session.refresh(issue)
+    assert issue.state == IssueState.OPEN
+
+
 async def test_too_few_tasks_leaves_the_issue_where_it_stood(
     client, session, users, fake_catalogs
 ) -> None:

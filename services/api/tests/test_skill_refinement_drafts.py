@@ -187,6 +187,24 @@ async def test_discarding_the_last_skill_edit_forgets_the_issue(
     assert (await _overlays(client, benchmark))["origin_issue_id"] is None
 
 
+async def test_saving_the_last_skill_back_to_committed_bytes_forgets_the_issue(
+    client, session, candidate
+):
+    """A revert typed in the editor ends the applied edit just as Discard does."""
+    benchmark, base, _, row = candidate
+    await _with_issue(session, row)
+    assert (await apply(client, base, row)).status_code == 200
+
+    for path in (ORCHESTRATOR, REFERENCE, SECURITY):
+        saved = await _put(client, benchmark, path, PLUGIN_FILES[path])
+        assert saved.status_code == 200, saved.text
+    assert (
+        await _put(client, benchmark, ORCHESTRATOR, b"Typed later\n")
+    ).status_code == 200
+
+    assert (await _overlays(client, benchmark))["origin_issue_id"] is None
+
+
 async def test_apply_saves_immutable_drafts_idempotently_and_reuses_them_next_loop(
     client, session, bundle_storage, candidate
 ):

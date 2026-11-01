@@ -64,7 +64,7 @@ async def _report(session, group: RunGroup, trials: list[Trial], *, jobs_target=
                 position=position,
                 trial_id=trial.trial_id,
                 job_id=trial.job_id,
-                group_id=group.group_id,
+                group_id=None if jobs_target else group.group_id,
                 task_id=task.task_id,
                 task_name=f"{task.org}/{task.name}",
             )
@@ -245,6 +245,27 @@ async def test_a_jobs_report_brings_every_job_it_read_so_task_qa_can_open_it(
         headers=as_user(ADMIN),
     )
     assert created.status_code == 201, created.text
+
+
+async def test_a_jobs_report_leaves_out_a_job_no_run_group_holds(
+    client,
+    session,
+    qa,  # noqa: F811
+) -> None:
+    """Task QA selects evidence by run group, so such a trial cannot be opened."""
+    _, _, runs = await seed_comparison_evidence(session)
+    group = runs[0]
+    trials = await _trials(session, group)
+    analysis = await _report(session, group, trials, jobs_target=True)
+    await session.execute(
+        sa.delete(RunGroupJob).where(RunGroupJob.job_id == trials[1].job_id)
+    )
+    issue = await _issue(session, analysis, group, [])
+
+    context = (await _start(client, group, issue.issue_id)).json()["context"]
+
+    assert str(trials[1].trial_id) not in context["trial_ids"]
+    assert str(trials[0].trial_id) in context["trial_ids"]
 
 
 async def test_an_issue_of_another_benchmark_starts_nothing(

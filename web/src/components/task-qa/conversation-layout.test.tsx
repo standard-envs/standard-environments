@@ -26,7 +26,7 @@ let row: QaSession;
 let resizeLayout!: ResizeObserverCallback;
 
 /** Own the layout state the workspace keeps across conversations. */
-function Harness() {
+function Harness({ objective }: { objective?: string }) {
   const layout = useConversationLayout();
   return (
     <Conversation
@@ -34,16 +34,17 @@ function Harness() {
       taskIds={["task"]}
       availableTasks={[{ id: "unrunnable", title: "Broken runtime task" }]}
       layout={layout}
+      objective={objective}
     />
   );
 }
 
 /** Render the conversation with its saved session and a single available task. */
-function mount() {
+function mount(objective?: string) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <Harness />
+      <Harness objective={objective} />
     </QueryClientProvider>,
   );
 }
@@ -348,6 +349,14 @@ function savedTurn(id: string, created_at: string, status = "completed") {
   return { turn_id: id, request_id: id, message: `Question ${id}`, answer: `Answer ${id}`, status, context_revision: 1,
     context: { ...context, intent: "refine" as const }, usage: {}, evidence: [{ path: `trials/${id}.json` }], feedback: null, created_at };
 }
+
+/** Coming back to a started conversation must not offer its first message again. */
+it("leaves the composer empty when the conversation already has a turn", async () => {
+  row = { ...row, turns: [savedTurn("t1", "2026-11-01T12:00:00Z")] };
+  mount("Ask first");
+  await screen.findByText("Answer t1");
+  expect(screen.getByRole("textbox", { name: "Message Task QA" })).toHaveValue("");
+});
 
 /** Stop replaces Send only while a turn is queued or running. */
 it.each(["completed", "running"])("shows Send or Stop for a %s turn, never both", async (status) => {

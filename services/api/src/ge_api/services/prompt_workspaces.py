@@ -919,7 +919,8 @@ async def save_prompt_files(
 async def _forget_file(
     session: AsyncSession, workspace: PromptWorkspace | None, path: str
 ) -> None:
-    """Drop the workspace's edit of a skill or template file, if it has one."""
+    """Drop the workspace's edit of a skill or template file, if it has one; the last
+    edit's going ends the issue its arms tested; a later edit tests something else."""
     if workspace is not None:
         removed = await session.scalar(
             sa.delete(PromptWorkspaceFile)
@@ -931,6 +932,8 @@ async def _forget_file(
         )
         if removed is not None:
             workspace.content_revision += 1
+            if not await _edited_files(session, workspace):
+                workspace.origin_issue_id = None
 
 
 async def discard_prompt_file(
@@ -956,8 +959,6 @@ async def discard_prompt_file(
     workspace = await synchronize_workspace(session, storage, principal, base)
     if task is None:
         await _forget_file(session, workspace, path)
-        if workspace is not None and not await _edited_files(session, workspace):
-            workspace.origin_issue_id = None
         return
     if workspace is not None:
         text = await committed_instruction_text(

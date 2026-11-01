@@ -15,11 +15,8 @@ from ge_api.db.tables import Analysis, AnalysisAttempt
 from ge_api.services.analyses import analysis_facts
 from ge_api.services.improvement_issues import IssueMissing, readable_issue
 from ge_api.services.run_group_membership import group_job_membership
-from ge_api.task_qa_schemas import QaContext
+from ge_api.task_qa_schemas import QA_TITLE_CHARS, QaContext
 from ge_core.ports.identity import Principal
-
-#: The title column's limit, which `QaCreate` checks.
-_TITLE_CHARS = 160
 
 
 async def _jobs_of_job_targets(
@@ -72,20 +69,28 @@ async def issue_start(
                 AnalysisAttempt.task_name,
             ).where(
                 AnalysisAttempt.analysis_id.in_(ready),
-                AnalysisAttempt.group_id.is_not(None),
                 AnalysisAttempt.job_id.is_not(None),
             )
         )
     ).all()
+    # Review note (Codex, PR 1368): names no attempt carries fall back to every attempt,
+    # on purpose. None of production's 305 refinable issues does this (2026-11-01), and
+    # the start is an admin's own read of the same reports, so a wider start exposes
+    # nothing and an empty one would leave the panel with no evidence.
     wanted = [row for row in rows if row.task_name in issue.tasks] or rows
     jobs: dict[UUID, set[UUID]] = defaultdict(set)
     for row in wanted:
-        jobs[row.group_id].add(row.job_id)
+        if row.group_id:
+            jobs[row.group_id].add(row.job_id)
     kept = {row.analysis_id for row in wanted}
     for group_id, job_id in await _jobs_of_job_targets(
         db, principal, [ready[found] for found in kept]
     ):
         jobs[group_id].add(job_id)
+    # A jobs report's attempts name no group, so its jobs find theirs above; Task QA
+    # selects by run group, so a job none holds cannot be opened and stays out.
+    selectable: set[UUID] = set().union(*jobs.values())
+    wanted = [row for row in wanted if row.job_id in selectable]
     suggestion = issue.suggestion
     change = suggestion.get("change") or ""
     expect = suggestion.get("expect")
@@ -101,6 +106,6 @@ async def issue_start(
             "analysis_ids": [str(found) for found in named if found in kept],
             "issue_id": str(issue_id),
         },
-        "title": f"Refine: {change}"[:_TITLE_CHARS],
+        "title": f"Refine: {change}"[:QA_TITLE_CHARS],
         "objective": f"{change} Expected: {expect}" if expect else change,
     }

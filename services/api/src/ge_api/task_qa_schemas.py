@@ -11,6 +11,8 @@ from ge_core.conversation_tools import DEFAULT_PLUGIN
 
 MAX_SELECTED_RUNS = 100
 MAX_SELECTED_EXECUTION_IDENTITIES = 500
+#: The conversation title column's limit.
+QA_TITLE_CHARS = 160
 
 
 class QaModel(BaseModel):
@@ -126,7 +128,7 @@ class QaCreate(QaModel):
 
     plugin: str = Field(default=DEFAULT_PLUGIN, pattern=r"^[a-z0-9][a-z0-9-]{0,62}$")
     benchmark_id: UUID | None = None
-    title: str | None = Field(default=None, min_length=1, max_length=160)
+    title: str | None = Field(default=None, min_length=1, max_length=QA_TITLE_CHARS)
     context: QaContext = Field(default_factory=QaContext)
 
 
