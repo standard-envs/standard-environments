@@ -5,18 +5,11 @@ from __future__ import annotations
 from datetime import timedelta
 from pathlib import Path
 
-import pytest
-
 from ge_core.gcp_batch.client import CANCELLED, RUNNING, SCHEDULED, SUCCEEDED
 from ge_core.gcp_batch.handle import batch_job_id
 from ge_core.gcp_batch.manifest import BatchPhase
 from ge_core.gcp_batch.testing import REGION, Harness
-from ge_core.ports.runner import (
-    LaunchRecord,
-    PhaseEnding,
-    RunnerLaunchMetering,
-    RunStatus,
-)
+from ge_core.ports.runner import LaunchRecord, PhaseEnding, RunnerLaunchMetering
 
 
 class RecordingMeter:
@@ -170,42 +163,3 @@ async def test_a_phases_usage_reaches_its_ending_and_its_record(
     typed = GcpBatchHandle.model_validate_json(handle.external_ref)
     assert typed.agent.usage == used
     assert typed.grader is not None and typed.grader.usage is None
-
-
-@pytest.mark.parametrize(
-    ("limit_memory_mib", "status", "reason"),
-    [
-        (6144, RunStatus.FAILED, "grader_lowered_limit_oom"),
-        (None, RunStatus.SUCCEEDED, None),
-    ],
-)
-async def test_a_grader_killed_under_lowered_limits_is_regraded_not_kept(
-    tmp_path: Path, limit_memory_mib: int | None, status: RunStatus, reason: str | None
-) -> None:
-    """An out-of-memory kill under limits lowered to a measured peak fails the grader
-    retryably so it regrades at its declaration; at the declared limits it stands."""
-    from ge_core.gcp_batch.manifest import usage_object
-    from ge_core.gcp_batch.usage import PhaseUsage
-    from ge_core.retry_policy import retry_policy_row
-
-    h, _ = _metered(tmp_path)
-    spec = h.spec()
-    handle = await h.launch(spec)
-    for phase in (BatchPhase.AGENT, BatchPhase.GRADER):
-        name = h.job_name(spec.job_id, phase)
-        h.batch.set_state(name, RUNNING)
-        handle = await h.runner.status(handle)
-        h.batch.set_state(name, SUCCEEDED)
-        if phase is BatchPhase.GRADER:
-            used = PhaseUsage(oom_kills=1, limit_memory_mib=limit_memory_mib)
-            await h.named.write(
-                usage_object(spec.job_id, phase), used.model_dump_json().encode()
-            )
-        await h.ship_done(spec.job_id, phase)
-        handle = await h.runner.status(handle)
-
-    assert handle.status is status
-    assert handle.failure_reason == reason
-    if reason is not None:
-        assert (handle.failure_stage, handle.failure_retryable) == ("grader", True)
-        assert retry_policy_row(reason, "grader") is not None

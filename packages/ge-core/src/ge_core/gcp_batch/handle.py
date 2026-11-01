@@ -15,7 +15,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ge_core.gcp_batch.client import TERMINAL_STATES
-from ge_core.gcp_batch.manifest import BatchPhase, CasLocation
+from ge_core.gcp_batch.manifest import BatchPhase, CasLocation, ContainerLimits
 from ge_core.gcp_batch.usage import PhaseUsage
 
 #: Newest schema read/written: 4 adds preparation holds; 5 adds VM-slot ownership;
@@ -121,6 +121,8 @@ class GcpBatchHandle(BaseModel):
     #: The grader's own type when it differs from `machine_type`, sized like it.
     # No schema bump: an older worker ignores it and grades on `machine_type`.
     grader_machine_type: str | None = None
+    #: The container limits the grader's manifest lowers below the declaration.
+    grader_limits: ContainerLimits | None = None
     boot_image: str | None = None
     #: Per-job boot disk (GB); None reads the settings default (pre-415 handles).
     boot_disk_gb: int | None = None

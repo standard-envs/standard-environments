@@ -36,6 +36,8 @@ class PhaseUsage(BaseModel):
     trial_cpu_peak_cores: float | None = None
     #: Docker `oom` events from trial containers: a kill inside the limit.
     oom_kills: int = 0
+    #: False when the `docker events` stream failed or ended before the phase did.
+    oom_watched: bool = True
     disk_used_gib: int | None = None
     disk_total_gib: int | None = None
     #: The container limits trials ran under; None is the task's declaration.
@@ -209,3 +211,5 @@ class UsageSampler:
                         self._usage.oom_kills += 1
         except OSError:
             logger.warning("docker events unavailable; out-of-memory kills uncounted")
+        # Cancelled by `stop` never reaches here; any other end leaves kills unseen.
+        self._usage.oom_watched = False

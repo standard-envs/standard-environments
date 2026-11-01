@@ -1003,6 +1003,61 @@ async def test_a_grader_that_peaked_low_gets_a_smaller_vm_and_matching_limits(
     assert grader.harbor_job_config == unlowered.harbor_job_config
 
 
+async def _grade_to_end(h, typed, usage):
+    """Finish *typed*'s grader with *usage* (None: no usage.json) and its status."""
+    from ge_core.gcp_batch.manifest import BatchPhase, usage_object
+    from ge_core.ports.runner import RunHandle, RunStatus
+
+    handle = RunHandle(job_id=typed.job_id, external_ref=typed.model_dump_json())
+    grader = h.job_name(typed.job_id, BatchPhase.GRADER)
+    h.batch.set_state(grader, "RUNNING")
+    handle = await h.runner.status(handle)
+    h.batch.set_state(grader, "SUCCEEDED")
+    if usage is not None:
+        await h.named.write(
+            usage_object(typed.job_id, BatchPhase.GRADER),
+            usage.model_dump_json().encode(),
+        )
+    await h.ship_done(typed.job_id, BatchPhase.GRADER, status=RunStatus.SUCCEEDED)
+    return await h.runner.status(handle)
+
+
+@pytest.mark.parametrize(
+    ("lowered", "usage", "kept"),
+    [
+        (True, {"oom_kills": 1}, False),
+        (True, None, False),
+        (True, {"oom_watched": False}, False),
+        (True, {}, True),
+        (False, {"oom_kills": 1}, True),
+        (False, None, True),
+    ],
+)
+async def test_a_grade_under_lowered_limits_stands_only_when_seen_unkilled(
+    tmp_path, monkeypatch, lowered, usage, kept
+):
+    """Under limits lowered to a peak, a kill, a missing usage.json or unwatched OOM
+    events regrade retryably at the declaration; at the declaration a grade stands."""
+    from ge_core.gcp_batch.manifest import GRADER_PEAK
+    from ge_core.gcp_batch.usage import PhaseUsage
+    from ge_core.ports.runner import RunStatus
+
+    peak = {GRADER_PEAK: {"cores": 0.9, "memory_mib": 1800}} if lowered else {}
+    h, typed, _ = await _graded_with(tmp_path, monkeypatch, FOUR, attempts=2, **peak)
+    assert (typed.grader_limits is not None) is lowered
+    used = None if usage is None else PhaseUsage(**usage)
+    handle = await _grade_to_end(h, typed, used)
+    if kept:
+        assert handle.status is RunStatus.SUCCEEDED
+    else:
+        assert handle.status is RunStatus.FAILED
+        assert (
+            handle.failure_stage,
+            handle.failure_reason,
+            handle.failure_retryable,
+        ) == ("grader", "grader_lowered_limit_oom", True)
+
+
 @pytest.mark.parametrize(
     "peak", [{"cores": 1.5, "memory_mib": 3000}, {"cores": 3.5, "memory_mib": 7900}]
 )

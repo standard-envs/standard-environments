@@ -2571,6 +2571,7 @@ class GcpBatchRunner:
             machine_type_requested=shape.machine_type_requested,
             machine_type_derived=shape.machine_type_derived,
             grader_machine_type=shape.grader_machine_type,
+            grader_limits=shape.grader_limits,
             boot_image=shape.boot_image,
             boot_disk_gb=shape.boot_disk_gb,
             provisioning_model=shape.provisioning_model,
@@ -2683,6 +2684,7 @@ class GcpBatchRunner:
             machine_type_requested=shape.machine_type_requested,
             machine_type_derived=shape.machine_type_derived,
             grader_machine_type=shape.grader_machine_type,
+            grader_limits=shape.grader_limits,
             run_seconds=shape.run_seconds,
             boot_image=shape.boot_image,
             boot_disk_gb=shape.boot_disk_gb,
@@ -3483,7 +3485,7 @@ class GcpBatchRunner:
         )
         typed = _with_record(typed, record)
         if typed.phase is BatchPhase.GRADER and _killed_under_lowered_limits(
-            record.usage
+            record.usage, typed.grader_limits
         ):
             return await self._terminal(
                 typed,
@@ -3891,12 +3893,14 @@ def _holds_less(machine_type: str, than: str) -> bool:
     return mine != theirs and mine[0] <= theirs[0] and mine[1] <= theirs[1]
 
 
-def _killed_under_lowered_limits(usage: PhaseUsage | None) -> bool:
-    """Whether a trial was killed out of memory while its limits sat below the task's
-    declaration; a kill at the declaration is the task's own, as before."""
-    if usage is None or not (usage.limit_cpus or usage.limit_memory_mib):
+def _killed_under_lowered_limits(
+    usage: PhaseUsage | None, lowered: ContainerLimits | None
+) -> bool:
+    """Whether a trial may have been OOM-killed under limits below the declaration: a
+    seen kill, or no usage.json or OOM watch to rule one out; at the declaration, no."""
+    if lowered is None or not (lowered.cpus or lowered.memory_mib):
         return False
-    return usage.oom_kills > 0
+    return usage is None or not usage.oom_watched or usage.oom_kills > 0
 
 
 def _chosen(typed: GcpBatchHandle) -> tuple[bool, bool]:

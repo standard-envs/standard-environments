@@ -180,7 +180,9 @@ async def _record_measurement(
             task_digest=task,
             agent=agent,
             model=model,
-            **used.model_dump(exclude={"trial_cpu_peak_cores", "interval_seconds"}),
+            **used.model_dump(
+                exclude={"trial_cpu_peak_cores", "interval_seconds", "oom_watched"}
+            ),
             trial_cpu_peak_cores=None if cores is None else Decimal(str(cores)),
             interval_seconds=Decimal(str(used.interval_seconds)),
         )

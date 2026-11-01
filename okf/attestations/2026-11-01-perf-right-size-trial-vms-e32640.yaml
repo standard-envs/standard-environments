@@ -131,3 +131,10 @@
   status: pass
   method: "Read the Retry-policy registry section's new sentence against retry_policy.RETRY_POLICY_REGISTRY (grader_lowered_limit_oom: CAPACITY_UNAVAILABLE, grader stage, automatic) and the runner's terminal call; test_retry_policy.py and test_gcp_batch_metering.py pass. The rest of the note was not re-read."
   details: "The registry section names grader_lowered_limit_oom."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/perf-right-size-trial-vms"
+  at: "2026-11-01T23:45:40Z"
+  kind: reread
+  status: pass
+  method: "Read the lowered-limit grade sentence and the usage sentence against GcpBatchHandle.grader_limits (set on both submit paths), _killed_under_lowered_limits(usage, lowered) and UsageSampler._count_oom; test_a_grade_under_lowered_limits_stands_only_when_seen_unkilled (six cases) and test_out_of_memory_kills_are_counted_from_dockers_events (stop/early/error) were red first and pass. The rest of the note was not re-read."
+  details: "Gitar review (PR 1374): a grader under lowered limits fails closed when usage.json is missing or the OOM watch broke; the handle carries the lowered limits."

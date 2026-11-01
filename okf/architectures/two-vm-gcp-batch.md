@@ -187,14 +187,17 @@ The Two-VM GCP Batch Execution Architecture provides cryptographic isolation, an
    `GE_BATCH_CONTAINER_MEMORY_MB`, and `GuardedDockerEnvironment` lowers Harbor's
    `_effective_cpus` and `_effective_memory_mb` to them. Nothing enters Harbor's job config, so
    the evaluation identity does not move, and an agent phase always keeps its declared limits.
-   A grader whose `usage.json` shows an out-of-memory kill under lowered limits does not keep its
-   grade: the runner fails the job at the grader stage with the retryable reason
+   A grader that ran under lowered limits (`GcpBatchHandle.grader_limits`, set at submit) keeps
+   its grade only when its `usage.json` was read and shows a full OOM watch with no kill. A seen
+   kill, a missing or unreadable `usage.json`, or `oom_watched: false` all count as a kill: the
+   runner fails the job at the grader stage with the retryable reason
    `grader_lowered_limit_oom` (a `ge_core.retry_policy` row), so a run group's automatic retry
    regrades the retained output, and the recorded kill makes that regrade run at the declaration.
    A standalone job shows the failure and is regraded by an operator's Retry.
    Every phase also records what it used: the runner samples `docker stats` for each trial's
    containers (grouped by compose project) and `/proc/meminfo` every 5 s and counts Docker's `oom`
-   events (`gcp_batch/usage.py`), then writes the peaks, the disk's highest reading and any
+   events (`gcp_batch/usage.py`; `oom_watched` turns false when that stream fails or ends before
+   the phase does), then writes the peaks, the disk's highest reading and any
    lowered limits to `jobs/<id>/<phase>/usage.json` before `done.json`. The adapter reads it with
    `done.json` onto `PhaseRecord.usage`, and the usage books keep it
    (`compute-usage-metering.md`); a missing file records nothing and fails nothing.

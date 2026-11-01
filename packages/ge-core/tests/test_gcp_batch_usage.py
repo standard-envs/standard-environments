@@ -87,13 +87,23 @@ async def test_a_trials_containers_are_summed_and_its_peak_kept(tmp_path: Path):
     assert (usage.vm_memory_peak_mib, usage.vm_memory_total_mib) == (21495, 126271)
 
 
-async def test_out_of_memory_kills_are_counted_from_dockers_events(tmp_path: Path):
-    """Each `oom` event is one kill; a line that is not JSON is skipped."""
+@pytest.mark.parametrize(
+    ("ends", "watched"), [("stop", True), ("early", False), ("error", False)]
+)
+async def test_out_of_memory_kills_are_counted_from_dockers_events(
+    tmp_path: Path, ends: str, watched: bool
+):
+    """Each `oom` event is one kill and a line that is not JSON is skipped; the watch
+    holds only when the stream ran until `stop`, not when it ended or failed first."""
 
     async def lines(_args: list[str]) -> AsyncIterator[str]:
-        """Two real kills and noise."""
+        """Two real kills and noise, then open until cancelled, ended, or failed."""
         for line in (OOM_EVENT, "not json\n", OOM_EVENT):
             yield line
+        if ends == "error":
+            raise OSError("docker exited 1")
+        if ends == "stop":
+            await asyncio.Event().wait()
 
     async def nothing(_args: list[str]) -> str:
         """No trial containers."""
@@ -106,5 +116,5 @@ async def test_out_of_memory_kills_are_counted_from_dockers_events(tmp_path: Pat
     for _ in range(5):
         await asyncio.sleep(0)
     usage = await sampler.stop()
-    assert usage.oom_kills == 2
+    assert (usage.oom_kills, usage.oom_watched) == (2, watched)
     assert usage.vm_memory_peak_mib is None
