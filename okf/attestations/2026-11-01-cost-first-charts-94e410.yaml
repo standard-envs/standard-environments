@@ -1,0 +1,14 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/cost-first-charts"
+  at: "2026-11-01T19:09:58Z"
+  kind: reread
+  status: pass
+  method: "Re-read 'What is stored' (usage paragraph) against analyze_stats.usage_totals, _document, BOARD_SECTIONS and backfill_board_sections and score_projection.project_queued; re-read the page-layout section against board-cards SECTORS and the c-round/c-shared cards, board-charts roundTotals, ranked, groupNames and linesByTask, and board-model distinguish and labelFor. Other sections were not re-read."
+  details: "Adds the usage section and its start-up backfill, the new sector order, the Per round and Shared-task totals cards, the label rule that skips shared parts, the 180 px name cut and the missing-row note."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/cost-first-charts"
+  at: "2026-11-01T19:09:58Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because it lists analyze-board.md as a resource; searched it for sector, usage, label and analyze-board references and found only that resource line. The note was not re-read."
+  details: "No change: campaigns does not restate the Analyze board's layout or stored sections."

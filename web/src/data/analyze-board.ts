@@ -11,6 +11,8 @@ const configurationSchema = z.object({
   complete: z.boolean(), rank: z.number().nullable(), tasks: z.number(), task_count: z.number(),
   // What Export writes for the run group: the trials the board counts, and on a custom board each one's run and job.
   trial_ids: z.array(z.string()).optional(), trial_runs: z.record(z.string(), z.tuple([z.string(), z.string()])).optional(),
+  // A saved model group's name, which labels its row in place of model and effort.
+  name: z.string().nullable().optional(),
 });
 const metricSchema = z.object({
   key: z.string(), label: z.string(), unit: z.string(), direction: z.enum(["higher", "lower", "neutral"]), group: z.string(), method: z.string(),
@@ -47,6 +49,12 @@ export const boardSchema = z.object({
   // `task` is the `org/name` key every cell and statistic uses; `name` is what the page shows.
   tasks: z.array(z.object({ task: z.string(), org: z.string().nullable(), name: z.string(), case: z.string().nullable() })),
   cells: z.array(z.object({ config: z.string(), task: z.string(), key: z.string(), mean: z.number(), n: z.number(), lo: num, hi: num, sd: num })),
+  // Each run group's one-round usage and each pair's sums over the tasks both ran; a board
+  // stored before them has none until its rebuild.
+  usage: z.object({
+    rounds: z.array(z.object({ config: z.string(), key: z.string(), total: z.number(), tasks: z.number() })),
+    shared: z.array(z.object({ a: z.string(), b: z.string(), key: z.string(), tasks: z.number(), a_total: z.number(), b_total: z.number() })),
+  }).optional(),
   configs: z.array(z.object({ config: z.string(), key: z.string(), value: num, mean: num, sd: num, ci_low: num, ci_high: num, attempts: num, ...spread })),
   pairs: z.array(z.object({ key: z.string(), a: z.string(), b: z.string(), delta: num, a_wins: z.number(), b_wins: z.number(), ties: z.number() })),
   outcomes: z.array(z.object({ config: z.string(), outcome_class: z.string(), no_answer: z.boolean(), fclass: z.string().nullable(), trials: z.number() })),

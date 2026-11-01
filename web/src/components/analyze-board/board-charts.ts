@@ -6,7 +6,8 @@ import { alpha, PALETTE, type Theme } from "./board-theme";
 /** A chart option; the library's own type is too narrow for custom series callbacks. */
 export type Option = Record<string, unknown>;
 /** A built chart: its height in pixels, its option, and anything left off a log axis. */
-export interface Built { h: number; opt: Option; skipped?: { config: string; value: number | null; why: string }[]; note?: string; empty?: string }
+/** A drawn chart; `missing` lists lineup run groups it has no value for, which the card names. */
+export interface Built { h: number; opt: Option; skipped?: { config: string; value: number | null; why: string }[]; missing?: string[]; note?: string; empty?: string }
 /** What every chart reads: the indexed board, the lineup, the theme and the pass line. */
 export interface View { m: Model; lineup: string[]; colorOf: (id: string) => string | null; T: Theme; tau: string }
 
@@ -18,7 +19,7 @@ interface Params {
   marker?: string; axisValue?: string; componentType?: string;
 }
 type Item = { value: number[]; cfg?: string; task?: string; n?: number; name?: string };
-type Row = { config: string; value: number | null | undefined; low?: number | null; high?: number | null; extra?: [string, string][] };
+type Row = { config: string; value: number | null | undefined; low?: number | null; high?: number | null; extra?: [string, string][]; note?: string };
 
 const DARK_LABEL = "#10202c";
 /** Escape text for tooltip HTML, which ECharts inserts as markup, so a name users choose stays text. */
@@ -67,11 +68,13 @@ function richNames(v: View): Option {
 }
 /** " (n/N tasks)" for a run group that ran only some of the tasks. */
 const coverage = (v: View, id: string) => (v.m.cfg[id].complete ? "" : ` (${v.m.cfg[id].tasks}/${v.m.cfg[id].task_count} tasks)`);
+/** The widest a run group's name prints beside a plot, in pixels; a longer one is cut and shown whole on hover. */
+const NAME_WIDTH = 180;
 /** A run group's axis label in `richNames` markup: its own colour swatch, bold when it is in the lineup. */
 function nameMarkup(v: View, id: string | undefined): string {
   if (!id) return "";
-  const k = PALETTE.indexOf(v.colorOf(id) ?? ""), text = v.m.label[id] + coverage(v, id);
-  return `${k < 0 ? "{g|}" : `{s${k}|}`}{${hot(v, id) ? "b" : "n"}|${text}}`;
+  const k = PALETTE.indexOf(v.colorOf(id) ?? "");
+  return `${k < 0 ? "{g|}" : `{s${k}|}`}{${hot(v, id) ? "b" : "n"}|${v.m.label[id]}}`;
 }
 
 /** The what/why note under a tooltip. */
@@ -86,6 +89,11 @@ function tip(v: View, id: string, lines: [string, string][], key?: string): stri
   return `<div style="font-weight:600;margin-bottom:2px">${esc(v.m.label[id])}</div><div style="color:${v.T.muted};font-size:11.5px;margin-bottom:6px">${esc(`${c.harness} ${c.harness_version ?? ""}${coverage(v, id)}`)}</div>`
     + lines.map(([k, x]) => `<div style="display:flex;justify-content:space-between;gap:18px"><span style="color:${v.T.muted}">${esc(k)}</span><span style="font-family:${v.T.mono}">${esc(x)}</span></div>`).join("") + tipNote(v, key);
 }
+/** An axis of run group names: each cut at `NAME_WIDTH`, and named in full with its agent and coverage on hover. */
+const groupNames = (v: View) => ({
+  axisLabel: { width: NAME_WIDTH, overflow: "truncate" },
+  tooltip: { show: true, formatter: (p: { value: string }) => tip(v, v.m.byLabel[p.value], []) },
+});
 
 interface AxisOpts { log?: boolean; min?: number; max?: number; scale?: boolean; unit?: string; fmt?: (x: number) => string; name?: string; nameEnd?: boolean; nameGap?: number; splitNumber?: number }
 /** A value axis labelled in *unit*, linear or log. */
@@ -100,8 +108,9 @@ function valueAxis(v: View, unit: string, x: AxisOpts = {}): Option {
 }
 /** A category axis of run groups, top to bottom, with coloured names. */
 const configAxis = (v: View, ids: string[]): Option => ({
-  type: "category", inverse: true, data: ids.map((id) => v.m.label[id]), triggerEvent: true,
-  axisLabel: { formatter: (name: string) => nameMarkup(v, v.m.byLabel[name]), rich: richNames(v), margin: 10 }, axisLine: { lineStyle: { color: v.T.rule } }, axisTick: { show: false },
+  type: "category", inverse: true, data: ids.map((id) => v.m.label[id]), triggerEvent: true, ...groupNames(v),
+  axisLabel: { ...groupNames(v).axisLabel, formatter: (name: string) => nameMarkup(v, v.m.byLabel[name]), rich: richNames(v), margin: 10 },
+  axisLine: { lineStyle: { color: v.T.rule } }, axisTick: { show: false },
 });
 /** A right-hand category axis that prints each row's value. */
 const rightValues = (v: View, texts: string[]): Option => ({
@@ -123,6 +132,7 @@ export function ranked(v: View, input: Row[], key: string, o: { log?: boolean; u
   const skipped = o.log ? input.filter((r) => !bad(r.value) && r.value! <= 0).map((r) => ({ config: r.config, value: r.value!, why: unit === "usd" ? "$0, self-hosted" : fmt(unit, r.value) })) : [];
   if (!rows.length) return { ...empty(v, skipped.length ? "Every recorded value is zero, which a log axis cannot draw" : "No values recorded for these run groups"), skipped };
   const ids = rows.map((r) => r.config);
+  const missing = v.lineup.filter((id) => !ids.includes(id) && !skipped.some((s) => s.config === id));
   /** A value in the ranking's unit. */
   const fv = (n: number | null | undefined) => fmt(unit, n);
   // A mean of 0-1 values stays in 0-1: a fraction or reward measure (unit "reward" covers counts)
@@ -158,10 +168,10 @@ export function ranked(v: View, input: Row[], key: string, o: { log?: boolean; u
     data: rows.map((r) => ({ value: r.value, name: v.m.label[r.config], cfg: r.config, itemStyle: { color: v.colorOf(r.config) ?? v.T.grey, borderRadius: [0, 3, 3, 0], opacity: v.m.cfg[r.config].complete ? 1 : 0.55 } })),
     label: { show: true, position: "right", color: v.T.ink, fontFamily: v.T.mono, fontSize: 11, formatter: (p: Params) => fv(p.value as number) },
   });
-  const right = o.log || o.ci ? rightValues(v, rows.map((r) => fv(r.value) + (o.ci && !bad(r.low) ? `   ${fv(end(r.low))}–${fv(end(r.high))}` : ""))) : null;
+  const right = o.log || o.ci ? rightValues(v, rows.map((r) => fv(r.value) + (o.ci && !bad(r.low) ? `   ${fv(end(r.low))}–${fv(end(r.high))}` : "") + (r.note ? ` · ${r.note}` : ""))) : null;
   // A fraction starts at zero unless a value or interval drawn falls below it (an ICC can).
   const below = rows.some((r) => r.value! < 0 || (o.ci && (end(r.low) ?? 0) < 0));
-  return { h: rowsHeight(ids.length), skipped, opt: { ...base(v),
+  return { h: rowsHeight(ids.length), skipped, missing, opt: { ...base(v),
     grid: { left: 18, right: right ? 8 : 40, top: 8, bottom: 28, containLabel: true },
     xAxis: valueAxis(v, unit, { log: o.log, unit, min: o.log || below ? undefined : unit === "fraction" ? 0 : undefined }),
     yAxis: right ? [configAxis(v, ids), right] : configAxis(v, ids),
@@ -175,6 +185,22 @@ export const metricRows = (v: View, key: string, scope: string): Row[] => scopeI
   const r = v.m.row(key, id);
   return r ? [{ config: id, value: r.value, low: r.n >= 5 ? r.ci_low : null, high: r.n >= 5 ? r.ci_high : null, extra: [["Tasks", String(r.n)], ["Trials", String(r.attempts)]] as [string, string][] }] : [];
 });
+
+/** What a usage card shows on a board stored before usage totals, until its rebuild adds them. */
+export const REBUILDING = "This board was stored before usage totals; it is being rebuilt with them.";
+
+/** Each run group's usage for one round, its task means summed, ranked on a log axis with the tasks it summed. */
+export function roundTotals(v: View, key: string, scope: string): Built {
+  const usage = v.m.d.usage;
+  if (!usage) return empty(v, REBUILDING);
+  const rows = scopeIds(v, scope).flatMap((id) => {
+    const r = usage.rounds.find((x) => x.config === id && x.key === key), of = v.m.cfg[id].task_count;
+    // A round over fewer tasks costs less for that alone, so its count prints beside the total.
+    return r ? [{ config: id, value: r.total, note: r.tasks < of ? `${r.tasks} of ${of} tasks` : undefined,
+      extra: [["Tasks summed", `${r.tasks} of ${of}`]] as [string, string][] }] : [];
+  });
+  return ranked(v, rows, key, { log: true, unit: key === "cost_usd" ? "usd" : "tokens", dir: v.m.reg[key]?.direction ?? "lower", label: `${whatWhy(v.m, key).label}, one round` });
+}
 
 /** Every metric by task: one line per lineup run group over the field's range, where the
     complete run groups give one; a group of incomplete ones draws its lines alone. */
@@ -192,6 +218,8 @@ export function linesByTask(v: View, key: string): Built {
     const zeros = tasks.filter((t) => { const x = v.m.cell(key, id, t)?.mean; return !bad(x) && x <= 0; }).length;
     return zeros ? [{ config: id, value: 0, why: `${fmt(unit, 0)} on ${zeros} task${zeros === 1 ? "" : "s"}` }] : [];
   }) : [];
+  const missing = v.lineup.filter((id) => tasks.every((t) => bad(v.m.cell(key, id, t)?.mean)));
+  if (missing.length === v.lineup.length) return empty(v, `No value recorded for ${missing.map((id) => v.m.label[id]).join(", ")} on this measure`, 300);
   const only = one(v) ? v.lineup[0] : null;
   const order = only
     ? [...tasks].sort((a, b) => (v.m.cell(key, only, a)?.mean ?? Infinity) - (v.m.cell(key, only, b)?.mean ?? Infinity))
@@ -218,12 +246,16 @@ export function linesByTask(v: View, key: string): Built {
     ...v.lineup.map((id) => ({
       type: "line", id, name: v.m.label[id], z: 3, connectNulls: false, symbol: "circle", symbolSize: many ? 4 : 7,
       data: order.map((t) => fin(v.m.cell(key, id, t)?.mean)), itemStyle: { color: v.colorOf(id) }, lineStyle: { color: v.colorOf(id), width: many ? 1.6 : 2.4 },
-      endLabel: { show: true, formatter: endName(id), distance: 6, rich: { name: { color: v.T.ink, fontSize: 11, fontWeight: 600 }, detail: { color: v.T.muted, fontSize: 10.5, fontFamily: v.T.mono } } },
+      // Cut to fit the grid's 190px right margin, so a long name cannot push past the chart.
+      endLabel: { show: true, formatter: endName(id), distance: 6, width: 176, overflow: "truncate",
+        rich: { name: { color: v.T.ink, fontSize: 11, fontWeight: 600 }, detail: { color: v.T.muted, fontSize: 10.5, fontFamily: v.T.mono } } },
       labelLayout: { moveOverlap: "shiftY" }, emphasis: { focus: "series", lineStyle: { width: 3.6 } }, blur: { lineStyle: { opacity: 0.12 }, itemStyle: { opacity: 0.12 } },
     }))];
-  return { h: 380, skipped, opt: { ...base(v),
+  return { h: 380, skipped, missing, opt: { ...base(v),
     grid: { left: 18, right: 190, top: 18, bottom: zoom ? 64 : 34, containLabel: true },
-    xAxis: { type: "category", boundaryGap: false, data: order.map(v.m.taskShort), axisLabel: { color: v.T.muted, fontFamily: v.T.mono, fontSize: 11, rotate: order.length > 8 ? 30 : 0, hideOverlap: true },
+    // Task names lie flat and are cut, so the plot keeps its height; ones that would overlap
+    // hide until the zoom window leaves them room, and the tooltip names the task in full.
+    xAxis: { type: "category", boundaryGap: false, data: order.map(v.m.taskShort), axisLabel: { color: v.T.muted, fontFamily: v.T.mono, fontSize: 11, rotate: 0, width: 88, overflow: "truncate", hideOverlap: true },
       axisLine: { lineStyle: { color: v.T.rule } }, axisTick: { show: false }, axisPointer: { type: "line", lineStyle: { color: v.T.muted, type: [3, 3] } } },
     // Review finding (PR 1175, by-task axis clips negative values) does not apply: rewards
     // here run from 0 to 1, so the axis starts at 0.
@@ -303,7 +335,7 @@ export function frontierScatter(v: View, field: "cost" | "wall", flag: "cost_fro
     type: "scatter", id: r.config, name: v.m.label[r.config], z: 3, symbol: v.m.cfg[r.config].complete ? "circle" : "emptyCircle", symbolSize: hot(v, r.config) ? 13 : 9,
     itemStyle: { color: v.colorOf(r.config) ?? v.T.dot, borderColor: v.T.panel, borderWidth: 1.4 }, emphasis: { scale: 1.4, itemStyle: { borderColor: v.T.ink } },
     label: { show: hot(v, r.config) || r[flag], position: "right", distance: 6, fontSize: hot(v, r.config) ? 11.5 : 10.5, fontWeight: hot(v, r.config) ? 600 : 400,
-      color: hot(v, r.config) ? v.T.ink : v.T.muted, formatter: () => v.m.label[r.config] },
+      color: hot(v, r.config) ? v.T.ink : v.T.muted, width: NAME_WIDTH, overflow: "truncate", formatter: () => v.m.label[r.config] },
     data: [{ value: [r[field], r.reward], name: v.m.label[r.config], cfg: r.config }],
   }));
   series.unshift({
@@ -349,7 +381,8 @@ export function curves(v: View, build: (id: string) => Option[] | null, o: { xNa
 export const curveLine = (v: View, id: string, name: string, data: (number | null)[][], dashed = false): Option => ({
   // Each point names its run group, as the dashed line's own series id cannot.
   type: "line", id: id + (dashed ? "-hat" : ""), name, data: data.map((value) => ({ value, cfg: id })), symbol: "circle", symbolSize: 6, itemStyle: { color: v.colorOf(id) },
-  lineStyle: { color: v.colorOf(id), width: 2.2, type: dashed ? [5, 4] : "solid" }, endLabel: { show: !dashed, formatter: v.m.label[id], color: v.T.ink, fontSize: 11, fontWeight: 600 },
+  // The end label is cut to fit the `curves` grid's 150px right margin.
+  lineStyle: { color: v.colorOf(id), width: 2.2, type: dashed ? [5, 4] : "solid" }, endLabel: { show: !dashed, formatter: v.m.label[id], color: v.T.ink, fontSize: 11, fontWeight: 600, width: 136, overflow: "truncate" },
   labelLayout: { moveOverlap: "shiftY" }, emphasis: { focus: "series" },
 });
 
@@ -402,7 +435,8 @@ export function headToHead(v: View): Built {
   type Cell = (typeof cells)[number];
   return { h: Math.max(240, ids.length * 46 + 120), opt: { ...base(v),
     grid: { left: 18, right: 8, top: 8, bottom: 58, containLabel: true },
-    xAxis: { type: "category", data: ids.map((id) => v.m.label[id]), position: "top", axisLabel: { color: v.T.ink, fontSize: 11.5, interval: 0, rotate: ids.length > 5 ? 25 : 0 }, axisLine: { show: false }, axisTick: { show: false } },
+    xAxis: { type: "category", data: ids.map((id) => v.m.label[id]), position: "top", ...groupNames(v),
+      axisLabel: { ...groupNames(v).axisLabel, color: v.T.ink, fontSize: 11.5, interval: 0, rotate: ids.length > 5 ? 25 : 0 }, axisLine: { show: false }, axisTick: { show: false } },
     yAxis: { ...configAxis(v, ids), axisLine: { show: false } },
     visualMap: { min: -span || -0.1, max: span || 0.1, dimension: 2, orient: "horizontal", left: "center", bottom: 0, itemWidth: 12, itemHeight: 160, text: ["row ahead", "row behind"],
       textStyle: { color: v.T.muted, fontSize: 11 }, inRange: { color: ["#ef9a5f", "#fbe3d2", "#ffffff", "#cfe8f4", "#3fa7d6"] } },
@@ -443,7 +477,8 @@ export function taskGrid(v: View, key: string): Built {
   if (!data.length) return empty(v, "No graded trials in this group");
   return { h: Math.max(320, tasks.length * 30 + 160), opt: { ...base(v),
     grid: { left: 18, right: 8, top: 8, bottom: 90, containLabel: true },
-    xAxis: { type: "category", data: ids.map((id) => v.m.label[id]), triggerEvent: true, axisLabel: { interval: 0, rotate: 38, formatter: (name: string) => nameMarkup(v, v.m.byLabel[name]), rich: richNames(v) }, axisLine: { show: false }, axisTick: { show: false } },
+    xAxis: { type: "category", data: ids.map((id) => v.m.label[id]), triggerEvent: true, ...groupNames(v),
+      axisLabel: { ...groupNames(v).axisLabel, interval: 0, rotate: 38, formatter: (name: string) => nameMarkup(v, v.m.byLabel[name]), rich: richNames(v) }, axisLine: { show: false }, axisTick: { show: false } },
     yAxis: { type: "category", data: tasks.map(v.m.taskShort), inverse: true, axisLabel: { color: v.T.muted, fontFamily: v.T.mono, fontSize: 11 }, axisLine: { show: false }, axisTick: { show: false } },
     visualMap: { min: 0, max: 1, dimension: 2, show: false, inRange: { color: ["#f5f8fa", "#d6ebf5", "#9fcfe8", "#5fb0db", "#2d86bb"] } },
     tooltip: tooltip(v, { formatter: (p: Params) => { const d = item(p); return tip(v, d.cfg!, [["Task", v.m.taskShort(d.task!)], ["Mean reward", fmt(unit, d.value[2])], ["Attempts", String(d.n)]], key); } }),

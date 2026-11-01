@@ -181,6 +181,18 @@ async def test_scoring_a_run_stores_its_groups_board_and_the_page_reads_it(
         if c["key"] == "uncached_input_tokens" and c["config"] == a
     ]
     assert {c["mean"] for c in uncached} == {600.0}
+    inputs = [
+        c for c in board["cells"] if c["key"] == "input_tokens" and c["config"] == a
+    ]
+    [round_input] = [
+        r
+        for r in board["usage"]["rounds"]
+        if (r["config"], r["key"]) == (a, "input_tokens")
+    ]
+    assert (round_input["total"], round_input["tasks"]) == (
+        sum(c["mean"] for c in inputs),
+        len(inputs),
+    )
     response = await _read(client, benchmark)
     assert response.status_code == 200, response.text
     body = response.json()
@@ -2594,3 +2606,76 @@ async def test_a_placeholder_board_reads_as_building(client, session, users, sta
     assert status.json()["scores_updating"] is True
     await asyncio.sleep(0)
     assert ("benchmark", benchmark.benchmark_id) in starts
+
+
+def _usage_cell(config: str, task: str, key: str, mean: float) -> dict[str, object]:
+    """One `CELLS` row as the board query writes it, from a single trial."""
+    return {
+        "config": config,
+        "task": task,
+        "key": key,
+        "mean": mean,
+        "n": 1,
+        "lo": mean,
+        "hi": mean,
+        "sd": None,
+    }
+
+
+def test_usage_totals_sum_each_run_groups_tasks_and_pair_only_shared_ones():
+    """A round sums a run group's own task means; a pair sums the tasks both ran."""
+    from ge_api.services.analyze_stats import usage_totals
+
+    cells = [_usage_cell("a", t, "cost_usd", 1.0) for t in ("o/A", "o/B", "o/C")]
+    cells += [_usage_cell("b", t, "cost_usd", 2.0) for t in ("o/B", "o/C", "o/D")]
+    usage = usage_totals(cells, ["a", "b"])
+    rounds = {
+        (r["config"], r["key"]): (r["total"], r["tasks"]) for r in usage["rounds"]
+    }
+    assert rounds == {("a", "cost_usd"): (3.0, 3), ("b", "cost_usd"): (6.0, 3)}
+    assert usage["shared"] == [
+        {
+            "a": "a",
+            "b": "b",
+            "key": "cost_usd",
+            "tasks": 2,
+            "a_total": 2.0,
+            "b_total": 4.0,
+        }
+    ]
+
+
+def test_usage_totals_drop_a_task_one_run_group_lacks_and_total_input_with_output():
+    """A measure missing on one task drops that task from the pair's sums for both run
+    groups, and total tokens is input plus output on the tasks that have both."""
+    from ge_api.services.analyze_stats import usage_totals
+
+    keys = ("input_tokens", "output_tokens")
+    cells = [
+        _usage_cell(c, t, k, 10.0)
+        for c in ("a", "b")
+        for t in ("o/A", "o/B")
+        for k in keys
+    ]
+    cells = [
+        c
+        for c in cells
+        if (c["config"], c["task"], c["key"]) != ("b", "o/B", "output_tokens")
+    ]
+    usage = usage_totals(cells, ["a", "b"])
+    shared = {r["key"]: r for r in usage["shared"]}
+    assert (shared["input_tokens"]["tasks"], shared["input_tokens"]["a_total"]) == (
+        2,
+        20.0,
+    )
+    assert (shared["output_tokens"]["tasks"], shared["output_tokens"]["a_total"]) == (
+        1,
+        10.0,
+    )
+    assert (shared["total_tokens"]["tasks"], shared["total_tokens"]["b_total"]) == (
+        1,
+        20.0,
+    )
+    rounds = {(r["config"], r["key"]): r for r in usage["rounds"]}
+    assert rounds[("a", "total_tokens")]["total"] == 40.0
+    assert rounds[("b", "total_tokens")]["tasks"] == 1
