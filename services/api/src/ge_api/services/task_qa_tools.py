@@ -460,11 +460,11 @@ class QaTools:
     async def trial_outline(self, args: dict[str, Any]) -> Any:
         """List a trajectory's steps with no text, so a chat can pick what to read."""
         raw, source = await self._retained_file(args)
-        trajectory, problem = _trajectory(raw)
+        trajectory, problem = await asyncio.to_thread(_trajectory, raw)
         if trajectory is None:
             return {"source": await self.cite(source), "unavailable": problem}
         offset = max(0, int(args.get("offset", 0)))
-        rows = step_outline(trajectory, offset, PAGE_SIZE)
+        rows = await asyncio.to_thread(step_outline, trajectory, offset, PAGE_SIZE)
         total = len(trajectory["steps"])
         source["session_id"] = trajectory.get("session_id")
         source["step_ids"] = [row["step_id"] for row in rows]
@@ -482,7 +482,7 @@ class QaTools:
         selecting steps."""
         raw, source = await self._retained_file(args)
         if "trajectory" in args["path"] and args["path"].endswith(".json"):
-            trajectory, problem = _trajectory(raw)
+            trajectory, problem = await asyncio.to_thread(_trajectory, raw)
             if trajectory is None:
                 return {"source": await self.cite(source), "unavailable": problem}
             steps = trajectory["steps"]

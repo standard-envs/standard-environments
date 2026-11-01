@@ -1,12 +1,14 @@
 """Retained evidence pagination, nested provenance and malformed-input behavior."""
 
 import json
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
 
+from ge_api.services import task_qa_tools
 from ge_api.services.task_qa_tools import PAGE_SIZE, QaTools
 
 #: Trajectories Harbor wrote for real runs, one per way a harness records tool failures.
@@ -219,6 +221,50 @@ async def test_outline_survives_an_observation_past_the_structure_budget(
     result = await _outline(evidence, monkeypatch, raw)
 
     assert [row["tool_errors"] for row in result["steps"]] == [None, 0]
+
+
+@pytest.mark.parametrize("name", ["_trajectory", "step_outline"])
+async def test_outline_does_its_cpu_work_off_the_event_loop(
+    evidence, monkeypatch, name
+):
+    """Parsing a 32 MiB trace on the loop would stall every other API request."""
+    module = "ge_api.services.task_qa_tools"
+    real = getattr(task_qa_tools, name)
+    threads = []
+
+    def recording(*args):
+        """Note the thread this work ran on, then do it."""
+        threads.append(threading.current_thread())
+        return real(*args)
+
+    monkeypatch.setattr(f"{module}.{name}", recording)
+    await _outline(evidence, monkeypatch, CLAUDE_CODE_TRACE.read_bytes())
+
+    assert threads
+    assert threading.current_thread() not in threads
+
+
+async def test_trial_file_parses_off_the_event_loop(evidence, monkeypatch):
+    """Both trace readers share one parse, so neither stalls the API."""
+    real = task_qa_tools._trajectory
+    threads = []
+
+    def recording(raw):
+        """Note the thread the parse ran on, then parse."""
+        threads.append(threading.current_thread())
+        return real(raw)
+
+    monkeypatch.setattr("ge_api.services.task_qa_tools._trajectory", recording)
+    monkeypatch.setattr(
+        "ge_api.services.task_qa_tools._download",
+        lambda *_: CLAUDE_CODE_TRACE.read_bytes(),
+    )
+    await evidence.trial_file(
+        {"trial_id": str(uuid4()), "path": "agent/trajectory.json"}
+    )
+
+    assert threads
+    assert threading.current_thread() not in threads
 
 
 async def test_outline_pages_past_a_full_page(evidence, monkeypatch):
