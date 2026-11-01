@@ -1743,6 +1743,42 @@
         "title": "AnalyzeBoardStatus",
         "type": "object"
       },
+      "AnalyzeNewTrials": {
+        "description": "A board's trials no report this viewer reads has read, and which a launch of\ntheirs may name; a public board's other runs stay unnamed.",
+        "properties": {
+          "launch_job_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Launch Job Ids",
+            "type": "array"
+          },
+          "launch_trial_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Launch Trial Ids",
+            "type": "array"
+          },
+          "trial_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Trial Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "trial_ids",
+          "launch_job_ids",
+          "launch_trial_ids"
+        ],
+        "title": "AnalyzeNewTrials",
+        "type": "object"
+      },
       "ApiKeyCreate": {
         "description": "A key the caller makes for themselves; the name is how they tell keys apart.",
         "properties": {
@@ -35467,6 +35503,75 @@
         ]
       }
     },
+    "/custom-benchmarks/{benchmark_id}/analyze/new-trials": {
+      "get": {
+        "description": "A group partition's trials no report this viewer reads has read, under the board\nread's rule, and which of them a launch of theirs may name.",
+        "operationId": "readAnalyzeNewTrials",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "benchmark_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Benchmark Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "group_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Group Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "partition_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Partition Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalyzeNewTrials"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "No board stored for the group yet"
+          },
+          "409": {
+            "description": "The benchmark is archived or the change conflicts"
+          },
+          "422": {
+            "description": "A field names a value the benchmark cannot hold"
+          }
+        },
+        "summary": "Read Analyze New Trials",
+        "tags": [
+          "custom-benchmarks"
+        ]
+      }
+    },
     "/custom-benchmarks/{benchmark_id}/analyze/status": {
       "get": {
         "description": "A group partition's board ids, score flags and this viewer's regrade counts,\nunder the board read's rule, for a page that has the board from elsewhere.",
@@ -38141,6 +38246,79 @@
           }
         },
         "summary": "Read Dataset Analyze Board",
+        "tags": [
+          "datasets"
+        ]
+      }
+    },
+    "/datasets/{dataset_id}/analyze/new-trials": {
+      "get": {
+        "description": "A dataset group's trials no report this viewer reads has read, under the board\nread's rule, and which of them a launch of theirs may name.",
+        "operationId": "readDatasetAnalyzeNewTrials",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Dataset Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "group_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Group Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "partition_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Partition Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalyzeNewTrials"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Unknown dataset or group, or no board stored yet"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read Dataset Analyze New Trials",
         "tags": [
           "datasets"
         ]

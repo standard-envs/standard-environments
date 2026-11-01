@@ -46,6 +46,7 @@ from ge_api.schemas import (
     LeaderboardComparisonGroup,
 )
 from ge_api.services import analyze_queries as q
+from ge_api.services.analyze_new_trials import new_trials
 from ge_api.services.analyze_parts import (
     BOARD_PART,
     DATA,
@@ -1796,6 +1797,20 @@ async def read_group_status(
     )
 
 
+async def read_group_new_trials(
+    session: AsyncSession,
+    principal: Principal,
+    benchmark: CustomBenchmark,
+    group_id: UUID,
+    partition_id: str | None,
+) -> dict[str, list[UUID]]:
+    """One group partition's new trials under the board read's rule."""
+    stored, *_ = await _checked_group(
+        session, principal, benchmark, group_id, partition_id
+    )
+    return await new_trials(session, principal, stored)
+
+
 async def _partition_rows(
     session: AsyncSession,
     table: Any,
@@ -1909,6 +1924,20 @@ async def read_dataset_status(
             ),
         ),
     )
+
+
+async def read_dataset_new_trials(
+    session: AsyncSession,
+    principal: Principal,
+    dataset_id: UUID,
+    group_id: UUID,
+    partition_id: str | None,
+) -> dict[str, list[UUID]]:
+    """One dataset group's new trials under the board read's rule."""
+    stored, *_ = await _checked_dataset(
+        session, principal, dataset_id, group_id, partition_id
+    )
+    return await new_trials(session, principal, stored)
 
 
 async def _replication(

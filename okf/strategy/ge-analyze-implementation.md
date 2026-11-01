@@ -197,6 +197,14 @@ A picked task suggestion prints it in the task brief. `read_recommendations` and
 --analysis` drop any `measured` a report wrote itself, and `_raise_issues` stores none with an issue, so
 that label only ever carries the app's rows.
 
+## What is new on Analyze (2026-11-01)
+
+Metrics shows a Worth analyzing card while the board holds a trial no report this reader may
+read has read, with each run group's new trials, its tasks furthest under the field median,
+its failures and the open issues on those tasks. Analyze what is new launches a `jobs` analysis
+of exactly the reader's own new trials. [New trials](../architectures/analyze-board.md) has the
+read, the rule and why the card stores nothing.
+
 ## Shared analysis reads
 
 Report controls, in-page results and standalone reports share analysis histories
