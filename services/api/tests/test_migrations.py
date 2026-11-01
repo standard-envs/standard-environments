@@ -3097,11 +3097,12 @@ async def test_category_b_tables_have_no_jsonb(session) -> None:
                 "AND table_name NOT IN "
                 "('trials', 'jobs', 'datasets', 'trial_analyses', "
                 "'trial_transcript_projections', 'trial_metric_projections', "
+                "'trial_record_files', 'trial_steps', "
                 "'harness_registry_snapshots')"
             )
         )
     )
-    # Derived transcript and metric documents are read whole, never queried into.
+    # Derived transcript, metric and record documents are read whole, never queried into.
 
     # Studio options are a validated upstream request, stored and replayed whole;
     # SQL never queries its fields. Observed facts remain typed columns.

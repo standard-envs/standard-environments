@@ -24,6 +24,7 @@ from ge_api.db.tables import (
     TrialAnalysis,
     TrialCriterionResult,
     TrialMetricProjection,
+    TrialRecord,
     TrialReward,
     TrialTranscriptProjection,
 )
@@ -405,6 +406,9 @@ async def delete_owned_runs(
                 sa.delete(TrialMetricProjection).where(
                     TrialMetricProjection.trial_id.in_(trial_ids)
                 )
+            )
+            await session.execute(
+                sa.delete(TrialRecord).where(TrialRecord.trial_id.in_(trial_ids))
             )
             await delete_job_displays(session, job_id)
             await session.execute(

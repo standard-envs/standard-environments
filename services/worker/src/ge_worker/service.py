@@ -165,6 +165,7 @@ from ge_api.services.trial_analysis import (
     record_trial_analysis,
 )
 from ge_api.services.trial_policy import completed_graded_run
+from ge_api.services.trial_records import save_trial_records
 from ge_api.settings import get_api_settings, resolved_catalog_keys
 from ge_core.adapters.cheaperinference_catalog import cheaperinference_price_is_fresh
 from ge_core.adapters.cloud_run_jobs import ExecutionListing, ExecutionState
@@ -4130,9 +4131,9 @@ class JobService:
 
         return await self._cleanup_and_ack_terminal(session, job, current, ingested)
 
-    async def _save_trial_metrics(self, job_id: UUID) -> None:
-        """Save a run's finished trials' trace metrics from its shipped output, as the
-        workflow's last work; a failure only leaves the first viewer to extract them."""
+    async def _save_trial_copies(self, job_id: UUID) -> None:
+        """Save a run's finished trials' metrics and records from its shipped output, as
+        the workflow's last work; a failure only leaves their readers on the files."""
         async with self._sessionmaker() as session:
             trial_ids = list(
                 await session.scalars(
@@ -4146,16 +4147,20 @@ class JobService:
                 )
             )
             for trial_id in trial_ids:
-                try:
-                    await save_trial_metrics(
-                        session,
-                        trial_id,
-                        storage=self._services.storage,
-                        lane_output_storage=self._lane_output_storage,
-                    )
-                except Exception:  # noqa: BLE001 -- the saved cache is derived data
-                    logger.exception("could not save trace metrics for %s", trial_id)
-                    await session.rollback()
+                for label, save in (
+                    ("trace metrics", save_trial_metrics),
+                    ("trial records", save_trial_records),
+                ):
+                    try:
+                        await save(
+                            session,
+                            trial_id,
+                            storage=self._services.storage,
+                            lane_output_storage=self._lane_output_storage,
+                        )
+                    except Exception:  # noqa: BLE001 -- both are derived from files
+                        logger.exception("could not save %s for %s", label, trial_id)
+                        await session.rollback()
 
     async def _record_retained_evidence_digests(
         self, session: AsyncSession, job: JobSubmission
@@ -6112,7 +6117,7 @@ class JobService:
                 await self._schedule_automatic_retries(session, source_job_ids=[job_id])
             await session.commit()
         # Last, so no step before the workflow's end waits on trace extraction.
-        await self._save_trial_metrics(job_id)
+        await self._save_trial_copies(job_id)
         await self.prepare_human_reviews(job_id=job_id)
 
     # -- housekeeping, each run by a Temporal Schedule --------------------------

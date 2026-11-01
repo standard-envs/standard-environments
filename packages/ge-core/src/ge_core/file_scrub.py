@@ -13,6 +13,9 @@ from typing import IO
 
 from ge_core.scrubber import scrub
 
+#: Bump when what a served file's scrub removes changes: stored copies of served text,
+#: such as trial records, are rebuilt on it, and the display keeps its own version.
+SCRUB_VERSION = 1
 MAX_OUTPUT_MEMBER_BYTES = 32 * 1024 * 1024
 #: The leading bytes a file's type is sniffed from.
 SNIFF_BYTES = 8 * 1024
