@@ -6,6 +6,11 @@ import { type BenchmarkLeaderboardPage } from "@/data/custom-benchmark-leaderboa
 import { type GroupOwnerKind } from "@/data/leaderboard-group-owners";
 import { previewModelGroups, saveModelGroupSettings, type ModelGroup, type ModelGroupAudience, type ModelGroupSettings, type ModelGroupWrite } from "@/data/leaderboard-model-groups";
 
+/** Default to visible families only for an available setup that has never been saved. */
+export function isNewModelGroupSettings(settings: ModelGroupSettings): boolean {
+  return settings.settings_id == null && !settings.unavailable && !settings.task_ids.length && !settings.groups.length;
+}
+
 /** Capture current allowed values once; later catalog additions require an explicit edit. */
 export function newModelGroup(settings: ModelGroupSettings): ModelGroup {
   return {
@@ -23,7 +28,7 @@ export function ModelGroupEditor({ settings: liveSettings, accessGeneration, evi
   onSaved: () => Promise<void>; onClose: () => void; onReload: () => Promise<void>;
 }) {
   const [settings] = useState(liveSettings);
-  const [taskIds, setTaskIds] = useState(settings.task_ids.length || settings.groups.length ? settings.task_ids : settings.tasks.map(/** Capture current task families on the first save. */ (task) => task.task_id));
+  const [taskIds, setTaskIds] = useState(isNewModelGroupSettings(settings) ? settings.tasks.map(/** Capture current task families on the first save. */ (task) => task.task_id) : settings.task_ids);
   const [group, setGroup] = useState(initialGroup);
   const [harnessName, setHarnessName] = useState("");
   const [harnessVersion, setHarnessVersion] = useState("");

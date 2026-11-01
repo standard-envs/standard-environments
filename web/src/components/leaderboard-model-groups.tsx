@@ -11,7 +11,7 @@ import { fetchModelGroupPage, fetchModelGroupSettings, modelGroupKey, type Model
 import { BenchmarkFreshness } from "./benchmark-freshness";
 import { ScoresStatus } from "./scores-status";
 import { LeaderboardTable } from "./leaderboard-table";
-import { ModelGroupEditor, newModelGroup } from "./leaderboard-model-group-editor";
+import { isNewModelGroupSettings, ModelGroupEditor, newModelGroup } from "./leaderboard-model-group-editor";
 
 const AUDIENCE_EVENT = "ge-leaderboard-model-audience";
 
@@ -113,7 +113,7 @@ export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "cu
     {settings && <>
       {settings.unavailable && <p role="alert">The saved task selection includes unavailable tasks. Edit shared tasks to choose visible replacements.</p>}
       {settings.tasks.length === 0 && <p role="status">No visible task families are available. Restore task source access before saving this setup.</p>}
-      <p>Shared tasks: {settings.task_ids.length || (!settings.groups.length ? settings.tasks.length : 0)}{!settings.groups.length && !settings.task_ids.length ? " current tasks selected when setup is first saved" : " selected"}</p>
+      <p>Shared tasks: {isNewModelGroupSettings(settings) ? settings.tasks.length : settings.task_ids.length}{isNewModelGroupSettings(settings) ? " current tasks selected when setup is first saved" : " selected"}</p>
       <div className="flex flex-wrap gap-3">
         <button disabled={!writable} onClick={/** Open a new exact model tuple draft. */ () => setEditing({ group: newModelGroup(settings), key: Date.now(), scope: editorScope })}>Create model group</button>
         <button disabled={!writable} onClick={/** Edit membership shared by every model group. */ () => setEditing({ key: Date.now(), scope: editorScope })}>Edit shared tasks</button>

@@ -39,7 +39,7 @@ const datasetGroups = (datasetId: string) => `/datasets/${encodeURIComponent(dat
 /** Every kind of group owner; a new kind is one row here, not a branch in the bar or editor. */
 export const GROUP_OWNERS: Record<GroupOwnerKind, GroupOwnerClient> = {
   custom: {
-    modelGroupsPath: (id) => `/custom-benchmarks/${encodeURIComponent(id)}/leaderboard/model-groups`,
+    modelGroupsPath: /** A custom benchmark's model-group route. */ (id) => `/custom-benchmarks/${encodeURIComponent(id)}/leaderboard/model-groups`,
     key: customBenchmarkKeys.leaderboard,
     live: true,
     groupRequired: false,
@@ -55,7 +55,7 @@ export const GROUP_OWNERS: Record<GroupOwnerKind, GroupOwnerClient> = {
     preview: (id, group) => previewLeaderboardGroup(id, group),
   },
   dataset: {
-    modelGroupsPath: (id) => `/datasets/${encodeURIComponent(id)}/leaderboard/model-groups`,
+    modelGroupsPath: /** A dataset's model-group route. */ (id) => `/datasets/${encodeURIComponent(id)}/leaderboard/model-groups`,
     key: (devUserId, datasetId) => ["dataset-groups", devUserId, datasetId] as const,
     live: false,
     groupRequired: true,
