@@ -77,6 +77,13 @@ class DeclaredTask:
     verifier_build_sec: float = 0.0
     #: Whether a separate verifier environment is built on the grader VM.
     builds_verifier: bool = False
+    #: The task environment alone: what an agent phase runs when not graded in place.
+    task_cpus: int = 0
+    task_memory_mib: int = 0
+    #: The largest verify pass the grader runs; zero when a separate verifier's own
+    #: table declares no size, so Harbor sets it no limit.
+    grader_cpus: int = 0
+    grader_memory_mib: int = 0
 
 
 def declared_task(task_toml: bytes | str | Mapping[str, Any]) -> DeclaredTask:
@@ -132,11 +139,13 @@ def declared_task(task_toml: bytes | str | Mapping[str, Any]) -> DeclaredTask:
         else 0.0
     )
 
+    def size(e: Mapping[str, Any], key: str) -> int:
+        """The *key* (`cpus`, `memory_mb`) environment *e* declares, else 0."""
+        return int(number(e.get(key) or legacy_mb(e, key)))
+
     def largest(key: str) -> int:
         """The largest *key* the task environment or any verifier one declares."""
-        return int(
-            max(number(e.get(key) or legacy_mb(e, key)) for e in (env, *verifier_envs))
-        )
+        return max(size(e, key) for e in (env, *verifier_envs))
 
     def mode(verifier: Mapping[str, Any]) -> str | None:
         """Harbor's `_resolve_mode`: the explicit mode, else separate when it has an
@@ -159,7 +168,23 @@ def declared_task(task_toml: bytes | str | Mapping[str, Any]) -> DeclaredTask:
         # tasks, no separate verifier lacks its table and 2 have it empty (2026-10-30).
         return not next(e for e in found if isinstance(e, Mapping)).get("docker_image")
 
+    def graded_in(step: Mapping[str, Any] | None) -> Mapping[str, Any]:
+        """The environment one verify pass runs in: separate, the step's verifier
+        table, else the task verifier's, else the task's; shared, the task's."""
+        own = table("verifier", root=step) if step is not None else {}
+        if (mode(own) or mode(root_verifier) or "shared") != "separate":
+            return env
+        found = (own.get("environment"), root_verifier.get("environment"), env)
+        return next(e for e in found if isinstance(e, Mapping))
+
+    passes = [graded_in(st) for st in steps] if steps else [graded_in(None)]
+    unsized = any(not (size(e, "cpus") or size(e, "memory_mb")) for e in passes)
+
     return DeclaredTask(
+        task_cpus=size(env, "cpus"),
+        task_memory_mib=size(env, "memory_mb"),
+        grader_cpus=0 if unsized else max(size(e, "cpus") for e in passes),
+        grader_memory_mib=0 if unsized else max(size(e, "memory_mb") for e in passes),
         builds_verifier=any(builds(st) for st in steps) if steps else builds(None),
         cpus=largest("cpus"),
         memory_mib=largest("memory_mb"),

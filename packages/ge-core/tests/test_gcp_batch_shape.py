@@ -793,3 +793,142 @@ async def test_a_group_move_to_another_family_gives_its_smallest_holding_type():
     assert await sibling.current_placement() == SettledPlacement(
         0, "c2d-standard-2", None
     )
+
+
+#: A 4-CPU task graded by a 1-CPU separate verifier: the grader re-runs only that.
+SMALL_VERIFIER = b"""
+[agent]
+timeout_sec = 1800.0
+[environment]
+cpus = 4
+memory_mb = 8192
+[verifier]
+environment_mode = "separate"
+[verifier.environment]
+cpus = 1
+memory_mb = 2048
+"""
+#: A separate verifier whose table declares no size: Harbor gives it no limit.
+UNSIZED_VERIFIER = SMALL.replace(
+    b"[environment]",
+    b'[verifier]\nenvironment_mode = "separate"\n'
+    b"[verifier.environment]\nbuild_timeout_sec = 300.0\n[environment]",
+)
+
+
+def test_each_phase_declares_what_it_runs():
+    """The agent runs the task environment; the grader runs a separate verifier when
+    there is one (Harbor's `resolve_effective_verifier_env_config`), else the task's."""
+    small = declared_task(SMALL_VERIFIER)
+    assert (small.task_cpus, small.task_memory_mib) == (4, 8192)
+    assert (small.grader_cpus, small.grader_memory_mib) == (1, 2048)
+    unsized = declared_task(UNSIZED_VERIFIER)
+    assert (unsized.grader_cpus, unsized.grader_memory_mib) == (0, 0)
+    tableless = declared_task(SMALL + b'[verifier]\nenvironment_mode = "separate"\n')
+    assert (tableless.grader_cpus, tableless.grader_memory_mib) == (2, 4096)
+    shared = declared_task(SMALL)
+    assert (shared.grader_cpus, shared.grader_memory_mib) == (2, 4096)
+    # ra-be80aadf: three shared helper steps re-run the 4-CPU task, the master's own
+    # verifier declares 2: the grader holds the largest pass.
+    steps = declared_task(RUN_ANALYSIS)
+    assert (steps.grader_cpus, steps.grader_memory_mib) == (4, 8192)
+
+
+async def _graded(tmp_path, monkeypatch, toml: bytes):
+    """One trial of *toml* through its agent phase to its grader's first request."""
+    from ge_core.gcp_batch.handle import GcpBatchHandle
+    from ge_core.gcp_batch.manifest import BatchPhase
+    from ge_core.gcp_batch.testing import Harness
+    from ge_core.ports.runner import RunStatus
+
+    async def fake_read(_storage, _digest, _patterns):
+        """*toml* as the task.toml of every digest."""
+        return {"task.toml": toml}
+
+    monkeypatch.setattr(
+        "ge_core.adapters.gcp_batch_runner.read_bundle_files", fake_read
+    )
+    h = Harness(tmp_path)
+    spec = h.spec()
+    spec = spec.model_copy(
+        update={"harbor_job_config": {**spec.harbor_job_config, "n_attempts": 1}}
+    )
+    handle = await h.launch(spec)
+    h.batch.set_state(h.job_name(spec.job_id, BatchPhase.AGENT), "SUCCEEDED")
+    await h.ship_done(spec.job_id, BatchPhase.AGENT, status=RunStatus.SUCCEEDED)
+    handle = await h.runner.status(handle)
+    assert handle.external_ref is not None
+    return h, GcpBatchHandle.model_validate_json(handle.external_ref)
+
+
+async def test_a_small_separate_verifier_gets_its_own_smaller_grader(
+    tmp_path, monkeypatch
+):
+    """The 4-CPU task's agent keeps 4 vCPUs; its 1-CPU verifier grades on 2."""
+    h, typed = await _graded(tmp_path, monkeypatch, SMALL_VERIFIER)
+    assert [r.machine_type for r in h.batch.requests] == [
+        "e2-standard-4",
+        "e2-standard-2",
+    ]
+    assert typed.grader is not None and typed.grader.machine_type == "e2-standard-2"
+
+
+async def test_an_unsized_separate_verifier_grades_on_the_configured_type(
+    tmp_path, monkeypatch
+):
+    """A verifier with no declared size has no container limit: it gets the
+    configured type, not the smaller one its agent was sized to."""
+    h, _ = await _graded(tmp_path, monkeypatch, UNSIZED_VERIFIER)
+    assert [r.machine_type for r in h.batch.requests] == [
+        "e2-standard-2",
+        "e2-standard-4",
+    ]
+
+
+async def test_a_shared_verifier_grades_on_its_tasks_size(tmp_path, monkeypatch):
+    """Shared mode replays into the task environment: both phases take one shape."""
+    h, typed = await _graded(tmp_path, monkeypatch, SMALL)
+    assert [r.machine_type for r in h.batch.requests] == [
+        "e2-standard-2",
+        "e2-standard-2",
+    ]
+    assert typed.grader_machine_type is None
+
+
+async def test_graded_in_place_one_shape_holds_task_and_verifier(tmp_path, monkeypatch):
+    """Graded in place there is no grader VM: the agent's holds both environments."""
+    h, handle = await _launched(
+        tmp_path, monkeypatch, SMALL_VERIFIER, graded_in_place=True
+    )
+    from ge_core.gcp_batch.handle import GcpBatchHandle
+
+    assert handle.external_ref is not None
+    typed = GcpBatchHandle.model_validate_json(handle.external_ref)
+    assert typed.grader_machine_type is None
+    assert [r.machine_type for r in h.batch.requests] == ["e2-standard-4"]
+
+
+def test_a_handle_without_a_grader_type_grades_on_the_agents(tmp_path):
+    """Handles written before the grader had its own type keep grading where the
+    agent ran; one that names it grades there."""
+    from uuid import uuid4
+
+    from ge_core.gcp_batch.handle import GcpBatchHandle, PhaseRecord
+    from ge_core.gcp_batch.manifest import BatchPhase
+    from ge_core.gcp_batch.testing import Harness
+
+    h = Harness(tmp_path)
+    old = GcpBatchHandle(
+        job_id=uuid4(),
+        project="p",
+        region="us-east1",
+        bucket="b",
+        machine_type="n2-standard-4",
+        phase=BatchPhase.GRADER,
+        agent=PhaseRecord(),
+    )
+    assert h.runner._machine_type_of(old, BatchPhase.GRADER) == "n2-standard-4"
+    raw = old.model_dump() | {"grader_machine_type": "n2-standard-2"}
+    new = GcpBatchHandle.model_validate(raw)
+    assert h.runner._machine_type_of(new, BatchPhase.GRADER) == "n2-standard-2"
+    assert h.runner._machine_type_of(new, BatchPhase.AGENT) == "n2-standard-4"

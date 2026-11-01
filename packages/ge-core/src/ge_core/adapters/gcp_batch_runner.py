@@ -1529,13 +1529,9 @@ class GcpBatchRunner:
         group's capacity ranking (183) arrives via `target`/`follow`."""
         s = self._placement_settings(typed)
         requested = self._machine_type_of(typed)
+        override, derived = _chosen(typed)
         tries = [
-            self._try_list(
-                candidate,
-                requested,
-                override=typed.machine_type_requested,
-                derived=typed.machine_type_derived,
-            )
+            self._try_list(candidate, requested, override=override, derived=derived)
             for candidate in s.placements
         ]
         eligible = await self._eligible(
@@ -1850,9 +1846,7 @@ class GcpBatchRunner:
             # A fresh phase with no job-chosen machine type starts at the candidate's
             # own first type; only a resumed attempt seeks its exact position.
             seek = (
-                requested
-                if typed.machine_type_requested or record.job_name is not None
-                else None
+                requested if _chosen(typed)[0] or record.job_name is not None else None
             )
             todo = _from(positions, record.candidate_index or 0, seek, record.zone)
 
@@ -2020,9 +2014,7 @@ class GcpBatchRunner:
             await binding_metric(
                 s,
                 clients.capacity,
-                requested_machine_type=requested
-                if typed.machine_type_requested
-                else None,
+                requested_machine_type=requested if _chosen(typed)[0] else None,
                 provisioning_model=self._provisioning_of(typed),
                 boot_disk_gb=self._boot_disk_of(typed),
             )
@@ -2041,7 +2033,7 @@ class GcpBatchRunner:
             )
         if (
             metric == GLOBAL_CPUS_METRIC
-            and typed.machine_type_requested
+            and _chosen(typed)[0]
             and clients.capacity is not None
             and not await offered_anywhere(s, clients.capacity, requested)
         ):
@@ -2567,6 +2559,7 @@ class GcpBatchRunner:
             machine_type=shape.machine_type,
             machine_type_requested=shape.machine_type_requested,
             machine_type_derived=shape.machine_type_derived,
+            grader_machine_type=shape.grader_machine_type,
             boot_image=shape.boot_image,
             boot_disk_gb=shape.boot_disk_gb,
             provisioning_model=shape.provisioning_model,
@@ -2677,6 +2670,7 @@ class GcpBatchRunner:
             machine_type=shape.machine_type,
             machine_type_requested=shape.machine_type_requested,
             machine_type_derived=shape.machine_type_derived,
+            grader_machine_type=shape.grader_machine_type,
             run_seconds=shape.run_seconds,
             boot_image=shape.boot_image,
             boot_disk_gb=shape.boot_disk_gb,
@@ -2692,7 +2686,9 @@ class GcpBatchRunner:
             # original archiving job, not this regrade-only job's id.
             regrade_source_job_id=regrade.source_job_id,
             grader=PhaseRecord(
-                machine_type=shape.gpu_shapes.get("grader", [shape.machine_type])[0],
+                machine_type=shape.gpu_shapes.get(
+                    "grader", [shape.grader_machine_type or shape.machine_type]
+                )[0],
                 candidate_index=candidate_index,
             ),
             placement_started_at=self._clock(),
@@ -2769,7 +2765,7 @@ class GcpBatchRunner:
         derived = await self._derived_shape(
             spec, digests, images, kwargs, provisioning_model
         )
-        machine_type, requested, is_derived, boot_disk_gb = _with_derived(
+        machine_type, requested, is_derived, grader, boot_disk_gb = _with_derived(
             derived,
             machine_type,
             requested,
@@ -2782,6 +2778,7 @@ class GcpBatchRunner:
             machine_type=machine_type,
             machine_type_requested=requested,
             machine_type_derived=is_derived,
+            grader_machine_type=grader,
             boot_image=s.boot_image_for(str(dataset) if dataset else None),
             boot_disk_gb=boot_disk_gb,
             provisioning_model=provisioning_model,
@@ -2827,27 +2824,39 @@ class GcpBatchRunner:
                         declared.verifier_build_sec, task.verifier_build_sec
                     ),
                     builds_verifier=declared.builds_verifier or task.builds_verifier,
+                    task_cpus=max(declared.task_cpus, task.task_cpus),
+                    task_memory_mib=max(declared.task_memory_mib, task.task_memory_mib),
+                    grader_cpus=max(declared.grader_cpus, task.grader_cpus),
+                    grader_memory_mib=max(
+                        declared.grader_memory_mib, task.grader_memory_mib
+                    ),
                 )
-        machine = None
         # A run group's shared type, else the configured one, names the family.
         base = _cpu_machine_type(kwargs) or s.machine_type
-        named = _job_named_machine_type(kwargs)
-        if not named and (declared.cpus or declared.memory_mib):
-            sized = sized_for(
-                base,
-                declared.cpus,
-                declared.memory_mib,
-                at_once=trials_at_once(
-                    spec.harbor_job_config, self._n_concurrent_trials
-                ),
-            )
+        in_place = bool(kwargs.get(GRADED_IN_PLACE))
+        at_once = trials_at_once(spec.harbor_job_config, self._n_concurrent_trials)
+
+        def phase_type(cpus: int, memory_mib: int) -> str:
+            """*base*'s family type for one phase's need; *base* when none declared."""
+            if _job_named_machine_type(kwargs) or not (cpus or memory_mib):
+                return base
+            sized = sized_for(base, cpus, memory_mib, at_once=at_once)
             # A family with no sizing row keeps the configured default.
             if sized is None and sizes(base):
                 raise GcpBatchRefused(
-                    f"the task needs {declared.cpus} vCPUs, {declared.memory_mib} MiB; "
+                    f"the task needs {cpus} vCPUs, {memory_mib} MiB; "
                     f"no {base.split('-')[0]} machine type holds that"
                 )
-            machine = sized if sized not in (None, base) else None
+            return sized or base
+
+        # Graded in place one VM holds the task and each verifier environment in turn.
+        agent = (
+            phase_type(declared.cpus, declared.memory_mib)
+            if in_place
+            else phase_type(declared.task_cpus, declared.task_memory_mib)
+        )
+        grader = phase_type(declared.grader_cpus, declared.grader_memory_mib)
+        machine = agent if agent != base else None
         image_bytes = 0
         # One remote behind several local aliases (`frozen_images`) is stored once.
         # Shared base layers count per image: that only adds disk, and a refusal waits
@@ -2872,7 +2881,7 @@ class GcpBatchRunner:
                     floor=s.max_run_seconds,
                     multipliers=spec.harbor_job_config,
                     short_ceiling=short,
-                    graded_in_place=bool(kwargs.get(GRADED_IN_PLACE)),
+                    graded_in_place=in_place,
                     waves=waves,
                 )
                 for phase in BatchPhase
@@ -2892,7 +2901,12 @@ class GcpBatchRunner:
             )
         except ValueError as exc:
             raise GcpBatchRefused(str(exc)) from None
-        return _DerivedShape(machine_type=machine, boot_disk_gb=disk, run_seconds=run)
+        return _DerivedShape(
+            machine_type=machine,
+            grader_machine_type=None if in_place else grader,
+            boot_disk_gb=disk,
+            run_seconds=run,
+        )
 
     def _shapes(self, kwargs: dict[str, Any]) -> tuple[str, bool, dict[str, list[str]]]:
         """A new handle's CPU type, whether the job named it, and each GPU phase's
@@ -2917,9 +2931,12 @@ class GcpBatchRunner:
         self, typed: GcpBatchHandle, phase: BatchPhase | None = None
     ) -> str:
         """The shape `phase` (default: the live one) asks for first."""
-        shapes = typed.gpu_shapes.get((phase or typed.phase).value)
+        live = phase or typed.phase
+        shapes = typed.gpu_shapes.get(live.value)
         if shapes:
             return shapes[0]
+        if live is BatchPhase.GRADER and typed.grader_machine_type:
+            return typed.grader_machine_type
         return typed.machine_type or self._settings.machine_type
 
     def _boot_image_of(self, typed: GcpBatchHandle) -> str:
@@ -3086,7 +3103,7 @@ class GcpBatchRunner:
         return await global_pacing_holds(
             self._placement_settings(typed),
             clients.capacity,
-            self._machine_type_of(typed) if typed.machine_type_requested else None,
+            self._machine_type_of(typed) if _chosen(typed)[0] else None,
             int(group_size) if isinstance(group_size, int) else 1,
         )
 
@@ -3321,8 +3338,8 @@ class GcpBatchRunner:
         self, typed: GcpBatchHandle, observer: PlacementObserver | None
     ) -> RunHandle:
         """One poll of *typed*: settle, advance a phase, or report it running."""
-        if observer is not None and typed.machine_type_derived and typed.machine_type:
-            observer = _SizedSiblingObserver(observer, typed.machine_type)
+        if observer is not None and _chosen(typed)[1]:
+            observer = _SizedSiblingObserver(observer, self._machine_type_of(typed))
         record = typed.live()
         if record.job_name is None:
             if typed.terminal_status is not None:
@@ -3812,6 +3829,13 @@ class _SizedSiblingObserver:
         return self._fitted(await self._inner.current_placement())
 
 
+def _chosen(typed: GcpBatchHandle) -> tuple[bool, bool]:
+    """Whether the live phase's type was chosen for it, and whether it was derived;
+    a grader with its own type is both."""
+    own = typed.phase is BatchPhase.GRADER and typed.grader_machine_type is not None
+    return typed.machine_type_requested or own, typed.machine_type_derived or own
+
+
 def _cpu_machine_type(kwargs: dict[str, Any]) -> str | None:
     """The CPU machine type *kwargs* carry; a GPU shape is never a CPU phase's type."""
     raw = kwargs.get("machine_type")
@@ -3833,17 +3857,20 @@ def _with_derived(
     gpu: bool,
     boot_disk_gb: int,
     disk_named: bool,
-) -> tuple[str, bool, bool, int]:
-    """The handle's machine type, requested and derived flags and boot disk once the
-    task's derived shape applies; a job-named type, a GPU shape or a named disk wins."""
-    is_derived = False
+) -> tuple[str, bool, bool, str | None, int]:
+    """The handle's machine type, requested and derived flags, the grader's own type
+    and the boot disk; a job-named type, a GPU shape or a named disk wins."""
+    is_derived, grader = False, None
     # A GPU shape keeps its own vCPUs: the run group's one GPU task (T4 or L4)
     # declares 2 CPUs, under every GPU shape's count (checked 2026-10-29).
-    if derived.machine_type and not named and not gpu:
-        machine_type, requested, is_derived = derived.machine_type, True, True
+    if not named and not gpu:
+        if derived.machine_type:
+            machine_type, requested, is_derived = derived.machine_type, True, True
+        if derived.grader_machine_type not in (None, machine_type):
+            grader = derived.grader_machine_type
     if not disk_named:
         boot_disk_gb = derived.boot_disk_gb or boot_disk_gb
-    return machine_type, requested, is_derived, boot_disk_gb
+    return machine_type, requested, is_derived, grader, boot_disk_gb
 
 
 @dataclass(frozen=True)
@@ -3853,6 +3880,7 @@ class _SubmitShape:
     machine_type: str
     machine_type_requested: bool
     machine_type_derived: bool
+    grader_machine_type: str | None
     boot_image: str
     boot_disk_gb: int
     provisioning_model: str
@@ -3865,6 +3893,8 @@ class _DerivedShape:
     """What a job's tasks declare for the VM: type, disk and run limits."""
 
     machine_type: str | None = None
+    #: The grader's type for its own need; None graded in place.
+    grader_machine_type: str | None = None
     boot_disk_gb: int | None = None
     run_seconds: dict[str, int] = field(default_factory=dict)
 

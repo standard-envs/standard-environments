@@ -115,6 +115,9 @@ class GcpBatchHandle(BaseModel):
     machine_type_requested: bool = False
     #: Sized from the task's declared CPUs and memory, so fallbacks resize too.
     machine_type_derived: bool = False
+    #: The grader's own type when it differs from `machine_type`, sized like it.
+    # No schema bump: an older worker ignores it and grades on `machine_type`.
+    grader_machine_type: str | None = None
     boot_image: str | None = None
     #: Per-job boot disk (GB); None reads the settings default (pre-415 handles).
     boot_disk_gb: int | None = None
