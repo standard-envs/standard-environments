@@ -29205,6 +29205,11 @@
             ],
             "title": "N Output Tokens"
           },
+          "no_answer_counts": {
+            "default": false,
+            "title": "No Answer Counts",
+            "type": "boolean"
+          },
           "reasoning_effort": {
             "anyOf": [
               {
@@ -29998,6 +30003,11 @@
               }
             ],
             "title": "N Output Tokens"
+          },
+          "no_answer_counts": {
+            "default": false,
+            "title": "No Answer Counts",
+            "type": "boolean"
           },
           "reasoning_effort": {
             "anyOf": [

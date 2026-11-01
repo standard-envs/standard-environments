@@ -1077,6 +1077,19 @@ async def test_a_zero_the_verifier_never_judged_is_scored_with_a_no_answer_reaso
     assert await _rows(session, trial_id) == [("mean_score", 0.0, "scored", None)]
     read = trial_read(trial, Principal(user_id="dev-admin", role=Role.ADMIN))
     assert read.score_reason == NO_ANSWER
+    assert read.no_answer_counts
+
+
+def test_a_no_answer_counts_only_after_agent_output() -> None:
+    """The read's flag follows `answered_or_worked`: output tokens make the 0 count."""
+    from ge_api.services.trial_policy import no_answer_counts
+    from ge_core.harbor.attempt_outcome import NO_ANSWER, SCORE_REASON_KEY
+
+    blank = {SCORE_REASON_KEY: NO_ANSWER}
+    assert no_answer_counts(blank, 7970)
+    assert not no_answer_counts(blank, 0)
+    assert not no_answer_counts(blank, None)
+    assert not no_answer_counts({}, 7970)
 
 
 async def test_a_failed_attempt_with_an_aggregate_error_sidecar_ingests(

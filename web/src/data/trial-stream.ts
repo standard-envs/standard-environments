@@ -1194,6 +1194,7 @@ const trialExceptionSchema = z
     grading_retry_trial_id: z.string().uuid().nullable().optional(),
     exception_type: z.string().nullable().optional(),
     score_reason: z.enum(["no_answer"]).nullable().optional(),
+    no_answer_counts: z.boolean().optional(),
     attempt_failure: z
       .object({
         phase: z.enum(["agent", "verifier"]),
@@ -1449,6 +1450,8 @@ export async function fetchTrialVerifier(
       trialExceptionSchema.safeParse(detailPayload).data?.exception_type ?? null,
     scoreReason:
       trialExceptionSchema.safeParse(detailPayload).data?.score_reason ?? null,
+    noAnswerCounts:
+      trialExceptionSchema.safeParse(detailPayload).data?.no_answer_counts ?? false,
     attemptFailure:
       trialExceptionSchema.safeParse(detailPayload).data?.attempt_failure ?? null,
     // Named from the regrade trial itself: a later pending regrade is not its job.

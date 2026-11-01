@@ -178,6 +178,12 @@ def answered_or_worked(trial: type[Trial] = Trial) -> sa.ColumnElement[bool]:
     )
 
 
+def no_answer_counts(payload: object, n_output_tokens: int | None) -> bool:
+    """Whether a no-answer scores a counted 0: the same rule as `answered_or_worked`."""
+    reason = payload.get(SCORE_REASON_KEY) if isinstance(payload, dict) else None
+    return reason == NO_ANSWER and (n_output_tokens or 0) > 0
+
+
 def counted_trial(trial: type[Trial] = Trial) -> sa.ColumnElement[bool]:
     """A finished trial whose agent answered or worked and whose grade is complete: the
     trials a score counts, each on its own whatever its siblings in the job did."""

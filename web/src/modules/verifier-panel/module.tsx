@@ -42,6 +42,8 @@ export default function VerifierPanel({ config, data, actions }: Props) {
     (verdict.dimensions.length > 0
       ? verdict.dimensions.every((dimension) => dimension.notJudged)
       : data.verifier.scoreReason === "no_answer");
+  // A no-answer after agent output is the agent's failure, and its 0 counts on boards.
+  const countedZero = notJudged && data.verifier.noAnswerCounts === true;
   const gate = presentGate(data.validityGate);
   const voided = data.verifier.reward === null && data.verifier.exceptionType !== null;
 
@@ -57,7 +59,7 @@ export default function VerifierPanel({ config, data, actions }: Props) {
     <div>
       <div className="flex flex-wrap items-center gap-2 border-b border-border-soft bg-elev px-3.5 py-2 text-xs text-muted">
         <Chip tone={graded ? "ok" : "neutral"}>
-          {voided ? "No score" : notJudged ? "Not graded" : graded ? "Scored" : "No score recorded"}
+          {voided ? "No score" : countedZero ? "Scored 0 · no answer" : notJudged ? "Not graded" : graded ? "Scored" : "No score recorded"}
         </Chip>
         {data.verifier.regrade ? (
           <Chip
@@ -93,7 +95,7 @@ export default function VerifierPanel({ config, data, actions }: Props) {
               voided && "text-faint",
             )}
           >
-            {notJudged ? "not graded" : voided || verdict.reward === null ? "—" : verdict.reward.toFixed(2)}
+            {countedZero ? "0.00" : notJudged ? "not graded" : voided || verdict.reward === null ? "—" : verdict.reward.toFixed(2)}
           </div>
           <div className="mt-2.5 h-[3px] w-[150px] overflow-hidden rounded-[3px] bg-elev2">
             <i
@@ -113,6 +115,8 @@ export default function VerifierPanel({ config, data, actions }: Props) {
               <br />
               Not a score. Excluded from metrics (§8.4d).
             </span>
+          ) : countedZero ? (
+            <>The agent worked but wrote no final answer, so it scores 0.</>
           ) : notJudged ? (
             <>No agent output was available to judge.</>
           ) : verdict.hasDetails ? (

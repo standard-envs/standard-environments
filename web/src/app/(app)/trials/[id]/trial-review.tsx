@@ -188,7 +188,12 @@ export function TrialReview({ trialId }: { trialId: string }) {
         ) : null}
         {transcript ? <Chip tone="cost">{retainedCostLabel(transcript.costUsd, transcript.retainedMetrics)}</Chip> : null}
         {verifier.data?.scoreReason === "no_answer" ? (
-          <Chip tone="warn" title="The agent produced no final output; the verifier scored 0 without judging.">
+          <Chip
+            tone="warn"
+            title={verifier.data?.noAnswerCounts
+              ? "The agent worked but wrote no final answer; the verifier scored 0 without judging, and the 0 counts."
+              : "The agent produced no final output; the verifier scored 0 without judging."}
+          >
             no answer
           </Chip>
         ) : null}
