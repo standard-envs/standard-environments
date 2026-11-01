@@ -1,0 +1,14 @@
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/allow-two-task-namespaces"
+  at: "2026-10-31T20:36:42Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because the dataset-loading-pipeline note changed. Searched it for task_directory_map, namespace and output_inventory; its admission passages concern runner images and worker capacity. Not re-read."
+  details: "Task identities may span several namespaces in full admission."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/allow-two-task-namespaces"
+  at: "2026-10-31T20:36:43Z"
+  kind: reread
+  status: pass
+  method: "Read the full-admission paragraph I edited against dataset_admission._task_directory_map and its call in _validate_output_inventory; the rest of the note was not re-read."
+  details: "Added the identity-to-directory rule with multiple namespaces."

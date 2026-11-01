@@ -1752,16 +1752,12 @@ def _manifest_task_identities(
 
 
 def _task_directory_map(task_identities: set[str]) -> dict[str, str] | None:
+    """Map each `namespace/directory` identity to its directory, or None if unsafe."""
     mapping: dict[str, str] = {}
     directories: set[str] = set()
-    namespace: str | None = None
     for identity in task_identities:
-        parts = PurePosixPath(identity).parts
+        parts = identity.split("/")
         if len(parts) != 2 or any(part in {"", ".", ".."} for part in parts):
-            return None
-        if namespace is None:
-            namespace = parts[0]
-        elif parts[0] != namespace:
             return None
         directory = parts[1]
         if directory in directories:

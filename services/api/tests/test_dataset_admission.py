@@ -2761,17 +2761,111 @@ def test_full_validation_accepts_identity_namespace_distinct_from_dataset_slug(
     )
 
 
+def _write_two_namespace_catalog(
+    catalog_root: Path, second_identity: str
+) -> DatasetPipelineDefinition:
+    """A two-task catalog whose second task is named `second_identity`."""
+    definition, receipt = _write_valid_catalog(catalog_root)
+    definition = _add_task_from_existing_source(
+        catalog_root, definition, receipt, "incident-2"
+    )
+    dataset_root = catalog_root / "enterpriseops"
+    second_task = {**_harbor_task("incident-2"), "name": second_identity}
+    second_task["source_task_id"] = "incident-1"
+    manifest_bytes = _manifest_bytes("incident-1", "incident-2").replace(
+        b"enterpriseops/incident-2", second_identity.encode()
+    )
+    task_index_bytes = _canonical_bytes([_harbor_task(), second_task])
+    (dataset_root / "tasks" / "dataset.toml").write_bytes(manifest_bytes)
+    (dataset_root / "task-index.json").write_bytes(task_index_bytes)
+    output = receipt["output_inventory"]
+    assert isinstance(output, dict)
+    output.update(
+        {
+            "manifest_digest": _digest(manifest_bytes),
+            "task_identity_digest": _task_identity_digest(
+                "enterpriseops/incident-1", second_identity
+            ),
+            "task_index_digest": _digest(task_index_bytes),
+        }
+    )
+    first_row = _conversion_index_row()
+    second_row = _conversion_index_row("incident-2")
+    second_row["harbor_name"] = second_identity
+    for field in ("source_identity", "source_task_id", "source_values_digest"):
+        second_row[field] = first_row[field]
+    return _rewrite_conversion_index(
+        catalog_root, definition, receipt, [first_row, second_row]
+    )
+
+
+def test_full_validation_admits_task_identities_in_two_namespaces(
+    tmp_path: Path,
+) -> None:
+    """Identities in two namespaces with unique directories pass full admission."""
+    definition = _write_two_namespace_catalog(tmp_path, "othernamespace/incident-2")
+
+    report = validate_dataset_admission(tmp_path, definition, mode="full")
+
+    assert not any(
+        "one-to-one" in detail
+        for detail in _details(report, "output_inventory:task_count_mismatch")
+    )
+    assert report.decision == "pass", _codes(report)
+
+
+def test_full_validation_refuses_a_directory_shared_across_namespaces(
+    tmp_path: Path,
+) -> None:
+    """Two namespaces naming the same directory are refused as ambiguous."""
+    definition = _write_two_namespace_catalog(tmp_path, "othernamespace/incident-1")
+
+    report = validate_dataset_admission(tmp_path, definition, mode="full")
+
+    assert any(
+        "one-to-one" in detail
+        for detail in _details(report, "output_inventory:task_count_mismatch")
+    )
+
+
+def test_task_directory_map_maps_identities_across_namespaces() -> None:
+    """Identities in two namespaces map to their directories."""
+    identities = {
+        "cvdp_agentic_code_generation_no_commercial/cvdp_agentic_adder_0001",
+        "cvdp_nonagentic_code_generation_no_commercial/cvdp_copilot_adder_0002",
+    }
+
+    assert admission_module._task_directory_map(identities) == {  # noqa: SLF001
+        "cvdp_agentic_code_generation_no_commercial/cvdp_agentic_adder_0001": (
+            "cvdp_agentic_adder_0001"
+        ),
+        "cvdp_nonagentic_code_generation_no_commercial/cvdp_copilot_adder_0002": (
+            "cvdp_copilot_adder_0002"
+        ),
+    }
+
+
 @pytest.mark.parametrize(
     "task_identities",
     [
-        {"aa-briefcase/incident-1", "other/incident-2"},
+        {"aa-briefcase/incident-1", "aa-briefcase/nested/incident-2"},
+        {"aa-briefcase/incident-1", "aa-briefcase/.."},
+        {"aa-briefcase//incident-1"},
+        {"aa-briefcase/./incident-1"},
         {"aa-briefcase/incident-1", "other/incident-1"},
     ],
-    ids=["mixed-namespaces", "duplicate-directory"],
+    ids=[
+        "extra-path-part",
+        "dot-dot-part",
+        "empty-part",
+        "dot-part",
+        "duplicate-directory",
+    ],
 )
 def test_task_directory_map_rejects_ambiguous_identity_sets(
     task_identities: set[str],
 ) -> None:
+    """Non-canonical identities and shared directory names are refused."""
     assert admission_module._task_directory_map(task_identities) is None  # noqa: SLF001
 
 
