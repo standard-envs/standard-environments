@@ -1,12 +1,12 @@
 import { act, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
-import { ZeroReadProvider, useInvalidateZeroReadClient, useZeroAnalysisFiles, useZeroBoardParts, useZeroCampaignCards, useZeroCampaignTasks, useZeroReadClient, useZeroTaskDisplay, useZeroTrialDisplay } from "./zero-reads";
+import { ZeroReadProvider, useInvalidateZeroReadClient, useZeroAnalysisFiles, useZeroBoardParts, useZeroCampaignCards, useZeroImprovementIssues, useZeroCampaignTasks, useZeroReadClient, useZeroTaskDisplay, useZeroTrialDisplay } from "./zero-reads";
 
 const sync = vi.hoisted(() => ({ userId: "alice", options: [] as Record<string, unknown>[], close: vi.fn(), connect: vi.fn(), listeners: [] as ((...args: unknown[]) => void)[], queries: [] as unknown[], unsubscribe: vi.fn(), destroy: vi.fn() }));
 vi.mock("@/lib/identity", () => ({ useIdentity: () => ({ identity: { userId: sync.userId } }) }));
 vi.mock("../../../services/zero/src/schema", () => ({ schema: {} }));
-vi.mock("../../../services/zero/src/queries", () => ({ ANALYSIS_FILE_PAGE: 2, queries: { campaigns: { tasks: vi.fn((args) => args), viewport: vi.fn((args) => args) }, analyses: { files: vi.fn((args) => args) }, analyzeBoards: { parts: vi.fn((args) => args) }, tasks: { display: vi.fn((args) => args) }, trials: { display: vi.fn((args) => args) } } }));
+vi.mock("../../../services/zero/src/queries", () => ({ ANALYSIS_FILE_PAGE: 2, queries: { improvementIssues: { viewport: vi.fn((args) => args) }, campaigns: { tasks: vi.fn((args) => args), viewport: vi.fn((args) => args) }, analyses: { files: vi.fn((args) => args) }, analyzeBoards: { parts: vi.fn((args) => args) }, tasks: { display: vi.fn((args) => args) }, trials: { display: vi.fn((args) => args) } } }));
 vi.mock("@rocicorp/zero", () => ({
   Zero: class {
     connection = { connect: sync.connect };
@@ -208,6 +208,21 @@ it("asks for the campaign cards on screen by id", async () => {
   expect(sync.queries[0]).toEqual({ campaignIds: ["c1", "c2"] });
   act(() => sync.listeners[0]([{ campaignId: "c1" }], "complete"));
   expect(screen.getByTestId("cards")).toHaveTextContent("c1");
+});
+
+it("asks for the issues on screen by id", async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt", expires_at: 9999999999 })));
+  /** Show which issues the hook returned. */
+  function Probe() {
+    const issues = useZeroImprovementIssues(["i1", "i2"], true);
+    return <span data-testid="issues">{Array.isArray(issues) ? issues.map((issue) => issue.state).join(",") : "pending"}</span>;
+  }
+  render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
+  await waitFor(() => expect(sync.listeners).toHaveLength(1));
+  expect(sync.queries[0]).toEqual({ issueIds: ["i1", "i2"] });
+  act(() => sync.listeners[0]([{ issueId: "i1", state: "resolved" }], "complete"));
+  expect(screen.getByTestId("issues")).toHaveTextContent("resolved");
 });
 
 it("reopens later file pages when an earlier page's last path moves", async () => {

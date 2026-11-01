@@ -243,6 +243,18 @@ export function useZeroCampaignCards(campaignIds: readonly string[], enabled: bo
   return useZeroRows(campaignIds.join(",") || undefined, openCampaignCards, pickCampaign, enabled);
 }
 
+/** One replicated issue row: what changes after the REST list was read. */
+export type ZeroImprovementIssue = { issueId: string; state: string; lastSeenAt: number; dismissedReason: string | null; dismissedAt: number | null };
+/** The replica view of the issues on screen, keyed by their joined ids. */
+const openImprovementIssues = (zero: Zero<Schema>, ids: string) => zero.materialize(queries.improvementIssues.viewport({ issueIds: ids.split(",") }), { ttl: 60 }) as FileView;
+/** An issue copied off the live row. */
+const pickImprovementIssue = (row: ZeroImprovementIssue): ZeroImprovementIssue => ({ ...row });
+
+/** The live rows of the issues on screen; REST answers while the replica has none. */
+export function useZeroImprovementIssues(issueIds: readonly string[], enabled: boolean): ZeroImprovementIssue[] | { zeroReadRevokedAt: number } | undefined {
+  return useZeroRows(issueIds.join(",") || undefined, openImprovementIssues, pickImprovementIssue, enabled);
+}
+
 /** The replica view of every tile of one campaign. */
 const openCampaignTasks = (zero: Zero<Schema>, campaignId: string) => zero.materialize(queries.campaigns.tasks({ campaignId }), { ttl: 60 }) as FileView;
 /** A tile copied off the live row. */
