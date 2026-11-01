@@ -1,5 +1,5 @@
 /** Durable issues on a benchmark or dataset: read them, and set one aside. */
-import { keepPreviousData, queryOptions } from "@tanstack/react-query";
+import { queryOptions } from "@tanstack/react-query";
 import { z } from "zod";
 
 import { API_BASE_URL } from "@/lib/api-base";
@@ -107,15 +107,24 @@ export async function dismissIssue(issueId: string, reason: string): Promise<voi
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ reason }),
   });
-  if (!response.ok) throw new Error(`The issue could not be dismissed (${response.status}).`);
+  if (response.ok) return;
+  const body: unknown = await response.json().catch(() => null);
+  const detail = z.object({ detail: z.string() }).safeParse(body);
+  throw new Error(detail.success ? detail.data.detail : `The issue could not be dismissed (${response.status}).`);
 }
 
-/** A source's issues; *reports* moves when an analysis is filed, so its issues appear. */
+/** Long enough for the worker to keep a report's findings; the largest held 495 attempts. */
+const SETTLE_MS = 5_000;
+
+/** A source's issues; *reports* moves when an analysis is filed. A report reads `ready`
+ *  before its findings are rows, so each new key reads the list once more after SETTLE_MS. */
 export function issuesQuery(userId: string | undefined, source: BenchmarkSource, reports: string) {
   return queryOptions({
     queryKey: ["improvement-issues", userId, sourceKey(source), reports] as const,
     queryFn: ({ signal }) => fetchIssues(source, signal),
-    placeholderData: keepPreviousData,
+    // Only this source's rows stay up, so Dismiss never acts on the source just left.
+    placeholderData: (previous, last) => (last?.queryKey[2] === sourceKey(source) ? previous : undefined),
+    refetchInterval: (query) => (query.state.dataUpdateCount === 1 ? SETTLE_MS : false),
     staleTime: 5_000,
   });
 }

@@ -78,6 +78,9 @@ class _Report:
 
 def _declared(producer: str) -> FindingsSpec | None:
     """The findings the plugin behind *producer* (`name@version`) declares, if any."""
+    # Review note (Codex, PR 1360): this reads the installed manifest, not the report's
+    # version, because the backfill reads reports from versions that declared nothing.
+    # Only renaming a declared file while a run is queued would miss, and none has.
     root = plugins_root()
     try:
         found = plugin(producer.partition("@")[0], root) if root else None

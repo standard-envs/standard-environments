@@ -12,10 +12,19 @@ import pytest
 import sqlalchemy as sa
 from fastapi import HTTPException
 from test_analyses_api import DIGEST, OWNER, STRANGER, _custom_run_group
-from test_analyze_board_public import _dataset
+from test_analyze_board_public import _dataset, _round
+from test_custom_benchmark_rounds_api import _benchmark, _group, _trial
 
 from ge_api.analysis_targets import AnalysisStatus, AnalysisTarget, IssueState
-from ge_api.db.tables import Analysis, ImprovementIssue, IssueVerdict, RunGroup
+from ge_api.db.tables import (
+    Analysis,
+    AnalysisAttempt,
+    CompletedRound,
+    ImprovementIssue,
+    IssueVerdict,
+    JobSubmission,
+    RunGroup,
+)
 from ge_api.services.analyses import AnalysisTargetSpec
 from ge_api.services.improvement_issues import SAME_RUNS, issue_context
 from ge_api.services.sync_reads import SyncResource, readable_resources
@@ -82,6 +91,17 @@ async def _issue(
     session.add(issue)
     await session.flush()
     return issue
+
+
+async def _read_by(session, analysis: Analysis, *jobs: JobSubmission) -> None:  # noqa: ANN001
+    """The attempts *analysis*'s report read, as projection keeps them."""
+    session.add_all(
+        AnalysisAttempt(
+            analysis_id=analysis.analysis_id, position=position, job_id=job.job_id
+        )
+        for position, job in enumerate(jobs)
+    )
+    await session.flush()
 
 
 async def _sibling(session, group: RunGroup, owner: str = OWNER) -> RunGroup:  # noqa: ANN001
@@ -316,8 +336,11 @@ async def test_rerunning_a_group_lists_its_own_issues_instead_of_judging_them(
 ) -> None:
     """The same runs cannot show whether anything changed, as the follow-up rule says,
     and the list keeps the analyst from raising them twice."""
-    group = await _custom_run_group(session, OWNER)
+    benchmark, tasks = await _benchmark(session, count=1)
+    group = await _group(session, benchmark, tasks)
+    job, _ = await _trial(session, group, tasks[0])
     raised = await _analysis(session, group)
+    await _read_by(session, raised, job)
     await _issue(session, raised, group)
 
     staged = await issue_context(
@@ -331,6 +354,111 @@ async def test_rerunning_a_group_lists_its_own_issues_instead_of_judging_them(
     assert staged is not None
     assert staged["suggestions"] == []
     assert [item["reason"] for item in staged["do_not_raise"]] == [SAME_RUNS]
+
+
+async def test_a_jobs_analysis_of_a_groups_runs_cannot_judge_what_that_group_raised(
+    session,
+) -> None:
+    """The same runs under another target show no change, however they are named."""
+    benchmark, tasks = await _benchmark(session, count=1)
+    group = await _group(session, benchmark, tasks)
+    job, _ = await _trial(session, group, tasks[0])
+    analysis = await _analysis(session, group)
+    await _read_by(session, analysis, job)
+    await _issue(session, analysis, group)
+
+    staged = await issue_context(
+        session,
+        _who(),
+        AnalysisTargetSpec(kind=AnalysisTarget.JOBS, job_ids=(job.job_id,)),
+        previous_analysis_id=None,
+        recommendations=None,
+    )
+
+    assert staged is not None
+    assert staged["suggestions"] == []
+    assert [item["reason"] for item in staged["do_not_raise"]] == [SAME_RUNS]
+
+
+async def test_a_group_that_gained_a_run_judges_what_it_raised(session) -> None:
+    """Runs the raising report never read can show a change."""
+    benchmark, tasks = await _benchmark(session, count=2)
+    group = await _group(session, benchmark, tasks)
+    earlier, _ = await _trial(session, group, tasks[0])
+    await _trial(session, group, tasks[1])
+    analysis = await _analysis(session, group)
+    await _read_by(session, analysis, earlier)
+    issue = await _issue(session, analysis, group)
+
+    staged = await issue_context(
+        session,
+        _who(),
+        _spec(group),
+        previous_analysis_id=None,
+        recommendations=None,
+    )
+
+    assert staged is not None
+    assert [item["id"] for item in staged["suggestions"]] == [f"issue:{issue.issue_id}"]
+
+
+async def test_a_revised_round_judges_what_its_last_revision_raised(session) -> None:
+    """A round keeps its id when its members change, and new members are new runs."""
+    dataset_id, members, _ = await _dataset(session)
+    (_, old_job), (new_trial, _) = await _round(session, members)
+    revised = CompletedRound(
+        dataset_id=dataset_id,
+        config_digest="test-config",
+        round_pool="community",
+        round_number=1,
+        member_trial_ids=[new_trial],
+        membership_digest=DIGEST,
+        completed_at=SEEN,
+        revision=2,
+    )
+    session.add(revised)
+    await session.flush()
+    analysis = Analysis(
+        analysis_id=uuid4(),
+        target_kind=AnalysisTarget.ROUND,
+        round_id=revised.round_id,
+        round_revision=1,
+        producer="run-analysis@0.12.0",
+        submitted_by=OWNER,
+        status=AnalysisStatus.READY,
+        manifest_digest=DIGEST,
+        file_count=1,
+        unpacked_bytes=1,
+        ended_at=SEEN,
+    )
+    session.add(analysis)
+    await session.flush()
+    session.add(
+        AnalysisAttempt(analysis_id=analysis.analysis_id, position=0, job_id=old_job)
+    )
+    issue = ImprovementIssue(
+        dataset_id=dataset_id,
+        origin_analysis_id=analysis.analysis_id,
+        suggestion_id="run:1",
+        suggestion={"id": "run:1", **CHANGE},
+        tasks=[],
+        state=IssueState.OPEN,
+        first_seen_at=SEEN,
+        last_seen_at=SEEN,
+    )
+    session.add(issue)
+    await session.flush()
+
+    staged = await issue_context(
+        session,
+        _who(),
+        AnalysisTargetSpec(kind=AnalysisTarget.ROUND, round_id=revised.round_id),
+        previous_analysis_id=None,
+        recommendations=None,
+    )
+
+    assert staged is not None
+    assert [item["id"] for item in staged["suggestions"]] == [f"issue:{issue.issue_id}"]
 
 
 async def test_a_follow_up_judges_a_suggestion_that_became_an_issue_once(

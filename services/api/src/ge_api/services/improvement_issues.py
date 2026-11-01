@@ -15,12 +15,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.analysis_targets import AnalysisTarget, IssueState
 from ge_api.db.tables import (
     Analysis,
-    AnalysisJob,
+    AnalysisAttempt,
     CompletedRound,
     ImprovementIssue,
     IssueVerdict,
     RunGroup,
     RunGroupJob,
+    Trial,
 )
 from ge_api.schemas import ImprovementIssueRead, IssueVerdictRead
 from ge_api.services.analyses import (
@@ -66,7 +67,8 @@ async def scope_of(
     group_id: UUID | None = None,
     job_ids: Sequence[UUID] = (),
 ) -> IssueScope | None:
-    """The one scope a target's runs sit in; None when they span several or none."""
+    """The one scope a target's runs sit in; None when they span several, or when any
+    chosen job sits in none, since the report then speaks for runs outside it."""
     if round_id is not None:
         dataset = await session.scalar(
             sa.select(CompletedRound.dataset_id).where(
@@ -74,15 +76,28 @@ async def scope_of(
             )
         )
         return IssueScope(dataset_id=dataset) if dataset else None
-    found = sa.select(RunGroup.custom_benchmark_id, RunGroup.dataset_id).distinct()
     if group_id is not None:
-        found = found.where(RunGroup.group_id == group_id)
-    else:
-        found = found.join(
-            RunGroupJob, RunGroupJob.group_id == RunGroup.group_id
-        ).where(RunGroupJob.job_id.in_(job_ids))
-    scopes = (await session.execute(found)).all()
-    return IssueScope(*scopes[0]) if len(scopes) == 1 else None
+        found = await session.execute(
+            sa.select(RunGroup.custom_benchmark_id, RunGroup.dataset_id).where(
+                RunGroup.group_id == group_id
+            )
+        )
+        row = found.one_or_none()
+        return IssueScope(*row) if row else None
+    rows = await session.execute(
+        sa.select(RunGroupJob.job_id, RunGroup.custom_benchmark_id, RunGroup.dataset_id)
+        .join(RunGroup, RunGroup.group_id == RunGroupJob.group_id)
+        .where(RunGroupJob.job_id.in_(job_ids))
+    )
+    scopes: dict[UUID, tuple[UUID | None, UUID | None]] = {
+        job_id: (benchmark, dataset) for job_id, benchmark, dataset in rows
+    }
+    distinct = set(scopes.values())
+    return (
+        IssueScope(*distinct.pop())
+        if len(distinct) == 1 and set(scopes) == set(job_ids)
+        else None
+    )
 
 
 @dataclass(frozen=True)
@@ -251,27 +266,42 @@ def _listed(row: ImprovementIssue, reason: str | None) -> dict[str, Any]:
     }
 
 
-async def _read_same_runs(
-    session: AsyncSession,
-    spec: AnalysisTargetSpec,
-    origins: dict[UUID, Analysis],
-) -> set[UUID]:
-    """The analyses among *origins* that read the runs *spec* reads."""
+async def _target_jobs(session: AsyncSession, spec: AnalysisTargetSpec) -> set[UUID]:
+    """The jobs *spec* reads now, whichever way it names them."""
     if spec.kind is AnalysisTarget.JOBS:
-        return set(
-            await session.scalars(
-                sa.select(AnalysisJob.analysis_id).where(
-                    AnalysisJob.analysis_id.in_(origins),
-                    AnalysisJob.job_id.in_(spec.job_ids),
-                )
-            )
+        return set(spec.job_ids)
+    if spec.kind is AnalysisTarget.RUN_GROUP:
+        found = sa.select(RunGroupJob.job_id).where(
+            RunGroupJob.group_id == spec.group_id
         )
-    return {
-        row.analysis_id
-        for row in origins.values()
-        if (spec.group_id is not None and row.group_id == spec.group_id)
-        or (spec.round_id is not None and row.round_id == spec.round_id)
-    }
+    else:
+        members = sa.select(sa.func.unnest(CompletedRound.member_trial_ids)).where(
+            CompletedRound.round_id == spec.round_id
+        )
+        found = sa.select(Trial.job_id).where(
+            Trial.trial_id.in_(members), Trial.job_id.is_not(None)
+        )
+    return set(await session.scalars(found))
+
+
+async def _read_same_runs(
+    session: AsyncSession, spec: AnalysisTargetSpec, origins: Iterable[UUID]
+) -> set[UUID]:
+    """The analyses among *origins* whose report read every job *spec* reads, so a new
+    job can show a change while the same jobs under another target cannot."""
+    wanted = await _target_jobs(session, spec)
+    read: dict[UUID, set[UUID]] = {}
+    rows = await session.execute(
+        sa.select(AnalysisAttempt.analysis_id, AnalysisAttempt.job_id)
+        .distinct()
+        .where(
+            AnalysisAttempt.analysis_id.in_(origins),
+            AnalysisAttempt.job_id.is_not(None),
+        )
+    )
+    for analysis_id, job_id in rows:
+        read.setdefault(analysis_id, set()).add(job_id)
+    return {found for found, jobs in read.items() if wanted and wanted <= jobs}
 
 
 async def issue_context(
@@ -309,7 +339,7 @@ async def issue_context(
         if row.origin_analysis_id in readable
         and not origins[row.origin_analysis_id].owner_only
     ]
-    same_runs = await _read_same_runs(session, spec, origins)
+    same_runs = await _read_same_runs(session, spec, list(origins))
     judged: list[dict[str, Any]] = []
     held: list[dict[str, Any]] = []
     for row in kept:

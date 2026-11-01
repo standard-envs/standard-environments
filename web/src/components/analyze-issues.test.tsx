@@ -128,3 +128,46 @@ it("lets the replica move a listed issue, and keeps the list while it is revoked
   render(panel());
   expect(await screen.findByRole("heading", { name: "Issues · 1 open, 0 resolved" })).toBeInTheDocument();
 });
+
+it("shows no row of the previous source while another source loads", async () => {
+  serve(wire());
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const shown = (benchmark: string) => <QueryClientProvider client={client}><AnalyzeIssues source={customBenchmarkSource(benchmark)} reports="a1:ready" /></QueryClientProvider>;
+  const view = render(shown(BENCHMARK));
+  await screen.findByRole("heading", { name: "Issues · 1 open, 0 resolved" });
+  vi.stubGlobal("fetch", vi.fn(() => new Promise(() => undefined)));
+
+  view.rerender(shown("33333333-3333-4333-8333-333333333333"));
+
+  await waitFor(() => expect(screen.queryByRole("heading", { name: /^Issues/ })).not.toBeInTheDocument());
+});
+
+it("reads the list once more after a report settles, for issues kept just after it", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    serve();
+    render(panel());
+    await waitFor(() => expect(vi.mocked(fetch)).toHaveBeenCalledTimes(1));
+
+    serve(wire());
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(await screen.findByRole("heading", { name: "Issues · 1 open, 0 resolved" })).toBeInTheDocument();
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    expect(vi.mocked(fetch)).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("shows the API's reason when a dismissal is refused", async () => {
+  serve(wire());
+  render(panel());
+  await userEvent.click(await screen.findByRole("button", { name: "Dismiss" }));
+  await userEvent.type(screen.getByRole("textbox", { name: "Reason for dismissing" }), "Out of scope");
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ detail: "only the analysis's launcher or an admin may dismiss its issue" }, { status: 403 })));
+
+  await userEvent.click(screen.getByRole("button", { name: "Dismiss issue" }));
+
+  expect(await screen.findByRole("alert")).toHaveTextContent("only the analysis's launcher or an admin may dismiss its issue");
+});

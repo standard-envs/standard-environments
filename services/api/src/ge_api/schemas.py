@@ -4898,6 +4898,8 @@ class ImprovementIssueRead(BaseModel):
 class IssueDismissal(BaseModel):
     """Why an issue is being set aside; later analyses are shown this reason."""
 
+    # Review note (Codex, PR 1360): no maximum, since no cap goes in without a measured
+    # reason, and only the launcher of the raising analysis or an admin reaches this.
     reason: str = Field(min_length=1)
 
 

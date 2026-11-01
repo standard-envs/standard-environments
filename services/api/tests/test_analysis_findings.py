@@ -13,6 +13,7 @@ from uuid import UUID, uuid4
 import pytest
 import sqlalchemy as sa
 from test_analyses_api import OWNER, _custom_run_group, _job
+from test_custom_benchmark_rounds_api import _benchmark, _group, _trial
 from test_plugin_results import _stored
 
 from ge_api.analysis_targets import AnalysisStatus, AnalysisTarget, IssueState
@@ -447,6 +448,28 @@ async def test_jobs_outside_any_group_keep_their_attempts_and_raise_no_issue(
         sa.select(sa.func.count()).select_from(AnalysisAttempt)
     )
     assert count == 1
+    assert await _issues(session, analysis) == {}
+
+
+async def test_jobs_partly_outside_a_group_raise_no_issue(
+    session, api_app, tmp_path: Path
+) -> None:
+    """One grouped job does not make a report on other jobs that benchmark's concern."""
+    benchmark, tasks = await _benchmark(session, count=1)
+    group = await _group(session, benchmark, tasks)
+    grouped, _ = await _trial(session, group, tasks[0])
+    loose = await _job(session, OWNER)
+    analysis = await _filed(
+        session, api_app, tmp_path, _report(suggestions=[SUGGESTION])
+    )
+    session.add_all(
+        AnalysisJob(analysis_id=analysis.analysis_id, job_id=job.job_id)
+        for job in (grouped, loose)
+    )
+    await session.commit()
+
+    await _project(session, api_app, analysis)
+
     assert await _issues(session, analysis) == {}
 
 

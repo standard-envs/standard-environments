@@ -72,7 +72,7 @@ holds across a storage read, and a retry skips what is written. Misses, issues, 
 `analyses.findings_at` then land in one transaction, so whoever sets the mark writes them once. A
 report that cannot be projected, for a bad file or a storage error, stays filed and unprojected with
 the error logged, and `ge-ingest analysis-findings-backfill` reads it again. Comparison and refinement
-reports are not projected: they read other analyses. Chosen jobs that sit in no run
+reports are not projected: they read other analyses. Chosen jobs with any job outside a run
 group, or in groups on several benchmarks, keep their attempts and misses and raise no issue.
 `ge-ingest analysis-findings-backfill` projects reports filed earlier, oldest first so a verdict finds
 the issue it names, and lists any it could not read. Production held 94 analyses on 2026-11-01, 13
@@ -84,8 +84,11 @@ ids `issue:<uuid>`, so `ra_check` demands a verdict on each as on any earlier su
 suggestion from an explicit previous analysis that became an issue is judged once, as the issue.
 Task suggestions reach the pages of their task and configuration; run suggestions reach the master
 only when they name one of the run's tasks or the whole run. A `do_not_raise` list carries what
-should not come back, with why: dismissed issues with their reason, and issues raised from these
-same runs, since those runs cannot show a change. A private overlay's run stages nothing.
+should not come back, with why: dismissed issues with their reason, and issues whose raising report
+already read every job the new target reads, since those runs cannot show a change. That compares
+jobs from `analysis_attempts`, so a jobs target over a group's jobs counts as the same runs, and a
+group that gained a job or a round revised to new members does not. A private overlay's run stages
+nothing.
 
 | Analyst verdict | Issue state |
 | --- | --- |
@@ -109,7 +112,9 @@ deleting an analysis that only judged an issue deletes that verdict and leaves t
 The panel sits on the GE Analyze workspace of `BenchmarkAnalyze` for custom benchmarks and public
 datasets, and shows nothing until a scope has issues. It lists state, tasks, the raising run group
 and the verdict trail, with Dismiss asking for a reason, and keeps dismissed issues in a collapsed
-list. The next analysis judges every open and resolved issue on its tasks, so the verdict load grows
+list. A report reads `ready` before the worker keeps its findings, so each change to the reports
+re-reads the list once more after 5 seconds; slower findings appear on the next focus or report
+change. The next analysis judges every open and resolved issue on its tasks, so the verdict load grows
 with a benchmark's issues; no cap is set, since none has been measured as a problem.
 
 ## Shared analysis reads
