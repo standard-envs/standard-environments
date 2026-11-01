@@ -13222,6 +13222,17 @@
             "title": "Revision",
             "type": "integer"
           },
+          "round_number": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Round Number"
+          },
           "state": {
             "title": "State",
             "type": "string"
