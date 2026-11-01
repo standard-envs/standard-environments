@@ -1,0 +1,7 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/no-answer-counts-zero"
+  at: "2026-11-01T15:10:14Z"
+  kind: reread
+  status: pass
+  method: "Read the five no-answer passages (outcome table row, completed-grade results, counted-trial sentence, Docker-lane paragraph, legacy repair) against counted_trial and answered_or_worked in services/api/src/ge_api/services/trial_policy.py; the rest of the note was not re-read."
+  details: "No-answer with agent output tokens counts as a scored 0 on every lane; one with no output tokens stays uncounted."
