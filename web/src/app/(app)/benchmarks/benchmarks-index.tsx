@@ -99,12 +99,6 @@ export function BenchmarksIndex() {
       />
 
       <div className="mx-auto max-w-5xl p-5">
-        <p className="max-w-2xl text-[13px] leading-relaxed text-muted">
-          Every published benchmark. Open one to see its domain and capability breakdown and
-          every task in it; open a task to see what it is comprised of and
-          every run recorded against it.
-        </p>
-
         {startOpen ? (
           <CampaignStart
             key={startFor}

@@ -1,0 +1,14 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/benchmarks-drop-subtitle"
+  at: "2026-11-01T16:32:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because benchmarks-index.tsx changed. Searched both bodies for the removed intro paragraph ('Every published benchmark', 'domain and capability breakdown', 'every task in it', intro/subtitle/lead paragraph): no mention. Neither note was re-read otherwise."
+  details: "The benchmarks index page no longer shows its intro paragraph; nothing either note states changed."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/benchmarks-drop-subtitle"
+  at: "2026-11-01T16:32:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because benchmarks-index.tsx changed. Searched both bodies for the removed intro paragraph ('Every published benchmark', 'domain and capability breakdown', 'every task in it', intro/subtitle/lead paragraph): no mention. Neither note was re-read otherwise."
+  details: "The benchmarks index page no longer shows its intro paragraph; nothing either note states changed."
