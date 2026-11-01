@@ -89,8 +89,9 @@ row in the results table and a `pass_rule` column in `results.csv`.
   metrics.json    each execution's measures; a multi-step trial's come from every step under
                   `steps/<name>/`, with one record per step in `steps`
   previous/       the earlier recommendations.json ra_previous.py fetched, when one was given; in
-                  an app run it also holds the benchmark's issues (ids `issue:<uuid>`) to judge
-                  and a `do_not_raise` list of those dismissed or raised from these same runs
+                  an app run it also holds the benchmark's `known_issues` (ids `issue:<uuid>`),
+                  which the analyst may add to and owes no verdict, and a `do_not_raise` list of
+                  those dismissed or raised from these same runs
   report.tar.gz   the packed report ra_publish.py sends
 ```
 

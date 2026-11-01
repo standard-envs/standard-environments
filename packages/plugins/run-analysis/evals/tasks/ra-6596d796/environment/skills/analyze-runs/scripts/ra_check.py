@@ -60,8 +60,10 @@ def check_loop(
     prior: list[dict[str, Any]],
     wheres: tuple[str, ...] = ra_common.SUGGESTION_WHERE,
     limit: int | None = ra_common.MAX_SUGGESTIONS,
+    known: list[dict[str, Any]] | None = None,
 ) -> list[str]:
-    """Problems with the analysis's suggestions and its verdicts on the earlier ones."""
+    """Problems with the analysis's suggestions and its verdicts: each of *prior* needs one,
+    and a *known* issue may take one."""
     problems: list[str] = []
     suggestions = _suggestions(block)
     if suggestions is None:
@@ -89,12 +91,13 @@ def check_loop(
     if not isinstance(verdicts, list) or not all(isinstance(v, dict) for v in verdicts):
         return [*problems, "verdicts must be a list of objects, one per earlier suggestion"]
     expected = [item["id"] for item in prior]
+    allowed = [*expected, *(item["id"] for item in known or [])]
     given = [verdict.get("id") for verdict in verdicts]
     problems += [f"needs a verdict on earlier suggestion {item}" for item in expected if item not in given]
     problems += [
         f"gives a verdict on {item}, which is not an earlier suggestion for this task"
         for item in given
-        if item not in expected
+        if item not in allowed
     ]
     repeats = Counter(item for item in given if isinstance(item, str))
     problems += [f"verdict on {item} appears more than once" for item in sorted(repeats) if repeats[item] > 1]
@@ -123,14 +126,20 @@ def check_misses(block: dict[str, Any], causes: dict[str, Any]) -> list[str]:
     return problems
 
 
-def check_run_block(text: str, habits: list[ra_common.Habit], prior: list[dict[str, Any]]) -> list[str]:
+def check_run_block(
+    text: str,
+    habits: list[ra_common.Habit],
+    prior: list[dict[str, Any]],
+    known: list[dict[str, Any]] | None = None,
+) -> list[str]:
     """Problems with the master summary's block: each run suggestion cites the recorded habits it
-    merges by id, from enough problems, and each earlier run suggestion gets a verdict."""
+    merges by id, from enough problems, each earlier run suggestion gets a verdict, and a known
+    issue may take one."""
     try:
         block = parse_block(text)
     except ValueError as exc:
         return [str(exc)]
-    problems = check_loop(block, prior, ra_common.RUN_SUGGESTION_WHERE, limit=None)
+    problems = check_loop(block, prior, ra_common.RUN_SUGGESTION_WHERE, limit=None, known=known)
     need = ra_common.RUN_SUGGESTION_PROBLEMS
     rows = {ra_common.habit_id(number): row for number, row in enumerate(habits, start=1)}
     for number, suggestion in enumerate(_suggestions(block) or [], start=1):
@@ -209,6 +218,7 @@ def check_summary(
     *,
     causes: dict[str, Any],
     wheres: tuple[str, ...] = ra_common.TASK_SUGGESTION_WHERE,
+    known: list[dict[str, Any]] | None = None,
 ) -> list[str]:
     """Every problem in one page's summary; an empty list means it is valid."""
     try:
@@ -238,7 +248,7 @@ def check_summary(
     for name in ("what_changed", "improvement"):
         if not isinstance(block.get(name), str):
             problems.append(f"{name} must be a string")
-    problems += check_loop(block, prior, wheres)
+    problems += check_loop(block, prior, wheres, known=known)
     problems += check_misses(block, causes)
     return problems
 
@@ -285,6 +295,7 @@ def check_unit(
     *,
     causes: dict[str, Any],
     wheres: tuple[str, ...],
+    known: list[dict[str, Any]] | None = None,
 ) -> tuple[str, list[str]]:
     """A unit's state (pending, valid or invalid) and its problems, each prefixed by its file;
     pending while any of its files is missing."""
@@ -300,7 +311,8 @@ def check_unit(
     ]
     summary = ra_common.summary_path(index, unit)
     text = (out / summary).read_text(encoding="utf-8")
-    problems += [f"{summary}: {message}" for message in check_summary(text, unit, prior, causes=causes, wheres=wheres)]
+    found = check_summary(text, unit, prior, causes=causes, wheres=wheres, known=known)
+    problems += [f"{summary}: {message}" for message in found]
     return ("invalid" if problems else "valid"), problems
 
 
@@ -312,6 +324,7 @@ def check_all(out: Path, index: dict[str, Any]) -> dict[str, tuple[str, list[str
     causes = ra_common.load_config("miss-causes.toml")
     wheres = ra_common.task_suggestion_where(index)
     prior = ra_common.prior_suggestions(out)
+    known = ra_common.prior_suggestions(out, ra_common.KNOWN_ISSUES)
     return {
         unit_id: check_unit(
             out,
@@ -321,6 +334,7 @@ def check_all(out: Path, index: dict[str, Any]) -> dict[str, tuple[str, list[str
             ra_common.prior_for_page(prior, index, unit),
             causes=causes,
             wheres=wheres,
+            known=ra_common.prior_for_page(known, index, unit),
         )
         for unit_id, unit in ra_common.units(index).items()
     }

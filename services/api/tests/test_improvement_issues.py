@@ -302,15 +302,15 @@ async def test_a_reader_who_did_not_launch_it_cannot_dismiss(
     assert response.status_code == 403
 
 
-async def test_the_next_analysis_is_handed_open_and_resolved_issues_to_judge(
+async def test_the_next_analysis_knows_open_and_resolved_issues_and_owes_no_verdict(
     session,
 ) -> None:
-    """Each goes in the suggestion shape under its own id, so `ra_check` asks a verdict
-    on it as on any earlier suggestion, and a resolved one can reopen."""
+    """Issues are memory the analyst may add to or skip, so none joins the suggestions
+    a run must judge, however many a benchmark holds."""
     group = await _custom_run_group(session, OWNER)
     raised = await _analysis(session, group)
-    still = await _issue(session, raised, group)
-    fixed = await _issue(
+    still_open = await _issue(session, raised, group)
+    resolved = await _issue(
         session, raised, group, state=IssueState.RESOLVED, suggestion_id="run:2"
     )
 
@@ -323,12 +323,11 @@ async def test_the_next_analysis_is_handed_open_and_resolved_issues_to_judge(
     )
 
     assert staged is not None
-    assert {item["id"] for item in staged["suggestions"]} == {
-        f"issue:{still.issue_id}",
-        f"issue:{fixed.issue_id}",
+    assert staged["suggestions"] == []
+    assert {item["id"]: item["state"] for item in staged["known_issues"]} == {
+        f"issue:{still_open.issue_id}": "open",
+        f"issue:{resolved.issue_id}": "resolved",
     }
-    assert staged["suggestions"][0]["change"] == CHANGE["change"]
-    assert staged["do_not_raise"] == []
 
 
 async def test_a_dismissed_issue_is_listed_not_to_raise_with_its_reason(
@@ -386,7 +385,7 @@ async def test_rerunning_a_group_lists_its_own_issues_instead_of_judging_them(
     )
 
     assert staged is not None
-    assert staged["suggestions"] == []
+    assert staged["known_issues"] == []
     assert [item["reason"] for item in staged["do_not_raise"]] == [SAME_RUNS]
 
 
@@ -410,12 +409,12 @@ async def test_a_jobs_analysis_of_a_groups_runs_cannot_judge_what_that_group_rai
     )
 
     assert staged is not None
-    assert staged["suggestions"] == []
+    assert staged["known_issues"] == []
     assert [item["reason"] for item in staged["do_not_raise"]] == [SAME_RUNS]
 
 
-async def test_a_group_that_gained_a_run_judges_what_it_raised(session) -> None:
-    """Runs the raising report never read can show a change."""
+async def test_a_group_that_gained_a_run_knows_what_it_raised(session) -> None:
+    """Runs the raising report never read can show a change, so it is not held back."""
     benchmark, tasks = await _benchmark(session, count=2)
     group = await _group(session, benchmark, tasks)
     earlier, _ = await _trial(session, group, tasks[0])
@@ -433,10 +432,12 @@ async def test_a_group_that_gained_a_run_judges_what_it_raised(session) -> None:
     )
 
     assert staged is not None
-    assert [item["id"] for item in staged["suggestions"]] == [f"issue:{issue.issue_id}"]
+    assert [item["id"] for item in staged["known_issues"]] == [
+        f"issue:{issue.issue_id}"
+    ]
 
 
-async def test_a_revised_round_judges_what_its_last_revision_raised(session) -> None:
+async def test_a_revised_round_knows_what_its_last_revision_raised(session) -> None:
     """A round keeps its id when its members change, and new members are new runs."""
     dataset_id, members, _ = await _dataset(session)
     (_, old_job), (new_trial, _) = await _round(session, members)
@@ -492,16 +493,21 @@ async def test_a_revised_round_judges_what_its_last_revision_raised(session) -> 
     )
 
     assert staged is not None
-    assert [item["id"] for item in staged["suggestions"]] == [f"issue:{issue.issue_id}"]
+    assert [item["id"] for item in staged["known_issues"]] == [
+        f"issue:{issue.issue_id}"
+    ]
 
 
-async def test_a_follow_up_judges_a_suggestion_that_became_an_issue_once(
+async def test_a_follow_up_judges_what_a_person_picked_and_only_knows_the_rest(
     session,
 ) -> None:
-    """The issue replaces the earlier report's copy; one with no issue stays as is."""
+    """The picked report's suggestions stay owed under their own ids, once each, and an
+    issue from any other report is memory beside them."""
     group = await _custom_run_group(session, OWNER)
     raised = await _analysis(session, group)
-    issue = await _issue(session, raised, group)
+    await _issue(session, raised, group)
+    other = await _analysis(session, group)
+    elsewhere = await _issue(session, other, group, suggestion_id="run:7")
     earlier = {
         "schema": 1,
         "suggestions": [{"id": "run:1", **CHANGE}, {"id": "run:9", **CHANGE}],
@@ -518,11 +524,35 @@ async def test_a_follow_up_judges_a_suggestion_that_became_an_issue_once(
     )
 
     assert staged is not None
-    assert [item["id"] for item in staged["suggestions"]] == [
-        f"issue:{issue.issue_id}",
-        "run:9",
+    assert [item["id"] for item in staged["suggestions"]] == ["run:1", "run:9"]
+    assert [item["id"] for item in staged["known_issues"]] == [
+        f"issue:{elsewhere.issue_id}"
     ]
     assert staged["source_analysis_id"] == str(raised.analysis_id)
+
+
+async def test_a_dismissed_issue_leaves_the_report_a_person_picked(session) -> None:
+    """Dismissing outranks picking: the analyst is told why, and owes it nothing."""
+    group = await _custom_run_group(session, OWNER)
+    raised = await _analysis(session, group)
+    await _issue(session, raised, group, state=IssueState.DISMISSED, reason="No")
+    earlier = {
+        "schema": 1,
+        "suggestions": [{"id": "run:1", **CHANGE}, {"id": "run:9", **CHANGE}],
+        "verdicts": [],
+    }
+
+    staged = await issue_context(
+        session,
+        _who(),
+        _spec(await _sibling(session, group)),
+        previous_analysis_id=raised.analysis_id,
+        recommendations=earlier,
+    )
+
+    assert staged is not None
+    assert [item["id"] for item in staged["suggestions"]] == ["run:9"]
+    assert [item["reason"] for item in staged["do_not_raise"]] == ["No"]
 
 
 async def test_only_what_the_launcher_reads_as_themself_is_handed_on(session) -> None:
@@ -550,8 +580,8 @@ async def test_only_what_the_launcher_reads_as_themself_is_handed_on(session) ->
         recommendations=None,
     )
     assert own is not None
-    assert [item["id"].split(":")[0] for item in own["suggestions"]] == ["issue"]
-    assert len(own["suggestions"]) == 1
+    assert [item["id"].split(":")[0] for item in own["known_issues"]] == ["issue"]
+    assert len(own["known_issues"]) == 1
 
 
 async def test_a_target_outside_any_benchmark_is_handed_nothing_new(session) -> None:

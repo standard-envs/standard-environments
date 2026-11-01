@@ -34,6 +34,10 @@ INDEX_NAME = "run.json"
 #: The improve loop: each analysis suggests changes, and the next one judges them.
 RECOMMENDATIONS_NAME = "recommendations.json"
 PREVIOUS_DIR = "previous"
+#: The staged list a person picked, each entry owed one verdict.
+EARLIER_SUGGESTIONS = "suggestions"
+#: The app's staged list of a benchmark's issues: memory, owed nothing.
+KNOWN_ISSUES = "known_issues"
 #: Where a suggested change lands; the task's page shows `task_prompt` ones beside the prompt.
 #: A task analysis suggests changes to its own task. How the agent works is suggested once for
 #: the run by the master summary, from habits several task analyses recorded (2026-10-15).
@@ -201,20 +205,20 @@ def task_suggestion_where(index: dict[str, Any]) -> tuple[str, ...]:
     return SUGGESTION_WHERE if single_task(index) else TASK_SUGGESTION_WHERE
 
 
-def _previous_suggestions(out: Path) -> list[dict[str, Any]]:
-    """The previous analysis's suggestions with an id; empty when none was fetched."""
+def _previous_suggestions(out: Path, key: str) -> list[dict[str, Any]]:
+    """The staged list *key*, keeping items with an id; empty when nothing was fetched."""
     path = out / PREVIOUS_DIR / RECOMMENDATIONS_NAME
     if not path.is_file():
         return []
-    found = json.loads(path.read_text(encoding="utf-8")).get("suggestions", [])
+    found = json.loads(path.read_text(encoding="utf-8")).get(key, [])
     return [item for item in found if isinstance(item, dict) and isinstance(item.get("id"), str)]
 
 
-def prior_suggestions(out: Path) -> dict[str, list[dict[str, Any]]]:
-    """The previous analysis's task suggestions by task name, a shared page's under each of its tasks
+def prior_suggestions(out: Path, key: str = EARLIER_SUGGESTIONS) -> dict[str, list[dict[str, Any]]]:
+    """The staged list *key*'s task entries by task name, a shared page's under each of its tasks
     too; a run suggestion goes to the master."""
     found: dict[str, list[dict[str, Any]]] = {}
-    for item in _previous_suggestions(out):
+    for item in _previous_suggestions(out, key):
         if isinstance(item.get("task"), str) and "tasks" not in item:
             names = [item["task"], *(n for n in item.get("page_tasks", []) if isinstance(n, str))]
             for name in dict.fromkeys(names):
@@ -245,13 +249,13 @@ def page_name(index: dict[str, Any], unit: dict[str, Any]) -> str:
     return ", ".join(index["tasks"][task_id]["name"] for task_id in unit["task_ids"])
 
 
-def prior_run_suggestions(out: Path) -> list[dict[str, Any]]:
-    """The earlier run suggestions this run can judge: those on the whole run, which name no
-    tasks, and those naming one of its tasks; a benchmark's other issues wait for their tasks."""
+def prior_run_suggestions(out: Path, key: str = EARLIER_SUGGESTIONS) -> list[dict[str, Any]]:
+    """The run entries of the staged list *key* this run can speak to: those on the whole run, which
+    name no tasks, and those naming one of its tasks; a benchmark's other issues wait for their tasks."""
     names = {task["name"] for task in load_index(out)["tasks"].values()}
     return [
         item
-        for item in _previous_suggestions(out)
+        for item in _previous_suggestions(out, key)
         if isinstance(item.get("tasks"), list) and (not item["tasks"] or names.intersection(map(str, item["tasks"])))
     ]
 
