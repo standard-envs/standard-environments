@@ -21,6 +21,7 @@ from ge_api.db.tables import (
 )
 from ge_api.services import trial_records
 from ge_api.services.run_outputs import LaneOutputStorage
+from ge_api.services.task_qa_tools import QaTools
 from ge_api.services.trace_metrics import outline_row, trajectory_harness
 from ge_api.services.trial_artifacts import (
     open_run_file_download,
@@ -38,6 +39,7 @@ from ge_api.services.trial_records import (
     trials_missing_records,
     walks,
 )
+from ge_core import file_scrub
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal, Role
 
@@ -416,6 +418,78 @@ async def test_a_long_file_spans_chunks_and_reads_back_whole(
     }
 
 
+async def _recorded_log(session, tmp_path, api_app, log: str) -> TrialRecordFile:
+    """The file row of a finished trial whose `trial.log` is *log*."""
+    trial, job = await _local_trial(session, tmp_path)
+    (Path(job.output_dir) / TRIAL / "trial.log").write_text(log)
+    await session.commit()
+    await save_trial_records(
+        session, trial.trial_id, storage=api_app.state.services.storage
+    )
+    record = await _current(session, trial.trial_id)
+    return (await _files(session, record))["trial.log"]
+
+
+async def test_a_window_from_rows_reads_as_the_file_reader_does(
+    session, users, tmp_path, api_app
+):
+    """Offsets, the file's end and a match across chunks agree with `text_window`."""
+    chunk = TEXT_CHUNK_CHARS
+
+    def lines(size: int) -> str:
+        """*size* characters of an ordinary log, so a window sits at an exact offset."""
+        return ("." * 79 + "\n") * (size // 80) + "." * (size % 80)
+
+    log = lines(chunk - 3) + "Needle" + lines(chunk - 20) + "Straße" + lines(20)
+    file = await _recorded_log(session, tmp_path, api_app, log)
+
+    for args in (
+        {},
+        {"offset": 7},
+        {"offset": chunk - 10},
+        {"offset": chunk},
+        {"offset": len(log) - 24_000},
+        {"offset": len(log) - 24_001},
+        {"offset": len(log)},
+        {"offset": chunk * 3},
+        {"search": "NEEDLE"},
+        {"search": "needle", "offset": chunk - 2},
+        {"search": "STRASSE"},
+        {"search": "STRASSE", "offset": len(log) - 5},
+        {"search": "."},
+        {"search": ".", "offset": chunk + 5},
+        {"search": "absent"},
+    ):
+        served = QaTools.text_window(log, args, {})
+        served.pop("source")
+        same = await recorded_window(session, file, args) == served
+        assert same, args
+
+
+async def test_a_page_of_a_log_touches_no_chunk_before_it(
+    session, users, tmp_path, api_app
+):
+    """A read costs what it returns: joining the file from its start would shift it."""
+    log = "".join(f"line {number}\n" for number in range(40_000))
+    file = await _recorded_log(session, tmp_path, api_app, log)
+    await session.execute(
+        sa.delete(TrialRecordText).where(
+            TrialRecordText.record_id == file.record_id,
+            TrialRecordText.path == file.path,
+            TrialRecordText.position == 0,
+        )
+    )
+
+    offset = TEXT_CHUNK_CHARS * 2 + 5
+    window = await recorded_window(session, file, {"offset": offset})
+    same = window["content"] == log[offset : offset + 24_000]
+    assert same
+    found = await recorded_window(
+        session, file, {"search": "line 39000\n", "offset": offset}
+    )
+    assert found["offset"] == log.index("line 39000\n") - 1000
+
+
 async def test_a_retry_changes_nothing_and_a_regrade_replaces_the_rows(
     session, users, tmp_path, api_app
 ):
@@ -524,6 +598,28 @@ async def test_a_malformed_trajectory_stays_a_file(session, users, tmp_path, api
     files = await _files(session, record)
     assert "steps/review/agent/trajectory.json" not in files
     assert "steps/review/verifier/reward.json" in files
+    steps = await session.scalar(
+        sa.select(sa.func.count())
+        .select_from(TrialStep)
+        .where(TrialStep.record_id == record.record_id)
+    )
+    assert steps == 0
+
+
+async def test_a_trajectory_with_its_agent_after_its_steps_stays_a_file(
+    session, users, tmp_path, api_app
+):
+    """Its steps would be outlined with no agent known, so its readers use the file."""
+    document = json.loads(CODEX_TRACE.read_text())
+    reordered = tmp_path / "reordered.json"
+    reordered.write_text(json.dumps({"steps": document.pop("steps"), **document}))
+    trial, _job = await _local_trial(session, tmp_path, steps={"review": reordered})
+    saved = await save_trial_records(
+        session, trial.trial_id, storage=api_app.state.services.storage
+    )
+    assert saved is not None and saved["state"] == "available"
+    record = await _current(session, trial.trial_id)
+    assert "steps/review/agent/trajectory.json" not in await _files(session, record)
     steps = await session.scalar(
         sa.select(sa.func.count())
         .select_from(TrialStep)
@@ -643,7 +739,7 @@ async def test_rows_scrubbed_under_older_rules_are_not_read(
     reader = Principal(user_id=RUNNER, role=Role.CONTRIBUTOR)
     assert await recorded_file(session, reader, trial.trial_id, path) is not None
 
-    monkeypatch.setattr(trial_records, "SCRUB_VERSION", trial_records.SCRUB_VERSION + 1)
+    monkeypatch.setattr(file_scrub, "SCRUB_VERSION", file_scrub.SCRUB_VERSION + 1)
 
     assert await recorded_file(session, reader, trial.trial_id, path) is None
     assert await trials_missing_records(session, stored_only=True) == [trial.trial_id]

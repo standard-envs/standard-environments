@@ -21,8 +21,8 @@ _STEP_RETRY = RetryPolicy(
 #: A launch is never retried blind: a failed attempt goes through recovery.
 _LAUNCH_RETRY = RetryPolicy(maximum_attempts=1)
 _SHORT = timedelta(minutes=10)
-#: Polls, image waits and in-process builds outlive any one step; every step's
-#: heartbeat, not its timeout, is what notices a dead worker.
+#: Polls, image waits, in-process builds and a run's copies outlive any one step; every
+#: step's heartbeat, not its timeout, is what notices a dead worker.
 #: Batch's 14-day run ceiling plus its 2-day queue wait (cloud.google.com/batch/quotas).
 _LONG = timedelta(days=16)
 #: A lost `wake` costs at most this long (histories from before timerless waits).
@@ -124,7 +124,7 @@ class JobWorkflow:
             )
             phase = state.phase
             if phase is Phase.DONE:
-                await self._step("job_finish", step)
+                await self._step("job_finish", step, long=True)
                 return phase.value
             if phase is Phase.WAIT and state.not_before is not None:
                 if timerless:

@@ -166,6 +166,20 @@ async def test_the_records_refresh_finishes_what_a_copy_left(
     assert f"trial records refresh failed trial={ids[0]}" in caplog.text
 
 
+async def test_a_version_bump_copies_two_trials_at_a_time(monkeypatch):
+    """A bump rewrites every record, so the pass must not burst the database."""
+    from ge_api.services import trial_records
+
+    refresh = AsyncMock()
+    monkeypatch.setattr(trial_records, "refresh_stale", refresh)
+
+    await trial_records.refresh_stale_records(
+        None, storage=None, lane_output_storage=None
+    )
+
+    assert refresh.await_args.kwargs["concurrency"] == 2
+
+
 async def test_the_worker_refresh_survives_a_save_that_closes_its_session(
     session, monkeypatch
 ):

@@ -14,7 +14,6 @@ from typing import Any
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
-from sqlalchemy.dialects.postgresql import aggregate_order_by
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.tables import (
@@ -43,7 +42,7 @@ from ge_api.services.trial_artifacts import (
     open_run_file_download,
     trajectory_parts,
 )
-from ge_api.services.trial_display import SCRUB_VERSION
+from ge_core import file_scrub
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
 
@@ -63,10 +62,14 @@ _WALKED = re.compile(r"|steps|agent|verifier(?:/.+)?")
 _STEP = re.compile(r"steps/([^/]+)(?:/(.*))?")
 #: A trajectory's members kept beside its steps, as Task QA cites them.
 TRAJECTORY_DETAILS = ("agent", "session_id", "final_metrics")
-#: Characters of a log or grading file per row; a write unit, never a limit on a file.
+#: Characters of a log or grading file per row, never a limit on a file. A read finds
+#: its chunks by this size, so a change to it bumps `RECORD_VERSION`.
 TEXT_CHUNK_CHARS = 64 * 1024
 #: Characters written per commit, so no copy holds a transaction or a file open whole.
 BATCH_CHARS = 1024 * 1024
+#: Trials a pass or a backfill copies at once: a version bump rewrites every record, and
+#: a burst took this 2-vCPU Cloud SQL past 87% memory on 2026-10-30. Readers use files.
+COPY_CONCURRENCY = 2
 #: What one text read returns, and how much before a search hit it starts.
 TEXT_WINDOW_CHARS = 24_000
 SEARCH_LEAD_CHARS = 1_000
@@ -171,6 +174,9 @@ def file_rows(
                 if member == "step":
                     yield TrialStep, {**key, **_step_columns(position, value, details)}
                     position += 1
+                elif member == "agent" and position:
+                    # An outline needs the agent, which Harbor writes first: stay a file.
+                    raise ValueError("agent follows the steps")
                 elif member in TRAJECTORY_DETAILS:
                     details[member] = storable(value)
         else:
@@ -342,7 +348,7 @@ async def save_trial_records(
             trial_id=trial_id,
             source_revision=revision,
             extractor_version=RECORD_VERSION,
-            scrub_version=SCRUB_VERSION,
+            scrub_version=file_scrub.SCRUB_VERSION,
         )
     )
     await session.commit()
@@ -383,7 +389,7 @@ async def _record_at(
             TrialRecord.complete,
             TrialRecord.source_revision == revision,
             TrialRecord.extractor_version == RECORD_VERSION,
-            TrialRecord.scrub_version == SCRUB_VERSION,
+            TrialRecord.scrub_version == file_scrub.SCRUB_VERSION,
         )
     )
 
@@ -399,6 +405,9 @@ async def recorded_file(
     record_id = await _record_at(session, trial_id, source_revision(*loaded))
     if record_id is None:
         return None
+    # A copy replaced between this read and its rows costs one failed or empty tool
+    # call, and the next call resolves the new copy; no lock holds a seal or a purge
+    # up for a read, which would trade that for waits on every Task QA file read.
     return await session.get(TrialRecordFile, (record_id, path))
 
 
@@ -440,52 +449,68 @@ async def recorded_outline(
     return [dict(row) for row in rows.mappings()]
 
 
-async def recorded_window(
-    session: AsyncSession, file: TrialRecordFile, args: dict[str, Any]
-) -> dict[str, Any]:
-    """A window of a log or grading file, as a text window reads one; Postgres joins
-    the chunks, so the app holds the window and never the file."""
-    whole = (
-        sa.select(
-            sa.func.string_agg(
-                TrialRecordText.text,
-                aggregate_order_by(sa.literal_column("''"), TrialRecordText.position),
-                type_=sa.Text,
-            ).label("text")
-        )
+async def _first_match(
+    session: AsyncSession, file: TrialRecordFile, query: str, offset: int
+) -> int | None:
+    """Where *query* first sits at or past *offset*, casefolded as `text_window` finds
+    it, read a chunk at a time and keeping enough of the last to span the two."""
+    needle = query.casefold()
+    first = offset // TEXT_CHUNK_CHARS
+    rows = await session.stream(
+        sa.select(TrialRecordText.position, TrialRecordText.text)
         .where(
             TrialRecordText.record_id == file.record_id,
             TrialRecordText.path == file.path,
+            TrialRecordText.position >= first,
         )
-        .subquery()
+        .order_by(TrialRecordText.position)
+        .execution_options(yield_per=BATCH_CHARS // TEXT_CHUNK_CHARS)
     )
+    tail = ""
+    try:
+        async for position, text in rows:
+            skipped = offset % TEXT_CHUNK_CHARS if position == first else 0
+            joined = tail + text[skipped:].casefold()
+            found = joined.find(needle)
+            if found >= 0:
+                return position * TEXT_CHUNK_CHARS + skipped + found - len(tail)
+            tail = joined[max(0, len(joined) - len(needle) + 1) :]
+    finally:
+        await rows.close()
+    return None
+
+
+async def recorded_window(
+    session: AsyncSession, file: TrialRecordFile, args: dict[str, Any]
+) -> dict[str, Any]:
+    """A window of a log or grading file, as `text_window` reads one, from only the
+    chunks it overlaps, which include the character that says whether more follows."""
     offset = max(0, int(args.get("offset", 0)))
     query = args.get("search")
     if query:
-        found = await session.scalar(
-            sa.select(
-                sa.func.strpos(
-                    sa.func.lower(sa.func.substr(whole.c.text, offset + 1)),
-                    str(query).lower(),
-                )
-            )
-        )
-        if not found:
+        found = await _first_match(session, file, str(query), offset)
+        if found is None:
             return {"matches": [], "content": ""}
-        offset = max(0, offset + found - 1 - SEARCH_LEAD_CHARS)
-    content, length = (
-        await session.execute(
-            sa.select(
-                sa.func.substr(whole.c.text, offset + 1, TEXT_WINDOW_CHARS),
-                sa.func.length(whole.c.text),
-            )
+        offset = max(0, found - SEARCH_LEAD_CHARS)
+    chunks = await session.scalars(
+        sa.select(TrialRecordText.text)
+        .where(
+            TrialRecordText.record_id == file.record_id,
+            TrialRecordText.path == file.path,
+            TrialRecordText.position.between(
+                offset // TEXT_CHUNK_CHARS,
+                (offset + TEXT_WINDOW_CHARS) // TEXT_CHUNK_CHARS,
+            ),
         )
-    ).one()
-    end = offset + TEXT_WINDOW_CHARS
+        .order_by(TrialRecordText.position)
+    )
+    read = "".join(chunks)
+    start = offset % TEXT_CHUNK_CHARS
+    end = start + TEXT_WINDOW_CHARS
     return {
-        "content": content or "",
+        "content": read[start:end],
         "offset": offset,
-        "next_offset": end if end < (length or 0) else None,
+        "next_offset": offset + TEXT_WINDOW_CHARS if end < len(read) else None,
     }
 
 
@@ -513,7 +538,10 @@ async def trials_missing_records(
     return await stale_trial_ids(
         session,
         TrialRecord,
-        {"extractor_version": RECORD_VERSION, "scrub_version": SCRUB_VERSION},
+        {
+            "extractor_version": RECORD_VERSION,
+            "scrub_version": file_scrub.SCRUB_VERSION,
+        },
         current=TrialRecord.complete,
         task_ids=task_ids,
         limit=limit,
@@ -543,4 +571,5 @@ async def refresh_stale_records(
         storage=storage,
         lane_output_storage=lane_output_storage,
         original_storage=original_storage,
+        concurrency=COPY_CONCURRENCY,
     )

@@ -252,6 +252,7 @@ from ge_api.services.trial_artifacts import (
     resolve_trial_artifacts,
 )
 from ge_api.services.trial_records import (
+    COPY_CONCURRENCY,
     save_trial_records,
     saved_group_tasks,
     trials_missing_records,
@@ -617,7 +618,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--limit", type=int, default=None, help="Copy at most this many trials."
     )
     records_backfill.add_argument(
-        "--concurrency", type=int, default=8, help="Trials copied at once."
+        "--concurrency",
+        type=int,
+        default=COPY_CONCURRENCY,
+        help="Trials copied at once.",
     )
     records_backfill.add_argument(
         "--dry-run", action="store_true", help="Count trials without copying."

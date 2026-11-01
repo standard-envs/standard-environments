@@ -753,6 +753,7 @@ async def refresh_stale(
     storage: ObjectStorage | None,
     lane_output_storage: LaneOutputStorage | None,
     original_storage: ObjectStorage | None = None,
+    concurrency: int = REFRESH_CONCURRENCY,
 ) -> Counter[str]:
     """One start-up pass of the worker over the trials *find* lists, each saved by
     *saver*; *label* names the pass in its log lines."""
@@ -769,7 +770,7 @@ async def refresh_stale(
         storage=storage,
         lane_output_storage=lane_output_storage,
         original_storage=original_storage,
-        concurrency=REFRESH_CONCURRENCY,
+        concurrency=concurrency,
         report=lambda trial_id, exc: logger.warning(
             "%s refresh failed trial=%s type=%s",
             label,
@@ -869,9 +870,8 @@ async def stale_trial_ids(
 async def trials_missing_metrics(
     session: AsyncSession, *, limit: int | None = None, stored_only: bool = False
 ) -> list[UUID]:
-    """Finished harbor-run trials whose saved metrics are absent, from an older
-    extractor, or bound to a source revision the trial no longer has; with
-    `stored_only`, only trials that have a saved projection."""
+    """Finished harbor-run trials whose saved metrics are absent, stale or from an older
+    extractor; with `stored_only`, only trials that have a saved projection."""
     return await stale_trial_ids(
         session,
         TrialMetricProjection,

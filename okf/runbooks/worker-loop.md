@@ -288,6 +288,8 @@ workflow's last step and after its route release and retry commits (2026-10-17),
 through `save_trial_metrics` and its trial records through `save_trial_records` in one
 session, reading the shipped output as the API does; a failure is logged, never holds
 the ack or cleanup, and leaves the first Analyze view or Task QA read to use the files.
+`job_finish` runs under the long step timeout, so its heartbeat, not a ten-minute limit,
+ends an attempt; a retry skips trials already current and restarts the one in progress.
 A local lane's
 `_ship_local_output` (ticket 457) uploads `LocalHarborRunner.job_dir`,
 `<work_dir>/<job>` (`jobs/<job>` beside `harbor.log`, laid out like a batch phase
@@ -1257,8 +1259,9 @@ left to cold reads and the backfill CLI) through the same saver `trace-metrics-b
 uses (8 at a time); each rewrite's commit projects its own lineage. It also runs one
 `refresh_stale_records` pass per start, finishing trial record copies left unfinished and
 redoing those a regrade or a new `RECORD_VERSION` or `SCRUB_VERSION` moved past (`stored_only`;
-a trial never copied waits for `trial-records-backfill`), 8 at a time. A deploy that bumps
-either version re-copies every recorded trial on the next start.
+a trial never copied waits for `trial-records-backfill`), 2 at a time (`COPY_CONCURRENCY`).
+A deploy that bumps either version re-copies every recorded trial on the next start, and
+readers use the files until each copy is done.
 The migration widens the `trials` UPDATE trigger to watch `agent_name` and
 `artifacts_digest`, and the `job_submissions` one to watch `output_dir`, since tool
 classes and a trace's revision read them. Every `trials` trigger also queues each family

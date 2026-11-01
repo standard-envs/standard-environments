@@ -2483,8 +2483,9 @@ storage alone. Rows hold what a reader of the file is served, scrubbed, so a dig
 is the file's; Postgres cannot hold NUL or an unpaired surrogate, so those read as U+FFFD and `?`.
 The worker copies at the end of a run's workflow in batches of about 1 MiB, each in its own
 transaction, and makes the copy current only once whole, so a reader never sees part of one.
-Readers use a complete copy of the current revision and `SCRUB_VERSION` and otherwise read the
-file, so a new scrub rule never serves text scrubbed under an older one. A trajectory that does not
+Readers use a complete copy of the current revision and `file_scrub.SCRUB_VERSION` and otherwise
+read the file, so a new scrub rule never serves text scrubbed under an older one. A trajectory that
+names its agent after its steps stays a file, since an outline needs the agent as it is written. A trajectory that does not
 parse keeps no rows. When two copies of one trial overlap, the newer replaces the older, which stops
 at its next batch; of two finishing together the first to seal stands. A worker start finishes
 copies left unfinished and redoes ones a regrade or a version moved past;

@@ -76,3 +76,24 @@
   status: pass
   method: "read against the code"
   details: "Read the finish sentence of worker-loop against JobService._save_trial_copies and finish in services/worker/src/ge_worker/service.py after the rename; both saves share the method's one session, a failure is logged and rolled back, and the job is not held. The rest of the note was not re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/trial-records"
+  at: "2026-11-01T14:54:52Z"
+  kind: reread
+  status: pass
+  method: "read against the code"
+  details: "Read the rows sentence of task-qa against recorded_window and _first_match in services/api/src/ge_api/services/trial_records.py, and the finish and start-up sentences of worker-loop against job_workflow.py and COPY_CONCURRENCY. The rest of each note was not re-read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/trial-records"
+  at: "2026-11-01T14:54:52Z"
+  kind: reread
+  status: pass
+  method: "read against the code"
+  details: "Read the rows sentence of task-qa against recorded_window and _first_match in services/api/src/ge_api/services/trial_records.py, and the finish and start-up sentences of worker-loop against job_workflow.py and COPY_CONCURRENCY. The rest of each note was not re-read."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/trial-records"
+  at: "2026-11-01T14:59:55Z"
+  kind: reread
+  status: pass
+  method: "read against the code"
+  details: "Read the trial records paragraph against _record_at, file_rows and write_batch in services/api/src/ge_api/services/trial_records.py and SCRUB_VERSION in packages/ge-core/src/ge_core/file_scrub.py. The rest of the note was not re-read."
