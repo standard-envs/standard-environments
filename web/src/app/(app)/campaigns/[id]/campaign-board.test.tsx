@@ -427,6 +427,24 @@ describe("a filling campaign", () => {
     expect(await screen.findByText("2 tasks pledged.")).toBeInTheDocument();
   });
 
+  it("hides the starter's cancel once another pledge fires it, and rereads what they may do", async () => {
+    const { client, rerender } = renderBoard(filling({ viewerCanEnd: true }), []);
+    expect(await screen.findByRole("button", { name: "Cancel campaign" })).toBeInTheDocument();
+    const read = vi.mocked(campaignsApi.fetchCampaign);
+    const reads = read.mock.calls.length;
+
+    zero.campaign = { ...filling(), status: "open", firedAt: 5 };
+    rerender(
+      <QueryClientProvider client={client}>
+        <CampaignBoard campaignId={ID} duplicateOf={null} />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => expect(read.mock.calls.length).toBeGreaterThan(reads));
+    expect(screen.queryByRole("button", { name: "Cancel campaign" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "End campaign" })).not.toBeInTheDocument();
+  });
+
   it("lets one who may cancel it for everyone after a second click", async () => {
     const end = vi.spyOn(campaignsApi, "endCampaign").mockResolvedValue();
     renderBoard(filling({ viewerCanEnd: true }), []);

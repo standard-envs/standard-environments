@@ -146,6 +146,9 @@ def _log_job_failures(session: Session) -> None:
 @event.listens_for(Session, "after_commit")
 def _wake_after_commit(session: Session) -> None:
     """The row is the outbox: a lost wake costs one dispatcher fallback pass."""
+    # A released savepoint also fires after_commit: the wake waits for the outermost.
+    if session.get_nested_transaction() is not None:
+        return
     if session.info.pop(_WAKE_KEY, False) and _waker is not None:
         run_beside(_waker, "job dispatcher wake")
 

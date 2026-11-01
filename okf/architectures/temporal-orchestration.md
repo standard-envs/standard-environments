@@ -345,7 +345,8 @@ on a job's transaction would stall every dispatcher pass behind it. `_until_next
 first, and a failed signal keeps its value for the next pass. `JobWorkflow._wait` arms its due
 time and then waits on `wake` with no timeout. An `after_commit` listener in
 `ge_api.db.session` still signals the dispatcher when a row is added or changed, so a pass runs
-at once; a lost signal costs one 30 s pass. Histories from before `TIMERLESS_WAITS` replay
+at once; it waits for the outermost commit, since a released savepoint also fires `after_commit`,
+and a lost signal costs one 30 s pass. Histories from before `TIMERLESS_WAITS` replay
 through `_legacy_pause`. Every activity heartbeats, and its heartbeat timeout
 (`GE_WORKER_ACTIVITY_HEARTBEAT_SECONDS`, default 120) is how a dead worker's step moves to
 another process. `services/worker/tests/test_no_per_item_timers.py` lists every timer left in

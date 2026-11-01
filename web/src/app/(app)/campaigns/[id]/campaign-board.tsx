@@ -147,6 +147,11 @@ export function CampaignBoard({
   const paused = !replica || (liveTiles !== undefined && !live);
   const storedTiles = useCampaignTasks(identity.userId, campaignId, !live);
   const liveStatus = liveCampaign && "status" in liveCampaign ? liveCampaign.status : undefined;
+  const storedStatus = stored.data?.status;
+  // Who may end it differs once it fires, and that comes from the stored read, so a fire rereads it.
+  useEffect(() => {
+    if (storedStatus === "filling" && liveStatus === "open") void reread({ cancelRefetch: false });
+  }, [liveStatus, storedStatus, reread]);
   const comparison = useCampaignComparison(identity.userId, campaignId, liveStatus ?? stored.data?.status);
   const tiles = useMemo(() => (live ? liveTiles : (storedTiles.data ?? [])), [live, liveTiles, storedTiles.data]);
   const tilesLoaded = live || storedTiles.data !== undefined;
@@ -191,7 +196,7 @@ export function CampaignBoard({
         title={prettyBenchmarkName({ name: campaign.benchmark, org: campaign.benchmarkOrg })}
         meta={<CampaignStatusChip status={status} />}
         actions={
-          viewerCanEnd && isOpen ? (
+          viewerCanEnd && isOpen && stored.data.status === status ? (
             <EndCampaignAction campaignId={campaignId} filling={filling} onEnded={refresh} />
           ) : undefined
         }
