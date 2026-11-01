@@ -171,7 +171,7 @@ def complete_grade(trial: type[Trial] = Trial) -> sa.ColumnElement[bool]:
 
 def answered_or_worked(trial: type[Trial] = Trial) -> sa.ColumnElement[bool]:
     """Not a no-answer, or one whose agent produced output tokens: an empty answer after
-    real work is the agent's failure and scores 0; one with no output stays uncounted."""
+    real work is the agent's failure and scores 0; one with no output is not counted."""
     return sa.or_(
         trial.harbor_payload[SCORE_REASON_KEY].astext.is_distinct_from(NO_ANSWER),
         sa.func.coalesce(trial.n_output_tokens, 0) > 0,
