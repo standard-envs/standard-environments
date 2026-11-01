@@ -612,6 +612,11 @@ class Scrubber:
         for secret in secrets:
             self.register(secret)
 
+    @classmethod
+    def combine(cls, scrubbers: Iterable[Scrubber]) -> Scrubber:
+        """Rebuild a canonical union with exact matches before every shape pass."""
+        return cls(secret for scrubber in scrubbers for secret in scrubber._secrets)
+
     def register(self, secret: str) -> None:
         """Add a secret, refusing anything unsafe to mask."""
         require_credential_shape(secret)

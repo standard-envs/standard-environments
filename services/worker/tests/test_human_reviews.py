@@ -1,0 +1,490 @@
+"""Optional review preparation follows completed jobs and repairs bounded cohorts."""
+
+import logging
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
+from functools import partial
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+from uuid import uuid4
+
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import async_sessionmaker
+
+from ge_api.db.tables import (
+    CustomBenchmark,
+    JobSubmission,
+    RunGroup,
+    RunGroupAttemptExecution,
+    RunGroupAttemptSlot,
+    RunGroupJob,
+    RunGroupSampleOrdinal,
+    RunGroupTarget,
+    RunGroupTask,
+    Task,
+)
+from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
+from ge_api.db.tables.human_reviews import HumanReviewCollection
+from ge_api.services.human_review_artifacts import POLICY_VERSION as POLICY
+from ge_api.services.human_review_bindings import review_binding
+from ge_core.ports.runner import RunStatus
+from ge_worker import human_reviews
+from ge_worker.schedules import housekeeping
+from ge_worker.service import JobService
+from ge_worker.settings import WorkerSettings
+
+OWNER = "dev-contributor"
+DIGEST = "sha256:" + "a" * 64
+METADATA = {
+    "metadata": {
+        "human_review": {
+            "version": 1,
+            "method": "n_way_preference",
+            "group_by": "task_version",
+            "candidates": "selected_trials",
+            "min_candidates": 2,
+            "reveal": "after_selection",
+            "artifact_root": "/logs/artifacts/revision",
+            "original": "before.html",
+            "revised": "after.html",
+            "changes": "changes.json",
+            "provenance": "evidence.json",
+            "completion": "done.json",
+            "completion_field": "state",
+            "completion_values": ["finished"],
+        }
+    }
+}
+
+
+async def _group(session, *, age=0, deployment="reviews", declared=True, states=()):
+    """Write inert group membership without launching a runner or fabricating output."""
+    key = uuid4().hex
+    task = Task(
+        org="review-worker",
+        name=key,
+        digest="sha256:" + key * 2,
+        contributor_id=OWNER,
+        title="Synthetic worker selection",
+        domain="testing",
+    )
+    benchmark = CustomBenchmark(
+        owner_id=OWNER,
+        name=key,
+        domain_keys=["software_computing"],
+        capability_keys=["coding_software_maintenance"],
+        taxonomy_version="v1",
+    )
+    session.add_all([task, benchmark])
+    await session.flush()
+    snapshot = review_binding(METADATA, task.digest).snapshot
+    created = datetime.now(UTC) - timedelta(minutes=age)
+    group = RunGroup(
+        group_id=uuid4(),
+        custom_benchmark_id=benchmark.benchmark_id,
+        dataset_manifest_digest=DIGEST,
+        task_set_digest=DIGEST,
+        request_digest=DIGEST,
+        idempotency_key=key,
+        submitted_by=OWNER,
+        n_attempts=1,
+        selected_task_count=1,
+        target_count=2,
+        planned_trial_count=2,
+        retry_max_retries=0,
+        retry_spend_ceiling_usd=0,
+        environment="docker",
+        created_at=created,
+    )
+    job = JobSubmission(
+        job_id=uuid4(),
+        task_id=task.task_id,
+        kind="harbor_run",
+        status=RunStatus.SUCCEEDED,
+        deployment=deployment,
+        harbor_job_config={},
+    )
+    session.add_all([group, job])
+    await session.flush()
+    session.add(
+        RunGroupTask(
+            group_id=group.group_id,
+            ordinal=0,
+            task_id=task.task_id,
+            task_digest=task.digest,
+            archive_digest=DIGEST,
+            review_snapshot=snapshot if declared else None,
+        )
+    )
+    await session.flush()
+    session.add(
+        RunGroupJob(group_id=group.group_id, task_id=task.task_id, job_id=job.job_id)
+    )
+    for policy, state in states:
+        session.add(
+            HumanReviewCollection(
+                collection_id=uuid4(),
+                group_id=group.group_id,
+                task_id=task.task_id,
+                task_digest=task.digest,
+                contract_digest=snapshot["digest"],
+                contract_snapshot=snapshot["contract"],
+                membership_digest=DIGEST,
+                renderer_policy_version=policy,
+                state=state,
+                intended_count=2,
+                coverage=[],
+                updated_at=created,
+            )
+        )
+    await session.commit()
+    return group, task, job
+
+
+def _sessions(session):
+    """Share the fixture's rollback boundary across production-shaped sessions."""
+    return async_sessionmaker(
+        bind=session.bind,
+        expire_on_commit=False,
+        join_transaction_mode="create_savepoint",
+    )
+
+
+async def test_preparation_keeps_the_submitters_own_role(session, users, monkeypatch):
+    """An operator's launch of someone else's benchmark must still be prepared."""
+    group, _, _ = await _group(session)
+    group.submitted_by = "dev-admin"
+    await session.commit()
+    prepare = AsyncMock(return_value=SimpleNamespace(state="ready"))
+    monkeypatch.setattr(human_reviews, "prepare_human_review", prepare)
+    await human_reviews.prepare_reviews(
+        _sessions(session), object(), object(), deployment="reviews"
+    )
+    assert prepare.await_args.args[1].is_admin
+
+
+async def test_review_helper_forwards_the_protected_evidence_store(
+    session, users, monkeypatch
+):
+    """Retained CLI originals stay readable now that only the worker prepares."""
+    await _group(session)
+    evidence = object()
+    prepare = AsyncMock(return_value=SimpleNamespace(state="ready"))
+    monkeypatch.setattr(human_reviews, "prepare_human_review", prepare)
+    await human_reviews.prepare_reviews(
+        _sessions(session),
+        object(),
+        object(),
+        original_storage=evidence,
+        deployment="reviews",
+    )
+    assert prepare.await_args.kwargs["original_storage"] is evidence
+
+
+async def test_review_service_forwards_its_existing_secret_store(monkeypatch):
+    """Automatic preparation receives the same store already owned by the worker."""
+    secrets = object()
+    evidence = object()
+    job_id = uuid4()
+    worker = SimpleNamespace(
+        _sessionmaker=object(),
+        _services=SimpleNamespace(storage=object(), secrets=secrets),
+        _lane_output_storage=object(),
+        evidence_storage=evidence,
+        deployment="reviews",
+    )
+    prepare = AsyncMock(return_value=1)
+    monkeypatch.setattr(human_reviews, "prepare_reviews", prepare)
+    assert await JobService.prepare_human_reviews(worker, job_id=job_id) == 1
+    prepare.assert_awaited_once()
+    assert prepare.await_args.kwargs.get("secrets") is secrets
+    assert prepare.await_args.kwargs["job_id"] == job_id
+    assert prepare.await_args.kwargs["original_storage"] is evidence
+
+
+async def test_review_helper_forwards_its_secret_store(session, users, monkeypatch):
+    """Each selected task receives the supplied store for credential scrub context."""
+    group, task, _ = await _group(session)
+    secrets = object()
+    prepare = AsyncMock(return_value=SimpleNamespace(state="ready"))
+    monkeypatch.setattr(human_reviews, "prepare_human_review", prepare)
+    assert (
+        await human_reviews.prepare_reviews(
+            _sessions(session),
+            object(),
+            object(),
+            deployment="reviews",
+            secrets=secrets,
+        )
+        == 1
+    )
+    prepare.assert_awaited_once()
+    assert prepare.await_args.args[2:4] == (group.group_id, task.task_id)
+    assert prepare.await_args.kwargs.get("secrets") is secrets
+
+
+async def test_finish_event_prepares_only_the_finished_jobs_declared_group(
+    session, users, monkeypatch
+):
+    """A finish event cannot prepare unrelated jobs or undeclared task groups."""
+    selected = await _group(session)
+    await _group(session)
+    prepare = AsyncMock(return_value=SimpleNamespace(state="ready"))
+    monkeypatch.setattr(human_reviews, "prepare_human_review", prepare)
+    count = await human_reviews.prepare_reviews(
+        _sessions(session),
+        object(),
+        object(),
+        deployment="reviews",
+        job_id=selected[2].job_id,
+    )
+    assert count == 1
+    assert prepare.await_count == 1
+    args = prepare.await_args.args
+    assert args[1].user_id == OWNER
+    assert args[2:4] == (selected[0].group_id, selected[1].task_id)
+
+
+async def test_retry_event_recovers_only_its_insufficient_task(
+    session, users, monkeypatch
+):
+    """Only a replacement execution event revisits a terminal insufficient cohort."""
+    group, task, original = await _group(
+        session, states=[(POLICY, "insufficient_eligible_outputs")]
+    )
+    _, sibling, _ = await _group(session)
+    snapshot = review_binding(METADATA, sibling.digest).snapshot
+    session.add(
+        RunGroupTask(
+            group_id=group.group_id,
+            ordinal=1,
+            task_id=sibling.task_id,
+            task_digest=sibling.digest,
+            archive_digest=DIGEST,
+            review_snapshot=snapshot,
+        )
+    )
+    await session.flush()
+    session.add(
+        HumanReviewCollection(
+            collection_id=uuid4(),
+            group_id=group.group_id,
+            task_id=sibling.task_id,
+            task_digest=sibling.digest,
+            contract_digest=snapshot["digest"],
+            contract_snapshot=snapshot["contract"],
+            membership_digest=DIGEST,
+            renderer_policy_version=POLICY,
+            state="insufficient_eligible_outputs",
+            intended_count=2,
+            coverage=[],
+        )
+    )
+    session.add_all(
+        [
+            RunGroupTarget(group_id=group.group_id, ordinal=0, harness="nop"),
+            RunGroupSampleOrdinal(
+                group_id=group.group_id, sample_ordinal=0, n_attempts=1
+            ),
+        ]
+    )
+    await session.flush()
+    slot = RunGroupAttemptSlot(
+        slot_id=uuid4(),
+        group_id=group.group_id,
+        task_id=task.task_id,
+        target_ordinal=0,
+        sample_ordinal=0,
+    )
+    replacement = JobSubmission(
+        job_id=uuid4(),
+        task_id=task.task_id,
+        kind="harbor_run",
+        status=RunStatus.SUCCEEDED,
+        deployment="reviews",
+        harbor_job_config={},
+    )
+    session.add_all([slot, replacement])
+    await session.flush()
+    session.add(
+        RunGroupAttemptExecution(
+            slot_id=slot.slot_id,
+            attempt_number=0,
+            group_id=group.group_id,
+            task_id=task.task_id,
+            job_id=original.job_id,
+        )
+    )
+    await session.flush()
+    session.add(
+        RunGroupAttemptExecution(
+            slot_id=slot.slot_id,
+            attempt_number=1,
+            group_id=group.group_id,
+            task_id=task.task_id,
+            job_id=replacement.job_id,
+            predecessor_attempt_number=0,
+            predecessor_job_id=original.job_id,
+        )
+    )
+    await session.commit()
+    prepare = AsyncMock(return_value=SimpleNamespace(state="ready"))
+    monkeypatch.setattr(human_reviews, "prepare_human_review", prepare)
+    await human_reviews.prepare_reviews(
+        _sessions(session),
+        object(),
+        object(),
+        deployment="reviews",
+        job_id=replacement.job_id,
+    )
+    assert [call.args[2:4] for call in prepare.await_args_list] == [
+        (group.group_id, task.task_id)
+    ]
+    prepare.reset_mock()
+    await human_reviews.prepare_reviews(
+        _sessions(session), object(), object(), deployment="reviews"
+    )
+    assert (group.group_id, task.task_id) not in [
+        call.args[2:4] for call in prepare.await_args_list
+    ]
+    assert (group.group_id, sibling.task_id) not in [
+        call.args[2:4] for call in prepare.await_args_list
+    ]
+
+
+async def test_repair_rotates_past_a_full_batch_of_revoked_edit_grants(
+    session, users, caplog
+):
+    """Permanent authorization failures cannot starve a later authorized pair."""
+    blocked = [await _group(session, age=100) for _ in range(25)]
+    for group, _, _ in blocked:
+        benchmark = await session.get(CustomBenchmark, group.custom_benchmark_id)
+        benchmark.owner_id = "dev-reviewer"
+        session.add(
+            CustomBenchmarkShare(
+                benchmark_id=benchmark.benchmark_id,
+                user_id=OWNER,
+                granted_by="dev-reviewer",
+                can_edit=False,
+            )
+        )
+    healthy, task, _ = await _group(session, age=10)
+    await session.commit()
+    sessions = _sessions(session)
+    with caplog.at_level(logging.WARNING):
+        assert (
+            await human_reviews.prepare_reviews(
+                sessions, object(), object(), deployment="reviews"
+            )
+            == 0
+        )
+        assert (
+            await session.scalar(
+                sa.select(sa.func.count()).select_from(HumanReviewCollection)
+            )
+            == 0
+        )
+        assert caplog.text.count("HumanReviewReadOnly") == 25
+        assert (
+            await human_reviews.prepare_reviews(
+                sessions, object(), object(), deployment="reviews"
+            )
+            == 0
+        )
+    collections = list(await session.scalars(sa.select(HumanReviewCollection)))
+    assert [(row.group_id, row.task_id, row.state) for row in collections] == [
+        (healthy.group_id, task.task_id, "collecting_runs")
+    ]
+
+
+async def test_finish_survives_review_selection_failure(monkeypatch, caplog):
+    """Unavailable optional review queries cannot turn a finished run into failure."""
+    job_id = uuid4()
+    session = AsyncMock()
+    session.get.return_value = SimpleNamespace(
+        workflow_run_id="finished-run", status=RunStatus.SUCCEEDED
+    )
+
+    @asynccontextmanager
+    async def owned(*_args):
+        """Yield an already terminal run to the real finish method."""
+        yield session
+
+    worker = SimpleNamespace(
+        _owned_session=owned,
+        _release_gateway_route=AsyncMock(),
+        _save_trial_metrics=AsyncMock(),
+        _sessionmaker=object(),
+        _services=SimpleNamespace(storage=object(), secrets=object()),
+        _lane_output_storage=object(),
+        evidence_storage=None,
+        deployment="reviews",
+    )
+    worker.prepare_human_reviews = partial(JobService.prepare_human_reviews, worker)
+    prepare = AsyncMock(side_effect=RuntimeError("database unavailable"))
+    monkeypatch.setattr(human_reviews, "prepare_reviews", prepare)
+    with caplog.at_level(logging.WARNING):
+        await JobService.finish(worker, job_id, "finished-run")
+    assert session.commit.await_count == 2
+    worker._save_trial_metrics.assert_awaited_once_with(job_id)
+    prepare.assert_awaited_once()
+    assert "RuntimeError" in caplog.text
+    assert session.get.return_value.status is RunStatus.SUCCEEDED
+
+
+def test_one_batched_repair_schedule():
+    """The repair timer is one deployment sweep, independent of group cardinality."""
+    rows = [
+        row
+        for row in housekeeping(WorkerSettings(_env_file=None))
+        if row.method == "prepare_human_reviews"
+    ]
+    assert len(rows) == 1
+    assert rows[0].schedule_id == "human-review-repair"
+    assert rows[0].every == timedelta(minutes=1)
+
+
+async def test_ready_collection_skips_repair_and_finish_events(
+    session, users, monkeypatch
+):
+    """A frozen comparison is never prepared again by either trigger."""
+    _, _, job = await _group(session, age=10, states=[(POLICY, "ready")])
+    prepare = AsyncMock(return_value=SimpleNamespace(state="ready"))
+    monkeypatch.setattr(human_reviews, "prepare_human_review", prepare)
+    for options in ({}, {"job_id": job.job_id}):
+        count = await human_reviews.prepare_reviews(
+            _sessions(session), object(), object(), deployment="reviews", **options
+        )
+        assert count == 0
+    prepare.assert_not_awaited()
+
+
+async def test_repair_is_bounded_oldest_first(session, users, monkeypatch):
+    """Ready and foreign rows stay out, and one failure does not stop the batch."""
+    oldest = await _group(session, age=50, states=[(POLICY, "collecting_runs")])
+    waiting = await _group(session, age=40, states=[(POLICY, "waiting_for_artifacts")])
+    later = await _group(session, age=10)
+    await _group(session, age=100, declared=False)
+    await _group(session, age=100, deployment="another-worker")
+    await _group(session, age=100, states=[(POLICY, "ready")])
+    prepare = AsyncMock(
+        side_effect=[RuntimeError("unavailable CAS"), SimpleNamespace(state="ready")]
+    )
+    monkeypatch.setattr(human_reviews, "prepare_human_review", prepare)
+    assert (
+        await human_reviews.prepare_reviews(
+            _sessions(session), object(), object(), deployment="reviews", limit=2
+        )
+        == 1
+    )
+    assert [call.args[2] for call in prepare.await_args_list] == [
+        oldest[0].group_id,
+        waiting[0].group_id,
+    ]
+    assert later[0].group_id not in [call.args[2] for call in prepare.await_args_list]
+    prepare.reset_mock(side_effect=True)
+    prepare.return_value = SimpleNamespace(state="collecting_runs")
+    await human_reviews.prepare_reviews(
+        _sessions(session), object(), object(), deployment="reviews", limit=2
+    )
+    assert prepare.await_args_list[0].args[2] == later[0].group_id

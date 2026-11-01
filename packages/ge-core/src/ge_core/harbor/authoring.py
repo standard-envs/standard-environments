@@ -8,6 +8,8 @@ import tomlkit
 from harbor.models.task.config import TaskConfig
 from pydantic import ValidationError
 
+from ge_core.human_review import validate_human_review_metadata
+
 
 class AuthoringCompileError(ValueError):
     pass
@@ -46,6 +48,7 @@ def _parent(root: Any, path: tuple[str | int, ...]) -> tuple[Any, str | int]:
 def compile_task_toml(
     source: str, operations: list[ConfigOperation]
 ) -> ConfigCompileResult:
+    """Apply typed edits and validate Harbor plus recognized GE review metadata."""
     try:
         doc = tomlkit.parse(source)
     except tomlkit.exceptions.ParseError as exc:
@@ -77,6 +80,12 @@ def compile_task_toml(
             f"{'.'.join(map(str, item['loc']))}: {item['msg']}" for item in exc.errors()
         )
         raise AuthoringCompileError(f"task.toml fails Harbor schema: {errors}") from exc
+    try:
+        validate_human_review_metadata(raw, allow_unresolved_review_defaults=True)
+    except ValueError as exc:
+        raise AuthoringCompileError(
+            f"task.toml fails human review contract: {exc}"
+        ) from exc
     rendered = tomlkit.dumps(doc)
     tomllib.loads(rendered)
     return ConfigCompileResult(raw, rendered, rendered != source)

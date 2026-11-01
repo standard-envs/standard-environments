@@ -88,6 +88,10 @@ from ge_api.services.group_trial_outcomes import (
     regraded_no_answers,
     void_trials_by_job,
 )
+from ge_api.services.human_review_bindings import (
+    executed_review_snapshot,
+    launch_review_bindings,
+)
 from ge_api.services.jobs import DraftRunSubject, judge_selectors_for_jobs
 from ge_api.services.retained_metrics import (
     combine_trial_summaries,
@@ -147,6 +151,7 @@ from ge_core.harbor.trajectory_metrics import (
     metric_number,
     with_recorded_job_cost,
 )
+from ge_core.human_review import MachineResultRole
 from ge_core.layer_manifest import LayerEntry
 from ge_core.models.credential import CredentialRole
 from ge_core.models.load_settings import configuration_settings
@@ -218,6 +223,8 @@ class SelectedTask:
     task: Task
     #: The caller's draft revision that runs in this member's slot, if any.
     draft: DraftRunSubject | None = None
+    review_snapshot: dict[str, Any] | None = None
+    machine_result_role: MachineResultRole = "task_score"
 
     @property
     def ran(self) -> Task | DraftRunSubject:
@@ -991,6 +998,7 @@ async def prepare_run_group(
     principal: Principal,
     body: RunGroupSubmitRequest,
 ) -> PreparedRunGroup:
+    """Freeze selected launch inputs and review contracts for one idempotent group."""
     digest = request_intent_digest(body)
     scope = json.dumps(
         ["run-group", principal.user_id, body.idempotency_key], separators=(",", ":")
@@ -1020,9 +1028,25 @@ async def prepare_run_group(
         )
 
     selection = await select_tasks(session, principal, body)
+    review_bindings = await launch_review_bindings(
+        session, body.custom_benchmark_id, [row.task for row in selection.tasks]
+    )
+    selected = tuple(
+        replace(
+            row,
+            review_snapshot=review_bindings[row.task.task_id].snapshot,
+            machine_result_role=review_bindings[row.task.task_id].machine_result_role,
+        )
+        for row in selection.tasks
+    )
+    if body.run.n_attempts != 1 and any(row.review_snapshot for row in selected):
+        raise RunGroupRefused(
+            "human preference runs use one attempt per model; "
+            "create a new group after revisions"
+        )
     return PreparedRunGroup(
         group_id=uuid4(),
-        tasks=selection.tasks,
+        tasks=selected,
         source_digest=selection.source_digest,
         request_digest=digest,
         replayed=False,
@@ -1211,6 +1235,10 @@ async def finalize_run_group(
                 task_id=row.task.task_id,
                 task_digest=row.task.digest,
                 archive_digest=row.task.archive_digest,
+                review_snapshot=executed_review_snapshot(
+                    row.review_snapshot, row.ran.digest
+                ),
+                machine_result_role=row.machine_result_role,
             )
             for row in prepared.tasks
         ]

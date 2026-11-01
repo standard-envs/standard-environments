@@ -83,6 +83,7 @@ from ge_core.harbor.image_sources import ImageReferenceBudgetError, ImageSourceE
 from ge_core.harbor.scaffold import instruction_has_canary
 from ge_core.harbor.task_compose import validate_task_compose
 from ge_core.harbor.task_instruction import ROOT_INSTRUCTION, has_required_instruction
+from ge_core.human_review import ReviewSettings, validate_human_review_metadata
 from ge_core.layer_manifest import CONTENT_TYPE, LayerEntry
 from ge_core.models.task import TaskProvenance
 from ge_core.ports.identity import Principal
@@ -325,6 +326,7 @@ class BundleMetadata:
     runtime_image_policy: str | None = None
     runtime_image_references: list[str] = field(default_factory=list)
     runtime_index_revision: int = RUNTIME_INDEX_REVISION
+    review_metadata: dict[str, Any] = field(default_factory=dict)
     declared_limits: DeclaredLimits = field(default_factory=DeclaredLimits)
 
     # --- gate inputs, answered from the bundle alone ----------------------
@@ -342,6 +344,8 @@ def parse_bundle(
     *,
     dataset: dict[str, object] | None = None,
     dataset_id: str | None = None,
+    review: ReviewSettings | None = None,
+    allow_unresolved_review_defaults: bool = False,
 ) -> BundleMetadata:
     """Read promoted metadata while tolerating Harbor's optional-key variations."""
     task_toml = root / "task.toml"
@@ -362,6 +366,15 @@ def parse_bundle(
     org, _, name = qualified.partition("/")
 
     metadata = raw.get("metadata") or {}
+    try:
+        validate_human_review_metadata(
+            raw,
+            review,
+            allow_unresolved_review_defaults=allow_unresolved_review_defaults,
+        )
+    except ValueError as exc:
+        raise BundleError(f"invalid human review declaration: {exc}") from exc
+    review_metadata = _review_metadata(metadata)
     profile = raw.get(PROFILE_TABLE) or {}
     environment = raw.get("environment") or {}
 
@@ -423,11 +436,29 @@ def parse_bundle(
         runtime_has_explicit_steps=runtime.has_explicit_steps,
         runtime_image_references=list(runtime.image_references),
         runtime_image_policy=runtime.image_policy,
+        review_metadata=review_metadata,
         declared_limits=runtime.declared_limits,
         canary_present=canary_present,
         schema_valid=not errors,
         schema_errors=errors,
     )
+
+
+def _review_metadata(metadata: Mapping[str, Any]) -> dict[str, Any]:
+    """Keep recognized task-owned review settings for capability queries."""
+    selected: dict[str, Any] = {}
+    if "human_review" in metadata:
+        selected["human_review"] = metadata["human_review"]
+    ge = metadata.get("ge")
+    if isinstance(ge, dict):
+        flags = {
+            key: ge[key]
+            for key in ("human_review_enabled", "machine_result_role")
+            if key in ge
+        }
+        if flags:
+            selected["ge"] = flags
+    return {"metadata": selected} if selected else {}
 
 
 def metadata_case_key(metadata: Mapping[str, Any]) -> str | None:
@@ -595,7 +626,11 @@ async def prepare_bundle(
 
 
 async def prepare_stored_bundle(
-    storage: ObjectStorage, manifest_digest: str, *, unpacked_bytes: int
+    storage: ObjectStorage,
+    manifest_digest: str,
+    *,
+    unpacked_bytes: int,
+    review: ReviewSettings | None = None,
 ) -> PreparedBundle:
     """Parse and hash a bundle already stored as a layer manifest, reading only
     `PARSE_FILES` (and the Dockerfiles its compose names) into memory."""
@@ -603,7 +638,7 @@ async def prepare_stored_bundle(
 
     try:
         async with parse_view(storage, manifest_digest) as opened:
-            metadata = parse_bundle(opened.root)
+            metadata = parse_bundle(opened.root, review=review)
             digest = harbor_content_digest(opened.root)
     except ImageReferenceBudgetError as exc:
         raise BundleError(f"invalid task image source: {exc}") from exc
@@ -677,6 +712,7 @@ async def index_prepared_bundle(
 
     existing = await session.scalar(sa.select(Task).where(Task.digest == digest))
     if existing is not None:
+        existing.review_metadata = metadata.review_metadata
         existing.runtime_verifier_environment_mode = (
             metadata.runtime_verifier_environment_mode
         )
@@ -756,6 +792,7 @@ async def index_prepared_bundle(
         category=taxonomy.category,
         difficulty=metadata.difficulty,
         case_key=metadata.case_key,
+        review_metadata=metadata.review_metadata,
         tags=metadata.tags,
         profile_version=metadata.profile_version,
         task_format_version=metadata.task_format_version,

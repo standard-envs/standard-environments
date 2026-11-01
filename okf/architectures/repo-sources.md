@@ -72,4 +72,12 @@ Every read also asks GitHub whether the owner still has access. Connect stores t
 
 `ge.toml` v1 (`ge_core/repo_manifest.py`) declares `schema = 1`, `[generate]` (command and output folder), `[pipeline]` (the command that prints the pipeline digest), `[[images]]` (name, Dockerfile, context), `[[arms]]` (name, light or heavy), `[gate]` (`evidence`, the file in each task folder holding its local gate result, `gate.json` when absent) and `[prompts]` (`skills` and `files`, what the Prompts tab lists, and `mirrors`, folders baked with a copy of each skill that a prompt pull request writes too; `okf/architectures/prompt-workspaces.md`) and `[scan]` (`allow`, globs against a task folder's files that the owner checked, as `ge push --allow`; nothing when absent). Every path is relative inside the repository. Keys v1 does not name are ignored, so a newer manifest still reads here. The fields are to be checked against the code-review repository once its split lands. Settings → Repositories gives each eval set a row of its own under the repository's name: a missing manifest reads "no ge.toml: evals/ is read", since an import then looks in `evals`, a found or invalid one names its path under the status when it is away from the source's path, and the Evals column shows that set's newest import and its own Import evals.
 
+## Human-review support count
+
+An import response includes `human_review_task_count`, calculated from task rows
+whose effective review snapshot was captured during that import. The Repositories
+page shows this count as supported tasks. It reports the saved import capability;
+it does not re-read the repository manifest when the page loads. The import and
+launch binding is described in [repository imports](repo-imports.md).
+
 Harness source imports reuse connected repositories through `POST /harnesses/imports`; they create private immutable source archives rather than task imports. A single bounded commit archive replaces per-blob downloads, with its file set, sizes and executable modes verified against the commit tree. Saved source reads reauthorize repository access, and disconnecting a source leaves its harness version metadata but refuses its content (`harness-library.md`).

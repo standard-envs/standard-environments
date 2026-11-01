@@ -47,6 +47,7 @@ from ge_api.services.custom_benchmarks import (
     replace_owned_tasks,
     require_live,
 )
+from ge_api.services.human_review_bindings import review_binding
 from ge_api.services.owner_trust import TrustRefused, trust_task
 from ge_api.services.repo_blobs import CopiedBlob, copy_blob, kept_blobs, record_blob
 from ge_api.services.repo_sources import (
@@ -73,6 +74,7 @@ from ge_core.github_app import (
     GithubRepositoryUnavailable,
     TreeEntry,
 )
+from ge_core.human_review import ReviewSettings
 from ge_core.layer_manifest import (
     LayerEntry,
     decode_layer_manifest,
@@ -284,15 +286,17 @@ async def start_import(
     # Trust was judged on one gate file and the credential check on one allow list, so
     # a reused row must have been read with both.
     earlier = {
-        (row.path, row.tree_sha): row
-        for row in await session.scalars(
-            sa.select(RepoImportTask)
+        (row.path, row.tree_sha): (row, task)
+        for row, task in await session.execute(
+            sa.select(RepoImportTask, Task)
             .join(RepoImport, RepoImport.import_id == RepoImportTask.import_id)
+            .join(Task, Task.task_id == RepoImportTask.task_id)
             .where(
                 RepoImport.source_id == source.source_id,
                 RepoImport.gate_evidence == evidence,
                 RepoImport.allow_globs == allow,
                 RepoImportTask.state == "done",
+                Task.review_metadata.is_not(None),
             )
             .order_by(RepoImport.created_at)
         )
@@ -304,6 +308,10 @@ async def start_import(
         # The clock, not the transaction's `now()`: imports order by when each began.
         created_at=datetime.now(UTC),
         gate_evidence=evidence,
+        manifest_digest=report.manifest_digest,
+        review_settings=(
+            manifest.review.normalized_json() if manifest and manifest.review else None
+        ),
         allow_globs=allow,
     )
     await _supersede_stale(session, source.source_id)
@@ -316,7 +324,16 @@ async def start_import(
             "an import of this eval set is already running"
         ) from exc
     for folder in folders:
-        prior = earlier.get((folder.path, folder.tree_sha))
+        prior, prior_task = earlier.get((folder.path, folder.tree_sha), (None, None))
+        binding = None
+        if prior_task is not None:
+            try:
+                binding = review_binding(
+                    prior_task.review_metadata or {}, prior_task.digest, imported
+                )
+            except ValueError:
+                # Its defaults left the manifest: a fresh read fails only this folder.
+                prior, prior_task = None, None
         trusted, reason = False, None
         if prior is not None and prior.task_id is not None:
             # Older imports named a missing gate file; versions now run without one.
@@ -337,6 +354,10 @@ async def start_import(
                 task_id=prior.task_id if prior else None,
                 trusted=trusted,
                 reason=reason,
+                review_snapshot=binding.snapshot if binding else None,
+                machine_result_role=binding.machine_result_role
+                if binding
+                else "task_score",
             )
         )
     await session.flush()
@@ -425,6 +446,7 @@ class _Source:
     github_user_id: int
     commit_sha: str
     gate_evidence: str
+    review_settings: ReviewSettings | None = None
     allow: tuple[str, ...] = ()
 
 
@@ -457,6 +479,9 @@ async def _running_source(session: AsyncSession, import_id: UUID) -> _Source | N
         github_user_id=source.github_user_id,
         commit_sha=imported.commit_sha,
         gate_evidence=imported.gate_evidence,
+        review_settings=ReviewSettings.model_validate(imported.review_settings)
+        if imported.review_settings is not None
+        else None,
         allow=tuple(imported.allow_globs),
     )
 
@@ -753,7 +778,10 @@ async def read_folder(
             storage, streamed, allow=source.allow, archives=False
         )
         prepared = await prepare_stored_bundle(
-            storage, streamed.manifest.digest, unpacked_bytes=streamed.unpacked_bytes
+            storage,
+            streamed.manifest.digest,
+            unpacked_bytes=streamed.unpacked_bytes,
+            review=source.review_settings,
         )
         gate = await _gate_document(github, token, source, listing.evidence)
     except httpx.HTTPStatusError as exc:
@@ -815,6 +843,11 @@ async def index_folder(
         # Dev-header deployments default new versions to public; imports are My tasks.
         await set_visibility(session, result.task, principal, TaskVisibility.PRIVATE)
     task_id = result.task.task_id
+    binding = review_binding(
+        read.prepared.metadata.review_metadata, result.task.digest, imported
+    )
+    row.review_snapshot = binding.snapshot
+    row.machine_result_role = binding.machine_result_role
     # Review note (PR 1288): trust is its own transaction, so a supersede or a failed
     # trust step can leave this version unlinked from its failed folder: the owner's
     # private row, which their next import of the folder finds by digest and links.

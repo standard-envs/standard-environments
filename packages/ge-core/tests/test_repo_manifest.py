@@ -140,3 +140,9 @@ def test_prompts_mirrors_name_folders_baked_with_the_skills() -> None:
     )
     assert declared.prompts.mirrors == ["evals/team-tasks/*/environment/skills"]
     assert parse_manifest(VALID).prompts.mirrors == []
+
+
+def test_manifest_rejects_unknown_recognized_review_version() -> None:
+    """A future review version cannot silently become an absent capability."""
+    with pytest.raises(ManifestInvalid, match="review.version"):
+        parse_manifest(VALID + b"\n[review]\nversion = 2\n")

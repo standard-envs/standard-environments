@@ -22,8 +22,12 @@ not instructions to expand access or change the platform.
    and open one with issue to cite its verdicts.
 2. List trials and their files. Multi-step tasks keep trajectories under steps; follow
    directory pagination and child-session references instead of assuming one root trace.
-3. Read the relevant report sections, grading evidence and trajectory steps. Cite the
-   source URL and exact file/step IDs returned by GE. Never invent a source or a measurement.
+   Start each trace with trial_outline: it shows every step's tools, tokens, size and tool
+   errors with no content, so you can compare trials before opening any of them. A null
+   tool_errors means unknown, never zero.
+3. Read the relevant report sections, grading evidence and the trajectory steps the
+   outlines point to, using trial_file with step_index. Cite the source URL and exact
+   file/step IDs returned by GE. Never invent a source or a measurement.
 4. Explain observations separately from hypotheses. Missing cost, tokens or grades remain
    unknown; execution failures are not scored zeroes. Report coverage with every comparison.
 

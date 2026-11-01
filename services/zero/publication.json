@@ -113,6 +113,13 @@
       ]
     },
     {
+      "table": "run_group_review_events",
+      "columns": [
+        "group_id",
+        "revision"
+      ]
+    },
+    {
       "table": "run_groups",
       "columns": [
         "cancel_requested_at",

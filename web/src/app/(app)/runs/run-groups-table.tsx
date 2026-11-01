@@ -9,6 +9,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { useIdentity } from "@/lib/identity";
 import { AnalyzeControl } from "@/components/analyze-control";
+import { HumanReviewGroup } from "@/components/human-review-group";
 import { PersonName } from "@/components/person-name";
 import { Chip, type ChipProps } from "@/components/ui/chip";
 import type { PersonName as PersonNameData } from "@/data/person-names-client";
@@ -662,6 +663,7 @@ function GroupRow({
                 {cancellation.isPending ? "Cancelling…" : "Cancel group"}
               </button>
             ) : null}
+            {expanded ? <HumanReviewGroup devUserId={devUserId} groupId={group.groupId} taskNames={taskNames} /> : null}
             {/* Mounted only while open, so rows fetch nothing; a group with runs still going
                 or failures awaiting a retry is analyzed over what it has (R4). */}
             {expanded ? (

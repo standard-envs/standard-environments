@@ -65,6 +65,17 @@ OPERATIONS: dict[str, Operation] = {
         Operation("analysis_file", "evidence"),
         Operation("trial_files", "evidence"),
         Operation("trial_file", "evidence"),
+        Operation(
+            "trial_outline",
+            "evidence",
+            arguments=_arguments(
+                "trial_id",
+                "path",
+                trial_id=_UUID,
+                path={"type": "string"},
+                offset=_OFFSET,
+            ),
+        ),
         Operation("issues", "evidence", arguments=_arguments()),
         Operation(
             "issue", "evidence", arguments=_arguments("issue_id", issue_id=_UUID)

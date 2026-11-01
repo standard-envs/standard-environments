@@ -97,3 +97,18 @@ Imports and links made before eval sets (2026-10-14) carry no set, those of a so
 Create benchmark on My tasks has a Repository choice listing every eval set no benchmark keeps yet, from each connected repository's sets ("repository · path" when the set is not the source's own path; a list it cannot read says so, with a Retry, and so does a repository whose sets could not be read, by name); creating with one links that set and starts its first import. If the link or the start is refused, the form says the benchmark was created and which of the two failed, gives the reason and a link to it, and stays disabled so the benchmark is not created twice. The benchmark page shows the repository and its set's path (or, when the repositories cannot be read, "Could not check whether a repository keeps this benchmark" with Retry rather than nothing), an Import newest commit button for that set, and every import of the set, newest first in a table that fits four rows and scrolls for the rest, with its commit, how many folders were read, the folders to look at (failed, or a refused gate file) with their reasons, and Make current; a history it cannot read says so with a Retry. Settings › Repositories shows each eval set's newest import, with its folders to look at, and Import evals (contributors only, as the route requires), for using the versions as one-off tasks without a benchmark. A running import is reread every two seconds while the page is visible. When an import a page started or saw running finishes, even one done before any read saw it running, My tasks and the repositories reread, and the benchmark page rereads its members. The list shows each eval set's newest 20 imports (50 through the API, whose `manifest_path` query names the set; without it the window spans every set) and has no cursor; an older commit comes back by reverting it and importing again.
 
 Not yet: a webhook or pipeline-digest trigger (stage 3b), and running a repository's generator on the platform for a repository whose CI does not commit its tasks.
+
+## Captured human-review context
+
+Task bundle validation uses the import's captured review settings. A task that
+explicitly enables human review can inherit those defaults without copying them
+into task metadata. Direct bundle uploads have no repository context and still
+require a task-owned descriptor for explicit enablement.
+
+Recognized `ge.toml` review defaults and the raw manifest digest are captured when
+an import starts, independently of the lazy Prompts cache. Each folder resolves its
+complete task override or inherited defaults. Unchanged task bytes can be reused
+while a new import holds a different review contract. Legacy unparsed folders are
+reread once to validate their task metadata. Launch copies the selected context into
+the immutable group member; source unlink does not erase saved review evidence.
+See [repository human review](repository-human-review.md) for the group workflow.

@@ -16,6 +16,7 @@ from pydantic import (
 )
 
 from ge_core.bundle import REQUIRED_TASK_FILES
+from ge_core.human_review import ReviewSettings
 from ge_core.secret_scan import allow_limits_refusal
 
 #: Where a repository keeps its manifest unless its source names another path.
@@ -154,6 +155,7 @@ class RepoManifest(BaseModel):
     arms: list[Arm] = Field(default_factory=list)
     gate: Gate = Field(default_factory=Gate)
     prompts: Prompts = Field(default_factory=Prompts)
+    review: ReviewSettings | None = None
     scan: Scan = Field(default_factory=Scan)
 
 

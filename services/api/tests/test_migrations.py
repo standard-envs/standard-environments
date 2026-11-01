@@ -3079,6 +3079,13 @@ async def test_category_b_tables_have_no_jsonb(session) -> None:
       with, replayed whole by Run again and never queried into.
     * `repo_import_trees.tree` and `.manifest` are one import commit's GitHub tree
       and parsed `ge.toml`, kept whole for Prompts reads and never queried into.
+    * `repo_imports.allow_globs` is the `[scan] allow` list one import read, compared
+      whole and never queried into.
+    * `campaigns.setup` is one campaign's locked launch settings, read back whole;
+      the columns that identify a setup stay relational.
+    * Human review keeps each frozen contract, coverage list, sample configuration
+      and evidence record, and each declared review block, as a validated document
+      read whole; state and membership stay relational and SQL reads inside none.
     """
     offenders = list(
         await session.execute(
@@ -3108,16 +3115,30 @@ async def test_category_b_tables_have_no_jsonb(session) -> None:
         # Immutable full-membership document, captured and hashed whole;
         # selected slots remain relational and SQL never queries this JSON.
         ("benchmark_membership_snapshots", "members"),
+        ("campaigns", "setup"),
         ("endpoint_models", "requested_load_options"),
         ("harness_releases", "artifact"),
+        ("human_review_collections", "contract_snapshot"),
+        ("human_review_collections", "coverage"),
+        ("human_review_samples", "configuration"),
+        ("human_review_samples", "evidence"),
         ("import_attempts", "diagnostics"),
         ("job_submissions", "harbor_job_config"),
         # A saved group's validated definition is replaced whole by its owner's save;
         # SQL reads the relational owner, kind and position, never this JSON.
         ("leaderboard_groups", "definition"),
+        # Model-group definitions and cached pages are read whole; SQL never queries
+        # into them.
+        ("leaderboard_model_groups", "definition"),
+        ("leaderboard_model_settings", "aggregate_page"),
+        ("leaderboard_model_settings", "definition"),
         ("plugin_settings", "agent_options"),
+        ("repo_import_tasks", "review_snapshot"),
         ("repo_import_trees", "manifest"),
         ("repo_import_trees", "tree"),
+        ("repo_imports", "allow_globs"),
+        ("repo_imports", "review_settings"),
+        ("run_group_tasks", "review_snapshot"),
         ("run_groups", "launch_request"),
         ("skill2env_generations", "candidates"),
         ("skill2env_generations", "options"),
@@ -3141,6 +3162,7 @@ async def test_category_b_tables_have_no_jsonb(session) -> None:
         ("task_qa_turns", "context"),
         ("task_qa_turns", "evidence"),
         ("task_qa_turns", "usage"),
+        ("tasks", "review_metadata"),
         # Playback metadata is read whole; authorization and revisions stay relational.
         ("trial_display_projections", "metadata"),
         # A run root's usage receipts, derived and read whole; SQL only tests for NULL.

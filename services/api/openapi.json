@@ -13058,6 +13058,249 @@
         "title": "HintRung",
         "type": "string"
       },
+      "HumanReviewCandidateRead": {
+        "description": "A candidate exposes no execution identity before a saved decision.",
+        "properties": {
+          "candidate_id": {
+            "format": "uuid",
+            "title": "Candidate Id",
+            "type": "string"
+          },
+          "identity": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Identity"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "notices": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Notices",
+            "type": "array"
+          }
+        },
+        "required": [
+          "candidate_id",
+          "label"
+        ],
+        "title": "HumanReviewCandidateRead",
+        "type": "object"
+      },
+      "HumanReviewDecisionRead": {
+        "description": "One saved categorical revision with its exact opaque selections.",
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "notes": {
+            "title": "Notes",
+            "type": "string"
+          },
+          "outcome": {
+            "enum": [
+              "favorite",
+              "tie",
+              "none",
+              "skip"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "selected_candidate_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Selected Candidate Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "revision",
+          "outcome",
+          "selected_candidate_ids",
+          "notes",
+          "created_at"
+        ],
+        "title": "HumanReviewDecisionRead",
+        "type": "object"
+      },
+      "HumanReviewRead": {
+        "description": "A caller's presentation or bounded readiness without hidden model mappings.",
+        "properties": {
+          "can_review": {
+            "default": false,
+            "title": "Can Review",
+            "type": "boolean"
+          },
+          "candidates": {
+            "items": {
+              "$ref": "#/components/schemas/HumanReviewCandidateRead"
+            },
+            "title": "Candidates",
+            "type": "array"
+          },
+          "collection_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collection Id"
+          },
+          "coverage": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Coverage",
+            "type": "array"
+          },
+          "decision": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HumanReviewDecisionRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "eligible_count": {
+            "title": "Eligible Count",
+            "type": "integer"
+          },
+          "group_id": {
+            "format": "uuid",
+            "title": "Group Id",
+            "type": "string"
+          },
+          "intended_count": {
+            "title": "Intended Count",
+            "type": "integer"
+          },
+          "presentation_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Presentation Id"
+          },
+          "revealed": {
+            "default": false,
+            "title": "Revealed",
+            "type": "boolean"
+          },
+          "revision": {
+            "default": 0,
+            "title": "Revision",
+            "type": "integer"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "task_id": {
+            "format": "uuid",
+            "title": "Task Id",
+            "type": "string"
+          },
+          "unavailable_count": {
+            "title": "Unavailable Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "group_id",
+          "task_id",
+          "state",
+          "intended_count",
+          "eligible_count",
+          "unavailable_count"
+        ],
+        "title": "HumanReviewRead",
+        "type": "object"
+      },
+      "HumanReviewSave": {
+        "additionalProperties": false,
+        "description": "An authenticated personal decision against an expected revision.",
+        "properties": {
+          "expected_revision": {
+            "minimum": 0.0,
+            "title": "Expected Revision",
+            "type": "integer"
+          },
+          "idempotency_key": {
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Idempotency Key",
+            "type": "string"
+          },
+          "notes": {
+            "default": "",
+            "title": "Notes",
+            "type": "string"
+          },
+          "outcome": {
+            "enum": [
+              "favorite",
+              "tie",
+              "none",
+              "skip"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          },
+          "presentation_id": {
+            "format": "uuid",
+            "title": "Presentation Id",
+            "type": "string"
+          },
+          "selected_candidate_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Selected Candidate Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "presentation_id",
+          "expected_revision",
+          "idempotency_key",
+          "outcome"
+        ],
+        "title": "HumanReviewSave",
+        "type": "object"
+      },
       "ImageOrigin": {
         "description": "Where an environment image came from, and therefore whose it is to fix.\n\nTwo questions have no answer without this field, and both are operational\nrather than academic: *which images must I ship to run this suite*, and\n*which images are ours to patch when a CVE lands*. `digest_source` answers\nneither -- it says whether bytes are pullable, not whether we can rebuild\nthem.\n\n**The axis is rebuildability, not authorship of the bytes.** `imported` and\n`platform` divide on one test: is there a build context in *this repo* that\nproduces the image. That is why an upstream base like `python:3.12-slim` is\n`imported` even though no corpus brought it -- we did not build it and we\ncannot rebuild it, which is exactly what a patch decision needs to know.\nThe corpus attribution is therefore nullable\n(`EnvironmentImage.imported_from_dataset_id`): *most* imported images\narrive with a converted corpus, not all of them do.\n\n**No default, in Python or in the database.** A defaulted origin is a wrong\nanswer that looks like an answer -- it would read as a recorded fact and be\na guess, and the guess is silently load-bearing the first time someone\nfilters \"ours to patch\" and ships the result to a security reviewer.",
         "enum": [
@@ -19652,6 +19895,11 @@
               }
             ],
             "title": "Finished At"
+          },
+          "human_review_task_count": {
+            "default": 0,
+            "title": "Human Review Task Count",
+            "type": "integer"
           },
           "import_id": {
             "format": "uuid",
@@ -43729,6 +43977,464 @@
         "summary": "Read graded comparable run-group membership",
         "tags": [
           "run-groups"
+        ]
+      }
+    },
+    "/run-groups/{group_id}/human-review": {
+      "get": {
+        "description": "Read task capability/readiness in one group-scoped request.",
+        "operationId": "groupHumanReviews",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "group_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Group Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Grouphumanreviews",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Group Human Reviews",
+        "tags": [
+          "human-review"
+        ]
+      }
+    },
+    "/run-groups/{group_id}/human-review/{task_id}": {
+      "get": {
+        "description": "Read this caller's frozen task presentation without preparing artifacts.",
+        "operationId": "humanReview",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "group_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Group Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Task Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HumanReviewRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Human Review",
+        "tags": [
+          "human-review"
+        ]
+      }
+    },
+    "/run-groups/{group_id}/human-review/{task_id}/candidates/{candidate_id}/documents/{document}": {
+      "get": {
+        "description": "Stream one safe document for an opaque-origin sandboxed iframe's srcdoc.",
+        "operationId": "reviewDocument",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "group_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Group Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "candidate_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Candidate Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "document",
+            "required": true,
+            "schema": {
+              "enum": [
+                "original",
+                "revised",
+                "redline"
+              ],
+              "title": "Document",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Review Document",
+        "tags": [
+          "human-review"
+        ]
+      }
+    },
+    "/run-groups/{group_id}/human-review/{task_id}/candidates/{candidate_id}/evidence": {
+      "get": {
+        "description": "Stream scrubbed explanations and provenance after a saved outcome.",
+        "operationId": "reviewEvidence",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "group_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Group Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "candidate_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Candidate Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Review Evidence",
+        "tags": [
+          "human-review"
+        ]
+      }
+    },
+    "/run-groups/{group_id}/human-review/{task_id}/decision": {
+      "put": {
+        "description": "Save only the authenticated caller's personal categorical revision.",
+        "operationId": "saveReview",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "group_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Group Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Task Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HumanReviewSave"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HumanReviewRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Save Review",
+        "tags": [
+          "human-review"
+        ]
+      }
+    },
+    "/run-groups/{group_id}/human-review/{task_id}/export": {
+      "get": {
+        "description": "Reveal/export the caller's decisions with frozen execution identities.",
+        "operationId": "exportHumanReview",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "group_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Group Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Task Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Exporthumanreview",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Reveal Review",
+        "tags": [
+          "human-review"
+        ]
+      }
+    },
+    "/run-groups/{group_id}/human-review/{task_id}/open": {
+      "post": {
+        "description": "Open or reuse the caller's one randomly labelled presentation.",
+        "operationId": "openReview",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "group_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Group Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Task Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HumanReviewRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Open Review",
+        "tags": [
+          "human-review"
+        ]
+      }
+    },
+    "/run-groups/{group_id}/human-review/{task_id}/reveal": {
+      "get": {
+        "description": "Reveal/export the caller's decisions with frozen execution identities.",
+        "operationId": "revealHumanReview",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "group_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Group Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Task Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Revealhumanreview",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Reveal Review",
+        "tags": [
+          "human-review"
         ]
       }
     },

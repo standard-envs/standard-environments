@@ -13,6 +13,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from ge_api.db.base import Base, created_at, digest_check, pg_enum
 from ge_api.db.job_env_sql import render_exact_selector_check
+from ge_core.human_review import MachineResultRole
 from ge_core.retry_policy import OPERATOR_RETRYABLE_SYSTEM_ERRORS, SystemErrorKind
 
 
@@ -178,6 +179,20 @@ class RunGroup(Base):
     created_at: Mapped[datetime] = created_at()
 
 
+class RunGroupReviewEvent(Base):
+    """A change counter open review pages watch; the first bump creates its row."""
+
+    __tablename__ = "run_group_review_events"
+    group_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("run_groups.group_id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    revision: Mapped[int] = mapped_column(
+        sa.BigInteger, nullable=False, server_default="0"
+    )
+
+
 class RunGroupPlacementDecision(Base):
     """The one placement candidate every sibling of a group starts at (164 KTD3)."""
 
@@ -269,6 +284,17 @@ class RunGroupTask(Base):
     task_id: Mapped[UUID] = mapped_column(sa.Uuid, nullable=False)
     task_digest: Mapped[str] = mapped_column(sa.Text, nullable=False)
     archive_digest: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    #: The exact effective contract and source context selected for this iteration.
+    review_snapshot: Mapped[dict[str, Any] | None] = mapped_column(
+        JSONB(none_as_null=True)
+    )
+    #: Repair selection advances even when preparation cannot create a collection.
+    review_last_attempted_at: Mapped[datetime | None] = mapped_column(
+        sa.DateTime(timezone=True)
+    )
+    machine_result_role: Mapped[MachineResultRole] = mapped_column(
+        sa.Text, nullable=False, server_default="task_score", default="task_score"
+    )
 
 
 class RunGroupTaskRevision(Base):

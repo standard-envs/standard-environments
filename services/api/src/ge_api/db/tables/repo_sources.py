@@ -12,6 +12,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from ge_api.db.base import Base, created_at, digest_check
 from ge_core.github_app import FULL_NAME_PATTERN
+from ge_core.human_review import MachineResultRole
 from ge_core.repo_manifest import DEFAULT_GATE_EVIDENCE, DEFAULT_MANIFEST_PATH
 
 #: A `manifest_path` stays inside the repository; Postgres passes a null one.
@@ -118,6 +119,11 @@ class RepoImport(Base):
     gate_evidence: Mapped[str] = mapped_column(
         sa.Text, nullable=False, default=DEFAULT_GATE_EVIDENCE
     )
+    #: Import-time manifest identity and defaults, separate from the Prompts cache.
+    manifest_digest: Mapped[str | None] = mapped_column(sa.Text)
+    review_settings: Mapped[dict[str, Any] | None] = mapped_column(
+        JSONB(none_as_null=True)
+    )
     #: The `[scan] allow` globs in `ge.toml` at that commit.
     allow_globs: Mapped[list[str]] = mapped_column(
         JSONB, nullable=False, default=list, server_default="[]"
@@ -201,6 +207,12 @@ class RepoImportTask(Base):
     )
     task_id: Mapped[UUID | None] = mapped_column(
         sa.Uuid, sa.ForeignKey("tasks.task_id")
+    )
+    review_snapshot: Mapped[dict[str, Any] | None] = mapped_column(
+        JSONB(none_as_null=True)
+    )
+    machine_result_role: Mapped[MachineResultRole] = mapped_column(
+        sa.Text, nullable=False, default="task_score", server_default="task_score"
     )
     trusted: Mapped[bool] = mapped_column(
         sa.Boolean, nullable=False, default=False, server_default=sa.false()

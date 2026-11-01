@@ -1138,6 +1138,19 @@ no display consumer. Raw task bundles and run artifacts remain in their original
 
 Focused display-consumer lifecycle tests cover control-only startup, unexpected completion or cancellation, and SIGINT/SIGTERM draining before resource cleanup.
 
+## Human-review display repair
+
+The worker's `human-review-repair` housekeeping sweep calls
+`prepare_human_reviews` once per minute. Each pass selects at most 25 pending
+review tasks by oldest per-pair attempt time, falling back to collection update or
+group creation time before the first attempt. Selection locks task rows with
+`SKIP LOCKED` and commits the batch's attempt timestamps before preparing documents.
+Failures therefore rotate out of the window; they leave agent outcomes and frozen
+review inputs unchanged, and later sweeps may retry the pending tasks.
+Relevant completed replacement execution events may revisit an insufficient
+collection for their exact group/task. The periodic sweep excludes terminal
+insufficiency and ready frozen collections.
+
 ## Stored score projection (2026-10-20; in the writing transaction since 2026-10-22)
 
 Statement triggers on `trials`, `trial_rewards`, `trial_criterion_results`,

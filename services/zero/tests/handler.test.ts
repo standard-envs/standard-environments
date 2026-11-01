@@ -77,6 +77,22 @@ for (const [prefix, kind, column, argument, root] of [
   }
 }
 
+test('review events require the group grant without publishing candidates', async () => {
+  for (const allowed of [true, false]) {
+    const response = await handleRequest(request('runGroups.reviewEvents', {groupId: taskId}),
+      'https://api.example.test', async (_url, init) => {
+        assert.deepEqual(JSON.parse(String(init?.body)).resources, [{kind: 'run_group', id: taskId}]);
+        return Response.json({user_id: 'verified-account', allowed: allowed ? [{kind: 'run_group', id: taskId}] : [], pages: []});
+      });
+    assert.equal(response.status, 200);
+    const ast: QueryAST = (await response.json()).queries[0].ast;
+    assert.equal(ast.table, 'run_group_review_events');
+    requireScalar(ast, 'group_id', '=', taskId);
+    requireAuthorization(ast, 'group_id', 'run_group', allowed ? [taskId] : []);
+    assert.doesNotMatch(JSON.stringify(ast), /candidate|reviewer|configuration|documents/);
+  }
+});
+
 test('prepared documents conjunctively require authorization and supported versions', async () => {
   for (const kind of ['task', 'trial']) {
     const response = await handleRequest(request(`${kind}s.display`, {[kind + 'Id']: taskId}),

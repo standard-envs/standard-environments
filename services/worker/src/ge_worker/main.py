@@ -251,14 +251,16 @@ async def serve(settings: WorkerSettings) -> None:
         async with contextlib.AsyncExitStack() as stack:
             for worker in workers:
                 await stack.enter_async_context(worker)
-            # One protected-evidence store for every control consumer that reads trials.
+            # One protected-evidence store for every consumer that reads trials: the
+            # control sweeps, and the review preparation a job's finish step starts.
             evidence = (
                 build_private_evidence_storage(
                     get_settings(), get_api_settings(), services.storage
                 )
-                if "control" in queues
+                if queues.keys() & {"control", "finish"}
                 else None
             )
+            service.evidence_storage = evidence
             preparation = (
                 asyncio.create_task(
                     run_display_preparation(

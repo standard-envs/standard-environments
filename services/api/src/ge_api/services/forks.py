@@ -254,7 +254,7 @@ async def fork_task(
     try:
         async with parse_view(storage, parent.archive_digest) as opened:
             rewrite_task_name(opened.root / "task.toml", qualified)
-            metadata = parse_bundle(opened.root)
+            metadata = parse_bundle(opened.root, allow_unresolved_review_defaults=True)
             stored, entries = await derive_bundle(
                 storage, opened.entries, opened.changes()
             )

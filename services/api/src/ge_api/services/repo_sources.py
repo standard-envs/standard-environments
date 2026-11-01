@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import timedelta
+from hashlib import sha256
 from pathlib import PurePosixPath
 from typing import Literal
 from uuid import UUID
@@ -269,6 +270,7 @@ class ManifestReport:
     path: str | None = None
     #: The commit's tree when discovery listed it, so an import does not list it again.
     tree: list[TreeEntry] | None = None
+    manifest_digest: str | None = None
 
     def tasks_root(self) -> str:
         """The folder this set's tasks are read under: `generate.output`, or `evals`."""
@@ -358,7 +360,14 @@ async def _read_set(
         manifest = parse_manifest(raw)
     except ManifestInvalid as exc:
         return ManifestReport("invalid", commit, str(exc), path=path, tree=tree)
-    return ManifestReport("found", commit, manifest=manifest, path=path, tree=tree)
+    return ManifestReport(
+        "found",
+        commit,
+        manifest=manifest,
+        path=path,
+        tree=tree,
+        manifest_digest="sha256:" + sha256(raw).hexdigest(),
+    )
 
 
 async def manifest_at(

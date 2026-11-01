@@ -62,6 +62,7 @@ const importSchema = z.object({
   created_at: z.string(),
   finished_at: z.string().nullable(),
   tasks: z.array(importTaskSchema),
+  human_review_task_count: z.number().int().nonnegative().optional(),
 });
 
 const repoBenchmarkSchema = z.object({
