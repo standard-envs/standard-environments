@@ -481,12 +481,8 @@ async def test_a_retry_decision_the_sweep_settles_is_prepared_again(
     ]
 
 
-async def test_a_launch_joining_a_scope_with_a_round_is_taken_once(
-    session, users, monkeypatch
-):
-    """A new group's running launch has no finish, but moves its scope's round; the
-    repair takes it while it runs, and stamping the scope keeps it from coming back."""
-    group, task, _ = await _group(session, age=10, states=[(POLICY, "ready")])
+async def _joining(session, group, task):
+    """A second, still-running launch of *task* in *group*'s scope, never prepared."""
     joining = RunGroup(
         group_id=uuid4(),
         custom_benchmark_id=group.custom_benchmark_id,
@@ -531,6 +527,16 @@ async def test_a_launch_joining_a_scope_with_a_round_is_taken_once(
         )
     )
     await session.commit()
+    return joining
+
+
+async def test_a_launch_joining_a_scope_with_a_round_is_taken_once(
+    session, users, monkeypatch
+):
+    """A new group's running launch has no finish, but moves its scope's round; the
+    repair takes it while it runs, and stamping the scope keeps it from coming back."""
+    group, task, _ = await _group(session, age=10, states=[(POLICY, "ready")])
+    joining = await _joining(session, group, task)
     prepare = AsyncMock(return_value=SimpleNamespace(state="ready"))
     monkeypatch.setattr(human_reviews, "prepare_human_review", prepare)
 
@@ -542,6 +548,36 @@ async def test_a_launch_joining_a_scope_with_a_round_is_taken_once(
     assert [call.args[2:4] for call in prepare.await_args_list] == [
         (joining.group_id, task.task_id)
     ]
+
+
+async def test_a_launch_the_preparation_did_not_see_stays_due(session, users):
+    """A launch that joined while the scope was prepared was not counted, so the scope's
+    stamp leaves it due for the sweep instead of marking it prepared."""
+    group, task, _ = await _group(session, age=10, states=[(POLICY, "ready")])
+    joining = await _joining(session, group, task)
+    prepare = AsyncMock(return_value=SimpleNamespace(state="ready"))
+    key = f"benchmark:{group.custom_benchmark_id}:deployment:reviews"
+
+    await human_reviews._prepare_scope(
+        _sessions(session),
+        prepare,
+        key,
+        task.task_id,
+        [(group.group_id, OWNER)],
+        datetime.now(UTC),
+    )
+
+    stamps = dict(
+        (
+            await session.execute(
+                sa.select(RunGroupTask.group_id, RunGroupTask.review_prepared_at)
+                .where(RunGroupTask.task_id == task.task_id)
+                .execution_options(populate_existing=True)
+            )
+        ).all()
+    )
+    assert stamps[group.group_id] is not None
+    assert stamps[joining.group_id] is None
 
 
 async def test_a_retry_sweep_prepares_the_reviews_of_the_sources_it_settled():

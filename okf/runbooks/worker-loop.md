@@ -1153,7 +1153,8 @@ one whose group was never prepared while its scope already has a round, which is
 launch joining that round; or one whose newest round still has `artifacts_pending`.
 Running jobs are never polled. Their own finish event prepares them, the retry sweep
 prepares each source it settles once its decisions commit, and a joining launch is
-taken once because preparing stamps its whole scope. The pass orders by `review_last_attempted_at`, falling back to group
+taken once because preparing stamps its scope. The stamp skips a never-prepared group
+the pass did not see, so a launch that joined mid-pass stays due. The pass orders by `review_last_attempted_at`, falling back to group
 creation time, then locks the rows with `SKIP LOCKED` and commits the attempt stamps
 before preparing anything.
 

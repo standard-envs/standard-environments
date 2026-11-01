@@ -174,6 +174,7 @@ async def _prepare_scope(
     settled: list[UUID] | None = None
     ready = False
     queue, widened = list(candidates), False
+    seen = [group for group, _ in candidates]
     while queue:
         group_id, owner = queue.pop(0)
         try:
@@ -198,6 +199,7 @@ async def _prepare_scope(
                 tried = {submitter for _, submitter in candidates}
                 others = await _other_submitters(sessions, key, task_id)
                 queue = [row for row in others if row[1] not in tried]
+                seen += [group for group, _ in others]
                 widened = True
         except Exception as exc:  # noqa: BLE001 -- a display failure cannot fail the run
             # A multi-attempt group never reaches here: launch refuses repeated attempts
@@ -213,7 +215,7 @@ async def _prepare_scope(
             break
     async with sessions() as session:
         if settled is not None:
-            await _mark_prepared(session, key, task_id, stamped_at, settled)
+            await _mark_prepared(session, key, task_id, stamped_at, settled, seen)
         else:
             await _mark_due(session, task_id, [group for group, _ in candidates])
     return ready
@@ -261,9 +263,10 @@ async def _mark_prepared(
     task_id: UUID,
     stamped_at: datetime,
     refused: list[UUID],
+    seen: list[UUID],
 ) -> None:
     """Record the scope's task as prepared through *stamped_at*, or only the *refused*
-    groups when nobody prepared; a failure leaves it for the next sweep."""
+    groups when nobody prepared; *seen* are the groups this pass knew of."""
     # Stamping the whole scope loses no run that committed after the inventory read:
     # its own finish step (`JobService.finish`, a retried Temporal activity) prepares
     # the task after that commit, with no watermark filter.
@@ -273,6 +276,12 @@ async def _mark_prepared(
         .where(
             RunGroupTask.task_id == task_id,
             RunGroupTask.group_id.in_(refused or groups),
+            # A launch that joined during this pass has no finish yet: a group never
+            # prepared stays due for the sweep unless this pass saw it.
+            sa.or_(
+                RunGroupTask.review_prepared_at.is_not(None),
+                RunGroupTask.group_id.in_(seen),
+            ),
         )
         .values(review_prepared_at=stamped_at)
     )

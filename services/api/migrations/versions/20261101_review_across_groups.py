@@ -35,6 +35,9 @@ FROM (
 ) AS launched
 WHERE launched.group_id = g.group_id
 """
+# Taken before the check and held through the truncate, so a presentation the old API
+# is still inserting is either seen by the check or waits until the migration commits.
+_LOCK_SAVED_WORK = "LOCK TABLE human_review_presentations IN ACCESS EXCLUSIVE MODE"
 _REFUSE_SAVED_WORK = """
 DO $$ BEGIN
   IF EXISTS (SELECT 1 FROM human_review_presentations) THEN
@@ -73,6 +76,7 @@ _READY = (
 def upgrade() -> None:
     """Swap the group key for a scope key with numbered rounds, then rebuild."""
     # Only derived rows may go: a saved presentation or decision fails the migration.
+    op.execute(_LOCK_SAVED_WORK)
     op.execute(_REFUSE_SAVED_WORK)
     op.execute(f"TRUNCATE {_TABLE} CASCADE")
     op.drop_constraint(
@@ -134,6 +138,7 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     """Restore the one-collection-per-group key; derived rows are rebuilt."""
+    op.execute(_LOCK_SAVED_WORK)
     op.execute(_REFUSE_SAVED_WORK)
     op.drop_column("run_groups", "deployment")
     op.drop_column("run_group_tasks", "review_prepared_at")

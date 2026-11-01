@@ -85,7 +85,11 @@ writes between the migration and the deploy stays NULL and `launch_deployment` r
 first job's stack, the same choice as the backfill. `ge-ingest retag-deployment` first
 stamps each such NULL group with that stack, then moves job rows but never this column,
 so a cutover keeps every scope key and its saved decisions; the worker that owns the
-retagged jobs prepares those scopes. A preference group still refuses
+retagged jobs prepares those scopes. The migration truncates the derived rounds for the
+worker to rebuild. It first locks `human_review_presentations` and refuses to run if any
+presentation exists. A review the old API saves mid-migration therefore either stops the
+migration or waits and then fails visibly; it is never truncated unseen. A preference
+group still refuses
 repeated attempts; a group
 with more than one attempt is left out. A revision or source refresh is authored,
 committed and imported, which makes a new task version and so a new review.
@@ -210,7 +214,9 @@ after it (`automatic_retry_evaluated_at`, with no new finish), or a newest round
 decisions commit, as a finish does, so the sweep's check only covers a crash in
 between. The sweep also takes a group whose task was never prepared when its scope
 already has a round: the launch has no finish yet but adds to that round's intended
-count and running coverage, and preparing stamps the whole scope, so it is taken once.
+count and running coverage. Preparing stamps the scope, so it is taken once. The stamp
+skips a never-prepared group the pass did not see: a launch that joined mid-pass was not
+counted, so it stays due for the next sweep.
 A running job is never polled, and a worker takes only its own deployment's runs. One scope's task is
 prepared once per pass, as the first selected submitter who still has Edit access, with
 that submitter's own role; when every selected submitter is refused, the scope's other
