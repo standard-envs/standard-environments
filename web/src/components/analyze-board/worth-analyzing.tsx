@@ -64,10 +64,10 @@ function WorthLine({ m, row }: { m: Model; row: WorthRow }) {
 }
 
 /** The launch, then a link to what it started, because the server's repeat guard ends
- *  when the report files; a new board remounts this and offers its new trials. */
+ *  when the report files; each new read remounts this, so a failed run can be retried. */
 function LaunchNew({ jobIds, trialIds }: { jobIds: readonly string[]; trialIds: readonly string[] }) {
   const [launched, setLaunched] = useState<string | null>(null);
-  if (launched) return <Link href={`/benchmarks/analyses/${launched}`} className="font-mono text-[11px] text-accent underline">Analyzing…</Link>;
+  if (launched) return <Link href={`/benchmarks/analyses/${launched}`} className="font-mono text-[11px] text-accent underline">Launched analysis</Link>;
   return <AnalyzeButton
     target={{ kind: "jobs", jobIds: [...jobIds], trialIds: [...trialIds] }}
     onLaunched={(analysis) => setLaunched(analysis.analysisId)}
@@ -97,7 +97,7 @@ export function WorthAnalyzing({ model, board, source, computedAt, userId }: {
       <p className="text-sm"><span className="font-medium">Worth analyzing</span>
         <span className="text-muted"> · {trials.length} of {covered.size} trials have no analysis yet</span></p>
       {read.data.launch_trial_ids.length
-        ? <LaunchNew key={computedAt} jobIds={read.data.launch_job_ids} trialIds={read.data.launch_trial_ids} />
+        ? <LaunchNew key={read.dataUpdatedAt} jobIds={read.data.launch_job_ids} trialIds={read.data.launch_trial_ids} />
         : null}
     </div>
     {rows.length ? <details className="text-sm">

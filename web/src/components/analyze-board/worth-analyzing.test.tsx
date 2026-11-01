@@ -127,9 +127,21 @@ it("swaps the launch for a link to it, so a report that files later is not launc
     ? { trial_ids: ["trial-0a"], launch_job_ids: ["job-1"], launch_trial_ids: ["trial-0a"] }
     : url.includes("launch-options") ? OPTIONS : url.endsWith("/launch") ? QUEUED : []);
   fireEvent.click(await screen.findByRole("button", { name: "Analyze what is new (1 trial)" }));
-  const link = await screen.findByRole("link", { name: "Analyzing…" });
+  const link = await screen.findByRole("link", { name: "Launched analysis" });
   expect(link.getAttribute("href")).toBe(`/benchmarks/analyses/${LAUNCHED}`);
   expect(screen.queryByRole("button", { name: "Analyze what is new (1 trial)" })).toBeNull();
+});
+
+it("offers the launch again when the reader comes back, so a failed run can be retried", async () => {
+  mount(model(), (url) => url.includes("new-trials")
+    ? { trial_ids: ["trial-0a"], launch_job_ids: ["job-1"], launch_trial_ids: ["trial-0a"] }
+    : url.includes("launch-options") ? OPTIONS : url.endsWith("/launch") ? QUEUED : []);
+  fireEvent.click(await screen.findByRole("button", { name: "Analyze what is new (1 trial)" }));
+  await screen.findByRole("link", { name: "Launched analysis" });
+  focusManager.setFocused(false);
+  focusManager.setFocused(true);
+  expect(await screen.findByRole("button", { name: "Analyze what is new (1 trial)" })).toBeTruthy();
+  focusManager.setFocused(undefined);
 });
 
 it("reads the count again when the reader comes back, since a filed report marks no board", async () => {

@@ -202,7 +202,7 @@ that label only ever carries the app's rows.
 Metrics shows a Worth analyzing card while the board holds a trial no report this reader may
 read has read, with each run group's new trials, its tasks furthest under the field median,
 its failures and the open issues on those tasks. Analyze what is new launches a `jobs` analysis
-of exactly the reader's own new trials. [New trials](../architectures/analyze-board.md) has the
+of exactly the new trials the reader may send: their own, or any an admin may read. [New trials](../architectures/analyze-board.md) has the
 read, the rule and why the card stores nothing.
 
 ## Shared analysis reads

@@ -450,15 +450,16 @@ and stores nothing. A run group's tasks furthest under the field median come fro
 and `task_field`, its failures from `outcomes`, and its open issues from the reader's own
 issue read, because a stored board reaches people a private report does not. Analyze what is
 new posts a `jobs` analysis of those trials through `AnalyzeButton`, then shows a link to that
-analysis until the board changes, because `_active_launch` stops returning a run once its report
-files. It does not use `AnalyzeControl`, whose list read names every job in a URL capped at
+analysis until the count is next read, because `_active_launch` stops returning a run once its
+report files. It does not use `AnalyzeControl`, whose list read names every job in a URL capped at
 `MAX_ANALYSIS_JOBS`: RandomBench's board holds 773 new trials in 773 jobs (2026-11-01). A launch
 itself has no cap. The count is read again when the window regains focus, since a filed report
 changes no board and nothing polls.
 
 Rules this sets for users, custom benchmarks and public datasets alike: a trial counts as new
 until a report this reader may read has read it, so two readers of one board can see
-different counts. A reader who submitted none of the new trials sees the count and no button.
+different counts. A reader who is not an admin and submitted none of the new trials sees the
+count and no button.
 
 ## Marks and the lazy rebuild
 
