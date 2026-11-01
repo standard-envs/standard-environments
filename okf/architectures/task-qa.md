@@ -932,7 +932,10 @@ trials, read through the admin's own rights, with `issue_id` on the context. The
 `agent_setup` issue names 60 jobs and trials and the median 2, against a limit of 500, so a start has
 no narrowing step. A jobs report's attempts usually name no run group (14 of 15 such reports on
 2026-11-01), so their jobs find their groups through `group_job_membership`; a trial whose job no run
-group holds stays out, since Task QA selects evidence by run group. `IssueStart` shows that evidence.
+group holds stays out, since Task QA selects evidence by run group. The report that read such a job
+stays out too, since Task QA opens a jobs report only with every job selected, and its held trials
+still start the conversation (2 of the 14 ready jobs reports on 2026-11-01). `IssueStart` shows that
+evidence.
 Start refinement creates the conversation, chooses Refine skills, opens the selectors and places the
 issue's change and expected result in the composer once, and only while the conversation has no turn,
 so a later open of that conversation keeps what the composer held. The panel hides at that moment

@@ -194,7 +194,8 @@ Run-analysis 0.14.0 prints "Measured by the app: ..." beside each one and in `ru
 brief tells the analyst to explain the number and never recompute it. Each staged row names its
 `group_id`, and the printed clauses end in `(run <first 8 characters>)` when they cover several runs.
 A picked task suggestion prints it in the task brief. `read_recommendations` and `ra_previous
---analysis` drop any `measured` a report wrote itself, so that label only ever carries the app's rows.
+--analysis` drop any `measured` a report wrote itself, and `_raise_issues` stores none with an issue, so
+that label only ever carries the app's rows.
 
 ## Shared analysis reads
 

@@ -252,7 +252,8 @@ async def test_a_jobs_report_leaves_out_a_job_no_run_group_holds(
     session,
     qa,  # noqa: F811
 ) -> None:
-    """Task QA selects evidence by run group, so such a trial cannot be opened."""
+    """Task QA selects evidence by run group and opens a jobs report only with every
+    job selected, so its held trials start the conversation without the report."""
     _, _, runs = await seed_comparison_evidence(session)
     group = runs[0]
     trials = await _trials(session, group)
@@ -266,6 +267,13 @@ async def test_a_jobs_report_leaves_out_a_job_no_run_group_holds(
 
     assert str(trials[1].trial_id) not in context["trial_ids"]
     assert str(trials[0].trial_id) in context["trial_ids"]
+    created = await client.post(
+        "/task-qa/sessions",
+        json={"benchmark_id": str(group.custom_benchmark_id), "context": context},
+        headers=as_user(ADMIN),
+    )
+    assert created.status_code == 201, created.text
+    assert context["analysis_ids"] == []
 
 
 async def test_an_issue_of_another_benchmark_starts_nothing(

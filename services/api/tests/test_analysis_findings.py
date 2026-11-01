@@ -609,6 +609,24 @@ async def test_a_suggestion_whose_text_is_not_text_raises_no_issue(
     assert list(await _issues(session, analysis)) == [SUGGESTION["id"]]
 
 
+async def test_an_issue_keeps_none_of_a_reports_own_measured_numbers(
+    session, api_app, tmp_path: Path
+) -> None:
+    """Measured means the app compared the runs, and a stored issue reaches every later
+    analysis, so a report's own numbers stop here."""
+    group = await _custom_run_group(session, OWNER)
+    claimed = {**SUGGESTION, "measured": [{"verdict": "improved", "tasks": 12}]}
+    analysis = await _filed(
+        session, api_app, tmp_path, _report(suggestions=[claimed]), group=group
+    )
+
+    await _project(session, api_app, analysis)
+
+    stored = (await _issues(session, analysis))[SUGGESTION["id"]].suggestion
+    assert "measured" not in stored
+    assert stored["change"] == SUGGESTION["change"]
+
+
 async def test_the_backfill_reads_oldest_first_and_names_what_it_could_not_read(
     session, api_app, tmp_path: Path
 ) -> None:

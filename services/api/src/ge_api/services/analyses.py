@@ -904,7 +904,7 @@ async def require_comparison_metrics(
         )
 
 
-def _without_measured(entry: Any) -> Any:
+def without_measured(entry: Any) -> Any:
     """*entry* with no `measured` key, a word only the app may write."""
     if not isinstance(entry, dict):
         return entry
@@ -929,10 +929,10 @@ async def read_recommendations(
         raise AnalysisRefused(
             "previous analysis recommendations must contain a suggestions list"
         )
-    kept = _without_measured(value)
+    kept = without_measured(value)
     for name in ("suggestions", "known_issues"):
         if isinstance(kept.get(name), list):
-            kept[name] = [_without_measured(entry) for entry in kept[name]]
+            kept[name] = [without_measured(entry) for entry in kept[name]]
     return kept
 
 
