@@ -363,7 +363,10 @@ function SharedTotals({ v, metric }: { v: View; metric: string }) {
     const r = usage.shared.find((x) => x.key === metric && ((x.a === a && x.b === b) || (x.a === b && x.b === a)));
     return r ? [{ a, b, tasks: r.tasks, x: r.a === a ? r.a_total : r.b_total, y: r.a === a ? r.b_total : r.a_total }] : [];
   });
-  if (!rows.length) return <p className="text-sm text-muted">Add two run groups that ran a task in common to compare their totals.</p>;
+  // A pair the stored sums hold no row for has no task both ran with a value, so the card names it.
+  const unmatched = pairs.filter(([a, b]) => !rows.some((r) => r.a === a && r.b === b)).map(([a, b]) => `${v.m.label[a]} vs ${v.m.label[b]}`);
+  const none = unmatched.length ? <p className="mt-2 text-sm text-muted">{`No task both ran has a value for: ${unmatched.join("; ")}.`}</p> : null;
+  if (!rows.length) return none ?? <p className="text-sm text-muted">Add two run groups to compare their totals.</p>;
   const unit = metric === "cost_usd" ? "usd" : "tokens";
   return <div className="overflow-x-auto"><table className="w-full text-sm">
     <thead><tr className="border-b border-border-soft">{["Pair (first against second)", "Tasks both ran", "First", "Second", "Difference", "Ratio"].map((h) => <th key={h} className={TH}>{h}</th>)}</tr></thead>
@@ -373,7 +376,7 @@ function SharedTotals({ v, metric }: { v: View; metric: string }) {
       <td className={TD}>{`${r.x >= r.y ? "+" : "−"}${fmt(unit, Math.abs(r.x - r.y))}`}</td>
       <td className={TD}>{r.y ? `${(r.x / r.y).toFixed(2)}×` : "not computable"}</td>
     </tr>)}</tbody>
-  </table></div>;
+  </table>{none}</div>;
 }
 
 /** Judge checks this board cannot run yet, with what each needs. */

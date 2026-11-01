@@ -26,3 +26,10 @@
   status: pass
   method: "Re-read the usage paragraph in 'What is stored' against analyze_stats.backfill_board_sections after the judge-board fix; other sections were not re-read."
   details: "The start-up pass reads only group and dataset boards; a judge board is never marked for usage."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/cost-first-charts"
+  at: "2026-11-01T19:40:51Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Shared-task totals sentences against board-cards SharedTotals after the unmatched-pair change; other sections were not re-read."
+  details: "A compared pair with no task both ran that has a value is named under the table."

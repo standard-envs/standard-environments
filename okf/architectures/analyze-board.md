@@ -503,6 +503,9 @@ total on a log axis, and a total summed over fewer tasks than the benchmark hold
 its count beside it ("$50.50 · 2 of 255 tasks"). Shared-task totals is a table of the lineup's
 pairs, or a lone lineup run group against every other. Each row gives the tasks both ran,
 both totals, their difference and their ratio; a ratio over a zero is "not computable".
+A pair with no task both ran that has a value is named under the table ("No task both ran
+has a value for: …"); on RandomBench, 18 of the 28 pairs of its 8 run groups have no cost
+row (computed read-only from its stored cells, 2026-11-01).
 A run group is named by its model and effort. Where two share that name, each gains the
 next part that tells them apart: harness, provider, harness version, full model name,
 then its key. A part every same-named run group shares is skipped, so

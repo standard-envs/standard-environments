@@ -500,12 +500,14 @@ it("keeps the by-task plot its height: task names lie flat and are cut, never ro
 
 it("names a lineup run group the spread, stacked, frontier and curve cards have no value for", () => {
   const [, absent] = patched({}).m.ids;
+  /** The stored board with *absent*'s stored rows for *keys* removed. */
   const without = (keys: string[]) => patched({ configs: stored.configs.filter((c) => !(c.config === absent && keys.includes(c.key))) });
   expect(spread(without(["reward"]), "reward", "all").missing).toEqual([absent]);
   const parts = [{ key: "uncached_input_tokens", label: "Uncached input", color: "#3fa7d6" }, { key: "cached_tokens", label: "Cached input", color: "#a9d8ee" }];
   expect(stacked(without(["uncached_input_tokens", "cached_tokens"]), parts, { scope: "all", unit: "tokens" }).missing).toEqual([absent]);
   const front = patched({ frontier: stored.frontier.filter((r) => r.config !== absent) });
   expect(frontierScatter(front, "cost", "cost_frontier", { scope: "all", unit: "usd", xName: "Cost" }).missing).toEqual([absent]);
+  /** One-point curve series for run group *id*, and none for *absent*. */
   const line = (id: string) => (id === absent ? null : [{ type: "line", id, data: [[1, 0.5]] }]);
   const curve = curves(patched({}), line, { xName: "k", yName: "pass@k", xFmt: String, infoKey: "reward", emptyText: "none" });
   expect(curve.missing).toEqual([absent]);
@@ -550,6 +552,17 @@ it("compares a lineup pair's totals on the tasks both ran, and calls a ratio ove
   expect(screen.getByText("2.00×")).toBeTruthy();
   table("c-shared", patched({ usage: usage(0) }));
   expect(screen.getByText("not computable")).toBeTruthy();
+});
+
+it("pairs a lone lineup run group with every other, and names a pair with no task both measured", () => {
+  const [a, b] = stored.configurations;
+  const third = { ...b, id: "sha256:third", key: "c2", model: "model-c" };
+  const all = patched({ configurations: [a, b, third], usage: usage(1) });
+  const v = { ...all, lineup: ["c1"] };
+  table("c-shared", v);
+  // c0 and c1 are stored as c0 against c1; c1 leads here, so its total comes first.
+  expect(screen.getByText("0.50×")).toBeTruthy();
+  expect(screen.getByText(`No task both ran has a value for: ${v.m.label.c1} vs ${v.m.label.c2}.`)).toBeTruthy();
 });
 
 it("says a board stored before usage totals is being rebuilt with them", () => {
