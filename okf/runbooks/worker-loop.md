@@ -1153,7 +1153,8 @@ before preparing anything.
 
 Groups that share a task's comparison (one benchmark's shared groups, or one owner's
 private groups) are prepared once per pass, as the first selected submitter who still
-has Edit access. `review_prepared_at` moves only after a preparation commits, or after
+has Edit access; when every selected submitter is refused, the scope's other submitters
+are tried before the task settles. A worker selects only its own deployment's runs. `review_prepared_at` moves only after a preparation commits, or after
 a refusal that only a new finish can change. A crash or an unexpected error therefore
 leaves the task for the next sweep, behind tasks attempted earlier. Failures never
 change an agent outcome or a frozen round.

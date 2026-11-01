@@ -513,12 +513,8 @@ async def test_a_failed_preparation_is_taken_again(session, users, monkeypatch):
     ] * 2
 
 
-@pytest.mark.parametrize("limit", [25, 1])
-async def test_a_read_only_submitter_hands_the_task_to_the_next(
-    session, users, monkeypatch, limit
-):
-    """Groups sharing a task's comparison try each submitter until one may prepare,
-    in this pass or, when the batch cut them off, the next."""
+async def _two_submitters(session):
+    """One task's shared scope: a read-only submitter's group, then its editor's."""
     first, task, job = await _group(session, age=20)
     benchmark = await session.get(CustomBenchmark, first.custom_benchmark_id)
     benchmark.owner_id = "dev-reviewer"
@@ -579,20 +575,70 @@ async def test_a_read_only_submitter_hands_the_task_to_the_next(
         RunGroupJob(group_id=second.group_id, task_id=task.task_id, job_id=rerun.job_id)
     )
     await session.commit()
+    return first, second, task
+
+
+def _recording(monkeypatch, calls):
+    """Record each submitter tried, then prepare as them for real."""
     real = human_reviews.prepare_human_review
-    calls = []
 
     async def recording(*args, **kwargs):
-        """Record each submitter tried, then prepare as them for real."""
+        """Record the group, then prepare for real."""
         calls.append(args[2])
         return await real(*args, **kwargs)
 
     monkeypatch.setattr(human_reviews, "prepare_human_review", recording)
+
+
+@pytest.mark.parametrize("limit", [25, 1])
+async def test_a_read_only_submitter_hands_the_task_to_the_next(
+    session, users, monkeypatch, limit
+):
+    """Groups sharing a task's comparison try each submitter until one may prepare,
+    in this pass or, when the batch cut them off, the next."""
+    first, second, _ = await _two_submitters(session)
+    calls = []
+    _recording(monkeypatch, calls)
     for _ in range(2):
         await human_reviews.prepare_reviews(
             _sessions(session), object(), object(), deployment="reviews", limit=limit
         )
     assert calls == [first.group_id, second.group_id]
+
+
+async def test_a_refused_late_run_falls_back_to_an_editor_already_prepared(
+    session, users, monkeypatch
+):
+    """A read-only submitter's new run reaches the review through the scope's editor,
+    whose own row the watermark no longer selects."""
+    first, second, _ = await _two_submitters(session)
+    row = await session.get(RunGroupTask, (second.group_id, 0))
+    row.review_prepared_at = datetime.now(UTC)
+    await session.commit()
+    calls = []
+    _recording(monkeypatch, calls)
+    await human_reviews.prepare_reviews(
+        _sessions(session), object(), object(), deployment="reviews"
+    )
+    assert calls == [first.group_id, second.group_id]
+
+
+async def test_an_output_publishing_for_another_deployment_is_left_to_it(
+    session, users, monkeypatch
+):
+    """A pending round whose runs belong to another worker never prepares here."""
+    await _group(
+        session,
+        age=10,
+        deployment="another-worker",
+        states=[(POLICY, "waiting_for_artifacts")],
+    )
+    prepare = AsyncMock(return_value=SimpleNamespace(state="ready"))
+    monkeypatch.setattr(human_reviews, "prepare_human_review", prepare)
+    await human_reviews.prepare_reviews(
+        _sessions(session), object(), object(), deployment="reviews"
+    )
+    assert prepare.await_count == 0
 
 
 async def test_a_task_the_old_sweep_stamped_is_prepared_once(

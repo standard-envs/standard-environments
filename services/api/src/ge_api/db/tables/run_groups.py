@@ -292,7 +292,8 @@ class RunGroupTask(Base):
     review_last_attempted_at: Mapped[datetime | None] = mapped_column(
         sa.DateTime(timezone=True)
     )
-    #: Finishes up to here are prepared; set only after a preparation commits.
+    #: Finishes up to here are settled: a preparation committed, or a refusal only a
+    #: new finish can change was recorded.
     review_prepared_at: Mapped[datetime | None] = mapped_column(
         sa.DateTime(timezone=True)
     )

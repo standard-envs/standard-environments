@@ -40,7 +40,7 @@ export function HumanReviewGroup({ devUserId, groupId, taskNames }: {
   if (!tasks.length) return null;
   return <section aria-label="Group human review" className="mt-2 rounded border border-border p-2">
     <details><summary className="cursor-pointer text-accent">Review outputs · {reviewed} reviewed / {tasks.length} tasks</summary>
-      <p className="my-2 text-xs text-muted">Each task compares every finished run of that task version across this benchmark&apos;s run groups. A run that finishes later starts a new round; earlier rounds keep their decisions.</p>
+      <p className="my-2 text-xs text-muted">Each task compares every finished run of that task version across the run groups that share its review: a benchmark&apos;s shared groups, or one owner&apos;s own. A run that finishes later starts a new round; earlier rounds keep their decisions.</p>
       <p className="text-xs text-muted">{tasks.length - reviewed} remaining · {tasks.reduce((sum, task) => sum + task.eligibleCount, 0)} eligible / {tasks.reduce((sum, task) => sum + task.intendedCount, 0)} intended outputs · {tasks.reduce((sum, task) => sum + task.unavailableCount, 0)} unavailable</p>
       {!readiness.data?.canReview ? <p className="mt-2 text-xs text-muted">View access is read-only. Inspect retained documents in the trial Outputs view; Edit access is required to open a personal review.</p> : null}
       <ul className="mt-2 grid gap-2">{tasks.map((task) => <li key={task.taskId} className="border-t border-border pt-2">
@@ -77,7 +77,7 @@ function HumanReviewDialog({ review, devUserId, taskName, onClose, onSaved }: {
         if (event.key === "Escape") { event.stopPropagation(); onClose(); } trapTab(event, ref.current);
       }}>
       <h2 className="break-words font-medium">{taskName}</h2>
-      <p className="text-xs text-muted">Round {review.roundNumber ?? 1} · runs across this benchmark&apos;s run groups · task {review.taskId.slice(0, 8)}</p>
+      <p className="text-xs text-muted">Round {review.roundNumber ?? 1} · runs across run groups · task {review.taskId.slice(0, 8)}</p>
       <HumanReviewReader initialReview={review} devUserId={devUserId} onClose={onClose} onSaved={onSaved} />
     </section>
   </div>;

@@ -1,18 +1,20 @@
 """A task's review compares its runs across every run group on the benchmark."""
 
+from datetime import timedelta
 from uuid import UUID
 
 import sqlalchemy as sa
 from human_review_artifact_fixtures import prepare_as_worker
 from test_human_reviews import OWNER, _benchmark, _finish, _launch, _stub_preparation
 
-from ge_api.db.tables import RunGroup
+from ge_api.db.tables import RunGroup, RunGroupTask
 from ge_api.db.tables.human_reviews import (
     HumanReviewCollection,
     HumanReviewPresentation,
 )
 from ge_api.db.tables.run_groups import RunGroupReviewEvent
 from ge_api.services import human_review_reads as reads
+from ge_api.services.human_review_access import _inventory
 from ge_api.testing import as_user
 
 
@@ -239,3 +241,78 @@ async def test_an_export_keeps_the_round_its_reveal_check_read(
     assert exported.status_code == 200, exported.text
     assert exported.json()["collection_id"] == opened["collection_id"]
     assert len(exported.json()["machine_measures"]) == 2
+
+
+async def test_a_save_takes_the_scope_lock_before_reading_the_round(
+    client, session, users, monkeypatch, bundle_storage, api_app
+):
+    """Saves serialize with round creation, so a new round cannot slip in mid-save."""
+    _, task, _, groups = await _groups(
+        client, session, monkeypatch, bundle_storage, api_app, "nop", "oracle"
+    )
+    path = f"/run-groups/{groups[0]}/human-review/{task.task_id}"
+    await prepare_as_worker(client, groups[0], task.task_id, OWNER)
+    opened = (await client.post(path + "/open", headers=as_user(OWNER))).json()
+    events: list[str] = []
+
+    def record(conn, cursor, statement, parameters, context, executemany) -> None:
+        """Name the scope lock and every read of a round, in order."""
+        if "pg_advisory_xact_lock" in statement:
+            events.append("lock")
+        elif "FROM human_review_collections" in statement:
+            events.append("round")
+
+    connection = (await session.connection()).sync_connection
+    sa.event.listen(connection, "before_cursor_execute", record)
+    try:
+        saved = await client.put(
+            path + "/decision",
+            json=dict(
+                presentation_id=opened["presentation_id"],
+                expected_revision=0,
+                idempotency_key="locked",
+                outcome="favorite",
+                selected_candidate_ids=[opened["candidates"][0]["candidate_id"]],
+            ),
+            headers=as_user(OWNER),
+        )
+    finally:
+        sa.event.remove(connection, "before_cursor_execute", record)
+
+    assert saved.status_code == 200, saved.text
+    assert events[:2] == ["lock", "round"]
+
+
+async def test_a_launch_that_changes_the_contract_moves_the_identity(
+    client, session, users, monkeypatch, bundle_storage, api_app
+):
+    """A running launch under new review settings is seen before candidates rendered
+    under the old ones can be recorded with its contract."""
+    _, task, body, groups = await _groups(
+        client, session, monkeypatch, bundle_storage, api_app, "nop", "oracle"
+    )
+    task_id = task.task_id
+    _, _, _, before = await _inventory(
+        session, await session.get(RunGroup, groups[0]), task_id
+    )
+    late, _ = await _launch(client, session, body, ["nop"], finish=False)
+    row = await session.scalar(
+        sa.select(RunGroupTask).where(
+            RunGroupTask.group_id == late, RunGroupTask.task_id == task_id
+        )
+    )
+    # A re-import with changed review settings captures a new contract digest.
+    row.review_snapshot = {**row.review_snapshot, "digest": "sha256:" + "f" * 64}
+    # One test transaction stamps every launch at the same now(); production does not.
+    first = await session.get(RunGroup, groups[0])
+    (await session.get(RunGroup, late)).created_at = first.created_at + timedelta(
+        minutes=5
+    )
+    await session.commit()
+
+    _, contract, _, after = await _inventory(
+        session, await session.get(RunGroup, groups[0]), task_id
+    )
+
+    assert contract.group_id == late
+    assert after != before

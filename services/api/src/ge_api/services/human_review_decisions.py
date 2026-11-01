@@ -94,6 +94,8 @@ async def save_human_review(
     """Append a revision atomically, rejecting stale edits and changed-body replays."""
     group, _ = await _authorize(session, principal, group_id, task_id, write=True)
     scope = await _scope(session, group)
+    # A round committed mid-save would take the decision for an older round.
+    await _lock_scope(session, scope, task_id)
     collection = await _collection(session, scope, task_id)
     if collection is None:
         raise HumanReviewConflict("no prepared comparison")

@@ -87,7 +87,9 @@ Collections are keyed by `scope_key` (`benchmark:<id>`, `benchmark:<id>:owner:<i
 for private groups, or `owner:<id>`), task and `round_number`. Inventory
 reads every in-scope group's current slots for the task in one query. A slot is final
 once its job is terminal and no automatic retry decision is pending; running slots do
-not hold the review. `inventory_digest` hashes the final slots and their trials. A
+not hold the review. `inventory_digest` hashes the final slots, their trials and the
+newest launch's contract digest, so a launch under changed review settings moves it at
+once. A
 pass in which nothing new finished writes nothing and bumps no event. The exception is
 a newest round with `artifacts_pending` set: its files can land without any row
 changing, so it is prepared again.
@@ -120,7 +122,9 @@ and settle on the first committed row.
 ## Presentations and decisions
 
 Each reviewer gets one presentation per round with randomized opaque labels, created
-under the scope's advisory lock so competing opens from any group reuse one mapping. Host controls save favorite, tied
+under the scope's advisory lock so competing opens from any group reuse one mapping.
+Saves take the same lock before reading the newest round, and an export reads the
+round its reveal check read, so a round committed meanwhile is never exported. Host controls save favorite, tied
 subset, none or skip with authenticated identity, expected revision and idempotency
 key. A lone Unicode surrogate in notes is refused at request validation. Candidate
 membership and outcome shape have database constraints and triggers, and revisions
@@ -182,8 +186,10 @@ review. Job finish triggers preparation after its execution transaction, and one
 housekeeping sweep repairs pending work every minute in bounded batches ordered by each
 pair's last attempt. The sweep takes only tasks with a job that finished after their
 `review_prepared_at`, or whose newest round has `artifacts_pending`; a running job is
-never polled. One scope's task is prepared once per pass, as the first selected
-submitter who still has Edit access, with that submitter's own role. An operator's
+never polled, and a worker takes only its own deployment's runs. One scope's task is
+prepared once per pass, as the first selected submitter who still has Edit access, with
+that submitter's own role; when every selected submitter is refused, the scope's other
+submitters are tried before the task settles. An operator's
 launch of someone else's benchmark therefore prepares. Selection locks task rows with
 `SKIP LOCKED` and commits `review_last_attempted_at` first, so a revoked grant or a
 failing task cannot monopolize the window. `review_prepared_at` moves only after a

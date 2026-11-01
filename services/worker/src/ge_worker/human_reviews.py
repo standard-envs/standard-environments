@@ -40,26 +40,31 @@ async def prepare_reviews(
     """Prepare what a finished job touched, or what the sweep finds behind; failures
     never change an agent outcome."""
     membership = group_job_membership(job_ids=[job_id] if job_id else None)
-    finished = sa.exists().where(
+    # Only this deployment's runs, so a worker never prepares with another's storage.
+    deployed = sa.exists().where(
         membership.c.group_id == RunGroupTask.group_id,
         membership.c.task_id == RunGroupTask.task_id,
         JobSubmission.job_id == membership.c.job_id,
         JobSubmission.deployment == deployment,
     )
+    finished = deployed
     if job_id is None:
         # Repair only tasks a job finished on since their last committed preparation;
         # running jobs wait for their own finish event.
-        finished = finished.where(
+        finished = deployed.where(
             JobSubmission.finished_at
             > sa.func.coalesce(
                 RunGroupTask.review_prepared_at,
                 sa.literal_column("'-infinity'::timestamptz"),
             )
         )
-    publishing = sa.exists().where(
-        HumanReviewCollection.task_id == RunGroupTask.task_id,
-        HumanReviewCollection.artifacts_pending,
-        HumanReviewCollection.scope_key == scope_key(),
+    publishing = sa.and_(
+        deployed,
+        sa.exists().where(
+            HumanReviewCollection.task_id == RunGroupTask.task_id,
+            HumanReviewCollection.artifacts_pending,
+            HumanReviewCollection.scope_key == scope_key(),
+        ),
     )
     async with sessions() as session:
         stamped_at = (await session.execute(sa.select(sa.func.now()))).scalar_one()
@@ -106,7 +111,9 @@ async def prepare_reviews(
     prepared = 0
     for (key, task_id), candidates in pending.items():
         settled: list[UUID] | None = None
-        for group_id, owner in candidates:
+        queue, widened = list(candidates), False
+        while queue:
+            group_id, owner = queue.pop(0)
             try:
                 async with sessions() as session:
                     result = await prepare_human_review(
@@ -132,6 +139,12 @@ async def prepare_reviews(
                     type(exc).__name__,
                 )
                 settled = [*(settled or []), group_id]
+                if not queue and not widened:
+                    # The scope's other submitters, so one revoked grant strands no run.
+                    tried = {submitter for _, submitter in candidates}
+                    others = await _other_submitters(sessions, key, task_id)
+                    queue = [row for row in others if row[1] not in tried]
+                    widened = True
             except Exception as exc:  # noqa: BLE001 -- a display failure cannot fail the run
                 logger.warning(
                     "human review preparation failed group=%s task=%s (%s)",
@@ -145,6 +158,27 @@ async def prepare_reviews(
             async with sessions() as session:
                 await _mark_prepared(session, key, task_id, stamped_at, settled)
     return prepared
+
+
+async def _other_submitters(
+    sessions: async_sessionmaker[AsyncSession], key: str, task_id: UUID
+) -> list[tuple[UUID, str]]:
+    """Every in-scope group with the task, newest first, one per submitter."""
+    async with sessions() as session:
+        rows = await session.execute(
+            sa.select(RunGroup.group_id, RunGroup.submitted_by)
+            .join(RunGroupTask, RunGroupTask.group_id == RunGroup.group_id)
+            .where(
+                RunGroupTask.task_id == task_id,
+                RunGroupTask.review_snapshot.is_not(None),
+                scope_key() == key,
+            )
+            .order_by(RunGroup.created_at.desc())
+        )
+    seen: dict[str, UUID] = {}
+    for group_id, owner in rows:
+        seen.setdefault(owner, group_id)
+    return [(group_id, owner) for owner, group_id in seen.items()]
 
 
 async def _mark_prepared(

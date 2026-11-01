@@ -195,6 +195,9 @@ def _groups_in(scope: _Scope) -> sa.ColumnElement[bool]:
         )
     on_benchmark = RunGroup.custom_benchmark_id == scope.benchmark_id
     if scope.owner_id is None:
+        # An unapproved generated task stays out of private_group: approval would move
+        # its group to another scope and strand its rounds, and until approval a
+        # grantee's read of a round with that run refuses in _samples_allowed.
         return sa.and_(on_benchmark, ~private_group())
     return sa.and_(
         on_benchmark, RunGroup.submitted_by == scope.owner_id, private_group()
@@ -425,9 +428,12 @@ async def _inventory(
             .order_by(Trial.trial_id)
         )
     ).all()
-    # Running slots stay out, so a sweep pass while they run changes nothing.
+    contract = _contract_task(rows) if rows else task
+    # Running slots stay out, so a sweep pass while they run changes nothing; the
+    # newest launch's contract stays in, so a launch that changes it is seen at once.
     identity = _digest(
-        [
+        [[(contract.review_snapshot or {}).get("digest")]]
+        + [
             [
                 str(row.slot.slot_id),
                 str(row.current_execution.job_id),
@@ -443,7 +449,7 @@ async def _inventory(
             for trial in trials
         ]
     )
-    return scope, _contract_task(rows) if rows else task, rows, identity
+    return scope, contract, rows, identity
 
 
 def _blind_coverage(coverage: list[dict[str, Any]]) -> list[dict[str, Any]]:

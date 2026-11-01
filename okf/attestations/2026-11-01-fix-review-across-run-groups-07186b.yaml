@@ -95,3 +95,17 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named only because custom-benchmarks.md gained one sentence about human review scope. Searched both for human review, owner_only and draft revision sharing; neither states the review scope, and neither was read in full."
+- note: "okf/architectures/repository-human-review.md"
+  by: "claude/fix-review-across-run-groups"
+  at: "2026-11-01T18:21:37Z"
+  kind: reread
+  status: pass
+  method: "Re-read the changed paragraphs against human_review_access.py (identity with the contract digest), human_review_decisions.py (save takes the scope lock), human_review_reads.py (export reads the checked round) and the worker sweep (deployment-scoped publishing, fallback submitters) for the PR review round."
+  details: "Identity covers the newest launch's contract; saves serialize with round creation; exports keep the revealed round; the sweep stays in its deployment and falls back to the scope's other submitters."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/fix-review-across-run-groups"
+  at: "2026-11-01T18:21:37Z"
+  kind: reread
+  status: pass
+  method: "Re-read the changed paragraphs against human_review_access.py (identity with the contract digest), human_review_decisions.py (save takes the scope lock), human_review_reads.py (export reads the checked round) and the worker sweep (deployment-scoped publishing, fallback submitters) for the PR review round."
+  details: "Identity covers the newest launch's contract; saves serialize with round creation; exports keep the revealed round; the sweep stays in its deployment and falls back to the scope's other submitters."

@@ -44,7 +44,7 @@ it("shows review coverage beneath its group with one batched read and explains c
   await screen.findByText("Review outputs · 1 reviewed / 2 tasks");
   fireEvent.click(screen.getByText("Review outputs · 1 reviewed / 2 tasks"));
   expect(screen.getByText(/1 remaining · 2 eligible \/ 6 intended outputs · 1 unavailable/)).toBeInTheDocument();
-  expect(screen.getByText(/across this benchmark.s run groups/)).toBeInTheDocument();
+  expect(screen.getByText(/across the run groups that share its review/)).toBeInTheDocument();
   expect(screen.getByText(/round 1/)).toBeInTheDocument();
   expect(screen.getByText("1 unavailable: Run failed")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Review task outputs" })).toBeDisabled();
