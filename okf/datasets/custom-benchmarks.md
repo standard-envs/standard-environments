@@ -1241,7 +1241,8 @@ earlier retries. `usage.per_round` divides each sample total (tokens, cost, comp
 time) by `usage.rounds`, the row's complete rounds, so a three-round row reads like a
 one-round row; the table shows these per-round means, Details also shows the sample
 totals, and evidence shows each attempt's duration and Details its average. An attempt
-outside a complete round still shows its stored duration in evidence but adds to no total.
+outside a complete round still shows its stored duration in evidence but adds to no total,
+in a ranked row and in Standard's `In progress · unranked` rows alike (`order_page` times both).
 A row with no complete round (a partial model group) shows `—` for per-round tokens,
 completion time and cost, titled as a mean awaiting its first complete round, on every lane,
 in place of `Not recorded`, which stays for usage a completed round did not record.

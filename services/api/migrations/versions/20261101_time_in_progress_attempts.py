@@ -1,6 +1,5 @@
-"""Leaderboard evidence now times every attempt, including one outside a complete round,
-so each stored page that holds such an attempt without its time is marked for the app's
-own rebuild. Revision ID: 7c3e5a1f9b24."""
+"""Mark each stored leaderboard page holding an untimed attempt outside a complete round
+for the app's own rebuild. Revision ID: 7c3e5a1f9b24."""
 
 from alembic import op
 

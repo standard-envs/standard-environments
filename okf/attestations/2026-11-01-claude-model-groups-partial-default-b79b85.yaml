@@ -31,3 +31,41 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named only because analyze-board.md changed. Searched it for completion time, stored pages, analyze_group_stats, in-progress attempts and model groups: no statement touches them. Not re-read in full."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/model-groups-partial-default"
+  at: "2026-11-01T14:27:23Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because schema_revision.py moves ALEMBIC_HEAD from b6d40e7f3a19 to 7c3e5a1f9b24, a data-only migration that marks stored leaderboard pages for rebuild. Searched each body for ALEMBIC_HEAD, schema head, Alembic head and both revision ids: the hits name earlier heads as history, none the current one. Not re-read otherwise."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/model-groups-partial-default"
+  at: "2026-11-01T14:27:23Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because schema_revision.py moves ALEMBIC_HEAD from b6d40e7f3a19 to 7c3e5a1f9b24, a data-only migration that marks stored leaderboard pages for rebuild. Searched each body for ALEMBIC_HEAD, schema head, Alembic head and both revision ids: the hits name earlier heads as history, none the current one. Not re-read otherwise."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/model-groups-partial-default"
+  at: "2026-11-01T14:27:23Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because schema_revision.py moves ALEMBIC_HEAD from b6d40e7f3a19 to 7c3e5a1f9b24, a data-only migration that marks stored leaderboard pages for rebuild. Searched each body for ALEMBIC_HEAD, schema head, Alembic head and both revision ids: the hits name earlier heads as history, none the current one. Not re-read otherwise."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "claude/model-groups-partial-default"
+  at: "2026-11-01T14:27:23Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because schema_revision.py moves ALEMBIC_HEAD from b6d40e7f3a19 to 7c3e5a1f9b24, a data-only migration that marks stored leaderboard pages for rebuild. Searched each body for ALEMBIC_HEAD, schema head, Alembic head and both revision ids: the hits name earlier heads as history, none the current one. Not re-read otherwise."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/model-groups-partial-default"
+  at: "2026-11-01T14:27:42Z"
+  kind: reread
+  status: pass
+  method: "Review round 1 (2026-11-01): re-read the usage sentence (custom-benchmarks.md) and the stored-page evidence sentence (analyze-board.md) against order_page's new incomplete argument and its two Standard callers, custom_benchmark_leaderboard.benchmark_leaderboard and leaderboard_groups.comparison_leaderboard. Other sections were not re-read."
+  details: "Unranked rows' attempts now carry their stored completion time in Standard as in Model groups."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/model-groups-partial-default"
+  at: "2026-11-01T14:27:42Z"
+  kind: reread
+  status: pass
+  method: "Review round 1 (2026-11-01): re-read the usage sentence (custom-benchmarks.md) and the stored-page evidence sentence (analyze-board.md) against order_page's new incomplete argument and its two Standard callers, custom_benchmark_leaderboard.benchmark_leaderboard and leaderboard_groups.comparison_leaderboard. Other sections were not re-read."
+  details: "Unranked rows' attempts now carry their stored completion time in Standard as in Model groups."

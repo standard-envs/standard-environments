@@ -8,7 +8,7 @@ from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
-from leaderboard_groups_support import seed_comparison_evidence
+from leaderboard_groups_support import comparison_document, seed_comparison_evidence
 from test_custom_benchmark_leaderboard import _launch, _read
 from test_custom_benchmark_rounds_api import (
     ADMIN,
@@ -19,6 +19,8 @@ from test_custom_benchmark_rounds_api import (
     _trial,
 )
 from test_dataset_groups import _pool
+from test_leaderboard_groups import _preview as _group_preview
+from test_leaderboard_groups import _settings as _group_settings
 
 from ge_api.db.tables import LeaderboardModelSettings
 from ge_api.leaderboard_model_schemas import LeaderboardModelSettingsWrite
@@ -324,7 +326,10 @@ async def _default(client, url, user=OWNER):
 async def test_benchmark_opens_on_model_groups_once_a_group_is_saved(
     client, session, users
 ):
-    """A task selection alone keeps Standard; a saved group opens Model groups."""
+    """A task selection alone keeps Standard; a saved group opens Model groups, for a
+    read-only sharee too."""
+    from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
+
     benchmark, _tasks = await _benchmark(session, 2)
     url = _url(benchmark)
     assert await _default(client, url) is None
@@ -343,6 +348,16 @@ async def test_benchmark_opens_on_model_groups_once_a_group_is_saved(
     assert await _default(client, url) == "custom"
     hidden = await client.get(f"{url}/default", headers=as_user(STRANGER))
     assert hidden.status_code == 404
+    session.add(
+        CustomBenchmarkShare(
+            benchmark_id=benchmark.benchmark_id,
+            user_id=STRANGER,
+            granted_by=OWNER,
+            can_edit=False,
+        )
+    )
+    await session.flush()
+    assert await _default(client, url, STRANGER) == "custom"
 
 
 async def test_dataset_opens_on_the_viewers_groups_before_public_groups(
@@ -486,20 +501,31 @@ async def test_a_model_page_stored_without_in_progress_times_is_marked_dirty(
     assert stored.dirty is True
 
 
+@pytest.mark.parametrize("mode", ["revision", "group", "model"])
 async def test_group_without_a_complete_round_reports_attempt_completion_times(
-    client, session, users
+    client, session, users, mode
 ):
-    """With no complete round on the page, attempts still show stored durations."""
+    """An unranked row with no complete round still shows its attempts' durations."""
     benchmark, tasks = await _benchmark(session, 2)
     run = await _launch(session, benchmark, tasks, tasks)
     _, attempt = await _trial(session, run, tasks[0], seconds=75)
-    url = _url(benchmark)
-    settings = await _settings(client, url)
-    response = await client.post(
-        f"{url}/preview", headers=as_user(OWNER), json=_body(settings, [_group()])
-    )
-    assert response.status_code == 200, response.text
-    row = response.json()["items"][0]
+    if mode == "revision":
+        response = await _read(client, benchmark)
+        assert response.status_code == 200, response.text
+        page = response.json()
+    elif mode == "group":
+        settings = await _group_settings(client, benchmark)
+        group = comparison_document(settings, harness_versions={"codex": ["1.0.0"]})
+        page = await _group_preview(client, benchmark, group)
+    else:
+        url = _url(benchmark)
+        settings = await _settings(client, url)
+        response = await client.post(
+            f"{url}/preview", headers=as_user(OWNER), json=_body(settings, [_group()])
+        )
+        assert response.status_code == 200, response.text
+        page = response.json()
+    row = page["incomplete"][0]
     assert row["completed_rounds"] == 0
     assert [(e["trial_id"], e["completion_seconds"]) for e in row["evidence"]] == [
         (str(attempt.trial_id), 75)

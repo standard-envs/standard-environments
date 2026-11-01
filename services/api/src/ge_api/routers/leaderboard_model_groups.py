@@ -206,7 +206,7 @@ async def preview_benchmark(
 async def benchmark_default(owner_id: UUID, principal: CurrentUser, session: DbSession):
     """Open on the benchmark's model groups once one is saved, else on Standard."""
     try:
-        benchmark = await load_owned(session, principal, owner_id)
+        benchmark = await load_owned(session, principal, owner_id, edit=False)
     except CustomBenchmarkNotFound as exc:
         raise http_error(exc) from exc
     owners: dict[ModelGroupAudience, ModelGroupOwner] = {
