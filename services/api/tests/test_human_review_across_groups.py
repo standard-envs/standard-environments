@@ -3,6 +3,7 @@
 from datetime import timedelta
 from uuid import UUID, uuid4
 
+import pytest
 import sqlalchemy as sa
 from human_review_artifact_fixtures import prepare_as_worker
 from test_human_reviews import OWNER, _benchmark, _finish, _launch, _stub_preparation
@@ -546,15 +547,26 @@ async def test_a_group_written_without_a_deployment_compares_with_its_jobs_stack
     assert prepared[0]["collection_id"] == prepared[1]["collection_id"]
 
 
+@pytest.mark.parametrize("written_by_old_api", [False, True])
 async def test_a_job_retag_keeps_a_saved_review_reachable(
-    client, session, users, monkeypatch, bundle_storage, api_app
+    client, session, users, monkeypatch, bundle_storage, api_app, written_by_old_api
 ):
     """A cutover retags finished jobs to another stack; their groups keep the stack
-    they launched under, so a saved decision stays with its review."""
+    they launched under, even groups an older API wrote without one, so a saved
+    decision stays with its review."""
     _, task, _, groups = await _groups(
         client, session, monkeypatch, bundle_storage, api_app, "nop", "oracle"
     )
     task_id = task.task_id
+    source = (await session.get(RunGroup, groups[0])).deployment
+    if written_by_old_api:
+        await session.execute(
+            sa.text(
+                "UPDATE run_groups SET deployment = DEFAULT WHERE group_id = ANY(:g)"
+            ),
+            {"g": groups},
+        )
+        await session.commit()
     await prepare_as_worker(client, groups[0], task_id, OWNER)
     path = f"/run-groups/{groups[0]}/human-review/{task_id}"
     opened = (await client.post(path + "/open", headers=as_user(OWNER))).json()
@@ -570,7 +582,6 @@ async def test_a_job_retag_keeps_a_saved_review_reachable(
         headers=as_user(OWNER),
     )
     assert saved.status_code == 200, saved.text
-    source = (await session.get(RunGroup, groups[0])).deployment
     await retag_job_deployment(session, source=source, target="cutover-target")
     await session.commit()
 

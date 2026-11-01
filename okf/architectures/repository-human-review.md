@@ -82,9 +82,10 @@ benchmark. Groups compare only within the deployment that launched them
 worker reads only its own estate's buckets: a local worker's groups on a benchmark form
 their own review beside production's. The column has no default, so a group the old API
 writes between the migration and the deploy stays NULL and `launch_deployment` reads its
-first job's stack, the same choice as the backfill. `ge-ingest retag-deployment` moves job rows but
-never this column, so a cutover keeps every scope key and its saved decisions; the
-worker that owns the retagged jobs prepares those scopes. A preference group still refuses
+first job's stack, the same choice as the backfill. `ge-ingest retag-deployment` first
+stamps each such NULL group with that stack, then moves job rows but never this column,
+so a cutover keeps every scope key and its saved decisions; the worker that owns the
+retagged jobs prepares those scopes. A preference group still refuses
 repeated attempts; a group
 with more than one attempt is left out. A revision or source refresh is authored,
 committed and imported, which makes a new task version and so a new review.

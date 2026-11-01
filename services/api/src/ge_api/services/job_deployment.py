@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Any
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.analysis_targets import AnalysisStatus
-from ge_api.db.tables import Analysis, JobSubmission
+from ge_api.db.tables import Analysis, JobSubmission, RunGroup, RunGroupJob
 from ge_core.ports.runner import RunStatus
 
 _ACTIVE = (RunStatus.PENDING, RunStatus.RUNNING)
@@ -22,6 +23,21 @@ _OWED = sa.or_(
         JobSubmission.image_build_progress_terminalized_at.is_(None),
     ),
 )
+
+
+def launch_deployment(group: Any = RunGroup) -> sa.ColumnElement[str]:
+    """The stack that launched *group*: its own column, or its first job's stack when
+    an API older than the column wrote it (the migration's backfill picks the same)."""
+    first_job = (
+        sa.select(JobSubmission.deployment)
+        .join(RunGroupJob, RunGroupJob.job_id == JobSubmission.job_id)
+        .where(RunGroupJob.group_id == group.group_id)
+        .order_by(RunGroupJob.job_id)
+        .limit(1)
+        .correlate_except(JobSubmission, RunGroupJob)
+        .scalar_subquery()
+    )
+    return sa.func.coalesce(group.deployment, first_job)
 
 
 @dataclass(frozen=True)
@@ -79,6 +95,14 @@ async def retag_job_deployment(
             "flight or unsealed; drain them before the retag"
         )
     if not dry_run:
+        # Freeze the stack of groups an older API wrote without one, before their
+        # jobs move, so their review scopes stay where their decisions are.
+        await session.execute(
+            sa.update(RunGroup)
+            .where(RunGroup.deployment.is_(None))
+            .values(deployment=launch_deployment())
+            .execution_options(synchronize_session="fetch")
+        )
         await session.execute(
             sa.update(JobSubmission)
             .where(owned)

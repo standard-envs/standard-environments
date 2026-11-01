@@ -16,7 +16,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.db.tables import (
     JobSubmission,
     RunGroup,
-    RunGroupJob,
     RunGroupTarget,
     RunGroupTask,
     Task,
@@ -34,6 +33,7 @@ from ge_api.db.tables.run_groups import (
     RunGroupReviewEvent,
 )
 from ge_api.services.benchmark_access import benchmark_access, private_group
+from ge_api.services.job_deployment import launch_deployment
 from ge_api.services.run_groups import can_see_run_group
 from ge_api.services.visibility import trial_visible_to, visible_to
 from ge_core.ports.identity import Principal
@@ -167,21 +167,6 @@ class _Scope:
             parts.append(f"owner:{self.owner_id}")
         parts.append(f"deployment:{self.deployment}")
         return ":".join(parts)
-
-
-def launch_deployment(group: Any = RunGroup) -> sa.ColumnElement[str]:
-    """The stack that launched *group*: its own column, or its first job's stack when
-    an API older than the column wrote it (the migration's backfill picks the same)."""
-    first_job = (
-        sa.select(JobSubmission.deployment)
-        .join(RunGroupJob, RunGroupJob.job_id == JobSubmission.job_id)
-        .where(RunGroupJob.group_id == group.group_id)
-        .order_by(RunGroupJob.job_id)
-        .limit(1)
-        .correlate_except(JobSubmission, RunGroupJob)
-        .scalar_subquery()
-    )
-    return sa.func.coalesce(group.deployment, first_job)
 
 
 def scope_key(group: Any = RunGroup) -> sa.ColumnElement[str]:
