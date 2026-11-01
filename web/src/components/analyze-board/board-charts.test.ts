@@ -4,7 +4,7 @@ import { expect, it } from "vitest";
 import { boardSchema } from "@/data/analyze-board";
 import { buildModel, graderName, meta, pIs, whatWhy } from "./board-model";
 import { CARDS, SECTORS } from "./board-cards";
-import { curveLine, frontierScatter, spread, headToHead, judgeCases, judgeDumbbell, linesByTask, metricRows, outcomes, ranked, taskCorr, taskGrid, taskQuality, type Option, type View } from "./board-charts";
+import { curveLine, curves, frontierScatter, spread, stacked, headToHead, judgeCases, judgeDumbbell, linesByTask, metricRows, outcomes, ranked, taskCorr, taskGrid, taskQuality, type Option, type View } from "./board-charts";
 import { PALETTE } from "./board-theme";
 import stored from "./fixtures/stored-board.json";
 
@@ -468,11 +468,6 @@ it("opens on cost and tokens, then time and speed, then outcome and quality", ()
     "Head to head and significance", "Behaviour", "Grader agreement", "Tasks"]);
 });
 
-it("labels a run group by its stored name when the board stores one", () => {
-  const { m } = patched({ configurations: stored.configurations.map((c, i) => (i ? c : { ...c, name: "Model group 2" })) });
-  expect(m.label[m.ids[0]]).toBe("Model group 2");
-});
-
 it("tells same-named run groups apart only by the parts that differ among them", () => {
   const [a, b] = stored.configurations;
   const other = { ...a, id: "sha256:other", key: "c2", harness: "claude-code" };
@@ -501,6 +496,19 @@ it("keeps the by-task plot its height: task names lie flat and are cut, never ro
   expect(axis.rotate).toBe(0);
   expect(axis.overflow).toBe("truncate");
   expect(axis.hideOverlap).toBe(true);
+});
+
+it("names a lineup run group the spread, stacked, frontier and curve cards have no value for", () => {
+  const [, absent] = patched({}).m.ids;
+  const without = (keys: string[]) => patched({ configs: stored.configs.filter((c) => !(c.config === absent && keys.includes(c.key))) });
+  expect(spread(without(["reward"]), "reward", "all").missing).toEqual([absent]);
+  const parts = [{ key: "uncached_input_tokens", label: "Uncached input", color: "#3fa7d6" }, { key: "cached_tokens", label: "Cached input", color: "#a9d8ee" }];
+  expect(stacked(without(["uncached_input_tokens", "cached_tokens"]), parts, { scope: "all", unit: "tokens" }).missing).toEqual([absent]);
+  const front = patched({ frontier: stored.frontier.filter((r) => r.config !== absent) });
+  expect(frontierScatter(front, "cost", "cost_frontier", { scope: "all", unit: "usd", xName: "Cost" }).missing).toEqual([absent]);
+  const line = (id: string) => (id === absent ? null : [{ type: "line", id, data: [[1, 0.5]] }]);
+  const curve = curves(patched({}), line, { xName: "k", yName: "pass@k", xFmt: String, infoKey: "reward", emptyText: "none" });
+  expect(curve.missing).toEqual([absent]);
 });
 
 it("names a lineup run group the ranking has no value for, and draws the rest", () => {

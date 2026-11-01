@@ -352,7 +352,6 @@ function JudgeStats({ judge }: { judge: BoardJudge }) {
   </table></div>;
 }
 
-/** Judge checks this board cannot run yet, with what each needs. */
 /** Each lineup pair's totals of one usage measure over the tasks both ran, their difference and their ratio;
     a lineup of one is paired with every other run group. */
 function SharedTotals({ v, metric }: { v: View; metric: string }) {
@@ -377,6 +376,7 @@ function SharedTotals({ v, metric }: { v: View; metric: string }) {
   </table></div>;
 }
 
+/** Judge checks this board cannot run yet, with what each needs. */
 function Missing({ v }: { v: View }) {
   const r = v.m.d.stats.regrades;
   return <ul className="space-y-1.5 text-sm">

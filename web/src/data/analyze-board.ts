@@ -11,8 +11,6 @@ const configurationSchema = z.object({
   complete: z.boolean(), rank: z.number().nullable(), tasks: z.number(), task_count: z.number(),
   // What Export writes for the run group: the trials the board counts, and on a custom board each one's run and job.
   trial_ids: z.array(z.string()).optional(), trial_runs: z.record(z.string(), z.tuple([z.string(), z.string()])).optional(),
-  // A saved model group's name, which labels its row in place of model and effort.
-  name: z.string().nullable().optional(),
 });
 const metricSchema = z.object({
   key: z.string(), label: z.string(), unit: z.string(), direction: z.enum(["higher", "lower", "neutral"]), group: z.string(), method: z.string(),

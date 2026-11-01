@@ -502,9 +502,9 @@ total on a log axis, and a total summed over fewer tasks than the benchmark hold
 its count beside it ("$50.50 · 2 of 255 tasks"). Shared-task totals is a table of the lineup's
 pairs, or a lone lineup run group against every other. Each row gives the tasks both ran,
 both totals, their difference and their ratio; a ratio over a zero is "not computable".
-A run group is named by its stored name, else its model and effort. Where two share that
-name, each gains the next part that tells them apart: harness, provider, harness version,
-full model name, then its key. A part every same-named run group shares is skipped, so
+A run group is named by its model and effort. Where two share that name, each gains the
+next part that tells them apart: harness, provider, harness version, full model name,
+then its key. A part every same-named run group shares is skipped, so
 RandomBench's four Terra run groups read "Terra 6.1 xhigh · c0347cd33" and the like. A
 chart cuts a name at 180 px and shows it whole on hover, and "By task" task names lie
 flat, cut at 88 px. A card that draws some lineup run groups but not others names the

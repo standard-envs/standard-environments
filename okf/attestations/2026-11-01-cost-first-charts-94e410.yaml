@@ -12,3 +12,10 @@
   status: unknown
   method: "Dependency-only: Named only because it lists analyze-board.md as a resource; searched it for sector, usage, label and analyze-board references and found only that resource line. The note was not re-read."
   details: "No change: campaigns does not restate the Analyze board's layout or stored sections."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/cost-first-charts"
+  at: "2026-11-01T19:22:51Z"
+  kind: reread
+  status: pass
+  method: "Re-read the page-layout paragraph after review round 1 against board-model labelFor and distinguish and board-charts ranked, spread, stacked, frontierScatter, curves and linesByTask; other sections were not re-read."
+  details: "Run groups are named by model and effort (no stored name is read yet); the missing-row note now covers spread, stacked, frontier and curve cards too."

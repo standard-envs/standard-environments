@@ -277,9 +277,9 @@ export function spread(v: View, key: string, scope: string): Built {
   const unit = unitOf(v, key);
   const rows = sortBest(scopeIds(v, scope).flatMap((id) => v.m.row(key, id) ?? []), meta(v.m, key).direction, (r) => r.median ?? 0);
   if (!rows.length) return empty(v, "No values recorded for these run groups");
-  const ids = rows.map((r) => r.config);
+  const ids = rows.map((r) => r.config), missing = v.lineup.filter((id) => !ids.includes(id));
   const dots = ids.flatMap((id, i) => v.m.cells(key, id).map((c) => ({ value: [c.mean, i], cfg: id, name: v.m.label[id], task: c.task, itemStyle: { color: v.colorOf(id) ?? v.T.dot, opacity: 0.85 } })));
-  return { h: rowsHeight(ids.length), opt: { ...base(v),
+  return { h: rowsHeight(ids.length), missing, opt: { ...base(v),
     grid: { left: 18, right: 24, top: 8, bottom: 30, containLabel: true },
     xAxis: valueAxis(v, unit, { min: 0, max: unit === "fraction" ? 1 : undefined }), yAxis: configAxis(v, ids),
     tooltip: tooltip(v, { formatter: (p: Params) => {
@@ -306,7 +306,8 @@ export function stacked(v: View, parts: Part[], o: { scope: string; sortKey?: st
   const ids = scopeIds(v, o.scope).filter((id) => parts.some((p) => !bad(val(p, id))));
   if (o.sortKey) ids.sort((a, b) => (v.m.row(o.sortKey!, b)?.value ?? -1) - (v.m.row(o.sortKey!, a)?.value ?? -1));
   if (!ids.length) return empty(v, "No values recorded for these run groups");
-  return { h: rowsHeight(ids.length) + 20, opt: { ...base(v),
+  const missing = v.lineup.filter((id) => !ids.includes(id));
+  return { h: rowsHeight(ids.length) + 20, missing, opt: { ...base(v),
     grid: { left: 18, right: 30, top: 34, bottom: 28, containLabel: true },
     legend: { top: 0, left: 0, itemWidth: 10, itemHeight: 10, icon: "roundRect", textStyle: { color: v.T.ink, fontSize: 12 } },
     xAxis: valueAxis(v, o.unit, { min: 0, max: o.unit === "fraction" ? 1 : undefined, splitNumber: 4 }), yAxis: configAxis(v, ids),
@@ -328,6 +329,7 @@ export function frontierScatter(v: View, field: "cost" | "wall", flag: "cost_fro
     why: bad(r[field]) ? "no value" : "$0, self-hosted" }));
   if (!rows.length) return { ...empty(v, all.length ? "No run group here has a value above zero, which a log axis needs"
     : o.scope === "lineup" ? "Add a run group to compare it" : "No values recorded for these run groups"), skipped };
+  const missing = v.lineup.filter((id) => !rows.some((r) => r.config === id) && !skipped.some((s) => s.config === id));
   const front = rows.filter((r) => r[flag]).sort((a, b) => a[field]! - b[field]!);
   /** Run group *id*'s stored reward row. */
   const rw = (id: string) => v.m.row("reward", id);
@@ -352,7 +354,7 @@ export function frontierScatter(v: View, field: "cost" | "wall", flag: "cost_fro
     },
   });
   series.push({ type: "line", name: "Frontier", silent: true, z: 2, step: "end", symbol: "none", lineStyle: { color: v.T.ink, width: 1.6, type: [6, 4] }, data: front.map((r) => [r[field], r.reward]) });
-  return { h: 440, skipped, opt: { ...base(v),
+  return { h: 440, skipped, missing, opt: { ...base(v),
     grid: { left: 20, right: 40, top: 34, bottom: 36, containLabel: true }, labelLayout: { hideOverlap: true, moveOverlap: "shiftY" },
     xAxis: valueAxis(v, o.unit, { log: true, name: o.xName, nameGap: 30 }), yAxis: valueAxis(v, "fraction", { min: 0, max: 1, name: "Mean reward", nameEnd: true }),
     tooltip: tooltip(v, { formatter: (p: Params) => {
@@ -366,9 +368,9 @@ export function frontierScatter(v: View, field: "cost" | "wall", flag: "cost_fro
 
 /** Lines over a numeric x: the coverage curve and pass@k. */
 export function curves(v: View, build: (id: string) => Option[] | null, o: { xName: string; yName: string; xMin?: number; xMax?: number; xMinInterval?: number; xFmt: (x: number) => string; infoKey: string; emptyText: string }): Built {
-  const ss = v.lineup.flatMap((id) => build(id) ?? []);
+  const built = v.lineup.map((id) => [id, build(id)] as const), ss = built.flatMap(([, s]) => s ?? []);
   if (!ss.length) return empty(v, o.emptyText, 220);
-  return { h: 340, opt: { ...base(v),
+  return { h: 340, missing: built.filter(([, s]) => !s).map(([id]) => id), opt: { ...base(v),
     grid: { left: 20, right: 150, top: 30, bottom: 40, containLabel: true },
     xAxis: { ...valueAxis(v, "plain", { min: o.xMin, max: o.xMax, fmt: o.xFmt, name: o.xName, nameGap: 28 }), minInterval: o.xMinInterval },
     yAxis: valueAxis(v, "fraction", { min: 0, max: 1, name: o.yName, nameEnd: true }),

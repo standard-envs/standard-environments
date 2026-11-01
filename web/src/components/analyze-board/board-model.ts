@@ -108,9 +108,8 @@ export function distinguish<T>(items: readonly T[], base: (item: T) => string, p
   return name;
 }
 
-/** The name a run group goes by on the board: its stored name, else model and effort. */
-export function labelFor(c: { model: string; effort: string | null; name?: string | null }): string {
-  if (c.name) return c.name;
+/** Model and effort, the name a run group goes by on the board. */
+export function labelFor(c: { model: string; effort: string | null }): string {
   const effort = c.effort && EFFORTS.includes(c.effort) ? c.effort : c.effort ? `thinking ${c.effort}` : "";
   return [modelShort(c.model), effort].filter(Boolean).join(" ");
 }
