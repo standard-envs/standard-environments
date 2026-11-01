@@ -389,9 +389,8 @@ def sized_from_peak(
     *,
     at_once: int,
 ) -> tuple[str, int | None, int | None] | None:
-    """The cheapest type for *at_once* trials at a measured *peak* (whole cores and GiB,
-    never above the declared *cpus* and *memory_mib*), and the per-trial CPU and memory
-    limits that type needs below the declaration; None when there is nothing to use."""
+    """The cheapest type for *at_once* trials at *peak* in whole cores and GiB, capped
+    at the declaration, with any lower per-trial CPU and memory limits it needs."""
     cores, mib = (_positive(peak.get(key)) for key in ("cores", "memory_mib"))
     if not (cpus and memory_mib and cores and mib):
         return None

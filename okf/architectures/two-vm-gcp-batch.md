@@ -137,16 +137,16 @@ The Two-VM GCP Batch Execution Architecture provides cryptographic isolation, an
    storage + 20 GB, at least the default, refused above the estate cap; every phase ships a
    `disk.json` in its job dir with the disk's used GiB after staging, before the image-build cleanup
    and at the end, and its size, kept out of `done.json` because a worker's `PhaseDone` refuses
-   unknown keys), the machine type (since 2026-11-01, for a job running one trial at a time, the
-   cheapest type in the configured family holding what the phase runs plus a 2 GiB host reserve,
-   `shape.HOST_RESERVE_MIB`, highmem included; a job running several at once, as
+   unknown keys), the machine type, and each phase's `maxRunDuration` (build + agent or verifier
+   timeout, times Harbor's multipliers, + 1,800 s of measured overhead; never below the 4 h
+   `max_run_seconds`, refused above Batch's 14-day ceiling, 7 for FLEX_START and A3). The limit
+   rides `GcpBatchHandle.run_seconds`. Since 2026-11-01 a job running one trial at a time gets the
+   cheapest type in the configured family, highmem included, that holds what the phase runs plus a
+   2 GiB host reserve (`shape.HOST_RESERVE_MIB`). A job running several at once, as
    `shape.trials_at_once` reads its config, keeps at least the configured type, as every job did
-   before; a `machine_type` the launch names wins, and a derived type's fallbacks resize
-   within their family, smaller as well as larger, and a group decision of the other kind, GPU against CPU, reaches a resized
-   sibling as its candidate only, so the sibling keeps its own type), and each phase's `maxRunDuration` (build + agent or verifier timeout, times Harbor's
-   multipliers, + 1,800 s of measured overhead; never below the 4 h `max_run_seconds`, refused
-   above Batch's 14-day ceiling, 7 for FLEX_START and A3). The limit rides
-   `GcpBatchHandle.run_seconds`. A run group's sibling starts from the type the group's shared
+   before. A `machine_type` the launch names wins. A derived type's fallbacks resize within their
+   family, smaller as well as larger. A group decision of the other kind, GPU against CPU, reaches
+   a resized sibling as its candidate only, so the sibling keeps its own type. A run group's sibling starts from the type the group's shared
    placement decision chose: the worker marks it `placement_machine_type`, so it counts as the
    group's choice, not the launch's, and a sibling that declares more still resizes (a group
    decided on a GPU shape sizes its CPU siblings from the configured CPU family, not from
@@ -171,8 +171,8 @@ The Two-VM GCP Batch Execution Architecture provides cryptographic isolation, an
    environment, and every verifier environment too when graded in place. The grader holds its
    verify passes: a separate verifier's own environment (the step's table, else the task
    verifier's, else a copy of the task's, as Harbor's `resolve_effective_verifier_env_config`
-   resolves it) and a shared one's task environment; a separate verifier whose table declares no
-   size, which Harbor runs with no limit, takes the configured type. The grader's type rides
+   resolves it) and a shared one's task environment. A separate verifier whose table declares no
+   size runs with no Harbor limit, so its grader takes the configured type. The grader's type rides
    `GcpBatchHandle.grader_machine_type` with no schema bump (an older worker ignores it and grades
    on the agent's type), and placement reads the requested and derived flags per live phase.
    For the grader only, the worker stamps the launch's `grader_peak` with the largest peak cores

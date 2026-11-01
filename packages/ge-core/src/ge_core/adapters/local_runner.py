@@ -387,8 +387,8 @@ class LocalHarborRunner:
         self._harbor_bin: str | None = None
         #: Platform-owned hosts skip Harbor's Docker Hub nftables probe (shim).
         self._assume_egress_kernel_support = assume_egress_kernel_support
-        #: Lower trial container limits a Batch VM sets when it holds less than
-        #: its task declares; Harbor's environment reads them from its own env.
+        #: Trial container limits a Batch VM sets below its task's declaration when
+        #: it holds less; Harbor's environment reads them from its own env.
         self._container_limits = {
             CONTAINER_CPUS_ENV: container_cpus,
             CONTAINER_MEMORY_ENV: container_memory_mib,

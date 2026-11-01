@@ -980,9 +980,8 @@ async def _graded_with(tmp_path, monkeypatch, toml: bytes, **kwargs):
 async def test_a_grader_that_peaked_low_gets_a_smaller_vm_and_matching_limits(
     tmp_path, monkeypatch
 ):
-    """The 4-CPU task's grader peaked at 0.9 cores and 1,800 MiB: it grades on 2 vCPUs
-    with a 2-CPU, 6 GiB container limit; the agent keeps its size and limits, and the
-    grader's Harbor config, the evaluation identity's input, does not change."""
+    """A 4-CPU grader that peaked at 0.9 cores and 1,800 MiB grades on 2 vCPUs under a
+    2-CPU, 6 GiB limit; the agent and the grader's Harbor config do not change."""
     import json
 
     from ge_core.gcp_batch.manifest import GRADER_PEAK, BatchPhase, PhaseManifest

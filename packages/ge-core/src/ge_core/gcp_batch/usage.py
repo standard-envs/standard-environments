@@ -1,9 +1,5 @@
-"""What one Batch phase used on its VM, read through the host's Docker daemon.
-
-The runner container reaches the daemon over its socket and has no host cgroup
-mount, so container figures come from `docker stats` and Docker's `oom` events;
-the VM's own memory from `/proc/meminfo`, which a container shares with its host.
-"""
+"""What one Batch phase used: `docker stats` and `oom` events over the daemon socket
+(the runner has no host cgroup mount), and the VM's memory from `/proc/meminfo`."""
 
 from __future__ import annotations
 

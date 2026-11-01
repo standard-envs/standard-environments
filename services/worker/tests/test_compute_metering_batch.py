@@ -559,9 +559,8 @@ async def _graded(session, job, phase: str, attempt: int, **used) -> None:
 
 
 async def test_a_graders_peak_is_its_largest_at_the_declared_limits(session, users):
-    """Largest cores and memory over this task, agent and model's grader runs that ran
-    at the declaration; a run under lowered limits, an agent run, another model's run
-    or any out-of-memory kill never lowers it further."""
+    """The largest grader peak this task, agent and model reached at the declaration;
+    lowered-limit, agent and other-model runs never count, and an OOM kill stops it."""
     from ge_worker.metering import measured_grader_peak
 
     config = {

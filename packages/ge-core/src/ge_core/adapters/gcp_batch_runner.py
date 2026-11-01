@@ -2870,7 +2870,7 @@ class GcpBatchRunner:
                 )
             return sized or base
 
-        # Graded in place one VM holds the task and each verifier environment in turn.
+        # Graded in place, one VM holds the task and each verifier environment in turn.
         agent = (
             phase_type(declared.cpus, declared.memory_mib)
             if in_place
