@@ -25,6 +25,7 @@ from ge_api.db.tables import (
     JobSubmission,
     RunGroup,
 )
+from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
 from ge_api.services.analyses import AnalysisTargetSpec
 from ge_api.services.improvement_issues import SAME_RUNS, issue_context
 from ge_api.services.sync_reads import SyncResource, readable_resources
@@ -198,6 +199,39 @@ async def test_a_private_reports_issues_and_verdicts_reach_nobody_else(
     assert [row["verdicts"] for row in admin] == [[]]
     mine = (await client.get(url, headers=as_user(OWNER))).json()
     assert [v["verdict"] for v in mine[0]["verdicts"]] == ["improved"]
+
+
+async def test_everyone_a_benchmark_is_shared_with_sees_one_state_and_why(
+    client, session
+) -> None:
+    """A private benchmark's issue, its state and the verdict behind that state reach
+    the people the benchmark is shared with."""
+    group = await _custom_run_group(session, OWNER)
+    raised = await _analysis(session, group, by=OWNER)
+    issue = await _issue(session, raised, group, state=IssueState.RESOLVED)
+    judged = await _analysis(session, await _sibling(session, group), by=OWNER)
+    session.add_all(
+        [
+            IssueVerdict(
+                issue_id=issue.issue_id,
+                analysis_id=judged.analysis_id,
+                position=0,
+                verdict="improved",
+                evidence="Fewer misses",
+            ),
+            CustomBenchmarkShare(
+                benchmark_id=group.custom_benchmark_id,
+                user_id=STRANGER,
+                granted_by=OWNER,
+            ),
+        ]
+    )
+    await session.commit()
+    url = f"/improvement-issues?custom_benchmark_id={group.custom_benchmark_id}"
+
+    rows = (await client.get(url, headers=as_user(STRANGER))).json()
+    assert [row["state"] for row in rows] == ["resolved"]
+    assert [v["verdict"] for v in rows[0]["verdicts"]] == ["improved"]
 
 
 async def test_the_read_names_exactly_one_scope(client) -> None:

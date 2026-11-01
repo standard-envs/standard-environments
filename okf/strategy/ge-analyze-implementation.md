@@ -102,8 +102,12 @@ reach its own scope's issues, by `issue:<uuid>` or by a suggestion id of the ana
 
 Who reads what: an issue is read by whoever reads the analysis that raised it, and a verdict by
 whoever reads the analysis that wrote it, so a private report's rows reach nobody else. The state
-is one value on the issue, so a verdict from a private analysis can move it for readers who cannot
-see that verdict. Staging is narrower than reading, because the new report may reach readers the
+is one value for everyone who reads the benchmark's reports, so the people a custom benchmark is
+shared with, a benchmark of forks included, see the same issues, verdicts and state. `owner_only`
+marks private skill overlay work, not a private benchmark: an overlay's analysis is handed no issue.
+Only a private report that follows a shared one could still move that issue's state for readers who
+cannot see its verdict, and no filed private report holds a verdict.
+Staging is narrower than reading, because the new report may reach readers the
 old one did not: an issue is handed on only if its launcher reads it without admin rights and its
 report is not owner-only. Dismiss follows `may_cancel`: the raising analysis's launcher or an admin.
 Deleting the raising analysis, its run group or its benchmark deletes the issue and its verdicts;
