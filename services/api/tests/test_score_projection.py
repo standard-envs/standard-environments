@@ -544,6 +544,47 @@ async def test_the_counted_trial_migration_repairs_rows_the_old_rule_stored(
     assert (await _outcome(session, trial)).eligible
 
 
+async def test_the_no_answer_migration_repairs_rows_the_old_rule_stored(session, users):
+    """A worked no-answer stored as uncounted before the rule changed is queued by the
+    migration and rebuilt by the start-up pass."""
+    from pathlib import Path
+    from runpy import run_path
+
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+
+    from ge_api.services.score_projection import project_queued
+
+    _benchmark_row, task, group = await _family(session)
+    _job, trial = await _trial(
+        session, group, task, reward=0.0, tokens=(13948, 2304, 7970)
+    )
+    trial.harbor_payload = {**trial.harbor_payload, SCORE_REASON_KEY: NO_ANSWER}
+    await session.flush()
+    await _commit(session)
+    await session.execute(
+        sa.update(TrialOutcome)
+        .where(TrialOutcome.trial_id == trial.trial_id)
+        .values(eligible=False)
+    )
+    revision = run_path(
+        str(
+            Path(__file__).parents[1]
+            / "migrations/versions/20261101_no_answer_counts.py"
+        )
+    )
+
+    def upgrade(connection):
+        """Apply the data migration on the test's connection."""
+        with Operations.context(MigrationContext.configure(connection)):
+            revision["upgrade"]()
+
+    await session.run_sync(lambda sync: upgrade(sync.connection()))
+    assert await _queued(session, task) != []
+    assert await project_queued(_sessions(session)) >= 1
+    assert (await _outcome(session, trial)).eligible
+
+
 async def test_a_start_up_pass_stopped_before_its_marks_leaves_the_family_queued(
     session, users, monkeypatch
 ):
