@@ -4354,6 +4354,71 @@ async def test_a_private_sibling_version_is_neither_listed_nor_graded_against(
     assert retry.task_id == task.task_id
 
 
+async def test_a_version_only_viewable_never_grades_the_regrade(
+    client, api_app, session, users, task, bundle_storage, tmp_path
+) -> None:
+    """A View grant reads a version but cannot run it, so a regrade stays on the newest
+    version its owner may run, and that author's verifier never gets the owner's key."""
+    from ge_api.db.tables import CustomBenchmark
+    from ge_api.db.tables.custom_benchmarks import (
+        CustomBenchmarkShare,
+        CustomBenchmarkTask,
+    )
+    from ge_api.db.tables.tasks import TaskVisibility
+
+    _, trial, _ = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="view-only"
+    )
+    viewed = await _task_version(
+        session, bundle_storage, tmp_path, label="viewed", steps=""
+    )
+    viewed.contributor_id = "dev-admin"
+    viewed.visibility = TaskVisibility.PRIVATE
+    benchmark = CustomBenchmark(
+        owner_id="dev-admin",
+        name="Shared successor",
+        domain_keys=["software_computing"],
+        capability_keys=["coding_software_maintenance"],
+        taxonomy_version="v1",
+    )
+    session.add(benchmark)
+    await session.flush()
+    session.add_all(
+        [
+            CustomBenchmarkTask(
+                benchmark_id=benchmark.benchmark_id,
+                ordinal=0,
+                task_id=viewed.task_id,
+                task_digest=viewed.digest,
+            ),
+            CustomBenchmarkShare(
+                benchmark_id=benchmark.benchmark_id,
+                user_id="dev-contributor",
+                granted_by="dev-admin",
+                can_edit=False,
+            ),
+        ]
+    )
+    await session.flush()
+
+    detail = await client.get(
+        f"/trials/{trial.trial_id}", headers=as_user("dev-contributor")
+    )
+    response = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading",
+        headers=as_user("dev-contributor"),
+    )
+
+    assert [
+        (row["task_id"], row["default"])
+        for row in detail.json()["grading_task_versions"]
+    ] == [(str(viewed.task_id), False), (str(task.task_id), True)]
+    assert response.status_code == 202, response.text
+    retry = await session.get(JobSubmission, response.json()["job_id"])
+    assert retry is not None
+    assert retry.task_id == task.task_id
+
+
 async def test_a_counted_regrade_never_grades_against_another_task(
     client, api_app, session, users, task, bundle_storage, tmp_path
 ) -> None:

@@ -16,7 +16,7 @@ from ge_api.db.tables.jobs import JobSubmission
 from ge_api.db.tables.tasks import Task
 from ge_api.services.task_runtime import verifier_environment_mode
 from ge_api.services.task_storage import TaskStorageUnreachable, task_storage_reachable
-from ge_api.services.visibility import visible_to
+from ge_api.services.visibility import runnable_to, visible_to
 from ge_core.bundle import read_bundle_files
 from ge_core.harbor.pin import running_harbor_commit
 from ge_core.harbor.regrade_policy import (
@@ -219,22 +219,27 @@ async def regrade_task_choices(
 async def latest_task_versions(
     session: AsyncSession, tasks: Iterable[Task], principal: Principal
 ) -> dict[tuple[str, str], int]:
-    """The newest version of each task the principal can see, by org and name, for a
-    caller that cannot afford `regrade_task_choices`' bundle reads per trial."""
+    """The newest version of each task the principal may run, by org and name; a View
+    grant reads a version but cannot run it, so that author's verifier stays out."""
     names = list({(task.org, task.name) for task in tasks})
     if not names:
         return {}
     rows = await session.execute(
         sa.select(Task.org, Task.name, sa.func.max(Task.version))
-        .where(sa.tuple_(Task.org, Task.name).in_(names), visible_to(principal))
+        .where(sa.tuple_(Task.org, Task.name).in_(names), runnable_to(principal))
         .group_by(Task.org, Task.name)
     )
     return {(org, name): version for org, name, version in rows.tuples()}
 
 
-def latest_regrade_choice(
-    choices: Sequence[RegradeTaskChoice],
+async def latest_regrade_choice(
+    session: AsyncSession, choices: Sequence[RegradeTaskChoice], principal: Principal
 ) -> RegradeTaskChoice | None:
-    """The version a counted regrade grades against: always the newest, whose refusal
-    stops the regrade, since it never falls back to an older version."""
-    return next(iter(choices), None)
+    """The version a counted regrade grades against: the newest the principal may run,
+    whose refusal stops the regrade, since it never falls back to an older version."""
+    if not choices:
+        return None
+    task = choices[0].task
+    newest = await latest_task_versions(session, [task], principal)
+    version = newest.get((task.org, task.name))
+    return next((choice for choice in choices if choice.task.version == version), None)

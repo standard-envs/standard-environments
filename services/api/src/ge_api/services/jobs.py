@@ -1890,7 +1890,7 @@ async def retry_grading_job(
     # A counted regrade grades the latest version, no matter what (principal, Oct 31);
     # only a run group's slot, one version by its foreign key, and an added grade pin.
     if task_id is None and purpose == REPLACE_GRADING:
-        choice = latest_regrade_choice(choices)
+        choice = await latest_regrade_choice(session, choices, principal)
     else:
         wanted = task_id if task_id is not None else trial.task_id
         choice = next((c for c in choices if c.task.task_id == wanted), None)

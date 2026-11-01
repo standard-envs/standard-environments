@@ -271,7 +271,7 @@ async def load_trial_detail(
                         "grading retry eligibility is temporarily unavailable"
                     )
                 else:
-                    chosen = latest_regrade_choice(choices)
+                    chosen = await latest_regrade_choice(session, choices, principal)
                     detail.grading_task_versions = [
                         GradingTaskVersionRead(
                             task_id=choice.task.task_id,

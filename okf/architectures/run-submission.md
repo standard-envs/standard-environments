@@ -885,8 +885,9 @@ do not become retryable. This adds no credential substitution or budget authorit
   is still asked of Harbor once. Before this, seven Gemini trials whose agent never ran
   each booted a grader VM that Harbor refused.
   Since 2026-10-31 a counted regrade grades against the latest version of the trial's
-  task (same org and name) the user can see, whatever the request names
-  (`regrade.latest_regrade_choice`): the trials route passes it no version, and the
+  task (same org and name) the user may run, whatever the request names
+  (`regrade.latest_regrade_choice`), so a version a View grant only reads is never
+  picked and its verifier never gets the user's key: the trials route passes it no version, and the
   trial page names the latest and offers no other. A latest version Harbor cannot
   regrade refuses the regrade, with no fallback to an older one. A slot's regrade from
   a run group stays on the slot's version, which an execution's foreign key holds, and
