@@ -6,6 +6,15 @@ import { type BenchmarkLeaderboardPage } from "@/data/custom-benchmark-leaderboa
 import { type GroupOwnerKind } from "@/data/leaderboard-group-owners";
 import { previewModelGroups, saveModelGroupSettings, type ModelGroup, type ModelGroupAudience, type ModelGroupSettings, type ModelGroupWrite } from "@/data/leaderboard-model-groups";
 
+const BUTTON = "inline-flex min-h-8 items-center justify-center rounded-[var(--radius)] border px-3 py-1 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-45";
+export const PRIMARY = `${BUTTON} border-accent bg-accent text-accent-fg enabled:hover:brightness-110`;
+export const SECONDARY = `${BUTTON} border-border bg-panel text-text enabled:hover:border-accent`;
+const GHOST = `${BUTTON} border-transparent text-muted enabled:hover:text-text`;
+const DANGER = `${BUTTON} border-err/50 bg-err-dim text-text enabled:hover:border-err`;
+const INPUT = "input w-full text-sm font-normal text-text";
+const FIELD = "flex min-w-0 flex-col gap-1 text-xs font-medium text-muted";
+const SECTION = "text-xs font-semibold uppercase tracking-wide text-faint";
+
 /** Default to visible families only for an available setup that has never been saved. */
 export function isNewModelGroupSettings(settings: ModelGroupSettings): boolean {
   return settings.settings_id == null && !settings.unavailable && !settings.task_ids.length && !settings.groups.length;
@@ -94,39 +103,61 @@ export function ModelGroupEditor({ settings: liveSettings, accessGeneration, evi
     setHarnessName(""); setHarnessVersion("");
   }
 
-  return <section aria-label={group ? "Model group editor" : "Model group tasks"} className="space-y-3 rounded border border-border-soft p-3">
-    <h3>{group ? existing ? "Edit model group" : "Create model group" : "Shared tasks"}</h3>
-    <p className="text-sm text-muted">Every model group uses the same selected task families. New task or harness versions require an explicit edit. Matching runs contribute automatically across days.</p>
-    <fieldset disabled={!canSave || busy} className="space-y-2">
-      <legend>Shared tasks ({taskIds.length})</legend>
-      <button type="button" onClick={/** Explicitly capture all task families currently available. */ () => { setTaskIds(liveSettings.tasks.map(/** Select each currently visible task family. */ (task) => task.task_id)); setPreview(undefined); }}>Select all current tasks</button>
-      <div className="max-h-48 overflow-auto">{liveSettings.tasks.map(/** Render one selectable task family. */ (task) => <label key={task.task_id} className="block"><input type="checkbox" checked={taskIds.includes(task.task_id)} onChange={/** Update shared task membership. */ (event) => { setTaskIds(event.target.checked ? [...taskIds, task.task_id] : taskIds.filter(/** Remove the unchecked task family. */ (id) => id !== task.task_id)); setPreview(undefined); }} /> {task.task_name}</label>)}</div>
+  const harnessEntries = Object.entries({ ...settings.harness_versions, ...Object.fromEntries(Object.entries(group?.harness_versions ?? {}).map(/** Keep previously allowed versions editable after a catalog change. */ ([name, versions]) => [name, [...new Set([...(settings.harness_versions[name] ?? []), ...versions])]])) });
+
+  return <section aria-label={group ? "Model group editor" : "Model group tasks"} className="space-y-5 rounded-lg border border-accent/40 bg-elev p-4">
+    <header className="flex flex-wrap items-start justify-between gap-3">
+      <div className="max-w-prose space-y-1">
+        <h3 className="text-sm font-semibold text-text">{group ? existing ? "Edit model group" : "Create model group" : "Shared tasks"}</h3>
+        <p className="text-[13px] leading-relaxed text-muted">Every model group uses the same selected task families. New task or harness versions require an explicit edit. Matching runs contribute automatically across days.</p>
+      </div>
+      <button type="button" disabled={busy} onClick={onClose} className={GHOST}>Close editor</button>
+    </header>
+    <fieldset disabled={!canSave || busy} className="min-w-0 space-y-5 disabled:opacity-70">
+      <legend className="sr-only">Model group settings</legend>
+      <div className="space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h4 className={SECTION}>Shared tasks ({taskIds.length})</h4>
+          <button type="button" className={SECONDARY} onClick={/** Explicitly capture all task families currently available. */ () => { setTaskIds(liveSettings.tasks.map(/** Select each currently visible task family. */ (task) => task.task_id)); setPreview(undefined); }}>Select all current tasks</button>
+        </div>
+        <div className="grid max-h-48 gap-x-4 gap-y-1 overflow-auto rounded-lg border border-border-soft bg-panel p-2 sm:grid-cols-2">{liveSettings.tasks.map(/** Render one selectable task family. */ (task) => <label key={task.task_id} className="flex items-center gap-2 rounded px-1.5 py-1 text-sm text-text hover:bg-elev2"><input type="checkbox" className="accent-[var(--accent)]" checked={taskIds.includes(task.task_id)} onChange={/** Update shared task membership. */ (event) => { setTaskIds(event.target.checked ? [...taskIds, task.task_id] : taskIds.filter(/** Remove the unchecked task family. */ (id) => id !== task.task_id)); setPreview(undefined); }} /> {task.task_name}</label>)}</div>
+      </div>
       {group && <>
-        <label className="block">Group name <input aria-label="Group name" value={group.name} onChange={/** Rename this dedicated group. */ (event) => update({ name: event.target.value })} /></label>
-        <label className="block">Model and reasoning <select aria-label="Model and reasoning" value={identityIndex} onChange={/** Choose exactly one provider, model and reasoning tuple. */ (event) => update(identities[Number(event.target.value)])}><option value={-1} disabled>Enter an exact identity below</option>{identities.map(/** Display all parts of the exact identity, including absent reasoning. */ (item, index) => <option key={index} value={index}>{item.model_provider} / {item.model_name} · {item.reasoning_effort ?? "No reasoning setting"}</option>)}</select></label>
-        <p className="text-sm text-muted">Choose an observed model above or enter an exact identity below. Leave reasoning blank for no reasoning setting.</p>
-        <div className="flex flex-wrap gap-3">
-          <label>Model provider <input aria-label="Model provider" value={group.model_provider} onChange={/** Set the exact provider, including providers without observed runs. */ (event) => update({ model_provider: event.target.value })} /></label>
-          <label>Model name <input aria-label="Model name" value={group.model_name} onChange={/** Set the exact model, including models without observed runs. */ (event) => update({ model_name: event.target.value })} /></label>
-          <label>Reasoning setting (optional) <input aria-label="Reasoning setting (optional)" value={group.reasoning_effort ?? ""} onChange={/** Map an empty reasoning field to the absent setting. */ (event) => update({ reasoning_effort: event.target.value || null })} /></label>
-        </div>
-        <div className="flex gap-3">
-          <label>Task version from <input aria-label="Task version from" type="number" min="1" value={group.task_version_from} onChange={/** Set the inclusive lower bound. */ (event) => update({ task_version_from: Number(event.target.value) })} /></label>
-          <label>Task version through <input aria-label="Task version through" type="number" min="1" value={group.task_version_to} onChange={/** Set the inclusive upper bound. */ (event) => update({ task_version_to: Number(event.target.value) })} /></label>
-        </div>
-        <fieldset><legend>Allowed harness versions</legend>{Object.entries({ ...settings.harness_versions, ...Object.fromEntries(Object.entries(group.harness_versions).map(/** Keep previously allowed versions editable after a catalog change. */ ([name, versions]) => [name, [...new Set([...(settings.harness_versions[name] ?? []), ...versions])]])) }).map(/** Render explicit harness membership. */ ([name, versions]) => <div key={name}>{name}{versions.map(/** Render one allowed harness version. */ (version) => <label key={version} className="ml-3"><input type="checkbox" aria-label={`${name} ${version}`} checked={group.harness_versions[name]?.includes(version) ?? false} onChange={/** Change only this allowed version. */ (event) => toggleHarness(name, version, event.target.checked)} /> {version}</label>)}</div>)}
-          <div className="flex flex-wrap gap-3">
-            <label>Harness name <input aria-label="Harness name" value={harnessName} onChange={/** Draft the name for an explicitly allowed harness version. */ (event) => setHarnessName(event.target.value)} /></label>
-            <label>Harness version <input aria-label="Harness version" value={harnessVersion} onChange={/** Draft one exact allowed harness version. */ (event) => setHarnessVersion(event.target.value)} /></label>
-            <button type="button" disabled={!harnessName.trim() || !harnessVersion.trim()} onClick={addHarnessVersion}>Add allowed harness version</button>
+        <div className="space-y-3 border-t border-border-soft pt-5">
+          <h4 className={SECTION}>Model</h4>
+          <label className={FIELD}>Group name <input aria-label="Group name" className={INPUT} value={group.name} onChange={/** Rename this dedicated group. */ (event) => update({ name: event.target.value })} /></label>
+          <label className={FIELD}>Model and reasoning <select aria-label="Model and reasoning" className={INPUT} value={identityIndex} onChange={/** Choose exactly one provider, model and reasoning tuple. */ (event) => update(identities[Number(event.target.value)])}><option value={-1} disabled>Enter an exact identity below</option>{identities.map(/** Display all parts of the exact identity, including absent reasoning. */ (item, index) => <option key={index} value={index}>{item.model_provider} / {item.model_name} · {item.reasoning_effort ?? "No reasoning setting"}</option>)}</select></label>
+          <p className="text-xs text-faint">Choose an observed model above or enter an exact identity below. Leave reasoning blank for no reasoning setting.</p>
+          <div className="grid gap-3 sm:grid-cols-3">
+            <label className={FIELD}>Model provider <input aria-label="Model provider" className={INPUT} value={group.model_provider} onChange={/** Set the exact provider, including providers without observed runs. */ (event) => update({ model_provider: event.target.value })} /></label>
+            <label className={FIELD}>Model name <input aria-label="Model name" className={INPUT} value={group.model_name} onChange={/** Set the exact model, including models without observed runs. */ (event) => update({ model_name: event.target.value })} /></label>
+            <label className={FIELD}>Reasoning setting (optional) <input aria-label="Reasoning setting (optional)" className={INPUT} value={group.reasoning_effort ?? ""} onChange={/** Map an empty reasoning field to the absent setting. */ (event) => update({ reasoning_effort: event.target.value || null })} /></label>
           </div>
-        </fieldset>
+        </div>
+        <div className="space-y-3 border-t border-border-soft pt-5">
+          <h4 className={SECTION}>Versions</h4>
+          <div className="grid max-w-md gap-3 sm:grid-cols-2">
+            <label className={FIELD}>Task version from <input aria-label="Task version from" className={INPUT} type="number" min="1" value={group.task_version_from} onChange={/** Set the inclusive lower bound. */ (event) => update({ task_version_from: Number(event.target.value) })} /></label>
+            <label className={FIELD}>Task version through <input aria-label="Task version through" className={INPUT} type="number" min="1" value={group.task_version_to} onChange={/** Set the inclusive upper bound. */ (event) => update({ task_version_to: Number(event.target.value) })} /></label>
+          </div>
+          <fieldset className="space-y-2"><legend className="mb-1 text-xs font-medium text-muted">Allowed harness versions</legend>
+            {harnessEntries.map(/** Render explicit harness membership. */ ([name, versions]) => <div key={name} className="flex flex-wrap items-center gap-2"><span className="min-w-24 font-mono text-[13px] text-text">{name}</span>{versions.map(/** Render one allowed harness version. */ (version) => <label key={version} className="inline-flex items-center gap-1.5 rounded-full border border-border-soft bg-panel px-2.5 py-0.5 text-xs text-text hover:border-accent"><input type="checkbox" className="accent-[var(--accent)]" aria-label={`${name} ${version}`} checked={group.harness_versions[name]?.includes(version) ?? false} onChange={/** Change only this allowed version. */ (event) => toggleHarness(name, version, event.target.checked)} /> {version}</label>)}</div>)}
+            <div className="flex flex-wrap items-end gap-3 pt-1">
+              <label className={FIELD}>Harness name <input aria-label="Harness name" className={INPUT} value={harnessName} onChange={/** Draft the name for an explicitly allowed harness version. */ (event) => setHarnessName(event.target.value)} /></label>
+              <label className={FIELD}>Harness version <input aria-label="Harness version" className={INPUT} value={harnessVersion} onChange={/** Draft one exact allowed harness version. */ (event) => setHarnessVersion(event.target.value)} /></label>
+              <button type="button" className={SECONDARY} disabled={!harnessName.trim() || !harnessVersion.trim()} onClick={addHarnessVersion}>Add allowed harness version</button>
+            </div>
+          </fieldset>
+        </div>
       </>}
-      <div className="flex gap-3"><button onClick={/** Preview this unsaved setup. */ () => void submit("preview")}>Preview</button><button onClick={/** Persist the setup and refresh its aggregate page. */ () => void submit("save")}>Save model groups</button>{existing && <button onClick={/** Ask before removing this saved group. */ () => setConfirmDelete(true)}>Delete model group</button>}</div>
-      {confirmDelete && <p>Delete this model group? <button onClick={/** Persist the list without the selected group. */ () => void submit("delete")}>Confirm delete model group</button><button onClick={/** Keep the group and return to its draft. */ () => setConfirmDelete(false)}>Keep model group</button></p>}
+      <div className="flex flex-wrap items-center gap-2 border-t border-border-soft pt-4">
+        <button type="button" className={PRIMARY} onClick={/** Persist the setup and refresh its aggregate page. */ () => void submit("save")}>Save model groups</button>
+        <button type="button" className={SECONDARY} onClick={/** Preview this unsaved setup. */ () => void submit("preview")}>Preview</button>
+        {existing && <button type="button" className={`${DANGER} ml-auto`} onClick={/** Ask before removing this saved group. */ () => setConfirmDelete(true)}>Delete model group</button>}
+      </div>
+      {confirmDelete && <p className="flex flex-wrap items-center gap-2 rounded-lg border border-err/40 bg-err-dim px-3 py-2 text-sm text-text">Delete this model group? <button type="button" className={DANGER} onClick={/** Persist the list without the selected group. */ () => void submit("delete")}>Confirm delete model group</button><button type="button" className={SECONDARY} onClick={/** Keep the group and return to its draft. */ () => setConfirmDelete(false)}>Keep model group</button></p>}
     </fieldset>
-    {error && <p role="alert">{error} <button disabled={busy} onClick={/** Reload after a concurrent settings change. */ () => void onReload()}>Reload model group settings</button></p>}
-    <button disabled={busy} onClick={onClose}>Close editor</button>
-    {preview?.generation === previewGeneration && <div><h4>Preview</h4><LeaderboardTable rows={preview.page.items} benchmarkId={benchmarkId} ownerKind={ownerKind} modelGroups sort={[]} setSort={/** Preview keeps backend rank order. */ () => {}} /></div>}
+    {error && <p role="alert" className="flex flex-wrap items-center gap-3 rounded-lg border border-err/40 bg-err-dim px-3 py-2 text-sm text-text">{error} <button type="button" className={SECONDARY} disabled={busy} onClick={/** Reload after a concurrent settings change. */ () => void onReload()}>Reload model group settings</button></p>}
+    {preview?.generation === previewGeneration && <div className="space-y-2 border-t border-border-soft pt-4"><h4 className={SECTION}>Preview</h4><LeaderboardTable rows={preview.page.items} benchmarkId={benchmarkId} ownerKind={ownerKind} modelGroups sort={[]} setSort={/** Preview keeps backend rank order. */ () => {}} /></div>}
   </section>;
 }
