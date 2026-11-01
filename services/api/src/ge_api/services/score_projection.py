@@ -49,6 +49,7 @@ from ge_api.services.trace_metrics import current_projection, revision_of
 from ge_api.services.trace_tool_metrics import TOOL_CLASSES
 from ge_api.services.trial_policy import (
     agent_worked,
+    agent_worked_sql,
     authoritative_trial,
     completed_graded_run,
     counted_trial,
@@ -56,7 +57,7 @@ from ge_api.services.trial_policy import (
 )
 from ge_core.harbor.attempt_outcome import NO_ANSWER, SCORE_REASON_KEY
 from ge_core.models.trial import RewardStatus
-from ge_core.reward_map import project_reward
+from ge_core.reward_map import project_reward, sentinel_scores
 
 logger = logging.getLogger(__name__)
 
@@ -762,9 +763,42 @@ QUEUE_COLUMNS = (
 # Review finding (PR 1158, code-only changes leave scores stale) stands as designed: a
 # code-version hash was withdrawn by the principal (2026-10-22); after a projector,
 # TOOL_CLASSES or registry edit, run `ge-ingest score-projection-check --requeue`.
+async def queue_stale_sentinels(sessions: async_sessionmaker[AsyncSession]) -> int:
+    """Queue each family whose counted, worked trial graded with a reward map sentinel
+    is still stored ungraded, as projected before 2026-11-01; returns how many."""
+    # Review (a migration's queue rows drained by the older release mid-deploy): only
+    # the new code's start-up pass runs this, and a projected family no longer matches
+    # (2 families, 16-83 ms on production, 2026-11-01).
+    stale = (
+        sa.select(TrialOutcome.task_org, TrialOutcome.task_name)
+        .join(Trial, Trial.trial_id == TrialOutcome.trial_id)
+        .join(TrialReward, TrialReward.trial_id == TrialOutcome.trial_id)
+        .where(
+            TrialOutcome.ungraded,
+            TrialReward.dimension == PREFERRED_REWARD_DIMENSION,
+            TrialReward.status == RewardStatus.SCORED,
+            TrialReward.value.in_(sorted(sentinel_scores())),
+            counted_trial(Trial),
+            agent_worked_sql(Trial),
+        )
+        .distinct()
+    )
+    async with sessions() as session:
+        families = (await session.execute(stale)).all()
+    if families:
+        async with sessions() as session, session.begin():
+            session.add_all(
+                ScoreRefreshQueue(task_org=org, task_name=name)
+                for org, name in families
+            )
+    return len(families)
+
+
 async def project_queued(sessions: async_sessionmaker[AsyncSession]) -> int:
-    """Project every queue row, failed ones too, then backfill stored pages once; runs
-    at the score worker's start; returns families done."""
+    """Queue stale sentinel families, project every queue row, failed ones too, then
+    backfill stored pages once; runs at the score worker's start; families done."""
+    sentinels = await queue_stale_sentinels(sessions)
+    logger.info("queued stale sentinel families families=%d", sentinels)
     done = await _project_families(sessions, retry_failed=True)
     # Boards stored before leaderboard pages gain theirs, once, without a score change.
     from ge_api.services.analyze_stats import backfill_stored_pages

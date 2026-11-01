@@ -202,21 +202,19 @@ async def test_a_sentinel_score_after_agent_work_counts_as_a_zero(
     assert (good.score_reward, good.eligible) == (0.75, True)
 
 
-async def test_the_sentinel_migration_repairs_rows_the_old_rule_stored(session, users):
-    """A worked -1 stored as ungraded before the rule changed is queued by the migration
-    and rebuilt by the start-up pass as a counted 0."""
-    from pathlib import Path
-    from runpy import run_path
+async def test_the_start_up_pass_repairs_sentinel_rows_the_old_rule_stored(
+    session, users
+):
+    """A worked -1 stored as ungraded before the rule changed is queued and projected
+    by the score worker's start-up pass as a counted 0; a second start finds none."""
+    from test_score_projection import _commit, _sessions
 
-    from alembic.migration import MigrationContext
-    from alembic.operations import Operations
-    from test_score_projection import _commit, _queued, _sessions
-
-    from ge_api.services.score_projection import project_queued
+    from ge_api.services.score_projection import project_queued, queue_stale_sentinels
 
     task, group = await _public_family(session)
     await _enroll(session, task, "repo2rlenv-scaler/repo2rlenv-scaler")
     _, wrong = await _trial(session, group, task, reward=-1.0, tokens=(900, 0, 659))
+    _, silent = await _trial(session, group, task, reward=-1.0, tokens=(900, 0, 0))
     await _project(session, task)
     await _commit(session)
     await session.execute(
@@ -224,23 +222,12 @@ async def test_the_sentinel_migration_repairs_rows_the_old_rule_stored(session, 
         .where(TrialOutcome.trial_id == wrong.trial_id)
         .values(eligible=False, ungraded=True, score_reward=None, display_reward=None)
     )
-    revision = run_path(
-        str(
-            Path(__file__).parents[1]
-            / "migrations/versions/20261101_sentinel_counts_zero.py"
-        )
-    )
-
-    def upgrade(connection):
-        """Apply the data migration on the test's connection."""
-        with Operations.context(MigrationContext.configure(connection)):
-            revision["upgrade"]()
-
-    await session.run_sync(lambda sync: upgrade(sync.connection()))
-    assert await _queued(session, task) != []
-    assert await project_queued(_sessions(session)) >= 1
+    # The queue rows' own commit projects them, so the count is not this test's check.
+    await project_queued(_sessions(session))
     repaired = await _outcome(session, wrong)
     assert (repaired.eligible, repaired.score_reward) == (True, 0.0)
+    assert (await _outcome(session, silent)).ungraded
+    assert await queue_stale_sentinels(_sessions(session)) == 0
 
 
 async def test_a_sentinel_score_without_agent_output_leaves_the_run_ungraded(

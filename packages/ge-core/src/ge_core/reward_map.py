@@ -98,6 +98,12 @@ REWARD_MAP_BY_FAMILY: Mapping[str, RewardMapRow] = {
 }
 
 
+def sentinel_scores() -> frozenset[float]:
+    """Every sentinel score a row declares, dataset and family rows alike."""
+    rows = (*REWARD_MAP_BY_DATASET.values(), *REWARD_MAP_BY_FAMILY.values())
+    return frozenset(row.sentinel for row in rows if row.sentinel is not None)
+
+
 def matching_reward_key(
     datasets: Iterable[str], families: Iterable[str] = ()
 ) -> str | None:

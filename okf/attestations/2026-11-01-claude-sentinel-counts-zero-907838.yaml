@@ -17,26 +17,12 @@
   at: "2026-11-01T19:28:46Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: Named because trial_projection and the schema head changed. Searched the note for sentinel, display_reward, reward map, no-answer and ALEMBIC_HEAD; none describes the changed line (detail's display_reward now passes the agent-worked flag). The rest was not read."
-  details: "Dependency-only: trial detail's grade display and the schema head moved."
-- note: "okf/architectures/run-submission.md"
+  method: "Dependency-only: Named because trial_projection changed. Searched the note for sentinel, display_reward, reward map and no-answer; none describes the changed line (detail's display_reward now passes the agent-worked flag). The rest was not read."
+  details: "Dependency-only: trial detail's grade display moved."
+- note: "okf/architectures/run-outcome-classification.md"
   by: "claude/sentinel-counts-zero"
-  at: "2026-11-01T19:28:47Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: Named only because schema_revision.ALEMBIC_HEAD moved to 5d2f8a1c7b39 for a data-only migration that queues score refreshes. Searched the note for ALEMBIC_HEAD, schema head and sentinel; nothing describes the head value or this migration. The rest was not read."
-  details: "Dependency-only: the schema head moved for a data migration."
-- note: "okf/architectures/skill2env-authoring.md"
-  by: "claude/sentinel-counts-zero"
-  at: "2026-11-01T19:28:48Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: Named only because schema_revision.ALEMBIC_HEAD moved to 5d2f8a1c7b39 for a data-only migration that queues score refreshes. Searched the note for ALEMBIC_HEAD, schema head and sentinel; nothing describes the head value or this migration. The rest was not read."
-  details: "Dependency-only: the schema head moved for a data migration."
-- note: "okf/runbooks/workos-identity-lifecycle.md"
-  by: "claude/sentinel-counts-zero"
-  at: "2026-11-01T19:28:49Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: Named only because schema_revision.ALEMBIC_HEAD moved to 5d2f8a1c7b39 for a data-only migration that queues score refreshes. Searched the note for ALEMBIC_HEAD, schema head and sentinel; nothing describes the head value or this migration. The rest was not read."
-  details: "Dependency-only: the schema head moved for a data migration."
+  at: "2026-11-01T19:53:25Z"
+  kind: reread
+  status: pass
+  method: "Read the added start-up sentence against score_projection.queue_stale_sentinels (ungraded outcome, sentinel reward from ge_core.reward_map.sentinel_scores, counted_trial, agent_worked_sql) and project_queued's order (queue, then _project_families); the production query (2 families, 16-83 ms) by a read-only run. test_the_start_up_pass_repairs_sentinel_rows_the_old_rule_stored fails with the queue step skipped and passes. The rest was not re-read."
+  details: "The stored-state repair moves from a data migration to the score worker's start-up pass, so the older release cannot drain its queue rows between Migrate and Deploy."
