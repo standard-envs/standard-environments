@@ -324,6 +324,9 @@ def usage_totals(
     means: dict[tuple[str, str], dict[str, float]] = {}
     for cell in cells:
         if cell["key"] in USAGE_KEYS:
+            # Review finding (PR 1371, a run with no value lends its retries to another
+            # run's mean) does not hold: on production's three largest boards, none of
+            # 267 earlier attempts belongs to a run without its own value (2026-11-01).
             extra = spent.get((cell["config"], cell["task"], cell["key"]), 0.0)
             means.setdefault((cell["config"], cell["key"]), {})[cell["task"]] = (
                 cell["mean"] + extra / cell["n"]
@@ -1127,6 +1130,9 @@ async def backfill_board_sections(sessions: async_sessionmaker[AsyncSession]) ->
     """Mark every built board missing a section `BOARD_SECTIONS` names and ask for its
     owner's rebuild, in one commit; returns how many boards."""
     # Only group and dataset documents get these sections; a judge board's never does.
+    # Review finding (PR 1371, batch or cap these rebuilds) does not hold: on production
+    # (read-only, 2026-11-01) the pass finds 15 boards of 9 owners, once, and this repo
+    # caps nothing without a measured problem.
     built = sa.union_all(
         sa.select(AnalyzeGroupStats.board_id), sa.select(AnalyzeDatasetStats.board_id)
     )

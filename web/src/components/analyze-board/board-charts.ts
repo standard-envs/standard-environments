@@ -207,7 +207,7 @@ export function roundTotals(v: View, key: string, scope: string): Built {
 export function linesByTask(v: View, key: string): Built {
   const log = logUnit(v, key), unit = unitOf(v, key);
   const tasks = v.m.tasks.filter((t) => v.m.taskField(key, t) || v.m.ids.some((id) => v.m.cell(key, id, t)));
-  if (!tasks.length) return empty(v, "No values recorded for this metric", 200);
+  if (!tasks.length) return { ...empty(v, "No values recorded for this metric", 200), missing: v.lineup };
   if (!v.lineup.length) return empty(v, "Add a run group to see it task by task", 300);
   /** The field's stored spread on task *t* for this metric. */
   const field = (t: string) => v.m.taskField(key, t);
@@ -254,7 +254,7 @@ export function linesByTask(v: View, key: string): Built {
   return { h: 380, skipped, missing, opt: { ...base(v),
     grid: { left: 18, right: 190, top: 18, bottom: zoom ? 64 : 34, containLabel: true },
     // Task names lie flat and are cut, so the plot keeps its height; ones that would overlap
-    // hide until the zoom window leaves them room, and the tooltip names the task in full.
+    // hide until the zoom window leaves them room, and the tooltip names the task uncut.
     xAxis: { type: "category", boundaryGap: false, data: order.map(v.m.taskShort), axisLabel: { color: v.T.muted, fontFamily: v.T.mono, fontSize: 11, rotate: 0, width: 88, overflow: "truncate", hideOverlap: true },
       axisLine: { lineStyle: { color: v.T.rule } }, axisTick: { show: false }, axisPointer: { type: "line", lineStyle: { color: v.T.muted, type: [3, 3] } } },
     // Review finding (PR 1175, by-task axis clips negative values) does not apply: rewards
@@ -276,8 +276,8 @@ export function linesByTask(v: View, key: string): Built {
 export function spread(v: View, key: string, scope: string): Built {
   const unit = unitOf(v, key);
   const rows = sortBest(scopeIds(v, scope).flatMap((id) => v.m.row(key, id) ?? []), meta(v.m, key).direction, (r) => r.median ?? 0);
-  if (!rows.length) return empty(v, "No values recorded for these run groups");
   const ids = rows.map((r) => r.config), missing = v.lineup.filter((id) => !ids.includes(id));
+  if (!rows.length) return { ...empty(v, "No values recorded for these run groups"), missing };
   const dots = ids.flatMap((id, i) => v.m.cells(key, id).map((c) => ({ value: [c.mean, i], cfg: id, name: v.m.label[id], task: c.task, itemStyle: { color: v.colorOf(id) ?? v.T.dot, opacity: 0.85 } })));
   return { h: rowsHeight(ids.length), missing, opt: { ...base(v),
     grid: { left: 18, right: 24, top: 8, bottom: 30, containLabel: true },
@@ -305,8 +305,8 @@ export function stacked(v: View, parts: Part[], o: { scope: string; sortKey?: st
   const val = (p: Part, id: string) => (p.get ? p.get(id) : v.m.row(p.key, id)?.value ?? null);
   const ids = scopeIds(v, o.scope).filter((id) => parts.some((p) => !bad(val(p, id))));
   if (o.sortKey) ids.sort((a, b) => (v.m.row(o.sortKey!, b)?.value ?? -1) - (v.m.row(o.sortKey!, a)?.value ?? -1));
-  if (!ids.length) return empty(v, "No values recorded for these run groups");
   const missing = v.lineup.filter((id) => !ids.includes(id));
+  if (!ids.length) return { ...empty(v, "No values recorded for these run groups"), missing };
   return { h: rowsHeight(ids.length) + 20, missing, opt: { ...base(v),
     grid: { left: 18, right: 30, top: 34, bottom: 28, containLabel: true },
     legend: { top: 0, left: 0, itemWidth: 10, itemHeight: 10, icon: "roundRect", textStyle: { color: v.T.ink, fontSize: 12 } },

@@ -524,6 +524,16 @@ it("names the lineup run groups a ranking, frontier or curve card draws nothing 
   expect(curve.missing).toEqual(v.lineup);
 });
 
+it("names the lineup run groups a spread, stacked or by-task card draws nothing for", () => {
+  const keys = ["uncached_input_tokens", "cached_tokens", "cost_usd", "reward"];
+  const v = patched({ configs: stored.configs.filter((c) => !keys.includes(c.key)), cells: stored.cells.filter((c) => !keys.includes(c.key)),
+    task_field: stored.task_field.filter((r) => !keys.includes(r.key)) });
+  expect(spread(v, "reward", "all").missing).toEqual(v.lineup);
+  const parts = [{ key: "uncached_input_tokens", label: "Uncached input", color: "#3fa7d6" }, { key: "cached_tokens", label: "Cached input", color: "#a9d8ee" }];
+  expect(stacked(v, parts, { scope: "all", unit: "tokens" }).missing).toEqual(v.lineup);
+  expect(linesByTask(v, "cost_usd").missing).toEqual(v.lineup);
+});
+
 it("cuts a run group's name on the grader dumbbell's axis, and names it in full on hover", () => {
   const v = patched({}), [x] = v.m.ids;
   const opt = judgeDumbbell(v, pairing([{ config: v.m.cfg[x].id, a: 0.6, b: 0.5 }]), "recall vs review").opt;
