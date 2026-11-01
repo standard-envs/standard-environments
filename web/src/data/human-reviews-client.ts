@@ -123,6 +123,7 @@ export async function fetchHumanReviewDocument(groupId: string, taskId: string, 
 }
 
 /** Read identity evidence only after the server has accepted a decision, including skip. */
+/** Reveal or export the caller's saved review; `collectionId` names the round the reader holds, else the newest. */
 export async function fetchHumanReviewEvidence(groupId: string, taskId: string, kind: "reveal" | "export", collectionId?: string | null, signal?: AbortSignal): Promise<HumanReviewExport> {
   const round = collectionId ? `?collection_id=${encodeURIComponent(collectionId)}` : "";
   return exportWireSchema.parse(await request(`${taskPath(groupId, taskId)}/${kind}${round}`, { signal }));

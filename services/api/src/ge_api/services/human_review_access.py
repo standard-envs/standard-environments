@@ -204,6 +204,8 @@ async def _scope(session: AsyncSession, group: RunGroup) -> _Scope:
 
 def _groups_in(scope: _Scope) -> sa.ColumnElement[bool]:
     """Filter run groups to *scope*."""
+    # Indexed predicates rather than `scope_key() == scope.key`, whose correlated
+    # subqueries would run for every run group the filter considers.
     # One worker reads one deployment's buckets, so groups across two never compare.
     same_deployment = launch_deployment() == scope.deployment
     if scope.benchmark_id is None:
