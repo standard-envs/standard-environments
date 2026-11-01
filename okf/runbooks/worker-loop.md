@@ -1146,10 +1146,14 @@ Focused display-consumer lifecycle tests cover control-only startup, unexpected 
 ## Human-review display repair
 
 The worker's `human-review-repair` housekeeping sweep calls
-`prepare_human_reviews` once per minute. Each pass selects at most 25 review tasks
-that a job finished on after the task's `review_prepared_at`, or whose newest round
-still has `artifacts_pending`. Running jobs are never polled; their own finish event
-prepares them. The pass orders by `review_last_attempted_at`, falling back to group
+`prepare_human_reviews` once per minute. Each pass selects at most 25 review tasks:
+one that a job finished on after the task's `review_prepared_at`; one with a slot whose
+automatic retry decision the retry sweep settled after it (`automatic_retry_evaluated_at`);
+one whose group was never prepared while its scope already has a round, which is a
+launch joining that round; or one whose newest round still has `artifacts_pending`.
+Running jobs are never polled. Their own finish event prepares them, the retry sweep
+prepares each source it settles once its decisions commit, and a joining launch is
+taken once because preparing stamps its whole scope. The pass orders by `review_last_attempted_at`, falling back to group
 creation time, then locks the rows with `SKIP LOCKED` and commits the attempt stamps
 before preparing anything.
 

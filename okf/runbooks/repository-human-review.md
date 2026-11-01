@@ -104,8 +104,9 @@ two blind candidates. A run whose captured review settings or draft revision dif
 from the newest launch's is left out as `contract_changed`. Outside a benchmark, a review covers the
 launching user's own groups.
 Only the worker prepares: a job's finish event first, then the one-minute repair sweep,
-which takes only tasks with a job finished since their last attempt or an output still
-being published. Every read checks current permissions first and releases its
+which takes only tasks with a job finished since their last preparation, a retry
+decision settled since then, a launch joining a scope that already has a round, or an
+output still being published. Every read checks current permissions first and releases its
 database transaction before storage access.
 
 A displayed presentation freezes its member outputs, ordering, hashes and policy.

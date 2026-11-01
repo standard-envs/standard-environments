@@ -214,3 +214,24 @@
   status: pass
   method: "Review round 11 (2026-11-01): read the rounds paragraph's inventory_digest sentence against human_review_access._inventory (identity now adds each non-final row's slot_id), the readiness sweep sentences against ge_worker.human_reviews.prepare_reviews (new joining predicate: deployed, review_prepared_at null, a collection in the row's scope_key for the task; _mark_prepared stamps the whole scope), and the decisions paragraph's replay sentence against human_review_decisions.save_human_review (replay looked up by presentation_id, key, reviewer, _rounds_in(scope) and task before the newest-round checks). Rest of the note not re-read."
   details: "A launch joining a scope with a round updates that round's intended count and running coverage; a retried save replays from the round it saved on."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/fix-review-across-run-groups"
+  at: "2026-11-01T21:12:11Z"
+  kind: reread
+  status: pass
+  method: "Review round 12 (2026-11-01): read the human-review repair sweep sentence against ge_worker.human_reviews.prepare_reviews sweep mode (finished: job finished_at or automatic_retry_evaluated_at after review_prepared_at; publishing: artifacts_pending; joining: review_prepared_at null with a collection in the row's scope_key) and _mark_prepared (stamps the whole scope), plus JobService.sweep_automatic_retries (prepares each settled source after commit). Rest of the note not re-read."
+  details: "The sweep's selection rule names all four triggers: finish, settled retry decision, joining launch, publishing output."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/fix-review-across-run-groups"
+  at: "2026-11-01T21:12:12Z"
+  kind: reread
+  status: pass
+  method: "Review round 12 (2026-11-01): read the human-review repair sweep sentence against ge_worker.human_reviews.prepare_reviews sweep mode (finished: job finished_at or automatic_retry_evaluated_at after review_prepared_at; publishing: artifacts_pending; joining: review_prepared_at null with a collection in the row's scope_key) and _mark_prepared (stamps the whole scope), plus JobService.sweep_automatic_retries (prepares each settled source after commit). Rest of the note not re-read."
+  details: "The sweep's selection rule names all four triggers: finish, settled retry decision, joining launch, publishing output."
+- note: "okf/runbooks/repository-human-review.md"
+  by: "claude/fix-review-across-run-groups"
+  at: "2026-11-01T21:12:12Z"
+  kind: reread
+  status: pass
+  method: "Review round 12 (2026-11-01): read the human-review repair sweep sentence against ge_worker.human_reviews.prepare_reviews sweep mode (finished: job finished_at or automatic_retry_evaluated_at after review_prepared_at; publishing: artifacts_pending; joining: review_prepared_at null with a collection in the row's scope_key) and _mark_prepared (stamps the whole scope), plus JobService.sweep_automatic_retries (prepares each settled source after commit). Rest of the note not re-read."
+  details: "The sweep's selection rule names all four triggers: finish, settled retry decision, joining launch, publishing output."
