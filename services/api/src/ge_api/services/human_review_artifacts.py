@@ -82,7 +82,7 @@ def _json(payload: bytes, label: str) -> Any:
     """Decode an authority record that can also be encoded back to UTF-8 for display."""
     try:
         value = json.loads(payload, parse_constant=_refuse_constant)
-        json.dumps(value, ensure_ascii=False).encode()
+        json.dumps(value, ensure_ascii=False, allow_nan=False).encode()
     except (ValueError, RecursionError) as exc:
         raise ReviewArtifactError("invalid_json", f"{label} is not valid JSON") from exc
     return value
@@ -418,6 +418,10 @@ async def review_scrubber(
 ) -> Callable[[str], str]:
     """The run's exact scrubber joined with its source agent run's for a regrade; the
     shape scrub the trial download routes use when either cannot be built."""
+    # Not fail-open: `open_output_member_download` serves these files under `scrub`
+    # alone to `trial_readable_to`, and review reads require the narrower
+    # `trial_visible_to`, so this exposes nothing the reader cannot download.
+    # Refusing here would strand a review on a deleted or unreadable credential.
     job = await session.get(JobSubmission, job_id)
     if job is None or secrets is None:
         return scrub

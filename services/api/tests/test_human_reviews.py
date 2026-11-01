@@ -20,7 +20,6 @@ from ge_api.db.tables import (
 )
 from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
 from ge_api.db.tables.human_reviews import (
-    HumanReviewCandidate,
     HumanReviewCollection,
     HumanReviewDecision,
     HumanReviewPresentation,
@@ -62,16 +61,10 @@ DESCRIPTOR = dict(
 
 def _prepared(marker: str = "synthetic") -> PreparedReviewArtifacts:
     """Match the renderer's complete CAS payload without asserting model quality."""
-    from ge_api.services.human_review_artifacts import (
-        POLICY_VERSION,
-        scrub_policy_version,
-    )
-    from ge_api.services.job_logs import scrubber_for_materials
+    from ge_api.services.human_review_artifacts import POLICY_VERSION
 
     return PreparedReviewArtifacts(
         policy_version=POLICY_VERSION,
-        scrub_version=scrub_policy_version(),
-        scrub_context={"owner_id": OWNER, "fingerprint": scrubber_for_materials([])[1]},
         boundary="steps/1",
         boundary_evidence={"result_sha256": "d" * 64, "manifest_sha256": "e" * 64},
         baseline_sha256="a" * 64,
@@ -250,7 +243,7 @@ async def test_personal_decisions_are_durable_categorical_and_reveal_every_outco
     doc = await client.get(
         path + f"/candidates/{ids[0]}/documents/revised", headers=as_user(OWNER)
     )
-    assert doc.status_code == 200 and "Synthetic revised" in doc.json()["srcdoc"]
+    assert doc.status_code == 200 and "Synthetic revised" in doc.text
     explanation = await client.get(
         path + f"/candidates/{ids[0]}/evidence", headers=as_user(OWNER)
     )
@@ -518,124 +511,6 @@ def test_invalid_outcome_shapes_are_rejected(outcome, ids):
         )
 
 
-@pytest.mark.parametrize("save_first", [False, True])
-async def test_share_revocation_serializes_with_saving_personal_decision(
-    client,
-    isolated_engine,
-    monkeypatch,
-    bundle_storage,
-    api_app,
-    save_first,
-):
-    """A save commits before revocation or observes it and records no revision."""
-    import asyncio
-    from contextlib import suppress
-
-    from sqlalchemy.ext.asyncio import async_sessionmaker
-    from test_benchmark_sharing_authoring_locks import _wait_locked
-
-    from ge_api.db.tables import User
-    from ge_api.deps import get_session
-    from ge_api.services.benchmark_sharing import require_share_manager
-    from ge_api.services.human_reviews import HumanReviewNotFound, save_human_review
-    from ge_core.ports.identity import Principal, Role
-
-    factory = async_sessionmaker(
-        isolated_engine, expire_on_commit=False, autoflush=False
-    )
-    async with factory() as seed:
-        seed.add_all(
-            User(user_id=name, role=role)
-            for name, role in (
-                (OWNER, Role.CONTRIBUTOR),
-                (EDITOR, Role.CONTRIBUTOR),
-                (VIEWER, Role.LAB),
-                ("dev-admin", Role.ADMIN),
-            )
-        )
-        await seed.commit()
-
-        async def session_override():
-            """Use independent committed transactions for the concurrency proof."""
-            async with factory() as request_session:
-                yield request_session
-                await request_session.commit()
-
-        api_app.dependency_overrides[get_session] = session_override
-        benchmark_id, group_id, task_id, _ = await _cohort(
-            client, seed, None, monkeypatch, bundle_storage, api_app
-        )
-        await seed.commit()
-        path, opened = await _open(client, group_id, task_id, user=EDITOR)
-        assert (await client.get(path, headers=as_user(EDITOR))).status_code == 200
-    owner = Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
-    editor = Principal(user_id=EDITOR, role=Role.CONTRIBUTOR)
-    body = HumanReviewSave(
-        presentation_id=opened["presentation_id"],
-        expected_revision=0,
-        idempotency_key="race",
-        outcome="skip",
-    )
-    pending = None
-
-    async def revoke(db):
-        """Use the central sharing authority lock before deleting the live grant."""
-        await require_share_manager(db, owner, benchmark_id)
-        await db.execute(
-            sa.delete(CustomBenchmarkShare).where(
-                CustomBenchmarkShare.benchmark_id == benchmark_id,
-                CustomBenchmarkShare.user_id == EDITOR,
-            )
-        )
-
-    async with factory() as writer, factory() as changer, factory() as observer:
-        try:
-            if save_first:
-                await save_human_review(
-                    writer,
-                    editor,
-                    group_id,
-                    task_id,
-                    body,
-                    secret_store=api_app.state.services.secrets,
-                )
-                pid = await changer.scalar(sa.text("SELECT pg_backend_pid()"))
-                pending = asyncio.create_task(revoke(changer))
-                await _wait_locked(observer, pid, pending)
-                await writer.commit()
-                await asyncio.wait_for(pending, 5)
-                await changer.commit()
-            else:
-                await revoke(changer)
-                pid = await writer.scalar(sa.text("SELECT pg_backend_pid()"))
-                pending = asyncio.create_task(
-                    save_human_review(
-                        writer,
-                        editor,
-                        group_id,
-                        task_id,
-                        body,
-                        secret_store=api_app.state.services.secrets,
-                    )
-                )
-                await _wait_locked(observer, pid, pending)
-                await changer.commit()
-                with pytest.raises(HumanReviewNotFound):
-                    await asyncio.wait_for(pending, 5)
-                await writer.rollback()
-            count = await observer.scalar(
-                sa.select(sa.func.count()).select_from(HumanReviewDecision)
-            )
-            assert count == int(save_first)
-        finally:
-            if pending is not None and not pending.done():
-                pending.cancel()
-                with suppress(asyncio.CancelledError):
-                    await pending
-            await writer.rollback()
-            await changer.rollback()
-
-
 @pytest.mark.parametrize("ambiguous", [False, True])
 async def test_native_target_mapping_handles_aliases_and_refuses_ambiguity(
     client,
@@ -732,193 +607,6 @@ async def test_integrity_machine_values_export_separately_from_categorical_choic
     exported = (await client.get(path + "/export", headers=as_user(OWNER))).json()
     assert exported["presentation"]["decision"]["outcome"] == "none"
     assert all(
-        row["projection"]["value"] == 1.0
-        and row["projection"]["quality_value"] is None
-        and row["projection"]["role"] == "execution_integrity"
-        and row["dimensions"][0]["value"] == 1.0
+        row["reward"] == 1.0 and row["dimensions"][0]["value"] == 1.0
         for row in exported["machine_measures"]
     )
-
-
-@pytest.mark.parametrize("changed_policy", ["renderer", "scrub"])
-async def test_display_policy_versions_preserve_saved_history_and_execution_roots(
-    client,
-    session,
-    users,
-    monkeypatch,
-    bundle_storage,
-    api_app,
-    changed_policy,
-):
-    """New display versions retain old votes and reuse the same executions."""
-    from copy import deepcopy
-
-    from ge_api.services import human_review_artifacts as artifacts
-
-    _, group_id, task_id, _ = await _cohort(
-        client, session, users, monkeypatch, bundle_storage, api_app
-    )
-    path, original = await _open(client, group_id, task_id)
-    saved = await client.put(
-        path + "/decision",
-        json=dict(
-            presentation_id=original["presentation_id"],
-            expected_revision=0,
-            idempotency_key="original-vote",
-            outcome="favorite",
-            selected_candidate_ids=[original["candidates"][0]["candidate_id"]],
-        ),
-        headers=as_user(OWNER),
-    )
-    assert saved.status_code == 200, saved.text
-    original_id = UUID(original["collection_id"])
-    original_presentation = UUID(original["presentation_id"])
-
-    async def frozen_rows():
-        """Read stored values independently of ORM identity-map state."""
-        result = []
-        for model in (
-            HumanReviewCandidate,
-            HumanReviewCollection,
-            HumanReviewSample,
-            HumanReviewPresentation,
-            HumanReviewDecision,
-        ):
-            table = model.__table__
-            clause = (
-                table.c.collection_id == original_id
-                if "collection_id" in table.c
-                else table.c.presentation_id == original_presentation
-            )
-            result.append(
-                [
-                    dict(row)
-                    for row in (
-                        await session.execute(
-                            sa.select(table)
-                            .where(clause)
-                            .order_by(*table.primary_key.columns)
-                        )
-                    ).mappings()
-                ]
-            )
-        return deepcopy(result)
-
-    before = await frozen_rows()
-    original_samples = list(
-        await session.scalars(
-            sa.select(HumanReviewSample).where(
-                HumanReviewSample.collection_id == original_id
-            )
-        )
-    )
-    roots = {
-        (
-            sample.slot_id,
-            sample.trial_id,
-            sample.job_id,
-            sample.attempt_number,
-            sample.configuration_digest,
-        )
-        for sample in original_samples
-    }
-    counts = [
-        await session.scalar(sa.select(sa.func.count()).select_from(model))
-        for model in (RunGroup, JobSubmission, Job, Trial)
-    ]
-    old_renderer = artifacts.POLICY_VERSION
-    old_scrub = artifacts.scrub_policy_version()
-    if changed_policy == "renderer":
-        monkeypatch.setattr(artifacts, "POLICY_VERSION", old_renderer + "-next")
-    else:
-
-        def changed_scrubber():
-            """Change only the scrubber policy, preserving execution data."""
-            return "sha256:" + "f" * 64
-
-        monkeypatch.setattr(artifacts, "scrub_policy_version", changed_scrubber)
-    old_document = await client.get(
-        path
-        + f"/candidates/{original['candidates'][0]['candidate_id']}/documents/revised",
-        headers=as_user(OWNER),
-    )
-    assert old_document.status_code == 409
-    pending = await client.get(path, headers=as_user(OWNER))
-    assert pending.json()["state"] == "awaiting_preparation"
-    assert pending.json()["previously_revealed"] is True
-    _, current = await _open(client, group_id, task_id)
-    assert current["collection_id"] != str(original_id)
-    assert current["presentation_id"] != str(original_presentation)
-    assert current["renderer_policy_version"] != original["renderer_policy_version"]
-    assert current["previously_revealed"] and not current["revealed"]
-    new_samples = list(
-        await session.scalars(
-            sa.select(HumanReviewSample).where(
-                HumanReviewSample.collection_id == UUID(current["collection_id"])
-            )
-        )
-    )
-    assert {
-        (
-            sample.slot_id,
-            sample.trial_id,
-            sample.job_id,
-            sample.attempt_number,
-            sample.configuration_digest,
-        )
-        for sample in new_samples
-    } == roots
-    assert await frozen_rows() == before
-    assert [
-        await session.scalar(sa.select(sa.func.count()).select_from(model))
-        for model in (RunGroup, JobSubmission, Job, Trial)
-    ] == counts
-    stale = await client.put(
-        path + "/decision",
-        json=dict(
-            presentation_id=original["presentation_id"],
-            expected_revision=0,
-            idempotency_key="stale-none",
-            outcome="none",
-        ),
-        headers=as_user(OWNER),
-    )
-    assert stale.status_code == 409
-    current_saved = await client.put(
-        path + "/decision",
-        json=dict(
-            presentation_id=current["presentation_id"],
-            expected_revision=0,
-            idempotency_key="current-skip",
-            outcome="skip",
-        ),
-        headers=as_user(OWNER),
-    )
-    assert current_saved.status_code == 200 and current_saved.json()["revealed"]
-    history = await client.get(path + "/history", headers=as_user(OWNER))
-    assert (
-        history.status_code == 200
-        and history.headers["cache-control"] == "private, no-store"
-    )
-    assert {row["decision"]["outcome"] for row in history.json()["presentations"]} == {
-        "favorite",
-        "skip",
-    }
-    old_export = await client.get(
-        path + f"/export?collection_id={original_id}", headers=as_user(OWNER)
-    )
-    assert old_export.status_code == 200, old_export.text
-    assert old_export.json()["revisions"][0]["outcome"] == "favorite"
-    assert old_export.json()["display_policy"] == {
-        "renderer": old_renderer,
-        "scrub": old_scrub,
-    }
-    assert old_export.json()["presentation"]["is_current_policy"] is False
-    assert await frozen_rows() == before
-    assert (
-        await client.get(
-            path + f"/export?collection_id={uuid4()}", headers=as_user(OWNER)
-        )
-    ).status_code == 404
-    foreign = await client.get(path + "/history", headers=as_user(EDITOR))
-    assert foreign.status_code == 200 and foreign.json()["presentations"] == []

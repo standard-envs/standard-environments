@@ -3,7 +3,6 @@
 import hashlib
 import json
 import struct
-import sys
 import zlib
 from pathlib import PurePosixPath
 from uuid import uuid4
@@ -17,7 +16,7 @@ from human_review_artifact_fixtures import (
 from test_human_reviews import DESCRIPTOR, OWNER, _cohort
 
 from ge_api.db.tables import Trial
-from ge_api.db.tables.human_reviews import HumanReviewCollection, HumanReviewSample
+from ge_api.db.tables.human_reviews import HumanReviewSample
 from ge_api.services import human_review_artifacts as artifacts
 from ge_api.services.trial_artifacts import ResolvedTrialArtifacts
 from ge_api.testing import as_user
@@ -264,78 +263,3 @@ async def test_common_rendered_original_does_not_require_identical_revised_asset
             )
             == 2
         )
-
-
-@pytest.mark.parametrize("different_css", [False, True])
-async def test_policy_rebuild_requires_common_new_original_without_rewriting_history(
-    client,
-    session,
-    users,
-    monkeypatch,
-    bundle_storage,
-    api_app,
-    tmp_path,
-    different_css,
-):
-    """A policy rebuild compares its own cohort and keeps the prior frozen samples."""
-    _, group_id, task_id, _ = await _cohort(
-        client, session, users, monkeypatch, bundle_storage, api_app
-    )
-    original = '<link rel="stylesheet" href="sheet.css"><p>Before</p>'
-    sources = [
-        _retained(
-            tmp_path, "a", original, "<p>After A</p>", {"sheet.css": b"p{color:red}"}
-        ),
-        _retained(
-            tmp_path,
-            "b",
-            original,
-            "<p>After B</p>",
-            {
-                "sheet.css": b"p{color:blue}" if different_css else b"p{color:red}",
-            },
-        ),
-    ]
-    # The function's defining module supports both published59dd and extracted R5.
-    renderer = sys.modules[artifacts._render_documents.__module__]
-    native_css = renderer._css
-
-    def old_css(_source, _notices, depth=0):
-        """Model a previous passive policy that removed all authored styles."""
-        return ""
-
-    monkeypatch.setattr(renderer, "_css", old_css)
-    await _bind_retained_preparation(session, task_id, monkeypatch, sources)
-    path = f"/run-groups/{group_id}/human-review/{task_id}"
-    initial = await client.post(path + "/prepare", headers=as_user(OWNER))
-    assert initial.status_code == 200, initial.text
-    assert initial.json()["state"] == "ready"
-    old_samples = list(
-        (
-            await session.execute(
-                sa.select(
-                    HumanReviewSample.sample_id, HumanReviewSample.prepared_digest
-                ).order_by(HumanReviewSample.sample_id)
-            )
-        ).all()
-    )
-    monkeypatch.setattr(renderer, "_css", native_css)
-    monkeypatch.setattr(artifacts, "POLICY_VERSION", artifacts.POLICY_VERSION + "-next")
-    rebuilt = await client.post(path + "/prepare", headers=as_user(OWNER))
-    assert rebuilt.status_code == (409 if different_css else 200), rebuilt.text
-    if not different_css:
-        assert rebuilt.json()["state"] == "ready"
-    saved = set(
-        (
-            await session.execute(
-                sa.select(
-                    HumanReviewSample.sample_id, HumanReviewSample.prepared_digest
-                )
-            )
-        ).all()
-    )
-    assert set(old_samples) <= saved
-    assert len(saved) == (2 if different_css else 4)
-    assert await session.scalar(
-        sa.select(sa.func.count()).select_from(HumanReviewCollection)
-    ) == (1 if different_css else 2)

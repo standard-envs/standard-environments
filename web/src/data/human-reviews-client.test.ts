@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { ApiRequestError } from "./client";
 import {
   fetchGroupHumanReviews, fetchHumanReview, fetchHumanReviewCandidateEvidence, fetchHumanReviewDocument,
-  fetchHumanReviewEvidence, fetchHumanReviewHistory, openHumanReview, saveHumanReview,
+  fetchHumanReviewEvidence, openHumanReview, saveHumanReview,
 } from "./human-reviews-client";
 
 const GROUP = "63e9790c-66c5-489b-90de-09fe18ed07fa";
@@ -17,7 +17,6 @@ function wire() {
   return { group_id: GROUP, task_id: TASK, state: "ready", intended_count: 2, eligible_count: 2,
     unavailable_count: 0, coverage: [{ state: "eligible", count: 2 }], presentation_id: FIRST,
     revision: 0, revealed: false, can_review: true, collection_id: FIRST,
-    renderer_policy_version: "html-revision-passive-v2", is_current_policy: true, previously_revealed: false,
     candidates: [{ candidate_id: FIRST, label: "B", notices: [], identity: null },
       { candidate_id: SECOND, label: "A", notices: ["A style rule was removed."], identity: null }], decision: null };
 }
@@ -78,7 +77,7 @@ it("keeps a stale-save refusal distinct from transport and validation errors", a
 });
 
 it("loads full documents separately from post-decision identity evidence", async () => {
-  const fetch = vi.fn().mockResolvedValueOnce(reply({ srcdoc: "<p>Complete document</p>" }))
+  const fetch = vi.fn().mockResolvedValueOnce(new Response("<p>Complete document</p>", { headers: { "content-type": "text/plain" } }))
     .mockResolvedValueOnce(reply({ changes: { text: "explanation" }, provenance: { digest: "retained" }, completion: {} }))
     .mockResolvedValueOnce(reply({ detail: "record a decision before revealing identities" }, 409));
   vi.stubGlobal("fetch", fetch);
@@ -92,7 +91,7 @@ it("loads full documents separately from post-decision identity evidence", async
 it("accepts a versioned saved export without manufacturing a numeric preference score", async () => {
   const presentation = { ...wire(), revision: 1, revealed: true, decision: { revision: 1, outcome: "skip",
     selected_candidate_ids: [], notes: "Pause", created_at: "2026-10-30T12:00:00Z" } };
-  const payload = { version: 1, reviewer_id: "reviewer", collection_id: FIRST, renderer_policy_version: "html-revision-passive-v2", machine_measures: [], display_policy: { renderer: "html-revision-passive-v2", scrub: "policy" }, task_digest: "task",
+  const payload = { version: 1, reviewer_id: "reviewer", collection_id: FIRST, renderer_policy_version: "html-revision-passive-v2", machine_measures: [], task_digest: "task",
     contract_snapshot: { method: "n_way_preference" }, contract_digest: "contract", membership_digest: "members",
     coverage: [], presentation, revisions: [presentation.decision] };
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(reply(payload)));
@@ -106,22 +105,4 @@ it("keeps decision outcomes and fields aligned with the generated API contract",
   expect(Object.keys(schema.properties).sort()).toEqual([
     "presentation_id", "expected_revision", "idempotency_key", "outcome", "selected_candidate_ids", "notes",
   ].sort());
-});
-
-it("loads personal history and scopes an earlier export to its immutable collection", async () => {
-  const decision = { revision: 1, outcome: "skip", selected_candidate_ids: [], notes: "Earlier choice", created_at: "2026-10-30T12:00:00Z" };
-  const payload = { version: 1, reviewer_id: "reviewer", collection_id: SECOND, renderer_policy_version: "old-policy",
-    task_digest: "task", contract_snapshot: {}, contract_digest: "contract", membership_digest: "members",
-    display_policy: { renderer: "old-renderer", scrub: "old-scrub" }, coverage: [],
-    presentation: { ...wire(), collection_id: SECOND, is_current_policy: false, revision: 1, revealed: true, decision },
-    revisions: [decision], machine_measures: [{ projection: { source: "machine", role: "execution_integrity", value: 1 } }] };
-  const fetch = vi.fn().mockResolvedValueOnce(reply({ group_id: GROUP, task_id: TASK, previously_revealed: true,
-    presentations: [{ collection_id: SECOND, renderer_policy_version: "old-policy", is_current_policy: false,
-      presentation_id: FIRST, revision: 1, revealed: true, created_at: decision.created_at, decision }] }))
-    .mockResolvedValueOnce(reply(payload));
-  vi.stubGlobal("fetch", fetch);
-  expect(await fetchHumanReviewHistory(GROUP, TASK)).toMatchObject({ previouslyRevealed: true,
-    presentations: [{ collectionId: SECOND, isCurrentPolicy: false, decision: { outcome: "skip" } }] });
-  expect(await fetchHumanReviewEvidence(GROUP, TASK, "export", undefined, SECOND)).toEqual(payload);
-  expect(fetch.mock.calls.map(([url]) => url)).toEqual([`${PATH}/history`, `${PATH}/export?collection_id=${SECOND}`]);
 });

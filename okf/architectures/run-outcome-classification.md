@@ -1808,16 +1808,7 @@ decides. A job's `best_display_reward` is the best `display_reward` among its au
 trials, taken from counted trials when any have a grade. Its `solved` says whether one of
 those trials is solved. Since 2026-10-28 the runs table reads both through
 `best_reward_summary`, so its Reward column and sort show the reward map's grade, not the
-literal `reward` key. Since 2026-10-31, `best_reward_summary` filters to authoritative
-trials with a non-null display reward whose canonical machine-role expression resolves
-to `task_score`. It
-groups grades by job and task family, preferring counted grades within each family and
-using that family's legacy fallback only when none count. The job's reward is the highest
-selected family reward; its solved value is true when any selected family pool has a
-solved trial. Run-list reward sorting applies this summary before SQL pagination. The
-The separate `JobOutcome` projection remains unchanged. Run reads still expose per-trial
-rewards and machine measures. Integrity-only runs have null quality reward and solved
-fields; mixed jobs retain their task-score grades. An agent rerun is a new run
+literal `reward` key. An agent rerun is a new run
 with its own root. The evaluation configuration and judge stay on `trials` and are read
 from there by trial id.
 
@@ -1882,24 +1873,3 @@ fall back to direct API reads; failed cache clients cannot block invalidation or
 authorization purges. Cache diagnostics omit query contents and identities.
 The browser records `benchmark-cache-restore` timing through the next animation
 frame without including query values or identities.
-
-## Human preference and machine measure roles
-
-A captured review contract can label a machine measure `execution_integrity`.
-Its numeric reward and execution outcome remain raw technical evidence; they do
-not become a writing-quality pass or enter quality averages. Human favorites,
-ties, none and skips are saved categories, and pending review is not a zero.
-Per-configuration best grade and best-trial selection use only `task_score`
-outputs; execution counts and raw machine measures still include integrity trials.
-Run trial summaries retain a readable trial's captured or legacy role even before
-it has a reward; hidden trials contribute no machine projection. Failed run rows
-keep their error tone when they also carry an integrity measure.
-Trial/run/group, public/private leaderboard, Analyze, exports and the repository's
-run-analysis plugin preserve the source and declared role. Role binding follows
-exact captured root-output bytes, including verifier-only regrades; a newer
-repository manifest never reinterprets legacy trials. The human-review UI is
-nested in existing run groups, and every saved v1 outcome reveals identities.
-Ordinary `/jobs` task/draft admission reads the exact CAS bundle and captures its
-machine role in server-built job configuration. Standalone projections expose
-`captured_task` or `captured_draft`; run-group context takes precedence. Existing
-uncaptured jobs and indistinguishable legacy score-only groups retain legacy meaning.

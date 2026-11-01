@@ -526,19 +526,11 @@ not evidence that the threat is controlled.
   unreadable artifacts cannot become `scored`, `succeeded`, or a green lineage.
 - Agent-produced artifacts cross into a fresh grader only through the declared,
   bounded, digest-verified allowlist.
-- Repository-declared preference artifacts remain untrusted retained evidence.
-  The host renderer sanitizes HTML into passive `srcdoc`; author scripts,
-  navigation and remote loads are removed. Document, history and export reads
-  recheck group and covered-trial access. A renderer-policy update blocks old
-  documents while keeping their saved categorical decisions and history.
-  Preparation coalesces callers before bulk reads. Preparation and document reads
-  share at most four active operations overall and one per principal; preparation
-  bounds retained input to 128 MiB per cohort. Document reads close the request
-  transaction before CAS access, decode in the storage worker and reauthorize
-  the exact personal binding and every collection evidence grant afterward.
-  Backend-owned reservations survive task deletion and cancelled executor work
-  drains before retained storage closes. Live review grants intersect frozen task
-  and current sample evidence access, including benchmark-member removal and purge.
+- Repository-declared preference artifacts remain untrusted retained evidence. The
+  host renderer sanitizes HTML into a passive sandboxed `srcdoc`; author scripts,
+  navigation and remote loads are removed. A review document exposes nothing the
+  reader cannot download from the trial routes, and every read rechecks group and
+  covered-trial access, including benchmark-member removal and purge.
 
 ### Network and provider safety
 
@@ -872,7 +864,7 @@ cannot link accounts or replace the sign-in email. Existing queued work keeps it
 
 ## Explicit benchmark grants
 
-Benchmark grants resolve one active account by complete email, matched case-insensitively after trimming input whitespace and apply View or Edit to that benchmark and its current member tasks. Owners and operators manage grants; editors cannot re-share. Ordinary execution evidence follows the grant across lanes, while owner-only execution evidence, unpublished draft groups and unapproved generated tasks remain excluded. Retry ancestry preserves access to the same pinned task version; a changed task version must also pass task visibility, so a private successor regrade does not inherit the old benchmark grant. The recursive shared-job predicate checks changed versions against an uncorrelated set of visible task IDs with an explicit Task source; its same-version and legacy lineage branches retain their existing rules. Trial streams apply the grant to ordinary shared jobs and recheck authorization while open. Their cache keys distinguish jobs and trial names so one readable trial cannot authorize another. Revocation invalidates cached stream authorization locally and through PostgreSQL notifications, with the existing one-second TTL as fallback.
+Benchmark grants resolve one active account by complete email, matched case-insensitively after trimming input whitespace and apply View or Edit to that benchmark and its current member tasks. Owners and operators manage grants; editors cannot re-share. Ordinary execution evidence follows the grant across lanes, while owner-only execution evidence, unpublished draft groups and unapproved generated tasks remain excluded. Retry ancestry preserves access to the same pinned task version; a changed task version must also pass task visibility, so a private successor regrade does not inherit the old benchmark grant. Trial streams apply the grant to ordinary shared jobs and recheck authorization while open. Their cache keys distinguish jobs and trial names so one readable trial cannot authorize another. Revocation invalidates cached stream authorization locally and through PostgreSQL notifications, with the existing one-second TTL as fallback.
 
 Benchmark-derived authoring writes lock the task family identity, task/draft rows and granting benchmark rows before rechecking edit access. Grant downgrade, revocation, archive and member removal therefore complete before that check or wait for the write transaction. Task locks use NO KEY UPDATE so launch foreign-key reads remain compatible; the identity lock preserves deletion ordering.
 

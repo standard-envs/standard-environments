@@ -83,24 +83,12 @@ Analyze boards are rebuilt lazily (2026-10-30). A job end or edit writes a reser
 
 ## Human-review invalidation
 
-The named `runGroups.reviewEvents` query serves only the authorized group's
-precreated invalidation row (`group_id`, `revision`). Publication changes and saved
-reviews update this separate row instead of acquiring a run-group lock after a
-job lock. Publications follow direct job/trial identities; access changes also
-follow inherited execution grants. The reader invalidates a batched readiness query on a changed revision
-and removes its presentation/documents when access disappears. The query requires
-both the live group grant and the derived `run_group_review` grant. That native
-batched authorization intersects all frozen tasks and the samples in each task's
-latest code-compatible collection, using the review API's shared selector for both
-bare-policy and context revisions. Canonical trial visibility retains evidence
-privacy and purge rules. Task and benchmark grant changes, evidence privacy/purge
-changes, and shared execution lineage changes advance their dependent review rows,
-including frozen samples whose live trial/job associations changed. Insert, update
-and delete events retain both old and new associations, so task removal or private
-evidence revokes an open review while ordinary group access may remain. An initially
-denied complete subscription also clears private review caches. No new replicated
-columns or private review payload are required.
-No model-to-candidate mapping, vote or document is replicated through this table.
-See [repository human review](repository-human-review.md) for preparation and ACLs.
+The named `runGroups.reviewEvents` query serves one row per group holding only
+`group_id` and `revision`, under the existing group grant. Review writes bump it from
+application code and the first bump creates the row, so a group with no row has no
+events. The reader invalidates a batched readiness query on a changed revision, and a
+next request refuses after access is lost. No model mapping, vote or document is
+replicated through this table. See
+[repository human review](repository-human-review.md) for preparation and access.
 
-Campaign boards (2026-10-31) are published from `campaigns` and `campaign_tasks`, named columns only. Each task publishes its raw reward and captured `machine_result_role`, so live tiles apply the same quality exclusions as REST reads. `contributor_user_id`, `join_key`, `group_id`, `started_by`, `setup` and `config_digest` stay out: a `join_key` is a replay key, and a board shows the contributor's label and setup columns instead. `/sync/authorize` takes kind `campaign`, decided by `campaign_readable()` in `services/visibility.py`, the rule REST reads use too: any signed-in viewer reads a started campaign while every member of its benchmark is public, on every lane, and a member going private takes the campaign off both. `campaigns.get`, `campaigns.viewport` and `campaigns.tasks` are the named queries, the last returning every tile of one campaign in benchmark order. `useZeroCampaign`, `useZeroCampaignTasks` and `useZeroCampaignCards` in `web/src/lib/zero-reads.tsx` wrap them for the board and the Campaigns tab, and REST answers until the replica delivers. First load and update lag for 10,000 rows to 10 clients were measured on a laptop against local Postgres and one zero-cache; Cloud SQL plus the Zero VM is not measured yet.
+Campaign boards (2026-10-31) are published from `campaigns` and `campaign_tasks`, named columns only. `contributor_user_id`, `join_key`, `group_id`, `started_by`, `setup` and `config_digest` stay out: a `join_key` is a replay key, and a board shows the contributor's label and setup columns instead. `/sync/authorize` takes kind `campaign`, decided by `campaign_readable()` in `services/visibility.py`, the rule REST reads use too: any signed-in viewer reads a started campaign while every member of its benchmark is public, on every lane, and a member going private takes the campaign off both. `campaigns.get`, `campaigns.viewport` and `campaigns.tasks` are the named queries, the last returning every tile of one campaign in benchmark order. `useZeroCampaign`, `useZeroCampaignTasks` and `useZeroCampaignCards` in `web/src/lib/zero-reads.tsx` wrap them for the board and the Campaigns tab, and REST answers until the replica delivers. First load and update lag for 10,000 rows to 10 clients were measured on a laptop against local Postgres and one zero-cache; Cloud SQL plus the Zero VM is not measured yet.

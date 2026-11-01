@@ -1,8 +1,7 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, expect, it, vi } from "vitest";
 import { fetchGroupHumanReviews, openHumanReview } from "@/data/human-reviews-client";
-import { useHumanReviewEvents } from "@/lib/use-human-review-events";
 import { HumanReviewGroup } from "./human-review-group";
 
 vi.mock("@/lib/use-human-review-events", () => ({ useHumanReviewEvents: vi.fn() }));
@@ -31,14 +30,12 @@ function ready(canReview = true) {
 /** Render the nested group capability with a fresh query cache. */
 function show() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  /** Create a new element so hook state is re-evaluated on a simulated access event. */
-  const component = () => <QueryClientProvider client={client}><HumanReviewGroup groupId={GROUP} devUserId="reviewer"
-    taskNames={new Map([[TASK, "Article"], [SECOND, "Landing"]])} /></QueryClientProvider>;
-  return { ...render(component()), component, client };
+  return render(<QueryClientProvider client={client}><HumanReviewGroup groupId={GROUP} devUserId="reviewer"
+    taskNames={new Map([[TASK, "Article"], [SECOND, "Landing"]])} /></QueryClientProvider>);
 }
 
 beforeEach(() => {
-  vi.clearAllMocks(); vi.mocked(useHumanReviewEvents).mockReturnValue(false);
+  vi.clearAllMocks();
   vi.mocked(fetchGroupHumanReviews).mockResolvedValue(ready());
 });
 
@@ -61,18 +58,4 @@ it("keeps read-only group viewers on retained Outputs rather than creating a pre
   expect(screen.getByRole("button", { name: "Open saved review" })).toBeDisabled();
   fireEvent.click(screen.getByRole("button", { name: "Open saved review" }));
   expect(openHumanReview).not.toHaveBeenCalled();
-});
-
-it("closes an open reader when the authorized group event revokes access", async () => {
-  vi.mocked(openHumanReview).mockResolvedValue({ groupId: GROUP, taskId: TASK, state: "ready", intendedCount: 3,
-    eligibleCount: 2, unavailableCount: 1, coverage: [], collectionId: GROUP, rendererPolicyVersion: "html-revision-passive-v2", isCurrentPolicy: true, previouslyRevealed: false, presentationId: TASK, revision: 1,
-    revealed: true, canReview: true, candidates: [], decision: null });
-  const view = show(); fireEvent.click(await screen.findByText("Review outputs · 1 reviewed / 2 tasks"));
-  fireEvent.click(screen.getByRole("button", { name: "Open saved review" }));
-  await screen.findByRole("dialog", { name: "Review Article" });
-  vi.mocked(useHumanReviewEvents).mockReturnValue(true);
-  view.rerender(view.component());
-  expect(screen.queryByText("Frozen reader")).toBeNull();
-  expect(screen.getByRole("alert")).toHaveTextContent("Access to this group is no longer available.");
-  await waitFor(() => expect(fetchGroupHumanReviews).toHaveBeenCalledTimes(2));
 });

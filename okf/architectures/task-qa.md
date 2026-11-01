@@ -400,13 +400,9 @@ Private benchmark Analyze Metrics and GE Analyze pass their selected model/reaso
 rows, individual runs and baseline into new Task QA chats. The server reuses canonical
 leaderboard eligibility and checks the exact graded-attempt checksum before freezing
 row identity, harness configuration and membership; unbalanced graded attempts remain
-included. Each frozen row, or run narrowed from one, states `scored_attempts` from
-included task-score evidence. Any integrity evidence in that selected population
-suppresses its combined `mean_score`, including a partial-round attempt excluded
-from the average. `machine_measure_coverage` explains the selected roles without
-hiding trial, task or job provenance. Ordinary rows and narrowed task-score runs
-retain their native means. A comparison covers every attached row, including rows
-with no saved analysis. A chat frozen before these fields
+included. Each frozen row, or run narrowed from one, states `mean_score` and
+`scored_attempts` from the samples the board averages, so a comparison covers every
+attached row, including rows with no saved analysis. A chat frozen before these fields
 keeps its snapshot without them until its evidence selection changes.
 Handoffs read canonical membership without usage-receipt enrichment;
 legacy and saved-group leaderboards keep their normal page usage summaries.
@@ -1238,11 +1234,3 @@ returns to task-only context; the picker height is capped to leave the transcrip
 ## Compute usage metering (2026-10-18)
 
 Each conversation generation is one compute usage attempt (`task_qa:<session>:<generation>`) under its plugin's feature (`task_qa` for Task QA, `conversation_feature` for the rest), recorded with the plugin job's template shape before `:run` and closed from the execution's own times; Settings gains the owner-only Compute usage section beside People (`compute-usage-metering.md`).
-
-## Trial machine-measure labels (2026-10-30)
-
-Trial list and detail responses include a `machine_measure` projection. Legacy
-trials default to the `task_score` role; captured execution-integrity trials keep
-the raw machine value, carry the `Execution integrity` label and expose no
-`quality_value`. Task Runs and the verifier panel distinguish that technical
-measure from task quality.

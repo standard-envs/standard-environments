@@ -43,7 +43,6 @@ export function HumanReviewReader({ initialReview, devUserId, onSaved, onClose }
   const [notice, setNotice] = useState("");
   const [evidence, setEvidence] = useState<unknown>(null);
   const saveIntent = useRef<{ body: string; key: string } | null>(null);
-  const displayGeneration = useRef(0);
   const candidate = review.candidates.find((item) => item.candidateId === candidateId);
   /** Refresh closed completions without restoring private cache or reader state. */
   function acceptCompletion() {
@@ -54,7 +53,6 @@ export function HumanReviewReader({ initialReview, devUserId, onSaved, onClose }
   }
   /** Adopt a saved revision and clear edits made against the previous one. */
   function adopt(next: HumanReview) {
-    displayGeneration.current += 1;
     queryClient.setQueryData(taskKey, next);
     setReview(next); setSelected(next.decision?.selectedCandidateIds ?? []);
     setOutcome(next.decision?.outcome === "none" || next.decision?.outcome === "skip" ? next.decision.outcome : "preferred");
@@ -79,8 +77,8 @@ export function HumanReviewReader({ initialReview, devUserId, onSaved, onClose }
     retry: false, gcTime: 0, refetchOnWindowFocus: false,
   });
   const reveal = useMutation({
-    mutationFn: ({ id }: { id: string; generation: number }) => fetchHumanReviewCandidateEvidence(review.groupId, review.taskId, id),
-    onSuccess: (payload, { id, generation }) => { if (id === candidateId && generation === displayGeneration.current) setEvidence(payload); },
+    mutationFn: (id: string) => fetchHumanReviewCandidateEvidence(review.groupId, review.taskId, id),
+    onSuccess: (payload, id) => { if (id === candidateId) setEvidence(payload); },
   });
   const exporting = useMutation({
     mutationFn: () => fetchHumanReviewEvidence(review.groupId, review.taskId, "export"),
@@ -170,6 +168,6 @@ export function HumanReviewReader({ initialReview, devUserId, onSaved, onClose }
     {reload.error || reveal.error || exporting.error ? <p role="alert" className="text-err">{(reload.error ?? reveal.error ?? exporting.error)?.message}</p> : null}
     {notice ? <p role="status">{notice}</p> : null}
     <RevealedReviewEvidence review={review} evidence={evidence} revealing={reveal.isPending} exporting={exporting.isPending}
-      onReveal={() => reveal.mutate({ id: candidateId, generation: displayGeneration.current })} onExport={() => exporting.mutate()} />
+      onReveal={() => reveal.mutate(candidateId)} onExport={() => exporting.mutate()} />
   </section>;
 }

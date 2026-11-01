@@ -21,9 +21,8 @@ function setup(enabled = true) {
   /** Supply the same cache through subscription updates. */
   const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
   const invalidate = vi.spyOn(client, "invalidateQueries");
-  const cancel = vi.spyOn(client, "cancelQueries");
   const mounted = renderHook(({ on }) => useHumanReviewEvents("group", on), { wrapper, initialProps: { on: enabled } });
-  return { client, invalidate, cancel, ...mounted };
+  return { client, invalidate, ...mounted };
 }
 
 beforeEach(() => {
@@ -44,39 +43,15 @@ it("invalidates the identity-scoped group prefix only when an authorized revisio
   expect(view.invalidate).toHaveBeenCalledTimes(1);
   act(() => sync.listener?.({ groupId: "group", revision: 2 }, "complete"));
   expect(view.invalidate).toHaveBeenCalledTimes(2);
-  expect(view.result.current).toBe(false);
 });
 
-it("cancels and clears every review/document cache on revocation while preserving other scopes", () => {
+it("treats a group with no event row as no events, not as lost access", () => {
   const view = setup();
-  const key = humanReviewKeys.group("reviewer", "group");
-  view.client.setQueryData(key, { tasks: [] });
-  view.client.setQueryData([...key, "task", "document", "candidate", "revised"], "retained document");
-  view.client.setQueryData(humanReviewKeys.group("other-reviewer", "group"), "other identity");
-  view.client.setQueryData(humanReviewKeys.group("reviewer", "other-group"), "other group");
-  act(() => sync.listener?.({ groupId: "group", revision: 1 }, "complete"));
-  act(() => sync.listener?.(undefined, "unknown"));
-  expect(view.result.current).toBe(false);
-  expect(view.client.getQueriesData({ queryKey: key })).toHaveLength(2);
+  const cached = humanReviewKeys.task("reviewer", "group", "task");
+  view.client.setQueryData(cached, "kept");
   act(() => sync.listener?.(undefined, "complete"));
-  expect(view.result.current).toBe(true);
-  expect(view.cancel).toHaveBeenCalledWith({ queryKey: key });
-  expect(view.client.getQueriesData({ queryKey: key })).toHaveLength(0);
-  expect(view.client.getQueryData(humanReviewKeys.group("other-reviewer", "group"))).toBe("other identity");
-  expect(view.client.getQueryData(humanReviewKeys.group("reviewer", "other-group"))).toBe("other group");
-  act(() => sync.listener?.({ groupId: "group", revision: 2 }, "complete"));
-  expect(view.result.current).toBe(false);
-});
-
-it("clears cached private documents when the first complete event read is denied", () => {
-  const view = setup();
-  const key = humanReviewKeys.group("reviewer", "group");
-  view.client.setQueryData([...key, "task", "document", "candidate", "revised"], "cached document");
-  act(() => sync.listener?.(undefined, "unknown"));
-  expect(view.result.current).toBe(false);
-  act(() => sync.listener?.(undefined, "complete"));
-  expect(view.result.current).toBe(true);
-  expect(view.client.getQueriesData({ queryKey: key })).toHaveLength(0);
+  expect(view.invalidate).not.toHaveBeenCalled();
+  expect(view.client.getQueryData(cached)).toBe("kept");
 });
 
 it("subscribes only when enabled and stops reacting after cleanup", () => {

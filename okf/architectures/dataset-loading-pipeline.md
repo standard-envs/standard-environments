@@ -959,14 +959,6 @@ Skill2Env is a private task-authoring path, separate from dataset publication. I
 
 The runner port now includes optional `RunnerPhaseAdmission` for registered task-creation runners. The worker lends each phase its existing claimed job authority. Dataset trial execution and the admission receipts described above are unchanged; a generated Skill2Env task still enters the ordinary Harbor task path.
 
-Trial list and detail API reads now include a `machine_measure` projection derived
-from the role captured for the executed task bytes. Legacy trials default to
-`task_score`; `execution_integrity` keeps its raw value and reports no quality value.
-External corpus configuration cannot supply a host-owned role capture: ingestion
-removes that reserved key, and the resolver retains legacy semantics for external
-submissions. See [repository human review](repository-human-review.md) for the
-server capture and root-output rules.
-
 ## Compute usage metering (2026-10-18)
 
 `ports/runner.py` gains the record-only `RunnerLaunchMetering` port (`LaunchRecord`, `PhaseEnding`); the API settings gain `billing_export_table` for the month close (`compute-usage-metering.md`).

@@ -30,29 +30,6 @@ def machine_evidence(request):
     return request.param, payload
 
 
-def test_machine_evidence_rejects_unknown_wire_role(machine_evidence):
-    """An unknown role cannot enter either public response model through JSON."""
-    model, payload = machine_evidence
-    with pytest.raises(ValidationError, match="machine_result_role"):
-        model.model_validate_json(
-            json.dumps({**payload, "machine_result_role": "quality"})
-        )
-
-
-@pytest.mark.parametrize("role", [None, "task_score", "execution_integrity"])
-def test_machine_evidence_preserves_wire_roles_and_legacy_default(
-    machine_evidence, role
-):
-    """Both supported roles round-trip while old payloads retain task-score meaning."""
-    model, payload = machine_evidence
-    if role is not None:
-        payload["machine_result_role"] = role
-    parsed = model.model_validate_json(json.dumps(payload))
-    assert json.loads(parsed.model_dump_json())["machine_result_role"] == (
-        role or "task_score"
-    )
-
-
 @pytest.mark.parametrize("field", ["notes", "idempotency_key"])
 @pytest.mark.parametrize("surrogate", ["\ud800", "\udfff"])
 def test_review_decision_rejects_non_scalar_request_text(field, surrogate):
@@ -83,21 +60,3 @@ def test_review_decision_preserves_scalar_text_and_legacy_default(notes):
     assert parsed.notes == (notes or "")
     assert parsed.idempotency_key == payload["idempotency_key"]
     assert _digest(parsed.model_dump(mode="json")).startswith("sha256:")
-
-
-@pytest.mark.parametrize(
-    "field,value",
-    [("notes", "n" * 16001), ("idempotency_key", "k" * 129), ("idempotency_key", " ")],
-)
-def test_review_decision_retains_text_limits(field, value):
-    """Scalar validation retains the existing note and nonblank-key limits."""
-    with pytest.raises(ValidationError, match=field):
-        HumanReviewSave.model_validate(
-            {
-                "presentation_id": uuid4(),
-                "expected_revision": 0,
-                "idempotency_key": "request-1",
-                "outcome": "skip",
-                field: value,
-            }
-        )

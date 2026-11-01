@@ -148,8 +148,8 @@ def test_nonfinite_json_is_rejected_before_prepared_evidence(tmp_path, number, r
     assert error.value.code == "invalid_json"
 
 
-def test_symlink_and_resource_limits_are_explicit(tmp_path, monkeypatch):
-    """Unsafe files and excessive content fail without returning a clipped review."""
+def test_symlinked_member_is_refused(tmp_path):
+    """An unsafe retained file fails without returning a clipped review."""
     trial = tmp_path / "trial"
     output = bundle(trial)
     source = resolved(trial)
@@ -160,12 +160,6 @@ def test_symlink_and_resource_limits_are_explicit(tmp_path, monkeypatch):
     with pytest.raises(review.ReviewArtifactError) as error:
         review.prepare_review_artifacts(source, descriptor())
     assert error.value.code == "missing_artifacts"
-    (output / "after.htm").unlink()
-    bundle(trial, revised="<p>" + "x" * 1000 + "</p>")
-    monkeypatch.setattr(review, "MAX_FILE_BYTES", 800)
-    with pytest.raises(review.ReviewArtifactError) as error:
-        review.prepare_review_artifacts(source, descriptor())
-    assert error.value.code == "resource_limit"
 
 
 def test_mapping_rejects_collision_failed_or_missing_records(tmp_path):
@@ -293,77 +287,6 @@ async def test_saved_native_result_and_current_harbor_collection_writer(
     )
 
 
-def test_missing_required_member_preflights_before_bulk_reads(tmp_path, monkeypatch):
-    """An omitted final required file cannot cause repeated large candidate reads."""
-    trial = tmp_path / "trial"
-    output = bundle(trial)
-    source = resolved(trial)
-    (output / "finished.json").unlink()
-    original_read = review._read
-    reads = []
-
-    def counted_read(tree, path):
-        """Record content reads separately from required-entry metadata inspection."""
-        reads.append(path.as_posix())
-        return original_read(tree, path)
-
-    monkeypatch.setattr(review, "_read", counted_read)
-    with pytest.raises(review.ReviewArtifactError, match="unavailable"):
-        review.prepare_review_artifacts(source, descriptor())
-    assert reads == ["result.json", "artifacts/manifest.json"]
-
-
-def test_cohort_budget_counts_failed_and_repeated_candidate_inputs(
-    tmp_path, monkeypatch
-):
-    """One admitted cohort cannot multiply the per-candidate byte cap by its targets."""
-    from ge_api.services import human_review_execution as execution
-
-    trial = tmp_path / "trial"
-    bundle(trial)
-    source = resolved(trial)
-    candidate_bytes = sum(
-        path.stat().st_size for path in trial.rglob("*") if path.is_file()
-    )
-    monkeypatch.setattr(execution, "MAX_COHORT_BYTES", candidate_bytes * 2 - 1)
-    budget = execution.PreparationBudget()
-    token = execution.preparation_budget.set(budget)
-    try:
-        review.prepare_review_artifacts(source, descriptor())
-        assert budget.remaining == candidate_bytes - 1
-        with pytest.raises(review.ReviewArtifactError, match="cohort exceeds"):
-            review.prepare_review_artifacts(source, descriptor())
-        assert 0 <= budget.remaining < candidate_bytes - 1
-    finally:
-        execution.preparation_budget.reset(token)
-
-
-@pytest.mark.parametrize("limit", ["MAX_FILE_BYTES", "MAX_TOTAL_BYTES"])
-def test_required_preflight_uses_current_artifact_limits(tmp_path, monkeypatch, limit):
-    """Runtime artifact caps reject metadata before required file reads."""
-    trial = tmp_path / "trial"
-    output = bundle(trial, revised="<p>" + "x" * 1000 + "</p>")
-    source = resolved(trial)
-    if limit == "MAX_FILE_BYTES":
-        cap = (output / "after.htm").stat().st_size - 1
-    else:
-        cap = sum(path.stat().st_size for path in output.iterdir()) - 1
-    monkeypatch.setattr(review, limit, cap)
-    original = review._read
-    reads = []
-
-    def read(tree, path):
-        """Distinguish initial authority reads from preflighted candidate content."""
-        reads.append(path.as_posix())
-        return original(tree, path)
-
-    monkeypatch.setattr(review, "_read", read)
-    with pytest.raises(review.ReviewArtifactError) as error:
-        review.prepare_review_artifacts(source, descriptor())
-    assert error.value.code == "resource_limit"
-    assert reads == ["result.json", "artifacts/manifest.json"]
-
-
 @pytest.mark.parametrize("shipped", [False, True])
 async def test_preparation_phases_preserve_complete_payload(tmp_path, shipped):
     """Local and CAS phases preserve full documents and every proof hash."""
@@ -417,8 +340,6 @@ async def test_preparation_phases_preserve_complete_payload(tmp_path, shipped):
     prepared = review.prepare_review_artifacts(source, descriptor())
     assert prepared.model_dump(mode="json") == {
         "policy_version": review.POLICY_VERSION,
-        "scrub_version": review.scrub_policy_version(),
-        "scrub_context": None,
         "boundary": ".",
         "boundary_evidence": {
             "result_sha256": digest(raw_result),

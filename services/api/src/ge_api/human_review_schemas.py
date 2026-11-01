@@ -6,7 +6,7 @@ from datetime import datetime
 from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 class HumanReviewSave(BaseModel):
@@ -19,6 +19,13 @@ class HumanReviewSave(BaseModel):
     outcome: Literal["favorite", "tie", "none", "skip"]
     selected_candidate_ids: list[UUID] = Field(default_factory=list)
     notes: str = ""
+
+    @field_validator("notes")
+    @classmethod
+    def validate_notes(cls, notes: str) -> str:
+        """Refuse a lone surrogate here instead of failing at the request digest."""
+        notes.encode()
+        return notes
 
     @model_validator(mode="after")
     def validate_selection(self) -> HumanReviewSave:

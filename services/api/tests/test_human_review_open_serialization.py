@@ -6,10 +6,10 @@ from contextlib import suppress
 import sqlalchemy as sa
 import test_human_reviews as cohorts
 from test_benchmark_sharing_authoring_locks import _wait_locked
-from test_human_review_credential_renewal import (
+from test_human_review_credential_security import (
     _request_sessions,  # noqa: F401
 )
-from test_human_review_credential_renewal import (
+from test_human_review_credential_security import (
     session as credential_session,
 )
 
@@ -73,24 +73,12 @@ async def test_admitted_dataset_opens_reuse_one_mapping(
 
     async with factory() as first, factory() as second, factory() as observer:
         try:
-            opened = await open_human_review(
-                first,
-                principal,
-                group_id,
-                task_id,
-                secret_store=api_app.state.services.secrets,
-            )
+            opened = await open_human_review(first, principal, group_id, task_id)
             sa.event.listen(
                 session.bind.sync_engine, "before_cursor_execute", waiting_group
             )
             pending = asyncio.create_task(
-                open_human_review(
-                    second,
-                    principal,
-                    group_id,
-                    task_id,
-                    secret_store=api_app.state.services.secrets,
-                )
+                open_human_review(second, principal, group_id, task_id)
             )
             await asyncio.wait_for(entered.wait(), 5)
             await _wait_locked(observer, backend[0], pending)

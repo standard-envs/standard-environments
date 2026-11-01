@@ -14,7 +14,6 @@ covers:
   - "services/api/src/ge_api/services/analyze_stats.py"
   - "services/api/src/ge_api/services/analyze_statistics.py"
   - "services/api/src/ge_api/services/analyze_queries.py"
-  - "services/api/src/ge_api/services/machine_measure_roles.py"
   - "services/api/src/ge_api/db/tables/analyze_stats.py"
   - "services/api/migrations/versions/20261023_analyze_group_stats.py"
   - "services/api/migrations/versions/20261027_public_analyze_boards.py"
@@ -500,23 +499,6 @@ as the stored frontier row holds it: the median across tasks of each task's mean
 These apply to every lane's runs alike: the board reads the group leaderboard's rows, and
 neither `visible_run_scope` nor the trial-set rule has a lane condition.
 
-- **Captured execution integrity is technical evidence, with no numeric quality or pass weight.**
-  The shared machine-role projection matches a frozen run-group task binding to the
-  original/root output task ID and bytes; a later verifier version does not relabel that
-  output, and current repository defaults never reinterpret unbound history.
-  Standalone task/draft jobs use the server's exact-bundle capture with
-  `captured_task` or `captured_draft` origin; group context still takes precedence.
-  Private and public leaderboards retain raw evidence and separate role coverage, but
-  mixed-role and integrity-only populations have no combined quality mean or pass@k.
-  Analyze omits integrity reward and grading criteria from quality statistics while
-  retaining usage, execution outcomes and source-labelled raw machine measures, including
-  the executed-output and grading-task digests, for export.
-  Trial/task, Runs, group Harbor summaries, observability CSV and the repository-owned
-  run-analysis plugin use the same distinction across all execution lanes; raw Harbor
-  pass metrics remain explicitly technical, and old unbound numeric results keep their
-  machine task-score meaning.
-  Human favorite, tie, none, skip and pending states remain categorical decisions and
-  coverage, independent of these machine measures; none supplies a numeric grade.
 - **A failed attempt changes only the failure figures.** The leaderboard samples graded
   attempts, so the board adds each counted configuration's errored attempts (the failed
   or void ones of the run scores' `ungraded` set; a failed job's scored sibling is no

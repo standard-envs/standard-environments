@@ -51,9 +51,10 @@ completion_values = ["completed"]
 ```
 
 Use `execution_integrity` when the verifier checks output validity rather than
-writing quality. Existing machine scores retain their raw values; technical ones
-do not enter quality averages or pass rates. Omit the role or use `task_score`
-when a machine measure intentionally scores task quality.
+writing quality, and omit the role or use `task_score` when a machine measure
+intentionally scores task quality. The role is captured with the run group and its
+review contract only: no score, board or campaign reads it, so machine results show
+as ordinary numeric rewards either way.
 
 A complete `[metadata.human_review]` in `task.toml` overrides the entire defaults
 object. The same task descriptor works for direct uploads and CLI-authored tasks.
@@ -74,7 +75,7 @@ uses recorded execution order and collection mappings to find the final output.
 HTML is sanitized and placed in a script-free sandbox. Passive layout, charts and
 supported images survive; removed or unsupported content is disclosed. External
 resources must already be captured into the retained output. See the
-[renderer contract](../architectures/human-review-artifacts.md) for limits.
+[renderer contract](../architectures/human-review-artifacts.md).
 
 ## Iterate with groups
 
@@ -90,20 +91,11 @@ resources must already be captured into the retained output. See the
 
 Each task has one review in its iteration group. Article and landing tasks stay
 separate. Each review needs at least two eligible configurations; failed or missing
-outputs appear as coverage, without a quality zero. The current bound is 32
-configurations per review, with an explicit error above it. Duplicate configurations
-and incompatible task/input versions cannot become separate candidates.
-Preparation and document reads share a limit of four active operations overall and
-one per principal, with a shared 128 MiB retained-input cap per preparation cohort.
-A busy preparation reuses in-flight work or leaves
-the current state available; resource limits refuse preparation without dropping
-candidates from a saved comparison. Required-file preflight avoids repeated bulk
-reads when a declared output has not arrived.
-Finish events and batched repair use the same current-display selector and credential
-store as API preparation; an already ready context revision is not prepared again.
-Busy document reads return an explicit capacity conflict before loading the artifact.
-Each read releases its request transaction before storage access and rechecks current
-permissions before returning its result.
+outputs appear as coverage, without a quality zero. Duplicate configurations and
+incompatible task or input versions cannot become separate candidates.
+Finish events and batched repair use the same preparation as opening a review, and a
+ready comparison is not prepared again. Every read checks current permissions first
+and releases its database transaction before storage access.
 
 A displayed presentation freezes its member outputs, ordering, hashes and policy.
 Refresh, retries, late artifacts and repository edits cannot replace its candidates.
@@ -113,16 +105,7 @@ A successful replacement execution can recover an insufficient review for that t
 ready comparisons remain frozen. Explicit task deletion removes that task's review
 history through its group membership while retaining sibling tasks.
 
-### Display-policy changes and saved history
-
-The renderer and shared credential scrubber together determine the display-policy
-version. When either changes, opening a ready review prepares a new internal display
-collection from the same group's frozen trials and retained outputs without
-launching executions.
-Your earlier presentation and saved decision remain in Earlier reviews. GE refuses
-to serve its obsolete HTML, but keeps your outcome and notes available there. A
-saved earlier decision can still be exported with its review metadata. History and
-export check current access to the group and covered evidence.
+A renderer change affects new comparisons only, so a frozen review keeps its documents.
 
 Version 1 builds comparisons from the configurations and tasks captured for one
 group at launch. It does not attach historical executions, combine candidates from
@@ -152,6 +135,6 @@ covered evidence. Concurrent edits require reloading the saved revision. A netwo
 retry reuses its idempotency key instead of creating duplicate decisions.
 
 Export retains the categorical decision, notes, revisions, revealed identities,
-source context, configuration and artifact hashes. Raw machine measures remain
-separate and labelled. GE does not turn these choices into numerical writing grades,
+source context, configuration and artifact hashes. Raw machine measures stay
+separate from the choice. GE does not turn these choices into numerical writing grades,
 pairwise wins or population rankings.

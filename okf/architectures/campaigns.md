@@ -50,14 +50,6 @@ Each rule holds on every lane.
 - **Team, not rivals.** Contributors are never ranked against each other. The team is ranked against the benchmark's other run groups.
 - **Ending.** An admin can end any campaign. The starter can end it while they are its only contributor. An ended campaign never publishes, and its scored trials stay public.
 
-Each finished cell keeps its raw reward and captured machine-result role. REST and
-Zero publish both. A board with finished execution-integrity evidence has no quality
-score or standing; its tiles and feed label the raw value as technical evidence.
-Comparison task means may be null, and a run with a null mean for a compared task
-is excluded from the ladder rather than ranked using its numeric subset. Legacy
-cells default to `task_score`. Migration backfill identifies finished integrity cells
-from exact captured original-output lineage; verifier-only regrades retain that role.
-
 ## What a campaign shows that other pages hide
 
 These are stated here under OKF rule 3.

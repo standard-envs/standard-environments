@@ -11,13 +11,12 @@ from test_human_reviews import DESCRIPTOR
 
 from ge_api.db.tables import (
     CustomBenchmark,
-    JobSubmission,
     RepoImport,
     RepoImportTask,
     RunGroupTask,
     Task,
 )
-from ge_api.db.tables.run_groups import RunGroupAttemptSlot, RunGroupReviewEvent
+from ge_api.db.tables.run_groups import RunGroupAttemptSlot
 from ge_api.services.bundles import BundleError, parse_bundle
 from ge_api.services.human_review_bindings import (
     executed_review_snapshot,
@@ -27,7 +26,6 @@ from ge_api.services.human_review_bindings import (
 from ge_api.services.repo_imports import link_benchmark, make_current
 from ge_api.testing import as_user, write_bundle
 from ge_core.ports.identity import Principal, Role
-from ge_core.ports.runner import RunStatus
 
 repo = repository_fixtures.repo
 
@@ -276,7 +274,7 @@ async def test_manifest_only_reimport_reuses_tasks_and_freezes_each_contract(
     assert previous[tasks[0].task_id].machine_result_role == "execution_integrity"
 
 
-async def test_preference_iterations_run_each_target_once_and_emit_group_events(
+async def test_preference_iterations_run_each_target_once(
     client, session, users
 ) -> None:
     """New groups retain intent; repeat sampling cannot enter preference reviews."""
@@ -310,21 +308,6 @@ async def test_preference_iterations_run_each_target_once_and_emit_group_events(
         )
     )
     assert len(slots) == 2 and {slot.sample_ordinal for slot in slots} == {0}
-    before = await session.scalar(
-        sa.select(RunGroupReviewEvent.revision).where(
-            RunGroupReviewEvent.group_id == group_id
-        )
-    )
-    job = await session.get(JobSubmission, first.json()["children"][0]["job_id"])
-    assert job is not None and before is not None
-    job.status = RunStatus.SUCCEEDED
-    await session.flush()
-    after = await session.scalar(
-        sa.select(RunGroupReviewEvent.revision).where(
-            RunGroupReviewEvent.group_id == group_id
-        )
-    )
-    assert after > before
     body["idempotency_key"] = "repeat-refused"
     body["run"]["n_attempts"] = 2
     refused = await client.post(

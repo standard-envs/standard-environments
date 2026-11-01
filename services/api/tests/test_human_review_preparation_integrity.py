@@ -3,18 +3,14 @@
 from copy import deepcopy
 from datetime import UTC, datetime
 from hashlib import sha256
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
-from test_human_reviews import OWNER, _cohort, _open, _prepared
+from test_human_reviews import OWNER, _cohort, _prepared
 
 from ge_api.db.tables import Job, JobSubmission, RunGroup, RunGroupTarget, Trial
 from ge_api.db.tables.human_reviews import (
-    HumanReviewCandidate,
-    HumanReviewCollection,
-    HumanReviewDecision,
-    HumanReviewPresentation,
     HumanReviewSample,
 )
 from ge_api.db.tables.run_groups import (
@@ -215,121 +211,3 @@ def _prepared_sources(marker):
             }
         }
     )
-
-
-@pytest.mark.parametrize(
-    "refusal", ["invalid_json", "invalid_completion", "invalid_asset", "missing", None]
-)
-async def test_policy_rebuild_requires_every_frozen_source(
-    client, session, users, monkeypatch, bundle_storage, api_app, refusal
-):
-    """A three-way display rebuild preserves all frozen roots or refuses atomically."""
-    _, group_id, task_id, rows = await _cohort(
-        client, session, users, monkeypatch, bundle_storage, api_app
-    )
-    await _retain_third_candidate(session, group_id, task_id, rows)
-
-    async def prepare(_session, _principal, trial_id, _descriptor, **_options):
-        """Use complete retained source evidence without any model execution."""
-        return _prepared_sources(str(trial_id))
-
-    monkeypatch.setattr(artifacts, "prepare_trial_review_artifacts", prepare)
-    path, opened = await _open(client, group_id, task_id)
-    assert len(opened["candidates"]) == 3
-    saved = await client.put(
-        path + "/decision",
-        json=dict(
-            presentation_id=opened["presentation_id"],
-            expected_revision=0,
-            idempotency_key="before-policy-rebuild",
-            outcome="favorite",
-            selected_candidate_ids=[opened["candidates"][0]["candidate_id"]],
-        ),
-        headers=as_user(OWNER),
-    )
-    assert saved.status_code == 200, saved.text
-    # Match the successful request's production commit before a later rollback.
-    await session.commit()
-    source_id = UUID(opened["collection_id"])
-    presentation_id = UUID(opened["presentation_id"])
-
-    async def frozen():
-        """Copy every source collection, sample, presentation, candidate and vote."""
-        values = []
-        for model in (
-            HumanReviewCollection,
-            HumanReviewSample,
-            HumanReviewPresentation,
-            HumanReviewCandidate,
-            HumanReviewDecision,
-        ):
-            table = model.__table__
-            clause = (
-                table.c.collection_id == source_id
-                if "collection_id" in table.c
-                else table.c.presentation_id == presentation_id
-            )
-            values.append(
-                [
-                    dict(row)
-                    for row in (
-                        await session.execute(
-                            sa.select(table)
-                            .where(clause)
-                            .order_by(*table.primary_key.columns)
-                        )
-                    ).mappings()
-                ]
-            )
-        return deepcopy(values)
-
-    before = await frozen()
-    monkeypatch.setattr(artifacts, "POLICY_VERSION", artifacts.POLICY_VERSION + "-next")
-    calls = []
-
-    async def rebuild(_session, _principal, trial_id, _descriptor, **_options):
-        """Refuse the last source only after two complete displays were prepared."""
-        calls.append(trial_id)
-        if len(calls) == 3 and refusal is not None:
-            if refusal == "missing":
-                return None
-            raise artifacts.ReviewArtifactError(refusal, "synthetic retained refusal")
-        return _prepared_sources(str(trial_id))
-
-    monkeypatch.setattr(artifacts, "prepare_trial_review_artifacts", rebuild)
-    response = await client.post(path + "/prepare", headers=as_user(OWNER))
-    assert len(calls) == 3
-    assert await frozen() == before
-    collections = list(await session.scalars(sa.select(HumanReviewCollection)))
-    if refusal is not None:
-        assert response.status_code == 409, response.text
-        assert "all frozen review outputs" in response.json()["detail"]
-        assert len(collections) == 1
-        assert collections[0].collection_id == source_id
-    else:
-        assert response.status_code == 200, response.text
-        assert response.json()["state"] == "ready"
-        assert len(collections) == 2
-        current = UUID(response.json()["collection_id"])
-        new_samples = list(
-            await session.scalars(
-                sa.select(HumanReviewSample).where(
-                    HumanReviewSample.collection_id == current
-                )
-            )
-        )
-        assert len(new_samples) == 3
-        assert {
-            (sample.slot_id, sample.trial_id, sample.job_id, sample.attempt_number)
-            for sample in new_samples
-        } == {
-            (row["slot_id"], row["trial_id"], row["job_id"], row["attempt_number"])
-            for row in before[1]
-        }
-        assert {sample.trial_id: sample.evidence for sample in new_samples} == {
-            row["trial_id"]: {
-                **row["evidence"],
-                "policy_version": artifacts.POLICY_VERSION,
-            }
-            for row in before[1]
-        }

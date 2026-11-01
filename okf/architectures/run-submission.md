@@ -2083,20 +2083,6 @@ runs once however many of its versions were asked for, then pages them per asked
 
 An admin, or the starter while nobody else has joined, may end a campaign: waiting tasks stop through group cancel and running ones finish as public trials. A claim whose launch never bound is freed by the `campaign-reconcile` sweep after 15 minutes, on an ended campaign too. `GET /campaigns/{id}/comparison` runs the same live community read as the leaderboard, so it queues behind `leaderboard_admission` too. The sweep leaves a finished job's task claimed while `score_refresh_queue` still holds that job, so a score still owed is never read as unscored. A failed row retries on that family's next change or the score worker's next start, and the task stays claimed until then. Publishing allows one digest per pair of `environment.source_build` and `continue_until_budget`, because both follow the task, through its image policy and its timeout: `terminal-bench-4` 1.1.0 mixes image kinds, so one setup lands under two digests there, and its campaign board lists the other kind as a second row. A launch's own `continue_until_budget` override is locked with the rest of the setup, so that allowance never admits a choice.
 
-Campaign task `reward` remains the raw mean of its authoritative eligible,
-non-replaced attempts, including execution-integrity evidence; finishing a task
-does not require a numeric quality score. `score_so_far` keeps one mean per finished
-task and is null if any counted attempt has the frozen `execution_integrity` role.
-The comparison's per-ordinal means follow the same canonical `quality_mean` rule
-and return null for integrity-only or mixed-role populations. Both projections
-resolve roles from the original output's captured group or standalone context,
-including after a regrade changes verifier bytes; legacy captures retain task-score
-semantics. Completion, contributor and outside-trial counts still include technical
-executions. Publishing extends the Community group's selection and leaves its
-quality calculation to the live leaderboard. The raw task reward is completion
-evidence, separate from these role-aware quality means; no campaign page calls the
-new board hooks yet.
-
 ## Custom benchmark runs
 
 `GET /runs` and `GET /runs/active` take `custom_benchmark`, narrowing to the runs of that benchmark's member tasks. It narrows and never widens: the caller's `job_visible_to` rule still applies, so another user's run of a member private task stays hidden. The benchmark owner, an operator or a named benchmark recipient may use it; other accounts get 404, visitors 401, and naming `dataset` as well is 422. A benchmark grant includes its ordinary execution jobs and retries, but never owner-only evidence or authority to cancel or retry another user's jobs.
@@ -2460,11 +2446,6 @@ the two-VM GCP Batch note for the rehydrate order. The worker awaits a runner's
 `read_handle`, `provider_metadata` and `discard_secrets` when they are coroutines.
 
 ## Where run files live (2026-10-05, #710)
-
-Human-review document delivery stages complete encoded JSON in private anonymous
-files under configured `data_dir/review-delivery`, owned through response cleanup.
-These files have no retained name or recovery role; prepared review evidence stays
-in shared CAS. See [retained review documents](human-review-artifacts.md).
 
 A run's stored tree leaves out installed dependencies (2026-10-31, every lane, from the Harbor pin
 at `4402459d`). A directory artifact a task declares, such as `/app`, is collected without
@@ -3395,18 +3376,8 @@ replica read grants. Retained run evidence stays in its existing storage.
 
 The group page mounts **Review outputs** when the launch captured supported review
 tasks. Each authorized editor gets a private presentation and can save a categorical
-choice with notes; this does not launch work or change machine grades. Group review
-history and export recheck the viewer's current group and evidence access. The saved
-review contract and same-launch scope are in [repository human review](repository-human-review.md).
-Run-group rows label technical measures `Execution integrity · raw machine metrics`
-and expose role coverage so those values are not read as task-quality scores.
-Ordinary task/draft jobs capture their explicit machine-result role from the exact
-CAS bundle into server-built job configuration before gateway preparation. Raw
-trial/run projections and quality aggregates follow the original output's capture
-through regrades; captured group context takes precedence over standalone defaults.
-Migration `c4e8b2169a03` adds the captured review context, personal decisions,
-prepared displays, preparation/read reservations and group review event row after
-lazy-board mark revision `6e1b9d4a7c25`, which follows runtime-index head
-`d4a7c19e6b52`. Review reservations commit before storage I/O;
-document requests release their session and reauthorize the frozen binding after
-the bounded worker read.
+choice with notes; this launches no work and changes no machine grade. Prepared review
+documents are new objects in the shared CAS, named by digest columns on
+`human_review_samples`. Run files are read in place and never copied or rewritten. The
+review contract and same-launch scope are in
+[repository human review](repository-human-review.md).

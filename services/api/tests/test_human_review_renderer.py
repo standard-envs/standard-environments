@@ -3,7 +3,6 @@
 import html
 import json
 
-import pytest
 from human_review_artifact_fixtures import bundle, descriptor, digest, resolved
 
 from ge_api.services import human_review_artifacts as review
@@ -139,95 +138,6 @@ def test_hidden_native_header_button_stays_hidden_and_inert(tmp_path):
     assert "</button><p>Visible</p>" in display
     for forbidden in ("https://evil", "onclick", "formaction", 'type="submit"'):
         assert forbidden not in display
-
-
-def test_combined_display_budget_refuses_before_accepting_excess(tmp_path, monkeypatch):
-    """Two individually fitting escaped documents cannot jointly exceed the cap."""
-    trial = tmp_path / "trial"
-    markup = "<p>" + "& " * 700 + "</p>"
-    bundle(trial, original=markup, revised=markup)
-    source = resolved(trial)
-    cap = 8192
-    monkeypatch.setattr(renderer, "MAX_DISPLAY_BYTES", cap)
-    accepted = 0
-    original_emit = renderer._PassiveHTML._emit
-
-    def counted_emit(self, markup):
-        """Count only output the renderer has accepted after its own limit check."""
-        nonlocal accepted
-        result = original_emit(self, markup)
-        accepted += len(markup.encode())
-        return result
-
-    monkeypatch.setattr(renderer._PassiveHTML, "_emit", counted_emit)
-    with pytest.raises(review.ReviewArtifactError) as error:
-        review.prepare_review_artifacts(source, descriptor())
-    assert error.value.code == "resource_limit"
-    assert accepted <= cap, f"renderer accepted {accepted} bytes under shared cap {cap}"
-
-
-def test_display_budget_counts_wrappers_titles_and_escaped_utf8(tmp_path, monkeypatch):
-    """An exact combined byte cap includes title markup and every escaped document."""
-    trial = tmp_path / "trial"
-    bundle(
-        trial,
-        original="<title>Price &amp; &quot; é</title><p>Old &amp; é</p>",
-        revised="<title>New &amp; &quot; 漢</title><p>New &amp; 漢</p>",
-    )
-    source = resolved(trial)
-    expected = review.prepare_review_artifacts(source, descriptor())
-    cap = sum(len(document.encode()) for document in expected.documents.values())
-    assert "<title>Price &amp; &quot; é</title>" in expected.documents["original"]
-    assert "&amp; é" in expected.documents["redline"]
-    monkeypatch.setattr(renderer, "MAX_DISPLAY_BYTES", cap)
-    prepared = review.prepare_review_artifacts(source, descriptor())
-    assert prepared.model_dump(mode="json") == expected.model_dump(mode="json")
-    monkeypatch.setattr(renderer, "MAX_DISPLAY_BYTES", cap - 1)
-    with pytest.raises(review.ReviewArtifactError) as error:
-        review.prepare_review_artifacts(source, descriptor())
-    assert error.value.code == "resource_limit"
-
-
-def test_redline_refuses_while_consuming_diff_lines(tmp_path, monkeypatch):
-    """A shared cap refuses redline expansion before consuming its complete diff."""
-    trial = tmp_path / "trial"
-    bundle(trial, original="<p>&amp; old</p>" * 100, revised="<p>&amp; new</p>" * 100)
-    source = resolved(trial)
-    expected = review.prepare_review_artifacts(source, descriptor())
-    body_bytes = sum(
-        len(expected.documents[kind].encode()) for kind in ("original", "revised")
-    )
-    wrapper = (
-        expected.documents["redline"].split("<pre>", maxsplit=1)[0]
-        + "<pre></pre></body></html>"
-    )
-    monkeypatch.setattr(
-        renderer, "MAX_DISPLAY_BYTES", body_bytes + len(wrapper.encode()) + 60
-    )
-    diff = renderer.unified_diff
-    produced = []
-
-    def counted_diff(*args, **kwargs):
-        """Expose actual lazy diff consumption without replacing its content."""
-        for line in diff(*args, **kwargs):
-            produced.append(line)
-            yield line
-
-    monkeypatch.setattr(renderer, "unified_diff", counted_diff)
-    with pytest.raises(review.ReviewArtifactError) as error:
-        review.prepare_review_artifacts(source, descriptor())
-    assert error.value.code == "resource_limit"
-    complete = list(
-        diff(
-            ["& old"] * 100,
-            ["& new"] * 100,
-            fromfile="Original",
-            tofile="Revised",
-            lineterm="",
-        )
-    )
-    assert 0 < len(produced) < len(complete)
-    assert produced == complete[: len(produced)]
 
 
 def test_escaped_slices_preserve_one_text_event_and_redline(tmp_path):

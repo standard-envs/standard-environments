@@ -28,6 +28,7 @@ from ge_api.db.tables.run_groups import (
     RunGroupAttemptSlot,
 )
 from ge_api.human_review_schemas import HumanReviewRead
+from ge_api.services import human_review_artifacts
 from ge_api.services.human_review_access import (
     _WAITING_ARTIFACT_CODES,
     HumanReviewConflict,
@@ -45,7 +46,6 @@ from ge_api.services.human_review_artifacts import (
     POLICY_VERSION,
     PreparedReviewArtifacts,
     ReviewArtifactError,
-    prepare_trial_review_artifacts,
     review_scrubber,
 )
 from ge_api.services.human_review_reads import read_human_review
@@ -253,7 +253,7 @@ async def _prepare_human_review(
             )
         configurations.add(candidate.configuration_digest)
         try:
-            prepared = await prepare_trial_review_artifacts(
+            prepared = await human_review_artifacts.prepare_trial_review_artifacts(
                 session,
                 principal,
                 candidate.trial_id,

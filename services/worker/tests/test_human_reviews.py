@@ -6,14 +6,13 @@ from datetime import UTC, datetime, timedelta
 from functools import partial
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from ge_api.db.tables import (
     CustomBenchmark,
-    Job,
     JobSubmission,
     RunGroup,
     RunGroupAttemptExecution,
@@ -23,18 +22,11 @@ from ge_api.db.tables import (
     RunGroupTarget,
     RunGroupTask,
     Task,
-    Trial,
 )
 from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
-from ge_api.db.tables.human_reviews import HumanReviewCollection, HumanReviewSample
-from ge_api.services.human_review_access import (
-    _digest,
-    _display_policy,
-    _effective_policy_version,
-)
+from ge_api.db.tables.human_reviews import HumanReviewCollection
+from ge_api.services.human_review_artifacts import POLICY_VERSION as POLICY
 from ge_api.services.human_review_bindings import review_binding
-from ge_api.services.human_review_credentials import ReviewScrubContext
-from ge_api.services.job_logs import scrubber_for_materials
 from ge_core.ports.runner import RunStatus
 from ge_worker import human_reviews
 from ge_worker.schedules import housekeeping
@@ -200,198 +192,6 @@ async def test_review_helper_forwards_its_secret_store(session, users, monkeypat
     assert prepare.await_args.kwargs.get("secrets") is secrets
 
 
-async def _ready_context_collection(session, group, task, job, snapshot, created):
-    """Retain two frozen eligible samples using native slot and display identities."""
-    job.submitted_by = OWNER
-    job.log_redaction_by_pattern = False
-    job.harbor_job_config = {
-        "agents": [
-            {"name": "synthetic", "model_name": f"candidate-{index}"}
-            for index in range(2)
-        ]
-    }
-    session.add_all(
-        [
-            Job(job_id=job.job_id, n_total_trials=2, harbor_payload={}),
-            RunGroupSampleOrdinal(
-                group_id=group.group_id, sample_ordinal=0, n_attempts=1
-            ),
-            *[
-                RunGroupTarget(
-                    group_id=group.group_id,
-                    ordinal=index,
-                    harness="synthetic",
-                    model_name=f"candidate-{index}",
-                )
-                for index in range(2)
-            ],
-        ]
-    )
-    await session.flush()
-    collection_id = uuid4()
-    samples, members, coverage, contexts = [], [], [], {}
-    display_policy = _display_policy()
-    scrubber, fingerprint = scrubber_for_materials([])
-    for index, launch_agent in enumerate(job.harbor_job_config["agents"]):
-        slot = RunGroupAttemptSlot(
-            slot_id=uuid4(),
-            group_id=group.group_id,
-            task_id=task.task_id,
-            target_ordinal=index,
-            sample_ordinal=0,
-        )
-        trial = Trial(
-            trial_id=uuid4(),
-            job_id=job.job_id,
-            task_id=task.task_id,
-            task_digest=task.digest,
-            task_name=task.name,
-            trial_name=f"synthetic-{index}",
-            agent_name="synthetic",
-            model_name=launch_agent["model_name"],
-            submitted_by=OWNER,
-            credential_source="unknown",
-            harbor_payload={
-                "_ge_evidence_authority": "host_attested",
-                "agent_result": {},
-                "config": {"agent": launch_agent},
-            },
-            finished_at=created,
-        )
-        session.add_all([slot, trial])
-        await session.flush()
-        session.add(
-            RunGroupAttemptExecution(
-                slot_id=slot.slot_id,
-                attempt_number=0,
-                group_id=group.group_id,
-                task_id=task.task_id,
-                job_id=job.job_id,
-            )
-        )
-        configuration = {
-            "harness": "synthetic",
-            "harness_version": None,
-            "model_name": launch_agent["model_name"],
-            "model_provider": None,
-            "resolved_model_name": None,
-            "evaluation_config": None,
-            "evaluation_config_digest": None,
-            "launch_agent": launch_agent,
-        }
-        context = ReviewScrubContext(job.job_id, OWNER, 0, fingerprint, scrubber)
-        member = dict(
-            sample_id=uuid4(),
-            slot_id=slot.slot_id,
-            trial_id=trial.trial_id,
-            job_id=job.job_id,
-            attempt_number=0,
-            configuration=configuration,
-            configuration_digest=_digest(configuration),
-            prepared_digest=DIGEST,
-            prepared_size=1,
-            evidence={
-                "policy_version": display_policy["renderer"],
-                "scrub_version": display_policy["scrub"],
-                "scrub_context": context.binding(),
-                "boundary": "steps/1",
-                "boundary_evidence": {
-                    "result_sha256": "d" * 64,
-                    "manifest_sha256": "e" * 64,
-                },
-                "baseline_sha256": "a" * 64,
-                "document_sha256": {
-                    name: "b" * 64 for name in ("original", "revised", "redline")
-                },
-                "files": {},
-                "notices": [],
-            },
-        )
-        samples.append(HumanReviewSample(collection_id=collection_id, **member))
-        contexts[member["sample_id"]] = context
-        members.append(
-            {
-                key: str(value) if isinstance(value, UUID) else value
-                for key, value in member.items()
-            }
-        )
-        coverage.append({"slot_id": str(slot.slot_id), "state": "eligible"})
-    session.add(
-        HumanReviewCollection(
-            collection_id=collection_id,
-            group_id=group.group_id,
-            task_id=task.task_id,
-            task_digest=task.digest,
-            contract_digest=snapshot["digest"],
-            contract_snapshot=snapshot,
-            membership_digest=_digest(members),
-            renderer_policy_version=_effective_policy_version(None, samples, contexts),
-            state="ready",
-            intended_count=2,
-            coverage=coverage,
-            created_at=created,
-            updated_at=created,
-        )
-    )
-    await session.flush()
-    session.add_all(samples)
-
-
-async def test_latest_context_ready_skips_repair_and_finish_events(
-    session, users, monkeypatch
-):
-    """A tagged ready display supersedes older pending metadata for both triggers."""
-    policy = human_reviews.renderer_policy_version()
-    groups = []
-    for historical in (False, True):
-        group, task, job = await _group(session, age=10)
-        snapshot = review_binding(METADATA, task.digest).snapshot
-        created = datetime.now(UTC) - timedelta(minutes=2)
-        if historical:
-            session.add(
-                HumanReviewCollection(
-                    collection_id=uuid4(),
-                    group_id=group.group_id,
-                    task_id=task.task_id,
-                    task_digest=task.digest,
-                    contract_digest=snapshot["digest"],
-                    contract_snapshot=snapshot,
-                    membership_digest=DIGEST,
-                    renderer_policy_version=policy,
-                    state="collecting_runs",
-                    intended_count=2,
-                    coverage=[],
-                    created_at=created,
-                    updated_at=created,
-                )
-            )
-        await _ready_context_collection(
-            session, group, task, job, snapshot, created + timedelta(minutes=1)
-        )
-        groups.append((group, task, job))
-    await session.commit()
-    prepare = AsyncMock(return_value=SimpleNamespace(state="ready"))
-    monkeypatch.setattr(human_reviews, "prepare_human_review", prepare)
-    assert (
-        await human_reviews.prepare_reviews(
-            _sessions(session), object(), object(), deployment="reviews"
-        )
-        == 0
-    )
-    for _, _, job in groups:
-        assert (
-            await human_reviews.prepare_reviews(
-                _sessions(session),
-                object(),
-                object(),
-                deployment="reviews",
-                job_id=job.job_id,
-            )
-            == 0
-        )
-    prepare.assert_not_awaited()
-
-
 async def test_finish_event_prepares_only_the_finished_jobs_declared_group(
     session, users, monkeypatch
 ):
@@ -418,9 +218,8 @@ async def test_retry_event_recovers_only_its_insufficient_task(
     session, users, monkeypatch
 ):
     """Only a replacement execution event revisits a terminal insufficient cohort."""
-    policy = human_reviews.renderer_policy_version()
     group, task, original = await _group(
-        session, states=[(policy, "insufficient_eligible_outputs")]
+        session, states=[(POLICY, "insufficient_eligible_outputs")]
     )
     _, sibling, _ = await _group(session)
     snapshot = review_binding(METADATA, sibling.digest).snapshot
@@ -444,7 +243,7 @@ async def test_retry_event_recovers_only_its_insufficient_task(
             contract_digest=snapshot["digest"],
             contract_snapshot=snapshot["contract"],
             membership_digest=DIGEST,
-            renderer_policy_version=policy,
+            renderer_policy_version=POLICY,
             state="insufficient_eligible_outputs",
             intended_count=2,
             coverage=[],
@@ -520,42 +319,6 @@ async def test_retry_event_recovers_only_its_insufficient_task(
     assert (group.group_id, sibling.task_id) not in [
         call.args[2:4] for call in prepare.await_args_list
     ]
-
-
-async def test_repair_is_bounded_oldest_first_and_uses_current_renderer(
-    session, users, monkeypatch
-):
-    """A ready obsolete policy is rebuilt; current ready and foreign rows stay out."""
-    policy = human_reviews.renderer_policy_version()
-    oldest = await _group(session, age=50, states=[("obsolete", "ready")])
-    waiting = await _group(session, age=40, states=[(policy, "waiting_for_artifacts")])
-    later = await _group(session, age=10)
-    await _group(session, age=100, declared=False)
-    await _group(session, age=100, deployment="another-worker")
-    await _group(
-        session, age=100, states=[(policy, "ready"), ("obsolete", "collecting_runs")]
-    )
-    prepare = AsyncMock(
-        side_effect=[RuntimeError("unavailable CAS"), SimpleNamespace(state="ready")]
-    )
-    monkeypatch.setattr(human_reviews, "prepare_human_review", prepare)
-    assert (
-        await human_reviews.prepare_reviews(
-            _sessions(session), object(), object(), deployment="reviews", limit=2
-        )
-        == 1
-    )
-    assert [call.args[2] for call in prepare.await_args_list] == [
-        oldest[0].group_id,
-        waiting[0].group_id,
-    ]
-    assert later[0].group_id not in [call.args[2] for call in prepare.await_args_list]
-    prepare.reset_mock(side_effect=True)
-    prepare.return_value = SimpleNamespace(state="collecting_runs")
-    await human_reviews.prepare_reviews(
-        _sessions(session), object(), object(), deployment="reviews", limit=2
-    )
-    assert prepare.await_args_list[0].args[2] == later[0].group_id
 
 
 async def test_repair_rotates_past_a_full_batch_of_revoked_edit_grants(
@@ -647,3 +410,49 @@ def test_one_batched_repair_schedule():
     assert len(rows) == 1
     assert rows[0].schedule_id == "human-review-repair"
     assert rows[0].every == timedelta(minutes=1)
+
+
+async def test_ready_collection_skips_repair_and_finish_events(
+    session, users, monkeypatch
+):
+    """A frozen comparison is never prepared again by either trigger."""
+    _, _, job = await _group(session, age=10, states=[(POLICY, "ready")])
+    prepare = AsyncMock(return_value=SimpleNamespace(state="ready"))
+    monkeypatch.setattr(human_reviews, "prepare_human_review", prepare)
+    for options in ({}, {"job_id": job.job_id}):
+        count = await human_reviews.prepare_reviews(
+            _sessions(session), object(), object(), deployment="reviews", **options
+        )
+        assert count == 0
+    prepare.assert_not_awaited()
+
+
+async def test_repair_is_bounded_oldest_first(session, users, monkeypatch):
+    """Ready and foreign rows stay out, and one failure does not stop the batch."""
+    oldest = await _group(session, age=50, states=[(POLICY, "collecting_runs")])
+    waiting = await _group(session, age=40, states=[(POLICY, "waiting_for_artifacts")])
+    later = await _group(session, age=10)
+    await _group(session, age=100, declared=False)
+    await _group(session, age=100, deployment="another-worker")
+    await _group(session, age=100, states=[(POLICY, "ready")])
+    prepare = AsyncMock(
+        side_effect=[RuntimeError("unavailable CAS"), SimpleNamespace(state="ready")]
+    )
+    monkeypatch.setattr(human_reviews, "prepare_human_review", prepare)
+    assert (
+        await human_reviews.prepare_reviews(
+            _sessions(session), object(), object(), deployment="reviews", limit=2
+        )
+        == 1
+    )
+    assert [call.args[2] for call in prepare.await_args_list] == [
+        oldest[0].group_id,
+        waiting[0].group_id,
+    ]
+    assert later[0].group_id not in [call.args[2] for call in prepare.await_args_list]
+    prepare.reset_mock(side_effect=True)
+    prepare.return_value = SimpleNamespace(state="collecting_runs")
+    await human_reviews.prepare_reviews(
+        _sessions(session), object(), object(), deployment="reviews", limit=2
+    )
+    assert prepare.await_args_list[0].args[2] == later[0].group_id

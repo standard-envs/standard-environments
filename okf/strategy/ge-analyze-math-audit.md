@@ -79,11 +79,6 @@ grader recorded: each scored reward dimension is a per-trial `reward:<dimension>
 averaged over the trials that recorded it (`metricSummary`); nothing is derived from an
 answer key.
 
-Captured `execution_integrity` machine measures remain raw evidence. They are excluded
-from quality means, pass verdicts and pass@k/pass^k calculations, their Welch comparisons,
-and judge-consistency statistics. Run-resource measures remain separate. Exports retain
-the role and raw value; an integrity result is not a numeric writing-quality grade.
-
 ## Compact trace transport
 
 Chart transport now uses batched indexed records and server-side compact trace
