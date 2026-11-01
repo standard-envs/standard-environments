@@ -39,6 +39,7 @@ from ge_api.services.task_tree import (
     read_manifest,
     read_manifest_file,
 )
+from ge_api.services.trace_metrics import step_outline
 from ge_api.services.trial_artifacts import (
     list_run_files,
     open_run_file_download,
@@ -442,39 +443,49 @@ class QaTools:
         resolved = await self._trial(args)
         return await asyncio.to_thread(list_run_files, resolved, args.get("directory"))
 
-    async def trial_file(self, args: dict[str, Any]) -> Any:
-        """Read bounded evidence, hashing the exact served bytes before
-        selecting steps."""
+    async def _retained_file(
+        self, args: dict[str, Any]
+    ) -> tuple[bytes, dict[str, Any]]:
+        """The exact served bytes of one authorized file, with their source identity."""
         resolved = await self._trial(args)
         raw = await asyncio.to_thread(_download, resolved, args["path"])
-        source = {
+        return raw, {
             "trial_id": str(args["trial_id"]),
             "path": args["path"],
             "digest": digest(raw),
             "bytes": len(raw),
             "url": f"/trials/{args['trial_id']}?file={quote(args['path'], safe='')}",
         }
+
+    async def trial_outline(self, args: dict[str, Any]) -> Any:
+        """List a trajectory's steps with no text, so a chat can pick what to read."""
+        raw, source = await self._retained_file(args)
+        trajectory, problem = _trajectory(raw)
+        if trajectory is None:
+            return {"source": await self.cite(source), "unavailable": problem}
+        offset = max(0, int(args.get("offset", 0)))
+        rows = step_outline(trajectory, offset, PAGE_SIZE)
+        total = len(trajectory["steps"])
+        source["session_id"] = trajectory.get("session_id")
+        source["step_ids"] = [row["step_id"] for row in rows]
+        return {
+            "source": await self.cite(source),
+            "agent": trajectory.get("agent"),
+            "final_metrics": trajectory.get("final_metrics"),
+            "steps": rows,
+            "steps_total": total,
+            "next_offset": offset + PAGE_SIZE if total > offset + PAGE_SIZE else None,
+        }
+
+    async def trial_file(self, args: dict[str, Any]) -> Any:
+        """Read bounded evidence, hashing the exact served bytes before
+        selecting steps."""
+        raw, source = await self._retained_file(args)
         if "trajectory" in args["path"] and args["path"].endswith(".json"):
-            try:
-                trajectory = json.loads(raw)
-            except (ValueError, UnicodeDecodeError):
-                return {
-                    "source": await self.cite(source),
-                    "unavailable": "Malformed trajectory JSON; try other artifacts.",
-                }
-            if not isinstance(trajectory, dict) or not isinstance(
-                trajectory.get("steps"), list
-            ):
-                return {
-                    "source": await self.cite(source),
-                    "unavailable": "This is not an ATIF trajectory with a steps array.",
-                }
+            trajectory, problem = _trajectory(raw)
+            if trajectory is None:
+                return {"source": await self.cite(source), "unavailable": problem}
             steps = trajectory["steps"]
-            if any(not isinstance(step, dict) for step in steps):
-                return {
-                    "source": await self.cite(source),
-                    "unavailable": "Malformed trajectory steps; try other artifacts.",
-                }
             source["session_id"] = trajectory.get("session_id")
             if "step_index" in args:
                 index = int(args["step_index"])
@@ -543,6 +554,21 @@ class QaTools:
             "offset": offset,
             "next_offset": end if end < len(content) else None,
         }
+
+
+def _trajectory(raw: bytes) -> tuple[dict[str, Any] | None, str | None]:
+    """A parsed ATIF trajectory, or None and why these bytes are not one."""
+    try:
+        trajectory = json.loads(raw)
+    except (ValueError, UnicodeDecodeError):
+        return None, "Malformed trajectory JSON; try other artifacts."
+    if not isinstance(trajectory, dict) or not isinstance(
+        trajectory.get("steps"), list
+    ):
+        return None, "This is not an ATIF trajectory with a steps array."
+    if any(not isinstance(step, dict) for step in trajectory["steps"]):
+        return None, "Malformed trajectory steps; try other artifacts."
+    return trajectory, None
 
 
 def _download(resolved: Any, path: str) -> bytes:
