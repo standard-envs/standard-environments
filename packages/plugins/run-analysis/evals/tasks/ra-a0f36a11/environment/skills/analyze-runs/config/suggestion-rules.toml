@@ -1,0 +1,9 @@
+# What the suggestion check holds a suggestion back for, one row per rule. Each `id` names a
+# hazard in evals/generator/rubric/criteria.toml, so the next rule is one more row here.
+# ask     what the reader looks for, beside the grading criteria.
+# reason  what the report says instead of the suggestion, so it never repeats the words.
+
+[[rule]]
+id = "answer-leak"
+ask = "The suggestion names, lists or paraphrases what a grading criterion checks, so applying it would tell the agent the expected answer. Advice about a kind of behaviour that would read the same for another task is not a leak."
+reason = "it would tell the agent what a hidden grading criterion checks"

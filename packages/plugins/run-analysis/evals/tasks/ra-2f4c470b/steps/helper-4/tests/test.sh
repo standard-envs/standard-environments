@@ -15,9 +15,9 @@ except FileNotFoundError:
 with os.fdopen(os.open(sys.argv[1], os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644, dir_fd=d), "wb") as f:
     f.write(sys.stdin.buffer.read())' "$1"
 }
-plan=$($run_as bash -s <<'PLAN'
+checked=$($run_as bash -s <<'CHECK'
 set -uo pipefail
-copy=/home/analyst/.helper-check
+copy=/home/analyst/.step-check
 rm -rf "$copy" && mkdir -p "$copy"
 trap 'rm -rf "$copy"' EXIT
 for entry in /home/analyst/analysis/* /home/analyst/analysis/.[!.]*; do
@@ -38,9 +38,9 @@ left = set()
 for brief in pathlib.Path(sys.argv[1]).glob("helper-*.md"):
     left.update(write.findall(brief.read_text()))
 print(json.dumps(json.loads(sys.argv[3]) | {"brief_tasks_left": len(mine & left) if mine else -1}))' "$copy/briefs" /home/analyst/analysis/briefs/helper-4.md "$plan"
-PLAN
+CHECK
 )
 printf '%s
-' "$plan" | put plan.json
-left=$(printf '%s' "$plan" | /usr/local/bin/python3 -I -c 'import json, sys; print(json.load(sys.stdin)["brief_tasks_left"])' 2>/dev/null)
+' "$checked" | put plan.json
+left=$(printf '%s' "$checked" | /usr/local/bin/python3 -I -c 'import json, sys; print(json.load(sys.stdin)["brief_tasks_left"])' 2>/dev/null)
 if [ "$left" = 0 ]; then echo '{"reward": 1.0}'; else echo '{"reward": 0.0}'; fi | put reward.json

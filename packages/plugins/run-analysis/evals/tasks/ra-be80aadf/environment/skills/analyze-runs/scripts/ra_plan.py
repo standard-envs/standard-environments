@@ -63,6 +63,10 @@ FACT_FIELDS = (
 )
 
 
+#: The suggestion check's one reader, which stops at once when nothing needs reading.
+CHECK_AGENTS = 1
+
+
 def read_json(path: Path) -> Any:
     """A JSON file's content, or None when it is missing, too large to load or not JSON."""
     if not path.is_file() or path.stat().st_size > MAX_JSON_BYTES:
@@ -453,7 +457,8 @@ def main(argv: list[str] | None = None) -> int:
     plan = {
         "helper_agents": len(helpers),
         "master_agents": master_agents,
-        "total_agents": len(helpers) + master_agents,
+        "check_agents": CHECK_AGENTS,
+        "total_agents": len(helpers) + master_agents + CHECK_AGENTS,
         "tasks_to_analyze": len(todo),
         "tasks_reused": len(run.units) - len(todo),
         "tasks_never_ran": len(run.index["tasks"]) - len(ran),

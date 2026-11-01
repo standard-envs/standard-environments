@@ -5,4 +5,4 @@ This is a multi-step task. Each agent reads only its own step's `instruction.md`
 The `analyze-runs` skill at `/opt/analysis-skills/analyze-runs` analyzes run_group 2e58999a-6ee3-4125-a724-d05d87a7562d
 from the files the platform staged in `/opt/analysis-eval/inputs/`, writing its report in
 `/home/analyst/analysis`. Before the first step, a script fetches the staged files and plans the
-work; the steps are the agents that plan names (`helper-1`, `helper-2`, `master`). The last step's report is graded.
+work; the steps are the agents that plan names (`helper-1`, `helper-2`, `master`, `suggestion-check`). The last step's report is graded.

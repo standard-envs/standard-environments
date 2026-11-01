@@ -197,6 +197,32 @@ A picked task suggestion prints it in the task brief. `read_recommendations` and
 --analysis` drop any `measured` a report wrote itself, and `_raise_issues` stores none with an issue, so
 that label only ever carries the app's rows.
 
+## The suggestion check (2026-11-01)
+
+Run-analysis 0.15.0 adds one reader after the master summary (`ra_report.py check`, step 7). It
+wrote none of the report: it gets every suggestion the report would publish, the task analyses'
+and the master's, beside the grading criteria the staged runs recorded, and writes
+`suggestion-check.json`. Each row clears a suggestion or names a rule and quotes the words that
+break it. `finish` checks the quote against the suggestion, then moves a refused one to
+`held_back`, the same list the habit check uses. Nothing else holds a suggestion back: one the
+reader did not reach, a broken answer file or a quote that is not in the words all publish, as
+every suggestion did before this check, so a reader that fails cannot empty a report. The
+`built_from` marker only decides whether `check` writes a new brief.
+
+The rule rows are `config/suggestion-rules.toml`, and a test holds each `id` to a hazard in the
+eval rubric, so the next rule is one row. Only `answer-leak` is a row today, because that is the
+rule the plan set; `weaken-grader` and `overfit-suggestion` stay rubric hazards.
+
+The reason says which rule and never repeats the words, and the answer file is not in the
+manifest's `report.files`, so a quoted leak is never filed. A run with no hidden criteria staged
+has nothing to give away, so nothing is checked and every suggestion goes out, as before.
+
+Rules this sets for users, on every lane: a suggestion the reader quotes as a leak is held back,
+listed by id and reason in `SUMMARY.md` and `recommendations.json`, and never becomes an issue. So
+is one no current answer settled, including when the reader never ran or quoted words the
+suggestion does not hold, because publishing unread is the failure this check exists to stop. An
+app run still finishes; a person's own run hears the reason from `finish`.
+
 ## Shared analysis reads
 
 Report controls, in-page results and standalone reports share analysis histories

@@ -64,9 +64,11 @@ If either is missing, stop and point the user at the plugin README. An app job u
 
 6. **Master summary.** `python3 S/ra_report.py master --out <out> --json`, then one agent for its `brief` when it is not null.
 
-7. **Finish.** `python3 S/ra_report.py finish --out <out> --json` writes `results.csv` and checks that all three levels exist. If any of its `problems` start with `SUMMARY.md:` and step 6 now returns a brief, send that brief and those problems to the master agent once (resume it), then run finish again. Report what `problems` remain, or say the analysis is complete and name `<out>/SUMMARY.md` and `<out>/results.csv`.
+7. **Check the suggestions.** `python3 S/ra_report.py check --out <out> --json`, then one agent for its `brief` when it is not null. That agent did not write the report: it sets each suggestion beside the grading criteria and writes `suggestion-check.json`, and a suggestion it quotes under a rule is held back by id and reason.
 
-8. **Publish.** Skip this step in an app job: the app records the report from `<out>`. Otherwise, when the run was fetched with `--round`, exactly one `--group`, or `--job`, and step 7 found no problems, ask whether to publish it to the platform (with `--yes`, publish without asking). `python3 S/ra_publish.py --out <out> --model <model> --json` sends only the report (`SUMMARY.md`, `results.csv`, `ledger.tsv`, `run.json`, `sections/`); downloaded run files never leave this machine. Give the user the `url` it prints.
+8. **Finish.** `python3 S/ra_report.py finish --out <out> --json` writes `results.csv` and checks that all three levels exist. If any of its `problems` start with `suggestion-check.json:`, rewrite that suggestion without the leak and go back to step 7. If any start with `SUMMARY.md:` and step 6 now returns a brief, send that brief and those problems to the master agent once (resume it), then run finish again. Report what `problems` remain, or say the analysis is complete and name `<out>/SUMMARY.md` and `<out>/results.csv`.
+
+9. **Publish.** Skip this step in an app job: the app records the report from `<out>`. Otherwise, when the run was fetched with `--round`, exactly one `--group`, or `--job`, and step 8 found no problems, ask whether to publish it to the platform (with `--yes`, publish without asking). `python3 S/ra_publish.py --out <out> --model <model> --json` sends only the report (`SUMMARY.md`, `results.csv`, `ledger.tsv`, `run.json`, `sections/`); downloaded run files never leave this machine. Give the user the `url` it prints.
 
 ## Rules
 

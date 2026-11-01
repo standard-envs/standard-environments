@@ -160,6 +160,23 @@ def check_run_block(
     return problems
 
 
+def check_refusals(answers: Any, rows: list[dict[str, Any]], rules: dict[str, str]) -> dict[str, str]:
+    """Why each of *rows* is held back, by id: a rule the check named and a quote of the row's own
+    words that proves it. Any other row publishes, as every row did before the check existed."""
+    listed = answers.get("suggestions") if isinstance(answers, dict) else None
+    entries = [a for a in listed if isinstance(a, dict)] if isinstance(listed, list) else []
+    found = {a["id"]: a for a in entries if isinstance(a.get("id"), str)}
+    refused: dict[str, str] = {}
+    for row in rows:
+        answer = found.get(row["id"], {})
+        rule, quote = answer.get("rule"), answer.get("quote")
+        quote = ra_common.one_line(quote) if isinstance(quote, str) else ""
+        words = ra_common.one_line(f"{row['change']} {row['expect']}")
+        if isinstance(rule, str) and rule in rules and quote and quote in words:
+            refused[row["id"]] = f"{rule}: {rules[rule]}"
+    return refused
+
+
 def split_problems(problems: list[str]) -> tuple[list[str], dict[int, list[str]]]:
     """A block's problems split into the block's own and each suggestion's, by its number from 1."""
     own: list[str] = []
