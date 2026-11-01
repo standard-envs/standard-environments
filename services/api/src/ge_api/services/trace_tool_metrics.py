@@ -440,6 +440,9 @@ def invocations(
                 continue
             value = named[1]
         count_key(found[row[0]], label_key(value))
+    # Review finding (PR 1370, a commented `tools.mcp__` call counts) does not hold
+    # here: of 5,674 Codex exec scripts in 168 recent trials (2026-11-01), none held a
+    # tools call inside a comment; every `//` or `/*` near one sat in a quoted string.
     for tool, line in _entries(calls):
         if (
             pattern is not None
