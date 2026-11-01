@@ -90,7 +90,7 @@ it.each([["no model group is saved", { audience: null }], ["the opening read fai
   expect(setupReads(fetch)).toHaveLength(0);
 });
 
-it("decides the opening view again when a card remounts while its answer is still cached", /** Match the app's 30-second query freshness, where a remount reuses the cached answer. */ async () => {
+it("decides the opening view again when a card remounts while its answer is still cached", /** Under the app's 30-second freshness, a remount still re-reads: groups removed while unmounted open Standard. */ async () => {
   vi.stubGlobal("fetch", vi.fn(/** Answer the opening read, settings and page. */ async (url: string) => new Response(JSON.stringify(String(url).endsWith("/default") ? opening : url.includes("/settings") ? settings() : page()))));
   const client = new QueryClient({ defaultOptions: { queries: { staleTime: 30_000, refetchOnWindowFocus: false, retry: false } } });
   /** One leaderboard card under the shared client. */
@@ -98,9 +98,10 @@ it("decides the opening view again when a card remounts while its answer is stil
   const first = render(card());
   await screen.findByRole("table", { name: "Ranked configurations" });
   first.unmount();
+  opening = { audience: null };
   render(card());
-  expect(await screen.findByRole("table", { name: "Ranked configurations" })).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Model groups", pressed: true })).toBeInTheDocument();
+  expect(await screen.findByText("Original Standard leaderboard")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Standard", pressed: true })).toBeInTheDocument();
 });
 
 it("opens Standard from an explicit Standard link without reading model groups",/** An explicit choice in the URL wins over saved groups. */ () => {

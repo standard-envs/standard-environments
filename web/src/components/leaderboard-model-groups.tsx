@@ -7,7 +7,7 @@ import { useModelGroupFreshness } from "@/lib/leaderboard-model-group-freshness"
 import { useLeaderboardGrouping } from "@/lib/leaderboard-grouping";
 import { useLeaderboardSort } from "@/lib/leaderboard-sort";
 import { type GroupOwnerKind } from "@/data/leaderboard-group-owners";
-import { duplicateGroupName, fetchModelGroupDefault, fetchModelGroupPage, fetchModelGroupSettings, modelGroupKey, type ModelGroup, type ModelGroupAudience } from "@/data/leaderboard-model-groups";
+import { duplicateGroupName, fetchModelGroupDefault, fetchModelGroupPage, fetchModelGroupSettings, modelGroupAudienceSchema, modelGroupKey, type ModelGroup, type ModelGroupAudience } from "@/data/leaderboard-model-groups";
 import { BenchmarkFreshness } from "./benchmark-freshness";
 import { ScoresStatus } from "./scores-status";
 import { LeaderboardTable } from "./leaderboard-table";
@@ -25,7 +25,7 @@ function subscribeAudience(listener: () => void) {
 /** Read the audience the URL names, or null when the opening view chooses it. */
 function readAudience(): ModelGroupAudience | null {
   const value = new URLSearchParams(window.location.search).get("leaderboard_models_audience");
-  return value === "public" || value === "custom" ? value : null;
+  return modelGroupAudienceSchema.safeParse(value).data ?? null;
 }
 
 /** Leave the audience to the opening view before client navigation is available. */

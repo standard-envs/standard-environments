@@ -32,7 +32,9 @@ export const modelGroupSettingsSchema = z.object({
 export type ModelGroup = z.infer<typeof modelGroupSchema>;
 export type ModelGroupSettings = z.infer<typeof modelGroupSettingsSchema>;
 export type ModelGroupWrite = Pick<ModelGroupSettings, "version" | "task_ids" | "groups">;
-export type ModelGroupAudience = "custom" | "public";
+/** The audiences a model-group setup is saved under; the type and every parser read it. */
+export const modelGroupAudienceSchema = z.enum(["custom", "public"]);
+export type ModelGroupAudience = z.infer<typeof modelGroupAudienceSchema>;
 
 /** Model-group reads live under their owner but never share Standard page or settings keys. */
 export function modelGroupKey(ownerKind: GroupOwnerKind, userId: string, ownerId: string, audience: ModelGroupAudience) {
@@ -60,7 +62,7 @@ export async function fetchModelGroupSettings(ownerKind: GroupOwnerKind, ownerId
   return modelGroupSettingsSchema.parse(await fetchCustomBenchmarkJson(route(ownerKind, ownerId, audience, "/settings"), { signal }));
 }
 
-const modelGroupDefaultSchema = z.object({ audience: z.enum(["custom", "public"]).nullable() });
+const modelGroupDefaultSchema = z.object({ audience: modelGroupAudienceSchema.nullable() });
 
 /** Read which audience's saved model groups a leaderboard opens on; null opens Standard. */
 export async function fetchModelGroupDefault(ownerKind: GroupOwnerKind, ownerId: string, signal?: AbortSignal) {
