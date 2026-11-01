@@ -15,15 +15,16 @@ interface RunningMember {
 
 /** Running tiles grouped by who runs them, in benchmark order of their first task. */
 function runningByMember(tiles: readonly CampaignTask[]): readonly RunningMember[] {
-  const members = new Map<string, RunningMember>();
+  const members = new Map<string, { ref: string; label: string | null; tiles: CampaignTask[] }>();
   for (const tile of tiles) {
     if (tile.state !== "running" || !tile.contributorRef) continue;
     const member = members.get(tile.contributorRef);
-    members.set(tile.contributorRef, {
-      ref: tile.contributorRef,
-      label: member?.label ?? tile.contributorLabel,
-      tiles: [...(member?.tiles ?? []), tile],
-    });
+    if (member === undefined) {
+      members.set(tile.contributorRef, { ref: tile.contributorRef, label: tile.contributorLabel, tiles: [tile] });
+      continue;
+    }
+    member.label ??= tile.contributorLabel;
+    member.tiles.push(tile);
   }
   return [...members.values()];
 }

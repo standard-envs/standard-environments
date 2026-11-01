@@ -879,6 +879,13 @@ describe("the rest of the board", () => {
     expect(await screen.findByText(/Its setup matches what you picked/)).toBeInTheDocument();
   });
 
+  it("tells a duplicate that landed on a filling campaign it already holds the setup", async () => {
+    renderBoard(campaign({ status: "filling", firedAt: null }), [], [], { duplicateOf: [] });
+
+    expect(await screen.findByText(/This campaign already holds this setup, so no second one was made\./)).toBeInTheDocument();
+    expect(screen.queryByText(/already open/)).not.toBeInTheDocument();
+  });
+
   it("notes other public trials of this setup", async () => {
     renderBoard(campaign(), [], [], { outsideTrials: 12 });
 

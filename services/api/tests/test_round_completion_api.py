@@ -1877,6 +1877,7 @@ async def test_a_campaign_with_no_score_yet_matches_on_its_setup(
     preview = await client.get(_completion_url(dataset_id), headers=as_user(OTHER))
 
     assert preview.status_code == 409, preview.text
+    assert "a campaign holds these tasks" in preview.text
 
 
 async def test_a_campaign_with_no_effort_matches_a_provider_default_round(

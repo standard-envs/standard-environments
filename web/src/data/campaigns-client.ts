@@ -200,7 +200,7 @@ export interface CampaignPage {
   readonly total: number;
 }
 
-/** A start that landed on an open campaign of the same setup. */
+/** A start that landed on a live campaign of the same setup. */
 export class CampaignDuplicateError extends ApiRequestError {
   constructor(
     message: string,

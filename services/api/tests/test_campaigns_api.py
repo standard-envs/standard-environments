@@ -410,7 +410,7 @@ async def test_a_refused_start_leaves_no_campaign(
 async def test_a_duplicate_start_names_the_campaign_and_what_differs(
     client, session, users, fake_catalogs
 ) -> None:
-    """AE7: a start at another effort lands on the open campaign and names effort."""
+    """AE7: a start at another effort lands on the live campaign and names effort."""
     dataset_id, run = await _bench(client, session, fake_catalogs)
     high = {**run, "agent_options": {"reasoning_effort": "high"}}
     started = await _start(client, dataset_id, high)
@@ -431,6 +431,7 @@ async def test_a_duplicate_start_names_the_campaign_and_what_differs(
     detail = duplicate.json()["detail"]
     assert detail["campaign_id"] == started["campaign_id"]
     assert detail["differences"] == ["reasoning_effort"]
+    assert detail["message"] == "a campaign already holds this model and version"
     assert await session.scalar(sa.select(sa.func.count()).select_from(Campaign)) == 1
 
 

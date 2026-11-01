@@ -203,7 +203,7 @@ export function CampaignBoard({
         {paused && isOpen ? <LivePaused onRefresh={() => void refresh()} refreshing={stored.isFetching || storedTiles.isFetching} /> : null}
         {duplicateOf ? (
           <p role="status" className="rounded-lg border border-warn/40 bg-panel p-3 font-mono text-[11.5px] text-text">
-            This campaign was already open, so nothing new started.
+            This campaign already holds this setup, so no second one was made.
             {duplicateOf.length > 0
               ? ` It differs from what you picked on ${duplicateOf.map((name) => LOCKED_FIELD[name] ?? name).join(", ")}.`
               : " Its setup matches what you picked."}

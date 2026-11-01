@@ -87,11 +87,11 @@ class CampaignNotFound(RunGroupNotFound):
 
 
 class CampaignDuplicate(Exception):
-    """An open campaign already holds this setup: it, and what the pick changes."""
+    """A live campaign already holds this setup: it, and what the pick changes."""
 
     def __init__(self, campaign_id: UUID, differences: list[str]) -> None:
         """Keep the campaign to land on and the setup fields that differ from it."""
-        super().__init__("an open campaign already runs this model and version")
+        super().__init__("a campaign already holds this model and version")
         self.campaign_id = campaign_id
         self.differences = differences
 
@@ -536,7 +536,7 @@ async def _reserve(
     task_total: int,
 ) -> UUID:
     """Write the campaign as `starting` so the unique index decides who holds the setup;
-    a loser lands on an open holder, with what its pick changes, or else retries."""
+    a loser lands on a live holder, with what its pick changes, or else retries."""
     campaign = Campaign(
         dataset_id=body.dataset_id,
         started_by=principal.user_id,

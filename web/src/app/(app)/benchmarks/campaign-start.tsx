@@ -53,7 +53,7 @@ export function CampaignStart({
   // Oct 31), so this fallback never prices a task that does not exist.
   const range = picked ?? nextOpenRange(NOTHING_HELD, taskTotal, FIRST_RANGE) ?? { first: 1, last: 1 };
 
-  /** Launch the range; a duplicate lands on the open campaign, and a part-way stop says why. */
+  /** Launch the range; a duplicate lands on the live campaign, and a part-way stop says why. */
   async function submit(run: SubmitRunGroupInput["run"], key: string) {
     try {
       const { campaignId } = await launchCampaignRange({
@@ -67,7 +67,7 @@ export function CampaignStart({
       router.push(`/campaigns/${campaignId}`);
     } catch (cause) {
       // Review finding shown invalid: a second click before this lands starts nothing. A
-      // setup holds one open campaign, so it arrives here as a duplicate of the first.
+      // setup holds one live campaign, so it arrives here as a duplicate of the first.
       if (cause instanceof CampaignDuplicateError) {
         router.push(`/campaigns/${cause.campaignId}?duplicate=${cause.differences.join(",")}`);
       } else if (cause instanceof CampaignRangeError) {

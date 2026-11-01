@@ -161,7 +161,7 @@ async def round_completion(
     remaining = [task for task in remaining if task not in claimed]
     if not remaining:
         raise RoundCompletionRefused(
-            "an open campaign is running these tasks; it fills the round when it ends"
+            "a campaign holds these tasks; it fills the round when it ends"
         )
     if judge is not None and judge.credential_id is not None:
         await _caller_credential(session, principal, judge.credential_id)

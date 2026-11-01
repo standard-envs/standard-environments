@@ -90,6 +90,9 @@ def claim_readiness_conditions(
         JobSubmission.workflow_run_id.is_not(None),
         JobSubmission.wait_reason.in_(ADMISSIBLE_WAIT_REASONS),
         # A pledge waits here, prepared, until its campaign's last task is pledged.
+        # Review finding declined: no filling deadline or pledge cap, by the owner's
+        # call; the starter or an admin cancels a stalled campaign, and held jobs wait
+        # as jobs under a run group's concurrency cap already do.
         ~_pledged_to_a_filling_campaign(),
         sa.or_(
             JobSubmission.environment.not_in(RUNNER_IMAGE_LANES),
