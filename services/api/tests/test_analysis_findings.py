@@ -120,7 +120,7 @@ async def _filed(
     group: RunGroup | None = None,
     previous: UUID | None = None,
 ) -> Analysis:
-    """An analysis of *group* (else of chosen jobs) filed from a run that stored *report*."""
+    """An analysis of *group*, else of chosen jobs, filed from a run with *report*."""
     analysis = Analysis(
         target_kind=AnalysisTarget.RUN_GROUP if group else AnalysisTarget.JOBS,
         group_id=group.group_id if group else None,
@@ -220,7 +220,11 @@ async def test_a_filed_report_becomes_attempts_misses_and_issues(
         "code-review-team/ge-d07",
     ]
     first, second = attempts
-    assert (first.reward, first.group_id, first.job_id) == (0.25, group.group_id, job_id)
+    assert (first.reward, first.group_id, first.job_id) == (
+        0.25,
+        group.group_id,
+        job_id,
+    )
     assert (first.task_id, first.capability_key) == (task_id, "coding")
     assert (first.harness, first.model) == ("codex", "gpt-6-luna")
     assert first.error_type == "AgentTimeoutError"
@@ -334,7 +338,8 @@ async def test_a_verdict_sets_the_issues_state(
         tmp_path,
         _report(
             verdicts=[
-                _verdict(issue, verdict, f"config-{n}") for n, verdict in enumerate(said)
+                _verdict(issue, verdict, f"config-{n}")
+                for n, verdict in enumerate(said)
             ]
         ),
         group=await _sibling(session, group),
@@ -421,7 +426,7 @@ async def test_a_verdict_naming_another_benchmarks_issue_moves_nothing(
 async def test_jobs_outside_any_group_keep_their_attempts_and_raise_no_issue(
     session, api_app, tmp_path: Path
 ) -> None:
-    """An issue lives on a benchmark or dataset, so chosen jobs with neither raise none."""
+    """An issue lives on a benchmark or dataset; chosen jobs with neither raise none."""
     analysis = await _filed(
         session,
         api_app,

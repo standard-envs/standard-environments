@@ -104,7 +104,7 @@ def _who(user: str = OWNER, role: Role = Role.CONTRIBUTOR) -> Principal:
 async def test_a_reader_lists_a_benchmarks_issues_with_their_verdict_trail(
     client, session
 ) -> None:
-    """The panel's read: state, tasks, the raising run group and the verdicts, oldest first."""
+    """The panel's read: state, tasks, raising run group and verdicts, oldest first."""
     group = await _custom_run_group(session, OWNER)
     raised = await _analysis(session, group)
     issue = await _issue(session, raised, group)
@@ -150,8 +150,8 @@ async def test_a_reader_lists_a_benchmarks_issues_with_their_verdict_trail(
 async def test_a_private_reports_issues_and_verdicts_reach_nobody_else(
     client, session
 ) -> None:
-    """An issue follows the report that raised it, and a verdict the report that wrote it,
-    so a reader of the issue sees none of a private analysis's trail."""
+    """An issue follows the report that raised it, and a verdict the report that wrote
+    it, so a reader of the issue sees none of a private analysis's trail."""
     shared_group = await _custom_run_group(session, OWNER)
     shared = await _analysis(session, shared_group, by=OWNER)
     issue = await _issue(session, shared, shared_group)
@@ -276,7 +276,9 @@ async def test_the_next_analysis_is_handed_open_and_resolved_issues_to_judge(
     assert staged["do_not_raise"] == []
 
 
-async def test_a_dismissed_issue_is_listed_not_to_raise_with_its_reason(session) -> None:
+async def test_a_dismissed_issue_is_listed_not_to_raise_with_its_reason(
+    session,
+) -> None:
     """No verdict is asked for it; the analyst is told why it stays out."""
     group = await _custom_run_group(session, OWNER)
     raised = await _analysis(session, group)
@@ -330,7 +332,9 @@ async def test_rerunning_a_group_lists_its_own_issues_instead_of_judging_them(
     assert [item["reason"] for item in staged["do_not_raise"]] == [SAME_RUNS]
 
 
-async def test_a_follow_up_judges_a_suggestion_that_became_an_issue_once(session) -> None:
+async def test_a_follow_up_judges_a_suggestion_that_became_an_issue_once(
+    session,
+) -> None:
     """The issue replaces the earlier report's copy; one with no issue stays as it was."""
     group = await _custom_run_group(session, OWNER)
     raised = await _analysis(session, group)
@@ -410,7 +414,9 @@ async def test_a_chat_reads_its_benchmarks_issues_and_cites_the_one_it_opens(
     group = await _custom_run_group(session, OWNER)
     issue = await _issue(session, await _analysis(session, group), group)
     other_group = await _custom_run_group(session, OWNER)
-    elsewhere = await _issue(session, await _analysis(session, other_group), other_group)
+    elsewhere = await _issue(
+        session, await _analysis(session, other_group), other_group
+    )
     turn = SimpleNamespace(evidence=[], context={})
     tools = QaTools(
         session,
@@ -454,7 +460,9 @@ async def test_zero_serves_an_issue_only_to_a_reader_of_its_report(session) -> N
     assert await readable_resources(session, _who(STRANGER), asked) == []
 
 
-async def test_deleting_the_raising_analysis_deletes_its_issue_and_trail(session) -> None:
+async def test_deleting_the_raising_analysis_deletes_its_issue_and_trail(
+    session,
+) -> None:
     """Delete the parent and every child goes."""
     group = await _custom_run_group(session, OWNER)
     raised = await _analysis(session, group)
@@ -475,5 +483,6 @@ async def test_deleting_the_raising_analysis_deletes_its_issue_and_trail(session
         sa.delete(Analysis).where(Analysis.analysis_id == raised.analysis_id)
     )
 
-    assert await session.scalar(sa.select(sa.func.count()).select_from(ImprovementIssue)) == 0
-    assert await session.scalar(sa.select(sa.func.count()).select_from(IssueVerdict)) == 0
+    for table in (ImprovementIssue, IssueVerdict):
+        count = await session.scalar(sa.select(sa.func.count()).select_from(table))
+        assert count == 0

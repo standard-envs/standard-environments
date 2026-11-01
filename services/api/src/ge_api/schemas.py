@@ -46,10 +46,10 @@ from pydantic import (
 from pydantic.json_schema import SkipJsonSchema
 
 from ge_api.analysis_targets import (
-    IssueState,
     ANALYZE_PLUGIN,
     AnalysisStatus,
     AnalysisTarget,
+    IssueState,
     PluginLaunch,
 )
 from ge_api.custom_benchmark_limits import (

@@ -121,7 +121,7 @@ async def _project_attempts(
     analysis_id: UUID,
     file: AnalysisFile,
 ) -> None:
-    """Stream the results file into rows a batch at a time; a retry skips what is there."""
+    """Stream the results file into rows, a batch at a time; a retry keeps what is in."""
     raw = await asyncio.to_thread(
         storage.open_reader, file.digest, expected_size=file.size_bytes
     )
@@ -170,7 +170,11 @@ def _read_json(storage: ObjectStorage, file: AnalysisFile) -> dict[str, Any]:
 def _objects(document: dict[str, Any], key: str) -> list[dict[str, Any]]:
     """The objects in one of a document's lists."""
     found = document.get(key)
-    return [item for item in found if isinstance(item, dict)] if isinstance(found, list) else []
+    return (
+        [item for item in found if isinstance(item, dict)]
+        if isinstance(found, list)
+        else []
+    )
 
 
 def _text(value: object) -> str | None:
@@ -282,8 +286,8 @@ async def _record_verdicts(
     scope: IssueScope,
     verdicts: list[dict[str, Any]],
 ) -> None:
-    """Keep each verdict and move its issue: still there opens it, improved resolves it,
-    and any verdict that it is still there outweighs an improved one in the same report."""
+    """Keep each verdict and move its issue: still there opens it, improved resolves
+    it, and still there outweighs an improved verdict in the same report."""
     issues = await _judged_issues(session, report, scope, verdicts)
     heard: dict[UUID, set[str]] = {}
     rows = []
@@ -304,7 +308,9 @@ async def _record_verdicts(
             }
         )
     if rows:
-        await session.execute(insert(IssueVerdict).values(rows).on_conflict_do_nothing())
+        await session.execute(
+            insert(IssueVerdict).values(rows).on_conflict_do_nothing()
+        )
     for issue in {row.issue_id: row for row in issues.values()}.values():
         said = heard.get(issue.issue_id, set())
         if said & _STILL_THERE:
@@ -400,7 +406,7 @@ async def keep_findings(
     storage: ObjectStorage,
     analysis_id: UUID,
 ) -> None:
-    """Project a report just filed; one whose files cannot be read stays a good report."""
+    """Project a report just filed; one whose files cannot be read stays filed."""
     try:
         await project_findings(sessions, storage, analysis_id)
     except FindingsUnreadable as exc:

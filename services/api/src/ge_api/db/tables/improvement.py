@@ -1,5 +1,5 @@
 """What analysts concluded, as rows: the attempts a report read, its misses and the
-durable issues its suggestions raised. ATIF, logs and reports stay in the content store."""
+durable issues its suggestions raised. Traces and reports stay in the content store."""
 
 from __future__ import annotations
 

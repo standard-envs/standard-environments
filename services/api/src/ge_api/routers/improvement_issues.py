@@ -1,4 +1,4 @@
-"""Durable issues on a benchmark or dataset: their readers list them and set them aside."""
+"""Durable issues on a benchmark or dataset: list them, and set one aside."""
 
 from __future__ import annotations
 
@@ -34,7 +34,9 @@ async def list_issues(
             detail="name exactly one of custom_benchmark_id or dataset_id",
         )
     scope = IssueScope(custom_benchmark_id, dataset_id)
-    return [issue_read(view) for view in await readable_issues(session, principal, scope)]
+    return [
+        issue_read(view) for view in await readable_issues(session, principal, scope)
+    ]
 
 
 @router.post(
@@ -47,7 +49,9 @@ async def dismiss(
 ) -> ImprovementIssueRead:
     """Dismiss one issue: the launcher of the analysis that raised it, or an admin."""
     try:
-        return issue_read(await dismiss_issue(session, principal, issue_id, body.reason))
+        return issue_read(
+            await dismiss_issue(session, principal, issue_id, body.reason)
+        )
     except IssueMissing as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="issue not found"

@@ -111,7 +111,7 @@ it("keeps dismissed issues in a collapsed list with their reasons", async () => 
   serve(wire(), wire({ issue_id: "i2", state: "dismissed", dismissed_reason: "Not our harness", change: "Pin the model" }));
   render(panel());
   const summary = await screen.findByText("Dismissed (1)");
-  const list = summary.closest("details") as HTMLElement;
+  const list = summary.closest("details") as HTMLDetailsElement;
   expect(list.open).toBe(false);
   expect(within(list).getByText("Dismissed: Not our harness")).toBeInTheDocument();
   expect(screen.getByRole("heading", { name: "Issues · 1 open, 0 resolved" })).toBeInTheDocument();

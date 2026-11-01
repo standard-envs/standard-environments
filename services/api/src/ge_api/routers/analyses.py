@@ -14,8 +14,8 @@ from pydantic import BaseModel
 
 from ge_api.analysis_targets import ANALYZE_PLUGIN, AnalysisStatus
 from ge_api.comparison_limits import comparison_admission_slots
-from ge_api.db.tables import Analysis, AnalysisTarget, CompletedRound, RunGroup, User
 from ge_api.db.session import get_sessionmaker
+from ge_api.db.tables import Analysis, AnalysisTarget, CompletedRound, RunGroup, User
 from ge_api.deps import (
     Admin,
     ApiConfig,

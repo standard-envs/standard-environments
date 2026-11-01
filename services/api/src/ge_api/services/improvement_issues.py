@@ -130,9 +130,7 @@ def issue_read(view: IssueView) -> ImprovementIssueRead:
     )
 
 
-async def _analyses(
-    session: AsyncSession, ids: Iterable[UUID]
-) -> dict[UUID, Analysis]:
+async def _analyses(session: AsyncSession, ids: Iterable[UUID]) -> dict[UUID, Analysis]:
     """The analyses named by *ids*, by id."""
     wanted = set(ids)
     if not wanted:
@@ -159,10 +157,11 @@ async def _views(
     )
     analyses = await _analyses(
         session,
-        [row.origin_analysis_id for row in issues]
-        + [row.analysis_id for row in found],
+        [row.origin_analysis_id for row in issues] + [row.analysis_id for row in found],
     )
-    readable = (await analysis_facts(session, list(analyses.values()), principal)).readable
+    readable = (
+        await analysis_facts(session, list(analyses.values()), principal)
+    ).readable
     trail: dict[UUID, list[IssueVerdict]] = {}
     for row in found:
         if row.analysis_id in readable:
@@ -185,7 +184,9 @@ async def _views(
         ]
         verdicts.sort(key=lambda view: (view.at is None, view.at))
         views.append(
-            IssueView(issue, origin.group_id, may_cancel(origin, principal), tuple(verdicts))
+            IssueView(
+                issue, origin.group_id, may_cancel(origin, principal), tuple(verdicts)
+            )
         )
     return views
 
@@ -197,9 +198,7 @@ async def readable_issues(
     rows = await session.scalars(
         sa.select(ImprovementIssue)
         .where(scope.holds())
-        .order_by(
-            ImprovementIssue.last_seen_at.desc(), ImprovementIssue.suggestion_id
-        )
+        .order_by(ImprovementIssue.last_seen_at.desc(), ImprovementIssue.suggestion_id)
     )
     return await _views(session, principal, list(rows))
 
@@ -221,12 +220,15 @@ async def readable_issue_ids(
     """Which of *ids* this reader may read, by the report that raised each."""
     pairs = (
         await session.execute(
-            sa.select(ImprovementIssue.issue_id, ImprovementIssue.origin_analysis_id)
-            .where(ImprovementIssue.issue_id.in_(set(ids)))
+            sa.select(
+                ImprovementIssue.issue_id, ImprovementIssue.origin_analysis_id
+            ).where(ImprovementIssue.issue_id.in_(set(ids)))
         )
     ).all()
     analyses = await _analyses(session, [origin for _, origin in pairs])
-    readable = (await analysis_facts(session, list(analyses.values()), principal)).readable
+    readable = (
+        await analysis_facts(session, list(analyses.values()), principal)
+    ).readable
     return {issue_id for issue_id, origin in pairs if origin in readable}
 
 
