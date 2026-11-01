@@ -78,6 +78,10 @@ class ModelGroupOwner:
     kind: str = "custom"
     can_edit: bool = True
 
+    def personal(self) -> bool:
+        """Whether only an admitted creator request prepares this dataset setup."""
+        return self.benchmark is None and self.kind == "custom"
+
     def holds(self) -> sa.ColumnElement[bool]:
         """The settings row this reader may see."""
         if self.benchmark is not None:
@@ -399,15 +403,16 @@ async def write_model_settings(
     await session.flush()
     from ge_api.services.analyze_rebuild import request_rebuilds
 
-    request_rebuilds(
-        session,
-        [
-            (
-                "benchmark" if context.owner.benchmark else "dataset",
-                context.owner.owner_id,
-            )
-        ],
-    )
+    if not context.owner.personal():
+        request_rebuilds(
+            session,
+            [
+                (
+                    "benchmark" if context.owner.benchmark else "dataset",
+                    context.owner.owner_id,
+                )
+            ],
+        )
     return ModelGroupContext(
         context.owner, context.evidence, context.tasks, row, body.groups
     )
@@ -475,6 +480,32 @@ async def _prepared_model_page(
         )
         return prepared
     return None
+
+
+async def prepare_personal_model_settings(
+    session: AsyncSession, owner: ModelGroupOwner
+) -> ModelGroupContext:
+    """Prepare only the requested personal setup inside its route's admission."""
+    assert owner.personal()
+    locked = await session.scalar(
+        sa.select(LeaderboardModelSettings)
+        .where(owner.holds())
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    context = await model_group_context(session, owner)
+    row = context.row
+    if (
+        locked is not None
+        and row is not None
+        and (
+            row.dirty
+            or row.aggregate_page is None
+            or row.aggregate_fingerprint != await _fingerprint(session, context)
+        )
+    ):
+        await refresh_model_group_settings(session, row)
+    return context
 
 
 def _model_rows(
@@ -560,7 +591,11 @@ async def model_group_page(
         )
         if prepared is not None:
             return prepared
-        if context.row is not None and context.row.dirty:
+        if (
+            context.row is not None
+            and context.row.dirty
+            and not context.owner.personal()
+        ):
             from ge_api.services.analyze_rebuild import request_rebuilds
 
             request_rebuilds(

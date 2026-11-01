@@ -697,6 +697,12 @@ pre-JSON request-body limit with 413. Empty setups and bounded future identity/v
 allowlists remain valid.
 Public setups survive preparer deletion and rebuild from community evidence without
 that account; personal setups and their model groups are removed with their creator.
+Public evidence still marks every affected audience dirty and updates its freshness
+metadata. The owner workflow prepares only the public setup; it does not score saved
+personal setups in the background. An authorized personal page read or successful save
+prepares only its own setup inside request admission, persists the complete page and
+settles dirty/computed metadata. Cached pages are reused only after fingerprint checks.
+Settings-only reads and unsaved previews do not prepare a saved personal page.
 Ordinary trial inserts invalidate model settings only when eligible lineage evidence
 reaches their audience. A private dataset run affects its creator's personal setup;
 standalone private or ungraded inserts leave unrelated setups unchanged. Draft-launch
@@ -705,7 +711,8 @@ Linking or removing existing eligible run evidence refreshes the corresponding
 personal creator's setup, including slot replacements. Community
 evidence still reaches public and personal audiences. Privacy changes, removals and
 ambiguous source changes retain conservative cache invalidation. A REST read of a dirty
-saved page requests another owner rebuild after failed preparation.
+shared page requests another owner rebuild after failed preparation; a failed personal
+request retries on its next authorized read.
 A late save from a closed audience editor cannot close a newer draft; its completed
 write still refreshes the original audience's data.
 Successful evidence refreshes clear retained or pending previews in both audiences,

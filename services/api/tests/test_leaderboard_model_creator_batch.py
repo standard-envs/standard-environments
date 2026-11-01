@@ -6,6 +6,7 @@ from typing import Any
 
 import pytest
 import sqlalchemy as sa
+from leaderboard_model_api_support import prepare_personal_model_pages
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from test_analyze_board_public import _round
 from test_custom_benchmark_rounds_api import ADMIN, OWNER, STRANGER
@@ -62,6 +63,7 @@ async def test_committed_many_creator_private_batch_has_constant_admission_queri
             ids[user] = context.row.id
         await seed.commit()
     await analyze_rebuild.rebuild_all_marked(factory)
+    await prepare_personal_model_pages(factory, dataset, people[1:])
     original = leaderboard_model_refresh._model_changed_settings
     admissions: list[dict[str, Any]] = []
 
@@ -131,6 +133,12 @@ async def test_committed_many_creator_private_batch_has_constant_admission_queri
             }
         )
         await analyze_rebuild.rebuild_all_marked(factory)
+        async with factory() as check:
+            for user in creators:
+                row = await check.get(LeaderboardModelSettings, ids[user])
+                assert row is not None
+                assert row.dirty
+        await prepare_personal_model_pages(factory, dataset, creators)
         async with factory() as check:
             for user in people:
                 row = await check.get(LeaderboardModelSettings, ids[user])

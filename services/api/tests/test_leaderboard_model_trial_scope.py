@@ -6,6 +6,7 @@ from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
+from leaderboard_model_api_support import prepare_personal_model_pages
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from test_analyze_board_public import _round
 from test_custom_benchmark_rounds_api import ADMIN, OWNER, STRANGER
@@ -91,6 +92,7 @@ async def test_committed_trial_noise_preserves_unaffected_model_pages(
             ids.append(context.row.id)
         await seed.commit()
     await analyze_rebuild.rebuild_all_marked(factory)
+    await prepare_personal_model_pages(factory, dataset, people[1:])
     refreshes = []
     original = leaderboard_model_refresh.refresh_model_group_settings
 
@@ -280,6 +282,7 @@ async def test_committed_evidence_changes_mark_only_eligible_model_audiences(
             ids[user] = context.row.id
         await seed.commit()
     await analyze_rebuild.rebuild_all_marked(factory)
+    await prepare_personal_model_pages(factory, dataset, people[1:])
     async with factory() as before:
         snapshots = {
             row.id: (row.updated_at, row.aggregate_page, row.aggregate_fingerprint)
@@ -356,6 +359,14 @@ async def test_committed_evidence_changes_mark_only_eligible_model_audiences(
                     row.aggregate_fingerprint,
                 ) == snapshots[row.id]
     await analyze_rebuild.rebuild_all_marked(factory)
+    async with factory() as check:
+        for user in people[1:]:
+            settings_row = await check.get(LeaderboardModelSettings, ids[user])
+            assert settings_row is not None
+            assert settings_row.dirty == (ids[user] in affected)
+    await prepare_personal_model_pages(
+        factory, dataset, [user for user in people[1:] if ids[user] in affected]
+    )
     async with factory() as check:
         for user, settings_id in ids.items():
             settings_row = await check.get(LeaderboardModelSettings, settings_id)

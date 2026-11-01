@@ -33,6 +33,7 @@ from ge_api.services.leaderboard_model_groups import (
     ModelGroupOwner,
     model_group_context,
     model_group_page,
+    prepare_personal_model_settings,
     read_model_settings,
     write_model_settings,
 )
@@ -143,11 +144,15 @@ async def _operation(
             # FastAPI requires each save/preview's typed body before dispatch.
             if save and body is not None:
                 context = await write_model_settings(session, context, body)
+                if owner.personal():
+                    context = await prepare_personal_model_settings(session, owner)
                 result = await read_model_settings(session, context)
                 await session.commit()
                 return result
             if settings:
                 return await read_model_settings(session, context)
+            if owner.personal() and body is None:
+                context = await prepare_personal_model_settings(session, owner)
             return await model_group_page(
                 session, context, body=body, limit=limit, offset=offset, sort=parsed
             )

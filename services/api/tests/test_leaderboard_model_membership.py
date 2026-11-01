@@ -4,6 +4,7 @@ from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
+from leaderboard_model_api_support import prepare_personal_model_pages
 from test_custom_benchmark_rounds_api import ADMIN, OWNER
 from test_dataset_reads_api import _member, _publication
 from test_leaderboard_model_consistency import _save
@@ -100,6 +101,8 @@ async def test_canonical_membership_invalidates_dataset_model_audiences(
     other, other_tasks = await _dataset(session, 1)
     controls = await _audiences(session, other, other_tasks)
     await drain_score_queue(session)
+    await prepare_personal_model_pages(worker_sessions(session), dataset, [OWNER])
+    await prepare_personal_model_pages(worker_sessions(session), other, [OWNER])
     previous = {}
     for context in affected + controls:
         await session.refresh(context.row)
@@ -155,6 +158,9 @@ async def test_canonical_membership_invalidates_dataset_model_audiences(
             frozenset(task.task_id for task in current.tasks),
         ) == previous[context.row.id]
     await analyze_rebuild.rebuild_all_marked(worker_sessions(session))
+    await session.refresh(affected[1].row)
+    assert affected[1].row.dirty
+    await prepare_personal_model_pages(worker_sessions(session), dataset, [OWNER])
     for context in affected:
         await session.refresh(context.row)
         assert not context.row.dirty and context.row.aggregate_page is not None

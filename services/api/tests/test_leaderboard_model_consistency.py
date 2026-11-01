@@ -4,6 +4,7 @@ from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
+from leaderboard_model_api_support import prepare_personal_model_pages
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from test_analyze_board_public import _dataset
 from test_custom_benchmark_rounds_api import ADMIN, OWNER, STRANGER, _benchmark, _group
@@ -94,7 +95,11 @@ async def test_unselected_member_share_updates_model_choices_and_preparation(
     tasks[1].contributor_id = ADMIN
     tasks[1].visibility = TaskVisibility.SHARED
     await session.flush()
-    target = OWNER if audience == "public" else reader.principal.user_id
+    if audience == "public":
+        target = OWNER
+    else:
+        assert reader.principal is not None
+        target = reader.principal.user_id
     admin = Principal(user_id=ADMIN, role=Role.ADMIN)
     if action == "revoke":
         await grant_share(session, tasks[1], admin, target)
@@ -103,6 +108,11 @@ async def test_unselected_member_share_updates_model_choices_and_preparation(
     unrelated, unrelated_tasks = await _benchmark(session, 1)
     untouched, _ = await _settings(session, unrelated, unrelated_tasks)
     await drain_score_queue(session)
+    if audience == "custom":
+        assert owner.principal is not None
+        await prepare_personal_model_pages(
+            worker_sessions(session), owner.owner_id, [owner.principal.user_id]
+        )
     await _current(session, settings)
     await _current(session, untouched)
     before = settings.updated_at
@@ -132,6 +142,13 @@ async def test_unselected_member_share_updates_model_choices_and_preparation(
         audience != "public" and action == "grant"
     )
     await analyze_rebuild.rebuild_all_marked(worker_sessions(session))
+    if audience == "custom":
+        await _current(session, settings)
+        assert settings.dirty
+        assert owner.principal is not None
+        await prepare_personal_model_pages(
+            worker_sessions(session), owner.owner_id, [owner.principal.user_id]
+        )
     await _current(session, settings)
     assert not settings.dirty and settings.aggregate_page is not None
     creator_context = await groups.model_group_context(session, owner)
@@ -148,7 +165,7 @@ async def test_unselected_member_share_updates_model_choices_and_preparation(
 
 
 async def test_context_reads_task_selection_and_groups_from_one_snapshot(
-    isolated_engine,
+    isolated_engine, monkeypatch
 ):
     """A writer committing after the settings read cannot mix two saved definitions."""
     factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
@@ -192,9 +209,11 @@ async def test_context_reads_task_selection_and_groups_from_one_snapshot(
             """Interleave the combined settings-and-groups statement."""
             return await interleave(execute, statement, *args, **kwargs)
 
-        reader.scalar, reader.execute = scalar_read, execute_read
+        monkeypatch.setattr(reader, "scalar", scalar_read)
+        monkeypatch.setattr(reader, "execute", execute_read)
         observed = await groups.model_group_context(reader, owner)
         assert not pending
+        assert observed.row is not None
         assert observed.row.definition["task_ids"] == old_selection
         assert [g.name for g in observed.groups] == ["First model"]
         assert groups._version(observed) == old_version

@@ -57,10 +57,14 @@ report) is separate and unchanged.
 
 The optional Model groups leaderboard stores its own aggregate page on
 `leaderboard_model_settings`; it does not add groups or boards to Standard or Analyze.
-Score-family, membership and authorization changes mark this setup dirty and ask the
-existing benchmark or dataset owner workflow to rebuild it, even when no Standard
-group exists. The rebuild calls `refresh_model_group_settings` and commits each setup
-separately; a newer update keeps the setup dirty for another pass.
+Score-family, membership and authorization changes mark affected setups dirty.
+The existing owner workflow prepares the shared benchmark or public dataset setup,
+even when no Standard group exists. Personal dataset setups are prepared only by an
+authorized saved-page read or successful save, inside request admission. The request
+locks and reloads its own row and groups, stores a complete page, and clears its dirty
+mark; a valid existing cache avoids scoring again. Preview and settings-only reads do
+not prepare personal pages. Worker selection, retry discovery and pending checks skip
+personal dirty rows, so they cannot keep an owner workflow running.
 `leaderboard_model_refresh` owns model audience selection, invalidation and preparation;
 the existing Analyze owner workflow dispatches to it alongside its board rebuilds.
 Model invalidation triggers record exact benchmark/dataset owners in transaction-local
@@ -104,9 +108,10 @@ REST checks the saved page against the viewer's current eligible evidence and vi
 task families before reusing it. PostgreSQL hashes the ordered evidence into one
 64-character SHA-256 digest; Python combines it with the task families and definitions.
 A changed definition or evidence scope requires fresh calculation.
-Reading a dirty saved setup also requests its owner rebuild, so a later REST read can
-repair a failed preparation while serving the live result. Preview and worker reads
-do not request that retry.
+Reading a dirty shared setup requests its owner rebuild, so a later REST read can
+repair a failed preparation while serving the live result. A failed personal request
+rolls back its preparation and the next authorized read retries it. Preview and worker
+reads do not request that shared retry.
 Zero exposes only the setup id, dirty flag and update/computation times
 to an authorized viewer, so a mounted Model groups view can invalidate its REST page.
 The metadata contains no model definitions or trial evidence. Without a connected

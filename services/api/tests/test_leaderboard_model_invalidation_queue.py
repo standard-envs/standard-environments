@@ -7,6 +7,7 @@ from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
+from leaderboard_model_api_support import prepare_personal_model_pages
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from test_custom_benchmark_rounds_api import (
     ADMIN,
@@ -22,6 +23,7 @@ from test_leaderboard_model_refresh import _settings
 
 from ge_api.db.tables import (
     CanonicalDatasetTask,
+    JobSubmission,
     LeaderboardModelSettings,
     RunGroup,
     RunGroupTask,
@@ -127,9 +129,14 @@ async def test_owned_run_delete_projects_only_its_native_family(
         control, _, control_jobs = await _personal(seed, 1)
         await seed.commit()
     await analyze_rebuild.rebuild_all_marked(factory)
+    await prepare_personal_model_pages(factory, context.owner.owner_id, [OWNER])
+    await prepare_personal_model_pages(factory, control.owner.owner_id, [OWNER])
     async with factory() as before:
         row = await before.get(LeaderboardModelSettings, context.row.id)
         untouched = await before.get(LeaderboardModelSettings, control.row.id)
+        assert row is not None
+        assert untouched is not None
+        assert row.aggregate_page is not None
         assert row.aggregate_page["items"][0]["mean_score"] == pytest.approx(0.75)
         snapshot = (
             untouched.updated_at,
@@ -139,7 +146,8 @@ async def test_owned_run_delete_projects_only_its_native_family(
         outcomes = await _outcomes(before, [*jobs[1:], *control_jobs])
         eligible = await owned_run_deletion._eligible(before, OWNER, jobs[:1])
         assert [job.job_id for job in eligible] == jobs[:1]
-    calls, requested, commits, commit_wall = [], [], [], []
+    calls, commits, commit_wall = [], [], []
+    requested: list[analyze_rebuild.Owner] = []
     project_family, project_pending = (
         score_projection.project_family,
         score_projection.project_pending,
@@ -163,6 +171,10 @@ async def test_owned_run_delete_projects_only_its_native_family(
     async def no_files(*_args):
         """Keep storage deletion hermetic while retaining real database deletion."""
         return 0
+
+    async def no_live_relay(_job: JobSubmission, _phase: str) -> None:
+        """Represent missing live relay data when purging is stubbed in this test."""
+        return None
 
     monkeypatch.setattr(score_projection, "project_family", project)
     monkeypatch.setattr(score_projection, "project_pending", pending)
@@ -188,7 +200,7 @@ async def test_owned_run_delete_projects_only_its_native_family(
             writer,
             OWNER,
             preview["preview_token"],
-            live_relay_store=None,
+            live_relay_store=no_live_relay,
             data_root=tmp_path,
         )
         await writer.commit()
@@ -218,6 +230,8 @@ async def test_owned_run_delete_projects_only_its_native_family(
     async with factory() as check:
         row = await check.get(LeaderboardModelSettings, context.row.id)
         untouched = await check.get(LeaderboardModelSettings, control.row.id)
+        assert row is not None
+        assert untouched is not None
         assert row.dirty and row.aggregate_page is None
         assert (
             untouched.updated_at,
@@ -226,6 +240,7 @@ async def test_owned_run_delete_projects_only_its_native_family(
         ) == snapshot
         assert await _outcomes(check, [*jobs[1:], *control_jobs]) == outcomes
         reader = await DatabasePrincipalRepository.read_principal(check, STRANGER)
+        assert reader is not None
         assert (
             await readable_resources(
                 check, reader, [SyncResource(kind="model_group_settings", id=row.id)]
@@ -234,7 +249,13 @@ async def test_owned_run_delete_projects_only_its_native_family(
         )
     await analyze_rebuild.rebuild_all_marked(factory)
     async with factory() as check:
+        invalidated_row = await check.get(LeaderboardModelSettings, context.row.id)
+        assert invalidated_row is not None
+        assert invalidated_row.dirty
+    await prepare_personal_model_pages(factory, context.owner.owner_id, [OWNER])
+    async with factory() as check:
         row = await check.get(LeaderboardModelSettings, context.row.id)
+        assert row is not None
         current = await groups.model_group_context(check, context.owner)
         assert not row.dirty and row.aggregate_page is not None
         assert row.aggregate_fingerprint == await groups._fingerprint(check, current)
@@ -263,7 +284,7 @@ async def test_auth_wakes_are_commit_coalesced_and_transaction_local(
     """Owner wakes follow outer commits and survive neither rollback nor pool reuse."""
     pooled = create_async_engine(isolated_engine.url, pool_size=1, max_overflow=0)
     factory = async_sessionmaker(pooled, expire_on_commit=False, autoflush=False)
-    requested = []
+    requested: list[analyze_rebuild.Owner] = []
 
     async def forbidden(*_args, **_kwargs):
         """Reject artificial score work for authorization-only writes."""
@@ -330,6 +351,8 @@ async def test_auth_wakes_are_commit_coalesced_and_transaction_local(
             )
             row = await recycled.get(LeaderboardModelSettings, settings.id)
             other = await recycled.get(LeaderboardModelSettings, untouched.id)
+            assert row is not None
+            assert other is not None
             assert row.dirty and row.aggregate_page is None
             assert not other.dirty and other.aggregate_page is not None
             recycled.add(
@@ -356,6 +379,7 @@ async def test_auth_wakes_are_commit_coalesced_and_transaction_local(
             assert await analyze_rebuild.rebuild_all_marked(factory) == 1
             check.expire_all()
             row = await check.get(LeaderboardModelSettings, settings.id)
+            assert row is not None
             assert not row.dirty and row.aggregate_page is not None
         requested.clear()
         async with factory() as principal_change:

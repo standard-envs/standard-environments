@@ -74,8 +74,10 @@ async def _setup(session, audience, *, evidence=False):
         ),
     )
     await drain_score_queue(session)
+    assert context.row is not None
     await session.refresh(context.row)
-    assert context.row.aggregate_page is not None
+    if audience != "custom":
+        assert context.row.aggregate_page is not None
     return actor, context
 
 
@@ -101,6 +103,8 @@ async def test_account_delete_preserves_shared_setup_and_cleans_personal_setup(
 ):
     """Actual user deletion preserves shared definitions and rebuilds their pages."""
     actor, context = await _setup(session, audience, evidence=True)
+    if audience == "custom":
+        assert context.row.dirty and context.row.aggregate_page is None
     row = context.row
     saved_id, definition = row.id, row.definition
     stored = await _stored_groups(session, saved_id)
@@ -161,9 +165,16 @@ async def test_account_delete_preserves_shared_setup_and_cleans_personal_setup(
 async def test_parent_delete_cascades_settings_and_all_groups(session, users, audience):
     """Each parent retains cascade ownership independently of the setup preparer."""
     _, context = await _setup(session, audience)
+    if audience == "custom":
+        assert context.row.dirty and context.row.aggregate_page is None
     settings_id = context.row.id
-    parent = CustomBenchmark if audience == "benchmark" else CanonicalDatasetPublication
-    key = parent.benchmark_id if audience == "benchmark" else parent.dataset_id
+    parent: type[CustomBenchmark] | type[CanonicalDatasetPublication]
+    if audience == "benchmark":
+        parent = CustomBenchmark
+        key = CustomBenchmark.benchmark_id
+    else:
+        parent = CanonicalDatasetPublication
+        key = CanonicalDatasetPublication.dataset_id
     await session.execute(sa.delete(parent).where(key == context.owner.owner_id))
     assert (
         await session.scalar(

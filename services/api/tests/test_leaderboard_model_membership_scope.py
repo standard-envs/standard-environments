@@ -8,6 +8,7 @@ from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
+from leaderboard_model_api_support import prepare_personal_model_pages
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from test_analyze_board_public import _round
 from test_custom_benchmark_rounds_api import (
@@ -187,6 +188,7 @@ async def test_repeated_draft_launch_membership_preserves_unrelated_prepared_pag
         isolated_engine, expire_on_commit=False, autoflush=False
     )
     dataset, task, revision, ids = await _seed(factory)
+    await prepare_personal_model_pages(factory, dataset, PEOPLE[1:])
     refreshes, scorings = [], []
     requested: list[analyze_rebuild.Owner] = []
     refresh = leaderboard_model_refresh.refresh_model_group_settings
@@ -297,6 +299,7 @@ async def test_eligible_membership_backfill_and_removal_marks_only_its_creator(
         isolated_engine, expire_on_commit=False, autoflush=False
     )
     dataset, task, _revision, ids = await _seed(factory)
+    await prepare_personal_model_pages(factory, dataset, PEOPLE[1:])
     async with factory() as session:
         run = await _group(session, dataset, task)
         root, original = await _trial(
@@ -331,6 +334,7 @@ async def test_eligible_membership_backfill_and_removal_marks_only_its_creator(
                 replacement.source_agent_job_id = root.job_id
         await session.commit()
     await analyze_rebuild.rebuild_all_marked(factory)
+    await prepare_personal_model_pages(factory, dataset, PEOPLE[1:])
     async with factory() as session:
         outcome = await session.get(TrialOutcome, final.trial_id)
         assert outcome is not None
@@ -365,6 +369,8 @@ async def test_eligible_membership_backfill_and_removal_marks_only_its_creator(
     assert {key for key, row in marked.items() if row[0]} == {ids[OWNER]}
     assert marked[ids[OWNER]][2] is None
     await analyze_rebuild.rebuild_all_marked(factory)
+    assert (await _snapshots(factory, ids))[ids[OWNER]][0]
+    await prepare_personal_model_pages(factory, dataset, [OWNER])
     after = await _snapshots(factory, ids)
     assert after[ids[OWNER]][2]["items"][0]["completed_rounds"] == 2
     assert str(final.trial_id) in {
@@ -379,6 +385,8 @@ async def test_eligible_membership_backfill_and_removal_marks_only_its_creator(
     marked = await _snapshots(factory, ids)
     assert {key for key, row in marked.items() if row[0]} == {ids[OWNER]}
     await analyze_rebuild.rebuild_all_marked(factory)
+    assert (await _snapshots(factory, ids))[ids[OWNER]][0]
+    await prepare_personal_model_pages(factory, dataset, [OWNER])
     after = await _snapshots(factory, ids)
     assert after[ids[OWNER]][2]["items"][0]["completed_rounds"] == 1
     assert all(after[key] == before[key] for user, key in ids.items() if user != OWNER)
@@ -393,6 +401,7 @@ async def test_group_moves_invalidate_old_and_new_personal_audiences(
         isolated_engine, expire_on_commit=False, autoflush=False
     )
     dataset, task, _revision, ids = await _seed(factory)
+    await prepare_personal_model_pages(factory, dataset, PEOPLE[1:])
     all_ids = {(dataset, user): key for user, key in ids.items()}
     async with factory() as session:
         other, _tasks = await _dataset(session, count=1)
@@ -419,6 +428,8 @@ async def test_group_moves_invalidate_old_and_new_personal_audiences(
         destination = await _group(session, dataset, task, creator=STRANGER)
         await session.commit()
     await analyze_rebuild.rebuild_all_marked(factory)
+    await prepare_personal_model_pages(factory, dataset, PEOPLE[1:])
+    await prepare_personal_model_pages(factory, other, PEOPLE[1:])
     before = await _snapshots(factory, all_ids)
     destination_dataset = other if change == "dataset" else dataset
     destination_creator = OWNER if change == "dataset" else STRANGER
@@ -450,6 +461,10 @@ async def test_group_moves_invalidate_old_and_new_personal_audiences(
     marked = await _snapshots(factory, all_ids)
     assert {key for key, row in marked.items() if row[0]} == expected
     await analyze_rebuild.rebuild_all_marked(factory)
+    for (owner_dataset, creator), key in all_ids.items():
+        if key in expected:
+            assert (await _snapshots(factory, all_ids))[key][0]
+            await prepare_personal_model_pages(factory, owner_dataset, [creator])
     after = await _snapshots(factory, all_ids)
     assert after[all_ids[(dataset, OWNER)]][2]["items"][0]["completed_rounds"] == 1
     if change != "delete":
@@ -466,6 +481,7 @@ async def test_new_public_model_updates_every_audiences_catalog(isolated_engine)
         isolated_engine, expire_on_commit=False, autoflush=False
     )
     dataset, task, _revision, ids = await _seed(factory)
+    await prepare_personal_model_pages(factory, dataset, PEOPLE[1:])
     async with factory() as session:
         job = await _run(session, task, status=RunStatus.SUCCEEDED, submitted_by=OWNER)
         sa.event.listen(session.sync_session, "before_flush", _catalog_trial_insert)
@@ -474,6 +490,7 @@ async def test_new_public_model_updates_every_audiences_catalog(isolated_engine)
     marked = await _snapshots(factory, ids)
     assert all(row[0] for row in marked.values())
     await analyze_rebuild.rebuild_all_marked(factory)
+    await prepare_personal_model_pages(factory, dataset, PEOPLE[1:])
     async with factory() as session:
         for user in PEOPLE:
             principal = Principal(

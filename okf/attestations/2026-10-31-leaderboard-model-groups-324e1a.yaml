@@ -369,3 +369,24 @@
   status: pass
   method: "Read the changed model-group paragraphs against final source registries, benchmark-only task/revision membership, personal eligible root-job membership across launch/execution arms, old/new group owner/dataset signals, and committed lifecycle/privacy regressions. Read the repeated draft baseline/green counters and timings, separate10+7passing runtime selections, typecallerfixtures and comment-only executable equality. Other note sections were not reread."
   details: "Prevent draft membership from rebuilding unrelated dataset audiences while preserving eligible membership and benchmark catalog signals; add committed lifecycle/privacy regressions and type the trial-filter boundary without changing its query body."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/leaderboard-model-groups"
+  at: "2026-11-01T00:01:08Z"
+  kind: reread
+  status: pass
+  method: "Read changed model-group preparation paragraphs against ModelGroupOwner.personal, admitted route save/read, current-row lock and reloaded context, complete prepared cache, shared-only worker selection/pending/discovery and unchanged all-audience dirty marking. Read repeated1/16 source baseline/green measurements, exact2+44passing selections and final scoped typing cleanup. Other note sections were not reread."
+  details: "Keep public freshness signals for every audience while automatically preparing only the shared/public setup; personal saved-page reads and successful saves prepare only their authorized row under request admission. No storage or Standard behavior changes."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/leaderboard-model-groups"
+  at: "2026-11-01T00:01:08Z"
+  kind: reread
+  status: pass
+  method: "Read changed model-group preparation paragraphs against ModelGroupOwner.personal, admitted route save/read, current-row lock and reloaded context, complete prepared cache, shared-only worker selection/pending/discovery and unchanged all-audience dirty marking. Read repeated1/16 source baseline/green measurements, exact2+44passing selections and final scoped typing cleanup. Other note sections were not reread."
+  details: "Keep public freshness signals for every audience while automatically preparing only the shared/public setup; personal saved-page reads and successful saves prepare only their authorized row under request admission. No storage or Standard behavior changes."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/leaderboard-model-groups"
+  at: "2026-11-01T00:01:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read the Model groups shared benchmark preparation, dirty-read retry and existing edit/archive rules against the new owner.personal guard and shared-only worker predicate. Other custom benchmark sections were not reread."
+  details: "The changed shared services/router retain eager shared benchmark preparation and existing Standard rules; lazy admitted preparation applies only to personal dataset setups."

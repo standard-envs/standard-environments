@@ -111,10 +111,11 @@ async def test_rest_read_retries_failed_saved_preparation(
     live = await client.get(url, params=params, headers=as_user(OWNER))
     assert live.status_code == 200, live.text
     assert live.json()["items"][0]["mean_score"] == pytest.approx(expected)
-    assert live.json()["computed_at"] is None
-    assert started == [{owner}]
+    assert (live.json()["computed_at"] is not None) == (audience == "custom")
+    assert started == ([] if audience == "custom" else [{owner}])
     await session.refresh(context.row)
-    assert context.row.dirty and context.row.updated_at == updated_at
+    assert context.row.dirty == (audience != "custom")
+    assert context.row.updated_at == updated_at
 
     started.clear()
     assert not await analyze_rebuild.rebuild_owner(sessions, *owner)

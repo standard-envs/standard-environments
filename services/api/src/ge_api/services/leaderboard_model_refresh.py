@@ -1,4 +1,4 @@
-"""Select affected model audiences and refresh them through owner rebuilds."""
+"""Invalidate affected model audiences and automatically prepare shared pages."""
 
 import logging
 from typing import cast
@@ -25,6 +25,7 @@ _SETTINGS_OWNER_COLUMNS = {
     "benchmark": LeaderboardModelSettings.custom_benchmark_id,
     "dataset": LeaderboardModelSettings.dataset_id,
 }
+_AUTOMATIC_SETTINGS = LeaderboardModelSettings.kind != "custom"
 
 
 async def _model_changed_settings(
@@ -115,9 +116,9 @@ async def mark_model_group_settings(
 async def rebuild_model_group_settings(
     sessions: async_sessionmaker[AsyncSession], kind: str, owner_id: UUID
 ) -> bool:
-    """Refresh marked model settings under row locks; retain failed and racing marks."""
+    """Prepare marked shared pages; personal caches await admitted owner requests."""
     column = _SETTINGS_OWNER_COLUMNS[kind]
-    owned = column == owner_id
+    owned = sa.and_(column == owner_id, _AUTOMATIC_SETTINGS)
     async with sessions() as session:
         seen = {
             settings_id: updated_at
@@ -159,12 +160,14 @@ async def rebuild_model_group_settings(
 
 
 async def marked_model_group_owners(session: AsyncSession) -> set[tuple[str, UUID]]:
-    """Discover owners with dirty model pages even when they have no Standard board."""
+    """Discover shared model work even when its owner has no Standard board."""
     owners: set[tuple[str, UUID]] = set()
     for kind, column in _SETTINGS_OWNER_COLUMNS.items():
         found = await session.scalars(
             sa.select(column).where(
-                column.is_not(None), LeaderboardModelSettings.dirty.is_(True)
+                column.is_not(None),
+                _AUTOMATIC_SETTINGS,
+                LeaderboardModelSettings.dirty.is_(True),
             )
         )
         owners |= {(kind, cast(UUID, owner_id)) for owner_id in found}
