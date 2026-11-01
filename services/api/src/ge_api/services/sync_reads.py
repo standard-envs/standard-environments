@@ -39,6 +39,7 @@ from ge_api.services.analyze_stats import (
 )
 from ge_api.services.benchmark_access import benchmark_access
 from ge_api.services.custom_benchmarks import CustomBenchmarkNotFound, load_owned
+from ge_api.services.improvement_issues import readable_issue_ids
 from ge_api.services.run_groups import _evidence_readable_group_ids
 from ge_api.services.run_visibility import job_visible_to
 from ge_api.services.stored_leaderboard import PageRequest, allowed_page_ids
@@ -59,6 +60,7 @@ ResourceKind = Literal[
     "analysis_evidence",
     "analyze_board",
     "campaign",
+    "improvement_issue",
     "model_group_settings",
 ]
 
@@ -200,6 +202,15 @@ async def _board_loader(
     return {"analyze_board": await zero_readable_boards(session, principal, ids)}
 
 
+async def _issue_loader(
+    session: AsyncSession,
+    principal: Principal,
+    ids: set[UUID],
+) -> dict[ResourceKind, set[UUID]]:
+    """The issues whose raising report the viewer may read."""
+    return {"improvement_issue": await readable_issue_ids(session, principal, ids)}
+
+
 async def _model_settings_loader(
     session: AsyncSession,
     principal: Principal,
@@ -264,6 +275,7 @@ READ_KINDS: tuple[ReadKind, ...] = (
     ReadKind("run_group", ("run_group",), _run_group_loader),
     ReadKind("analysis", ("analysis", "analysis_evidence"), _analysis_loader),
     ReadKind("analyze_board", ("analyze_board",), _board_loader),
+    ReadKind("improvement_issue", ("improvement_issue",), _issue_loader),
     ReadKind("model_group_settings", ("model_group_settings",), _model_settings_loader),
     ReadKind(
         "campaign",

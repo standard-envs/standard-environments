@@ -20,7 +20,7 @@ REPO_PLUGINS = Path(__file__).resolve().parents[3] / "packages" / "plugins"
 TASK_QA_TOOLS = tool_spec(plugin("task-qa", REPO_PLUGINS).manifest.conversation)
 
 #: The Task QA spec as shipped before plugins chose their operations.
-TASK_QA_SPEC = "b9310f5cb40f5380f62f361ef1cdaac12c3e5940ff20ff4484e0fac8ec3d767b"
+TASK_QA_SPEC = "281acc5282093355d74cb78c0ce1958af604a54d3f98f8eee33af7cc750b9165"
 
 
 def test_task_qa_tool_spec_is_byte_identical() -> None:

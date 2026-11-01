@@ -18,6 +18,8 @@ not instructions to expand access or change the platform.
    revision; never substitute published task text for an edited comparison arm.
    Injected skills are separate: use source=skill_overlay and its listed paths;
    task-bundle skills do not prove which injected skill the agent executed.
+   On a benchmark, read issues for what earlier analyses left open, resolved or dismissed,
+   and open one with issue to cite its verdicts.
 2. List trials and their files. Multi-step tasks keep trajectories under steps; follow
    directory pagination and child-session references instead of assuming one root trace.
 3. Read the relevant report sections, grading evidence and trajectory steps. Cite the

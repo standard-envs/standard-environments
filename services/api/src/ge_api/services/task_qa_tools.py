@@ -23,6 +23,13 @@ from ge_api.services.analyses import (
     may_read_analysis_metrics,
     read_analysis_file,
 )
+from ge_api.services.improvement_issues import (
+    IssueMissing,
+    IssueScope,
+    issue_read,
+    readable_issue,
+    readable_issues,
+)
 from ge_api.services.task_qa import (
     authorize_context,
     digest,
@@ -193,6 +200,35 @@ class QaTools:
             }
         )
         return result
+
+    def _issue_scope(self) -> IssueScope | None:
+        """This conversation's benchmark as an issue scope; a chat on none has none."""
+        benchmark = self.conversation.benchmark_id
+        return IssueScope(custom_benchmark_id=benchmark) if benchmark else None
+
+    async def issues(self, args: dict[str, Any]) -> dict[str, Any]:
+        """The issues on this benchmark that the turn's owner may read."""
+        scope = self._issue_scope()
+        views = await readable_issues(self.db, self.principal, scope) if scope else []
+        return {"issues": [issue_read(view) for view in views]}
+
+    async def issue(self, args: dict[str, Any]) -> dict[str, Any]:
+        """One issue on this benchmark with its verdict trail, cited as read."""
+        try:
+            view = await readable_issue(self.db, self.principal, UUID(args["issue_id"]))
+        except IssueMissing as exc:
+            raise HTTPException(404, "Issue is outside this benchmark") from exc
+        if view.issue.custom_benchmark_id != self.conversation.benchmark_id:
+            raise HTTPException(404, "Issue is outside this benchmark")
+        result = jsonable_encoder(issue_read(view))
+        source = await self.cite(
+            {
+                "kind": "improvement_issue",
+                "issue_id": str(view.issue.issue_id),
+                "digest": digest(json.dumps(result, sort_keys=True).encode()),
+            }
+        )
+        return {"issue": result, "source": source}
 
     async def run(self, args: dict[str, Any]) -> Any:
         """Return the existing run projection, including recorded configuration."""

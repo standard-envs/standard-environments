@@ -49,6 +49,11 @@ export const queries = defineQueries({
     tasks: defineQuery(z.object({campaignId: z.uuid()}), ({args, ctx}) => zql.campaignTasks.where('campaignId', args.campaignId)
       .where('campaignId', 'IN', ctx.allowedCampaigns ?? [args.campaignId]).orderBy('ordinal', 'asc')),
   },
+  improvementIssues: {
+    // The page's listed issues, so a verdict or a dismissal reaches an open panel.
+    viewport: defineQuery(z.object({issueIds: z.array(z.uuid()).min(1).max(100)}), ({args, ctx}) => zql.improvementIssues
+      .where('issueId', 'IN', args.issueIds).where('issueId', 'IN', ctx.allowedIssues ?? args.issueIds).limit(100)),
+  },
   leaderboards: {
     // One stored page, shared by every viewer the endpoint allowed it to; a viewer's order and offset apply in the client.
     page: defineQuery(leaderboardPageArgs, ({args, ctx}) => {

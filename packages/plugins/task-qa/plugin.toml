@@ -19,6 +19,8 @@ operations = [
   "analysis_file",
   "trial_files",
   "trial_file",
+  "issues",
+  "issue",
   "prompts",
   "read_prompt",
   "prepare_proposal",
@@ -34,6 +36,8 @@ source=task reads the task bundle. \
 refinements lists this conversation’s skill proposals; refinement takes \
 refinement_id to read its diff, evidence claims and evaluation; \
 add source_id to read a cited excerpt. \
+issues lists this benchmark's issues with their state and verdicts; \
+issue takes issue_id to read one and cite it. \
 Listings accept offset or directory; \
 text reads accept offset/search. prepare_proposal requires request_id \
 UUID, rationale and changes containing path, base_digest and full \

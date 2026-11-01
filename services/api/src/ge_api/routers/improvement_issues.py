@@ -2,50 +2,22 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, status
 
 from ge_api.deps import CurrentUser, DbSession
-from ge_api.schemas import (
-    ImprovementIssueRead,
-    IssueDismissal,
-    IssueVerdictRead,
-)
+from ge_api.schemas import ImprovementIssueRead, IssueDismissal
 from ge_api.services.improvement_issues import (
     IssueForbidden,
     IssueMissing,
     IssueScope,
-    IssueView,
     dismiss_issue,
+    issue_read,
     readable_issues,
 )
 
 router = APIRouter(prefix="/improvement-issues", tags=["analyses"])
-
-
-def issue_read(view: IssueView) -> ImprovementIssueRead:
-    """What a reader sees of one issue."""
-    issue = view.issue
-    suggestion = issue.suggestion
-    return ImprovementIssueRead(
-        issue_id=issue.issue_id,
-        state=issue.state,
-        tasks=issue.tasks,
-        where=suggestion.get("where"),
-        change=suggestion.get("change"),
-        expect=suggestion.get("expect"),
-        configuration=suggestion.get("configuration"),
-        origin_analysis_id=issue.origin_analysis_id,
-        group_id=view.group_id,
-        first_seen_at=issue.first_seen_at,
-        last_seen_at=issue.last_seen_at,
-        dismissed_reason=issue.dismissed_reason,
-        dismissed_at=issue.dismissed_at,
-        may_dismiss=view.may_dismiss,
-        verdicts=[IssueVerdictRead(**asdict(found)) for found in view.verdicts],
-    )
 
 
 @router.get("", response_model=list[ImprovementIssueRead], summary="A scope's issues")

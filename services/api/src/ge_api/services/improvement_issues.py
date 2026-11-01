@@ -4,7 +4,7 @@ analysis is handed, and how a reader sets one aside."""
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
@@ -22,6 +22,7 @@ from ge_api.db.tables import (
     RunGroup,
     RunGroupJob,
 )
+from ge_api.schemas import ImprovementIssueRead, IssueVerdictRead
 from ge_api.services.analyses import (
     AnalysisTargetSpec,
     analysis_facts,
@@ -104,6 +105,29 @@ class IssueView:
     group_id: UUID | None
     may_dismiss: bool
     verdicts: tuple[VerdictView, ...]
+
+
+def issue_read(view: IssueView) -> ImprovementIssueRead:
+    """What a reader sees of one issue."""
+    issue = view.issue
+    suggestion = issue.suggestion
+    return ImprovementIssueRead(
+        issue_id=issue.issue_id,
+        state=issue.state,
+        tasks=issue.tasks,
+        where=suggestion.get("where"),
+        change=suggestion.get("change"),
+        expect=suggestion.get("expect"),
+        configuration=suggestion.get("configuration"),
+        origin_analysis_id=issue.origin_analysis_id,
+        group_id=view.group_id,
+        first_seen_at=issue.first_seen_at,
+        last_seen_at=issue.last_seen_at,
+        dismissed_reason=issue.dismissed_reason,
+        dismissed_at=issue.dismissed_at,
+        may_dismiss=view.may_dismiss,
+        verdicts=[IssueVerdictRead(**asdict(found)) for found in view.verdicts],
+    )
 
 
 async def _analyses(
@@ -189,6 +213,21 @@ async def readable_issue(
     if not views:
         raise IssueMissing(str(issue_id))
     return views[0]
+
+
+async def readable_issue_ids(
+    session: AsyncSession, principal: Principal, ids: Iterable[UUID]
+) -> set[UUID]:
+    """Which of *ids* this reader may read, by the report that raised each."""
+    pairs = (
+        await session.execute(
+            sa.select(ImprovementIssue.issue_id, ImprovementIssue.origin_analysis_id)
+            .where(ImprovementIssue.issue_id.in_(set(ids)))
+        )
+    ).all()
+    analyses = await _analyses(session, [origin for _, origin in pairs])
+    readable = (await analysis_facts(session, list(analyses.values()), principal)).readable
+    return {issue_id for issue_id, origin in pairs if origin in readable}
 
 
 async def dismiss_issue(

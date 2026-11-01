@@ -13,4 +13,5 @@ export const READ_KINDS: ReadKind[] = [
   {kind: 'model_group_settings', prefix: 'modelGroupSettings', ids: ['settingsId'], context: 'allowedModelGroupSettings'},
   {kind: 'analyze_board', prefix: 'analyzeBoards', ids: ['boardId'], context: 'allowedBoards'},
   {kind: 'campaign', prefix: 'campaigns', ids: ['campaignId', 'campaignIds'], context: 'allowedCampaigns'},
+  {kind: 'improvement_issue', prefix: 'improvementIssues', ids: ['issueIds'], context: 'allowedIssues'},
 ];

@@ -65,6 +65,10 @@ OPERATIONS: dict[str, Operation] = {
         Operation("analysis_file", "evidence"),
         Operation("trial_files", "evidence"),
         Operation("trial_file", "evidence"),
+        Operation("issues", "evidence", arguments=_arguments()),
+        Operation(
+            "issue", "evidence", arguments=_arguments("issue_id", issue_id=_UUID)
+        ),
         Operation("prompts", "prompt"),
         Operation("read_prompt", "prompt"),
         Operation("prepare_proposal", "prompt", writes=True),

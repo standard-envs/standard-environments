@@ -4,17 +4,21 @@ handed so the analyst keeps them alive."""
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from typing import Any
 from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
+from fastapi import HTTPException
 from test_analyses_api import DIGEST, OWNER, STRANGER, _custom_run_group
 
 from ge_api.analysis_targets import AnalysisStatus, AnalysisTarget, IssueState
 from ge_api.db.tables import Analysis, ImprovementIssue, IssueVerdict, RunGroup
 from ge_api.services.analyses import AnalysisTargetSpec
 from ge_api.services.improvement_issues import SAME_RUNS, issue_context
+from ge_api.services.sync_reads import SyncResource, readable_resources
+from ge_api.services.task_qa_tools import QaTools
 from ge_api.testing import as_user
 from ge_core.ports.identity import Principal, Role
 
@@ -397,6 +401,57 @@ async def test_a_target_outside_any_benchmark_is_handed_nothing_new(session) -> 
     )
 
     assert staged is earlier
+
+
+async def test_a_chat_reads_its_benchmarks_issues_and_cites_the_one_it_opens(
+    session,
+) -> None:
+    """Task QA reads through the reader's own rights, and stays on its own benchmark."""
+    group = await _custom_run_group(session, OWNER)
+    issue = await _issue(session, await _analysis(session, group), group)
+    other_group = await _custom_run_group(session, OWNER)
+    elsewhere = await _issue(session, await _analysis(session, other_group), other_group)
+    turn = SimpleNamespace(evidence=[], context={})
+    tools = QaTools(
+        session,
+        _who(),
+        SimpleNamespace(benchmark_id=group.custom_benchmark_id),
+        turn,
+        None,
+    )
+
+    listed = await tools.issues({})
+    assert [row.issue_id for row in listed["issues"]] == [issue.issue_id]
+    opened = await tools.issue({"issue_id": str(issue.issue_id)})
+    assert opened["issue"]["state"] == "open"
+    assert turn.evidence == [opened["source"]]
+    assert opened["source"]["kind"] == "improvement_issue"
+    with pytest.raises(HTTPException) as refused:
+        await tools.issue({"issue_id": str(elsewhere.issue_id)})
+    assert refused.value.status_code == 404
+
+
+async def test_a_chat_on_no_benchmark_has_no_issues(session) -> None:
+    """A conversation may name no benchmark; its issue list is empty, not an error."""
+    tools = QaTools(
+        session,
+        _who(),
+        SimpleNamespace(benchmark_id=None),
+        SimpleNamespace(evidence=[], context={}),
+        None,
+    )
+
+    assert await tools.issues({}) == {"issues": []}
+
+
+async def test_zero_serves_an_issue_only_to_a_reader_of_its_report(session) -> None:
+    """The replica's rule is the REST read's rule, for an issue on any report."""
+    group = await _custom_run_group(session, OWNER)
+    issue = await _issue(session, await _analysis(session, group), group)
+    asked = [SyncResource(kind="improvement_issue", id=issue.issue_id)]
+
+    assert await readable_resources(session, _who(), asked) == asked
+    assert await readable_resources(session, _who(STRANGER), asked) == []
 
 
 async def test_deleting_the_raising_analysis_deletes_its_issue_and_trail(session) -> None:

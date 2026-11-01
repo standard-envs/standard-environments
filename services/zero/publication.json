@@ -82,6 +82,16 @@
       ]
     },
     {
+      "table": "improvement_issues",
+      "columns": [
+        "dismissed_at",
+        "dismissed_reason",
+        "issue_id",
+        "last_seen_at",
+        "state"
+      ]
+    },
+    {
       "table": "job_submissions",
       "columns": [
         "finished_at",
