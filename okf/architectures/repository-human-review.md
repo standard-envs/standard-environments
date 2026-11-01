@@ -153,7 +153,9 @@ vault, decodes a whole JSON payload or holds a transaction across storage I/O. S
 
 Before a collection exists, group and task reads share the current-slot inventory and
 settlement rule. Missing slots, nonterminal jobs and pending automatic replacements
-report `collecting_runs`, and settled slots report `awaiting_preparation`. The group
+report `collecting_runs`, and settled slots report `awaiting_preparation`. A scheduled
+replacement is already the slot's current execution, and it keeps `next_attempt_at` after
+it runs, so settling reads its job status and never that time. The group
 read marks a task with no captured contract `unsupported` and the page leaves it out;
 a direct task read of one answers 409. A ready collection counts its samples and a
 non-ready one counts eligible coverage entries.

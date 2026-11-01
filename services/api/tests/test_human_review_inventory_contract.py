@@ -50,8 +50,13 @@ async def test_inventory_preserves_named_entities_and_retry_settlement():
     assert not _settled(group, [row])
     execution.automatic_retry_decision = "exhausted"
     assert _settled(group, [row])
+    # A replacement keeps this time after it runs; its job says whether it is pending.
     execution.next_attempt_at = datetime.now(UTC)
+    assert _settled(group, [row])
+    job.status = RunStatus.PENDING
     assert not _settled(group, [row])
+    job.status = RunStatus.SUCCEEDED
+    assert _settled(group, [row])
     execution.next_attempt_at = None
     job.status = RunStatus.RUNNING
     assert not _settled(group, [row])

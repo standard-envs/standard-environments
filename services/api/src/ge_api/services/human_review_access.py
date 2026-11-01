@@ -329,9 +329,9 @@ async def _inventory(
 
 def _settled(group: RunGroup, rows: list[_InventoryRow]) -> bool:
     """Wait for every intended slot and any pending automatic replacement decision."""
+    # A replacement keeps `next_attempt_at` after it runs; only its job shows pending.
     return len(rows) == group.target_count and all(
         row.job.status in _TERMINAL
-        and row.execution.next_attempt_at is None
         and not (
             row.job.status == RunStatus.FAILED
             and group.retry_max_retries > 0

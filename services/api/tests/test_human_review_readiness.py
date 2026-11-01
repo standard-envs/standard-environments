@@ -68,8 +68,7 @@ async def test_unprepared_group_and_task_share_settled_inventory(
                 RunGroupAttemptExecution, (slot.slot_id, current.attempt_number)
             )
             if state == "retry_scheduled":
-                execution.automatic_retry_decision = "scheduled"
-                execution.automatic_retry_evaluated_at = datetime.now(UTC)
+                job.status = RunStatus.PENDING
                 execution.next_attempt_at = datetime.now(UTC) + timedelta(minutes=1)
     await session.commit()
     inventory_calls = []
