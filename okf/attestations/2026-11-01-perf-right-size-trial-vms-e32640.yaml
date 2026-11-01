@@ -110,3 +110,24 @@
   status: unknown
   method: "Dependency-only: Searched the body for machine type, sized_like, n2-standard, cpus, memory_mb, _effective_cpus, child_env, PhaseManifest, container_limits, PhaseEnding, record_close, usage.json, placement_machine_type, _with_placement_candidate, LocalHarborRunner and sandbox_machine_type and the schema head: hits are Skill2Env's own VM defaults, PhaseManifest.source_build_protocol and the metering port's existence, none of which this diff changes. The rest was not read."
   details: "Dependency only (right-sized trial VMs, 2026-11-01): named because local_runner.py, gcp_batch/manifest.py, gcp_batch/runner.py, ports/runner.py, schema_revision.py, db/tables or the worker's service.py changed; the changes add per-phase VM sizing, usage measurement and grader container limits."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/perf-right-size-trial-vms"
+  at: "2026-11-01T23:31:22Z"
+  kind: reread
+  status: pass
+  method: "Read the grader-peak paragraph's changed sentences against GcpBatchRunner._derived_shape (_holds_less gate), _killed_under_lowered_limits and the done branch (terminal FAILED, grader stage, grader_lowered_limit_oom, retryable), retry_policy's new row and ge_worker.metering.measured_grader_peak (succeeded-job filter); test_a_measured_peak_never_keeps_or_grows_the_graders_type and test_a_grader_killed_under_lowered_limits_is_regraded_not_kept were red first and pass. The rest of the note was not re-read."
+  details: "Pre-push review fixes (2026-11-01): a measured grader type is taken only when it holds less than the unmeasured one; graders count only succeeded jobs; an OOM kill under lowered limits fails the grader retryably so the retained output regrades at the declaration."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/perf-right-size-trial-vms"
+  at: "2026-11-01T23:31:29Z"
+  kind: reread
+  status: pass
+  method: "Read the measured_grader_peak sentence against ge_worker.metering.measured_grader_peak (EXISTS on job_submissions.status = succeeded inside the declared-limits filter; the OOM veto still reads every row); test_a_graders_peak_is_its_largest_at_the_declared_limits was red with a failed job's larger peak counted and passes. The rest of the note was not re-read."
+  details: "The grader sizing lookup reads peaks only from jobs that succeeded."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/perf-right-size-trial-vms"
+  at: "2026-11-01T23:31:30Z"
+  kind: reread
+  status: pass
+  method: "Read the Retry-policy registry section's new sentence against retry_policy.RETRY_POLICY_REGISTRY (grader_lowered_limit_oom: CAPACITY_UNAVAILABLE, grader stage, automatic) and the runner's terminal call; test_retry_policy.py and test_gcp_batch_metering.py pass. The rest of the note was not re-read."
+  details: "The registry section names grader_lowered_limit_oom."

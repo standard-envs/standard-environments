@@ -559,8 +559,8 @@ async def _graded(session, job, phase: str, attempt: int, **used) -> None:
 
 
 async def test_a_graders_peak_is_its_largest_at_the_declared_limits(session, users):
-    """The largest grader peak this task, agent and model reached at the declaration;
-    lowered-limit, agent and other-model runs never count, and an OOM kill stops it."""
+    """The largest grader peak of this task, agent and model's succeeded jobs at the
+    declaration; failed, lowered, agent, other-model runs never count; OOM stops it."""
     from ge_worker.metering import measured_grader_peak
 
     config = {
@@ -574,8 +574,22 @@ async def test_a_graders_peak_is_its_largest_at_the_declared_limits(session, use
         jobs.append(job)
     other = await _job(session)
     other.harbor_job_config = {**config, "agents": [{"name": "claude-code"}]}
+    failed = await _job(session)
+    failed.harbor_job_config = config
+    for job in (*jobs, other):
+        job.status = RunStatus.SUCCEEDED
+    failed.status = RunStatus.FAILED
     await session.flush()
-    await _graded(session, jobs[0], "grader", 0, trial_cpu_peak_cores=0.9)
+    # Every run that must not count peaks above the answer on both axes.
+    big = {"trial_cpu_peak_cores": 3.5, "trial_memory_peak_mib": 9000}
+    await _graded(
+        session,
+        jobs[0],
+        "grader",
+        0,
+        trial_cpu_peak_cores=0.9,
+        trial_memory_peak_mib=2900,
+    )
     await _graded(
         session,
         jobs[1],
@@ -584,13 +598,14 @@ async def test_a_graders_peak_is_its_largest_at_the_declared_limits(session, use
         trial_cpu_peak_cores=1.2,
         trial_memory_peak_mib=1500,
     )
-    await _graded(session, jobs[2], "grader", 0, trial_cpu_peak_cores=1.9, limit_cpus=2)
-    await _graded(session, jobs[2], "agent", 0, trial_cpu_peak_cores=3.8)
-    await _graded(session, other, "grader", 0, trial_cpu_peak_cores=3.5)
+    await _graded(session, jobs[2], "grader", 0, limit_cpus=2, **big)
+    await _graded(session, jobs[2], "agent", 0, **big)
+    await _graded(session, other, "grader", 0, **big)
+    await _graded(session, failed, "grader", 0, **big)
 
     assert await measured_grader_peak(session, config) == {
         "cores": 1.2,
-        "memory_mib": 3072,
+        "memory_mib": 2900,
     }
     assert await measured_grader_peak(session, {**config, "tasks": []}) is None
     killed = await _job(session)

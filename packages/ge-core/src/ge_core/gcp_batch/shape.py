@@ -156,26 +156,26 @@ def declared_task(task_toml: bytes | str | Mapping[str, Any]) -> DeclaredTask:
 
     root_verifier = table("verifier")
 
-    def builds(step: Mapping[str, Any] | None) -> bool:
-        """Whether one verify pass runs separate in an environment it must build."""
+    def separate(step: Mapping[str, Any] | None) -> Mapping[str, Any] | None:
+        """A separate verify pass's environment: the step's verifier table, else the
+        task verifier's, else the task's (Harbor copies it); None when shared."""
         own = table("verifier", root=step) if step is not None else {}
         if (mode(own) or mode(root_verifier) or "shared") != "separate":
-            return False
+            return None
         found = (own.get("environment"), root_verifier.get("environment"), env)
+        return next(e for e in found if isinstance(e, Mapping))
+
+    def builds(step: Mapping[str, Any] | None) -> bool:
+        """Whether one verify pass runs separate in an environment it must build."""
         # Review notes (#1295, not seen in the data): an empty verifier table counts
         # as built, the safe side; an absent one follows the task image. Harbor builds
         # either from tests/Dockerfile, which task.toml cannot show. Of b0407d05's 258
         # tasks, no separate verifier lacks its table and 2 have it empty (2026-10-30).
-        return not next(e for e in found if isinstance(e, Mapping)).get("docker_image")
+        return (found := separate(step)) is not None and not found.get("docker_image")
 
     def graded_in(step: Mapping[str, Any] | None) -> Mapping[str, Any]:
-        """The environment one verify pass runs in: separate, the step's verifier
-        table, else the task verifier's, else the task's; shared, the task's."""
-        own = table("verifier", root=step) if step is not None else {}
-        if (mode(own) or mode(root_verifier) or "shared") != "separate":
-            return env
-        found = (own.get("environment"), root_verifier.get("environment"), env)
-        return next(e for e in found if isinstance(e, Mapping))
+        """The environment one verify pass runs in: its separate one, else the task."""
+        return env if (found := separate(step)) is None else found
 
     passes = [graded_in(st) for st in steps] if steps else [graded_in(None)]
     unsized = any(not (size(e, "cpus") or size(e, "memory_mb")) for e in passes)

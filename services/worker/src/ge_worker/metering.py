@@ -196,9 +196,13 @@ async def measured_grader_peak(
     task, agent, model = job_task_and_agent(config)
     if task is None:
         return None
-    m, a = ComputeUsageMeasurement, ComputeUsageAttempt
-    # A run under lowered limits peaks below them, so it never sizes the next one.
-    declared = m.limit_cpus.is_(None) & m.limit_memory_mib.is_(None)
+    m, a, j = ComputeUsageMeasurement, ComputeUsageAttempt, JobSubmission
+    # A run under lowered limits peaks below them, so it never sizes the next one; a
+    # failed job's grader may have stopped early, so only succeeded jobs count.
+    succeeded = sa.exists().where(
+        j.job_id == sa.cast(a.subject_id, sa.Uuid), j.status == RunStatus.SUCCEEDED
+    )
+    declared = m.limit_cpus.is_(None) & m.limit_memory_mib.is_(None) & succeeded
     cores, memory, killed = (
         await session.execute(
             sa.select(

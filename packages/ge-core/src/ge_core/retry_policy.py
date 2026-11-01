@@ -357,6 +357,11 @@ RETRY_POLICY_REGISTRY: dict[str, RetryPolicyRow] = {
         frozenset({"agent", "grader"}),
         automatic=True,
     ),
+    # A Batch grader OOM-killed under limits lowered below the task's declaration
+    # (2026-11-01): the VM held too little, so its retained output regrades.
+    "grader_lowered_limit_oom": RetryPolicyRow(
+        SystemErrorKind.CAPACITY_UNAVAILABLE, frozenset({"grader"}), automatic=True
+    ),
 }
 
 

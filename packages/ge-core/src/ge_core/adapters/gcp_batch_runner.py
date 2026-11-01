@@ -179,6 +179,9 @@ SKIP_QUOTA_LABEL = "goog-batch-skip-quota-check"
 CAPACITY_UNAVAILABLE = "capacity_unavailable"
 #: A phase's Batch job ended FAILED (the VM task exited non-zero).
 BATCH_JOB_FAILED = "batch_job_failed"
+#: A grader killed out of memory under limits lowered to its measured peak: its grade
+#: is not kept, and the regrade runs at the declaration (the kill vetoes the peak).
+GRADER_LOWERED_LIMIT_OOM = "grader_lowered_limit_oom"
 #: A capacity expiry while the group's own decision was globally paced (180):
 #: the worker's KTD11 blanket non-retryable rule carves out this one reason.
 CAPACITY_UNAVAILABLE_QUOTA_PACED = "capacity_unavailable_quota_paced"
@@ -2891,7 +2894,9 @@ class GcpBatchRunner:
                 peak,
                 at_once=at_once,
             )
-            if measured is not None:
+            # A measurement only ever shrinks the grader: a sum over trials at once
+            # that refills or outgrows the unmeasured type keeps it at the declaration.
+            if measured is not None and _holds_less(measured[0], grader):
                 grader, cpus, memory_mib = measured
                 if cpus or memory_mib:
                     limits = ContainerLimits(cpus=cpus, memory_mib=memory_mib)
@@ -3477,6 +3482,15 @@ class GcpBatchRunner:
             }
         )
         typed = _with_record(typed, record)
+        if typed.phase is BatchPhase.GRADER and _killed_under_lowered_limits(
+            record.usage
+        ):
+            return await self._terminal(
+                typed,
+                RunStatus.FAILED,
+                "grader ran out of memory under limits lowered to its measured peak",
+                failure=(BatchPhase.GRADER.value, GRADER_LOWERED_LIMIT_OOM, True),
+            )
         if done.status is not RunStatus.SUCCEEDED:
             return await self._terminal(
                 typed,
@@ -3868,6 +3882,21 @@ class _SizedSiblingObserver:
     async def current_placement(self) -> SettledPlacement | None:
         """Where the group sits, in this sibling's size."""
         return self._fitted(await self._inner.current_placement())
+
+
+def _holds_less(machine_type: str, than: str) -> bool:
+    """Whether *machine_type* has no more vCPUs or memory than *than*, less of one."""
+    mine = (machine_vcpus(machine_type), type_memory_mib(machine_type))
+    theirs = (machine_vcpus(than), type_memory_mib(than))
+    return mine != theirs and mine[0] <= theirs[0] and mine[1] <= theirs[1]
+
+
+def _killed_under_lowered_limits(usage: PhaseUsage | None) -> bool:
+    """Whether a trial was killed out of memory while its limits sat below the task's
+    declaration; a kill at the declaration is the task's own, as before."""
+    if usage is None or not (usage.limit_cpus or usage.limit_memory_mib):
+        return False
+    return usage.oom_kills > 0
 
 
 def _chosen(typed: GcpBatchHandle) -> tuple[bool, bool]:

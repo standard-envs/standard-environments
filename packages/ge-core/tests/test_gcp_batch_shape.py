@@ -946,8 +946,9 @@ memory_mb = 8192
 """
 
 
-async def _graded_with(tmp_path, monkeypatch, toml: bytes, **kwargs):
-    """`_graded` for a launch carrying *kwargs*; also the grader's manifest."""
+async def _graded_with(tmp_path, monkeypatch, toml: bytes, attempts=1, **kwargs):
+    """`_graded` for a launch of *attempts* trials carrying *kwargs*; also the
+    phases' manifests."""
     from ge_core.gcp_batch.handle import GcpBatchHandle
     from ge_core.gcp_batch.manifest import BatchPhase, manifest_object
     from ge_core.gcp_batch.testing import Harness
@@ -963,7 +964,7 @@ async def _graded_with(tmp_path, monkeypatch, toml: bytes, **kwargs):
     h = Harness(tmp_path)
     spec = h.spec(job_id=UUID(int=7), **kwargs)
     spec = spec.model_copy(
-        update={"harbor_job_config": {**spec.harbor_job_config, "n_attempts": 1}}
+        update={"harbor_job_config": {**spec.harbor_job_config, "n_attempts": attempts}}
     )
     handle = await h.launch(spec)
     h.batch.set_state(h.job_name(spec.job_id, BatchPhase.AGENT), "SUCCEEDED")
@@ -1000,6 +1001,29 @@ async def test_a_grader_that_peaked_low_gets_a_smaller_vm_and_matching_limits(
     assert "container_limits" not in json.loads(declared[BatchPhase.GRADER])
     unlowered = PhaseManifest.model_validate_json(declared[BatchPhase.GRADER])
     assert grader.harbor_job_config == unlowered.harbor_job_config
+
+
+@pytest.mark.parametrize(
+    "peak", [{"cores": 1.5, "memory_mib": 3000}, {"cores": 3.5, "memory_mib": 7900}]
+)
+async def test_a_measured_peak_never_keeps_or_grows_the_graders_type(
+    tmp_path, monkeypatch, peak
+):
+    """Summed over the harness's two trials at once, a peak that only refills the
+    unmeasured type sets no limits, and one near the declaration never grows it."""
+    import json
+
+    from ge_core.gcp_batch.manifest import GRADER_PEAK, BatchPhase
+
+    h, typed, manifests = await _graded_with(
+        tmp_path, monkeypatch, FOUR, attempts=2, **{GRADER_PEAK: peak}
+    )
+    assert [r.machine_type for r in h.batch.requests] == [
+        "e2-standard-4",
+        "e2-standard-4",
+    ]
+    assert typed.grader_machine_type is None
+    assert "container_limits" not in json.loads(manifests[BatchPhase.GRADER])
 
 
 async def test_a_peak_at_or_above_the_declaration_keeps_it(tmp_path, monkeypatch):

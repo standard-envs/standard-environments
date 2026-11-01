@@ -115,7 +115,8 @@ each phase's `usage.json` with its `done.json` (`two-vm-gcp-batch.md`), and the 
 ending or its phase-report record hands it to `record_close`, which appends the
 measurement row in the same transaction; no file, no row. The grader's sizing lookup
 (`measured_grader_peak`) reads only rows that ran at the declared limits, since a run
-under lowered limits peaks below them, and stops lowering after any out-of-memory kill.
+under lowered limits peaks below them, and only from jobs that succeeded, since a failed
+job's grader may have stopped early; it stops lowering after any out-of-memory kill.
 
 A lane that keeps a phase report but names no phase for an attempt means that attempt
 never started. A lane with no report falls back to launch-to-terminal time, marked
