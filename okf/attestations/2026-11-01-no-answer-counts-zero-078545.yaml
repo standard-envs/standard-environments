@@ -5,3 +5,53 @@
   status: pass
   method: "Read the five no-answer passages (outcome table row, completed-grade results, counted-trial sentence, Docker-lane paragraph, legacy repair) against counted_trial and answered_or_worked in services/api/src/ge_api/services/trial_policy.py; the rest of the note was not re-read."
   details: "No-answer with agent output tokens counts as a scored 0 on every lane; one with no output tokens stays uncounted."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/no-answer-counts-zero"
+  at: "2026-11-01T15:24:59Z"
+  kind: reread
+  status: pass
+  method: "Read the new no-answer paragraph in ui-lab-consoles.md against VerifierPanel (web/src/modules/verifier-panel/module.tsx) and the trial read's no_answer_counts in trial_projection.py; re-read the outcome table row in run-outcome-classification.md after adding the panel label. The rest of both notes was not re-read."
+  details: "The trial page shows a counted no-answer as Scored 0 \u00b7 no answer; a zero-token no-answer keeps Not graded."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/no-answer-counts-zero"
+  at: "2026-11-01T15:24:59Z"
+  kind: reread
+  status: pass
+  method: "Read the new no-answer paragraph in ui-lab-consoles.md against VerifierPanel (web/src/modules/verifier-panel/module.tsx) and the trial read's no_answer_counts in trial_projection.py; re-read the outcome table row in run-outcome-classification.md after adding the panel label. The rest of both notes was not re-read."
+  details: "The trial page shows a counted no-answer as Scored 0 \u00b7 no answer; a zero-token no-answer keeps Not graded."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/no-answer-counts-zero"
+  at: "2026-11-01T15:25:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because schemas.py, trial_projection.py or the verifier panel test changed. Searched each note for no-answer, Not graded, score_reason, scoreReason, verifier panel and counted_trial: none describes the no-answer label or the counting rule (custom-benchmarks.md's one hit is unrelated retry wording). The notes were not re-read."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/no-answer-counts-zero"
+  at: "2026-11-01T15:25:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because schemas.py, trial_projection.py or the verifier panel test changed. Searched each note for no-answer, Not graded, score_reason, scoreReason, verifier panel and counted_trial: none describes the no-answer label or the counting rule (custom-benchmarks.md's one hit is unrelated retry wording). The notes were not re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/no-answer-counts-zero"
+  at: "2026-11-01T15:25:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because schemas.py, trial_projection.py or the verifier panel test changed. Searched each note for no-answer, Not graded, score_reason, scoreReason, verifier panel and counted_trial: none describes the no-answer label or the counting rule (custom-benchmarks.md's one hit is unrelated retry wording). The notes were not re-read."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/no-answer-counts-zero"
+  at: "2026-11-01T15:25:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because schemas.py, trial_projection.py or the verifier panel test changed. Searched each note for no-answer, Not graded, score_reason, scoreReason, verifier panel and counted_trial: none describes the no-answer label or the counting rule (custom-benchmarks.md's one hit is unrelated retry wording). The notes were not re-read."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/no-answer-counts-zero"
+  at: "2026-11-01T15:25:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because schemas.py, trial_projection.py or the verifier panel test changed. Searched each note for no-answer, Not graded, score_reason, scoreReason, verifier panel and counted_trial: none describes the no-answer label or the counting rule (custom-benchmarks.md's one hit is unrelated retry wording). The notes were not re-read."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/no-answer-counts-zero"
+  at: "2026-11-01T15:25:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because schemas.py, trial_projection.py or the verifier panel test changed. Searched each note for no-answer, Not graded, score_reason, scoreReason, verifier panel and counted_trial: none describes the no-answer label or the counting rule (custom-benchmarks.md's one hit is unrelated retry wording). The notes were not re-read."
