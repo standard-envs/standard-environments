@@ -232,7 +232,7 @@ file creates no execution, trial evidence, grading event, or outcome projection.
 | Outcome | Meaning | Where it shows |
 | --- | --- | --- |
 | scored | the verifier produced reward dimensions | reward rows `scored` |
-| scored + `no_answer` | the verifier scored **0** without judging because the agent gave no output (every retained detail has an explicit numeric 0, an empty criteria list, and a string note saying "judge not invoked"); mixed graded/unjudged or incomplete details never classify the whole trial as `no_answer` | `score_reason = no_answer`; "no answer" chip |
+| scored + `no_answer` | the verifier scored **0** without judging because the agent gave no output (every retained detail has an explicit numeric 0, an empty criteria list, and a string note saying "judge not invoked"); mixed graded/unjudged or incomplete details never classify the whole trial as `no_answer`. It counts as a scored 0 on every lane when the agent produced output tokens (`answered_or_worked` in `trial_policy.py`), and stays uncounted with none, as a refusal before generation | `score_reason = no_answer`; "no answer" chip |
 | failed attempt (agent) | the agent phase finished without one model call (`agent_no_model_calls`), the VM raised before the run (`agent_environment_error`), or an image could not be pulled (`environment_image_unavailable`) | `_ge_attempt_outcome = failed`; reward rows rewritten to `errored` / `agent_failed` |
 | failed launch (task secret) | the task requires a registry variable such as `HF_TOKEN` and the submitter has no usable saved token (`task_secret_missing`, not retried by the platform; save the token in Settings and run it again); refused before any VM boots on the Docker and Batch lanes alike | job `failed`, `last_error` names the Settings entry |
 | failed attempt (verifier) | the judge could not grade (`verifier_not_scored`, retryable as-is; `judge_credential_unusable` and `judge_model_unsupported`, not retryable as submitted: the credential or the model must change) | same, phase `verifier` |
@@ -858,7 +858,8 @@ The benchmark Tasks view shows one row per completed graded job, with date,
 model, harness, best primary grade, retained trial count, recorded cost, and
 links to each retained trial. It no longer mixes recent activity into results
 or combines jobs into a model/harness leaderboard. A real graded zero remains
-visible; a no-answer zero does not establish a completed grade.
+visible; a no-answer zero counts as a completed grade only when the agent produced
+output tokens.
 
 The benchmark detail page labels its second task-taxonomy axis Capability in
 the facet group and task table. This display change leaves completed-grade
@@ -995,8 +996,8 @@ check each test `counted_trial` per trial (2026-10-25). The count of all persist
 trials must also match Harbor's positive `n_total_trials`, so unreadable or
 quarantined results cannot disappear from the completeness check. Superseded trials
 count toward this inventory but are excluded from displayed grades. A counted trial
-has finished, carries eligible grade provenance, has no exception or failed/no-answer
-classification, and carries an explicit
+has finished, carries eligible grade provenance, has no exception or failed
+classification, is not a no-answer without agent output tokens, and carries an explicit
 scored primary `reward` with no errored reward dimensions. The worker's timeout
 promotion and the attempt-outcome backfill repair job status, so they keep the
 stricter `every_trial=True` form: every authoritative trial counted. Filtering precedes
@@ -1056,8 +1057,8 @@ keeps its refusal and is not read. Two: the task shares its verifier with the ag
 (`_reads_verifier_files` in `services/api/src/ge_api/services/results.py`). Such a
 trial gets its criterion rows, errored reward dimensions, transcript projection
 and the `no_answer` label like any other. A zero means the answer was judged
-wrong: a Docker-lane run whose judge never scored is labelled `no_answer` and is
-not a completed graded run, as on GCP Batch. A separate-verifier trial with no
+wrong: a Docker-lane run whose judge never scored is labelled `no_answer` and counts
+as 0 only after agent output, as on GCP Batch. A separate-verifier trial with no
 rotation receipt still counts, but its verifier files are not read, because an
 agent could have written them; its zero carries no label. Every other `invalid`
 reason and `absent` stay aggregate-only. Rows ingested before this change keep
@@ -1335,7 +1336,7 @@ reads refuse symlinks, unsafe files, collections over 4 MiB or 1,000 steps, and
 steps with missing details. Missing, malformed, truncated, or
 unattested evidence cannot establish no-answer status. Existing score reasons
 are preserved. Original reward rows and trial history remain unchanged; the
-completed-grade filter excludes the new `no_answer` label. The existing host END-observation/HMAC or Batch phase digest inspector must
+completed-grade filter excludes a `no_answer` label only where the agent produced no output tokens. The existing host END-observation/HMAC or Batch phase digest inspector must
 revalidate the retained tree, and file identities are rechecked afterwards so
 changed bytes cannot supply the classification. A conditional JSONB update
 adds only the score-reason key and skips payloads changed during evidence reads.

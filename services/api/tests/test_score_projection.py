@@ -200,6 +200,26 @@ async def test_a_no_answer_sibling_stays_uncounted_in_a_job_that_counts(session,
     assert not (await _outcome(session, blank)).eligible
 
 
+async def test_a_no_answer_after_agent_output_counts_as_a_zero(session, users):
+    """An agent that produced output but no answer scores its 0; one with no output
+    tokens (a refusal before generation) stays uncounted."""
+    _benchmark_row, task, group = await _family(session)
+    _worked_job, worked = await _trial(
+        session, group, task, reward=0.0, tokens=(13948, 2304, 7970)
+    )
+    worked.harbor_payload = {**worked.harbor_payload, SCORE_REASON_KEY: NO_ANSWER}
+    _refused_job, refused = await _trial(
+        session, group, task, reward=0.0, tokens=(0, 0, 0)
+    )
+    refused.harbor_payload = {**refused.harbor_payload, SCORE_REASON_KEY: NO_ANSWER}
+    await session.flush()
+    await project_family(session, task.org, task.name)
+    counted = await _outcome(session, worked)
+    assert counted.no_answer and counted.eligible and counted.score_reward == 0.0
+    uncounted = await _outcome(session, refused)
+    assert uncounted.no_answer and not uncounted.eligible
+
+
 async def test_a_void_siblings_reward_is_not_the_jobs_best_reward(session, users):
     """A counted job shows its counted trials' best reward, never a voided sibling's."""
     _benchmark_row, task, group = await _family(session)

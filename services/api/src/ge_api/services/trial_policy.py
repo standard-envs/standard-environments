@@ -169,15 +169,24 @@ def complete_grade(trial: type[Trial] = Trial) -> sa.ColumnElement[bool]:
     return sa.and_(primary_score, ~errored_grade)
 
 
+def answered_or_worked(trial: type[Trial] = Trial) -> sa.ColumnElement[bool]:
+    """Not a no-answer, or one whose agent produced output tokens: an empty answer after
+    real work is the agent's failure and scores 0; one with no output stays uncounted."""
+    return sa.or_(
+        trial.harbor_payload[SCORE_REASON_KEY].astext.is_distinct_from(NO_ANSWER),
+        sa.func.coalesce(trial.n_output_tokens, 0) > 0,
+    )
+
+
 def counted_trial(trial: type[Trial] = Trial) -> sa.ColumnElement[bool]:
-    """A finished trial whose agent answered and whose grade is complete: the trials a
-    score counts, each on its own whatever its siblings in the job did."""
+    """A finished trial whose agent answered or worked and whose grade is complete: the
+    trials a score counts, each on its own whatever its siblings in the job did."""
     return sa.and_(
         trial.finished_at.is_not(None),
         trial.exception_type.is_(None),
         counted_evidence(trial),
         trial.harbor_payload[ATTEMPT_OUTCOME_KEY].astext.is_distinct_from("failed"),
-        trial.harbor_payload[SCORE_REASON_KEY].astext.is_distinct_from(NO_ANSWER),
+        answered_or_worked(trial),
         complete_grade(trial),
     )
 

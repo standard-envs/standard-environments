@@ -1816,9 +1816,9 @@ async def ingest_trial_result(
         if timeout_zero:
             harbor_payload[TIMEOUT_ZERO_KEY] = True
         # Review (PR 765, a no-answer timeout counted as a scored zero): by design. A
-        # graded timeout made model calls and its empty answer is known to be the agent
-        # running out of time, so it earns 0; `no_answer` voids an empty answer with no
-        # known cause, and a timeout with no model calls still fails above.
+        # graded timeout made model calls and its empty answer is the agent running out
+        # of time, so it earns 0; a `no_answer` also earns 0 after agent output
+        # (`answered_or_worked`), and a timeout with no model calls still fails above.
         score_reason = (
             None if scored_timeout else classify_score_reason(evidence.reward_details)
         )
