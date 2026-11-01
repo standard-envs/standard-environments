@@ -335,7 +335,7 @@ async def test_rerunning_a_group_lists_its_own_issues_instead_of_judging_them(
 async def test_a_follow_up_judges_a_suggestion_that_became_an_issue_once(
     session,
 ) -> None:
-    """The issue replaces the earlier report's copy; one with no issue stays as it was."""
+    """The issue replaces the earlier report's copy; one with no issue stays as is."""
     group = await _custom_run_group(session, OWNER)
     raised = await _analysis(session, group)
     issue = await _issue(session, raised, group)

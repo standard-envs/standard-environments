@@ -121,7 +121,7 @@ async def _project_attempts(
     analysis_id: UUID,
     file: AnalysisFile,
 ) -> None:
-    """Stream the results file into rows, a batch at a time; a retry keeps what is in."""
+    """Stream the results file into rows by the batch; a retry skips those written."""
     raw = await asyncio.to_thread(
         storage.open_reader, file.digest, expected_size=file.size_bytes
     )
