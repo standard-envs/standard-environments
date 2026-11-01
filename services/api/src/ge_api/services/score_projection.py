@@ -769,6 +769,11 @@ async def project_queued(sessions: async_sessionmaker[AsyncSession]) -> int:
 
     backfilled = await backfill_stored_pages(sessions)
     logger.info("backfilled stored pages pages=%d", backfilled)
+    # Boards stored before a section the build now writes are rebuilt with it, once.
+    from ge_api.services.analyze_stats import backfill_board_sections
+
+    sections = await backfill_board_sections(sessions)
+    logger.info("backfilled board sections boards=%d", sections)
     return done
 
 
