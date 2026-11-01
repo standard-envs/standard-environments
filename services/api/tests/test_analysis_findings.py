@@ -6,6 +6,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+from datetime import timedelta
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -24,7 +25,12 @@ from ge_api.db.tables import (
     IssueVerdict,
     RunGroup,
 )
-from ge_api.services.analysis_findings import FindingsUnreadable, project_findings
+from ge_api.services.analysis_findings import (
+    FindingsUnreadable,
+    backfill_findings,
+    keep_findings,
+    project_findings,
+)
 from ge_api.services.plugin_results import file_plugin_result
 from ge_api.testing import worker_sessions
 from ge_core.adapters.cloud_run_jobs import ExecutionState
@@ -460,3 +466,65 @@ async def test_an_unreadable_findings_file_leaves_the_report_unprojected(
 
     await session.refresh(analysis)
     assert analysis.findings_at is None
+
+
+async def test_keeping_findings_leaves_a_bad_report_filed_and_says_why(
+    session, api_app, tmp_path: Path, caplog
+) -> None:
+    """Filing and upload call this, so a bad findings file never fails a good report."""
+    group = await _custom_run_group(session, OWNER)
+    analysis = await _filed(
+        session,
+        api_app,
+        tmp_path,
+        {**_report(), "findings.json": b"[not json"},
+        group=group,
+    )
+
+    await keep_findings(
+        worker_sessions(session), api_app.state.services.storage, analysis.analysis_id
+    )
+
+    await session.refresh(analysis)
+    assert analysis.status == AnalysisStatus.READY and analysis.findings_at is None
+    assert "findings not kept" in caplog.text
+
+
+async def test_the_backfill_reads_oldest_first_and_names_what_it_could_not_read(
+    session, api_app, tmp_path: Path
+) -> None:
+    """A later report's verdict needs the issue an earlier report raised, so filing
+    order holds; a report that cannot be read is listed and the rest still land."""
+    group = await _custom_run_group(session, OWNER)
+    raised = await _filed(
+        session, api_app, tmp_path, _report(suggestions=[SUGGESTION]), group=group
+    )
+    judged = await _filed(
+        session,
+        api_app,
+        tmp_path,
+        _report(
+            verdicts=[{"id": "run:1", "verdict": "improved", "evidence": "Input fell"}]
+        ),
+        group=await _sibling(session, group),
+        previous=raised.analysis_id,
+    )
+    bad = await _filed(
+        session,
+        api_app,
+        tmp_path,
+        {**_report(), "findings.json": b"[not json"},
+        group=group,
+    )
+    # Filed in one breath here, so the clock is set the way filing order would.
+    judged.ended_at = raised.ended_at + timedelta(minutes=5)
+    bad.ended_at = raised.ended_at + timedelta(minutes=10)
+    await session.commit()
+
+    read, failures = await backfill_findings(
+        worker_sessions(session), api_app.state.services.storage
+    )
+
+    assert read == 3
+    assert [line.split(":")[0] for line in failures] == [str(bad.analysis_id)]
+    assert (await _issues(session, raised))["run:1"].state == IssueState.RESOLVED

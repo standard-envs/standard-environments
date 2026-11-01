@@ -13,13 +13,14 @@ from test_dataset_reads_api import two_publications  # noqa: F401 (fixture)
 
 from ge_api.db.tables import (
     Analysis,
+    AnalysisAttempt,
     AnalysisJob,
     CustomBenchmark,
     JobSubmission,
     RunGroup,
 )
 from ge_api.services.analyses import MAX_ANALYSIS_JOBS
-from ge_api.testing import as_user, recorded_disk_writes
+from ge_api.testing import as_user, recorded_disk_writes, worker_sessions
 from ge_core.ports.runner import RunStatus
 
 OWNER = "dev-contributor"
@@ -127,6 +128,25 @@ async def test_a_run_group_analysis_is_its_owners_alone(
     )
     assert refused.status_code == 404
     assert len((await session.scalars(sa.select(Analysis))).all()) == 1
+
+
+async def test_an_uploaded_report_keeps_its_findings_as_a_filed_run_does(
+    client, api_app, session, users, tmp_path: Path, monkeypatch
+) -> None:
+    """Parity with a plugin run: an upload's attempts land when it is published."""
+    monkeypatch.setattr(
+        api_app.state, "sessionmaker", worker_sessions(session), raising=False
+    )
+    group = await _custom_run_group(session, OWNER)
+    published = await client.post(
+        f"/analyses?group_id={group.group_id}&producer=run-analysis",
+        content=_report(tmp_path / "r"),
+        headers={**as_user(OWNER), **GZIP},
+    )
+
+    assert published.status_code == 201, published.text
+    names = await session.scalars(sa.select(AnalysisAttempt.task_name))
+    assert names.all() == [None]
 
 
 async def test_a_jobs_analysis_names_its_jobs_and_is_found_from_any_of_them(

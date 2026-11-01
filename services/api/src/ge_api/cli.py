@@ -73,6 +73,7 @@ from ge_api.db.tables import (
 )
 from ge_api.schemas import SandboxSelection
 from ge_api.services.api_keys import ApiKeyRefused, ApiKeyRepository
+from ge_api.services.analysis_findings import backfill_findings
 from ge_api.services.attempt_outcome_backfill import backfill_attempt_outcomes
 from ge_api.services.bundle_restore import restore_layered_bundles
 from ge_api.services.bundles import BundleError
@@ -639,6 +640,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     pricing_backfill.add_argument(
         "--dry-run", action="store_true", help="Report without changing rows."
+    )
+    sub.add_parser(
+        "analysis-findings-backfill",
+        help="Project reports filed before findings became rows, oldest first.",
     )
     runtime_backfill = sub.add_parser(
         "task-runtime-backfill",
@@ -3996,6 +4001,17 @@ async def _run_pricing_backfill(args: argparse.Namespace) -> int:
     return 0
 
 
+async def _run_analysis_findings_backfill() -> int:
+    """Project every report not yet kept as rows, and name any that cannot be read."""
+    read, failures = await backfill_findings(
+        get_sessionmaker(), build_object_storage(get_settings())
+    )
+    print(f"reports read: {read}")
+    for failure in failures:
+        print(f"  failed: {failure}")
+    return 1 if failures else 0
+
+
 async def _run_task_runtime_backfill(args: argparse.Namespace) -> int:
     if (args.limit is not None and args.limit <= 0) or args.concurrency <= 0:
         print("error: --limit and --concurrency must be positive", file=sys.stderr)
@@ -5186,6 +5202,8 @@ async def _main(argv: list[str] | None = None) -> int:
             return await _run_score_projection_check(args)
         if args.command == "pricing-backfill":
             return await _run_pricing_backfill(args)
+        if args.command == "analysis-findings-backfill":
+            return await _run_analysis_findings_backfill()
         if args.command == "task-runtime-backfill":
             return await _run_task_runtime_backfill(args)
         if args.command == "restore-layered":

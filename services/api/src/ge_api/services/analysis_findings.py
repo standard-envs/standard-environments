@@ -8,6 +8,7 @@ import csv
 import io
 import itertools
 import json
+import logging
 import math
 from dataclasses import dataclass
 from datetime import datetime
@@ -44,6 +45,8 @@ from ge_core.run_plugins import (
     plugins_root,
 )
 
+logger = logging.getLogger(__name__)
+
 #: Attempts a transaction writes, so a large report holds no transaction across reads.
 _BATCH = 500
 #: A verdict saying the problem is still there; `cant_tell` moves nothing.
@@ -65,11 +68,12 @@ class _Report:
 
 def _declared(producer: str) -> FindingsSpec | None:
     """The findings the plugin behind *producer* (`name@version`) declares, if any."""
+    root = plugins_root()
     try:
-        found = plugin(producer.partition("@")[0], plugins_root())
+        found = plugin(producer.partition("@")[0], root) if root else None
     except PluginManifestError:
         return None
-    return found.manifest.findings
+    return found.manifest.findings if found else None
 
 
 def _uuid(value: str | None) -> UUID | None:
@@ -389,3 +393,41 @@ async def project_findings(
             await _record_verdicts(
                 session, report, scope, _objects(concluded, "verdicts")
             )
+
+
+async def keep_findings(
+    sessions: async_sessionmaker[AsyncSession],
+    storage: ObjectStorage,
+    analysis_id: UUID,
+) -> None:
+    """Project a report just filed; one whose files cannot be read stays a good report."""
+    try:
+        await project_findings(sessions, storage, analysis_id)
+    except FindingsUnreadable as exc:
+        logger.warning("analysis %s: findings not kept: %s", analysis_id, exc)
+
+
+async def backfill_findings(
+    sessions: async_sessionmaker[AsyncSession], storage: ObjectStorage
+) -> tuple[int, list[str]]:
+    """Project every report filed before findings were kept, oldest first so a verdict
+    finds the issue it names; how many were read, and why any could not be."""
+    async with sessions() as session:
+        ids = list(
+            await session.scalars(
+                sa.select(Analysis.analysis_id)
+                .where(
+                    Analysis.status == AnalysisStatus.READY,
+                    Analysis.findings_at.is_(None),
+                    Analysis.target_kind.in_(JUDGING_TARGETS),
+                )
+                .order_by(sa.func.coalesce(Analysis.ended_at, Analysis.created_at))
+            )
+        )
+    failures = []
+    for analysis_id in ids:
+        try:
+            await project_findings(sessions, storage, analysis_id)
+        except FindingsUnreadable as exc:
+            failures.append(f"{analysis_id}: {exc}")
+    return len(ids), failures
