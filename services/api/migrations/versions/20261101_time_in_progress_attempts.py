@@ -4,7 +4,7 @@ for the app's own rebuild. Revision ID: 7c3e5a1f9b24."""
 from alembic import op
 
 revision = "7c3e5a1f9b24"
-down_revision = "d81f5c3a9e27"
+down_revision = "3e9b7c2d5a14"
 branch_labels = None
 depends_on = None
 

@@ -86,17 +86,20 @@ group, or in groups on several benchmarks, keep their attempts and misses and ra
 the issue it names, and lists any it could not read. Production held 94 analyses on 2026-11-01, 13
 of them with these files.
 
-Each analysis judges its scope's issues. A launch of a round, run group or jobs target stages them
-issues into `previous-recommendations.json`, in the shape `ra_previous.py` already reads and with
-ids `issue:<uuid>`, so `ra_check` demands a verdict on each as on any earlier suggestion. A
-suggestion from an explicit previous analysis that became an issue is judged once, as the issue.
-Task suggestions reach the pages of their task and configuration; run suggestions reach the master
-only when they name one of the run's tasks or the whole run. A `do_not_raise` list carries what
+Each analysis knows its scope's issues. A launch of a round, run group or jobs target stages them
+into `previous-recommendations.json` under `known_issues`, with ids `issue:<uuid>` and their state,
+beside the `suggestions` of a previous analysis a person picked. Known issues are memory, as LangSmith
+Engine's are: the analyst may skip one, add evidence or give it a verdict, and `ra_check` demands a
+verdict only on `suggestions`, refusing one on an id in neither list. An issue the picked analysis
+raised is judged under its own suggestion id and is not listed as known. Task issues reach the pages
+of their task and configuration; run issues reach the master only when they name one of the run's
+tasks or the whole run. A `do_not_raise` list carries what
 should not come back, with why: dismissed issues with their reason, and issues whose raising report
 already read every job the new target reads, since those runs cannot show a change. That compares
 jobs from `analysis_attempts`, so a jobs target over a group's jobs counts as the same runs, and a
 group that gained a job or a round revised to new members does not. A private overlay's run stages
-nothing.
+nothing. Run-analysis 0.13.0 made issues memory. Cause: 0.12.0 staged every issue as a suggestion
+owed a verdict, so after the 2026-11-01 backfill one analysis of the largest benchmark could owe 476.
 
 | Analyst verdict | Issue state |
 | --- | --- |
@@ -126,8 +129,8 @@ datasets, and shows nothing until a scope has issues. It lists state, tasks, the
 and the verdict trail, with Dismiss asking for a reason, and keeps dismissed issues in a collapsed
 list. A report reads `ready` before the worker keeps its findings, so each change to the reports
 re-reads the list once more after 5 seconds; slower findings appear on the next focus or report
-change. The next analysis judges every open and resolved issue on its tasks, so the verdict load grows
-with a benchmark's issues; no cap is set, since none has been measured as a problem.
+change. The next analysis reads every open and resolved issue on its tasks and owes none a verdict; no
+cap is set, since none has been measured as a problem.
 
 ## Shared analysis reads
 
