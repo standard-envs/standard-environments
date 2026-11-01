@@ -49,13 +49,16 @@ def _cell(campaign_id: UUID, task_id: UUID, *, ordinal: int = 0) -> CampaignTask
     )
 
 
-async def test_one_open_campaign_per_benchmark_and_setup(session, users) -> None:
-    """A second open campaign of one setup is impossible, however it got there."""
+@pytest.mark.parametrize("second", ["starting", "filling"])
+async def test_one_open_campaign_per_benchmark_and_setup(
+    session, users, second
+) -> None:
+    """A second live campaign of one setup is impossible, however it got there."""
     dataset_id = await _publication(session, name="pool", seed="a", task_count=3)
     session.add(_campaign(dataset_id))
     await session.flush()
 
-    session.add(_campaign(dataset_id, status="starting"))
+    session.add(_campaign(dataset_id, status=second))
     with pytest.raises(IntegrityError):
         await session.flush()
 

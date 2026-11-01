@@ -19,7 +19,8 @@ class Campaign(Base):
     __tablename__ = "campaigns"
     __table_args__ = (
         sa.CheckConstraint(
-            "status IN ('starting', 'open', 'complete', 'ended')", name="status"
+            "status IN ('starting', 'filling', 'open', 'complete', 'ended')",
+            name="status",
         ),
         sa.CheckConstraint("task_total > 0", name="task_total_positive"),
         digest_check("config_digest"),
@@ -31,7 +32,7 @@ class Campaign(Base):
             "provider",
             "model",
             unique=True,
-            postgresql_where=sa.text("status IN ('starting', 'open')"),
+            postgresql_where=sa.text("status IN ('starting', 'filling', 'open')"),
         ),
     )
 
@@ -76,6 +77,8 @@ class Campaign(Base):
     updated_at: Mapped[datetime] = mapped_column(
         sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False
     )
+    #: When the last pledge filled it and its held jobs were let through.
+    fired_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
     completed_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
     ended_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
     published_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))

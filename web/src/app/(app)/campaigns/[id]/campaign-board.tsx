@@ -4,9 +4,11 @@ import { useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 
+import { CampaignSetupFields, CampaignStatusChip } from "@/components/campaign-board/campaign-setup";
 import { CampaignLiveFeed } from "@/components/campaign-board/live-feed";
 import { LivePaused } from "@/components/campaign-board/live-paused";
-import { CampaignScoreboard } from "@/components/campaign-board/scoreboard";
+import { CampaignRunningNow } from "@/components/campaign-board/running-now";
+import { CampaignPledgeProgress, CampaignScoreboard } from "@/components/campaign-board/scoreboard";
 import { CampaignStandings, placeLabel } from "@/components/campaign-board/standings";
 import { CampaignTaskGrid } from "@/components/campaign-board/task-grid";
 import { CampaignTeamPanel } from "@/components/campaign-board/team-panel";
@@ -15,7 +17,6 @@ import { WorkspaceHeader } from "@/components/workspace-header";
 import { endCampaign, type Campaign } from "@/data/campaigns-client";
 import { campaignKeys, useCampaign, useCampaignComparison, useCampaignTasks } from "@/data/campaigns-hooks";
 import { prettyBenchmarkName } from "@/lib/benchmark-name";
-import { campaignSetupLine } from "@/lib/campaign-copy";
 import { FIRST_RANGE, nextOpenRange, type CampaignRange } from "@/lib/campaign-range";
 import { campaignStanding, type CampaignStanding } from "@/lib/campaign-standing";
 import { useIdentity } from "@/lib/identity";
@@ -48,13 +49,15 @@ function FinishBanner({
   /** Other public trials of this setup, which pool with this campaign on the leaderboard. */
   outside: number;
 }) {
-  const { status, datasetId, publishedAt, publishError } = campaign;
+  const { status, datasetId, firedAt, publishedAt, publishError } = campaign;
   const label = outside > 0 ? "On its own trials" : "Final standing";
-  if (status === "open") return null;
+  if (status === "open" || status === "filling") return null;
   if (status === "ended") {
     return (
       <p role="status" className="rounded-lg border border-border-soft bg-panel p-4 font-mono text-[12px] text-muted">
-        This campaign was ended. It does not publish, and its scored trials stay public.
+        {firedAt === null
+          ? "This campaign was cancelled before it filled, so nothing ran."
+          : "This campaign was ended. It does not publish, and its scored trials stay public."}
       </p>
     );
   }
@@ -77,8 +80,16 @@ function FinishBanner({
   );
 }
 
-/** Ends a campaign after one confirming click. */
-function EndCampaignAction({ campaignId, onEnded }: { campaignId: string; onEnded: () => Promise<unknown> }) {
+/** Ends a campaign after one confirming click; a filling one is cancelled, since nothing ran. */
+function EndCampaignAction({
+  campaignId,
+  filling,
+  onEnded,
+}: {
+  campaignId: string;
+  filling: boolean;
+  onEnded: () => Promise<unknown>;
+}) {
   const [confirming, setConfirming] = useState(false);
   const [ending, setEnding] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -99,11 +110,11 @@ function EndCampaignAction({ campaignId, onEnded }: { campaignId: string; onEnde
       {error ? <span role="alert" className="font-mono text-[11px] text-err">{error}</span> : null}
       {confirming ? (
         <Button type="button" variant="danger" size="sm" disabled={ending} onClick={() => void end()}>
-          End for good
+          {filling ? "Cancel for everyone" : "End for good"}
         </Button>
       ) : (
         <Button type="button" variant="ghost" size="sm" onClick={() => setConfirming(true)}>
-          End campaign
+          {filling ? "Cancel campaign" : "End campaign"}
         </Button>
       )}
     </span>
@@ -136,6 +147,11 @@ export function CampaignBoard({
   const paused = !replica || (liveTiles !== undefined && !live);
   const storedTiles = useCampaignTasks(identity.userId, campaignId, !live);
   const liveStatus = liveCampaign && "status" in liveCampaign ? liveCampaign.status : undefined;
+  const storedStatus = stored.data?.status;
+  // Who may end it differs once it fires, and that comes from the stored read, so a fire rereads it.
+  useEffect(() => {
+    if (storedStatus === "filling" && liveStatus === "open") void reread({ cancelRefetch: false });
+  }, [liveStatus, storedStatus, reread]);
   const comparison = useCampaignComparison(identity.userId, campaignId, liveStatus ?? stored.data?.status);
   const tiles = useMemo(() => (live ? liveTiles : (storedTiles.data ?? [])), [live, liveTiles, storedTiles.data]);
   const tilesLoaded = live || storedTiles.data !== undefined;
@@ -162,11 +178,13 @@ export function CampaignBoard({
     ...(liveCampaign && "status" in liveCampaign ? liveCampaign : undefined),
   };
   const { status, taskTotal, viewerCanEnd, viewerRef } = campaign;
-  const isOpen = status === "open";
+  const filling = status === "filling";
+  const isLive = filling || status === "open";
   const range = picked ?? nextOpenRange(tiles, taskTotal, FIRST_RANGE) ?? { first: 1, last: 1 };
   const running = tiles.filter((tile) => tile.state === "running").length;
+  const pledged = tiles.filter((tile) => tile.state !== "open").length;
   // Ending a campaign lets its started tasks finish, so its score can still move.
-  const provisional = isOpen || running > 0;
+  const provisional = isLive || running > 0;
   const outside = comparison.data?.outsideTrials ?? 0;
 
   /** Reread everything this viewer sees from the stored rows. */
@@ -176,34 +194,49 @@ export function CampaignBoard({
     <div className="h-full overflow-y-auto">
       <WorkspaceHeader
         title={prettyBenchmarkName({ name: campaign.benchmark, org: campaign.benchmarkOrg })}
-        description={campaignSetupLine(campaign)}
-        actions={viewerCanEnd && isOpen ? <EndCampaignAction campaignId={campaignId} onEnded={refresh} /> : undefined}
+        meta={<CampaignStatusChip status={status} />}
+        actions={
+          viewerCanEnd && isLive && stored.data.status === status ? (
+            <EndCampaignAction campaignId={campaignId} filling={filling} onEnded={refresh} />
+          ) : undefined
+        }
       />
       <div className="mx-auto flex max-w-6xl flex-col gap-4 p-5">
-        {paused && isOpen ? <LivePaused onRefresh={() => void refresh()} refreshing={stored.isFetching || storedTiles.isFetching} /> : null}
+        <section aria-label="Setup" className="rounded-lg border border-border-soft bg-panel px-4 py-3">
+          <CampaignSetupFields campaign={campaign} />
+        </section>
+        {paused && isLive ? <LivePaused onRefresh={() => void refresh()} refreshing={stored.isFetching || storedTiles.isFetching} /> : null}
         {duplicateOf ? (
           <p role="status" className="rounded-lg border border-warn/40 bg-panel p-3 font-mono text-[11.5px] text-text">
-            This campaign was already open, so nothing new started.
+            This campaign already holds this setup, so no second one was made.
             {duplicateOf.length > 0
               ? ` It differs from what you picked on ${duplicateOf.map((name) => LOCKED_FIELD[name] ?? name).join(", ")}.`
               : " Its setup matches what you picked."}
           </p>
         ) : null}
         <FinishBanner campaign={campaign} standing={standing} outside={outside} />
-        <CampaignScoreboard
-          score={standing.score}
-          finished={standing.finished}
-          running={running}
-          taskTotal={taskTotal}
-          provisional={provisional}
-        />
+        {filling ? (
+          <CampaignPledgeProgress pledged={pledged} taskTotal={taskTotal} />
+        ) : (
+          <>
+            <CampaignScoreboard
+              score={standing.score}
+              finished={standing.finished}
+              running={running}
+              taskTotal={taskTotal}
+              provisional={provisional}
+            />
+            <CampaignRunningNow tiles={tiles} viewerRef={viewerRef} />
+          </>
+        )}
         <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
           <section aria-label="Task grid" className="rounded-lg border border-border-soft bg-panel p-4">
             <CampaignTaskGrid
               taskTotal={taskTotal}
               tiles={tiles}
-              range={isOpen ? range : null}
-              onRange={isOpen && !joining ? setPicked : undefined}
+              range={isLive ? range : null}
+              onRange={isLive && !joining ? setPicked : undefined}
+              filling={filling}
             />
           </section>
           <div className="flex min-w-0 flex-col gap-4">
@@ -224,7 +257,7 @@ export function CampaignBoard({
               </p>
             ) : null}
           </div>
-          {isOpen ? (
+          {isLive ? (
             <div className="min-w-0 lg:col-span-2">
               <CampaignJoin
                 campaign={campaign}

@@ -181,6 +181,8 @@ The ID filters bind arrays so a large waiting queue does not exhaust SQL paramet
 
 A run group's `max_concurrency` is checked against that group's running trials, except in a campaign: there it is checked against all of one person's capped run groups, because a range over 500 tasks launches in pieces (`run_group_concurrency.py`). A held piece needs no separate wake, since the claim tick reads every ready row.
 
+`claim_readiness_conditions` leaves out a job pledged to a campaign that is still `filling`, so neither the Studio nor the run-group pass reserves anything for it. Its image preparation still runs. The commit that fills the campaign asks for a dispatcher pass (`okf/architectures/campaigns.md`).
+
 The runner selects the docker, gke or gcpbatch lane through configured adapters; the AWS
 Batch lane and its acquisition journal were retired on 2026-10-02
 ([tombstone](../architectures/aws-batch.md)) and the EC2 lane on 2026-10-05
