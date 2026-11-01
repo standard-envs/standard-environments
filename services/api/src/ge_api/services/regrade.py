@@ -240,10 +240,10 @@ async def latest_regrade_choice(
     if not choices:
         return None
     task = choices[0].task
-    # Review finding shown invalid: an admin may run any version, but only a task's first
-    # author or an org member adds one, so a successor is by the author whose verifier
-    # that admin already ran. Production has no family with two contributors and no
-    # private version above a public one.
+    # Review finding shown invalid: an admin may run any version, but only a task's
+    # first author or an org member adds one, so a successor is by the author whose
+    # verifier that admin already ran. Production has no family with two contributors
+    # and no private version above a public one.
     newest = await latest_task_versions(session, [task], principal)
     version = newest.get((task.org, task.name))
     return next((choice for choice in choices if choice.task.version == version), None)
