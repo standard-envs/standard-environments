@@ -67,10 +67,11 @@ from the blocks it already parses) and `suggestions` (`recommendations.json`).
 Attempts stream into rows a batch at a time, each batch in its own transaction, so no transaction
 holds across a storage read, and a retry skips what is written. Misses, issues, verdicts and
 `analyses.findings_at` then land in one transaction, so whoever sets the mark writes them once. A
-report whose declared files cannot be read stays filed and unprojected, with a warning. Comparison
-and refinement reports are not projected: they read other analyses. Chosen jobs that sit in no run
+report that cannot be projected, for a bad file or a storage error, stays filed and unprojected with
+the error logged, and `ge-ingest analysis-findings-backfill` reads it again. Comparison and refinement
+reports are not projected: they read other analyses. Chosen jobs that sit in no run
 group, or in groups on several benchmarks, keep their attempts and misses and raise no issue.
-`ge-api analysis-findings-backfill` projects reports filed earlier, oldest first so a verdict finds
+`ge-ingest analysis-findings-backfill` projects reports filed earlier, oldest first so a verdict finds
 the issue it names, and lists any it could not read. Production held 94 analyses on 2026-11-01, 13
 of them with these files.
 

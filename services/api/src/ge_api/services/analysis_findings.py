@@ -406,11 +406,12 @@ async def keep_findings(
     storage: ObjectStorage,
     analysis_id: UUID,
 ) -> None:
-    """Project a report just filed; one whose files cannot be read stays filed."""
+    """Project a report just filed; whatever goes wrong, it stays filed and unprojected
+    for `analysis-findings-backfill` to read again."""
     try:
         await project_findings(sessions, storage, analysis_id)
-    except FindingsUnreadable as exc:
-        logger.warning("analysis %s: findings not kept: %s", analysis_id, exc)
+    except Exception:  # noqa: BLE001 -- filing has committed, so this must not fail it
+        logger.exception("analysis %s: findings not kept", analysis_id)
 
 
 async def backfill_findings(
@@ -434,6 +435,6 @@ async def backfill_findings(
     for analysis_id in ids:
         try:
             await project_findings(sessions, storage, analysis_id)
-        except FindingsUnreadable as exc:
+        except Exception as exc:  # noqa: BLE001 -- one report never stops the rest
             failures.append(f"{analysis_id}: {exc}")
     return len(ids), failures

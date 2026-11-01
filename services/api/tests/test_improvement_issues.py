@@ -12,6 +12,7 @@ import pytest
 import sqlalchemy as sa
 from fastapi import HTTPException
 from test_analyses_api import DIGEST, OWNER, STRANGER, _custom_run_group
+from test_analyze_board_public import _dataset
 
 from ge_api.analysis_targets import AnalysisStatus, AnalysisTarget, IssueState
 from ge_api.db.tables import Analysis, ImprovementIssue, IssueVerdict, RunGroup
@@ -448,6 +449,35 @@ async def test_a_chat_on_no_benchmark_has_no_issues(session) -> None:
     )
 
     assert await tools.issues({}) == {"issues": []}
+
+
+async def test_a_chat_on_no_benchmark_cannot_open_a_datasets_issue(session) -> None:
+    """Such a chat lists no issues, so opening one by its id is outside it too."""
+    dataset_id, _, _ = await _dataset(session)
+    analysis = await _analysis(session, await _custom_run_group(session, OWNER))
+    issue = ImprovementIssue(
+        dataset_id=dataset_id,
+        origin_analysis_id=analysis.analysis_id,
+        suggestion_id="run:1",
+        suggestion={"id": "run:1", **CHANGE},
+        tasks=[],
+        state=IssueState.OPEN,
+        first_seen_at=SEEN,
+        last_seen_at=SEEN,
+    )
+    session.add(issue)
+    await session.flush()
+    tools = QaTools(
+        session,
+        _who(),
+        SimpleNamespace(benchmark_id=None),
+        SimpleNamespace(evidence=[], context={}),
+        None,
+    )
+
+    with pytest.raises(HTTPException) as refused:
+        await tools.issue({"issue_id": str(issue.issue_id)})
+    assert refused.value.status_code == 404
 
 
 async def test_zero_serves_an_issue_only_to_a_reader_of_its_report(session) -> None:

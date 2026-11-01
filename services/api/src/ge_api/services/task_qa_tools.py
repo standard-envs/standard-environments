@@ -218,7 +218,8 @@ class QaTools:
             view = await readable_issue(self.db, self.principal, UUID(args["issue_id"]))
         except IssueMissing as exc:
             raise HTTPException(404, "Issue is outside this benchmark") from exc
-        if view.issue.custom_benchmark_id != self.conversation.benchmark_id:
+        scope = self._issue_scope()
+        if scope is None or view.issue.custom_benchmark_id != scope.custom_benchmark_id:
             raise HTTPException(404, "Issue is outside this benchmark")
         result = jsonable_encoder(issue_read(view))
         source = await self.cite(

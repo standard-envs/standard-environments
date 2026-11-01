@@ -495,6 +495,61 @@ async def test_keeping_findings_leaves_a_bad_report_filed_and_says_why(
     assert "findings not kept" in caplog.text
 
 
+async def test_a_lost_object_never_fails_a_report_already_filed(
+    session, api_app, tmp_path: Path, monkeypatch, caplog
+) -> None:
+    """Filing and upload have committed by now, so a storage error is logged, not raised."""
+    group = await _custom_run_group(session, OWNER)
+    analysis = await _filed(session, api_app, tmp_path, _report(), group=group)
+    storage = api_app.state.services.storage
+
+    def missing(digest: str, **_: object) -> None:
+        """What the storage adapters do when the object is gone."""
+        raise FileNotFoundError(f"no object for {digest}")
+
+    monkeypatch.setattr(storage, "open_reader", missing)
+
+    await keep_findings(worker_sessions(session), storage, analysis.analysis_id)
+
+    await session.refresh(analysis)
+    assert analysis.findings_at is None
+    assert "findings not kept" in caplog.text
+
+
+async def test_the_backfill_carries_on_past_a_lost_object(
+    session, api_app, tmp_path: Path, monkeypatch
+) -> None:
+    """One report's storage error is named and the reports after it still land."""
+    group = await _custom_run_group(session, OWNER)
+    lost = await _filed(session, api_app, tmp_path, _report(), group=group)
+    kept = await _filed(
+        session,
+        api_app,
+        tmp_path,
+        _report(suggestions=[SUGGESTION]),
+        group=await _sibling(session, group),
+    )
+    kept.ended_at = lost.ended_at + timedelta(minutes=5)
+    await session.commit()
+    storage = api_app.state.services.storage
+    real = storage.open_reader
+    failures_left = [FileNotFoundError("no object")]
+
+    def fails_once(digest: str, **kwargs: object) -> object:
+        """Lose the first object read, then read as usual."""
+        if failures_left:
+            raise failures_left.pop()
+        return real(digest, **kwargs)
+
+    monkeypatch.setattr(storage, "open_reader", fails_once)
+
+    read, failures = await backfill_findings(worker_sessions(session), storage)
+
+    assert read == 2
+    assert [line.split(":")[0] for line in failures] == [str(lost.analysis_id)]
+    assert "run:1" in await _issues(session, kept)
+
+
 async def test_the_backfill_reads_oldest_first_and_names_what_it_could_not_read(
     session, api_app, tmp_path: Path
 ) -> None:
