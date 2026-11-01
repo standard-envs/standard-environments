@@ -260,6 +260,37 @@ def prior_run_suggestions(out: Path, key: str = EARLIER_SUGGESTIONS) -> list[dic
     ]
 
 
+def _measured_clause(row: dict[str, Any]) -> str:
+    """One measured verdict as a clause; the app's numbers, never recomputed here."""
+    label, verdict, tasks = one_line(row.get("label")), row.get("verdict"), one_line(row.get("tasks"))
+    if verdict == "too_few":
+        return f"{label}: too few shared tasks ({tasks})"
+    span = f" ({row['ci_low']:.3f} to {row['ci_high']:.3f})" if row.get("ci_low") is not None else ""
+    if verdict in ("improved", "regressed") and row.get("delta") is not None:
+        return f"{label} {verdict} by {row['delta']:.3f}{span} over {tasks} tasks"
+    numbers = f", difference {row['delta']:.3f}{span}" if row.get("delta") is not None else ""
+    gap = f", smallest detectable gap {row['mde']:.3f}" if row.get("mde") is not None else ""
+    return f"{label}: no detectable change over {tasks} tasks{numbers}{gap}"
+
+
+def measured_note(item: dict[str, Any]) -> str:
+    """The app's measured verdicts on a staged entry as one sentence, or nothing when it has none."""
+    rows = [row for row in item.get("measured") or [] if isinstance(row, dict)]
+    several = len({row.get("group_id") for row in rows}) > 1
+    clauses = [
+        _measured_clause(row) + (f" (run {one_line(row.get('group_id'))[:8]})" if several else "") for row in rows
+    ]
+    return f" Measured by the app: {'; '.join(clauses)}." if clauses else ""
+
+
+def measured_comparisons(out: Path) -> str:
+    """The verdicts of comparisons launched from the previous report, as one line or nothing."""
+    path = out / PREVIOUS_DIR / RECOMMENDATIONS_NAME
+    if not path.is_file():
+        return ""
+    return measured_note(json.loads(path.read_text(encoding="utf-8"))).strip()
+
+
 def do_not_raise(out: Path, names: Iterable[str] | None = None) -> list[str]:
     """What the app says not to raise again, one clean line each, with why: all of it, or with
     *names* those on one of those tasks or on the whole run."""

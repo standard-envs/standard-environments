@@ -122,7 +122,7 @@ async def rerun_request(
                 "this run ran its submitter's task drafts, so only they can run it "
                 "again"
             )
-    if await _unsettled(session, [sibling.group_id for sibling in siblings]):
+    if await unsettled(session, [sibling.group_id for sibling in siblings]):
         raise RunGroupRefused(
             "this run is still going, or may yet retry a failed task; run it again "
             "once every task has finished"
@@ -193,7 +193,7 @@ def _rerun_key(scope: UUID, idempotency_key: str) -> str:
     return f"rerun-{bound}"
 
 
-async def _unsettled(session: AsyncSession, group_ids: list[UUID]) -> bool:
+async def unsettled(session: AsyncSession, group_ids: list[UUID]) -> bool:
     """Whether any current execution of *group_ids* is still going, or failed with a
     reason the automatic scheduler has yet to decide whether to retry."""
     current = RunGroupAttemptCurrentExecution

@@ -27,6 +27,7 @@ import { promptWorkspaceKeys } from "@/data/prompt-workspaces-hooks";
 import { API_BASE_URL } from "@/lib/api-base";
 import { BenchmarkPicksCard } from "./benchmark-picks-card";
 import { EvidencePicker } from "./evidence-picker";
+import { ComparisonVerdicts } from "@/components/measured-verdicts";
 import { Refinement, refinementObjectiveError, type RefinementHandle } from "./refinement";
 import { Experiment } from "./experiment";
 import { READING_EVIDENCE, messages } from "./transcript";
@@ -54,7 +55,7 @@ function count(value: number, noun: string) {
 }
 
 /** The saved evidence scope in one line: runs, tasks, reports, attempts and model rows. */
-function evidenceCounts(context: QaContext) {
+export function evidenceCounts(context: QaContext) {
   return [
     count(context.group_ids.length + context.job_ids.length, "run"),
     count(context.task_ids.length, "task"),
@@ -127,6 +128,7 @@ export function Conversation({
   layout,
   headerSlot,
   plugin,
+  objective,
 }: {
   sessionId: string;
   benchmarkId?: string;
@@ -137,6 +139,8 @@ export function Conversation({
   plugin?: QaPlugin;
   /** The workspace header's place for this conversation's status and actions. */
   headerSlot?: HTMLElement | null;
+  /** What to refine, placed in the composer once when the conversation opens. */
+  objective?: string;
 }) {
   const { identity } = useIdentity();
   const client = useQueryClient();
@@ -445,6 +449,7 @@ export function Conversation({
             {index === 0 ? "Committed prompts" : "Edited prompts"} · {id.slice(0, 8)}
           </Link>
         ))}
+        {proposal.result.group_ids?.length ? <ComparisonVerdicts groupIds={proposal.result.group_ids.slice(0, 1)} /> : null}
       </section>
     );
   }
@@ -466,6 +471,16 @@ export function Conversation({
       await action("/interrupt");
     },
   });
+  // Review note (PR 1368): a guard per mount is enough. The composer lives in this
+  // mount's runtime and `key` remounts it per conversation, so switching away already
+  // dropped any typed text, and an untouched conversation shows its objective again.
+  const objectivePlaced = useRef(false);
+  const untouched = row !== undefined && turns.length === 0;
+  useEffect(() => {
+    if (!objective || !untouched || objectivePlaced.current) return;
+    objectivePlaced.current = true;
+    runtime.thread.composer.setText(objective);
+  }, [objective, untouched, runtime]);
   if (query.error)
     return (
       <p role="alert" className="p-4 text-err">

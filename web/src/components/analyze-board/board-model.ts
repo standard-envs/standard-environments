@@ -6,7 +6,8 @@ type ConfigRow = Board["configs"][number];
 /** Why each measure matters; the label only where no registry row names the measure. A
     grader's own dimensions and criteria carry no entry: they show under the grader's names. */
 export const INFO: Record<string, [label: string | null, what: string | null, why: string]> = {
-  reward: ["Mean reward", "The grader's 0 to 1 score, averaged over attempts on a task and then over tasks.", "The headline: how much of each task the run group gets right."],
+  total_tokens: ["Total tokens", "Input plus output tokens, cached input included, as the leaderboard counts them.", "One number for how much text a run group moved, to set against its cost."],
+  reward: ["Mean reward","The grader's 0 to 1 score, averaged over attempts on a task and then over tasks.", "The headline: how much of each task the run group gets right."],
   criterion_pass_fraction: [null, null, "Partial credit across the task's criteria; separates near misses from complete failures."],
   criterion_all_pass: [null, null, "The strict bar: a task counts only when every criterion holds."],
   agent_failure: ["Agent failure rate", "Each task's share of counted trials that failed for a reason attributed to the agent, not the platform, averaged over tasks.", "A run group that crashes or times out wastes the whole trial, whatever it would have scored."],
@@ -92,13 +93,17 @@ export function modelShort(name: string): string {
   return [words.length ? cap(words[0]) : "", version, words.slice(1).join("-")].filter(Boolean).join(" ");
 }
 
-/** Each item's name: its base, then each part appended in turn where names still collide. */
+/** Each item's name: its base, then each part in turn, added to the items whose names still
+    collide unless they all share it, since a shared part tells none of them apart. */
 export function distinguish<T>(items: readonly T[], base: (item: T) => string, parts: ((item: T) => string | null)[]): Map<T, string> {
   const name = new Map(items.map((item) => [item, base(item)]));
   for (const part of parts) {
     const seen = new Map<string, T[]>();
     for (const item of items) { const bucket = seen.get(name.get(item)!) ?? []; bucket.push(item); seen.set(name.get(item)!, bucket); }
-    for (const same of seen.values()) if (same.length > 1) for (const item of same) name.set(item, `${name.get(item)} · ${part(item) ?? "?"}`);
+    for (const same of seen.values()) {
+      if (new Set(same.map(part)).size < 2) continue;
+      for (const item of same) name.set(item, `${name.get(item)} · ${part(item) ?? "?"}`);
+    }
   }
   return name;
 }

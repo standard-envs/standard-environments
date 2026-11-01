@@ -11,11 +11,12 @@ from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import partial
+from math import fsum
 from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
-from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.dialects.postgresql import array, insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.base import uuid_array
@@ -300,6 +301,76 @@ def _described(m: MetricRow) -> dict[str, Any]:
     }
 
 
+#: The measures a round's usage is summed over, as the leaderboard reports them; input
+#: counts cached input, output counts reasoning, and total tokens is input plus output.
+USAGE_KEYS = (
+    "cost_usd",
+    "input_tokens",
+    "cached_tokens",
+    "output_tokens",
+    "reasoning_tokens",
+)
+TOTAL_TOKENS = "total_tokens"
+
+
+def usage_totals(
+    cells: Sequence[dict[str, Any]],
+    ids: Sequence[str],
+    retried: Sequence[dict[str, Any]] = (),
+) -> dict[str, Any]:
+    """Each run group's one-round usage (task means plus the `RETRIED` spend, summed)
+    and each pair's sums over the tasks both have a value on; none is extrapolated."""
+    spent = {(r["config"], r["task"], r["key"]): r["spent"] for r in retried}
+    means: dict[tuple[str, str], dict[str, float]] = {}
+    for cell in cells:
+        if cell["key"] in USAGE_KEYS:
+            # Review finding (PR 1371, a run with no value lends its retries to another
+            # run's mean) does not hold: on production's three largest boards, none of
+            # 267 earlier attempts belongs to a run without its own value (2026-11-01).
+            extra = spent.get((cell["config"], cell["task"], cell["key"]), 0.0)
+            means.setdefault((cell["config"], cell["key"]), {})[cell["task"]] = (
+                cell["mean"] + extra / cell["n"]
+            )
+    for config in ids:
+        given = means.get((config, "input_tokens"), {})
+        made = means.get((config, "output_tokens"), {})
+        if both := given.keys() & made.keys():
+            means[(config, TOTAL_TOKENS)] = {t: given[t] + made[t] for t in both}
+    keys = (*USAGE_KEYS, TOTAL_TOKENS)
+    rounds = [
+        {
+            "config": config,
+            "key": key,
+            "total": fsum(tasks.values()),
+            "tasks": len(tasks),
+        }
+        for config in ids
+        for key in keys
+        if (tasks := means.get((config, key)))
+    ]
+    shared = []
+    # Review findings (PR 1371: blocks the event loop; bound the pairs) do not hold: on
+    # the largest production boards (up to 22,880 cells, 14 run groups) this takes 1.5
+    # to 3 ms (2026-11-01), and pairs grow as `PAIRS` rows do, with no cap without a
+    # measured reason, so it runs inline and uncapped.
+    for i, a in enumerate(ids):
+        for b in ids[i + 1 :]:
+            for key in keys:
+                x, y = means.get((a, key), {}), means.get((b, key), {})
+                if common := sorted(x.keys() & y.keys()):
+                    shared.append(
+                        {
+                            "a": a,
+                            "b": b,
+                            "key": key,
+                            "tasks": len(common),
+                            "a_total": fsum(x[t] for t in common),
+                            "b_total": fsum(y[t] for t in common),
+                        }
+                    )
+    return {"rounds": rounds, "shared": shared}
+
+
 async def _document(
     session: AsyncSession,
     source: BoardSource,
@@ -394,6 +465,12 @@ async def _document(
         )
     ]
     ids = [c["key"] for c in chosen["meta"]]
+    retried = await session.execute(
+        sa.text(q.RETRIED), params | {"usage": list(USAGE_KEYS)}
+    )
+    document["usage"] = usage_totals(
+        document["cells"], ids, [dict(row._mapping) for row in retried]
+    )
     # Review finding (PR 1174, repeat pairs grow as R squared) stands without a cap:
     # none without a measured reason, and the largest stored cell holds 5 attempts.
     # Up to a second of numpy work per group: off the event loop, so requests move.
@@ -1042,6 +1119,37 @@ async def backfill_stored_pages(sessions: async_sessionmaker[AsyncSession]) -> i
                 exc,
             )
     return done
+
+
+#: The sections the current build writes into every board document; a built board stored
+#: without one predates it, and `backfill_board_sections` has it rebuilt once.
+BOARD_SECTIONS = ("usage",)
+
+
+async def backfill_board_sections(sessions: async_sessionmaker[AsyncSession]) -> int:
+    """Mark every built board missing a section `BOARD_SECTIONS` names and ask for its
+    owner's rebuild, in one commit; returns how many boards."""
+    # Only group and dataset documents get these sections; a judge board's never does.
+    # Review finding (PR 1371, batch or cap these rebuilds) does not hold: on production
+    # (read-only, 2026-11-01) the pass finds 15 boards of 9 owners, once, and this repo
+    # caps nothing without a measured problem.
+    built = sa.union_all(
+        sa.select(AnalyzeGroupStats.board_id), sa.select(AnalyzeDatasetStats.board_id)
+    )
+    async with sessions() as session, session.begin():
+        boards = list(
+            await session.scalars(
+                sa.select(AnalyzeBoardPart.board_id).where(
+                    AnalyzeBoardPart.part == BOARD_PART,
+                    AnalyzeBoardPart.board_id.in_(built),
+                    sa.not_(AnalyzeBoardPart.content.has_all(array(BOARD_SECTIONS))),
+                )
+            )
+        )
+        if boards:
+            await mark_boards(session, boards, DATA)
+            request_rebuilds(session, await marked_owners(session, boards))
+    return len(boards)
 
 
 async def _listed_families(

@@ -244,6 +244,27 @@ SELECT o.task_org || '/' || o.task_name AS task, o.task_org, o.task_name,
  GROUP BY 1, 2, 3 ORDER BY 1
 """
 
+#: Configuration × task × usage key: what the counted runs' earlier, retried attempts
+#: spent, each once, from the receipts the projector stores on each run's outcome.
+RETRIED = (
+    BASE
+    + """
+, earlier AS (
+  SELECT DISTINCT c.config, c.task_org || '/' || c.task_name AS task,
+         CAST(e->>'receipt_trial_id' AS uuid) AS receipt
+    FROM counted c JOIN trial_outcomes r ON r.trial_id = c.root_trial_id
+   CROSS JOIN LATERAL jsonb_array_elements(
+         COALESCE(r.usage->'usage_receipts', '[]')) e
+   WHERE c.outcome_class = 'scored'
+     AND CAST(e->>'receipt_trial_id' AS uuid) <> c.root_trial_id)
+SELECT e.config, e.task, x.metric_key AS key, sum(x.value) AS spent
+  FROM earlier e JOIN trial_metric_values x
+    ON x.trial_id = e.receipt AND x.complete
+   AND x.metric_key = ANY(CAST(:usage AS text[]))
+ GROUP BY 1, 2, 3 ORDER BY 1, 2, 3
+"""
+)
+
 #: Each descriptive table of the board document and the query that fills it.
 DESCRIPTIVE = (
     ("cells", CELLS),

@@ -1,0 +1,105 @@
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/measured-verdicts"
+  at: "2026-11-01T16:38:28Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for issue_id, improvement issue, Refine, QaContext and task-qa. Only its source list and a one-line pointer name task-qa; nothing describes refinement or an issue. Not re-read whole."
+  details: "task-qa.md gained a section on refining from an issue, a Task QA admin flow this plugin does not use."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/measured-verdicts"
+  at: "2026-11-01T16:38:29Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched both notes for evidence_readable_group_ids and _evidence_readable, with no hit. sync_reads.py changes only that import's name. Neither note was re-read whole."
+  details: "A helper shared with sync_reads.py became public so verdict reads can use it; behaviour is unchanged."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/measured-verdicts"
+  at: "2026-11-01T16:38:29Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched both notes for evidence_readable_group_ids and _evidence_readable, with no hit. sync_reads.py changes only that import's name. Neither note was re-read whole."
+  details: "A helper shared with sync_reads.py became public so verdict reads can use it; behaviour is unchanged."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/measured-verdicts"
+  at: "2026-11-01T16:38:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the three notes for trajectory_parts and a repeated steps key; no claim names them. trial_artifacts.py gains one comment only. None was re-read whole."
+  details: "A comment at trajectory_parts records a #1363 review answer: Harbor writes one Trajectory model, so a file never repeats steps."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/measured-verdicts"
+  at: "2026-11-01T16:38:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the three notes for trajectory_parts and a repeated steps key; no claim names them. trial_artifacts.py gains one comment only. None was re-read whole."
+  details: "A comment at trajectory_parts records a #1363 review answer: Harbor writes one Trajectory model, so a file never repeats steps."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/measured-verdicts"
+  at: "2026-11-01T16:38:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the three notes for trajectory_parts and a repeated steps key; no claim names them. trial_artifacts.py gains one comment only. None was re-read whole."
+  details: "A comment at trajectory_parts records a #1363 review answer: Harbor writes one Trajectory model, so a file never repeats steps."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/measured-verdicts"
+  at: "2026-11-01T16:38:31Z"
+  kind: reread
+  status: pass
+  method: "Read the new passages against comparison_verdicts.py, comparison_verdict_reads.py, task_qa_issues.py, task_qa_proposals.experiment_origin, skill_refinement_drafts.py, prompt_workspaces.py, routers/run_groups.py, score_projection.drain, workspace.tsx and analyze-issues.tsx. Production counts are read-only queries from 2026-11-01. The rest of each note was not re-read."
+  details: "Adds measured verdicts, comparison origins, refining from an issue, the issue URL parameter and dataset 0.8.0."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/measured-verdicts"
+  at: "2026-11-01T16:38:31Z"
+  kind: reread
+  status: pass
+  method: "Read the new passages against comparison_verdicts.py, comparison_verdict_reads.py, task_qa_issues.py, task_qa_proposals.experiment_origin, skill_refinement_drafts.py, prompt_workspaces.py, routers/run_groups.py, score_projection.drain, workspace.tsx and analyze-issues.tsx. Production counts are read-only queries from 2026-11-01. The rest of each note was not re-read."
+  details: "Adds measured verdicts, comparison origins, refining from an issue, the issue URL parameter and dataset 0.8.0."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "claude/measured-verdicts"
+  at: "2026-11-01T16:38:31Z"
+  kind: reread
+  status: pass
+  method: "Read the new passages against comparison_verdicts.py, comparison_verdict_reads.py, task_qa_issues.py, task_qa_proposals.experiment_origin, skill_refinement_drafts.py, prompt_workspaces.py, routers/run_groups.py, score_projection.drain, workspace.tsx and analyze-issues.tsx. Production counts are read-only queries from 2026-11-01. The rest of each note was not re-read."
+  details: "Adds measured verdicts, comparison origins, refining from an issue, the issue URL parameter and dataset 0.8.0."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/measured-verdicts"
+  at: "2026-11-01T16:38:31Z"
+  kind: reread
+  status: pass
+  method: "Read the new passages against comparison_verdicts.py, comparison_verdict_reads.py, task_qa_issues.py, task_qa_proposals.experiment_origin, skill_refinement_drafts.py, prompt_workspaces.py, routers/run_groups.py, score_projection.drain, workspace.tsx and analyze-issues.tsx. Production counts are read-only queries from 2026-11-01. The rest of each note was not re-read."
+  details: "Adds measured verdicts, comparison origins, refining from an issue, the issue URL parameter and dataset 0.8.0."
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "claude/measured-verdicts"
+  at: "2026-11-01T16:38:31Z"
+  kind: reread
+  status: pass
+  method: "Read the new passages against comparison_verdicts.py, comparison_verdict_reads.py, task_qa_issues.py, task_qa_proposals.experiment_origin, skill_refinement_drafts.py, prompt_workspaces.py, routers/run_groups.py, score_projection.drain, workspace.tsx and analyze-issues.tsx. Production counts are read-only queries from 2026-11-01. The rest of each note was not re-read."
+  details: "Adds measured verdicts, comparison origins, refining from an issue, the issue URL parameter and dataset 0.8.0."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/measured-verdicts"
+  at: "2026-11-01T16:38:31Z"
+  kind: reread
+  status: pass
+  method: "Read the new passages against comparison_verdicts.py, comparison_verdict_reads.py, task_qa_issues.py, task_qa_proposals.experiment_origin, skill_refinement_drafts.py, prompt_workspaces.py, routers/run_groups.py, score_projection.drain, workspace.tsx and analyze-issues.tsx. Production counts are read-only queries from 2026-11-01. The rest of each note was not re-read."
+  details: "Adds measured verdicts, comparison origins, refining from an issue, the issue URL parameter and dataset 0.8.0."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/measured-verdicts"
+  at: "2026-11-01T16:38:31Z"
+  kind: reread
+  status: pass
+  method: "Read the new passages against comparison_verdicts.py, comparison_verdict_reads.py, task_qa_issues.py, task_qa_proposals.experiment_origin, skill_refinement_drafts.py, prompt_workspaces.py, routers/run_groups.py, score_projection.drain, workspace.tsx and analyze-issues.tsx. Production counts are read-only queries from 2026-11-01. The rest of each note was not re-read."
+  details: "Adds measured verdicts, comparison origins, refining from an issue, the issue URL parameter and dataset 0.8.0."
+- note: "okf/architectures/run-analysis-evals.md"
+  by: "claude/measured-verdicts"
+  at: "2026-11-01T16:38:31Z"
+  kind: reread
+  status: pass
+  method: "Read the new passages against comparison_verdicts.py, comparison_verdict_reads.py, task_qa_issues.py, task_qa_proposals.experiment_origin, skill_refinement_drafts.py, prompt_workspaces.py, routers/run_groups.py, score_projection.drain, workspace.tsx and analyze-issues.tsx. Production counts are read-only queries from 2026-11-01. The rest of each note was not re-read."
+  details: "Adds measured verdicts, comparison origins, refining from an issue, the issue URL parameter and dataset 0.8.0."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/measured-verdicts"
+  at: "2026-11-01T16:39:08Z"
+  kind: reread
+  status: pass
+  method: "Read the sweep sentence against JobService.reconcile_campaigns and comparison_verdicts.reconcile_comparisons. The rest of the note was not re-read."
+  details: "The campaign-reconcile sweep also measures comparisons a drain missed."

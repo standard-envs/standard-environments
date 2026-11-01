@@ -1,0 +1,143 @@
+"""What a reader sees of measured verdicts: only rows whose two run groups they read."""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Sequence
+from uuid import UUID
+
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ge_api.db.tables import ComparisonOrigin, ComparisonVerdict, RunGroup
+from ge_api.schemas import ComparisonVerdictRead
+from ge_api.services.metric_registry import VERDICT_MEASURES
+from ge_api.services.run_groups import RunGroupNotFound, evidence_readable_group_ids
+from ge_core.ports.identity import Principal
+
+_LABELS = {measure.key: measure.label for measure in VERDICT_MEASURES}
+_ORDER = {measure.key: index for index, measure in enumerate(VERDICT_MEASURES)}
+
+
+def _read(row: ComparisonVerdict) -> ComparisonVerdictRead:
+    """One stored row, labeled from the registry; a retired measure shows its key."""
+    return ComparisonVerdictRead(
+        comparison_id=row.comparison_id,
+        group_id=row.group_id,
+        baseline_group_id=row.baseline_group_id,
+        measure=row.measure,
+        label=_LABELS.get(row.measure, row.measure),
+        verdict=row.verdict,
+        tasks=row.tasks,
+        delta=row.delta,
+        ci_low=row.ci_low,
+        ci_high=row.ci_high,
+        mde=row.mde,
+        wins=row.wins,
+        losses=row.losses,
+        p_holm=row.p_holm,
+        computed_at=row.computed_at,
+    )
+
+
+async def _readable(
+    session: AsyncSession, principal: Principal, rows: Sequence[ComparisonVerdict]
+) -> set[tuple[UUID, UUID]]:
+    """The (group, baseline) pairs of *rows* this reader reads both sides of."""
+    pairs = {(row.group_id, row.baseline_group_id) for row in rows}
+    wanted = {group for pair in pairs for group in pair}
+    groups = await session.scalars(
+        sa.select(RunGroup).where(RunGroup.group_id.in_(wanted))
+    )
+    read = await evidence_readable_group_ids(session, list(groups), principal)
+    return {pair for pair in pairs if set(pair) <= read}
+
+
+async def group_verdicts(
+    session: AsyncSession, principal: Principal, group_id: UUID
+) -> list[ComparisonVerdictRead]:
+    """The verdicts of the comparison *group_id* sits in, mean reward first: none for a
+    lone run, or until every job of the comparison is done."""
+    group = await session.get(RunGroup, group_id)
+    if group is None or group_id not in await evidence_readable_group_ids(
+        session, [group], principal
+    ):
+        raise RunGroupNotFound(f"no run group {group_id}")
+    if group.comparison_id is None:
+        return []
+    rows = list(
+        await session.scalars(
+            sa.select(ComparisonVerdict).where(
+                ComparisonVerdict.comparison_id == group.comparison_id
+            )
+        )
+    )
+    readable = await _readable(session, principal, rows)
+    return sorted(
+        (
+            _read(row)
+            for row in rows
+            if (row.group_id, row.baseline_group_id) in readable
+        ),
+        key=lambda found: (
+            found.group_id,
+            _ORDER.get(found.measure, len(_ORDER)),
+        ),
+    )
+
+
+async def _by_origin(
+    session: AsyncSession, principal: Principal, chosen: sa.ColumnElement[bool]
+) -> list[tuple[ComparisonOrigin, ComparisonVerdict]]:
+    """The verdict rows of the comparisons *chosen* picks that this reader reads, oldest
+    first, each with its origin."""
+    found = list(
+        (
+            await session.execute(
+                sa.select(ComparisonOrigin, ComparisonVerdict)
+                .join(
+                    ComparisonVerdict,
+                    ComparisonVerdict.comparison_id == ComparisonOrigin.comparison_id,
+                )
+                .where(chosen)
+                .order_by(ComparisonVerdict.computed_at)
+            )
+        ).tuples()
+    )
+    readable = await _readable(session, principal, [row for _, row in found])
+    return [
+        (origin, row)
+        for origin, row in found
+        if (row.group_id, row.baseline_group_id) in readable
+    ]
+
+
+async def measured_by_issue(
+    session: AsyncSession, principal: Principal, issue_ids: Iterable[UUID]
+) -> dict[UUID, list[ComparisonVerdictRead]]:
+    """The verdicts on each of *issue_ids* this reader reads, oldest first."""
+    wanted = set(issue_ids)
+    if not wanted:
+        return {}
+    measured: dict[UUID, list[ComparisonVerdictRead]] = {}
+    for origin, row in await _by_origin(
+        session, principal, ComparisonOrigin.issue_id.in_(wanted)
+    ):
+        assert origin.issue_id is not None
+        measured.setdefault(origin.issue_id, []).append(_read(row))
+    return measured
+
+
+async def measured_for_analysis(
+    session: AsyncSession, principal: Principal, analysis_id: UUID
+) -> list[ComparisonVerdictRead]:
+    """The verdicts of comparisons launched from *analysis_id* with no one issue named,
+    since an issue's own verdicts stand beside that issue."""
+    found = await _by_origin(
+        session,
+        principal,
+        sa.and_(
+            ComparisonOrigin.analysis_id == analysis_id,
+            ComparisonOrigin.issue_id.is_(None),
+        ),
+    )
+    return [_read(row) for _, row in found]

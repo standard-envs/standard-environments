@@ -2,6 +2,7 @@
 
 import re
 from collections import Counter
+from collections.abc import Mapping
 from typing import Any
 
 from ge_core.claude_code_projection import MISSING_RESULT_KEY
@@ -346,14 +347,19 @@ IDENTITY_ARGUMENTS: dict[tuple[str, str], tuple[str, str]] = {
     ("grok-build", "use_tool"): ("mcp_servers", "tool_name"),
     ("hermes", "tool_call"): ("mcp_servers", "name"),
 }
-#: Per harness, how a direct MCP tool's name carries its server.
+#: Per harness, how an MCP tool's name carries its server, called top-level or from
+#: a code-mode script (Codex's `tools.mcp__server__tool(...)` inside `exec`).
 MCP_TOOL_NAMES: dict[str, re.Pattern[str]] = {
     "claude-code": re.compile(r"mcp__(.+?)(?:__|$)"),
+    "codex": re.compile(r"mcp__(.+?)(?:__|$)"),
     "goose": re.compile(r"(.+?)__"),
     "grok-build": re.compile(r"(.+?)__"),
     "cline-cli": re.compile(r"(.+?)__"),
     "hermes": re.compile(r"mcp__(.+?)(?:__|$)"),
 }
+#: Per harness, the code-mode tool whose scripts alone name its MCP servers: a trace
+#: that never ran it names none, and its counts are call sites, not runs.
+CODE_MODE_MCP = {"codex": "exec"}
 #: A skill loaded by reading its file through the shell, as Codex does.
 SKILL_FILE = re.compile(r"(?<![\w.-])skills/(?:\.system/)?([\w.:@-]+)/SKILL\.md")
 #: Standard output sent to /dev/null (`>`, `1>`, `&>`), so nothing reaches the agent.
@@ -407,8 +413,11 @@ def reads_skill_file(line: str) -> bool:
     )
 
 
-def reports_mcp_servers(harness: str | None) -> bool:
-    """Whether this harness's MCP calls can be told apart from its own tools."""
+def reports_mcp_servers(harness: str | None, tools: Mapping[str, Any]) -> bool:
+    """Whether a trace that called these top-level *tools* tells this harness's MCP
+    calls apart from its own; for a code-mode harness, only a trace that ran it does."""
+    if (mode := CODE_MODE_MCP.get(harness or "")) is not None:
+        return mode in tools
     return (harness or "") in MCP_TOOL_NAMES or any(
         h == harness and kind == "mcp_servers"
         for (h, _), (kind, _) in IDENTITY_ARGUMENTS.items()
@@ -426,20 +435,29 @@ def invocations(
         raw_args = call.get("arguments")
         args = raw_args if isinstance(raw_args, dict) else {}
         row = IDENTITY_ARGUMENTS.get((harness or "", name))
-        if row is not None:
-            value = args.get(row[1])
-            if not isinstance(value, str) or not value:
+        if row is None:
+            continue
+        value = args.get(row[1])
+        if not isinstance(value, str) or not value:
+            continue
+        # A dispatched tool name (Grok's use_tool) carries its server as a
+        # direct MCP name would; one that does not is the harness's own tool.
+        if row[0] == "mcp_servers" and pattern is not None:
+            if not (named := pattern.match(value)):
                 continue
-            # A dispatched tool name (Grok's use_tool) carries its server as a
-            # direct MCP name would; one that does not is the harness's own tool.
-            if row[0] == "mcp_servers" and pattern is not None:
-                if not (named := pattern.match(value)):
-                    continue
-                value = named[1]
-            count_key(found[row[0]], label_key(value))
-        elif pattern is not None and (match := pattern.match(name)):
+            value = named[1]
+        count_key(found[row[0]], label_key(value))
+    # Review findings (PR 1370: a tools call in a comment counts; one in a template's
+    # `${...}`, which `inner_calls` skips, is missed) do not hold here. None of 5,674
+    # exec scripts in 168 recent Codex trials had one in a comment, and none of 72,985
+    # in 565 (every 4th finished trial) had one inside `${...}` (2026-11-01).
+    for tool, line in _entries(calls):
+        if (
+            pattern is not None
+            and (harness or "", tool) not in IDENTITY_ARGUMENTS
+            and (match := pattern.match(tool))
+        ):
             count_key(found["mcp_servers"], label_key(match[1]))
-    for _tool, line in _entries(calls):
         if line is None or not reads_skill_file(line):
             continue
         seen: set[str] = set()

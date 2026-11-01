@@ -407,7 +407,9 @@ a Prompts tab. It opens that tab with `previous_analysis` set to the displayed r
 retaining the selected runs and baseline. The workspace reads that authorized report's recommendations beside the editors; applying them is
 manual. The URL retains the context when the new groups open in Analyze, and each
 subsequent analysis launch records `previous_analysis_id` and stages those suggestions.
-The run group itself does not yet persist this recommendation origin.
+A launch from the tab sends that report and any issue the applied refinement named
+(`origin_issue_id` on the overlays read) as the comparison's `origin`, which
+`comparison_origins` keeps, so its measured verdict reaches the report and the issue.
 
 ## Pull requests
 

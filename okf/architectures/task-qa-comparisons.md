@@ -42,4 +42,8 @@ with the same model, effort, judge,
 repetitions and lane; the API verifies that equality and the frozen references.
 At least one selected task must be affected by the proposal. The proposal retains
 the comparison and run-group links. An approved edit is not evidence of improvement;
-inspect the completed evaluations before using the existing manual PR flow.
+inspect the completed evaluations before using the existing manual PR flow. The proposal
+card shows a settled comparison's [measured verdict](../strategy/ge-analyze-implementation.md).
+A refinement's evaluation names the refinement's issue as its origin. `experiment_origin`
+reads that from the proposal rather than the request, so `validate_experiment` leaves
+`origin` out of the approved-request match; a plain prompt experiment names no origin.

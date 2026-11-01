@@ -40,7 +40,7 @@ from ge_api.services.analyze_stats import (
 from ge_api.services.benchmark_access import benchmark_access
 from ge_api.services.custom_benchmarks import CustomBenchmarkNotFound, load_owned
 from ge_api.services.improvement_issues import readable_issue_ids
-from ge_api.services.run_groups import _evidence_readable_group_ids
+from ge_api.services.run_groups import evidence_readable_group_ids
 from ge_api.services.run_visibility import job_visible_to
 from ge_api.services.stored_leaderboard import PageRequest, allowed_page_ids
 from ge_api.services.task_access import visible_to
@@ -180,7 +180,7 @@ async def _run_group_loader(
     groups = list(
         await session.scalars(sa.select(RunGroup).where(RunGroup.group_id.in_(ids)))
     )
-    return {"run_group": await _evidence_readable_group_ids(session, groups, principal)}
+    return {"run_group": await evidence_readable_group_ids(session, groups, principal)}
 
 
 async def _analysis_loader(

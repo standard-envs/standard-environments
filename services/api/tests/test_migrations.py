@@ -5918,7 +5918,7 @@ def test_review_rekey_refuses_saved_reviews_and_rebuilds_the_rest(
     migration instead of being deleted with them."""
     with temporary_migrated_database(database_url, purpose="review-rekey") as url:
         config = _alembic_config(url)
-        command.downgrade(config, "e4b7c2a91d36")
+        command.downgrade(config, "e4c7a2f19b63")
         engine = sa.create_engine(url.replace("+asyncpg", "+psycopg"))
         digest = "sha256:" + "a" * 64
         ids = {

@@ -24,6 +24,7 @@ import { ComparisonScope, useLeaderboardComparison } from "@/components/leaderbo
 import type { BenchmarkLeaderboardPage } from "@/data/custom-benchmark-leaderboard";
 import { configurationName, type MetricsReport } from "@/data/observability";
 import { AnalyzeIssues } from "@/components/analyze-issues";
+import { ComparisonVerdicts } from "@/components/measured-verdicts";
 import { useIdentity } from "@/lib/identity";
 import { AnalysisDeleteMenu } from "./analysis-delete";
 import { displayModelName } from "@/lib/self-hosted";
@@ -708,6 +709,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
       {comparison.error ? <p role="alert">{comparison.error.message}</p> : null}
       <p className="text-xs text-muted">This saved comparison keeps its original source reports and baseline. Selection changes above do not alter it.</p>
     </div> : null}
+    {workspace === "analysis" ? <ComparisonVerdicts groupIds={chosen.flatMap((c) => c.target?.kind === "run_group" ? [c.target.groupId] : [])} /> : null}
     {workspace === "analysis" && savedComparisons.length ? <details><summary>Saved comparisons ({savedComparisons.length})</summary><ul>{savedComparisons.map((a) => <li key={a.analysisId} className="flex flex-wrap items-center gap-2"><Link className="text-accent underline" href={`/benchmarks/analyses/${a.analysisId}`}>{new Date(a.createdAt).toLocaleString()} · {a.status} · {a.analysisId.slice(0, 8)}</Link><AnalysisDeleteMenu analysis={a} onDeleted={dismissDeletedComparison} /></li>)}</ul></details> : null}
     {options.data?.refusal ? <p className="text-sm text-muted">Analysis launch: {options.data.refusal.replaceAll("_", " ")}. Existing reports remain readable.</p> : null}
     {custom || boardWorkspace ? group.settings : null}

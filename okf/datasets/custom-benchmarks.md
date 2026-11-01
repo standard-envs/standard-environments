@@ -812,7 +812,7 @@ the chat inline with their loading or retry state; task-based conversation creat
 instead of freezing an unresolved empty member list. Oversized run evidence stays
 staged in a pre-create picker until an explicit selection fits the published limits.
 The workspace stays mounted when switching tabs, preserving the
-conversation; `?view=qa` opens it directly for admins and falls back to Tasks for other users. On this tab the page masthead shrinks to one line
+conversation; `?view=qa` opens it directly for admins and falls back to Tasks for other users, and `&issue=<id>` opens it on [a refinement of that issue](../architectures/task-qa.md), which the page drops from the URL once the conversation exists or the admin cancels. On this tab the page masthead shrinks to one line
 and the collapsed details band shares the tab strip's right end, so the conversation keeps
 the page's height. Selected prompt proposals require
 exact-diff approval; comparisons use the existing launcher with fixed model and

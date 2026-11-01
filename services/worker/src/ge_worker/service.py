@@ -79,6 +79,7 @@ from ge_api.db.tables import (
 from ge_api.db.tables.task_qa import TaskQaSession
 from ge_api.plugins.registry import lifecycle_for
 from ge_api.services.campaign_reconcile import reconcile_campaigns
+from ge_api.services.comparison_verdicts import reconcile_comparisons
 from ge_api.services.completed_rounds import register_completed_rounds
 from ge_api.services.credentials import (
     CredentialForbidden,
@@ -6241,9 +6242,12 @@ class JobService:
             return await register_completed_rounds(session)
 
     async def reconcile_campaigns(self) -> int:
-        """Repair campaign cells a commit missed and publish the finished ones."""
+        """Repair campaign cells a commit missed, publish the finished ones, and measure
+        comparisons a drain missed; returns the campaigns published."""
         async with self._sessionmaker() as session:
-            return await reconcile_campaigns(session)
+            published = await reconcile_campaigns(session)
+            await reconcile_comparisons(session)
+            return published
 
     async def recover_image_build_progress(self) -> int:
         if IMAGE_BUILD_KIND not in self._settings.kinds:

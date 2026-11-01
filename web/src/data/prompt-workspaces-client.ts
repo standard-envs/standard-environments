@@ -74,6 +74,7 @@ const outcomeWireSchema = z.object({
 const overlaysWireSchema = z.object({
   committed_overlay_id: z.string().uuid().nullable(),
   edited_overlay_id: z.string().uuid().nullable(),
+  origin_issue_id: z.string().uuid().nullish(),
 });
 
 /** One prompt file of the repository, marked when the workspace holds an edit of it. */
@@ -204,6 +205,8 @@ export type InstructionsEdit =
 export interface PromptOverlays {
   readonly committedOverlayId: string | null;
   readonly editedOverlayId: string | null;
+  /** The issue the skill edits came from, when Refine applied them. */
+  readonly originIssueId: string | null;
 }
 
 /** A listing file from its wire shape. */
@@ -373,6 +376,7 @@ export async function buildPromptOverlays(benchmarkId: string): Promise<PromptOv
   return {
     committedOverlayId: wire.committed_overlay_id,
     editedOverlayId: wire.edited_overlay_id,
+    originIssueId: wire.origin_issue_id ?? null,
   };
 }
 

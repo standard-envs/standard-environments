@@ -485,8 +485,10 @@ class Run:
             f"- `{clean(item['id'])}` ({clean(item.get('where'))}; tasks"
             f" {clean(', '.join(map(str, item['tasks'])) or ra_common.WHOLE_RUN)}): "
             f"{clean(item.get('change', ''))} Expected: {clean(item.get('expect', ''))}"
+            f"{ra_common.measured_note(item)}"
             for item in ra_common.prior_run_suggestions(self.out)
         ]
+        lines += filter(None, [ra_common.measured_comparisons(self.out)])
         return "\n".join(lines) or "(none: no previous analysis was given, or it made no run suggestions)"
 
     def run_known(self) -> str:
@@ -495,6 +497,7 @@ class Run:
         lines = [
             f"- `{clean(item['id'])}` ({clean(item.get('state'))}, {clean(item.get('where'))}; tasks"
             f" {clean(', '.join(map(str, item['tasks'])) or ra_common.WHOLE_RUN)}): {clean(item.get('change', ''))}"
+            f"{ra_common.measured_note(item)}"
             for item in ra_common.prior_run_suggestions(self.out, ra_common.KNOWN_ISSUES)
         ]
         return "\n".join(lines) or "(none)"

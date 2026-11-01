@@ -82,10 +82,12 @@ export function CustomBenchmarkDetail({
   benchmarkId,
   initialView = "tasks",
   initialGroupId,
+  issueId,
 }: {
   benchmarkId: string;
   initialView?: View;
   initialGroupId?: string;
+  issueId?: string;
 }) {
   return (
     <CustomBenchmarkDetailView
@@ -93,6 +95,7 @@ export function CustomBenchmarkDetail({
       benchmarkId={benchmarkId}
       initialView={initialView}
       initialGroupId={initialGroupId}
+      issueId={issueId}
     />
   );
 }
@@ -102,10 +105,12 @@ function CustomBenchmarkDetailView({
   benchmarkId,
   initialView = "tasks",
   initialGroupId,
+  issueId,
 }: {
   benchmarkId: string;
   initialView?: View;
   initialGroupId?: string;
+  issueId?: string;
 }) {
   const { identity, capabilities } = useIdentity();
   const router = useRouter();
@@ -419,6 +424,12 @@ function CustomBenchmarkDetailView({
                 availableTasksPending={!members.data && members.isPending}
                 availableTasksError={!members.data ? members.error?.message : undefined}
                 onRetryAvailableTasks={() => void members.refetch()}
+                issueId={issueId}
+                onIssueLeft={() => {
+                  const url = new URL(window.location.href);
+                  url.searchParams.delete("issue");
+                  router.replace(`${url.pathname}${url.search}`, { scroll: false });
+                }}
               />
             </div>
           ) : null}

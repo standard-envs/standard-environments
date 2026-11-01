@@ -1291,8 +1291,8 @@ to drop. Each one's source is a data row, so the next harness is a row:
   (`IDENTITY_ARGUMENTS`: Claude Code `Skill.skill`, Antigravity `call_mcp_tool.ServerName`,
   Grok Build's `use_tool.tool_name` and Hermes's `tool_call.name`, each read through
   its MCP naming),
-  from a harness's MCP tool names (`MCP_TOOL_NAMES`: `mcp__server__tool`, Goose,
-  Grok Build and Cline `server__tool`), or from a shell line that prints
+  from a harness's MCP tool names (`MCP_TOOL_NAMES`: Claude Code, Hermes and Codex
+  `mcp__server__tool`, Goose, Grok Build and Cline `server__tool`), or from a shell line that prints
   `skills/<name>/SKILL.md` or Codex's `skills/.system/<name>/SKILL.md` (a read-class line such as `cat` or `head`, or a print-only
   `sed -n`; listing, searching, writing, staging or moving the file is not a load). Skill metrics stay unknown for a harness that is
   neither a skill dispatcher's nor in `SHELL_SKILL_HARNESSES` (Codex). A model-written
@@ -1323,8 +1323,17 @@ to drop. Each one's source is a data row, so the next harness is a row:
   trajectory's `agent.model_name`. `truncated_turns` and `models_used` are complete
   only when every turn recorded a stop reason or a model.
 
-No other argument text is kept. Codex and OpenCode MCP calls stay unattributed: Codex's
-tool names carry no server, and OpenCode joins server and tool with a single `_`.
+MCP tool names are matched on the same unpacked calls as tool mix (`_entries`), so the
+`tools.mcp__server__tool(...)` calls Codex makes inside an `exec` script count. Before
+`EXTRACTOR_VERSION` 7 (2026-11-01) only top-level names were read, so every Codex trial
+stored no MCP servers (trial 43437e1f called 4 servers from its scripts and stored none).
+Codex has a `CODE_MODE_MCP` row: its MCP servers are known only for a trace that ran
+`exec`, since an older Codex trace calls MCP tools top-level under bare names (a sampled
+2026-10 trial's `clock__curr_time`) that name no server. Its `mcp_calls` stays unknown
+even then: a script's counts are call sites, and 74 of 200 sampled scripts that call an
+MCP tool also loop (`files.map(...)` runs one call site once per file). Its
+`mcp_servers_used` is reported. No other argument text is kept. OpenCode MCP calls stay unattributed: OpenCode joins
+server and tool with a single `_`.
 In a sample of 8 prod traces per harness, Codex recorded no tool failure (all 4,899
 calls had status `completed`), Grok Build had no per-turn tokens or timestamps, and no
 harness filled `agent.tool_definitions`. The

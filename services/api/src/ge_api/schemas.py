@@ -50,6 +50,7 @@ from ge_api.analysis_targets import (
     AnalysisStatus,
     AnalysisTarget,
     IssueState,
+    MeasuredVerdict,
     PluginLaunch,
 )
 from ge_api.custom_benchmark_limits import (
@@ -1377,6 +1378,16 @@ class CampaignComparisonRead(BaseModel):
     outside_trials: int
 
 
+class ComparisonOriginRequest(BaseModel):
+    """What a comparison sets out to test: the report its launch came from, and the
+    issue its measured verdict moves."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    analysis_id: UUID | None = None
+    issue_id: UUID | None = None
+
+
 class RunGroupComparisonSubmitRequest(BaseModel):
     """Create every sibling group of one harness-version comparison, all or none."""
 
@@ -1384,6 +1395,7 @@ class RunGroupComparisonSubmitRequest(BaseModel):
 
     #: Exactly one task source: a canonical publication or a custom benchmark.
     qa_proposal_id: UUID | None = None
+    origin: ComparisonOriginRequest | None = None
     dataset_id: UUID | None = None
     custom_benchmark_id: UUID | None = None
     selection: RunGroupAllSelection | RunGroupSubsetSelection
@@ -4880,6 +4892,27 @@ class IssueVerdictRead(BaseModel):
     at: datetime | None
 
 
+class ComparisonVerdictRead(BaseModel):
+    """One sibling's measured verdict on one measure, against the comparison's first
+    group; a too-few-tasks row carries no numbers."""
+
+    comparison_id: UUID
+    group_id: UUID
+    baseline_group_id: UUID
+    measure: str
+    label: str
+    verdict: MeasuredVerdict
+    tasks: int
+    delta: float | None
+    ci_low: float | None
+    ci_high: float | None
+    mde: float | None
+    wins: int | None
+    losses: int | None
+    p_holm: float | None
+    computed_at: datetime
+
+
 class ImprovementIssueRead(BaseModel):
     """A durable issue with the verdicts its reader may read, oldest first."""
 
@@ -4898,6 +4931,7 @@ class ImprovementIssueRead(BaseModel):
     dismissed_at: datetime | None
     may_dismiss: bool
     verdicts: list[IssueVerdictRead]
+    measured: list[ComparisonVerdictRead] = Field(default_factory=list)
 
 
 class IssueDismissal(BaseModel):

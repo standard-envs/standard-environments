@@ -228,8 +228,8 @@ it("tells apart run groups that differ only by provider", async () => {
   serve({ board: { ...stored, configurations: [A, twin] } });
   mount([row(A), row(twin)]);
   const lineup = await screen.findByRole("region", { name: "Lineup" });
-  expect(lineup.textContent).toContain(`${labelFor(A)} · ${A.harness} · ${A.provider}`);
-  expect(lineup.textContent).toContain(`${labelFor(A)} · ${A.harness} · azure`);
+  expect(lineup.textContent).toContain(`${labelFor(A)} · ${A.provider}×`);
+  expect(lineup.textContent).toContain(`${labelFor(A)} · azure×`);
 });
 
 it("stops adding at the lineup limit", async () => {

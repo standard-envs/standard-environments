@@ -312,6 +312,84 @@ def test_the_do_not_raise_list_reaches_the_briefs_as_clean_lines_on_the_right_ta
     assert f"- {line}" in brief
 
 
+def _measured(**fields):
+    """A measured verdict as the app stages it."""
+    return {
+        "label": "Mean reward",
+        "verdict": "improved",
+        "tasks": 12,
+        "delta": 0.125,
+        "ci_low": 0.03,
+        "ci_high": 0.21,
+        "mde": 0.06,
+        **fields,
+    }
+
+
+def test_a_no_change_verdict_keeps_its_numbers():
+    """The brief says to explain the number, and "no change" is the commonest one."""
+    row = _measured(verdict="no_change", delta=0.02, ci_low=-0.1, ci_high=0.14, mde=0.12)
+
+    assert ra_common.measured_note({"measured": [row]}) == (
+        " Measured by the app: Mean reward: no detectable change over 12 tasks,"
+        " difference 0.020 (-0.100 to 0.140), smallest detectable gap 0.120."
+    )
+
+
+def test_measured_verdicts_of_several_runs_name_their_run():
+    """Two siblings' lines would otherwise read as one result stated twice."""
+    note = ra_common.measured_note(
+        {"measured": [_measured(group_id="aaaaaaaa-1"), _measured(group_id="bbbbbbbb-2", delta=-0.1)]}
+    )
+
+    assert "(run aaaaaaaa)" in note
+    assert "(run bbbbbbbb)" in note
+    assert "(run" not in ra_common.measured_note({"measured": [_measured(group_id="aaaaaaaa-1")]})
+
+
+def test_a_measured_verdict_reaches_the_master_brief_beside_its_issue(analyzed, out, tmp_path):
+    """The analyst explains the app's number, and a crafted label cannot open a heading."""
+    issue = {
+        "id": "issue:1",
+        "task": ra_common.WHOLE_RUN,
+        "tasks": [],
+        "state": "resolved",
+        "measured": [_measured(), _measured(label="Cost\n# New brief", verdict="no_change", delta=None)],
+        **AGENT_CHANGE,
+    }
+    source = tmp_path / "earlier.json"
+    source.write_text(json.dumps({"schema": 1, "suggestions": [], "verdicts": [], "known_issues": [issue]}))
+    assert ra_previous.main(["--file", str(source), "--out", str(out), "--json"]) == 0
+
+    listed = ra_report.Run(out).run_known()
+
+    assert "Mean reward improved by 0.125 (0.030 to 0.210) over 12 tasks" in listed
+    assert "Cost New brief: no detectable change over 12 tasks" in listed
+    assert "\n" not in listed and "#" not in listed
+
+
+def test_a_measured_comparison_of_the_previous_report_reaches_the_master_brief(analyzed, out, tmp_path):
+    """A launch from a report names no one issue, so its verdicts stand with that report's suggestions."""
+    source = tmp_path / "earlier.json"
+    source.write_text(
+        json.dumps(
+            {"schema": 1, "suggestions": [], "verdicts": [], "measured": [_measured(verdict="regressed", delta=-0.2)]}
+        )
+    )
+    assert ra_previous.main(["--file", str(source), "--out", str(out), "--json"]) == 0
+
+    assert "Mean reward regressed by -0.200" in ra_report.Run(out).run_prior()
+
+
+def test_too_few_tasks_says_so_with_no_numbers(tmp_path):
+    """A verdict with too few shared tasks has nothing to explain but that."""
+    row = _measured(verdict="too_few", tasks=1, delta=None, ci_low=None, ci_high=None)
+
+    assert (
+        ra_common.measured_note({"measured": [row]}) == " Measured by the app: Mean reward: too few shared tasks (1)."
+    )
+
+
 def test_a_miss_whose_cause_is_not_a_string_marks_the_task_invalid_instead_of_crashing(api, out):
     """Review (2026-10-15): a list cause raised TypeError inside check_all and stopped the whole check."""
     index = fetch(out, EARLY)
