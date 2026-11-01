@@ -17,3 +17,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: named because custom-benchmarks.md changed. Searched both for Manage model groups, Model group rules, Create model group, Edit shared tasks and the grouping toggle: no statement describes the model-group setup UI. Not re-read in full."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/model-groups-design"
+  at: "2026-11-01T14:39:51Z"
+  kind: reread
+  status: pass
+  method: "Review fix (2026-11-01): re-read the panel's open-state sentence against ModelGroupManager's default (no group, or settings.unavailable) and the new unavailable-tasks test. Other sections were not re-read."
+  details: "The panel also opens by default while the saved tasks are unavailable."

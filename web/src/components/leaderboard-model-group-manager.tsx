@@ -14,11 +14,12 @@ function harnessSummary(group: ModelGroup): string {
   return Object.entries(group.harness_versions).map(/** Summarize the saved allowed versions for this harness. */ ([name, versions]) => `${name}: ${versions.join(", ")}`).join(" · ");
 }
 
-/** Hold setup, task selection and group rules behind one explicit control; open by default only while no group exists. */
+/** Hold setup, task selection and group rules behind one explicit control; open by default
+ *  only while no group exists or the saved tasks are unavailable and need replacing. */
 export function ModelGroupManager({ settings, writable, editorOpen, children, onCreate, onEditTasks, onEditGroup, onDuplicate }: Props) {
   const panelId = useId();
   const [chosen, setChosen] = useState<boolean>();
-  const open = editorOpen || (chosen ?? settings.groups.length === 0);
+  const open = editorOpen || (chosen ?? (settings.groups.length === 0 || settings.unavailable));
   const taskCount = isNewModelGroupSettings(settings) ? settings.tasks.length : settings.task_ids.length;
   return <div className="space-y-3">
     <button type="button" aria-expanded={open} aria-controls={panelId} disabled={editorOpen} onClick={/** Show or hide the management panel. */ () => setChosen(!open)} className={`${SECONDARY} gap-2`}>

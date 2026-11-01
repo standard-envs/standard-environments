@@ -141,6 +141,13 @@ it("opens the management panel by default when the setup has no group yet", /** 
   expect(screen.getByRole("button", { name: /Manage model groups/ })).toHaveAttribute("aria-expanded", "true");
 });
 
+it("opens the management panel by default when saved tasks are unavailable", /** Show the Edit shared tasks control the unavailable-tasks alert points to. */ async () => {
+  modelUrl(); mount(/** Return a saved setup whose tasks are no longer visible. */ (url) => url.includes("/settings") ? settings({ unavailable: true }) : page());
+  expect(await screen.findByText(/includes unavailable tasks/)).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: /Manage model groups/ })).toHaveAttribute("aria-expanded", "true");
+  expect(screen.getByRole("button", { name: "Edit shared tasks" })).toBeInTheDocument();
+});
+
 it("captures all current task families and explicit versions on the first setup save", /** Freeze the first setup's current task and version choices. */ async () => {
   modelUrl();
   const { fetch } = mount(/** Return settings and evidence for this scenario. */ (url, init) => url.includes("/settings") ? settings(init?.method === "PUT" ? {} : { groups: [], task_ids: [] }) : page({ items: [], total: 0 }));
