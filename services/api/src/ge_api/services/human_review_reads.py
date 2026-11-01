@@ -222,6 +222,8 @@ async def export_human_review(
                         dimension=reward.dimension,
                         value=reward.value,
                         status=str(reward.status),
+                        error=reward.error,
+                        attempts=reward.attempts,
                         kind=reward.kind,
                     )
                     for reward in rewards

@@ -123,7 +123,7 @@ def test_asset_references_cannot_escape_root(tmp_path, reference):
 
 
 def test_nested_svg_assets_cannot_recurse_into_image_references(tmp_path):
-    """SVG scratch output shares its local cap and cannot open nested image assets."""
+    """SVG scratch output cannot open nested image assets."""
     trial = tmp_path / "trial"
     svg = (
         b'<svg><svg><title>Nested</title><image href="missing.svg"/>'

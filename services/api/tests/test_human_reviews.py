@@ -282,6 +282,45 @@ async def test_a_purged_run_closes_the_review_for_operators_too(
         assert response.status_code == 404, response.text
 
 
+async def test_an_export_keeps_why_a_machine_measure_failed(
+    client, session, users, monkeypatch, bundle_storage, api_app
+):
+    """A failed dimension exports the message and attempts the rewards route returns."""
+    _, group_id, task_id, _ = await _cohort(
+        client, session, users, monkeypatch, bundle_storage, api_app
+    )
+    for trial_id in await session.scalars(sa.select(Trial.trial_id)):
+        session.add(
+            TrialReward(
+                trial_id=trial_id,
+                dimension="reward",
+                value=None,
+                status="errored",
+                error="grader timed out",
+                kind="agent_failed",
+            )
+        )
+    await session.commit()
+    path, opened = await _open(client, group_id, task_id)
+    saved = await client.put(
+        path + "/decision",
+        json=dict(
+            presentation_id=opened["presentation_id"],
+            expected_revision=0,
+            idempotency_key="skip",
+            outcome="skip",
+        ),
+        headers=as_user(OWNER),
+    )
+    assert saved.status_code == 200, saved.text
+    exported = (await client.get(path + "/export", headers=as_user(OWNER))).json()
+    assert all(
+        row["dimensions"][0]["error"] == "grader timed out"
+        and row["dimensions"][0]["attempts"] is None
+        for row in exported["machine_measures"]
+    )
+
+
 async def test_opening_never_prepares_in_the_api(
     client, session, users, monkeypatch, bundle_storage, api_app
 ):

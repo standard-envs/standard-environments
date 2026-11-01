@@ -118,7 +118,8 @@ reload refreshes readiness without reopening the dialog. A pending export does n
 download after the reader closes.
 
 An export carries every saved revision, the frozen identities, the contract and each
-sample's raw reward dimensions with the selected dimension's value.
+sample's raw reward dimensions with the selected dimension's value. A failed dimension
+keeps its error and attempts, the same fields the trial rewards route returns.
 
 ## Access
 
