@@ -327,6 +327,10 @@ def unit_section(run: ra_report.Run, unit_id: str) -> str:
                 f" {ra_common.one_line(item.get('change'))}"
                 f" Expected: {ra_common.one_line(item.get('expect'))}"
             )
+    settled = ra_common.do_not_raise(run.out, [run.index["tasks"][t]["name"] for t in unit["task_ids"]])
+    if settled:
+        lines.append("- already raised or dismissed; suggest one of these again only with new evidence:")
+        lines += [f"  - {line}" for line in settled]
     return "\n".join(lines)
 
 

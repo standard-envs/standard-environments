@@ -1,7 +1,7 @@
 # An in-app plugin: the app reads this file (ge_core.run_plugins) and ships `src/`.
 name = "run-analysis"
 title = "Run analysis"
-version = "0.11.0"
+version = "0.12.0"
 description = "Explain why tasks in a run passed or failed: a report per task, per capability group and for the whole run, with a typed failure cause per attempt."
 # Which analysis targets the plugin reads: a leaderboard round, a run group, or chosen jobs.
 targets = ["round", "run_group", "jobs", "comparison"]
@@ -28,7 +28,7 @@ omit_suffixes_from = "src/config/fetch-rules.toml"
 folder = "analysis"
 # Left in the container: the run files the plugin downloaded into its folder.
 exclude = ["raw"]
-files = ["SUMMARY.md", "results.csv", "ledger.tsv", "run.json", "recommendations.json", "metrics.json"]
+files = ["SUMMARY.md", "results.csv", "ledger.tsv", "run.json", "recommendations.json", "findings.json", "metrics.json"]
 dirs = ["sections"]
 # Unfinished pages the final check never read, as `ra_publish` leaves them out.
 omit_prefixes = ["draft-"]
@@ -40,6 +40,13 @@ omit_prefixes = ["draft-"]
 input_integrity = { target = "comparison", path = "comparison.json", max_bytes = 33554432, environment_variable = "GE_COMPARISON_SNAPSHOT_SHA256" }
 prepare_check = ["python3", "-E", "-s", "{skill_dir}/scripts/ra_restore.py", "--order", "{order}", "--inputs", "{inputs}", "--out", "{out}"]
 check = ["python3", "-E", "-s", "{skill_dir}/scripts/ra_report.py", "finish", "--out", "{out}", "--partial"]
+
+[findings]
+# The report files the app keeps as rows after filing: one attempt per csv line, the misses,
+# and the suggestions and verdicts that become issues. Another analyst declares its own.
+attempts = "results.csv"
+misses = "findings.json"
+suggestions = "recommendations.json"
 
 [instruction]
 # What the agent is told; {skill}, {skill_dir}, {inputs}, {out}, {model} and {target} are

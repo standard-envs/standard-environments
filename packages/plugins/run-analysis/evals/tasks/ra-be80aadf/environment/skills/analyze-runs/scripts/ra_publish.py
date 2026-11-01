@@ -30,7 +30,15 @@ from ra_common import (
 from ra_fetch import TIMEOUT_SECONDS, credentials
 
 #: What a published report holds; everything else in the folder stays on this machine.
-REPORT_FILES = ("SUMMARY.md", "results.csv", "ledger.tsv", INDEX_NAME, RECOMMENDATIONS_NAME, "metrics.json")
+REPORT_FILES = (
+    "SUMMARY.md",
+    "results.csv",
+    "ledger.tsv",
+    "findings.json",
+    INDEX_NAME,
+    RECOMMENDATIONS_NAME,
+    "metrics.json",
+)
 REPORT_DIRS = ("sections",)
 PACK_NAME = "report.tar.gz"
 

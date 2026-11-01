@@ -11,7 +11,7 @@ import re
 import sys
 import tempfile
 import tomllib
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any, NamedTuple, cast
 
@@ -246,8 +246,30 @@ def page_name(index: dict[str, Any], unit: dict[str, Any]) -> str:
 
 
 def prior_run_suggestions(out: Path) -> list[dict[str, Any]]:
-    """The previous analysis's run suggestions, the ones that name their `tasks`."""
-    return [item for item in _previous_suggestions(out) if isinstance(item.get("tasks"), list)]
+    """The earlier run suggestions this run can judge: those on the whole run, which name no
+    tasks, and those naming one of its tasks; a benchmark's other issues wait for their tasks."""
+    names = {task["name"] for task in load_index(out)["tasks"].values()}
+    return [
+        item
+        for item in _previous_suggestions(out)
+        if isinstance(item.get("tasks"), list) and (not item["tasks"] or names.intersection(map(str, item["tasks"])))
+    ]
+
+
+def do_not_raise(out: Path, names: Iterable[str] | None = None) -> list[str]:
+    """What the app says not to raise again, one clean line each, with why: all of it, or with
+    *names* those on one of those tasks or on the whole run."""
+    path = out / PREVIOUS_DIR / RECOMMENDATIONS_NAME
+    if not path.is_file():
+        return []
+    found = json.loads(path.read_text(encoding="utf-8")).get("do_not_raise", [])
+    wanted = None if names is None else set(names)
+    return [
+        f"{one_line(item.get('where'))}: {one_line(item.get('change'))} Why not: {one_line(item.get('reason'))}"
+        for item in found
+        if isinstance(item, dict)
+        and (wanted is None or not item.get("tasks") or wanted.intersection(map(str, item["tasks"])))
+    ]
 
 
 def configuration_folder(execution: dict[str, Any]) -> str:
