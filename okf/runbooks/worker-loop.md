@@ -284,10 +284,13 @@ shipped manifests through the bucket and extracts nothing, so a remote lane keep
 nothing on the worker host and the bucket is the record
 (`test_a_batch_jobs_ingest_writes_nothing_to_disk`). At the end of `finish`, the
 workflow's last step and after its route release and retry commits (2026-10-17),
-`_save_trial_metrics` saves each finished harbor-run trial's trace-metric projection
-through `save_trial_metrics` in its own session, reading the shipped output as the API
-does; a failure is logged, never holds the ack or cleanup, and leaves the first Analyze
-view to extract it. A local lane's
+`_save_trial_copies` saves each finished harbor-run trial's trace-metric projection
+through `save_trial_metrics` and its trial records through `save_trial_records` in one
+session, reading the shipped output as the API does; a failure is logged, never holds
+the ack or cleanup, and leaves the first Analyze view or Task QA read to use the files.
+`job_finish` runs under the long step timeout, so its heartbeat, not a ten-minute limit,
+ends an attempt; a retry skips trials already current and restarts the one in progress.
+A local lane's
 `_ship_local_output` (ticket 457) uploads `LocalHarborRunner.job_dir`,
 `<work_dir>/<job>` (`jobs/<job>` beside `harbor.log`, laid out like a batch phase
 tree so the same readers serve it), to `default_storage` through
@@ -1253,7 +1256,12 @@ the listing is a data gap and does not change the exit code. The control worker 
 runs one `refresh_stale_metrics` pass per start, re-reading every saved trace that is
 stale or from an older `EXTRACTOR_VERSION` (`stored_only`; a trace that never saved is
 left to cold reads and the backfill CLI) through the same saver `trace-metrics-backfill`
-uses (8 at a time); each rewrite's commit projects its own lineage.
+uses (8 at a time); each rewrite's commit projects its own lineage. It also runs one
+`refresh_stale_records` pass per start, finishing trial record copies left unfinished and
+redoing those a regrade or a new `RECORD_VERSION` or `SCRUB_VERSION` moved past (`stored_only`;
+a trial never copied waits for `trial-records-backfill`), 2 at a time (`COPY_CONCURRENCY`).
+A deploy that bumps either version re-copies every recorded trial on the next start, and
+readers use the files until each copy is done.
 The migration widens the `trials` UPDATE trigger to watch `agent_name` and
 `artifacts_digest`, and the `job_submissions` one to watch `output_dir`, since tool
 classes and a trace's revision read them. Every `trials` trigger also queues each family

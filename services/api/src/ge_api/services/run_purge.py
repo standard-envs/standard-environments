@@ -28,6 +28,7 @@ from ge_api.db.tables import (
     Trial,
     TrialCriterionResult,
     TrialMetricProjection,
+    TrialRecord,
     TrialReward,
 )
 from ge_api.services.display_purge import delete_job_displays
@@ -471,12 +472,14 @@ async def _purge_one_job(
             job_id, job.environment, False, bucket_deleted, freed, "local", str(failed)
         )
 
+    trial_ids = sa.select(Trial.trial_id).where(Trial.job_id == job_id)
     await session.execute(
         sa.delete(TrialMetricProjection).where(
-            TrialMetricProjection.trial_id.in_(
-                sa.select(Trial.trial_id).where(Trial.job_id == job_id)
-            )
+            TrialMetricProjection.trial_id.in_(trial_ids)
         )
+    )
+    await session.execute(
+        sa.delete(TrialRecord).where(TrialRecord.trial_id.in_(trial_ids))
     )
     await delete_job_displays(session, job_id)
     job.purged_at = datetime.now(UTC)

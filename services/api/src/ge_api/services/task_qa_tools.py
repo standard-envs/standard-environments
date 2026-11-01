@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections.abc import Awaitable, Callable
 from dataclasses import asdict, dataclass
 from typing import Any
 from urllib.parse import quote
@@ -14,7 +15,7 @@ from fastapi import HTTPException
 from fastapi.encoders import jsonable_encoder
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import Analysis, JobSubmission, Trial
+from ge_api.db.tables import Analysis, JobSubmission, Trial, TrialRecordFile
 from ge_api.db.tables.task_qa import TaskQaSession, TaskQaTurn
 from ge_api.plugin_inputs import RunReads
 from ge_api.services.analyses import (
@@ -53,6 +54,14 @@ from ge_api.services.trial_artifacts import (
     resolve_trial_artifacts,
 )
 from ge_api.services.trial_projection import load_trial_detail
+from ge_api.services.trial_records import (
+    SEARCH_LEAD_CHARS,
+    TEXT_WINDOW_CHARS,
+    recorded_file,
+    recorded_outline,
+    recorded_steps,
+    recorded_window,
+)
 from ge_api.services.visibility import trial_visible_to
 from ge_core.conversation_tools import OPERATIONS
 from ge_core.ports.identity import Principal
@@ -451,8 +460,8 @@ class QaTools:
         )
         return self.text_window(value.content, args, source)
 
-    async def _trial(self, args: dict[str, Any]) -> Any:
-        """Authorize retained artifacts independently of their indexed score rows."""
+    async def _selected_trial(self, args: dict[str, Any]) -> UUID:
+        """The trial this turn may read, refused if it is outside the selection."""
         trial_id = UUID(args["trial_id"])
         trial = await self.db.get(Trial, trial_id)
         selected = self.turn.context.get("trial_ids")
@@ -462,6 +471,11 @@ class QaTools:
             or (selected is not None and str(trial_id) not in selected)
         ):
             raise HTTPException(404, "Trial is outside this turn's selection")
+        return trial_id
+
+    async def _trial(self, args: dict[str, Any]) -> Any:
+        """Authorize retained artifacts independently of their indexed score rows."""
+        trial_id = await self._selected_trial(args)
         resolved = await resolve_trial_artifacts(
             self.db,
             self.principal,
@@ -486,84 +500,90 @@ class QaTools:
         """The exact served bytes of one authorized file, with their source identity."""
         resolved = await self._trial(args)
         raw = await asyncio.to_thread(_download, resolved, args["path"])
-        return raw, {
-            "trial_id": str(args["trial_id"]),
-            "path": args["path"],
-            "digest": digest(raw),
-            "bytes": len(raw),
-            "url": f"/trials/{args['trial_id']}?file={quote(args['path'], safe='')}",
-        }
+        return raw, _file_source(args, digest(raw), len(raw))
+
+    async def _recorded(
+        self, args: dict[str, Any]
+    ) -> tuple[TrialRecordFile, dict[str, Any]] | None:
+        """One file's current row and citation, with no storage read; None sends the
+        reader to the file, as for a file that reads as another kind than it records."""
+        trial_id = await self._selected_trial(args)
+        file = await recorded_file(self.db, self.principal, trial_id, args["path"])
+        if file is None or (file.kind == "trajectory") != _names_trajectory(
+            args["path"]
+        ):
+            return None
+        return file, _file_source(args, file.digest, file.size_bytes)
 
     async def trial_outline(self, args: dict[str, Any]) -> Any:
         """List a trajectory's steps with no text, so a chat can pick what to read."""
+        offset = max(0, int(args.get("offset", 0)))
+        recorded = await self._recorded(args)
+        if recorded is not None and recorded[0].kind == "trajectory":
+            file, source = recorded
+            rows = await recorded_outline(self.db, file, offset, PAGE_SIZE)
+            return await self._outline(
+                file.details or {}, rows, file.step_count or 0, offset, source
+            )
         raw, source = await self._retained_file(args)
         trajectory, problem = await asyncio.to_thread(_trajectory, raw)
         if trajectory is None:
             return {"source": await self.cite(source), "unavailable": problem}
-        offset = max(0, int(args.get("offset", 0)))
         rows = await asyncio.to_thread(step_outline, trajectory, offset, PAGE_SIZE)
-        total = len(trajectory["steps"])
-        source["session_id"] = trajectory.get("session_id")
+        return await self._outline(
+            trajectory, rows, len(trajectory["steps"]), offset, source
+        )
+
+    async def _outline(
+        self,
+        document: dict[str, Any],
+        rows: list[dict[str, Any]],
+        total: int,
+        offset: int,
+        source: dict[str, Any],
+    ) -> dict[str, Any]:
+        """One outline page, the same whether rows or a file produced it."""
+        source["session_id"] = document.get("session_id")
         source["step_ids"] = [row["step_id"] for row in rows]
         return {
             "source": await self.cite(source),
-            "agent": trajectory.get("agent"),
-            "final_metrics": trajectory.get("final_metrics"),
+            "agent": document.get("agent"),
+            "final_metrics": document.get("final_metrics"),
             "steps": rows,
             "steps_total": total,
             "next_offset": offset + PAGE_SIZE if total > offset + PAGE_SIZE else None,
         }
 
     async def trial_file(self, args: dict[str, Any]) -> Any:
-        """Read bounded evidence, hashing the exact served bytes before
-        selecting steps."""
+        """Read bounded evidence from a file's rows, or from the file, hashing the
+        exact served bytes before selecting steps."""
+        recorded = await self._recorded(args)
+        if recorded is not None:
+            file, source = recorded
+            if file.kind != "trajectory":
+                window = await recorded_window(self.db, file, args)
+                return {"source": await self.cite(source), **window}
+
+            async def stored(start: int, limit: int) -> list[dict[str, Any]]:
+                """A page of the steps' bodies."""
+                rows = await recorded_steps(self.db, file, start, limit)
+                return [row.body for row in rows]
+
+            return await self._steps(
+                args, file.details or {}, file.step_count or 0, stored, source
+            )
         raw, source = await self._retained_file(args)
-        if "trajectory" in args["path"] and args["path"].endswith(".json"):
+        if _names_trajectory(args["path"]):
             trajectory, problem = await asyncio.to_thread(_trajectory, raw)
             if trajectory is None:
                 return {"source": await self.cite(source), "unavailable": problem}
             steps = trajectory["steps"]
-            source["session_id"] = trajectory.get("session_id")
-            if "step_index" in args:
-                index = int(args["step_index"])
-                if index < 0 or index >= len(steps):
-                    raise HTTPException(422, "Invalid trajectory step index")
-                source["step_ids"] = [steps[index].get("step_id")]
-                return self.text_window(
-                    json.dumps(steps[index]),
-                    {"offset": args.get("text_offset", 0)},
-                    await self.cite(source),
-                )
-            offset = max(0, int(args.get("offset", 0)))
-            selected: list[dict[str, Any]] = []
-            size = 0
-            for index, step in enumerate(steps[offset : offset + 20], offset):
-                text = json.dumps(step)
-                if size + len(text) > 48000:
-                    if not selected:
-                        selected.append(
-                            {
-                                "step_id": step.get("step_id"),
-                                "preview": text[:24000],
-                                "truncated": True,
-                                "read_full_with": {
-                                    "step_index": index,
-                                    "text_offset": 0,
-                                },
-                            }
-                        )
-                    break
-                selected.append(step)
-                size += len(text)
-            end = offset + len(selected)
-            source["step_ids"] = [step.get("step_id") for step in selected]
-            return {
-                "source": await self.cite(source),
-                "agent": trajectory.get("agent"),
-                "final_metrics": trajectory.get("final_metrics"),
-                "steps": selected,
-                "next_offset": end if len(steps) > end else None,
-            }
+
+            async def parsed(start: int, limit: int) -> list[dict[str, Any]]:
+                """A page of the parsed document's steps."""
+                return steps[start : start + limit]
+
+            return await self._steps(args, trajectory, len(steps), parsed, source)
         try:
             return self.text_window(raw.decode("utf-8"), args, await self.cite(source))
         except UnicodeDecodeError:
@@ -571,6 +591,58 @@ class QaTools:
                 "source": await self.cite(source),
                 "unavailable": "Binary artifact; use its original download.",
             }
+
+    async def _steps(
+        self,
+        args: dict[str, Any],
+        document: dict[str, Any],
+        total: int,
+        read: Callable[[int, int], Awaitable[list[dict[str, Any]]]],
+        source: dict[str, Any],
+    ) -> dict[str, Any]:
+        """One step's text window or a bounded page, whichever store *read* uses."""
+        source["session_id"] = document.get("session_id")
+        if "step_index" in args:
+            index = int(args["step_index"])
+            if index < 0 or index >= total:
+                raise HTTPException(422, "Invalid trajectory step index")
+            step = (await read(index, 1))[0]
+            source["step_ids"] = [step.get("step_id")]
+            return self.text_window(
+                json.dumps(step),
+                {"offset": args.get("text_offset", 0)},
+                await self.cite(source),
+            )
+        offset = max(0, int(args.get("offset", 0)))
+        selected: list[dict[str, Any]] = []
+        size = 0
+        for index, step in enumerate(await read(offset, 20), offset):
+            text = json.dumps(step)
+            if size + len(text) > 48000:
+                if not selected:
+                    selected.append(
+                        {
+                            "step_id": step.get("step_id"),
+                            "preview": text[:24000],
+                            "truncated": True,
+                            "read_full_with": {
+                                "step_index": index,
+                                "text_offset": 0,
+                            },
+                        }
+                    )
+                break
+            selected.append(step)
+            size += len(text)
+        end = offset + len(selected)
+        source["step_ids"] = [step.get("step_id") for step in selected]
+        return {
+            "source": await self.cite(source),
+            "agent": document.get("agent"),
+            "final_metrics": document.get("final_metrics"),
+            "steps": selected,
+            "next_offset": end if total > end else None,
+        }
 
     @staticmethod
     def text_window(
@@ -583,14 +655,30 @@ class QaTools:
             found = content.casefold().find(str(query).casefold(), offset)
             if found < 0:
                 return {"source": source, "matches": [], "content": ""}
-            offset = max(0, found - 1000)
-        end = offset + 24000
+            offset = max(0, found - SEARCH_LEAD_CHARS)
+        end = offset + TEXT_WINDOW_CHARS
         return {
             "source": source,
             "content": content[offset:end],
             "offset": offset,
             "next_offset": end if end < len(content) else None,
         }
+
+
+def _names_trajectory(path: str) -> bool:
+    """Whether a path is read as a trajectory rather than as text."""
+    return "trajectory" in path and path.endswith(".json")
+
+
+def _file_source(args: dict[str, Any], file_digest: str, size: int) -> dict[str, Any]:
+    """What a read of one retained file cites, the same from rows or from the file."""
+    return {
+        "trial_id": str(args["trial_id"]),
+        "path": args["path"],
+        "digest": file_digest,
+        "bytes": size,
+        "url": f"/trials/{args['trial_id']}?file={quote(args['path'], safe='')}",
+    }
 
 
 def _trajectory(raw: bytes) -> tuple[dict[str, Any] | None, str | None]:

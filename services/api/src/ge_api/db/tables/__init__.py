@@ -245,6 +245,12 @@ from ge_api.db.tables.tasks import (
     ValidityGateResult,
     ValidityGateRun,
 )
+from ge_api.db.tables.trial_records import (
+    TrialRecord,
+    TrialRecordFile,
+    TrialRecordText,
+    TrialStep,
+)
 from ge_api.db.tables.user_cli_models import UserCliModels
 
 __all__ = [
@@ -465,6 +471,10 @@ __all__ = [
     "TrialAnalysis",
     "TrialCriterionResult",
     "TrialMetricProjection",
+    "TrialRecord",
+    "TrialRecordFile",
+    "TrialRecordText",
+    "TrialStep",
     "TrialReward",
     "TrialTranscriptProjection",
     "HarnessRegistrySnapshot",

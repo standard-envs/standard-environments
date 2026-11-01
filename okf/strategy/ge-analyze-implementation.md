@@ -49,9 +49,17 @@ changed revisions. These are analysis means, not the leaderboard's selected-atte
 score. A repository benchmark can carry recommendations into manual prompt editing
 and subsequent analyses through `previous_analysis`.
 
+## Trial records (2026-11-01)
+
+A finished trial's trajectories, logs and grading output are rows too, so the loop reads evidence
+without opening storage: Task QA reads them first, and the file stays the source. "Where run files
+live" in [run submission](../architectures/run-submission.md) lists what records and how a copy
+becomes current. New runs copy at finish; history comes from `ge-ingest trial-records-backfill`, one
+saved group at a time.
+
 ## Findings and issues (2026-11-01)
 
-An analyst's conclusions are rows; traces, logs and reports stay in the content store. A plugin
+An analyst's conclusions are rows; reports stay in the content store. A plugin
 declares which report files hold them in a `[findings]` table, so another analyst needs no code:
 `attempts` (run-analysis: `results.csv`), `misses` (`findings.json`, written by `ra_report finish`
 from the blocks it already parses) and `suggestions` (`recommendations.json`).
