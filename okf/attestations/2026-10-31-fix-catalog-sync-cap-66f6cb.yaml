@@ -1,0 +1,12 @@
+- note: "okf/adrs/adr-0003-provider-neutral-model-gateway.md"
+  by: "claude/fix-catalog-sync-cap"
+  at: "2026-10-31T21:53:38Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because cheaperinference_catalog.py lost its size limits. Searched the body for cap, bounded, MiB, 8192, ceiling, too large, roster page and fails closed; its one fails-closed line is job validation of model name formats, unrelated. The rest of the ADR was not re-read."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/fix-catalog-sync-cap"
+  at: "2026-10-31T21:53:38Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because one threat-model row changed, the OpenRouter catalog fetch row. Searched the body for cheaperinference, catalog, OpenRouter, MiB and response body; its catalog hits are the grading-only catalog reader, not provider model lists. The rest of the note was not re-read."

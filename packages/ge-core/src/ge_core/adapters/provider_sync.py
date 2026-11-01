@@ -25,8 +25,6 @@ from ge_core.models.platform_gateway_providers import (
 
 __all__ = ["SyncResult", "sync_provider_catalog"]
 
-MAX_CATALOG_BYTES = 2 * 1024 * 1024
-
 
 def _static_registration(
     model_id: str, provider: ModelProvider, gateway: PlatformGatewayProvider
@@ -77,19 +75,15 @@ def _static_registration(
 async def _fetch_openai_shaped_catalog(
     *, gateway: PlatformGatewayProvider, api_key: str, http: httpx.AsyncClient
 ) -> list[str]:
-    body = bytearray()
-    async with http.stream(
-        "GET",
+    # No byte cap without a measured problem (owner rule, PR 1357): `gateway` is a
+    # registry row, so this reads a vendor host no user can point elsewhere.
+    response = await http.get(
         f"{gateway.api_base}{gateway.catalog_path}",
         headers={"Authorization": f"Bearer {api_key}"},
-    ) as response:
-        response.raise_for_status()
-        async for chunk in response.aiter_bytes():
-            body.extend(chunk)
-            if len(body) > MAX_CATALOG_BYTES:
-                raise ValueError(f"{gateway.id} catalog is too large")
+    )
+    response.raise_for_status()
     try:
-        payload: object = json.loads(body)
+        payload: object = json.loads(response.content)
     except (ValueError, UnicodeDecodeError, RecursionError):
         raise ValueError(f"{gateway.id} catalog is invalid") from None
     try:

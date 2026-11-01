@@ -254,9 +254,14 @@ conversion moves the exponent exactly (no division), so the bound sees every quo
 a quote too wide for the decimal context is refused as invalid.
 
 `sync_cheaperinference_catalog` (`ge_core/adapters/cheaperinference_sync.py`, run
-through the `infra/litellm/sync_cheaperinference.py` shim) validates the bounded
-provider catalog, upserts text chat models, and retires only stale rows tagged
-`ge_platform_provider=cheaperinference`. The API reads those tagged rows for
+through the `infra/litellm/sync_cheaperinference.py` shim) validates the provider
+catalog, upserts text chat models, and retires only stale rows tagged
+`ge_platform_provider=cheaperinference`. CheaperInference's sync and listing no
+longer refuse a catalog for its size: the 2 MiB, 200-model and 8192-row limits went
+on 2026-10-31. The job has no success after 2026-09-22. Its logs, kept 30 days, show
+the pinned image failing on prices past 18 fractional digits until 2026-10-24, because
+that image predates `bound_price` (0977a72d8), then on the 2 MiB cap. A parser fix
+reaches this job only when `catalog_sync_image` moves. The API reads those tagged rows for
 the gateway-proven roster; a provider-qualified model remains unambiguous at
 job admission and is forwarded through the same per-job virtual key. A catalog
 with no usable models fails before gateway writes so a transient empty response

@@ -624,8 +624,10 @@ Show details restores them, and Reset layout clears the height saved for this us
 benchmark. Task QA fills the remaining height, with room reserved for its composer.
 
 Both fork lists, a custom benchmark's members and the Forks table on `/tasks`, have a Benchmark
-column: the name of the published benchmark a fork's lineage leads to. `task_reads` derives it on
-each read as `source_benchmark`, and `GET /tasks/{id}` attaches the same. `attach_source_benchmark`
+column: the published benchmark a fork's lineage leads to. The column shows the part of its
+`org/name` after the slash, since one org can publish many benchmarks, and `benchmarkColumn` is the
+only place that cuts it. `task_reads` derives the full name on each read as `source_benchmark`,
+and `GET /tasks/{id}` attaches the same. `attach_source_benchmark`
 sends one recursive query per page, and none for a page with no fork. The query walks `forked_from_digest` past forks of forks to the
 nearest publication, and takes the newest when a task sits in several. Nothing is stored, so forks
 made before the column needed no backfill. A non-fork member, a fork with no published ancestor,

@@ -48,23 +48,14 @@ export function capabilityColumn<Row extends { task: CorpusTask }>(): TaskSetCol
   return { heading: "Capability", cell: (row) => row.task.category ?? DASH, cellClassName: CELL };
 }
 
-/** A benchmark's `org/name`, free to wrap after its slash, since many names have no hyphen to break at. */
-function BenchmarkName({ name }: { name: string }) {
-  const nameStart = name.indexOf("/") + 1;
-  return (
-    <>
-      <span>{name.slice(0, nameStart)}</span>
-      <wbr />
-      {name.slice(nameStart)}
-    </>
-  );
-}
-
-/** Benchmark column: the published benchmark a fork came from, for a custom benchmark's members and the Forks table. */
+/**
+ * Benchmark column: the benchmark a fork came from, for a custom benchmark's members and the Forks table.
+ * It shows the part of `org/name` after the slash, since one org can publish many benchmarks.
+ */
 export function benchmarkColumn<Row extends { task: CorpusTask }>(): TaskSetColumn<Row> {
   return {
     heading: "Benchmark",
-    cell: (row) => (row.task.sourceBenchmark ? <BenchmarkName name={row.task.sourceBenchmark} /> : DASH),
+    cell: (row) => row.task.sourceBenchmark?.split("/").pop() ?? DASH,
     cellClassName: CELL,
   };
 }

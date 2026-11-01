@@ -95,8 +95,13 @@ roster-side change -- once synced, `deepseek/<model>` rows appear in
 schema or route change. Only when
 neither source returns usable models does the row fall back to its one retained
 gateway-smoke model;
-operator registrations are sorted by qualified provider model id, take
-precedence over duplicate OpenRouter ids, and share the roster page limit.
+operator registrations are sorted by qualified provider model id and take
+precedence over duplicate OpenRouter ids. Every registration is embedded, followed
+by OpenRouter's own 200-row page. Only `GET /agents/openrouter/models` can reach a
+row the page omits, and the picker lists sources from embedded rows, so a source
+with no embedded row would vanish. Every other provider's own list is embedded whole
+(`_live_catalog`, `_SEARCHABLE_CATALOG_PROVIDERS`), so a provider row needs no search
+route to show all its models. `truncated` is set only when search reaches the rest.
 Malformed or incomplete LiteLLM price metadata is omitted without dropping an
 otherwise valid registered model.
 missing gateway lifecycle configuration, stale evidence, or a moved source

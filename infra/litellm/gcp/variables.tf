@@ -24,7 +24,7 @@ variable "litellm_image" {
 variable "catalog_sync_image" {
   description = "Digest-pinned image for the CheaperInference catalog Cloud Run Job."
   type        = string
-  default     = "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/catalog-sync@sha256:0de0e0c0c9f91248ac5327236c520a0848bddf04210a2b103ebce3568352da1a"
+  default     = "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/catalog-sync@sha256:44f271fb330d3e9bee843a67e8a9e072ba9e160eb6579a130b4e00c0df521e69"
   validation {
     condition     = can(regex("@sha256:[0-9a-f]{64}$", var.catalog_sync_image))
     error_message = "catalog_sync_image must be digest-pinned."

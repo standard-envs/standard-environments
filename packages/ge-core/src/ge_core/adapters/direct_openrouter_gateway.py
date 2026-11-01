@@ -61,7 +61,6 @@ from ge_core.ports.secrets import SecretNotFound, SecretStore
 
 logger = logging.getLogger(__name__)
 
-_MAX_BODY = 2 * 1024 * 1024
 # Rows a refresh may drop before it reads as drift and keeps the last good catalog.
 _DROP_FLOOR = 5
 _DROP_SHARE = 10
@@ -131,14 +130,10 @@ class HttpxCatalogTransport:
             request.extensions["sni_hostname"] = server_hostname
             response = await client.send(request, stream=True)
             try:
-                body = bytearray()
-                async for chunk in response.aiter_bytes():
-                    body.extend(chunk)
-                    if len(body) > _MAX_BODY:
-                        raise _Failure(CatalogUnavailableReason.RESPONSE_TOO_LARGE)
-                return HttpResponse(
-                    response.status_code, dict(response.headers), bytes(body)
-                )
+                # No byte cap without a measured problem (owner rule, PR 1357): this
+                # reads OpenRouter's own listing, 804 KB when measured.
+                body = await response.aread()
+                return HttpResponse(response.status_code, dict(response.headers), body)
             finally:
                 await response.aclose()
 
@@ -328,8 +323,6 @@ def _normalize(
 ) -> ModelCatalog:
     """Validate the body whole and each eligible row alone: a few bad rows are dropped
     and counted, while a bad body, a duplicate id or broad drift fails closed."""
-    if len(body) > _MAX_BODY:
-        raise _Failure(CatalogUnavailableReason.RESPONSE_TOO_LARGE)
     try:
         raw = json.loads(body, object_pairs_hook=_unique_object)
         _bounded(raw)
