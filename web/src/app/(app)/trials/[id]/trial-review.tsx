@@ -191,7 +191,7 @@ export function TrialReview({ trialId }: { trialId: string }) {
           <Chip
             tone="warn"
             title={verifier.data?.noAnswerCounts
-              ? "The agent worked but wrote no final answer; the verifier scored 0 without judging, and the 0 counts."
+              ? "The agent worked but wrote no final answer, so the verifier scored it 0 without judging."
               : "The agent produced no final output; the verifier scored 0 without judging."}
           >
             no answer

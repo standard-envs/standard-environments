@@ -55,3 +55,17 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named because schemas.py, trial_projection.py or the verifier panel test changed. Searched each note for no-answer, Not graded, score_reason, scoreReason, verifier panel and counted_trial: none describes the no-answer label or the counting rule (custom-benchmarks.md's one hit is unrelated retry wording). The notes were not re-read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/no-answer-counts-zero"
+  at: "2026-11-01T15:46:55Z"
+  kind: reread
+  status: pass
+  method: "Read the outcome table row, the counted-trial sentence and the ui-lab-consoles no-answer paragraph against answered_or_worked and no_answer_counts in services/api/src/ge_api/services/trial_policy.py and the no answer chip in trial-review.tsx; the rest of both notes was not re-read."
+  details: "Output evidence now includes any step agent_result when one unmeasured step leaves the total NULL; the trial page no longer claims a board counts a no-answer, since counted_trial decides which grade counts."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/no-answer-counts-zero"
+  at: "2026-11-01T15:46:55Z"
+  kind: reread
+  status: pass
+  method: "Read the outcome table row, the counted-trial sentence and the ui-lab-consoles no-answer paragraph against answered_or_worked and no_answer_counts in services/api/src/ge_api/services/trial_policy.py and the no answer chip in trial-review.tsx; the rest of both notes was not re-read."
+  details: "Output evidence now includes any step agent_result when one unmeasured step leaves the total NULL; the trial page no longer claims a board counts a no-answer, since counted_trial decides which grade counts."

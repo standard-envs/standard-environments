@@ -2668,7 +2668,8 @@ class TrialRead(ORMModel):
     #: `no_answer` when the verifier scored 0 without judging because the agent
     #: produced no final output (166). A scored attempt, with its reason named.
     score_reason: Literal["no_answer"] | None = None
-    #: True when that no-answer still counts as a 0 because the agent produced output.
+    #: True when that no-answer is a scored 0 because the agent produced output; which
+    #: grade a board counts is `counted_trial`'s, not this flag's.
     no_answer_counts: bool = False
     #: True when this is the *public* view of someone else's trial, readable
     #: because its task is `benchmark`-visible. `trial_uri`, `submitted_by`,

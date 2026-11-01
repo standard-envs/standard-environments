@@ -1092,6 +1092,24 @@ def test_a_no_answer_counts_only_after_agent_output() -> None:
     assert not no_answer_counts({}, 7970)
 
 
+def test_a_no_answer_counts_on_a_steps_reported_output() -> None:
+    """A step's output count shows the agent worked when another step's gap leaves the
+    trial's total NULL, the same evidence `answered_or_worked` reads."""
+    from ge_api.services.trial_policy import no_answer_counts
+    from ge_core.harbor.attempt_outcome import NO_ANSWER, SCORE_REASON_KEY
+
+    stepped = {
+        SCORE_REASON_KEY: NO_ANSWER,
+        "step_results": [
+            {"step_name": "security", "agent_result": {"n_output_tokens": 13105}},
+            {"step_name": "tests", "agent_result": {"n_output_tokens": None}},
+        ],
+    }
+    assert no_answer_counts(stepped, None)
+    silent = {**stepped, "step_results": [{"agent_result": {"n_output_tokens": 0}}]}
+    assert not no_answer_counts(silent, None)
+
+
 async def test_a_failed_attempt_with_an_aggregate_error_sidecar_ingests(
     session, users
 ) -> None:

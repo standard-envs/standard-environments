@@ -220,6 +220,40 @@ async def test_a_no_answer_after_agent_output_counts_as_a_zero(session, users):
     assert uncounted.no_answer and not uncounted.eligible
 
 
+async def test_a_no_answer_whose_step_reports_output_counts_as_a_zero(session, users):
+    """One unmeasured step leaves a multi-step output total NULL (54 production trials,
+    2026-11-01); the step that reports output still shows the agent worked."""
+    _benchmark_row, task, group = await _family(session)
+    _job, trial = await _trial(session, group, task, reward=0.0)
+    trial.harbor_payload = {
+        **trial.harbor_payload,
+        SCORE_REASON_KEY: NO_ANSWER,
+        "step_results": [
+            {
+                "step_name": "security",
+                "agent_result": {
+                    "n_input_tokens": 6903906,
+                    "n_cache_tokens": 6625792,
+                    "n_output_tokens": 13105,
+                },
+            },
+            {
+                "step_name": "tests",
+                "agent_result": {
+                    "n_input_tokens": None,
+                    "n_cache_tokens": None,
+                    "n_output_tokens": None,
+                },
+            },
+        ],
+    }
+    await session.flush()
+    await project_family(session, task.org, task.name)
+    counted = await _outcome(session, trial)
+    assert trial.n_output_tokens is None
+    assert counted.no_answer and counted.eligible and counted.score_reward == 0.0
+
+
 async def test_a_void_siblings_reward_is_not_the_jobs_best_reward(session, users):
     """A counted job shows its counted trials' best reward, never a voided sibling's."""
     _benchmark_row, task, group = await _family(session)

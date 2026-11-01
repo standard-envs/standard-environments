@@ -17,6 +17,7 @@ from ge_core.harbor.attempt_outcome import (
     NO_ANSWER,
     SCORE_REASON_KEY,
 )
+from ge_core.harbor.trajectory_metrics import metric_number
 from ge_core.models.trial import RewardStatus
 from ge_core.ports.runner import RunStatus
 
@@ -169,19 +170,38 @@ def complete_grade(trial: type[Trial] = Trial) -> sa.ColumnElement[bool]:
     return sa.and_(primary_score, ~errored_grade)
 
 
+#: Output a trial's or step's agent reported; one unmeasured step leaves the total NULL.
+_REPORTED_OUTPUT = (
+    "$ ? (@.agent_result.n_output_tokens > 0"
+    " || @.step_results[*].agent_result.n_output_tokens > 0)"
+)
+
+
 def answered_or_worked(trial: type[Trial] = Trial) -> sa.ColumnElement[bool]:
     """Not a no-answer, or one whose agent produced output tokens: an empty answer after
     real work is the agent's failure and scores 0; one with no output is not counted."""
     return sa.or_(
         trial.harbor_payload[SCORE_REASON_KEY].astext.is_distinct_from(NO_ANSWER),
         sa.func.coalesce(trial.n_output_tokens, 0) > 0,
+        sa.func.jsonb_path_exists(
+            trial.harbor_payload, sa.cast(_REPORTED_OUTPUT, JSONPATH)
+        ),
     )
 
 
 def no_answer_counts(payload: object, n_output_tokens: int | None) -> bool:
-    """Whether a no-answer scores a counted 0: the same rule as `answered_or_worked`."""
-    reason = payload.get(SCORE_REASON_KEY) if isinstance(payload, dict) else None
-    return reason == NO_ANSWER and (n_output_tokens or 0) > 0
+    """Whether a no-answer is a scored 0 by `answered_or_worked`'s output test; which
+    grade a board counts stays `counted_trial`'s, not this flag's."""
+    if not isinstance(payload, dict) or payload.get(SCORE_REASON_KEY) != NO_ANSWER:
+        return False
+    steps = payload.get("step_results")
+    contexts = [payload, *(steps if isinstance(steps, list) else [])]
+    return (n_output_tokens or 0) > 0 or any(
+        isinstance(context, dict)
+        and isinstance(agent := context.get("agent_result"), dict)
+        and (metric_number(agent.get("n_output_tokens")) or 0) > 0
+        for context in contexts
+    )
 
 
 def counted_trial(trial: type[Trial] = Trial) -> sa.ColumnElement[bool]:
@@ -193,6 +213,8 @@ def counted_trial(trial: type[Trial] = Trial) -> sa.ColumnElement[bool]:
         counted_evidence(trial),
         trial.harbor_payload[ATTEMPT_OUTCOME_KEY].astext.is_distinct_from("failed"),
         answered_or_worked(trial),
+        # A no-answer counts through the same scored `reward` row as any grade: all 13
+        # production no-answers with output carry one (2026-11-01, CodeRabbit PR 1365).
         complete_grade(trial),
     )
 

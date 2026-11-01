@@ -232,7 +232,7 @@ file creates no execution, trial evidence, grading event, or outcome projection.
 | Outcome | Meaning | Where it shows |
 | --- | --- | --- |
 | scored | the verifier produced reward dimensions | reward rows `scored` |
-| scored + `no_answer` | the verifier scored **0** without judging because the agent gave no output (every retained detail has an explicit numeric 0, an empty criteria list, and a string note saying "judge not invoked"); mixed graded/unjudged or incomplete details never classify the whole trial as `no_answer`. It counts as a scored 0 on every lane when the agent produced output tokens (`answered_or_worked` in `trial_policy.py`), and stays uncounted with none, as a refusal before generation | `score_reason = no_answer`; "no answer" chip; the trial read's `no_answer_counts` (from `no_answer_counts` in `trial_policy.py`) turns the verifier panel's "Not graded" into "Scored 0 · no answer" |
+| scored + `no_answer` | the verifier scored **0** without judging because the agent gave no output (every retained detail has an explicit numeric 0, an empty criteria list, and a string note saying "judge not invoked"); mixed graded/unjudged or incomplete details never classify the whole trial as `no_answer`. It counts as a scored 0 on every lane when the agent produced output tokens, read from the trial's token total or from any step's `agent_result` when one unmeasured step leaves that total NULL (`answered_or_worked` in `trial_policy.py`), and stays uncounted with none, as a refusal before generation | `score_reason = no_answer`; "no answer" chip; the trial read's `no_answer_counts` (from `no_answer_counts` in `trial_policy.py`) turns the verifier panel's "Not graded" into "Scored 0 · no answer"; the flag applies only that output test, so whether a board counts the trial (an additional grading or a replaced grade does not) stays `counted_trial`'s |
 | failed attempt (agent) | the agent phase finished without one model call (`agent_no_model_calls`), the VM raised before the run (`agent_environment_error`), or an image could not be pulled (`environment_image_unavailable`) | `_ge_attempt_outcome = failed`; reward rows rewritten to `errored` / `agent_failed` |
 | failed launch (task secret) | the task requires a registry variable such as `HF_TOKEN` and the submitter has no usable saved token (`task_secret_missing`, not retried by the platform; save the token in Settings and run it again); refused before any VM boots on the Docker and Batch lanes alike | job `failed`, `last_error` names the Settings entry |
 | failed attempt (verifier) | the judge could not grade (`verifier_not_scored`, retryable as-is; `judge_credential_unusable` and `judge_model_unsupported`, not retryable as submitted: the credential or the model must change) | same, phase `verifier` |
@@ -859,7 +859,7 @@ model, harness, best primary grade, retained trial count, recorded cost, and
 links to each retained trial. It no longer mixes recent activity into results
 or combines jobs into a model/harness leaderboard. A real graded zero remains
 visible; a no-answer zero counts as a completed grade only when the agent produced
-output tokens.
+output tokens, in the trial's total or in any step's `agent_result`.
 
 The benchmark detail page labels its second task-taxonomy axis Capability in
 the facet group and task table. This display change leaves completed-grade

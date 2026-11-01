@@ -42,7 +42,7 @@ export default function VerifierPanel({ config, data, actions }: Props) {
     (verdict.dimensions.length > 0
       ? verdict.dimensions.every((dimension) => dimension.notJudged)
       : data.verifier.scoreReason === "no_answer");
-  // A no-answer after agent output is the agent's failure, and its 0 counts on boards.
+  // A no-answer after agent output is the agent's failure, shown as a scored 0.
   const countedZero = notJudged && data.verifier.noAnswerCounts === true;
   const gate = presentGate(data.validityGate);
   const voided = data.verifier.reward === null && data.verifier.exceptionType !== null;

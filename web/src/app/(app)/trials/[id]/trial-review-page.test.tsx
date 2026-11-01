@@ -23,7 +23,7 @@ afterEach(() => {
 });
 
 /** Render the whole trial page for *trialId* with no transcript yet and a finished run. */
-function renderPage(trialId: string, transcript?: Transcript) {
+function renderPage(trialId: string, transcript?: Transcript, detail: Record<string, unknown> = {}) {
   /** Keep the detail observer the real workspace mounts while stubbing panel data. */
   function useObservedWorkspace(_taskId: string | undefined, selectedTrialId: string | undefined, _intents: unknown, userId?: string) {
     useQuery({
@@ -39,7 +39,7 @@ function renderPage(trialId: string, transcript?: Transcript) {
   }
   vi.spyOn(hooks, "useWorkspace").mockImplementation(useObservedWorkspace);
   if (api.isApiTrialId(trialId)) {
-    vi.spyOn(api, "fetchApiTrial").mockResolvedValue(trialDetail(trialId, { job_id: RUN_JOB }));
+    vi.spyOn(api, "fetchApiTrial").mockResolvedValue(trialDetail(trialId, { job_id: RUN_JOB, ...detail }));
   }
   vi.spyOn(api, "fetchTrialLinks").mockResolvedValue({ taskId: null, jobId: RUN_JOB });
   vi.spyOn(api, "fetchJob").mockResolvedValue({ id: RUN_JOB, status: "succeeded", submittedBy: "dev-contributor" } as api.PlatformJob);
@@ -72,6 +72,18 @@ it("uses the page's authorized detail for the retained verifier", async () => {
   await waitFor(() => expect(api.fetchApiTrial).toHaveBeenCalledTimes(1));
   await screen.findByText("Not graded");
   expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).endsWith(`/trials/${TRIAL}`))).toBe(false);
+});
+
+it("names a worked no-answer's 0 without claiming a board counts this trial", async () => {
+  renderPage(TRIAL, undefined, { score_reason: "no_answer", no_answer_counts: true });
+  vi.mocked(fetch).mockImplementation(async (url) => String(url).endsWith("/rewards")
+    ? Response.json([{ dimension: "reward", value: 0, status: "scored" }])
+    : new Response("{}", { status: 404 }));
+
+  expect(await screen.findByText("no answer")).toHaveAttribute(
+    "title",
+    "The agent worked but wrote no final answer, so the verifier scored it 0 without judging.",
+  );
 });
 
 it("offers no GE analyze on a replay trial, which has no run of its own", async () => {
