@@ -57,7 +57,7 @@ const PER_LINE = ["retry_gain", "luck", "consistency", "mixed_share"] as const s
 const PER_CONFIG = ["stable_share", "run_sd", "best_minus_mean", "cvar20", "resource_consistency", "action_consistency", "icc", "effective_attempts"] as const satisfies readonly (keyof ConfigStats)[];
 const RELIAB: string[] = [...PER_LINE, ...PER_CONFIG];
 
-/** The measures of a list that have a stored value for some run group and compare something. */
+/** The measures of a list that some run group has a stored value for, less those holding one value everywhere. */
 const avail = (v: View, keys: (v: View) => string[]) => keys(v).filter((k) => v.m.has(k) && !v.m.flat(k));
 /** The measures of a list that hold one value in every run group's cells, which a card names instead of offering. */
 const flatOf = (v: View, keys: (v: View) => string[]) => keys(v).filter((k) => v.m.has(k) && v.m.flat(k));

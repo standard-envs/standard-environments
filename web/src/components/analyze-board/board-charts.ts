@@ -689,7 +689,7 @@ export function judgeCases(v: View, judge: BoardJudge, name: string): Built {
 export function lengthBias(v: View): Built {
   const lb = v.m.d.stats.length_bias;
   if (!lb) return empty(v, "Needs output tokens and a reward on five or more trials");
-  // Output tokens span orders of magnitude, as Spearman's ranks do not mind; a trial with none has no place on the log axis.
+  // Output tokens span orders of magnitude, and a log axis keeps the order Spearman ranks; a trial with no output tokens has no place on it.
   const points = lb.points.filter(([x]) => !bad(x) && x > 0), zero = lb.points.length - points.length;
   return { h: 340, note: zero ? `Not on the log axis: ${zero} trial${zero === 1 ? "" : "s"} with no output tokens.` : undefined, opt: { ...base(v),
     grid: { left: 20, right: 30, top: 34, bottom: 40, containLabel: true },

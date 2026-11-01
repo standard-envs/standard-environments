@@ -138,7 +138,7 @@ export interface Model {
   peak: (key: string) => number;
   /** The lowest value any run group's cell holds for a metric, complete or not. */
   floor: (key: string) => number;
-  /** Whether two or more run groups have cells for a metric and every one holds the same value, so it compares nothing. */
+  /** Whether two or more run groups have cells for a metric and every cell holds one value, so it compares nothing. */
   flat: (key: string) => boolean;
   pair: (key: string, a: string, b: string) => Board["pairs"][number] | undefined;
   frontier: (id: string) => Board["frontier"][number] | undefined;
