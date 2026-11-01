@@ -98,9 +98,10 @@ for private groups, or `owner:<id>`, each ending `:deployment:<name>`), task and
 one query, with no cap. The group panel reads each task's newest round with
 `DISTINCT ON`. A slot is final
 once its job is terminal and no automatic retry decision is pending; running slots do
-not hold the review. `inventory_digest` hashes the final slots, their trials and the
-newest launch's contract digest, so a launch under changed review settings moves it at
-once. A
+not hold the review. `inventory_digest` hashes the final slots, their trials, each
+running slot's id and the newest launch's contract digest, so a launch that joins the
+scope or changes its review settings moves it, while a running slot's own progress
+does not. A
 pass in which nothing new finished writes nothing and bumps no event. The exception is
 a newest round with `artifacts_pending` set: its files can land without any row
 changing, so it is prepared again.
@@ -138,7 +139,9 @@ under the scope's advisory lock so competing opens from any group reuse one mapp
 Saves take the same lock before reading the newest round, and an export reads the
 round its reveal check read, so a round committed meanwhile is never exported. Host controls save favorite, tied
 subset, none or skip with authenticated identity, expected revision and idempotency
-key. A lone Unicode surrogate in notes is refused at request validation. Candidate
+key. A retry with the same body and key replays from the round it saved on, before any
+newest-round check, so a lost response stays a success after a newer round is current.
+A lone Unicode surrogate in notes is refused at request validation. Candidate
 membership and outcome shape have database constraints and triggers, and revisions
 are append-only.
 
@@ -205,8 +208,10 @@ pair's last attempt. The sweep takes only tasks with a job that finished after t
 after it (`automatic_retry_evaluated_at`, with no new finish), or a newest round with
 `artifacts_pending`. The retry sweep itself prepares each source it settles once its
 decisions commit, as a finish does, so the sweep's check only covers a crash in
-between; a running job is
-never polled, and a worker takes only its own deployment's runs. One scope's task is
+between. The sweep also takes a group whose task was never prepared when its scope
+already has a round: the launch has no finish yet but adds to that round's intended
+count and running coverage, and preparing stamps the whole scope, so it is taken once.
+A running job is never polled, and a worker takes only its own deployment's runs. One scope's task is
 prepared once per pass, as the first selected submitter who still has Edit access, with
 that submitter's own role; when every selected submitter is refused, the scope's other
 submitters are tried, then the benchmark's owner for a shared scope, before the task

@@ -78,6 +78,8 @@ export function HumanReviewReader({ initialReview, devUserId, onSaved, onClose }
     onSuccess: (next) => {
       if (!acceptCompletion()) return;
       const opened = next.collectionId !== review.collectionId;
+      // adopt() hands the opened round to onSaved; the dialog's parent takes it while its
+      // open review is still the one this reader held, so the header follows the round.
       adopt(next); save.reset();
       setNotice(opened ? `Opened round ${next.roundNumber ?? 1}.` : "Loaded the saved decision. Local edits were replaced.");
     },

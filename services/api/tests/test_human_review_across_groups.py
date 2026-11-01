@@ -132,6 +132,27 @@ async def test_a_run_still_going_does_not_hold_the_review(
     assert {"state": "running", "reason": None, "count": 1} in prepared["coverage"]
 
 
+async def test_a_launch_joining_a_ready_round_counts_in_that_round(
+    client, session, users, monkeypatch, bundle_storage, api_app
+):
+    """A launch into a scope with a ready round counts at once, before any finish."""
+    _, task, body, groups = await _groups(
+        client, session, monkeypatch, bundle_storage, api_app, "nop", "oracle"
+    )
+    first = await prepare_as_worker(client, groups[0], task.task_id, OWNER)
+    late, _ = await _launch(client, session, body, ["nop"], finish=False)
+
+    joined = await prepare_as_worker(client, late, task.task_id, OWNER)
+
+    assert (first["round_number"], first["intended_count"]) == (1, 2)
+    assert (joined["state"], joined["round_number"], joined["intended_count"]) == (
+        "ready",
+        1,
+        3,
+    )
+    assert {"state": "running", "reason": None, "count": 1} in joined["coverage"]
+
+
 async def test_a_later_run_starts_a_new_round_and_keeps_the_old_decision(
     client, session, users, monkeypatch, bundle_storage, api_app
 ):
@@ -234,6 +255,42 @@ async def test_an_earlier_round_exports_after_a_newer_round_is_ready(
     assert held.status_code == 200, held.text
     assert held.json()["collection_id"] == opened["collection_id"]
     assert newest.status_code == 409
+
+
+async def test_a_retried_save_replays_after_a_newer_round_is_ready(
+    client, session, users, monkeypatch, bundle_storage, api_app
+):
+    """A save whose response was lost replays from its round once round 2 is ready."""
+    _, task, body, groups = await _groups(
+        client, session, monkeypatch, bundle_storage, api_app, "nop", "oracle"
+    )
+    task_id = task.task_id
+    late, late_rows = await _launch(client, session, body, ["nop"], finish=False)
+    await prepare_as_worker(client, groups[0], task_id, OWNER)
+    path = f"/run-groups/{groups[0]}/human-review/{task_id}"
+    opened = (await client.post(path + "/open", headers=as_user(OWNER))).json()
+    decision = dict(
+        presentation_id=opened["presentation_id"],
+        expected_revision=0,
+        idempotency_key="lost-response",
+        outcome="skip",
+        selected_candidate_ids=[],
+    )
+    saved = await client.put(path + "/decision", json=decision, headers=as_user(OWNER))
+    assert saved.status_code == 200, saved.text
+    await _finish(session, late_rows)
+    newer = await prepare_as_worker(client, late, task_id, OWNER)
+
+    retried = await client.put(
+        path + "/decision", json=decision, headers=as_user(OWNER)
+    )
+
+    assert newer["round_number"] == 2
+    assert retried.status_code == 200, retried.text
+    assert (retried.json()["collection_id"], retried.json()["revision"]) == (
+        opened["collection_id"],
+        1,
+    )
 
 
 async def test_a_private_group_stays_out_of_the_shared_comparison(

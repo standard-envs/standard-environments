@@ -134,6 +134,9 @@ async def _match_slot(
     if len(matches) != 1 or matches[0].task_digest != executed_digest:
         return _UnavailableSlot("ambiguous_execution")
     trial = matches[0]
+    # A run the preparer cannot see stays in coverage only as its slot id, a key no
+    # route accepts, so an export names no output, model or trial of it; no review
+    # scope in production holds a generated task either (0 of 4 groups, 2026-11-01).
     if not await _visible_trial_ids(session, principal, [trial.trial_id]):
         return _UnavailableSlot("not_visible")
     scrubber = await review_scrubber(session, secrets, job.job_id)

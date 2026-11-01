@@ -207,3 +207,10 @@
   status: pass
   method: "Review round 10 (2026-11-01): read the readiness paragraph's sweep sentences against JobService.sweep_automatic_retries (prepares each AutomaticRetryBatchResult.sources job after its commit) and run_group_retries.schedule_automatic_run_group_retries (sources lists every evaluated source). Rest of the note not re-read."
   details: "The retry sweep prepares the reviews of the sources it settles after its commit."
+- note: "okf/architectures/repository-human-review.md"
+  by: "claude/fix-review-across-run-groups"
+  at: "2026-11-01T21:10:24Z"
+  kind: reread
+  status: pass
+  method: "Review round 11 (2026-11-01): read the rounds paragraph's inventory_digest sentence against human_review_access._inventory (identity now adds each non-final row's slot_id), the readiness sweep sentences against ge_worker.human_reviews.prepare_reviews (new joining predicate: deployed, review_prepared_at null, a collection in the row's scope_key for the task; _mark_prepared stamps the whole scope), and the decisions paragraph's replay sentence against human_review_decisions.save_human_review (replay looked up by presentation_id, key, reviewer, _rounds_in(scope) and task before the newest-round checks). Rest of the note not re-read."
+  details: "A launch joining a scope with a round updates that round's intended count and running coverage; a retried save replays from the round it saved on."

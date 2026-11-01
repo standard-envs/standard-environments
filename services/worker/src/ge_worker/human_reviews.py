@@ -85,6 +85,16 @@ async def prepare_reviews(
             HumanReviewCollection.scope_key == scope_key(),
         ),
     )
+    # A launch joining a scope that already has a round has no finish yet, but moves
+    # that round's intended count; preparing stamps the scope, so it is taken once.
+    joining = sa.and_(
+        deployed,
+        RunGroupTask.review_prepared_at.is_(None),
+        sa.exists().where(
+            HumanReviewCollection.task_id == RunGroupTask.task_id,
+            HumanReviewCollection.scope_key == scope_key(),
+        ),
+    )
     async with sessions() as session:
         stamped_at = (await session.execute(sa.select(sa.func.now()))).scalar_one()
         selected = list(
@@ -98,7 +108,7 @@ async def prepare_reviews(
                 .join(RunGroupTask, RunGroupTask.group_id == RunGroup.group_id)
                 .where(
                     RunGroupTask.review_snapshot.is_not(None),
-                    finished if job_id else sa.or_(finished, publishing),
+                    finished if job_id else sa.or_(finished, publishing, joining),
                 )
                 .order_by(
                     sa.func.coalesce(

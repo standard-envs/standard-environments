@@ -469,10 +469,11 @@ async def _inventory(
         )
     ).all()
     contract = _contract_task(rows) if rows else task
-    # Running slots stay out, so a sweep pass while they run changes nothing; the
-    # newest launch's contract stays in, so a launch that changes it is seen at once.
+    # Running slots count by id alone: a pass while they run changes nothing, but a
+    # launch joining the scope does, as does a newest launch with a changed contract.
     identity = _digest(
         [[(contract.review_snapshot or {}).get("digest"), _executed_digest(contract)]]
+        + [[str(row.slot.slot_id)] for row in rows if not _final(row)]
         + [
             [
                 str(row.slot.slot_id),

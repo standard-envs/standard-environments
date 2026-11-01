@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables.human_reviews import (
     HumanReviewCandidate,
+    HumanReviewCollection,
     HumanReviewDecision,
     HumanReviewPresentation,
 )
@@ -26,6 +27,7 @@ from ge_api.services.human_review_access import (
     _digest,
     _label,
     _lock_scope,
+    _rounds_in,
     _samples,
     _samples_allowed,
     _scope,
@@ -96,6 +98,41 @@ async def save_human_review(
     scope = await _scope(session, group)
     # A round committed mid-save would take the decision for an older round.
     await _lock_scope(session, scope, task_id)
+    request_digest = _digest(body.model_dump(mode="json"))
+    # A retry replays from the round it saved on, which a newer round may now follow.
+    replay = (
+        await session.execute(
+            sa.select(
+                HumanReviewDecision.request_digest,
+                HumanReviewPresentation.collection_id,
+            )
+            .join(
+                HumanReviewPresentation,
+                HumanReviewPresentation.presentation_id
+                == HumanReviewDecision.presentation_id,
+            )
+            .join(
+                HumanReviewCollection,
+                HumanReviewCollection.collection_id
+                == HumanReviewPresentation.collection_id,
+            )
+            .where(
+                HumanReviewDecision.presentation_id == body.presentation_id,
+                HumanReviewDecision.idempotency_key == body.idempotency_key,
+                HumanReviewPresentation.reviewer_id == principal.user_id,
+                _rounds_in(scope),
+                HumanReviewCollection.task_id == task_id,
+            )
+        )
+    ).first()
+    if replay is not None:
+        if replay.request_digest != request_digest:
+            raise HumanReviewConflict(
+                "idempotency key was already used for a different decision"
+            )
+        return await read_human_review(
+            session, principal, group_id, task_id, replay.collection_id
+        )
     collection = await _collection(session, scope, task_id)
     if collection is None:
         raise HumanReviewConflict("no prepared comparison")
@@ -115,19 +152,6 @@ async def save_human_review(
         raise HumanReviewConflict("open your comparison before recording a decision")
     if body.presentation_id != presentation.presentation_id:
         raise HumanReviewConflict("display presentation changed; reload before saving")
-    request_digest = _digest(body.model_dump(mode="json"))
-    replay = await session.scalar(
-        sa.select(HumanReviewDecision).where(
-            HumanReviewDecision.presentation_id == presentation.presentation_id,
-            HumanReviewDecision.idempotency_key == body.idempotency_key,
-        )
-    )
-    if replay is not None:
-        if replay.request_digest != request_digest:
-            raise HumanReviewConflict(
-                "idempotency key was already used for a different decision"
-            )
-        return await read_human_review(session, principal, group_id, task_id)
     if presentation.revision != body.expected_revision:
         raise HumanReviewConflict("review revision changed; reload before saving")
     members = set(

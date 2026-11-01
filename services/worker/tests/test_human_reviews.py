@@ -481,6 +481,69 @@ async def test_a_retry_decision_the_sweep_settles_is_prepared_again(
     ]
 
 
+async def test_a_launch_joining_a_scope_with_a_round_is_taken_once(
+    session, users, monkeypatch
+):
+    """A new group's running launch has no finish, but moves its scope's round; the
+    repair takes it while it runs, and stamping the scope keeps it from coming back."""
+    group, task, _ = await _group(session, age=10, states=[(POLICY, "ready")])
+    joining = RunGroup(
+        group_id=uuid4(),
+        custom_benchmark_id=group.custom_benchmark_id,
+        dataset_manifest_digest=DIGEST,
+        task_set_digest=DIGEST,
+        request_digest=DIGEST,
+        idempotency_key=uuid4().hex,
+        submitted_by=OWNER,
+        n_attempts=1,
+        selected_task_count=1,
+        target_count=1,
+        planned_trial_count=1,
+        retry_max_retries=0,
+        retry_spend_ceiling_usd=0,
+        environment="docker",
+        deployment="reviews",
+    )
+    running = JobSubmission(
+        job_id=uuid4(),
+        task_id=task.task_id,
+        kind="harbor_run",
+        status=RunStatus.RUNNING,
+        deployment="reviews",
+        harbor_job_config={},
+    )
+    session.add_all([joining, running])
+    await session.flush()
+    session.add(
+        RunGroupTask(
+            group_id=joining.group_id,
+            ordinal=0,
+            task_id=task.task_id,
+            task_digest=task.digest,
+            archive_digest=DIGEST,
+            review_snapshot=review_binding(METADATA, task.digest).snapshot,
+        )
+    )
+    await session.flush()
+    session.add(
+        RunGroupJob(
+            group_id=joining.group_id, task_id=task.task_id, job_id=running.job_id
+        )
+    )
+    await session.commit()
+    prepare = AsyncMock(return_value=SimpleNamespace(state="ready"))
+    monkeypatch.setattr(human_reviews, "prepare_human_review", prepare)
+
+    for _ in range(2):
+        await human_reviews.prepare_reviews(
+            _sessions(session), object(), object(), deployment="reviews"
+        )
+
+    assert [call.args[2:4] for call in prepare.await_args_list] == [
+        (joining.group_id, task.task_id)
+    ]
+
+
 async def test_a_retry_sweep_prepares_the_reviews_of_the_sources_it_settled():
     """A decision the retry sweep makes has no finish event, so the sweep prepares
     each evaluated source's reviews once its decisions commit, as a finish does."""
