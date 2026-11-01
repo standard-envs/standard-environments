@@ -126,3 +126,10 @@
   status: pass
   method: "Re-read the retry-grading paragraph against the named version check in retry_grading_job."
   details: "A named version other than the trial's own must be runnable."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/campaigns-followups"
+  at: "2026-11-01T01:24:43Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Claims rule against campaign-join.tsx and CampaignJoinRequest."
+  details: "The join cap is a task count, not a spend limit."
