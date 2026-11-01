@@ -45,7 +45,7 @@ function useOpeningAudience({ benchmarkId, devUserId, ownerKind = "custom" }: Pr
   const query = useQuery({
     queryKey: ["leaderboard-model-groups-opening", ownerKind, benchmarkId, devUserId],
     queryFn: /** Ask which audience holds a saved group. */ ({ signal }) => fetchModelGroupDefault(ownerKind, benchmarkId, signal),
-    enabled: needed && !decided, retry: false,
+    enabled: needed && !decided, retry: false, refetchOnMount: "always",
   });
   if (!decided && query.isFetchedAfterMount && !query.isFetching) setOpening({ scope, audience: query.isSuccess ? query.data : null });
   return decided ? opening.audience : undefined;

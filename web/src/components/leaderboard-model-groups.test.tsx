@@ -83,7 +83,20 @@ it.each([["no model group is saved", { audience: null }], ["the opening read fai
   expect(setupReads(fetch)).toHaveLength(0);
 });
 
-it("opens Standard from an explicit Standard link without reading model groups", /** An explicit choice in the URL wins over saved groups. */ () => {
+it("decides the opening view again when a card remounts while its answer is still cached", /** Match the app's 30-second query freshness, where a remount reuses the cached answer. */ async () => {
+  vi.stubGlobal("fetch", vi.fn(/** Answer the opening read, settings and page. */ async (url: string) => new Response(JSON.stringify(String(url).endsWith("/default") ? opening : url.includes("/settings") ? settings() : page()))));
+  const client = new QueryClient({ defaultOptions: { queries: { staleTime: 30_000, refetchOnWindowFocus: false, retry: false } } });
+  /** One leaderboard card under the shared client. */
+  const card = () => <QueryClientProvider client={client}><LeaderboardGrouping benchmarkId={ID} devUserId="owner" standard={<p>Original Standard leaderboard</p>} /></QueryClientProvider>;
+  const first = render(card());
+  await screen.findByRole("table", { name: "Ranked configurations" });
+  first.unmount();
+  render(card());
+  expect(await screen.findByRole("table", { name: "Ranked configurations" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Model groups", pressed: true })).toBeInTheDocument();
+});
+
+it("opens Standard from an explicit Standard link without reading model groups",/** An explicit choice in the URL wins over saved groups. */ () => {
   window.history.replaceState(null, "", "/?leaderboard_grouping=standard");
   const { fetch } = mount();
   expect(screen.getByText("Original Standard leaderboard")).toBeInTheDocument();
