@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -153,6 +153,23 @@ describe("Campaigns tab", () => {
     expect(screen.getByRole("region", { name: "History" })).toBeInTheDocument();
     expect(read).toHaveBeenCalledTimes(1);
     expect(zero.asked.at(-1)).toEqual(["11111111-1111-4111-8111-111111111111"]);
+  });
+
+  it("keeps Running newest first when an older filling campaign fires", async () => {
+    const older = campaign({ campaignId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", status: "filling", firedAt: null, createdAt: 1 });
+    const newer = campaign({ campaignId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", createdAt: 2 });
+    const { rerender } = renderPage([older, newer]);
+    await screen.findByRole("region", { name: "Filling" });
+
+    zero.cards = [{ ...older, status: "open", firedAt: 3 }, newer];
+    rerender(<CampaignsPage />);
+
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Filling" })).not.toBeInTheDocument());
+    const running = within(screen.getByRole("region", { name: "Running" }));
+    expect(running.getAllByRole("link").map((link) => link.getAttribute("href"))).toEqual([
+      `/campaigns/${newer.campaignId}`,
+      `/campaigns/${older.campaignId}`,
+    ]);
   });
 
   it("keeps Previous after a later page fails, so the reader can go back", async () => {

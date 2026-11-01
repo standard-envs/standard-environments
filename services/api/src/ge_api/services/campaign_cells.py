@@ -311,6 +311,8 @@ async def recount_campaigns(
     # failed, its cell can still reopen before the worker moves it.
     held = tally.c.finished + tally.c.running + tally.c.live
     fire = sa.and_(Campaign.status == "filling", held >= Campaign.task_total)
+    # The old API can write an open row with no fired_at between Migrate and Deploy.
+    unstamped = sa.and_(Campaign.status == "open", Campaign.fired_at.is_(None))
     now = datetime.now(UTC)
     fired = await session.scalars(
         sa.update(Campaign)
@@ -319,6 +321,7 @@ async def recount_campaigns(
             sa.or_(
                 done,
                 fire,
+                unstamped,
                 Campaign.finished_count != tally.c.finished,
                 Campaign.running_count != tally.c.running,
                 Campaign.claimed_count != tally.c.claimed,
@@ -336,7 +339,11 @@ async def recount_campaigns(
             config_digest=sa.func.coalesce(Campaign.config_digest, first_digest),
             status=sa.case((done, "complete"), (fire, "open"), else_=Campaign.status),
             completed_at=sa.case((done, now), else_=Campaign.completed_at),
-            fired_at=sa.case((fire, now), else_=Campaign.fired_at),
+            fired_at=sa.case(
+                (fire, now),
+                (unstamped, Campaign.created_at),
+                else_=Campaign.fired_at,
+            ),
             updated_at=now,
         )
         .returning(Campaign.fired_at == now)

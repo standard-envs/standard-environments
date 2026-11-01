@@ -141,7 +141,9 @@ export function CampaignsIndex() {
   // full page of campaigns; production holds none yet.
   const shown = useMemo(() => {
     const live = new Map(Array.isArray(liveRows) ? liveRows.map((row) => [row.campaignId, row]) : []);
-    return rows?.map((row) => ({ ...row, ...live.get(row.campaignId) }));
+    // Newest first by the time the list read sorts on, so a card that changes section lands in place.
+    const listedAt = (row: Campaign) => row.completedAt ?? row.endedAt ?? row.createdAt;
+    return rows?.map((row) => ({ ...row, ...live.get(row.campaignId) })).sort((a, b) => listedAt(b) - listedAt(a));
   }, [rows, liveRows]);
   const total = campaigns.data?.total ?? 0;
   const paused = ids.length > 0 && (!replica || (liveRows !== undefined && !Array.isArray(liveRows)));

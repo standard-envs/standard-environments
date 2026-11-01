@@ -292,6 +292,26 @@ async def test_a_full_campaign_the_join_missed_fires_and_wakes_dispatch(
     assert wakes == [True]
 
 
+async def test_an_open_campaign_the_old_api_wrote_gets_its_fired_at(
+    client, session, users, fake_catalogs
+) -> None:
+    """Migrate runs before Deploy, so the old API can still write an open row with no
+    fired_at; the next recount stamps it, or ending it would read as never run."""
+    dataset_id, run = await _bench(client, session, fake_catalogs, count=2)
+    started = await _start(client, dataset_id, run, first=0, last=1)
+    await session.execute(
+        sa.update(Campaign)
+        .where(Campaign.campaign_id == UUID(started["campaign_id"]))
+        .values(status="open", fired_at=None)
+    )
+    await session.commit()
+
+    await reconcile_campaigns(session)
+
+    campaign = await _fresh_campaign(session, started)
+    assert campaign.fired_at == campaign.created_at
+
+
 async def test_a_missed_completion_is_caught(
     client, session, users, fake_catalogs
 ) -> None:
