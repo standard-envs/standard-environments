@@ -130,7 +130,9 @@ in group and task reads, including for owners and Edit recipients.
 Every read intersects group, task and every sample of the collection through
 `trial_visible_to`, the same predicate as the trial lists. That is narrower than the
 download route's `trial_readable_to`, so losing access to one contributing trial
-closes the review for that reader, and a purged run closes it for everyone. Review
+closes the review for that reader. That predicate lets an operator read a purged run, so
+reviews also refuse any sample whose job is purged, and a purged run closes the review
+for everyone. Review
 documents stay in the CAS after that, and after a group delete too, because the
 content-store sweep reclaims only purged runs and deleted analyses. An open reader is not
 pushed closed when access is revoked; its next request refuses.

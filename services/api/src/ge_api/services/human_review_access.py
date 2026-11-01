@@ -171,11 +171,16 @@ async def _touch_review_events(session: AsyncSession, group_id: UUID) -> None:
 async def _visible_trial_ids(
     session: AsyncSession, principal: Principal, trial_ids: Iterable[UUID]
 ) -> set[UUID]:
-    """Read which of *trial_ids* the caller may currently see, in one query."""
+    """Read which of *trial_ids* the caller may see now, in one query; a purge closes
+    a run to operators too, which `trial_visible_to` alone does not."""
     return set(
         await session.scalars(
-            sa.select(Trial.trial_id).where(
-                Trial.trial_id.in_(set(trial_ids)), trial_visible_to(principal)
+            sa.select(Trial.trial_id)
+            .join(JobSubmission, JobSubmission.job_id == Trial.job_id)
+            .where(
+                Trial.trial_id.in_(set(trial_ids)),
+                JobSubmission.purged_at.is_(None),
+                trial_visible_to(principal),
             )
         )
     )

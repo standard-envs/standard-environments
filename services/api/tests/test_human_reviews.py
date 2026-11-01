@@ -258,6 +258,30 @@ async def test_operators_review_the_benchmarks_they_may_launch(
     assert opened["presentation_id"] is not None
 
 
+async def test_a_purged_run_closes_the_review_for_operators_too(
+    client, session, users, monkeypatch, bundle_storage, api_app
+):
+    """`trial_visible_to` skips the purge for operators, so reviews check it too."""
+    _, group_id, task_id, _ = await _cohort(
+        client, session, users, monkeypatch, bundle_storage, api_app
+    )
+    path, opened = await _open(client, group_id, task_id, user="dev-admin")
+    candidate = opened["candidates"][0]["candidate_id"]
+    sample = await session.scalar(sa.select(HumanReviewSample).limit(1))
+    await session.execute(
+        sa.update(JobSubmission)
+        .where(JobSubmission.job_id == sample.job_id)
+        .values(purged_at=datetime.now(UTC))
+    )
+    await session.commit()
+    document = path + f"/candidates/{candidate}/documents/revised"
+    for response in (
+        await client.post(path + "/open", headers=as_user("dev-admin")),
+        await client.get(document, headers=as_user("dev-admin")),
+    ):
+        assert response.status_code == 404, response.text
+
+
 async def test_opening_never_prepares_in_the_api(
     client, session, users, monkeypatch, bundle_storage, api_app
 ):
