@@ -218,6 +218,17 @@ it("duplicates exact saved rules with a new identity and deletes only the chosen
   expect(deleted).toEqual({ version: "v1", task_ids: [ID], groups: [] });
 });
 
+it("names a repeat duplicate so the draft can be saved unchanged", /** Skip taken names, compared as the API compares them, within its name limit. */ async () => {
+  modelUrl();
+  const long = { ...saved, group_id: SECOND, name: "x".repeat(200) };
+  const groups = [saved, { ...saved, group_id: ID, name: " reliable MODEL copy " }, long];
+  mount(/** Return settings that already hold a copy and a full-length name. */ (url) => url.includes("/settings") ? settings({ groups }) : page());
+  fireEvent.click(await screen.findByRole("button", { name: "Duplicate Reliable model" }));
+  expect(screen.getByLabelText("Group name")).toHaveValue("Reliable model copy 2");
+  fireEvent.click(screen.getByRole("button", { name: `Duplicate ${long.name}` }));
+  expect(screen.getByLabelText("Group name")).toHaveValue(`${"x".repeat(195)} copy`);
+});
+
 it("keeps a failed draft and exposes retry and reload actions", /** Preserve unsaved input after an optimistic settings conflict. */ async () => {
   modelUrl(); mount(/** Reject writes while preserving readable settings. */ (url, init) => { if (init?.method === "PUT") throw new Error("Settings changed; reload"); return url.includes("/settings") ? settings() : page(); });
   fireEvent.click(await screen.findByRole("button", { name: "Edit Reliable model" }));

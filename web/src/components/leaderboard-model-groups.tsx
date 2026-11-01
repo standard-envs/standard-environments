@@ -7,7 +7,7 @@ import { useModelGroupFreshness } from "@/lib/leaderboard-model-group-freshness"
 import { useLeaderboardGrouping } from "@/lib/leaderboard-grouping";
 import { useLeaderboardSort } from "@/lib/leaderboard-sort";
 import { type GroupOwnerKind } from "@/data/leaderboard-group-owners";
-import { fetchModelGroupPage, fetchModelGroupSettings, modelGroupKey, type ModelGroup, type ModelGroupAudience } from "@/data/leaderboard-model-groups";
+import { duplicateGroupName, fetchModelGroupPage, fetchModelGroupSettings, modelGroupKey, type ModelGroup, type ModelGroupAudience } from "@/data/leaderboard-model-groups";
 import { BenchmarkFreshness } from "./benchmark-freshness";
 import { ScoresStatus } from "./scores-status";
 import { LeaderboardTable } from "./leaderboard-table";
@@ -122,7 +122,7 @@ export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "cu
         <p><strong>{group.name}</strong> · {group.model_provider} / {group.model_name} · {group.reasoning_effort ?? "No reasoning setting"}</p>
         <p>Task versions v{group.task_version_from}–v{group.task_version_to} inclusive · {Object.entries(group.harness_versions).map(/** Summarize the saved allowed versions for this harness. */ ([name, versions]) => `${name}: ${versions.join(", ")}`).join(" · ")}</p>
         <button disabled={!writable} aria-label={`Edit ${group.name}`} onClick={/** Edit this saved group using the current setup token. */ () => setEditing({ group, key: Date.now(), scope: editorScope })}>Edit group</button>{" "}
-        <button disabled={!writable} aria-label={`Duplicate ${group.name}`} onClick={/** Copy the exact saved rules with a new independent identity. */ () => setEditing({ group: { ...group, group_id: crypto.randomUUID(), name: `${group.name} copy` }, key: Date.now(), scope: editorScope })}>Duplicate group</button>
+        <button disabled={!writable} aria-label={`Duplicate ${group.name}`} onClick={/** Copy the exact saved rules with a new independent identity. */ () => setEditing({ group: { ...group, group_id: crypto.randomUUID(), name: duplicateGroupName(group.name, settings.groups) }, key: Date.now(), scope: editorScope })}>Duplicate group</button>
       </div>)}</details>
       {editing && <ModelGroupEditor key={`${audience}:${editing.key}`} settings={settings} accessGeneration={access.generation} evidenceGeneration={evidenceGeneration} canEdit={canEdit} initialGroup={editing.group} benchmarkId={benchmarkId} ownerKind={ownerKind} audience={audience} onSaved={refresh} onClose={/** Discard the open draft. */ () => setEditing(undefined)} onReload={reloadEditor} />}
     </>}

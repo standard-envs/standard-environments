@@ -2,7 +2,7 @@
 
 import json
 from collections import Counter, defaultdict
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Literal, overload
@@ -781,6 +781,11 @@ def projected_configuration_id(config_key: str) -> str:
     )
 
 
+def mixed_label(values: Iterable[str]) -> str:
+    """Name every value a row spans, the way the leaderboard marks a mixed column."""
+    return f"Mixed ({', '.join(sorted(values))})"
+
+
 def merge_original_configurations(
     row: BenchmarkLeaderboardRow, configs: list[Any]
 ) -> None:
@@ -800,9 +805,7 @@ def merge_original_configurations(
             setattr(
                 row.configuration,
                 field,
-                "Mixed ("
-                + ", ".join(sorted(value or "Unspecified" for value in values))
-                + ")",
+                mixed_label(value or "Unspecified" for value in values),
             )
     for field in ("model_parameters", "model_load_settings"):
         variants = [document.get(field) for document in documents]

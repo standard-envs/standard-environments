@@ -47,6 +47,7 @@ from ge_api.services.leaderboard_groups import (
     classify_executions,
     group_evidence,
     merge_original_configurations,
+    mixed_label,
     observed_harness_choices,
     projected_configuration_id,
     selected_family_rows,
@@ -516,12 +517,18 @@ def _model_rows(
             )
             merge_original_configurations(row, merged[str(group.group_id)])
         else:
+            harnesses = group.harness_versions
+            versions = {v for allowed in harnesses.values() for v in allowed}
             placeholder_config: dict[str, Any] = {
                 "model_provider": group.model_provider,
                 "model_name": group.model_name,
                 "reasoning_effort": group.reasoning_effort or "",
-                "harness": next(iter(group.harness_versions)),
-                "harness_version": next(iter(group.harness_versions.values()))[0],
+                "harness": mixed_label(harnesses)
+                if len(harnesses) > 1
+                else next(iter(harnesses)),
+                "harness_version": mixed_label(versions)
+                if len(versions) > 1
+                else next(iter(versions)),
                 "agent_options": {},
             }
             row = LeaderboardModelRow(

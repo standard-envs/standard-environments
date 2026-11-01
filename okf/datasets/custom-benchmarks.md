@@ -892,8 +892,9 @@ Model groups saves a separate shared task-family list and ordered named groups.
 Each group names one exact provider/model/reasoning identity, an inclusive task-version
 range and allowed harness versions. Matching runs contribute across days and allowed
 versions; new versions outside the saved boundaries remain excluded. Each group appears
-once, including groups with no eligible attempts. Only complete balanced rounds receive
-a rank, mean score and pass@k; partial coverage remains unranked. Details retains each
+once, including groups with no eligible attempts, whose row names the whole allowed
+harness and version set, marked `Mixed (...)` when it holds more than one. Only complete
+balanced rounds receive a rank, mean score and pass@k; partial coverage remains unranked. Details retains each
 attempt's executed version, original configuration and retry/regrade evidence.
 Model-group task-version bounds range from 1 through 2,147,483,647, matching the
 database version type; larger bounds return 422 before scoring or persistence.
@@ -919,7 +920,8 @@ scores use their own visibility rules: a prepared page is reused only when it ho
 reader's exact evidence (`okf/architectures/analyze-board.md`), so a share or run-privacy
 change is right on the next read.
 Preview and save requests reject unknown fields in the setup and each group, and group
-names must be unique within a setup, compared trimmed and case-insensitively.
+names must be unique within a setup, compared trimmed and case-insensitively. Duplicate
+group opens its draft on an unused name within the 200-character limit.
 An empty group list and future identity and version allowlists remain valid.
 Settings version lookups and model comparisons reuse one bound task-family relation.
 The editor accepts exact future identities and harness versions before any runs exist.

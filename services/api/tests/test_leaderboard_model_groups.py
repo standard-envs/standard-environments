@@ -137,6 +137,40 @@ async def test_pooling_identity_boundaries_and_zero_groups(client, session, user
     }
 
 
+async def test_empty_group_names_every_allowed_harness_and_version(
+    client, session, users
+):
+    """A group with no evidence shows its whole allowed set, never one first entry."""
+    benchmark, _versions, _runs = await seed_comparison_evidence(session)
+    url = _url(benchmark)
+    settings = await _settings(client, url)
+    allowed = {
+        "One": {"codex": ["1.0.0"]},
+        "Versions": {"codex": ["2.0.0", "1.0.0"]},
+        "Harnesses": {"codex": ["1.0.0"], "claude-code": ["3.0.0"]},
+    }
+    groups = [
+        _group(name, model_name=f"future-{name}", harness_versions=harness_versions)
+        for name, harness_versions in allowed.items()
+    ]
+    response = await client.post(
+        f"{url}/preview", headers=as_user(OWNER), json=_body(settings, groups)
+    )
+    assert response.status_code == 200, response.text
+    shown = {
+        row["model_group_name"]: (
+            row["configuration"]["harness"],
+            row["configuration"]["harness_version"],
+        )
+        for row in response.json()["items"]
+    }
+    assert shown == {
+        "One": ("codex", "1.0.0"),
+        "Versions": ("codex", "Mixed (1.0.0, 2.0.0)"),
+        "Harnesses": ("Mixed (claude-code, codex)", "Mixed (1.0.0, 3.0.0)"),
+    }
+
+
 async def test_partial_groups_and_global_sort_before_page(client, session, users):
     """An incomplete group stays present, and sorting never recomputes global rank."""
     benchmark, tasks = await _benchmark(session, 2)

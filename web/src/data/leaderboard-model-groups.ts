@@ -39,6 +39,16 @@ export function modelGroupKey(ownerKind: GroupOwnerKind, userId: string, ownerId
   return [...GROUP_OWNERS[ownerKind].key(userId, ownerId), "model-groups", audience];
 }
 
+/** Name a copy no other group uses, compared as the API compares names, within its 200 characters. */
+export function duplicateGroupName(name: string, groups: readonly { name: string }[]) {
+  const taken = new Set(groups.map(/** Normalize each saved name. */ (group) => group.name.trim().toLowerCase()));
+  for (let copy = 1; ; copy += 1) {
+    const suffix = copy === 1 ? " copy" : ` copy ${copy}`;
+    const candidate = `${name.slice(0, 200 - suffix.length).trimEnd()}${suffix}`;
+    if (!taken.has(candidate.toLowerCase())) return candidate;
+  }
+}
+
 /** Address a saved setup, page or preview in the selected dataset audience. */
 function route(ownerKind: GroupOwnerKind, ownerId: string, audience: ModelGroupAudience, suffix = "", params = new URLSearchParams()) {
   if (ownerKind === "dataset") params.set("kind", audience);
@@ -55,6 +65,9 @@ export async function saveModelGroupSettings(ownerKind: GroupOwnerKind, ownerId:
   return modelGroupSettingsSchema.parse(await fetchCustomBenchmarkJson(route(ownerKind, ownerId, audience, "/settings"), { method: "PUT", body: JSON.stringify(settings) }));
 }
 
+// Review (PR 1343, coordinator routing): these reads stay outside `benchmarkRead` on purpose.
+// The worker stores each response in IndexedDB under a 20-second deadline; these pages stay in
+// memory (`cacheableKey`), and the API admits one read per user and four per process.
 /** Read every saved group with completed rounds, partial coverage and original evidence. */
 export async function fetchModelGroupPage(ownerKind: GroupOwnerKind, ownerId: string, audience: ModelGroupAudience, offset: number, sort: readonly string[], signal?: AbortSignal) {
   const params = new URLSearchParams({ limit: "50", offset: String(offset) });
