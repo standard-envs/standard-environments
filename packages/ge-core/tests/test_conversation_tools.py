@@ -19,8 +19,9 @@ from ge_core.run_plugins import ConversationSpec, plugin
 REPO_PLUGINS = Path(__file__).resolve().parents[3] / "packages" / "plugins"
 TASK_QA_TOOLS = tool_spec(plugin("task-qa", REPO_PLUGINS).manifest.conversation)
 
-#: The Task QA spec as shipped before plugins chose their operations.
-TASK_QA_SPEC = "b9310f5cb40f5380f62f361ef1cdaac12c3e5940ff20ff4484e0fac8ec3d767b"
+#: The Task QA spec as shipped: an operation may join it, but none may leave it while
+#: threads can resume, since Codex registers its tools only when a thread starts.
+TASK_QA_SPEC = "71a7e4f9e59dfff0c6991b88bf42034704716a86388d94d74a8c911ce26968e2"
 
 
 def test_task_qa_tool_spec_is_byte_identical() -> None:
@@ -89,6 +90,7 @@ def test_an_untyped_operation_leaves_checking_to_its_handler() -> None:
     [
         ("read_task", {"task_id": "nope"}, "task_id"),
         ("build_benchmark", {"list_id": "nope"}, "list_id"),
+        ("trial_outline", {"trial_id": "nope", "path": "agent/t.json"}, "trial_id"),
     ],
 )
 def test_a_malformed_id_is_refused_by_name(name, arguments, where):

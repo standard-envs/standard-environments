@@ -214,6 +214,51 @@ def step_results(steps: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return results
 
 
+def trajectory_harness(document: dict[str, Any]) -> str | None:
+    """The harness a trajectory names, as the per-harness registries key it."""
+    name = mapping(document.get("agent")).get("name")
+    return str(name) if name is not None else None
+
+
+def step_outline(
+    document: dict[str, Any], offset: int, limit: int
+) -> list[dict[str, Any]]:
+    """One row per step of a page, with no transcript text; `index` is its position."""
+    harness = trajectory_harness(document)
+    steps = document["steps"][offset : offset + limit]
+    return [_outline_row(i, step, harness) for i, step in enumerate(steps, offset)]
+
+
+def _outline_row(
+    index: int, step: dict[str, Any], harness: str | None
+) -> dict[str, Any]:
+    """A step's tools, tokens and size; errors stay None if no result recorded them."""
+    metrics = mapping(step.get("metrics"))
+    try:
+        failures = tool_errors(step_results([step]), harness)
+    except TraceProjectionLimitExceeded:
+        failures = None
+    return {
+        "index": index,
+        "step_id": step.get("step_id"),
+        "source": step.get("source"),
+        # Review (PR 1359): no bound on a page's names. The most tool calls any of the
+        # 6,035 recorded trials made is 1,328, so a page sits far under a chat's 4 MiB
+        # reply limit, and a cap needs a measured reason.
+        "tool_names": [
+            label_key(str(call.get("function_name", "unknown")))
+            for call in objects(step.get("tool_calls"))
+        ],
+        "prompt_tokens": metric_number(metrics.get("prompt_tokens"), count=True),
+        "completion_tokens": metric_number(
+            metrics.get("completion_tokens"), count=True
+        ),
+        "cached_tokens": metric_number(metrics.get("cached_tokens"), count=True),
+        "size_chars": len(json.dumps(step)),
+        "tool_errors": failures[0] if failures and failures[1] else None,
+    }
+
+
 def sealed_total(extras: list[Any], names: tuple[str, ...]) -> int | float | None:
     """One sealed count summed over every source's `final_metrics.extra`; None
     unless each source sealed it."""
@@ -272,7 +317,7 @@ def compact_trajectory(
     eligible = int(total) if total is not None else 1
     covered = min(int(observed) if observed is not None else 1, eligible)
     inner, commands = tool_usage(calls)
-    harness = str(agent["name"]) if agent.get("name") is not None else None
+    harness = trajectory_harness(document)
     # A turn naming no model ran the trajectory's own, when it names one. A combined
     # multi-step document keeps only the first source's agent, which is right: a trial
     # row carries one agent_name and model_name (ix_trials_agent_model), so every

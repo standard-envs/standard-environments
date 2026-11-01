@@ -1,0 +1,12 @@
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/task-qa-trial-outline"
+  at: "2026-11-01T07:08:26Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because task-qa.md changed. Searched both notes for trial_file, trial_outline, OPERATIONS, step_index and trajectory: benchmark-builder.md's only match is its line on the shared ge tool and builder-handler rows, and trial_outline is an evidence-handler row its plugin does not list; task-qa-comparisons.md has no match and was read in full. benchmark-builder.md was not otherwise read."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "claude/task-qa-trial-outline"
+  at: "2026-11-01T07:08:26Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because task-qa.md changed. Searched both notes for trial_file, trial_outline, OPERATIONS, step_index and trajectory: benchmark-builder.md's only match is its line on the shared ge tool and builder-handler rows, and trial_outline is an evidence-handler row its plugin does not list; task-qa-comparisons.md has no match and was read in full. benchmark-builder.md was not otherwise read."
