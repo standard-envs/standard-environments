@@ -2483,10 +2483,13 @@ storage alone. Rows hold what a reader of the file is served, scrubbed, so a dig
 is the file's; Postgres cannot hold NUL or an unpaired surrogate, so those read as U+FFFD and `?`.
 The worker copies at the end of a run's workflow in batches of about 1 MiB, each in its own
 transaction, and makes the copy current only once whole, so a reader never sees part of one.
-Readers use a complete copy of the current revision and otherwise read the file. A trajectory that
-does not parse keeps no rows. A worker start finishes copies left unfinished and redoes ones a
-regrade moved past; `ge-ingest trial-records-backfill --saved-group <group_id>` copies history.
-Purge and owned-run deletion remove the rows; the files stay the source.
+Readers use a complete copy of the current revision and `SCRUB_VERSION` and otherwise read the
+file, so a new scrub rule never serves text scrubbed under an older one. A trajectory that does not
+parse keeps no rows. When two copies of one trial overlap, the newer replaces the older, which stops
+at its next batch; of two finishing together the first to seal stands. A worker start finishes
+copies left unfinished and redoes ones a regrade or a version moved past;
+`ge-ingest trial-records-backfill --saved-group <group_id>` copies history. Purge and owned-run
+deletion remove the rows; the files stay the source.
 
 Human review prepares its final documents from a run's retained files and stores each one
 as its own object in the shared CAS, named by digest columns on `human_review_samples`. Run

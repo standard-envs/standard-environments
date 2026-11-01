@@ -567,6 +567,91 @@ async def test_a_purge_mid_copy_ends_the_copy_and_keeps_no_rows(
     assert left == 0
 
 
+async def _copies(session, trial_id: UUID) -> int:
+    """How many records a trial holds, finished or not."""
+    count = await session.scalar(
+        sa.select(sa.func.count())
+        .select_from(TrialRecord)
+        .where(TrialRecord.trial_id == trial_id)
+    )
+    assert count is not None
+    return count
+
+
+async def test_a_copy_a_newer_one_replaced_stops_without_a_failure(
+    session, users, tmp_path, api_app, monkeypatch
+):
+    """A worker start can pick up a trial whose end-of-run copy is still going."""
+    trial, _job = await _local_trial(session, tmp_path, steps={"review": CODEX_TRACE})
+    storage = api_app.state.services.storage
+    real_write = trial_records.write_batch
+    writes: list[bool] = []
+
+    async def newer_copy_before_the_second_write(*args, **kwargs):
+        """Run a whole second copy between the first copy's batches."""
+        if writes:
+            monkeypatch.setattr(trial_records, "write_batch", real_write)
+            newer = await save_trial_records(session, trial.trial_id, storage=storage)
+            assert newer is not None and newer["state"] == "available"
+        writes.append(True)
+        return await real_write(*args, **kwargs)
+
+    monkeypatch.setattr(
+        trial_records, "write_batch", newer_copy_before_the_second_write
+    )
+
+    assert await save_trial_records(session, trial.trial_id, storage=storage) is None
+
+    await _current(session, trial.trial_id)
+    assert await _copies(session, trial.trial_id) == 1
+
+
+async def test_a_copy_that_seals_second_leaves_the_first_seal_alone(
+    session, users, tmp_path, api_app, monkeypatch
+):
+    """Two copies finishing together keep one record, never neither."""
+    trial, _job = await _local_trial(session, tmp_path, steps={"review": CODEX_TRACE})
+    storage = api_app.state.services.storage
+    real_seal = trial_records._seal
+
+    async def another_copy_seals_first(*args):
+        """Finish a whole second copy just before this one seals."""
+        monkeypatch.setattr(trial_records, "_seal", real_seal)
+        won = await save_trial_records(session, trial.trial_id, storage=storage)
+        assert won is not None and won["state"] == "available"
+        return await real_seal(*args)
+
+    monkeypatch.setattr(trial_records, "_seal", another_copy_seals_first)
+
+    assert await save_trial_records(session, trial.trial_id, storage=storage) == {
+        "state": "pending"
+    }
+
+    record = await _current(session, trial.trial_id)
+    assert await _files(session, record)
+    assert await _copies(session, trial.trial_id) == 1
+
+
+async def test_rows_scrubbed_under_older_rules_are_not_read(
+    session, users, tmp_path, api_app, monkeypatch
+):
+    """A new scrub rule sends readers to the file until the rows are copied again."""
+    trial, _job = await _local_trial(session, tmp_path, steps={"review": CODEX_TRACE})
+    storage = api_app.state.services.storage
+    await save_trial_records(session, trial.trial_id, storage=storage)
+    path = f"{TRIAL}/steps/review/agent/trajectory.json"
+    reader = Principal(user_id=RUNNER, role=Role.CONTRIBUTOR)
+    assert await recorded_file(session, reader, trial.trial_id, path) is not None
+
+    monkeypatch.setattr(trial_records, "SCRUB_VERSION", trial_records.SCRUB_VERSION + 1)
+
+    assert await recorded_file(session, reader, trial.trial_id, path) is None
+    assert await trials_missing_records(session, stored_only=True) == [trial.trial_id]
+    saved = await save_trial_records(session, trial.trial_id, storage=storage)
+    assert saved is not None and saved["state"] == "available"
+    assert await recorded_file(session, reader, trial.trial_id, path) is not None
+
+
 async def test_a_stranger_reads_no_rows(session, users, tmp_path, api_app):
     """Rows answer to the same rule as the files they came from."""
     trial, _job = await _local_trial(session, tmp_path, steps={"review": CODEX_TRACE})

@@ -304,31 +304,25 @@ async def serve(settings: WorkerSettings) -> None:
                 if "control" in queues
                 else None
             )
-            # One pass per start: a deploy that bumps the extractor re-reads old traces.
-            trace_refresh = (
-                asyncio.create_task(
-                    refresh_stale_metrics(
-                        sessionmaker,
-                        storage=services.storage,
-                        lane_output_storage=service._lane_output_storage,
-                        original_storage=evidence,
-                    )
+            # One pass per start: a version bump re-reads what is behind it.
+            refreshes = [
+                (
+                    label,
+                    asyncio.create_task(
+                        refresh(
+                            sessionmaker,
+                            storage=services.storage,
+                            lane_output_storage=service._lane_output_storage,
+                            original_storage=evidence,
+                        )
+                    ),
+                )
+                for label, refresh in (
+                    ("trace metrics refresh", refresh_stale_metrics),
+                    ("trial records refresh", refresh_stale_records),
                 )
                 if "control" in queues
-                else None
-            )
-            records_refresh = (
-                asyncio.create_task(
-                    refresh_stale_records(
-                        sessionmaker,
-                        storage=services.storage,
-                        lane_output_storage=service._lane_output_storage,
-                        original_storage=evidence,
-                    )
-                )
-                if "control" in queues
-                else None
-            )
+            ]
 
             stopped = asyncio.create_task(stop.wait())
             failed = asyncio.create_task(fail_fast.wait())
@@ -357,8 +351,7 @@ async def serve(settings: WorkerSettings) -> None:
                 stop.set()
                 for label, pass_task in (
                     ("score projection of queued changes", score_leftovers),
-                    ("trace metrics refresh", trace_refresh),
-                    ("trial records refresh", records_refresh),
+                    *refreshes,
                     ("runner image preparation", runner_images),
                     ("provider events", provider_events),
                 ):

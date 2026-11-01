@@ -37,7 +37,7 @@ async def test_harbor_run_saves_each_finished_trial(monkeypatch):
     record = AsyncMock()
     monkeypatch.setattr(service, "save_trial_metrics", save)
     monkeypatch.setattr(service, "save_trial_records", record)
-    await JobService._save_trial_metrics(worker, uuid4())
+    await JobService._save_trial_copies(worker, uuid4())
     for saver in (save, record):
         assert [call.args[1] for call in saver.await_args_list] == ids
         assert saver.await_args_list[0].kwargs == {
@@ -57,18 +57,18 @@ async def test_failed_save_is_logged_and_the_next_trial_still_saves(
     monkeypatch.setattr(service, "save_trial_metrics", save)
     monkeypatch.setattr(service, "save_trial_records", record)
     with caplog.at_level(logging.ERROR):
-        await JobService._save_trial_metrics(worker, uuid4())
+        await JobService._save_trial_copies(worker, uuid4())
     assert save.await_count == 2
     # The failed trial's metrics cost it nothing else: its records still save.
     assert record.await_count == 2
     session.rollback.assert_awaited_once()
-    assert str(ids[0]) in caplog.text
+    assert f"could not save trace metrics for {ids[0]}" in caplog.text
 
 
 async def test_only_harbor_runs_are_queried():
     """Only harbor runs carry agent traces to save."""
     worker, session = _service([])
-    await JobService._save_trial_metrics(worker, uuid4())
+    await JobService._save_trial_copies(worker, uuid4())
     statement = session.scalars.await_args.args[0]
     assert "job_submissions.kind" in str(statement)
     assert HARBOR_RUN_KIND in statement.compile().params.values()
@@ -110,7 +110,7 @@ def _terminal_worker(order, outcome_status):
         _finish_cancellation=AsyncMock(return_value=outcome),
         poll=AsyncMock(return_value=outcome),
         _retire_live_if_terminal=lambda job, result: None,
-        _save_trial_metrics=AsyncMock(side_effect=lambda job_id: order.append("save")),
+        _save_trial_copies=AsyncMock(side_effect=lambda job_id: order.append("save")),
     )
 
 

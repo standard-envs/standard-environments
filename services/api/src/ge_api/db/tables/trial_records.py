@@ -35,6 +35,8 @@ class TrialRecord(Base):
     )
     source_revision: Mapped[str] = mapped_column(sa.Text, nullable=False)
     extractor_version: Mapped[int] = mapped_column(sa.Integer, nullable=False)
+    #: Rows are scrubbed once, so a copy under older rules is not a current one.
+    scrub_version: Mapped[int] = mapped_column(sa.Integer, nullable=False)
     complete: Mapped[bool] = mapped_column(
         sa.Boolean, nullable=False, server_default=sa.false()
     )

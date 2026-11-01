@@ -4131,7 +4131,7 @@ class JobService:
 
         return await self._cleanup_and_ack_terminal(session, job, current, ingested)
 
-    async def _save_trial_metrics(self, job_id: UUID) -> None:
+    async def _save_trial_copies(self, job_id: UUID) -> None:
         """Save a run's finished trials' metrics and records from its shipped output, as
         the workflow's last work; a failure only leaves their readers on the files."""
         async with self._sessionmaker() as session:
@@ -4147,7 +4147,10 @@ class JobService:
                 )
             )
             for trial_id in trial_ids:
-                for save in (save_trial_metrics, save_trial_records):
+                for label, save in (
+                    ("trace metrics", save_trial_metrics),
+                    ("trial records", save_trial_records),
+                ):
                     try:
                         await save(
                             session,
@@ -4156,7 +4159,7 @@ class JobService:
                             lane_output_storage=self._lane_output_storage,
                         )
                     except Exception:  # noqa: BLE001 -- both are derived from files
-                        logger.exception("could not save traces for %s", trial_id)
+                        logger.exception("could not save %s for %s", label, trial_id)
                         await session.rollback()
 
     async def _record_retained_evidence_digests(
@@ -6114,7 +6117,7 @@ class JobService:
                 await self._schedule_automatic_retries(session, source_job_ids=[job_id])
             await session.commit()
         # Last, so no step before the workflow's end waits on trace extraction.
-        await self._save_trial_metrics(job_id)
+        await self._save_trial_copies(job_id)
         await self.prepare_human_reviews(job_id=job_id)
 
     # -- housekeeping, each run by a Temporal Schedule --------------------------

@@ -16,11 +16,8 @@ from uuid import UUID, uuid4
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import aggregate_order_by
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-from sqlalchemy.orm import aliased
 
 from ge_api.db.tables import (
-    JobSubmission,
-    Trial,
     TrialRecord,
     TrialRecordFile,
     TrialRecordText,
@@ -29,15 +26,13 @@ from ge_api.db.tables import (
 from ge_api.db.tables.leaderboard_groups import LeaderboardGroup
 from ge_api.services.run_outputs import LaneOutputStorage
 from ge_api.services.trace_metrics import (
-    REFRESH_CONCURRENCY,
     authorized_trial,
     finished_trial,
     outline_row,
-    refresh_metrics,
-    revision_of,
+    refresh_stale,
     source_revision,
+    stale_trial_ids,
     trajectory_harness,
-    trial_scope,
 )
 from ge_api.services.transcript_projection import run_in_projection_slot
 from ge_api.services.trial_artifacts import (
@@ -48,6 +43,7 @@ from ge_api.services.trial_artifacts import (
     open_run_file_download,
     trajectory_parts,
 )
+from ge_api.services.trial_display import SCRUB_VERSION
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
 
@@ -218,10 +214,17 @@ def next_batch(rows: Iterator[_Row]) -> list[_Row]:
     return batch
 
 
-async def write_batch(session: AsyncSession, trial_id: UUID, batch: list[_Row]) -> bool:
-    """Insert one batch under the job's shared lock, so a purge can never land between
-    its check and its rows; False once the run is purged."""
-    if await finished_trial(session, trial_id, lock=True) is None:
+async def write_batch(
+    session: AsyncSession, trial_id: UUID, record_id: UUID, batch: list[_Row]
+) -> bool:
+    """Insert one batch holding the job and its record, so neither a purge nor a newer
+    copy lands between the check and the rows; False once either has."""
+    held = await finished_trial(session, trial_id, lock=True) and await session.scalar(
+        sa.select(TrialRecord.record_id)
+        .where(TrialRecord.record_id == record_id)
+        .with_for_update(read=True, key_share=True)
+    )
+    if not held:
         await session.rollback()
         return False
     for table in (TrialStep, TrialRecordText, TrialRecordFile):
@@ -240,8 +243,8 @@ async def _copy_file(
     resolved: ResolvedTrialArtifacts,
     row: TrialFileRead,
 ) -> int | None:
-    """Write one file's rows; 1 when it recorded, 0 when it cannot, and None once the
-    run is purged. A file that will not parse keeps no rows, so readers use the file."""
+    """Write one file's rows; 1 when it recorded, 0 when it will not parse, which keeps
+    no rows so readers use the file, and None once the run or this copy is gone."""
     recorded = 0
     with closing(file_rows(resolved, row, record_id)) as rows:
         while True:
@@ -251,17 +254,18 @@ async def _copy_file(
                 logger.warning(
                     "trial %s %s not recorded: %s", trial_id, row.path, error
                 )
-                await session.execute(
-                    sa.delete(TrialStep).where(
-                        TrialStep.record_id == record_id, TrialStep.path == row.path
+                for table in (TrialStep, TrialRecordText):
+                    await session.execute(
+                        sa.delete(table).where(
+                            table.record_id == record_id, table.path == row.path
+                        )
                     )
-                )
                 await session.commit()
                 await session.close()
                 return 0
             if not batch:
                 return recorded
-            if not await write_batch(session, trial_id, batch):
+            if not await write_batch(session, trial_id, record_id, batch):
                 return None
             if any(table is TrialRecordFile for table, _ in batch):
                 recorded = 1
@@ -286,6 +290,16 @@ async def _seal(
     if source_revision(*current) != revision:
         await _drop(session, record_id)
         return {"state": "pending"}
+    # One lock order for every sealer: the second waits, then finds itself gone.
+    held = await session.scalars(
+        sa.select(TrialRecord.record_id)
+        .where(TrialRecord.trial_id == trial_id)
+        .order_by(TrialRecord.record_id)
+        .with_for_update()
+    )
+    if record_id not in held.all():
+        await session.rollback()
+        return {"state": "pending"}
     await session.execute(
         sa.delete(TrialRecord).where(
             TrialRecord.trial_id == trial_id, TrialRecord.record_id != record_id
@@ -308,9 +322,8 @@ async def save_trial_records(
     original_storage: ObjectStorage | None = None,
     lane_output_storage: LaneOutputStorage | None = None,
 ) -> dict[str, Any] | None:
-    """Copy a finished trial's recorded files into a new record, batch by batch, and
-    make it current once whole; None when the trial is gone or purged. The unfinished
-    record is committed first, so a copy that fails is a mark the reconcile retries."""
+    """Copy a trial's recorded files batch by batch, current once whole, with the record
+    committed first as the reconcile's retry mark; None if the trial or copy is gone."""
     loaded = await finished_trial(session, trial_id)
     if loaded is None:
         return None
@@ -329,6 +342,7 @@ async def save_trial_records(
             trial_id=trial_id,
             source_revision=revision,
             extractor_version=RECORD_VERSION,
+            scrub_version=SCRUB_VERSION,
         )
     )
     await session.commit()
@@ -362,13 +376,14 @@ async def save_trial_records(
 async def _record_at(
     session: AsyncSession, trial_id: UUID, revision: str
 ) -> UUID | None:
-    """The trial's complete record for *revision* from this version of the copy."""
+    """The trial's complete record for *revision* from this copy and scrub version."""
     return await session.scalar(
         sa.select(TrialRecord.record_id).where(
             TrialRecord.trial_id == trial_id,
             TrialRecord.complete,
             TrialRecord.source_revision == revision,
             TrialRecord.extractor_version == RECORD_VERSION,
+            TrialRecord.scrub_version == SCRUB_VERSION,
         )
     )
 
@@ -495,52 +510,15 @@ async def trials_missing_records(
 ) -> list[UUID]:
     """Finished harbor-run trials with no current record, newest first, of *task_ids*
     when given; with `stored_only`, only trials some copy has already started."""
-    from ge_api.services.run_visibility import HARBOR_RUN_KIND
-
-    started = aliased(TrialRecord)
-    query = (
-        sa.select(
-            Trial.trial_id,
-            Trial.artifacts_digest,
-            JobSubmission.output_dir,
-            Trial.finished_at,
-            Trial.harbor_payload,
-            TrialRecord.source_revision,
-            TrialRecord.extractor_version,
-        )
-        .join(JobSubmission, Trial.job_id == JobSubmission.job_id)
-        .outerjoin(
-            TrialRecord,
-            sa.and_(TrialRecord.trial_id == Trial.trial_id, TrialRecord.complete),
-        )
-        .where(
-            JobSubmission.kind == HARBOR_RUN_KIND,
-            JobSubmission.purged_at.is_(None),
-            Trial.finished_at.is_not(None),
-            *([Trial.task_id.in_(task_ids)] if task_ids is not None else []),
-            *(
-                [sa.exists().where(started.trial_id == Trial.trial_id)]
-                if stored_only
-                else []
-            ),
-        )
-        .order_by(Trial.finished_at.desc())
-        .execution_options(yield_per=500)
+    return await stale_trial_ids(
+        session,
+        TrialRecord,
+        {"extractor_version": RECORD_VERSION, "scrub_version": SCRUB_VERSION},
+        current=TrialRecord.complete,
+        task_ids=task_ids,
+        limit=limit,
+        stored_only=stored_only,
     )
-    missing: list[UUID] = []
-    async for row in await session.stream(query):
-        if row.extractor_version != RECORD_VERSION or row.source_revision != (
-            revision_of(
-                row.artifacts_digest,
-                row.output_dir,
-                row.finished_at,
-                row.harbor_payload,
-            )
-        ):
-            missing.append(row.trial_id)
-            if limit is not None and len(missing) >= limit:
-                break
-    return missing
 
 
 async def refresh_stale_records(
@@ -552,25 +530,17 @@ async def refresh_stale_records(
 ) -> Counter[str]:
     """The worker's start-up pass: finish what a copy left unfinished and re-copy what
     a regrade or a new version moved past; an uncopied trial waits for the backfill."""
-    try:
-        async with sessions() as session:
-            trial_ids = await trials_missing_records(session, stored_only=True)
-    except Exception as exc:  # noqa: BLE001 -- the next worker start retries it
-        logger.warning("trial records refresh unavailable type=%s", type(exc).__name__)
-        return Counter()
-    outcomes = await refresh_metrics(
-        trial_scope(sessions),
-        trial_ids,
+
+    async def stale(session: AsyncSession) -> list[UUID]:
+        """The records this pass finishes or redoes."""
+        return await trials_missing_records(session, stored_only=True)
+
+    return await refresh_stale(
+        sessions,
+        label="trial records",
+        find=stale,
+        saver=save_trial_records,
         storage=storage,
         lane_output_storage=lane_output_storage,
         original_storage=original_storage,
-        concurrency=REFRESH_CONCURRENCY,
-        report=lambda trial_id, exc: logger.warning(
-            "trial records refresh failed trial=%s type=%s",
-            trial_id,
-            type(exc).__name__,
-        ),
-        saver=save_trial_records,
     )
-    logger.info("trial records refresh %s", dict(outcomes))
-    return outcomes

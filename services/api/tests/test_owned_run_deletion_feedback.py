@@ -410,6 +410,7 @@ async def test_terminal_analysis_does_not_block_deletion(evidence):
                 trial_id=evidence.trial_id,
                 source_revision="source",
                 extractor_version=1,
+                scrub_version=1,
                 complete=True,
             )
         )

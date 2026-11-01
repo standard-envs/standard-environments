@@ -379,6 +379,7 @@ async def test_a_purge_frees_each_lanes_own_record_then_stamps(
             trial_id=trial_id,
             source_revision="source",
             extractor_version=1,
+            scrub_version=1,
             complete=True,
         )
     )

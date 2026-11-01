@@ -55,3 +55,24 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named only because task-qa.md, ge-analyze-implementation.md, owned_run_deletion.py, trial_artifacts.py or test_migrations.py changed. Searched each body for trial_file, trial_outline, text_window, trajectory_parts, open_run_file_download, owned_run_deletion and schema_revision: skill2env-authoring lists those paths as covered sources and run-outcome-classification names owned_run_deletion for additional gradings, neither stating anything this diff changes; the others have no hit. The notes were not re-read."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/trial-records"
+  at: "2026-11-01T14:28:43Z"
+  kind: reread
+  status: pass
+  method: "read against the code"
+  details: "Read the trial records paragraph of run-submission and the worker-start sentence of worker-loop against services/api/src/ge_api/services/trial_records.py (write_batch, _seal, _record_at, refresh_stale_records) and services/worker/src/ge_worker/main.py; the scrub version, overlapping copies and start-up pass read as the code does."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/trial-records"
+  at: "2026-11-01T14:28:43Z"
+  kind: reread
+  status: pass
+  method: "read against the code"
+  details: "Read the trial records paragraph of run-submission and the worker-start sentence of worker-loop against services/api/src/ge_api/services/trial_records.py (write_batch, _seal, _record_at, refresh_stale_records) and services/worker/src/ge_worker/main.py; the scrub version, overlapping copies and start-up pass read as the code does."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/trial-records"
+  at: "2026-11-01T14:33:54Z"
+  kind: reread
+  status: pass
+  method: "read against the code"
+  details: "Read the finish sentence of worker-loop against JobService._save_trial_copies and finish in services/worker/src/ge_worker/service.py after the rename; both saves share the method's one session, a failure is logged and rolled back, and the job is not held. The rest of the note was not re-read."

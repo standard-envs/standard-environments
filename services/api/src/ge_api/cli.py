@@ -43,7 +43,7 @@ import subprocess
 import sys
 import tempfile
 from collections import Counter
-from collections.abc import AsyncIterator, Awaitable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import asdict, replace
 from decimal import Decimal
@@ -240,7 +240,12 @@ from ge_api.services.temporal_control import (
     StartedImages,
     TemporalDatasetWorkflowClient,
 )
-from ge_api.services.trace_metrics import refresh_metrics, trials_missing_metrics
+from ge_api.services.trace_metrics import (
+    TrialSaver,
+    refresh_trials,
+    save_trial_metrics,
+    trials_missing_metrics,
+)
 from ge_api.services.trial_artifacts import (
     Resolve,
     ResolvedTrialArtifacts,
@@ -3976,20 +3981,25 @@ async def _run_score_projection_check(args: argparse.Namespace) -> int:
     return 1 if differences or skipped else 0
 
 
-async def _run_trace_metrics_backfill(args: argparse.Namespace) -> int:
-    """Save trace metrics for finished trials whose saved copy is missing or old."""
+async def _backfill_trials(
+    args: argparse.Namespace,
+    find: Callable[[AsyncSession], Awaitable[list[UUID]]],
+    saver: TrialSaver,
+) -> int:
+    """Run *saver* over the trials *find* lists and print how each ended."""
     if (args.limit is not None and args.limit <= 0) or args.concurrency <= 0:
         print("error: --limit and --concurrency must be positive", file=sys.stderr)
         return 2
     async with session_scope() as session:
-        trial_ids = await trials_missing_metrics(session, limit=args.limit)
+        trial_ids = await find(session)
     print(f"{'missing':20s} {len(trial_ids)}")
     if args.dry_run:
         return 0
     storage = build_object_storage(get_settings())
-    outcomes = await refresh_metrics(
+    outcomes = await refresh_trials(
         session_scope,
         trial_ids,
+        saver=saver,
         storage=storage,
         lane_output_storage=lane_output_storage_for(get_settings(), storage),
         concurrency=args.concurrency,
@@ -4002,38 +4012,31 @@ async def _run_trace_metrics_backfill(args: argparse.Namespace) -> int:
     return 1 if outcomes["failed"] else 0
 
 
+async def _run_trace_metrics_backfill(args: argparse.Namespace) -> int:
+    """Save trace metrics for finished trials whose saved copy is missing or old."""
+
+    async def find(session: AsyncSession) -> list[UUID]:
+        """The trials with no current metrics."""
+        return await trials_missing_metrics(session, limit=args.limit)
+
+    return await _backfill_trials(args, find, save_trial_metrics)
+
+
 async def _run_trial_records_backfill(args: argparse.Namespace) -> int:
     """Copy finished trials with no current record, of the named saved groups if any."""
-    if (args.limit is not None and args.limit <= 0) or args.concurrency <= 0:
-        print("error: --limit and --concurrency must be positive", file=sys.stderr)
-        return 2
-    async with session_scope() as session:
+
+    async def find(session: AsyncSession) -> list[UUID]:
+        """The trials with no current record, of the saved groups' tasks if named."""
         task_ids = (
             await saved_group_tasks(session, args.saved_group)
             if args.saved_group
             else None
         )
-        trial_ids = await trials_missing_records(
+        return await trials_missing_records(
             session, task_ids=task_ids, limit=args.limit
         )
-    print(f"{'missing':20s} {len(trial_ids)}")
-    if args.dry_run:
-        return 0
-    storage = build_object_storage(get_settings())
-    outcomes = await refresh_metrics(
-        session_scope,
-        trial_ids,
-        storage=storage,
-        lane_output_storage=lane_output_storage_for(get_settings(), storage),
-        concurrency=args.concurrency,
-        report=lambda trial_id, exc: print(
-            f"failed {trial_id}: {type(exc).__name__}: {exc}", file=sys.stderr
-        ),
-        saver=save_trial_records,
-    )
-    for state, count in sorted(outcomes.items()):
-        print(f"{state:20s} {count}")
-    return 1 if outcomes["failed"] else 0
+
+    return await _backfill_trials(args, find, save_trial_records)
 
 
 async def _run_pricing_backfill(args: argparse.Namespace) -> int:

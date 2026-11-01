@@ -7,7 +7,7 @@ import hashlib
 import json
 import logging
 from collections import Counter
-from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime
@@ -18,6 +18,7 @@ import sqlalchemy as sa
 from pydantic import ValidationError
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.orm import aliased
 
 from ge_api.db.tables import JobSubmission, Trial, TrialMetricProjection
 from ge_api.schemas import TraceProjectionRead
@@ -83,6 +84,8 @@ FINAL_TOKEN_EXTRAS: dict[str, tuple[str, ...]] = {
 #: Trials re-read at once by the worker's start-up refresh: the backfill CLI's default,
 #: which took the full 3,280-trial backlog in one pass on 2026-10-17.
 REFRESH_CONCURRENCY = 8
+#: What a refresh runs per trial: `save_trial_metrics`, `save_trial_records`.
+TrialSaver = Callable[..., Awaitable[dict[str, Any] | None]]
 _TRACE_READ_LOCKS = tuple(asyncio.Lock() for _ in range(64))
 MAX_TRACE_PROJECTION_BYTES = 1_048_576
 _PROJECTION_LIMIT_REFUSAL = {"state": "unavailable", "reason": "projection_limit"}
@@ -679,20 +682,19 @@ async def save_trial_metrics(
         )
 
 
-async def refresh_metrics(
+async def refresh_trials(
     scope: Callable[[], AbstractAsyncContextManager[AsyncSession]],
     trial_ids: Sequence[UUID],
     *,
+    saver: TrialSaver,
     storage: ObjectStorage | None,
     lane_output_storage: LaneOutputStorage | None,
     original_storage: ObjectStorage | None = None,
     concurrency: int,
     report: Callable[[UUID, Exception], None],
-    saver: Callable[..., Awaitable[dict[str, Any] | None]] | None = None,
 ) -> Counter[str]:
-    """Save each trial with *saver* (its metrics by default) in its own session,
-    `concurrency` workers at a time; a failure is rolled back, reported and counted,
-    and the rest still save."""
+    """Save each trial with *saver* in its own session, `concurrency` at a time; a
+    failure is rolled back, reported and counted, and the rest still save."""
     pending = iter(trial_ids)
     outcomes: Counter[str] = Counter()
 
@@ -702,7 +704,7 @@ async def refresh_metrics(
         try:
             async with scope() as session:
                 try:
-                    result = await (saver or save_trial_metrics)(
+                    result = await saver(
                         session,
                         trial_id,
                         storage=storage,
@@ -742,6 +744,43 @@ def trial_scope(
     return scope
 
 
+async def refresh_stale(
+    sessions: async_sessionmaker[AsyncSession],
+    *,
+    label: str,
+    find: Callable[[AsyncSession], Awaitable[list[UUID]]],
+    saver: TrialSaver,
+    storage: ObjectStorage | None,
+    lane_output_storage: LaneOutputStorage | None,
+    original_storage: ObjectStorage | None = None,
+) -> Counter[str]:
+    """One start-up pass of the worker over the trials *find* lists, each saved by
+    *saver*; *label* names the pass in its log lines."""
+    try:
+        async with sessions() as session:
+            trial_ids = await find(session)
+    except Exception as exc:  # noqa: BLE001 -- the next worker start retries it
+        logger.warning("%s refresh unavailable type=%s", label, type(exc).__name__)
+        return Counter()
+    outcomes = await refresh_trials(
+        trial_scope(sessions),
+        trial_ids,
+        saver=saver,
+        storage=storage,
+        lane_output_storage=lane_output_storage,
+        original_storage=original_storage,
+        concurrency=REFRESH_CONCURRENCY,
+        report=lambda trial_id, exc: logger.warning(
+            "%s refresh failed trial=%s type=%s",
+            label,
+            trial_id,
+            type(exc).__name__,
+        ),
+    )
+    logger.info("%s refresh %s", label, dict(outcomes))
+    return outcomes
+
+
 async def refresh_stale_metrics(
     sessions: async_sessionmaker[AsyncSession],
     *,
@@ -751,37 +790,38 @@ async def refresh_stale_metrics(
 ) -> Counter[str]:
     """The worker's start-up pass: re-read every saved trace that is stale or from an
     older extractor; an unsaved trace is left to cold reads, not retried per start."""
-    try:
-        async with sessions() as session:
-            trial_ids = await trials_missing_metrics(session, stored_only=True)
-    except Exception as exc:  # noqa: BLE001 -- the next worker start retries it
-        logger.warning("trace metrics refresh unavailable type=%s", type(exc).__name__)
-        return Counter()
-    outcomes = await refresh_metrics(
-        trial_scope(sessions),
-        trial_ids,
+
+    async def stale(session: AsyncSession) -> list[UUID]:
+        """The saved traces this pass re-reads."""
+        return await trials_missing_metrics(session, stored_only=True)
+
+    return await refresh_stale(
+        sessions,
+        label="trace metrics",
+        find=stale,
+        saver=save_trial_metrics,
         storage=storage,
         lane_output_storage=lane_output_storage,
         original_storage=original_storage,
-        concurrency=REFRESH_CONCURRENCY,
-        report=lambda trial_id, exc: logger.warning(
-            "trace metrics refresh failed trial=%s type=%s",
-            trial_id,
-            type(exc).__name__,
-        ),
     )
-    logger.info("trace metrics refresh %s", dict(outcomes))
-    return outcomes
 
 
-async def trials_missing_metrics(
-    session: AsyncSession, *, limit: int | None = None, stored_only: bool = False
+async def stale_trial_ids(
+    session: AsyncSession,
+    stored: Any,
+    versions: Mapping[str, int],
+    *,
+    current: sa.ColumnExpressionArgument[bool] | None = None,
+    task_ids: Sequence[UUID] | None = None,
+    limit: int | None = None,
+    stored_only: bool = False,
 ) -> list[UUID]:
-    """Finished harbor-run trials whose saved metrics are absent, from an older
-    extractor, or bound to a source revision the trial no longer has; with
-    `stored_only`, only trials that have a saved projection."""
+    """Finished harbor-run trials, newest first, whose *stored* row (narrowed by
+    *current*) is absent, off *versions*, or on a revision the trial left behind."""
     from ge_api.services.run_visibility import HARBOR_RUN_KIND
 
+    joined = stored.trial_id == Trial.trial_id
+    any_row = aliased(stored)
     query = (
         sa.select(
             Trial.trial_id,
@@ -789,25 +829,30 @@ async def trials_missing_metrics(
             JobSubmission.output_dir,
             Trial.finished_at,
             Trial.harbor_payload,
-            TrialMetricProjection.source_revision,
-            TrialMetricProjection.extractor_version,
+            stored.source_revision,
+            *(getattr(stored, name) for name in versions),
         )
         .join(JobSubmission, Trial.job_id == JobSubmission.job_id)
-        .outerjoin(
-            TrialMetricProjection, TrialMetricProjection.trial_id == Trial.trial_id
-        )
+        .outerjoin(stored, joined if current is None else sa.and_(joined, current))
         .where(
             JobSubmission.kind == HARBOR_RUN_KIND,
             JobSubmission.purged_at.is_(None),
             Trial.finished_at.is_not(None),
-            *([TrialMetricProjection.trial_id.is_not(None)] if stored_only else []),
+            *([Trial.task_id.in_(task_ids)] if task_ids is not None else []),
+            *(
+                [sa.exists().where(any_row.trial_id == Trial.trial_id)]
+                if stored_only
+                else []
+            ),
         )
         .order_by(Trial.finished_at.desc())
         .execution_options(yield_per=500)
     )
     missing: list[UUID] = []
     async for row in await session.stream(query):
-        if row.extractor_version != EXTRACTOR_VERSION or row.source_revision != (
+        if any(
+            getattr(row, name) != version for name, version in versions.items()
+        ) or row.source_revision != (
             revision_of(
                 row.artifacts_digest,
                 row.output_dir,
@@ -819,6 +864,21 @@ async def trials_missing_metrics(
             if limit is not None and len(missing) >= limit:
                 break
     return missing
+
+
+async def trials_missing_metrics(
+    session: AsyncSession, *, limit: int | None = None, stored_only: bool = False
+) -> list[UUID]:
+    """Finished harbor-run trials whose saved metrics are absent, from an older
+    extractor, or bound to a source revision the trial no longer has; with
+    `stored_only`, only trials that have a saved projection."""
+    return await stale_trial_ids(
+        session,
+        TrialMetricProjection,
+        {"extractor_version": EXTRACTOR_VERSION},
+        limit=limit,
+        stored_only=stored_only,
+    )
 
 
 async def _project_metrics(

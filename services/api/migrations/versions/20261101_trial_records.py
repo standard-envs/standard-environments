@@ -33,6 +33,7 @@ def upgrade() -> None:
         ),
         sa.Column("source_revision", sa.Text(), nullable=False),
         sa.Column("extractor_version", sa.Integer(), nullable=False),
+        sa.Column("scrub_version", sa.Integer(), nullable=False),
         sa.Column("complete", sa.Boolean(), nullable=False, server_default=sa.false()),
         sa.Column(
             "created_at",
