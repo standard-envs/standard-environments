@@ -32,7 +32,7 @@ from ge_api.db.tables.run_groups import (
     RunGroupAttemptSlot,
     RunGroupReviewEvent,
 )
-from ge_api.services.benchmark_access import benchmark_access
+from ge_api.services.benchmark_access import benchmark_access, private_group
 from ge_api.services.run_groups import can_see_run_group
 from ge_api.services.visibility import trial_visible_to, visible_to
 from ge_core.ports.identity import Principal
@@ -149,41 +149,61 @@ async def _authorize(
 
 @dataclass(frozen=True)
 class _Scope:
-    """Run groups whose runs of a task are compared: one benchmark, else one owner."""
+    """Run groups compared together: a benchmark's shared groups, or one owner's own."""
 
     benchmark_id: UUID | None
     owner_id: str | None
 
     @property
     def key(self) -> str:
-        """Name the scope for the advisory lock that serializes its comparisons."""
+        """Name the scope; `scope_key` computes the same string in SQL."""
+        parts = []
         if self.benchmark_id is not None:
-            return f"benchmark:{self.benchmark_id}"
-        return f"owner:{self.owner_id}"
+            parts.append(f"benchmark:{self.benchmark_id}")
+        if self.owner_id is not None:
+            parts.append(f"owner:{self.owner_id}")
+        return ":".join(parts)
 
 
-def _scope(group: RunGroup) -> _Scope:
-    """Compare across the group's benchmark, or across its submitter's own groups."""
-    if group.custom_benchmark_id is not None:
-        return _Scope(group.custom_benchmark_id, None)
-    return _Scope(None, group.submitted_by)
+def scope_key(group: Any = RunGroup) -> sa.ColumnElement[str]:
+    """Compute a group's review scope key in SQL, matching `_Scope.key`."""
+    benchmark = sa.literal("benchmark:") + sa.cast(group.custom_benchmark_id, sa.Text)
+    owner = sa.literal("owner:") + group.submitted_by
+    return sa.case(
+        (group.custom_benchmark_id.is_(None), owner),
+        (private_group(group), benchmark + sa.literal(":") + owner),
+        else_=benchmark,
+    )
+
+
+async def _scope(session: AsyncSession, group: RunGroup) -> _Scope:
+    """Shared groups compare across the benchmark; private ones with the owner's."""
+    if group.custom_benchmark_id is None:
+        return _Scope(None, group.submitted_by)
+    private = await session.scalar(
+        sa.select(private_group()).where(RunGroup.group_id == group.group_id)
+    )
+    return _Scope(group.custom_benchmark_id, group.submitted_by if private else None)
 
 
 def _groups_in(scope: _Scope) -> sa.ColumnElement[bool]:
     """Filter run groups to *scope*."""
-    if scope.benchmark_id is not None:
-        return RunGroup.custom_benchmark_id == scope.benchmark_id
+    if scope.benchmark_id is None:
+        return sa.and_(
+            RunGroup.custom_benchmark_id.is_(None),
+            RunGroup.submitted_by == scope.owner_id,
+        )
+    on_benchmark = RunGroup.custom_benchmark_id == scope.benchmark_id
+    if scope.owner_id is None:
+        return sa.and_(on_benchmark, ~private_group())
     return sa.and_(
-        RunGroup.custom_benchmark_id.is_(None),
-        RunGroup.submitted_by == scope.owner_id,
+        on_benchmark, RunGroup.submitted_by == scope.owner_id, private_group()
     )
 
 
 def _rounds_in(scope: _Scope) -> sa.ColumnElement[bool]:
     """Filter collection rounds to *scope*."""
-    if scope.benchmark_id is not None:
-        return HumanReviewCollection.custom_benchmark_id == scope.benchmark_id
-    return HumanReviewCollection.owner_id == scope.owner_id
+    return HumanReviewCollection.scope_key == scope.key
 
 
 async def _lock_scope(session: AsyncSession, scope: _Scope, task_id: UUID) -> None:
@@ -384,7 +404,7 @@ async def _inventory(
     session: AsyncSession,
     group: RunGroup,
     task_id: UUID,
-) -> tuple[_Scope, RunGroupTask, list[_InventoryRow], list[Trial], str]:
+) -> tuple[_Scope, RunGroupTask, list[_InventoryRow], str]:
     """Resolve the task's slots across its scope, keyed by what finished runs hold."""
     task = await session.scalar(
         sa.select(RunGroupTask)
@@ -395,17 +415,16 @@ async def _inventory(
         raise HumanReviewConflict("this launch has no captured human-review contract")
     if group.n_attempts != 1:
         raise HumanReviewConflict("human review requires one attempt per model")
-    scope = _scope(group)
+    scope = await _scope(session, group)
     rows = await _inventory_rows(session, scope, [task_id])
     final = [row for row in rows if _final(row)]
-    trials = list(
-        await session.scalars(
-            sa.select(Trial)
+    trials = (
+        await session.execute(
+            sa.select(Trial.trial_id, Trial.task_digest, Trial.artifacts_digest)
             .where(Trial.job_id.in_({row.job.job_id for row in final}))
             .order_by(Trial.trial_id)
-            .execution_options(populate_existing=True)
         )
-    )
+    ).all()
     # Running slots stay out, so a sweep pass while they run changes nothing.
     identity = _digest(
         [
@@ -424,7 +443,7 @@ async def _inventory(
             for trial in trials
         ]
     )
-    return scope, _contract_task(rows) if rows else task, rows, trials, identity
+    return scope, _contract_task(rows) if rows else task, rows, identity
 
 
 def _blind_coverage(coverage: list[dict[str, Any]]) -> list[dict[str, Any]]:

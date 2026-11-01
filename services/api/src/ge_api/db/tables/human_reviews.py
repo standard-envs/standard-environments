@@ -19,23 +19,14 @@ class HumanReviewCollection(Base):
     __tablename__ = "human_review_collections"
     __table_args__ = (
         sa.Index(
-            "uq_human_review_collections_benchmark_task_round",
-            "custom_benchmark_id",
+            "uq_human_review_collections_scope_task_round",
+            "scope_key",
             "task_id",
             "round_number",
             unique=True,
-            postgresql_where=sa.text("custom_benchmark_id IS NOT NULL"),
-        ),
-        sa.Index(
-            "uq_human_review_collections_owner_task_round",
-            "owner_id",
-            "task_id",
-            "round_number",
-            unique=True,
-            postgresql_where=sa.text("owner_id IS NOT NULL"),
         ),
         sa.CheckConstraint(
-            "(custom_benchmark_id IS NULL) <> (owner_id IS NULL)", name="one_scope"
+            "custom_benchmark_id IS NOT NULL OR owner_id IS NOT NULL", name="has_scope"
         ),
         sa.CheckConstraint("round_number >= 1", name="round_positive"),
         digest_check("task_digest"),
@@ -58,6 +49,8 @@ class HumanReviewCollection(Base):
     owner_id: Mapped[str | None] = mapped_column(
         sa.Text, sa.ForeignKey("users.user_id", ondelete="CASCADE")
     )
+    #: `_Scope.key`: a benchmark's shared groups, or one owner's groups on it or alone.
+    scope_key: Mapped[str] = mapped_column(sa.Text, nullable=False)
     task_id: Mapped[UUID] = mapped_column(
         sa.Uuid, sa.ForeignKey("tasks.task_id", ondelete="CASCADE"), nullable=False
     )

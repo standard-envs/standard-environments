@@ -12,3 +12,86 @@
   status: pass
   method: "Re-read both notes in full against human_review_access.py, human_review_preparation.py, human_review_reads.py, human_review_decisions.py, the worker sweep and the new migration; repository-human-review.md was rewritten for benchmark scope, rounds, the advisory lock and the sweep selection; human-review-artifacts.md describes artifact reads, hashing, scrubbing, rendering and serving, none of which changed."
   details: "Reviews key by benchmark (or owner), task and round; inventory spans every in-scope run group; the sweep takes only newly finished or still-publishing tasks; opens serialize on a scope advisory lock."
+- note: "okf/architectures/repository-human-review.md"
+  by: "claude/fix-review-across-run-groups"
+  at: "2026-11-01T17:59:44Z"
+  kind: reread
+  status: pass
+  method: "Re-read the whole note against human_review_access.py (scope_key, _scope, _groups_in, private_group), human_review_preparation.py (_round_fields, _new_round), the worker sweep and the rekey migration after the pre-push review fixes."
+  details: "Private groups compare only with the owner's own private groups; collections key by scope_key; the sweep selects against review_prepared_at, tries the next submitter on a read-only refusal and leaves crashed or failed preparations for the next pass."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/fix-review-across-run-groups"
+  at: "2026-11-01T17:59:45Z"
+  kind: reread
+  status: pass
+  method: "Re-read the human-review repair sections of both notes against services/worker/src/ge_worker/human_reviews.py and rewrote them; the rest of each note was not read, as nothing else in it describes code this PR changed."
+  details: "The sweep now takes tasks a job finished on after review_prepared_at or still publishing, prepares one scope's task once, and records the watermark only after a commit or a permanent refusal."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/fix-review-across-run-groups"
+  at: "2026-11-01T17:59:45Z"
+  kind: reread
+  status: pass
+  method: "Re-read the human-review repair sections of both notes against services/worker/src/ge_worker/human_reviews.py and rewrote them; the rest of each note was not read, as nothing else in it describes code this PR changed."
+  details: "The sweep now takes tasks a job finished on after review_prepared_at or still publishing, prepares one scope's task once, and records the watermark only after a commit or a permanent refusal."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/fix-review-across-run-groups"
+  at: "2026-11-01T17:59:46Z"
+  kind: reread
+  status: pass
+  method: "Searched both notes for human review, shared_group, owner_only, draft revision and run_group_tasks review columns, and re-read each matching paragraph against benchmark_access.py, task_deletion.py and the human-review services; the rest of each note was not read."
+  details: "run-submission no longer calls the review same-launch; custom-benchmarks states that owner-only and draft-revision groups stay out of the shared human review. The task-version delete text still holds: collections now cascade from tasks, which _blocking_columns skips."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/fix-review-across-run-groups"
+  at: "2026-11-01T17:59:46Z"
+  kind: reread
+  status: pass
+  method: "Searched both notes for human review, shared_group, owner_only, draft revision and run_group_tasks review columns, and re-read each matching paragraph against benchmark_access.py, task_deletion.py and the human-review services; the rest of each note was not read."
+  details: "run-submission no longer calls the review same-launch; custom-benchmarks states that owner-only and draft-revision groups stay out of the shared human review. The task-version delete text still holds: collections now cascade from tasks, which _blocking_columns skips."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/fix-review-across-run-groups"
+  at: "2026-11-01T17:59:46Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because temporal-orchestration.md, openapi.json or test_migrations.py changed. Searched each for human review, HumanReviewRead, round_number, review_last_attempted_at and review_prepared_at with no match; the notes were not read in full."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/fix-review-across-run-groups"
+  at: "2026-11-01T17:59:46Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because temporal-orchestration.md, openapi.json or test_migrations.py changed. Searched each for human review, HumanReviewRead, round_number, review_last_attempted_at and review_prepared_at with no match; the notes were not read in full."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/fix-review-across-run-groups"
+  at: "2026-11-01T17:59:46Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because temporal-orchestration.md, openapi.json or test_migrations.py changed. Searched each for human review, HumanReviewRead, round_number, review_last_attempted_at and review_prepared_at with no match; the notes were not read in full."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/fix-review-across-run-groups"
+  at: "2026-11-01T17:59:46Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because temporal-orchestration.md, openapi.json or test_migrations.py changed. Searched each for human review, HumanReviewRead, round_number, review_last_attempted_at and review_prepared_at with no match; the notes were not read in full."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/fix-review-across-run-groups"
+  at: "2026-11-01T17:59:46Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because temporal-orchestration.md, openapi.json or test_migrations.py changed. Searched each for human review, HumanReviewRead, round_number, review_last_attempted_at and review_prepared_at with no match; the notes were not read in full."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/fix-review-across-run-groups"
+  at: "2026-11-01T17:59:46Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because temporal-orchestration.md, openapi.json or test_migrations.py changed. Searched each for human review, HumanReviewRead, round_number, review_last_attempted_at and review_prepared_at with no match; the notes were not read in full."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix-review-across-run-groups"
+  at: "2026-11-01T18:00:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because custom-benchmarks.md gained one sentence about human review scope. Searched both for human review, owner_only and draft revision sharing; neither states the review scope, and neither was read in full."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/fix-review-across-run-groups"
+  at: "2026-11-01T18:00:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because custom-benchmarks.md gained one sentence about human review scope. Searched both for human review, owner_only and draft revision sharing; neither states the review scope, and neither was read in full."

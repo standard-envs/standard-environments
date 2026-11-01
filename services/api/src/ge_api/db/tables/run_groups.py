@@ -292,6 +292,10 @@ class RunGroupTask(Base):
     review_last_attempted_at: Mapped[datetime | None] = mapped_column(
         sa.DateTime(timezone=True)
     )
+    #: Finishes up to here are prepared; set only after a preparation commits.
+    review_prepared_at: Mapped[datetime | None] = mapped_column(
+        sa.DateTime(timezone=True)
+    )
     machine_result_role: Mapped[MachineResultRole] = mapped_column(
         sa.Text, nullable=False, server_default="task_score", default="task_score"
     )

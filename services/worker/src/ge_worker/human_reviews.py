@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from datetime import datetime
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -10,7 +11,12 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.tables import JobSubmission, RunGroup, RunGroupTask
 from ge_api.db.tables.human_reviews import HumanReviewCollection
-from ge_api.services.human_reviews import prepare_human_review
+from ge_api.services.human_review_access import scope_key
+from ge_api.services.human_reviews import (
+    HumanReviewNotFound,
+    HumanReviewReadOnly,
+    prepare_human_review,
+)
 from ge_api.services.run_group_membership import group_job_membership
 from ge_api.services.run_group_retries import owner_principal
 from ge_api.services.run_outputs import LaneOutputStorage
@@ -41,34 +47,29 @@ async def prepare_reviews(
         JobSubmission.deployment == deployment,
     )
     if job_id is None:
-        # Repair only tasks a job finished on since their last attempt; running jobs
-        # wait for their own finish event.
+        # Repair only tasks a job finished on since their last committed preparation;
+        # running jobs wait for their own finish event.
         finished = finished.where(
             JobSubmission.finished_at
             > sa.func.coalesce(
-                RunGroupTask.review_last_attempted_at,
+                RunGroupTask.review_prepared_at,
                 sa.literal_column("'-infinity'::timestamptz"),
             )
         )
     publishing = sa.exists().where(
         HumanReviewCollection.task_id == RunGroupTask.task_id,
         HumanReviewCollection.artifacts_pending,
-        sa.or_(
-            HumanReviewCollection.custom_benchmark_id == RunGroup.custom_benchmark_id,
-            sa.and_(
-                RunGroup.custom_benchmark_id.is_(None),
-                HumanReviewCollection.owner_id == RunGroup.submitted_by,
-            ),
-        ),
+        HumanReviewCollection.scope_key == scope_key(),
     )
     async with sessions() as session:
+        stamped_at = (await session.execute(sa.select(sa.func.now()))).scalar_one()
         selected = list(
             await session.execute(
                 sa.select(
                     RunGroup.group_id,
                     RunGroupTask.task_id,
                     RunGroup.submitted_by,
-                    RunGroup.custom_benchmark_id,
+                    scope_key(),
                 )
                 .join(RunGroupTask, RunGroupTask.group_id == RunGroup.group_id)
                 .where(
@@ -97,32 +98,71 @@ async def prepare_reviews(
                 .values(review_last_attempted_at=sa.func.now())
             )
             await session.commit()
-    # Groups on one benchmark share each task's comparison, so prepare it once.
-    pending: dict[tuple[object, UUID], tuple[UUID, UUID, str]] = {}
-    for group_id, task_id, owner, benchmark_id in selected:
-        scope = benchmark_id if benchmark_id is not None else owner
-        pending.setdefault((scope, task_id), (group_id, task_id, owner))
+    # Groups in one scope share each task's comparison, so prepare it once, as the
+    # first selected submitter who still has Edit access.
+    pending: dict[tuple[str, UUID], list[tuple[UUID, str]]] = {}
+    for group_id, task_id, owner, key in selected:
+        pending.setdefault((key, task_id), []).append((group_id, owner))
     prepared = 0
-    for group_id, task_id, owner in pending.values():
-        try:
-            async with sessions() as session:
-                result = await prepare_human_review(
-                    session,
-                    await owner_principal(session, owner),
+    for (key, task_id), candidates in pending.items():
+        settled: list[UUID] | None = None
+        for group_id, owner in candidates:
+            try:
+                async with sessions() as session:
+                    result = await prepare_human_review(
+                        session,
+                        await owner_principal(session, owner),
+                        group_id,
+                        task_id,
+                        storage,
+                        original_storage=original_storage,
+                        lane_output_storage=lane_outputs,
+                        secrets=secrets,
+                    )
+                    await session.commit()
+                prepared += result.state == "ready"
+                settled = []
+                break
+            except (HumanReviewReadOnly, HumanReviewNotFound) as exc:
+                # A refusal only a new finish can change; the next submitter may pass.
+                logger.warning(
+                    "human review preparation refused group=%s task=%s (%s)",
                     group_id,
                     task_id,
-                    storage,
-                    original_storage=original_storage,
-                    lane_output_storage=lane_outputs,
-                    secrets=secrets,
+                    type(exc).__name__,
                 )
-                await session.commit()
-                prepared += result.state == "ready"
-        except Exception as exc:  # noqa: BLE001 -- a display failure cannot fail the run
-            logger.warning(
-                "human review preparation failed group=%s task=%s (%s)",
-                group_id,
-                task_id,
-                type(exc).__name__,
-            )
+                settled = [*(settled or []), group_id]
+            except Exception as exc:  # noqa: BLE001 -- a display failure cannot fail the run
+                logger.warning(
+                    "human review preparation failed group=%s task=%s (%s)",
+                    group_id,
+                    task_id,
+                    type(exc).__name__,
+                )
+                settled = None
+                break
+        if settled is not None:
+            async with sessions() as session:
+                await _mark_prepared(session, key, task_id, stamped_at, settled)
     return prepared
+
+
+async def _mark_prepared(
+    session: AsyncSession,
+    key: str,
+    task_id: UUID,
+    stamped_at: datetime,
+    refused: list[UUID],
+) -> None:
+    """Record the scope's task as prepared through *stamped_at*, or only the *refused*
+    groups when nobody prepared; a failure leaves it for the next sweep."""
+    groups = sa.select(RunGroup.group_id).where(scope_key() == key)
+    await session.execute(
+        sa.update(RunGroupTask)
+        .where(
+            RunGroupTask.task_id == task_id,
+            RunGroupTask.group_id.in_(refused or groups),
+        )
+        .values(review_prepared_at=stamped_at)
+    )
+    await session.commit()

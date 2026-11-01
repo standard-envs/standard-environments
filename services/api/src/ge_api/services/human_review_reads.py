@@ -54,9 +54,9 @@ async def read_human_review(
 ) -> HumanReviewRead:
     """Read only the caller's personal presentation and reveal state."""
     group, writable = await _authorize(session, principal, group_id, task_id)
-    collection = await _collection(session, _scope(group), task_id)
+    collection = await _collection(session, await _scope(session, group), task_id)
     if collection is None:
-        _, _, rows, _, _ = await _inventory(session, group, task_id)
+        _, _, rows, _ = await _inventory(session, group, task_id)
         return HumanReviewRead(
             group_id=group_id,
             task_id=task_id,
@@ -153,6 +153,7 @@ async def review_object(
 ) -> tuple[str, int]:
     """Authorize the caller's candidate and return its CAS digest and size."""
     group, _ = await _authorize(session, principal, group_id, task_id)
+    scope = await _scope(session, group)
     record = (
         await session.execute(
             sa.select(HumanReviewSample, HumanReviewCollection, HumanReviewPresentation)
@@ -172,7 +173,7 @@ async def review_object(
             )
             .where(
                 HumanReviewCandidate.candidate_id == candidate_id,
-                _rounds_in(_scope(group)),
+                _rounds_in(scope),
                 HumanReviewCollection.task_id == task_id,
                 HumanReviewPresentation.reviewer_id == principal.user_id,
             )
@@ -204,7 +205,7 @@ async def export_human_review(
     if not current.revealed:
         raise HumanReviewConflict("record a decision before revealing identities")
     group, _ = await _authorize(session, principal, group_id, task_id)
-    collection = await _collection(session, _scope(group), task_id)
+    collection = await _collection(session, await _scope(session, group), task_id)
     assert collection is not None
     samples = await _samples(session, collection.collection_id)
     trial_ids = [sample.trial_id for sample in samples]
@@ -268,7 +269,7 @@ async def read_group_human_reviews(
 ) -> dict[str, Any]:
     """Batch each task's newest round across the group's scope, in one request."""
     group, writable = await _authorize(session, principal, group_id, None)
-    scope = _scope(group)
+    scope = await _scope(session, group)
     group_tasks = list(
         await session.scalars(
             sa.select(RunGroupTask)

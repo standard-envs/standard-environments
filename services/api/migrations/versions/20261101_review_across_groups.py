@@ -1,7 +1,7 @@
-"""Key human-review comparisons by benchmark (or owner) and task, in rounds.
+"""Key human-review comparisons by scope (benchmark or owner) and task, in rounds.
 
-Production held 24 derived collections and no samples, presentations or decisions
-when this was written, so the rows are truncated and the worker sweep rebuilds them.
+Collections are derived, so they are truncated and the worker sweep rebuilds them;
+saved presentations or decisions refuse the migration instead of being deleted.
 """
 
 import sqlalchemy as sa
@@ -13,10 +13,26 @@ branch_labels = None
 depends_on = None
 
 _TABLE = "human_review_collections"
-_SCOPED_INDEXES = {
-    "custom_benchmark_id": "uq_human_review_collections_benchmark_task_round",
-    "owner_id": "uq_human_review_collections_owner_task_round",
+_INDEX = "uq_human_review_collections_scope_task_round"
+_CHECKS = {
+    "has_scope": "custom_benchmark_id IS NOT NULL OR owner_id IS NOT NULL",
+    "round_positive": "round_number >= 1",
+    "inventory_digest_format": (
+        "inventory_digest IS NULL OR inventory_digest ~ '^sha256:[a-f0-9]{64}$'"
+    ),
 }
+_FOREIGN_KEYS = {
+    "custom_benchmark_id": ("custom_benchmarks", "benchmark_id"),
+    "owner_id": ("users", "user_id"),
+    "task_id": ("tasks", "task_id"),
+}
+_REFUSE_SAVED_WORK = """
+DO $$ BEGIN
+  IF EXISTS (SELECT 1 FROM human_review_presentations) THEN
+    RAISE EXCEPTION 'saved human reviews exist; migrate them, do not truncate';
+  END IF;
+END $$;
+"""
 
 _FROZEN = """
 CREATE OR REPLACE FUNCTION ge_human_review_frozen() RETURNS trigger
@@ -46,7 +62,9 @@ _READY = (
 
 
 def upgrade() -> None:
-    """Swap the group key for a benchmark or owner scope with numbered rounds."""
+    """Swap the group key for a scope key with numbered rounds, then rebuild."""
+    # Only derived rows may go: a saved presentation or decision fails the migration.
+    op.execute(_REFUSE_SAVED_WORK)
     op.execute(f"TRUNCATE {_TABLE} CASCADE")
     op.drop_constraint(
         "uq_human_review_collections_group_id_task_id", _TABLE, type_="unique"
@@ -60,6 +78,7 @@ def upgrade() -> None:
     op.drop_column(_TABLE, "group_id")
     op.add_column(_TABLE, sa.Column("custom_benchmark_id", sa.Uuid(), nullable=True))
     op.add_column(_TABLE, sa.Column("owner_id", sa.Text(), nullable=True))
+    op.add_column(_TABLE, sa.Column("scope_key", sa.Text(), nullable=False))
     op.add_column(
         _TABLE,
         sa.Column("round_number", sa.Integer(), nullable=False, server_default="1"),
@@ -74,79 +93,47 @@ def upgrade() -> None:
             server_default=sa.false(),
         ),
     )
-    op.create_foreign_key(
-        "fk_human_review_collections_custom_benchmark_id",
-        _TABLE,
-        "custom_benchmarks",
-        ["custom_benchmark_id"],
-        ["benchmark_id"],
-        ondelete="CASCADE",
-    )
-    op.create_foreign_key(
-        "fk_human_review_collections_owner_id",
-        _TABLE,
-        "users",
-        ["owner_id"],
-        ["user_id"],
-        ondelete="CASCADE",
-    )
-    op.create_foreign_key(
-        "fk_human_review_collections_task_id",
-        _TABLE,
-        "tasks",
-        ["task_id"],
-        ["task_id"],
-        ondelete="CASCADE",
-    )
-    op.create_check_constraint(
-        "ck_human_review_collections_one_scope",
-        _TABLE,
-        "(custom_benchmark_id IS NULL) <> (owner_id IS NULL)",
-    )
-    op.create_check_constraint(
-        "ck_human_review_collections_round_positive", _TABLE, "round_number >= 1"
-    )
-    op.create_check_constraint(
-        "ck_human_review_collections_inventory_digest_format",
-        _TABLE,
-        "inventory_digest ~ '^sha256:[a-f0-9]{64}$'",
-    )
-    for column, name in _SCOPED_INDEXES.items():
-        op.create_index(
-            name,
+    for column, (table, target) in _FOREIGN_KEYS.items():
+        op.create_foreign_key(
+            op.f(f"fk_{_TABLE}_{column}"),
             _TABLE,
-            [column, "task_id", "round_number"],
-            unique=True,
-            postgresql_where=sa.text(f"{column} IS NOT NULL"),
+            table,
+            [column],
+            [target],
+            ondelete="CASCADE",
         )
+    for name, condition in _CHECKS.items():
+        op.create_check_constraint(op.f(f"ck_{_TABLE}_{name}"), _TABLE, condition)
+    op.create_index(
+        op.f(_INDEX), _TABLE, ["scope_key", "task_id", "round_number"], unique=True
+    )
     ready = (
         f"OLD.state = 'ready' AND NEW.state = 'ready' AND "
         f"(to_jsonb(NEW) - {_READY}) = (to_jsonb(OLD) - {_READY})"
     )
     op.execute(_FROZEN % {"working": _WORKING, "ready_check": ready})
+    # Empty for every task, so the sweep rebuilds each truncated review once.
+    op.add_column(
+        "run_group_tasks",
+        sa.Column("review_prepared_at", sa.DateTime(timezone=True), nullable=True),
+    )
 
 
 def downgrade() -> None:
     """Restore the one-collection-per-group key; derived rows are rebuilt."""
+    op.execute(_REFUSE_SAVED_WORK)
+    op.drop_column("run_group_tasks", "review_prepared_at")
     op.execute(f"TRUNCATE {_TABLE} CASCADE")
-    for name in _SCOPED_INDEXES.values():
-        op.drop_index(name, table_name=_TABLE)
-    for name in (
-        "ck_human_review_collections_one_scope",
-        "ck_human_review_collections_round_positive",
-        "ck_human_review_collections_inventory_digest_format",
-    ):
-        op.drop_constraint(name, _TABLE, type_="check")
-    for name in (
-        "fk_human_review_collections_custom_benchmark_id",
-        "fk_human_review_collections_owner_id",
-        "fk_human_review_collections_task_id",
-    ):
-        op.drop_constraint(name, _TABLE, type_="foreignkey")
+    op.drop_index(op.f(_INDEX), table_name=_TABLE)
+    for name in _CHECKS:
+        op.drop_constraint(op.f(f"ck_{_TABLE}_{name}"), _TABLE, type_="check")
+    for column in _FOREIGN_KEYS:
+        op.drop_constraint(op.f(f"fk_{_TABLE}_{column}"), _TABLE, type_="foreignkey")
     for column in (
         "artifacts_pending",
         "inventory_digest",
         "round_number",
+        "scope_key",
         "owner_id",
         "custom_benchmark_id",
     ):

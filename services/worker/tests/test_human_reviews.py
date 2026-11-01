@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
+import pytest
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from ge_api.db.tables import (
@@ -115,8 +116,9 @@ async def _group(session, *, age=1, deployment="reviews", declared=True, states=
             task_digest=task.digest,
             archive_digest=DIGEST,
             review_snapshot=snapshot if declared else None,
-            # A prepared task was last attempted after its job finished.
+            # A prepared task was attempted and prepared after its job finished.
             review_last_attempted_at=created + timedelta(minutes=1) if states else None,
+            review_prepared_at=created + timedelta(minutes=1) if states else None,
         )
     )
     await session.flush()
@@ -136,6 +138,7 @@ def _round(benchmark, task, snapshot, state, *, policy=POLICY, updated_at=None):
     return HumanReviewCollection(
         collection_id=uuid4(),
         custom_benchmark_id=benchmark.benchmark_id,
+        scope_key=f"benchmark:{benchmark.benchmark_id}",
         task_id=task.task_id,
         round_number=1,
         task_digest=task.digest,
@@ -491,4 +494,121 @@ async def test_repair_takes_new_finishes_and_publishing_outputs_oldest_first(
     assert [call.args[2] for call in prepare.await_args_list] == [waiting[0].group_id]
     assert collecting[0].group_id not in [
         call.args[2] for call in prepare.await_args_list
+    ]
+
+
+async def test_a_failed_preparation_is_taken_again(session, users, monkeypatch):
+    """A preparation that raises leaves its task to the next sweep, not the next run."""
+    group, task, _ = await _group(session, age=10)
+    prepare = AsyncMock(
+        side_effect=[RuntimeError("worker restarted"), SimpleNamespace(state="ready")]
+    )
+    monkeypatch.setattr(human_reviews, "prepare_human_review", prepare)
+    for _ in range(3):
+        await human_reviews.prepare_reviews(
+            _sessions(session), object(), object(), deployment="reviews"
+        )
+    assert [call.args[2:4] for call in prepare.await_args_list] == [
+        (group.group_id, task.task_id)
+    ] * 2
+
+
+@pytest.mark.parametrize("limit", [25, 1])
+async def test_a_read_only_submitter_hands_the_task_to_the_next(
+    session, users, monkeypatch, limit
+):
+    """Groups sharing a task's comparison try each submitter until one may prepare,
+    in this pass or, when the batch cut them off, the next."""
+    first, task, job = await _group(session, age=20)
+    benchmark = await session.get(CustomBenchmark, first.custom_benchmark_id)
+    benchmark.owner_id = "dev-reviewer"
+    session.add(
+        CustomBenchmarkShare(
+            benchmark_id=benchmark.benchmark_id,
+            user_id=OWNER,
+            granted_by="dev-reviewer",
+            can_edit=False,
+        )
+    )
+    second = RunGroup(
+        **{
+            column: getattr(first, column)
+            for column in (
+                "custom_benchmark_id",
+                "dataset_manifest_digest",
+                "task_set_digest",
+                "request_digest",
+                "n_attempts",
+                "selected_task_count",
+                "target_count",
+                "planned_trial_count",
+                "retry_max_retries",
+                "retry_spend_ceiling_usd",
+                "environment",
+            )
+        },
+        group_id=uuid4(),
+        idempotency_key=uuid4().hex,
+        submitted_by="dev-reviewer",
+        created_at=first.created_at + timedelta(minutes=1),
+    )
+    rerun = JobSubmission(
+        job_id=uuid4(),
+        task_id=task.task_id,
+        kind="harbor_run",
+        status=RunStatus.SUCCEEDED,
+        deployment="reviews",
+        harbor_job_config={},
+        finished_at=job.finished_at + timedelta(minutes=1),
+    )
+    session.add_all([second, rerun])
+    await session.flush()
+    origin = await session.get(RunGroupTask, (first.group_id, 0))
+    session.add(
+        RunGroupTask(
+            group_id=second.group_id,
+            ordinal=0,
+            task_id=task.task_id,
+            task_digest=task.digest,
+            archive_digest=DIGEST,
+            review_snapshot=origin.review_snapshot,
+        )
+    )
+    await session.flush()
+    session.add(
+        RunGroupJob(group_id=second.group_id, task_id=task.task_id, job_id=rerun.job_id)
+    )
+    await session.commit()
+    real = human_reviews.prepare_human_review
+    calls = []
+
+    async def recording(*args, **kwargs):
+        """Record each submitter tried, then prepare as them for real."""
+        calls.append(args[2])
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(human_reviews, "prepare_human_review", recording)
+    for _ in range(2):
+        await human_reviews.prepare_reviews(
+            _sessions(session), object(), object(), deployment="reviews", limit=limit
+        )
+    assert calls == [first.group_id, second.group_id]
+
+
+async def test_a_task_the_old_sweep_stamped_is_prepared_once(
+    session, users, monkeypatch
+):
+    """After the rekey a stamped task has no prepared mark, so one sweep rebuilds it."""
+    group, task, _ = await _group(session, age=10)
+    row = await session.get(RunGroupTask, (group.group_id, 0))
+    row.review_last_attempted_at = datetime.now(UTC) - timedelta(minutes=1)
+    await session.commit()
+    prepare = AsyncMock(return_value=SimpleNamespace(state="ready"))
+    monkeypatch.setattr(human_reviews, "prepare_human_review", prepare)
+    for _ in range(2):
+        await human_reviews.prepare_reviews(
+            _sessions(session), object(), object(), deployment="reviews"
+        )
+    assert [call.args[2:4] for call in prepare.await_args_list] == [
+        (group.group_id, task.task_id)
     ]

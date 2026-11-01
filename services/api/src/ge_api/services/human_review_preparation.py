@@ -321,13 +321,19 @@ async def _prepare_human_review(
 ) -> HumanReviewRead:
     """Render the scope's finished runs outside locks, then record what changed."""
     group, _ = await _authorize(session, principal, group_id, task_id, write=True)
-    scope, contract_task, rows, trials, identity = await _inventory(
-        session, group, task_id
-    )
+    scope, contract_task, rows, identity = await _inventory(session, group, task_id)
     latest = await _collection(session, scope, task_id)
     if not rows or _unchanged(latest, identity):
         return await read_human_review(session, principal, group_id, task_id)
     final = [row for row in rows if _final(row)]
+    trials = list(
+        await session.scalars(
+            sa.select(Trial)
+            .where(Trial.job_id.in_({row.job.job_id for row in final}))
+            .order_by(Trial.trial_id)
+            .execution_options(populate_existing=True)
+        )
+    )
     try:
         eligible, coverage, waiting = await _prepare_cohort(
             session,
@@ -371,28 +377,43 @@ async def _prepare_human_review(
     )
 
 
+def _round_fields(task: RunGroupTask, prepared: _Prepared) -> dict[str, Any]:
+    """The columns a working round takes from the newest launch's contract."""
+    snapshot = task.review_snapshot
+    assert snapshot is not None
+    return {
+        "state": prepared.state,
+        "membership_digest": _membership(prepared.eligible),
+        "contract_digest": snapshot["digest"],
+        "contract_snapshot": snapshot,
+        "task_digest": snapshot.get("executed_task_digest", task.task_digest),
+    }
+
+
+def _moving_fields(prepared: _Prepared) -> dict[str, Any]:
+    """The columns that still move on a ready round; its samples stay frozen."""
+    return {
+        "coverage": prepared.coverage,
+        "inventory_digest": prepared.identity,
+        "artifacts_pending": prepared.waiting,
+        "intended_count": prepared.intended,
+    }
+
+
 def _new_round(
     scope: _Scope, task: RunGroupTask, number: int, prepared: _Prepared
 ) -> HumanReviewCollection:
     """Open round *number* of the comparison from the newest launch's contract."""
-    snapshot = task.review_snapshot
-    assert snapshot is not None
     return HumanReviewCollection(
         collection_id=uuid4(),
         custom_benchmark_id=scope.benchmark_id,
         owner_id=scope.owner_id,
+        scope_key=scope.key,
         task_id=task.task_id,
         round_number=number,
-        task_digest=snapshot.get("executed_task_digest", task.task_digest),
-        contract_digest=snapshot["digest"],
-        contract_snapshot=snapshot,
-        membership_digest=_membership(prepared.eligible),
-        inventory_digest=prepared.identity,
-        artifacts_pending=prepared.waiting,
-        intended_count=prepared.intended,
         renderer_policy_version=POLICY_VERSION,
-        state=prepared.state,
-        coverage=prepared.coverage,
+        **_round_fields(task, prepared),
+        **_moving_fields(prepared),
     )
 
 
@@ -430,7 +451,7 @@ async def _record_preparation(
     group, _ = await _authorize(session, principal, group_id, task_id, write=True)
     await _lock_scope(session, scope, task_id)
     latest = await _collection(session, scope, task_id)
-    _, contract_task, _, _, identity = await _inventory(session, group, task_id)
+    _, contract_task, _, identity = await _inventory(session, group, task_id)
     if identity != prepared.identity:
         raise HumanReviewConflict(
             "execution membership changed during preparation; prepare again"
@@ -453,24 +474,9 @@ async def _record_preparation(
     else:
         # A frozen round keeps its outputs; only its coverage and inventory move.
         collection = latest
-        changes: dict[str, Any] = {
-            "coverage": prepared.coverage,
-            "inventory_digest": identity,
-            "artifacts_pending": prepared.waiting,
-            "intended_count": prepared.intended,
-        }
+        changes = _moving_fields(prepared)
         if latest.state != "ready":
-            snapshot = contract_task.review_snapshot
-            assert snapshot is not None
-            changes |= {
-                "state": prepared.state,
-                "membership_digest": _membership(prepared.eligible),
-                "contract_digest": snapshot["digest"],
-                "contract_snapshot": snapshot,
-                "task_digest": snapshot.get(
-                    "executed_task_digest", contract_task.task_digest
-                ),
-            }
+            changes |= _round_fields(contract_task, prepared)
         if all(getattr(latest, key) == value for key, value in changes.items()):
             return await read_human_review(session, principal, group_id, task_id)
         for key, value in changes.items():

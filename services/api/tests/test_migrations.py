@@ -5909,3 +5909,81 @@ def test_grader_transport_jobs_take_the_exception_harbor_recorded(
             connection.execute(
                 sa.text("DELETE FROM job_submissions WHERE job_id = ANY(:ids)"), ids
             )
+
+
+def test_review_rekey_refuses_saved_reviews_and_rebuilds_the_rest(
+    database_url: str,
+) -> None:
+    """Derived comparisons are truncated and rebuilt; a saved review stops the
+    migration instead of being deleted with them."""
+    with temporary_migrated_database(database_url, purpose="review-rekey") as url:
+        config = _alembic_config(url)
+        command.downgrade(config, "3e9b7c2d5a14")
+        engine = sa.create_engine(url.replace("+asyncpg", "+psycopg"))
+        digest = "sha256:" + "a" * 64
+        ids = {
+            "task": uuid4(),
+            "benchmark": uuid4(),
+            "group": uuid4(),
+            "collection": uuid4(),
+            "presentation": uuid4(),
+            "user": "review-rekey",
+            "digest": digest,
+        }
+        statements = (
+            "INSERT INTO users (user_id, role) VALUES (:user, 'contributor')",
+            "INSERT INTO tasks (task_id, org, name, version, digest, state, "
+            "provenance, contributor_id, title) VALUES (:task, 'migration', "
+            "'review', 1, :digest, 'draft'::review_state, "
+            "'benchmark_reference'::task_provenance, :user, 'Review')",
+            "INSERT INTO custom_benchmarks (benchmark_id, owner_id, name, "
+            "domain_keys, capability_keys, taxonomy_version) VALUES (:benchmark, "
+            ":user, 'review', '{software_computing}', "
+            "'{coding_software_maintenance}', 'v1')",
+            "INSERT INTO run_groups (group_id, custom_benchmark_id, "
+            "dataset_manifest_digest, submitted_by, idempotency_key, request_digest, "
+            "task_set_digest, n_attempts, selected_task_count, target_count, "
+            "planned_trial_count, retry_max_retries, retry_spend_ceiling_usd, "
+            "environment) VALUES (:group, :benchmark, :digest, :user, 'review', "
+            ":digest, :digest, 1, 1, 2, 2, 0, 0, 'docker')",
+            "INSERT INTO run_group_tasks (group_id, ordinal, task_id, task_digest, "
+            "archive_digest, review_snapshot, review_last_attempted_at) VALUES "
+            "(:group, 0, :task, :digest, :digest, '{}', now())",
+            "INSERT INTO human_review_collections (collection_id, group_id, task_id, "
+            "task_digest, contract_digest, renderer_policy_version, "
+            "contract_snapshot, membership_digest, state, intended_count, coverage) "
+            "VALUES (:collection, :group, :task, :digest, :digest, 'v1', '{}', "
+            ":digest, 'collecting_runs', 2, '[]')",
+            "INSERT INTO human_review_presentations (presentation_id, collection_id, "
+            "reviewer_id, policy_version, revision) VALUES (:presentation, "
+            ":collection, :user, 'v1', 0)",
+        )
+        with engine.begin() as connection:
+            for statement in statements:
+                connection.execute(sa.text(statement), ids)
+
+        with pytest.raises(Exception, match="saved human reviews exist"):
+            command.upgrade(config, "head")
+
+        with engine.begin() as connection:
+            # Append-only triggers refuse a DELETE; only an operator clears this.
+            connection.execute(sa.text("TRUNCATE human_review_presentations CASCADE"))
+        command.upgrade(config, "head")
+        with engine.connect() as connection:
+            assert (
+                connection.scalar(
+                    sa.text("SELECT count(*) FROM human_review_collections")
+                )
+                == 0
+            )
+            assert (
+                connection.scalar(
+                    sa.text(
+                        "SELECT review_prepared_at FROM run_group_tasks "
+                        "WHERE group_id = :group"
+                    ),
+                    ids,
+                )
+                is None
+            )
+        engine.dispose()

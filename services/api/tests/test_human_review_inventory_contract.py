@@ -11,7 +11,7 @@ from ge_api.db.tables.run_groups import (
     RunGroupAttemptExecution,
     RunGroupAttemptSlot,
 )
-from ge_api.services.human_review_access import _final, _inventory_rows, _scope
+from ge_api.services.human_review_access import _final, _inventory_rows, _Scope
 from ge_core.ports.runner import RunStatus
 
 
@@ -43,7 +43,7 @@ async def test_inventory_preserves_named_entities_and_retry_settlement():
         )
     )
 
-    [row] = await _inventory_rows(session, _scope(group), [task_id])
+    [row] = await _inventory_rows(session, _Scope(None, "owner"), [task_id])
 
     assert row.group is group
     assert row.task is task

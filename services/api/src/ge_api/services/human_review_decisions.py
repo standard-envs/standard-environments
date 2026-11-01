@@ -43,7 +43,7 @@ async def open_human_review(
 ) -> HumanReviewRead:
     """Randomize once per reviewer and reuse that immutable opaque mapping forever."""
     group, _ = await _authorize(session, principal, group_id, task_id, write=True)
-    scope = _scope(group)
+    scope = await _scope(session, group)
     # Opens from any group in the scope reuse the first mapping under this lock.
     await _lock_scope(session, scope, task_id)
     collection = await _collection(session, scope, task_id)
@@ -93,7 +93,7 @@ async def save_human_review(
 ) -> HumanReviewRead:
     """Append a revision atomically, rejecting stale edits and changed-body replays."""
     group, _ = await _authorize(session, principal, group_id, task_id, write=True)
-    scope = _scope(group)
+    scope = await _scope(session, group)
     collection = await _collection(session, scope, task_id)
     if collection is None:
         raise HumanReviewConflict("no prepared comparison")

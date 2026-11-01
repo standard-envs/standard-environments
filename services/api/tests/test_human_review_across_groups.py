@@ -4,6 +4,7 @@ import sqlalchemy as sa
 from human_review_artifact_fixtures import prepare_as_worker
 from test_human_reviews import OWNER, _benchmark, _finish, _launch, _stub_preparation
 
+from ge_api.db.tables import RunGroup
 from ge_api.db.tables.human_reviews import (
     HumanReviewCollection,
     HumanReviewPresentation,
@@ -162,3 +163,29 @@ async def test_a_later_run_starts_a_new_round_and_keeps_the_old_decision(
         )
     ).all()
     assert [tuple(row) for row in rounds] == [(1, 1), (2, 0)]
+
+
+async def test_a_private_group_stays_out_of_the_shared_comparison(
+    client, session, users, monkeypatch, bundle_storage, api_app
+):
+    """A group the benchmark's shares hide is compared only with its owner's own."""
+    _, task, _, groups = await _groups(
+        client, session, monkeypatch, bundle_storage, api_app, "nop", "oracle", "nop"
+    )
+    task_id, hidden = task.task_id, groups[2]
+    group = await session.get(RunGroup, hidden)
+    group.owner_only = True
+    await session.commit()
+
+    shared = await prepare_as_worker(client, groups[0], task_id, OWNER)
+    private = await prepare_as_worker(client, hidden, task_id, OWNER)
+
+    assert (shared["state"], shared["eligible_count"], shared["intended_count"]) == (
+        "ready",
+        2,
+        2,
+    )
+    assert (private["state"], private["intended_count"]) == (
+        "insufficient_eligible_outputs",
+        1,
+    )

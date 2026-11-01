@@ -74,13 +74,17 @@ numeric rewards, and an export carries them unchanged beside the human decision.
 A review covers one task version and every review-declared run group that ran it on
 the same benchmark (outside a benchmark, the launching user's own groups). The run
 group is one model's unit, so comparison happens across groups, and any group's panel
-opens the same review. A preference group still refuses repeated attempts; a group
+opens the same review. A group the benchmark's shares hide (`private_group`: private
+credentials or a draft task revision) stays out of the shared comparison, which its
+collaborators read. It is compared only with the same owner's private groups on that
+benchmark. A preference group still refuses repeated attempts; a group
 with more than one attempt is left out. A revision or source refresh is authored,
 committed and imported, which makes a new task version and so a new review.
 
 ## Rounds
 
-Collections are keyed by benchmark (or owner), task and `round_number`. Inventory
+Collections are keyed by `scope_key` (`benchmark:<id>`, `benchmark:<id>:owner:<id>`
+for private groups, or `owner:<id>`), task and `round_number`. Inventory
 reads every in-scope group's current slots for the task in one query. A slot is final
 once its job is terminal and no automatic retry decision is pending; running slots do
 not hold the review. `inventory_digest` hashes the final slots and their trials. A
@@ -177,13 +181,15 @@ Only the worker prepares, so the API process never reads a run's retained output
 review. Job finish triggers preparation after its execution transaction, and one
 housekeeping sweep repairs pending work every minute in bounded batches ordered by each
 pair's last attempt. The sweep takes only tasks with a job that finished after their
-`review_last_attempted_at`, or whose newest round has `artifacts_pending`; a running job
-is never polled, and one task's groups are prepared once per pass. Preparation runs as
-the selected group's submitter with their own role, so an operator's launch of someone
-else's benchmark prepares, and a group whose submitter has lost Edit access stops
-preparing. Selection locks task rows with `SKIP LOCKED` and commits
-`review_last_attempted_at` first, so a revoked grant or a transient failure cannot
-monopolize the window. A preparation failure never changes a run's outcome.
+`review_prepared_at`, or whose newest round has `artifacts_pending`; a running job is
+never polled. One scope's task is prepared once per pass, as the first selected
+submitter who still has Edit access, with that submitter's own role. An operator's
+launch of someone else's benchmark therefore prepares. Selection locks task rows with
+`SKIP LOCKED` and commits `review_last_attempted_at` first, so a revoked grant or a
+failing task cannot monopolize the window. `review_prepared_at` moves only after a
+preparation commits, or after a refusal only a new finish can change. A crash or error
+leaves the task for the next sweep. A preparation failure never changes a run's
+outcome.
 
 ## Events
 

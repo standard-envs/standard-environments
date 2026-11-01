@@ -1144,15 +1144,19 @@ Focused display-consumer lifecycle tests cover control-only startup, unexpected 
 ## Human-review display repair
 
 The worker's `human-review-repair` housekeeping sweep calls
-`prepare_human_reviews` once per minute. Each pass selects at most 25 pending
-review tasks by oldest per-pair attempt time, falling back to collection update or
-group creation time before the first attempt. Selection locks task rows with
-`SKIP LOCKED` and commits the batch's attempt timestamps before preparing documents.
-Failures therefore rotate out of the window; they leave agent outcomes and frozen
-review inputs unchanged, and later sweeps may retry the pending tasks.
-Relevant completed replacement execution events may revisit an insufficient
-collection for their exact group/task. The periodic sweep excludes terminal
-insufficiency and ready frozen collections.
+`prepare_human_reviews` once per minute. Each pass selects at most 25 review tasks
+that a job finished on after the task's `review_prepared_at`, or whose newest round
+still has `artifacts_pending`. Running jobs are never polled; their own finish event
+prepares them. The pass orders by `review_last_attempted_at`, falling back to group
+creation time, then locks the rows with `SKIP LOCKED` and commits the attempt stamps
+before preparing anything.
+
+Groups that share a task's comparison (one benchmark's shared groups, or one owner's
+private groups) are prepared once per pass, as the first selected submitter who still
+has Edit access. `review_prepared_at` moves only after a preparation commits, or after
+a refusal that only a new finish can change. A crash or an unexpected error therefore
+leaves the task for the next sweep, behind tasks attempted earlier. Failures never
+change an agent outcome or a frozen round.
 
 ## Stored score projection (2026-10-20; in the writing transaction since 2026-10-22)
 
