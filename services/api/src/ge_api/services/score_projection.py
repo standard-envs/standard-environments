@@ -48,6 +48,7 @@ from ge_api.services.score_drain import can_drain, request_score_drain
 from ge_api.services.trace_metrics import current_projection, revision_of
 from ge_api.services.trace_tool_metrics import TOOL_CLASSES
 from ge_api.services.trial_policy import (
+    agent_worked,
     authoritative_trial,
     completed_graded_run,
     counted_trial,
@@ -376,6 +377,7 @@ async def compute_family(
     for trial in trials:
         trial_rewards = rewards[trial.trial_id]
         rule = rules[trial.task_id]
+        worked = agent_worked(trial.harbor_payload, trial.n_output_tokens)
         projected = project_reward(
             {
                 r.dimension: r.value
@@ -383,12 +385,12 @@ async def compute_family(
                 if r.status == RewardStatus.SCORED and r.value is not None
             },
             rule,
+            worked=worked,
         )
         score = projected.score
-        # A grader's "not scored" sentinel leaves the run unpositioned, like an error.
-        # Review (#1265): the job row keeps the shared SQL eligibility; no stored trial
-        # holds a sentinel score (0 `reward = -1` rows on 2026-10-28), so a job whose
-        # every trial is one, counted graded with no grade, has not occurred.
+        # A sentinel with no agent output leaves the run unpositioned, like an error.
+        # Review (#1265): the job row keeps the shared SQL eligibility; all 3 stored
+        # sentinels followed agent output (2026-11-01), so no job is graded without one.
         if projected.unscored:
             ranked_row = eligible.pop(trial.trial_id, None)
             if ranked_row is not None:
@@ -415,7 +417,7 @@ async def compute_family(
             "score_reward": score,
             "solved": projected.solved,
             "display_reward": display_reward(
-                ((r.dimension, r.value) for r in trial_rewards), rule
+                ((r.dimension, r.value) for r in trial_rewards), rule, worked=worked
             )[1],
             "evaluation_config_digest": trial.evaluation_config_digest,
             "contributor_user_id": (

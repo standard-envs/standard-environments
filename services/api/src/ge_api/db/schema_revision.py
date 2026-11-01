@@ -1,3 +1,3 @@
 """Runtime schema revision expected by API and worker code."""
 
-ALEMBIC_HEAD = "3e9b7c2d5a14"
+ALEMBIC_HEAD = "5d2f8a1c7b39"

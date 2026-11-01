@@ -1760,9 +1760,12 @@ task's score dimension when scored (the reward map's `score`, `reward` by defaul
 `solved` is its pass dimension reaching 1 (the pass@k measure, `reward >= 1` by default);
 `display_reward` is `pick_reward`'s choice, the value the runs table shows. A reward map
 row (`ge_core/reward_map.py`, resolved per task by `reward_rules.py` from its dataset,
-or its fork original's) names the dimensions; a score equal to the row's sentinel
-(sldbench, repo2rlenv-scaler: -1) is not scored, so that run is ungraded, never a 0 or -1
-in a mean.
+or its fork original's) names the dimensions. A score equal to the row's sentinel
+(sldbench, repo2rlenv-scaler: -1) never enters a mean as -1. After agent output
+(`trial_policy.agent_worked`, the test a no-answer uses) it is a scored 0, unsolved; with no
+output the run is ungraded, as a no-answer with no output is. Both graders write it for the
+agent's failure: sldbench when no `law.py` was submitted, SCALER's `grade.py` for a wrong or
+missing answer.
 
 The contract (2026-10-28): a task's `reward` is a mean from 0 to 1, and a 1-or-0 is a pass@k
 measure only. Score rows today, with `reward` as the pass dimension: DeepSWE (`f2p`),
@@ -1779,7 +1782,8 @@ and the two scipredict datasets (`all_pass`). A trial lacking a named dimension 
 `reward`, so a bundle published before its template wrote the verdict solves on `reward`. The task editor refuses writing a strict
 aggregation (`all_pass`, `any_pass`, `required_pass`, `threshold`) on the reward.toml output named
 `reward`; stored tasks that hold one still read. Every trial read takes its grade from
-`reward_rules.display_reward`, so a sentinel score shows as no grade there too. After a
+`reward_rules.display_reward`, which applies the same work test, so a trial read shows a
+sentinel as 0.00 after agent output and as no grade without it. After a
 row changes, `ge-api score-projection-check --reward-map` prints each row's before/after
 and `--reward-map --requeue` re-projects the families it covers. Each eligible row also stores its sample-order key and its
 agent lineage's retained usage, one column per `RETAINED_METRIC_FIELDS` and per
