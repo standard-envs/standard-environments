@@ -599,9 +599,10 @@ function RunEdits({
   });
   const stale = overlays.data !== undefined && builtKey !== editsKey;
   const previousAnalysis = useSearchParams()?.get("previous_analysis") ?? undefined;
+  const originIssue = overlays.data?.originIssueId ?? undefined;
   const arms: PromptArms | null = overlays.data && !stale
     ? {
-        origin: { analysisId: previousAnalysis, issueId: overlays.data.originIssueId ?? undefined },
+        ...(previousAnalysis || originIssue ? { origin: { analysisId: previousAnalysis, issueId: originIssue } } : {}),
         committedOverlayId: overlays.data.committedOverlayId,
         editedOverlayId: overlays.data.editedOverlayId,
         taskDrafts: Object.fromEntries(
