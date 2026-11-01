@@ -111,7 +111,8 @@ is filtered to the answered list, and Zero asks again at its retransform interva
 
 Zero replicates a column allowlist for metadata and prepared displays. Since 2026-10-28
 `web/src/lib/zero-reads.tsx` also exposes `useZeroBoardParts`, one Analyze board's parts,
-and since 2026-10-31 `useZeroCampaign`, `useZeroCampaignTasks` and `useZeroCampaignCards`, a campaign's row, its tiles and the Campaigns tab's cards
+since 2026-10-31 `useZeroCampaign`, `useZeroCampaignTasks` and `useZeroCampaignCards`, a campaign's row, its tiles and the Campaigns tab's cards,
+and since 2026-11-01 `useZeroImprovementIssues`, the state of the issues on the Analyze panel
 (`okf/architectures/zero-display-sync.md`). The board parts and the tiles share one row hook,
 `useZeroRows`, which returns undefined until rows arrive complete, then a revocation marker if
 they go. Zero does not

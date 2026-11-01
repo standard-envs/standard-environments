@@ -532,6 +532,12 @@ A conversational `plugin.toml` needs a skill and little else: `targets`, `inputs
 table holds `evidence` (default true; off drops the "Active evidence revision" line from each
 turn), `operations` and `tool_description`.
 
+Task QA's `issues` and `issue` operations (2026-11-01) read the improvement issues of the chat's
+benchmark through the owner's own rights: `issues` lists them with state and the verdicts the owner
+may read, and `issue` opens one and cites it as `improvement_issue`. A chat on no benchmark has
+none, and an issue on another benchmark answers 404. A thread started earlier keeps its registered
+tools, so it does not see these two (the rule at `TASK_QA_SPEC`).
+
 `conversation_tools.OPERATIONS` is the registry: a row has a name, a handler key, a write flag,
 an optional JSON Schema for its arguments and an optional role, which `runtime_tool` requires of
 the session's owner. Handler `builder` reaches `BuilderTools`
