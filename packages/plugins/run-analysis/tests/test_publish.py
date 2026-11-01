@@ -53,8 +53,8 @@ def test_a_round_report_posts_only_the_report_against_its_revision(api, out, cap
         names = sorted(archive.getnames())
     assert names == [
         "SUMMARY.md",
-        "ledger.tsv",
         "findings.json",
+        "ledger.tsv",
         "metrics.json",
         "recommendations.json",
         "results.csv",
