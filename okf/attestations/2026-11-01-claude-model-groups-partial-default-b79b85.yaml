@@ -1,0 +1,33 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/model-groups-partial-default"
+  at: "2026-11-01T13:57:50Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Grouping paragraph against leaderboard-grouping.ts, LeaderboardGrouping and the /model-groups/default route, and the usage paragraph against populate_usage and leaderboardRoundUsageCells. Other sections were not re-read."
+  details: "Model groups opens by default once a group is saved; in-progress attempts carry their time; zero-round rows show a dash for per-round usage."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/model-groups-partial-default"
+  at: "2026-11-01T13:57:51Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Model groups paragraph against dataset_default and the audience URL helpers in leaderboard-model-groups.tsx. Other sections were not re-read."
+  details: "A dataset card opens on the viewer's own groups, then public groups, then Standard; audience choices are written to the URL."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/model-groups-partial-default"
+  at: "2026-11-01T13:57:52Z"
+  kind: reread
+  status: pass
+  method: "Re-read the analyze_group_stats page paragraph and the Model groups refresh section against populate_usage, stored_leaderboard's mark handling and migration 7c3e5a1f9b24. Other sections were not re-read."
+  details: "Stored page evidence times every attempt; the migration marks pages stored without those times."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/model-groups-partial-default"
+  at: "2026-11-01T13:57:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because custom-benchmarks.md changed. Searched it for grouping, Model groups, usage and completion time: no statement touches them. Not re-read in full."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/model-groups-partial-default"
+  at: "2026-11-01T13:58:14Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because analyze-board.md changed. Searched it for completion time, stored pages, analyze_group_stats, in-progress attempts and model groups: no statement touches them. Not re-read in full."

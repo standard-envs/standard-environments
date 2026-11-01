@@ -884,9 +884,15 @@ benchmark lock: it updates kept rows, adds new ones and deletes the rest. SQL ne
 a definition's fields, an explicit category-B JSONB exception alongside the existing
 validated configuration documents.
 
-The Leaderboard tab has `Grouping: Standard | Model groups`; Standard remains the
-default when `leaderboard_grouping=models` is absent. Standard's comparison groups,
-URLs, ranks, sorts and evidence keep their existing behavior.
+The Leaderboard tab has `Grouping: Standard | Model groups`. With no `leaderboard_grouping`
+in the URL it opens on Model groups once the benchmark's setup holds a saved group, and on
+Standard otherwise. `GET /custom-benchmarks/{id}/leaderboard/model-groups/default` answers
+which (`audience` `custom`, or null for Standard) with one indexed read under the benchmark's
+read access, skipping the settings read's task, harness and model scans (on production
+2026-11-01: 14–31 ms against 0.51–0.79 s on a 258-task benchmark). The page asks once per
+visit, so a later save never swaps the open view; a failed read opens Standard. Choosing a
+button writes `leaderboard_grouping=standard` or `models`, and a link carrying either opens
+that view. Standard's comparison groups, URLs, ranks, sorts and evidence keep their existing behavior.
 
 Model groups saves a separate shared task-family list and ordered named groups.
 Each group names one exact provider/model/reasoning identity, an inclusive task-version
@@ -1234,7 +1240,11 @@ Trial completion includes setup and grading; both durations exclude queue time a
 earlier retries. `usage.per_round` divides each sample total (tokens, cost, completion
 time) by `usage.rounds`, the row's complete rounds, so a three-round row reads like a
 one-round row; the table shows these per-round means, Details also shows the sample
-totals, and evidence shows each attempt's duration and Details its average.
+totals, and evidence shows each attempt's duration and Details its average. An attempt
+outside a complete round still shows its stored duration in evidence but adds to no total.
+A row with no complete round (a partial model group) shows `—` for per-round tokens,
+completion time and cost, titled as a mean awaiting its first complete round, on every lane,
+in place of `Not recorded`, which stays for usage a completed round did not record.
 These accounting rules apply to every private execution lane and do not change ranking.
 
 Rank is descending mean of unchanged fractional scores over all complete rounds;

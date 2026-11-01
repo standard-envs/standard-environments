@@ -235,7 +235,11 @@ trial lists Export reads.
 group's source run), `board_id` and `computed_at`, its document stored as parts
 (see "Stored as parts"), with `page` and `task_ids`. `page` is the
 partition's whole ranked leaderboard page, usage summed, calculated live as the owner
-with the same refresh (2026-10-27); `task_ids` are the tasks it names or compares. Since
+with the same refresh (2026-10-27); `task_ids` are the tasks it names or compares. Each
+attempt in a page's evidence carries its stored completion time, counted or not
+(2026-11-01); migration `7c3e5a1f9b24` marked every board whose stored page lacked an
+in-progress attempt's time, and dirtied each such model-group page, so its next read
+rebuilds it. Since
 2026-10-28 the row also stores what Zero and the REST reader need without a computation:
 `page_orders` (the row order of every sortable column, both directions, built by
 `leaderboard_sort.sort_rows`), `named_run_group_ids` (the owner's runs the page names in

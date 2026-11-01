@@ -1,13 +1,13 @@
 "use client";
 
 import { useCallback, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { accessFailure, useBenchmarkQuery } from "@/lib/benchmark-cache/provider";
 import { useModelGroupFreshness } from "@/lib/leaderboard-model-group-freshness";
 import { useLeaderboardGrouping } from "@/lib/leaderboard-grouping";
 import { useLeaderboardSort } from "@/lib/leaderboard-sort";
 import { type GroupOwnerKind } from "@/data/leaderboard-group-owners";
-import { duplicateGroupName, fetchModelGroupPage, fetchModelGroupSettings, modelGroupKey, type ModelGroup, type ModelGroupAudience } from "@/data/leaderboard-model-groups";
+import { duplicateGroupName, fetchModelGroupDefault, fetchModelGroupPage, fetchModelGroupSettings, modelGroupKey, type ModelGroup, type ModelGroupAudience } from "@/data/leaderboard-model-groups";
 import { BenchmarkFreshness } from "./benchmark-freshness";
 import { ScoresStatus } from "./scores-status";
 import { LeaderboardTable } from "./leaderboard-table";
@@ -21,11 +21,14 @@ function subscribeAudience(listener: () => void) {
   return /** Detach the audience listeners. */ () => { window.removeEventListener("popstate", listener); window.removeEventListener(AUDIENCE_EVENT, listener); };
 }
 
-/** Read the explicit audience, leaving personal settings as the default. */
-function readAudience(): ModelGroupAudience { return new URLSearchParams(window.location.search).get("leaderboard_models_audience") === "public" ? "public" : "custom"; }
+/** Read the audience the URL names, or null when the opening view chooses it. */
+function readAudience(): ModelGroupAudience | null {
+  const value = new URLSearchParams(window.location.search).get("leaderboard_models_audience");
+  return value === "public" || value === "custom" ? value : null;
+}
 
-/** Use personal settings before client navigation is available. */
-function serverAudience(): ModelGroupAudience { return "custom"; }
+/** Leave the audience to the opening view before client navigation is available. */
+function serverAudience(): ModelGroupAudience | null { return null; }
 
 /** Treat unavailable saved tasks as an access boundary only inside Model groups. */
 function modelGroupAccessFailure(error: unknown): boolean {
@@ -34,23 +37,41 @@ function modelGroupAccessFailure(error: unknown): boolean {
 
 type Props = { benchmarkId: string; devUserId: string; ownerKind?: GroupOwnerKind; canEdit?: boolean; isAdmin?: boolean };
 
+/** Decide once per owner and viewer which audience's saved groups the leaderboard opens on; a later save never moves an open view. */
+function useOpeningAudience({ benchmarkId, devUserId, ownerKind = "custom" }: Props, needed: boolean) {
+  const scope = JSON.stringify([ownerKind, benchmarkId, devUserId]);
+  const [opening, setOpening] = useState<{ scope: string; audience: ModelGroupAudience | null }>();
+  const decided = opening?.scope === scope;
+  const query = useQuery({
+    queryKey: ["leaderboard-model-groups-opening", ownerKind, benchmarkId, devUserId],
+    queryFn: /** Ask which audience holds a saved group. */ ({ signal }) => fetchModelGroupDefault(ownerKind, benchmarkId, signal),
+    enabled: needed && !decided, retry: false,
+  });
+  if (!decided && query.isFetchedAfterMount && !query.isFetching) setOpening({ scope, audience: query.isSuccess ? query.data : null });
+  return decided ? opening.audience : undefined;
+}
+
 /** Keep the original leaderboard mounted only in Standard mode, with independent model settings and sort. */
 export function LeaderboardGrouping({ standard, ...props }: Props & { standard: ReactNode }) {
-  const { models, chooseModels } = useLeaderboardGrouping();
+  const { grouping, chooseGrouping } = useLeaderboardGrouping();
+  const audience = useSyncExternalStore(subscribeAudience, readAudience, serverAudience);
+  const opening = useOpeningAudience(props, !grouping || (grouping === "models" && props.ownerKind === "dataset" && !audience));
+  const models = grouping ? grouping === "models" : opening === undefined ? undefined : opening !== null;
+  const waiting = models === undefined || (models && props.ownerKind === "dataset" && !audience && opening === undefined);
   return <div className="space-y-3">
     <div role="group" aria-label="Leaderboard grouping" className="flex items-center gap-3 px-4 pt-3 text-sm">
       <span>Grouping:</span>
-      <button type="button" aria-pressed={!models} onClick={/** Return to the unchanged Standard leaderboard. */ () => chooseModels(false)}>Standard</button>
-      <button type="button" aria-pressed={models} onClick={/** Open the separately saved model leaderboard. */ () => chooseModels(true)}>Model groups</button>
+      <button type="button" aria-pressed={models === false} onClick={/** Return to the unchanged Standard leaderboard. */ () => chooseGrouping("standard")}>Standard</button>
+      <button type="button" aria-pressed={models === true} onClick={/** Open the separately saved model leaderboard. */ () => chooseGrouping("models")}>Model groups</button>
     </div>
-    {models ? <ModelGroupsLeaderboard {...props} /> : standard}
+    {waiting ? <p role="status" className="px-4 text-sm text-muted">Loading leaderboard…</p> : models ? <ModelGroupsLeaderboard {...props} openingAudience={opening ?? "custom"} /> : standard}
   </div>;
 }
 
 /** Read and edit all dedicated model groups against one shared task selection. */
-export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "custom", canEdit = true, isAdmin = false }: Props) {
+export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "custom", canEdit = true, isAdmin = false, openingAudience = "custom" }: Props & { openingAudience?: ModelGroupAudience }) {
   const queryClient = useQueryClient();
-  const audience = useSyncExternalStore(subscribeAudience, readAudience, serverAudience);
+  const audience = useSyncExternalStore(subscribeAudience, readAudience, serverAudience) ?? openingAudience;
   const { sort, setSort } = useLeaderboardSort("leaderboard_models_sort");
   const [position, setPosition] = useState({ key: "", offset: 0 });
   const selection = `${audience}:${sort.join(",")}`;
@@ -101,7 +122,7 @@ export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "cu
   /** Change audience without modifying Standard navigation or model-group sort. */
   function chooseAudience(value: ModelGroupAudience) {
     const url = new URL(window.location.href);
-    if (value === "public") url.searchParams.set("leaderboard_models_audience", value); else url.searchParams.delete("leaderboard_models_audience");
+    url.searchParams.set("leaderboard_models_audience", value);
     window.history.pushState(window.history.state, "", url); window.dispatchEvent(new Event(AUDIENCE_EVENT)); setEditing(undefined);
   }
 

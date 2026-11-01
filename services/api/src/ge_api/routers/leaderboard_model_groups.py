@@ -11,9 +11,11 @@ from ge_api import leaderboard_admission
 from ge_api.db.tables import CustomBenchmark, LeaderboardModelSettings
 from ge_api.deps import ApiConfig, CurrentUser, DbSession
 from ge_api.leaderboard_model_schemas import (
+    LeaderboardModelDefault,
     LeaderboardModelPage,
     LeaderboardModelSettingsRead,
     LeaderboardModelSettingsWrite,
+    ModelGroupAudience,
 )
 from ge_api.routers.custom_benchmarks import http_error
 from ge_api.services.benchmark_access import benchmark_access
@@ -28,6 +30,7 @@ from ge_api.services.dataset_groups import DatasetGroupForbidden
 from ge_api.services.dataset_reads import publication_exists
 from ge_api.services.leaderboard_model_groups import (
     ModelGroupOwner,
+    default_audience,
     model_group_context,
     model_group_page,
     read_model_settings,
@@ -194,6 +197,37 @@ async def preview_benchmark(
 ):
     """Score a proposed setup without saving it."""
     return await _operation(owner_id, principal, session, dataset=False, body=body)
+
+
+@router.get(
+    "/custom-benchmarks/{owner_id}/leaderboard/model-groups/default",
+    response_model=LeaderboardModelDefault,
+)
+async def benchmark_default(owner_id: UUID, principal: CurrentUser, session: DbSession):
+    """Open on the benchmark's model groups once one is saved, else on Standard."""
+    try:
+        benchmark = await load_owned(session, principal, owner_id)
+    except CustomBenchmarkNotFound as exc:
+        raise http_error(exc) from exc
+    owners: dict[ModelGroupAudience, ModelGroupOwner] = {
+        "custom": ModelGroupOwner(owner_id, principal, benchmark)
+    }
+    return LeaderboardModelDefault(audience=await default_audience(session, owners))
+
+
+@router.get(
+    "/datasets/{owner_id}/leaderboard/model-groups/default",
+    response_model=LeaderboardModelDefault,
+)
+async def dataset_default(owner_id: UUID, principal: CurrentUser, session: DbSession):
+    """Open on the viewer's own model groups, then the public ones, else on Standard."""
+    if not await publication_exists(session, owner_id):
+        raise http_error(CustomBenchmarkNotFound("no such dataset"))
+    owners: dict[ModelGroupAudience, ModelGroupOwner] = {
+        "custom": ModelGroupOwner(owner_id, principal, None, "custom"),
+        "public": ModelGroupOwner(owner_id, principal, None, "public"),
+    }
+    return LeaderboardModelDefault(audience=await default_audience(session, owners))
 
 
 @router.get(

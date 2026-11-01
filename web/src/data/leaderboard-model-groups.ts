@@ -60,6 +60,13 @@ export async function fetchModelGroupSettings(ownerKind: GroupOwnerKind, ownerId
   return modelGroupSettingsSchema.parse(await fetchCustomBenchmarkJson(route(ownerKind, ownerId, audience, "/settings"), { signal }));
 }
 
+const modelGroupDefaultSchema = z.object({ audience: z.enum(["custom", "public"]).nullable() });
+
+/** Read which audience's saved model groups a leaderboard opens on; null opens Standard. */
+export async function fetchModelGroupDefault(ownerKind: GroupOwnerKind, ownerId: string, signal?: AbortSignal) {
+  return modelGroupDefaultSchema.parse(await fetchCustomBenchmarkJson(`${GROUP_OWNERS[ownerKind].modelGroupsPath(ownerId)}/default`, { signal })).audience;
+}
+
 /** Replace this setup using its optimistic version token. */
 export async function saveModelGroupSettings(ownerKind: GroupOwnerKind, ownerId: string, audience: ModelGroupAudience, settings: ModelGroupWrite) {
   return modelGroupSettingsSchema.parse(await fetchCustomBenchmarkJson(route(ownerKind, ownerId, audience, "/settings"), { method: "PUT", body: JSON.stringify(settings) }));

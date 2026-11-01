@@ -30,10 +30,13 @@ function page(overrides: Record<string, unknown> = {}) {
   return { items: [row()], total: 1, limit: 50, offset: 0, revision: "sha256:tasks", revisions: [], incomplete: [], unresolved_group_ids: [], ...overrides };
 }
 
+/** The opening-view answer, as the API's `/default` read returns it. */
+let opening: object = { audience: "custom" };
+
 /** Mount either public or custom owners against observable production-shaped REST responses. */
 function mount(handler: (url: string, init?: RequestInit) => object | Promise<object> = /** Return the default model settings or aggregate page. */ (url) => url.includes("/settings") ? settings() : page(), ownerKind: "custom" | "dataset" = "custom", isAdmin = false, canEdit = true, retry: boolean | number = false) {
   const fetch = vi.fn(/** Preserve HTTP errors and delayed responses from the fixture handler. */ async (url: string, init?: RequestInit) => {
-    const result = await handler(String(url), init);
+    const result = String(url).endsWith("/default") ? opening : await handler(String(url), init);
     return result instanceof Response ? result : new Response(JSON.stringify(result));
   });
   vi.stubGlobal("fetch", fetch);
@@ -54,19 +57,69 @@ function navigateHistory(direction: "back" | "forward") {
   return navigation;
 }
 
-afterEach(/** Reset mounted views, browser state and mocked requests. */ () => { cleanup(); vi.unstubAllGlobals(); localStorage.clear(); window.history.replaceState(null, "", "/"); });
+afterEach(/** Reset mounted views, browser state and mocked requests. */ () => { cleanup(); vi.unstubAllGlobals(); localStorage.clear(); window.history.replaceState(null, "", "/"); opening = { audience: "custom" }; });
 
-it("always defaults to Standard without an explicit models URL, even with stored mode preferences", /** Ignore stale preferences unless the URL selects model mode. */ () => {
-  localStorage.setItem("leaderboard_grouping", "models");
+/** Count requests other than the opening-view read. */
+function setupReads(fetch: ReturnType<typeof vi.fn>) { return fetch.mock.calls.filter(/** Skip the opening-view read. */ ([url]) => !String(url).endsWith("/default")); }
+
+it("opens Model groups without a grouping in the URL once the benchmark has a saved group", /** Let saved groups choose the opening view while Standard URL state stays untouched. */ async () => {
   window.history.replaceState(null, "", `/?view=leaderboard&leaderboard_sort=mean_score%3Adesc&leaderboard_group=${GROUP}`);
+  const { fetch } = mount();
+  expect(screen.getByRole("status")).toHaveTextContent("Loading leaderboard");
+  expect(screen.queryByText("Original Standard leaderboard")).not.toBeInTheDocument();
+  await screen.findByRole("table", { name: "Ranked configurations" });
+  expect(screen.getByRole("button", { name: "Model groups", pressed: true })).toBeInTheDocument();
+  expect(String(fetch.mock.calls[0][0])).toMatch(new RegExp(`/custom-benchmarks/${ID}/leaderboard/model-groups/default$`));
+  const params = new URLSearchParams(window.location.search);
+  expect(params.has("leaderboard_grouping")).toBe(false);
+  expect(params.get("leaderboard_sort")).toBe("mean_score:desc"); expect(params.get("leaderboard_group")).toBe(GROUP);
+});
+
+it.each([["no model group is saved", { audience: null }], ["the opening read fails", new Response(JSON.stringify({ detail: "offline" }), { status: 500 })]] as const)("opens Standard when %s", /** Keep Standard as the view when there is nothing to open on or the read fails. */ async (_case, answer) => {
+  opening = answer;
+  const { fetch } = mount();
+  expect(await screen.findByText("Original Standard leaderboard")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Standard", pressed: true })).toBeInTheDocument();
+  expect(setupReads(fetch)).toHaveLength(0);
+});
+
+it("opens Standard from an explicit Standard link without reading model groups", /** An explicit choice in the URL wins over saved groups. */ () => {
+  window.history.replaceState(null, "", "/?leaderboard_grouping=standard");
   const { fetch } = mount();
   expect(screen.getByText("Original Standard leaderboard")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Standard", pressed: true })).toBeInTheDocument();
   expect(fetch).not.toHaveBeenCalled();
 });
 
+it("keeps the opening Model groups view after its last group is deleted", /** Decide the opening view once so a save never swaps the view under the editor. */ async () => {
+  let groups = [saved];
+  mount(/** Return the live saved groups and a page. */ (url, init) => {
+    if (init?.method === "PUT") groups = [];
+    return url.includes("/settings") ? settings({ groups }) : page();
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Edit Reliable model" }));
+  opening = { audience: null };
+  fireEvent.click(screen.getByRole("button", { name: "Delete model group" }));
+  fireEvent.click(screen.getByRole("button", { name: "Confirm delete model group" }));
+  await waitFor(/** Wait for the saved deletion to close the editor. */ () => expect(screen.queryByRole("region", { name: "Model group editor" })).not.toBeInTheDocument());
+  expect(screen.getByRole("button", { name: "Model groups", pressed: true })).toBeInTheDocument();
+  expect(screen.queryByText("Original Standard leaderboard")).not.toBeInTheDocument();
+});
+
+it.each(["/", "/?leaderboard_grouping=models"])("opens a dataset at %s on public groups when the viewer has none, and writes an explicit audience choice", /** Show the audience that holds groups unless the URL names one. */ async (start) => {
+  window.history.replaceState(null, "", start);
+  opening = { audience: "public" };
+  const { fetch } = mount(/** Return distinct public and personal pages. */ (url) => url.includes("/settings") ? settings() : page({ items: [row({ model_group_name: url.includes("kind=public") ? "Public model" : "Personal model" })] }), "dataset");
+  expect(await screen.findByText("Public model")).toBeInTheDocument();
+  expect(screen.getByLabelText("Model group audience")).toHaveValue("public");
+  expect(setupReads(fetch).every(/** Read only the public audience before a choice. */ ([url]) => String(url).includes("kind=public"))).toBe(true);
+  fireEvent.change(screen.getByLabelText("Model group audience"), { target: { value: "custom" } });
+  expect(await screen.findByText("Personal model")).toBeInTheDocument();
+  expect(new URLSearchParams(window.location.search).get("leaderboard_models_audience")).toBe("custom");
+});
+
 it("keeps model sort independent and preserves Standard sort and group URL state across toggles", /** Retain each mode's sort and group navigation across toggles. */ async () => {
-  window.history.replaceState(null, "", `/?leaderboard_sort=mean_score%3Adesc&leaderboard_group=${GROUP}`);
+  window.history.replaceState(null, "", `/?leaderboard_grouping=standard&leaderboard_sort=mean_score%3Adesc&leaderboard_group=${GROUP}`);
   const { fetch } = mount();
   fireEvent.click(screen.getByRole("button", { name: "Model groups" }));
   await screen.findByRole("table", { name: "Ranked configurations" });
@@ -76,15 +129,16 @@ it("keeps model sort independent and preserves Standard sort and group URL state
   fireEvent.click(screen.getByRole("button", { name: "Standard" }));
   const params = new URLSearchParams(window.location.search);
   expect(params.get("leaderboard_sort")).toBe("mean_score:desc"); expect(params.get("leaderboard_group")).toBe(GROUP);
-  expect(params.get("leaderboard_models_sort")).toBe("rounds:desc"); expect(params.has("leaderboard_grouping")).toBe(false);
+  expect(params.get("leaderboard_models_sort")).toBe("rounds:desc"); expect(params.get("leaderboard_grouping")).toBe("standard");
   fireEvent.click(screen.getByRole("button", { name: "Model groups" }));
   expect(await screen.findByRole("button", { name: /Rounds, sorted descending/ })).toBeInTheDocument();
 });
 
 it("restores the active grouping when Back and Forward navigate browser history", /** Follow Standard and model grouping entries through browser history. */ async () => {
   window.history.replaceState(null, "", "/?view=leaderboard");
+  opening = { audience: null };
   mount();
-  expect(screen.getByRole("button", { name: "Standard", pressed: true })).toBeInTheDocument();
+  expect(await screen.findByRole("button", { name: "Standard", pressed: true })).toBeInTheDocument();
 
   fireEvent.click(screen.getByRole("button", { name: "Model groups" }));
   await screen.findByRole("table", { name: "Ranked configurations" });
@@ -115,7 +169,23 @@ it("shows complete, incomplete and zero-attempt groups exactly once with the sam
   expect(within(table).getAllByText("Configuration: sha256:projected")).toHaveLength(2);
 });
 
-it("captures all current task families and explicit versions on the first setup save", /** Freeze the first setup's current task and version choices. */ async () => {
+const NO_ROUND_USAGE = { scored_attempts: 0, rounds: 0, per_round: null, retained_metrics: null, input_tokens: null, input_covered_attempts: 0,
+  output_tokens: null, output_covered_attempts: 0, cached_input_tokens: null, cached_input_covered_attempts: 0, total_tokens: null, total_tokens_covered_attempts: 0,
+  cost_usd: null, cost_covered_attempts: 0, cost_complete_attempts: 0, cost_is_estimated: false, average_agent_seconds: null, agent_duration_covered_attempts: 0,
+  total_completion_seconds: null, average_completion_seconds: null, completion_duration_covered_attempts: 0 };
+
+it.each([["no included attempt on the page", null], ["a zero-round usage summary", NO_ROUND_USAGE]] as const)("shows no per-round usage for a partial group with %s instead of calling it not recorded", /** Follow Standard, which shows no usage until a configuration completes a round. */ async (_shape, usage) => {
+  modelUrl();
+  const partial = row({ rank: null, mean_score: null, completed_rounds: 0, covered_tasks: 1, next_round_covered_tasks: 1, pass_at_k: {}, usage,
+    evidence: [{ ...row().evidence[0], included: false, completion_seconds: 42 }] });
+  mount(/** Return one partial group, the shape a benchmark has before any round completes. */ (url) => url.includes("/settings") ? settings() : page({ items: [partial], incomplete: [partial] }));
+  const table = await screen.findByRole("table", { name: "Ranked configurations" });
+  expect(within(table).queryAllByText("Not recorded")).toHaveLength(0);
+  const cells = within(table).getAllByTitle("No complete round yet. Tokens, completion time and cost are means per complete round.");
+  expect(cells.map(/** Read each usage cell's text. */ (cell) => cell.textContent)).toEqual(["—", "—", "—"]);
+});
+
+it("captures all current task families and explicit versions on the first setup save",/** Freeze the first setup's current task and version choices. */ async () => {
   modelUrl();
   const { fetch } = mount(/** Return settings and evidence for this scenario. */ (url, init) => url.includes("/settings") ? settings(init?.method === "PUT" ? {} : { groups: [], task_ids: [] }) : page({ items: [], total: 0 }));
   fireEvent.click(await screen.findByRole("button", { name: "Create model group" }));
@@ -285,7 +355,7 @@ it("uses the public dataset model-group trial and omits its pooled run link", /*
     ? page({ items: [row({ model_group_name: "Public model", evidence: pooledEvidence })] })
     : page({ items: [row({ model_group_name: "Personal model", evidence: [] })] }), "dataset");
   await screen.findByText("Personal model");
-  expect(fetch.mock.calls.every(/** Require personal dataset model-group endpoints for every request. */ ([url]) => url.includes(`/datasets/${ID}/leaderboard/model-groups`) && url.includes("kind=custom"))).toBe(true);
+  expect(setupReads(fetch).every(/** Require personal dataset model-group endpoints for every setup read. */ ([url]) => url.includes(`/datasets/${ID}/leaderboard/model-groups`) && url.includes("kind=custom"))).toBe(true);
   fireEvent.change(screen.getByLabelText("Model group audience"), { target: { value: "public" } });
   await waitFor(/** Wait for the public audience request. */ () => expect(fetch.mock.calls.some(/** Identify the public audience request. */ ([url]) => url.includes("kind=public"))).toBe(true));
   await screen.findByText("Public model");

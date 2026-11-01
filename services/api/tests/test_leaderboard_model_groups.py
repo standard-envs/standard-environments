@@ -1,9 +1,13 @@
 """Independent model groups preserve eligible pooling, permissions and identities."""
 
+from copy import deepcopy
 from datetime import timedelta
+from pathlib import Path
+from runpy import run_path
 from uuid import uuid4
 
 import pytest
+import sqlalchemy as sa
 from leaderboard_groups_support import seed_comparison_evidence
 from test_custom_benchmark_leaderboard import _launch, _read
 from test_custom_benchmark_rounds_api import (
@@ -20,6 +24,14 @@ from ge_api.db.tables import LeaderboardModelSettings
 from ge_api.leaderboard_model_schemas import LeaderboardModelSettingsWrite
 from ge_api.services.leaderboard_model_groups import refresh_model_group_settings
 from ge_api.testing import as_user
+
+#: The statements of the migration that marks pages stored without in-progress times.
+ATTEMPT_TIMES = run_path(
+    str(
+        Path(__file__).parents[1]
+        / "migrations/versions/20261101_time_in_progress_attempts.py"
+    )
+)
 
 
 def _url(benchmark):
@@ -302,6 +314,67 @@ async def test_dataset_audiences_and_public_write_permissions(client, session, u
     ] == allowed.json()["groups"]
 
 
+async def _default(client, url, user=OWNER):
+    """Read which audience a leaderboard opens on, or None for Standard."""
+    response = await client.get(f"{url}/default", headers=as_user(user))
+    assert response.status_code == 200, response.text
+    return response.json()["audience"]
+
+
+async def test_benchmark_opens_on_model_groups_once_a_group_is_saved(
+    client, session, users
+):
+    """A task selection alone keeps Standard; a saved group opens Model groups."""
+    benchmark, _tasks = await _benchmark(session, 2)
+    url = _url(benchmark)
+    assert await _default(client, url) is None
+    settings = await _settings(client, url)
+    tasks_only = await client.put(
+        f"{url}/settings", headers=as_user(OWNER), json=_body(settings, [])
+    )
+    assert tasks_only.status_code == 200, tasks_only.text
+    assert await _default(client, url) is None
+    saved = await client.put(
+        f"{url}/settings",
+        headers=as_user(OWNER),
+        json=_body(tasks_only.json(), [_group()]),
+    )
+    assert saved.status_code == 200, saved.text
+    assert await _default(client, url) == "custom"
+    hidden = await client.get(f"{url}/default", headers=as_user(STRANGER))
+    assert hidden.status_code == 404
+
+
+async def test_dataset_opens_on_the_viewers_groups_before_public_groups(
+    client, session, users
+):
+    """A viewer's own groups win; otherwise public groups; otherwise Standard."""
+    dataset, _members, _families = await _pool(session)
+    url = f"/datasets/{dataset}/leaderboard/model-groups"
+    assert await _default(client, url) is None
+    public = await _settings(client, url, ADMIN, kind="public")
+    shared = await client.put(
+        f"{url}/settings",
+        params={"kind": "public"},
+        headers=as_user(ADMIN),
+        json=_body(public, [_group(model_name="gpt-test")]),
+    )
+    assert shared.status_code == 200, shared.text
+    assert await _default(client, url) == "public"
+    own = await _settings(client, url)
+    saved = await client.put(
+        f"{url}/settings", headers=as_user(OWNER), json=_body(own, [_group()])
+    )
+    assert saved.status_code == 200, saved.text
+    assert await _default(client, url) == "custom"
+    assert await _default(client, url, STRANGER) == "public"
+    missing = await client.get(
+        "/datasets/00000000-0000-4000-8000-000000000000/leaderboard/model-groups/default",
+        headers=as_user(OWNER),
+    )
+    assert missing.status_code == 404
+
+
 async def test_overlapping_groups_keep_independent_rows_and_unique_roots(
     client, session, users
 ):
@@ -330,6 +403,108 @@ async def test_overlapping_groups_keep_independent_rows_and_unique_roots(
     assert len(broad) == len(set(broad)) == 6
     assert len(narrow) == len(set(narrow)) == 4
     assert set(narrow) < set(broad)
+
+
+@pytest.mark.parametrize("mode", ["standard", "model"])
+async def test_in_progress_attempt_reports_its_stored_completion_time(
+    client, session, users, mode
+):
+    """A next-round attempt shows its duration in evidence but adds no usage."""
+    benchmark, tasks = await _benchmark(session, 2)
+    run = await _launch(session, benchmark, tasks, tasks)
+    for task in tasks:
+        await _trial(session, run, task, seconds=20)
+    next_run = await _launch(session, benchmark, tasks[:1], tasks)
+    _, extra = await _trial(
+        session,
+        next_run,
+        tasks[0],
+        seconds=900,
+        finished_at=FINISHED + timedelta(days=1),
+    )
+    if mode == "standard":
+        response = await _read(client, benchmark)
+    else:
+        url = _url(benchmark)
+        settings = await _settings(client, url)
+        response = await client.post(
+            f"{url}/preview", headers=as_user(OWNER), json=_body(settings, [_group()])
+        )
+    assert response.status_code == 200, response.text
+    row = response.json()["items"][0]
+    pending = [item for item in row["evidence"] if not item["included"]]
+    assert [(item["trial_id"], item["completion_seconds"]) for item in pending] == [
+        (str(extra.trial_id), 900)
+    ]
+    assert row["usage"]["total_completion_seconds"] == 40
+
+
+async def test_a_model_page_stored_without_in_progress_times_is_marked_dirty(
+    client, session, users
+):
+    """Only a shared model page whose in-progress attempt has no time is dirtied, so
+    its next read scores live and rebuilds it."""
+    benchmark, tasks = await _benchmark(session, 2)
+    run = await _launch(session, benchmark, tasks, tasks)
+    for task in tasks:
+        await _trial(session, run, task)
+    next_run = await _launch(session, benchmark, tasks[:1], tasks)
+    await _trial(session, next_run, tasks[0], finished_at=FINISHED + timedelta(days=1))
+    url = _url(benchmark)
+    settings = await _settings(client, url)
+    saved = await client.put(
+        f"{url}/settings", headers=as_user(OWNER), json=_body(settings, [_group()])
+    )
+    assert saved.status_code == 200, saved.text
+    stored = await session.scalar(
+        sa.select(LeaderboardModelSettings).where(
+            LeaderboardModelSettings.custom_benchmark_id == benchmark.benchmark_id
+        )
+    )
+    await refresh_model_group_settings(session, stored)
+    stored.dirty = False
+    await session.flush()
+    pending = [
+        e
+        for row in stored.aggregate_page["items"]
+        for e in row["evidence"]
+        if not e["included"]
+    ]
+    assert pending and all(e["completion_seconds"] is not None for e in pending)
+    await session.execute(sa.text(ATTEMPT_TIMES["DIRTY_MODEL_PAGES"]))
+    await session.refresh(stored)
+    assert stored.dirty is False
+    old = deepcopy(stored.aggregate_page)
+    for row in old["items"]:
+        for attempt in row["evidence"]:
+            if not attempt["included"]:
+                attempt["completion_seconds"] = None
+    stored.aggregate_page = old
+    await session.flush()
+    await session.execute(sa.text(ATTEMPT_TIMES["DIRTY_MODEL_PAGES"]))
+    await session.refresh(stored)
+    assert stored.dirty is True
+
+
+async def test_group_without_a_complete_round_reports_attempt_completion_times(
+    client, session, users
+):
+    """With no complete round on the page, attempts still show stored durations."""
+    benchmark, tasks = await _benchmark(session, 2)
+    run = await _launch(session, benchmark, tasks, tasks)
+    _, attempt = await _trial(session, run, tasks[0], seconds=75)
+    url = _url(benchmark)
+    settings = await _settings(client, url)
+    response = await client.post(
+        f"{url}/preview", headers=as_user(OWNER), json=_body(settings, [_group()])
+    )
+    assert response.status_code == 200, response.text
+    row = response.json()["items"][0]
+    assert row["completed_rounds"] == 0
+    assert [(e["trial_id"], e["completion_seconds"]) for e in row["evidence"]] == [
+        (str(attempt.trial_id), 75)
+    ]
+    assert row["usage"]["scored_attempts"] == 0 and row["usage"]["per_round"] is None
 
 
 async def test_uneven_next_round_keeps_balanced_score_and_usage(client, session, users):

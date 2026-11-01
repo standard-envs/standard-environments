@@ -1,5 +1,6 @@
 """The model-group setup contract, separate from saved comparison groups."""
 
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -67,3 +68,12 @@ class LeaderboardModelPage(BenchmarkLeaderboardPage):
 
     items: list[LeaderboardModelRow]  # type: ignore[assignment]
     incomplete: list[LeaderboardModelRow]  # type: ignore[assignment]
+
+
+ModelGroupAudience = Literal["custom", "public"]
+
+
+class LeaderboardModelDefault(BaseModel):
+    """The model-group audience a leaderboard opens on; None opens Standard."""
+
+    audience: ModelGroupAudience | None

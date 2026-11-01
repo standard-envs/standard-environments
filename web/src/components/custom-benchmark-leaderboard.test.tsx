@@ -1,7 +1,8 @@
 import { QueryClient, QueryClientProvider, QueryObserver } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { customBenchmarkKeys } from "@/data/custom-benchmarks-hooks";
+import * as modelGroupsApi from "@/data/leaderboard-model-groups";
 import { fetchBenchmarkLeaderboard } from "@/data/custom-benchmark-leaderboard";
 import { qaEvidenceChoicesKey } from "@/data/task-qa-client";
 import { analyzeBoardKey } from "@/data/analyze-board";
@@ -44,7 +45,10 @@ function lastPageRead(fetch: ReturnType<typeof mount>) {
   return fetch.mock.calls.map(([url]) => String(url)).filter((url) => /\/leaderboard(?:\?|$)/.test(url)).at(-1);
 }
 
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); localStorage.clear(); window.history.replaceState(null, "", "/"); });
+/** These benchmarks have no saved model group, so the leaderboard opens on Standard. */
+beforeEach(() => { vi.spyOn(modelGroupsApi, "fetchModelGroupDefault").mockResolvedValue(null); });
+
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); localStorage.clear(); window.history.replaceState(null, "", "/"); });
 
 // Test titles document these callbacks, matching surrounding tests; repeated prose adds no contract.
 it("shows fractional mean, separate pass@k, settings and contributing evidence", async () => {

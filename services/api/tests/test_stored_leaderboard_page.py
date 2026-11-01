@@ -1,7 +1,10 @@
 """A saved group's leaderboard is read from the page its board refresh stored."""
 
 import asyncio
+from copy import deepcopy
 from datetime import timedelta
+from pathlib import Path
+from runpy import run_path
 from unittest.mock import AsyncMock
 from uuid import UUID
 
@@ -41,6 +44,13 @@ from ge_api.testing import (
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal, Role
 
+#: The statements of the migration that marks pages stored without in-progress times.
+ATTEMPT_TIMES = run_path(
+    str(
+        Path(__file__).parents[1]
+        / "migrations/versions/20261101_time_in_progress_attempts.py"
+    )
+)
 EVIDENCE = "numbered_stored_trials"
 SORTS = ["", "mean_score:asc", "model:desc,rounds:asc", "pass@1:desc"]
 
@@ -659,6 +669,38 @@ async def _with_uncounted_sample(client, session):
     uncounted = {UUID(e["trial_id"]) for e in evidence if not e["included"]}
     assert uncounted
     return benchmark, group_id, page, uncounted
+
+
+def _in_progress(page):
+    """The stored page's evidence outside a complete round."""
+    rows = page["items"] + page.get("incomplete", [])
+    return [e for row in rows for e in row["evidence"] if not e["included"]]
+
+
+async def test_a_page_stored_without_in_progress_times_is_rebuilt_with_them(
+    client, session, users
+):
+    """Only a stored page whose in-progress attempt has no time is marked, and the
+    board's rebuild stores that attempt's time."""
+    benchmark, _group_id, _page, _uncounted = await _with_uncounted_sample(
+        client, session
+    )
+    await rebuild_all_marked(worker_sessions(session))
+    stored = next(r for r in await _rows(session, benchmark) if r.is_default)
+    assert _in_progress(stored.page)
+    assert all(e["completion_seconds"] is not None for e in _in_progress(stored.page))
+    await session.execute(sa.text(ATTEMPT_TIMES["MARK_STORED_PAGES"]))
+    assert stored.board_id not in await marks_of(session, [stored.board_id])
+    old = deepcopy(stored.page)
+    for attempt in _in_progress(old):
+        attempt["completion_seconds"] = None
+    stored.page = old
+    await session.flush()
+    await session.execute(sa.text(ATTEMPT_TIMES["MARK_STORED_PAGES"]))
+    assert (await marks_of(session, [stored.board_id]))[stored.board_id][1] == "data"
+    await rebuild_all_marked(worker_sessions(session))
+    rebuilt = next(r for r in await _rows(session, benchmark) if r.is_default)
+    assert all(e["completion_seconds"] is not None for e in _in_progress(rebuilt.page))
 
 
 async def test_an_uncounted_sample_the_page_carries_is_covered(

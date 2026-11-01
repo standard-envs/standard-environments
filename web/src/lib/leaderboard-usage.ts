@@ -41,6 +41,17 @@ export function leaderboardDurationLabel(seconds: number | null | undefined, cov
   return seconds == null ? "Not recorded" : `${formatDuration(seconds * 1000)}${covered < expected ? " · partial" : ""}`;
 }
 
+/** Label the per-round tokens, completion time and cost cells; a row with no complete round has no mean yet, so none is shown. */
+export function leaderboardRoundUsageCells(completedRounds: number, usage?: LeaderboardUsage | null) {
+  if (!completedRounds) return { title: "No complete round yet. Tokens, completion time and cost are means per complete round.", tokens: "—", duration: "—", cost: "—" };
+  return {
+    title: leaderboardUsageTitle(usage),
+    tokens: usage ? leaderboardTokenLabel(usage.per_round?.total_tokens, usage.total_tokens_covered_attempts, usage.scored_attempts) : "Not recorded",
+    duration: usage ? leaderboardDurationLabel(usage.per_round?.completion_seconds, usage.completion_duration_covered_attempts, usage.scored_attempts) : "Not recorded",
+    cost: leaderboardCostLabel(usage),
+  };
+}
+
 /** Explain denominators, cache inclusion, retry accounting and pricing provenance. */
 export function leaderboardUsageTitle(usage?: LeaderboardUsage | null): string {
   if (!usage) return "Usage not recorded";

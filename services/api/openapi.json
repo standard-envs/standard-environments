@@ -15038,6 +15038,31 @@
         "title": "LeaderboardGroupsWrite",
         "type": "object"
       },
+      "LeaderboardModelDefault": {
+        "description": "The model-group audience a leaderboard opens on; None opens Standard.",
+        "properties": {
+          "audience": {
+            "anyOf": [
+              {
+                "enum": [
+                  "custom",
+                  "public"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Audience"
+          }
+        },
+        "required": [
+          "audience"
+        ],
+        "title": "LeaderboardModelDefault",
+        "type": "object"
+      },
       "LeaderboardModelGroupDefinition": {
         "additionalProperties": false,
         "description": "One ordered named row and the inclusive evidence boundaries it accepts.",
@@ -37113,6 +37138,50 @@
         ]
       }
     },
+    "/custom-benchmarks/{owner_id}/leaderboard/model-groups/default": {
+      "get": {
+        "description": "Open on the benchmark's model groups once one is saved, else on Standard.",
+        "operationId": "benchmarkDefault",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "owner_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Owner Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LeaderboardModelDefault"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Benchmark Default",
+        "tags": [
+          "leaderboard-model-groups"
+        ]
+      }
+    },
     "/custom-benchmarks/{owner_id}/leaderboard/model-groups/preview": {
       "post": {
         "description": "Score a proposed setup without saving it.",
@@ -38740,6 +38809,50 @@
           }
         },
         "summary": "Dataset Page",
+        "tags": [
+          "leaderboard-model-groups"
+        ]
+      }
+    },
+    "/datasets/{owner_id}/leaderboard/model-groups/default": {
+      "get": {
+        "description": "Open on the viewer's own model groups, then the public ones, else on Standard.",
+        "operationId": "datasetDefault",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "owner_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Owner Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LeaderboardModelDefault"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Dataset Default",
         "tags": [
           "leaderboard-model-groups"
         ]

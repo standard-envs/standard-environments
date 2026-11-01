@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { taskPageHref } from "@/lib/task-links";
 import { FourRowScroll } from "@/components/four-row-scroll";
-import { leaderboardCostLabel, leaderboardDurationLabel, leaderboardTokenLabel, leaderboardUsageTitle } from "@/lib/leaderboard-usage";
+import { leaderboardCostLabel, leaderboardDurationLabel, leaderboardRoundUsageCells, leaderboardTokenLabel, leaderboardUsageTitle } from "@/lib/leaderboard-usage";
 import { frozenSuffix, judgesText, optionsText } from "@/lib/leaderboard-format";
 import { type BenchmarkLeaderboardRow } from "@/data/custom-benchmark-leaderboard";
 import { type ModelGroupLeaderboardRow } from "@/data/leaderboard-model-groups";
@@ -131,7 +131,7 @@ export function LeaderboardTable({ rows, benchmarkId, ownerKind = "custom", mode
           <table aria-label="Ranked configurations" className="w-full text-left font-mono text-xs">
             <thead><tr>{columns.map(/** Render a sortable leaderboard column heading. */ (column) => <SortHeader key={column.label} column={column} sort={sort} onSort={/** Cycle this column in the URL's order. */ (id) => setSort(nextLeaderboardSort(sort, id))} />)}</tr></thead>
             <tbody>
-              {rows.map(/** Render one ranked configuration and its evidence. */ (row) => (
+              {rows.map(/** Render one ranked configuration and its evidence. */ (row) => { const usage = leaderboardRoundUsageCells(row.completed_rounds, row.usage); return (
                 <tr key={row.model_group_id ?? row.configuration_id} className="border-t border-border-soft align-top">
                   <td className="p-2">{row.rank ?? "Unranked"}</td>
                   {modelGroups && <td className="p-2">{row.model_group_name}</td>}
@@ -148,11 +148,9 @@ export function LeaderboardTable({ rows, benchmarkId, ownerKind = "custom", mode
                     ) : null}
                   </td>
                   <td className="p-2">{row.covered_tasks}/{row.task_count}</td>
-                  <td className="p-2" title={leaderboardUsageTitle(row.usage)}>
-                    {row.usage ? leaderboardTokenLabel(row.usage.per_round?.total_tokens, row.usage.total_tokens_covered_attempts, row.usage.scored_attempts) : "Not recorded"}
-                  </td>
-                  <td className="p-2" title={leaderboardUsageTitle(row.usage)}>{row.usage ? leaderboardDurationLabel(row.usage.per_round?.completion_seconds, row.usage.completion_duration_covered_attempts, row.usage.scored_attempts) : "Not recorded"}</td>
-                  <td className="p-2" title={leaderboardUsageTitle(row.usage)}>{leaderboardCostLabel(row.usage)}</td>
+                  <td className="p-2" title={usage.title}>{usage.tokens}</td>
+                  <td className="p-2" title={usage.title}>{usage.duration}</td>
+                  <td className="p-2" title={usage.title}>{usage.cost}</td>
                   {ks.map(/** Render the configuration pass-at-k estimate. */ (k) => (
                     <td className="p-2" key={k}>
                       {row.pass_at_k[k] === undefined ? "—" : `${(100 * row.pass_at_k[k]).toFixed(2)}%`}
@@ -160,7 +158,7 @@ export function LeaderboardTable({ rows, benchmarkId, ownerKind = "custom", mode
                   ))}
                   <td className="p-2"><Evidence row={row} benchmarkId={benchmarkId} ownerKind={ownerKind} /></td>
                 </tr>
-              ))}
+              ); })}
             </tbody>
           </table>
         </div>
