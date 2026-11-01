@@ -157,6 +157,9 @@ async def _store_prepared(
     storage: ObjectStorage, prepared: PreparedReviewArtifacts
 ) -> dict[str, Any]:
     """Store each document as its own CAS object and return the sample's columns."""
+    # A cohort that aborts later leaves these objects for the sweep, which keeps them.
+    # Accepted: each is rendered from a run its submitter already stored, and preparing
+    # again writes the same digest, so this adds at most one document set per run.
     columns: dict[str, Any] = {}
     for kind, document in prepared.documents.items():
         stored = await storage.put_bytes(
@@ -309,7 +312,7 @@ async def _record_preparation(
     eligible: list[dict[str, Any]],
     coverage: list[dict[str, Any]],
 ) -> HumanReviewRead:
-    """Serialize on the group, then freeze unless membership moved during artifact I/O."""
+    """Serialize on the group, then freeze unless membership moved during I/O."""
     group_id, task_id = group.group_id, task.task_id
     await session.close()
     locked, _ = await _authorize(

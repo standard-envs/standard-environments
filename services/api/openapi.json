@@ -2885,15 +2885,6 @@
             "title": "Job Id",
             "type": "string"
           },
-          "machine_result_role": {
-            "default": "task_score",
-            "enum": [
-              "task_score",
-              "execution_integrity"
-            ],
-            "title": "Machine Result Role",
-            "type": "string"
-          },
           "round_number": {
             "title": "Round Number",
             "type": "integer"
@@ -3134,13 +3125,6 @@
             },
             "title": "Evidence",
             "type": "array"
-          },
-          "machine_measure_coverage": {
-            "additionalProperties": {
-              "type": "integer"
-            },
-            "title": "Machine Measure Coverage",
-            "type": "object"
           },
           "mean_score": {
             "anyOf": [
@@ -3944,14 +3928,7 @@
           },
           "task_means": {
             "additionalProperties": {
-              "anyOf": [
-                {
-                  "type": "number"
-                },
-                {
-                  "type": "null"
-                }
-              ]
+              "type": "number"
             },
             "title": "Task Means",
             "type": "object"
@@ -4352,15 +4329,6 @@
               }
             ],
             "title": "Last Failure"
-          },
-          "machine_result_role": {
-            "default": "task_score",
-            "enum": [
-              "task_score",
-              "execution_integrity"
-            ],
-            "title": "Machine Result Role",
-            "type": "string"
           },
           "ordinal": {
             "title": "Ordinal",
@@ -7163,15 +7131,8 @@
             "type": "integer"
           },
           "best_grade": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Best Grade"
+            "title": "Best Grade",
+            "type": "number"
           },
           "cache_ratio": {
             "anyOf": [
@@ -7278,13 +7239,6 @@
             "description": "Includes cache.",
             "title": "Input Tokens"
           },
-          "machine_measure_coverage": {
-            "additionalProperties": {
-              "type": "integer"
-            },
-            "title": "Machine Measure Coverage",
-            "type": "object"
-          },
           "output_tokens": {
             "anyOf": [
               {
@@ -7343,16 +7297,9 @@
             "title": "Runtime Seconds"
           },
           "score": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Mean task score; absent for mixed roles or integrity-only rounds.",
-            "title": "Score"
+            "description": "Mean reward over the tasks scored so far.",
+            "title": "Score",
+            "type": "number"
           },
           "task_count": {
             "description": "Tasks the run group selected.",
@@ -8778,13 +8725,6 @@
             "description": "The round's newest published analysis, if it has one.",
             "title": "Latest Analysis Id"
           },
-          "machine_measure_coverage": {
-            "additionalProperties": {
-              "type": "integer"
-            },
-            "title": "Machine Measure Coverage",
-            "type": "object"
-          },
           "older_version_task_count": {
             "description": "Tasks this round counts from a version older than the dataset's.",
             "minimum": 0.0,
@@ -8836,15 +8776,8 @@
             "title": "Runtime Seconds"
           },
           "score": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Score"
+            "title": "Score",
+            "type": "number"
           },
           "task_count": {
             "minimum": 1.0,
@@ -13255,11 +13188,6 @@
             "title": "Intended Count",
             "type": "integer"
           },
-          "is_current_policy": {
-            "default": true,
-            "title": "Is Current Policy",
-            "type": "boolean"
-          },
           "presentation_id": {
             "anyOf": [
               {
@@ -13271,22 +13199,6 @@
               }
             ],
             "title": "Presentation Id"
-          },
-          "previously_revealed": {
-            "default": false,
-            "title": "Previously Revealed",
-            "type": "boolean"
-          },
-          "renderer_policy_version": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Renderer Policy Version"
           },
           "revealed": {
             "default": false,
@@ -13341,7 +13253,6 @@
           },
           "notes": {
             "default": "",
-            "maxLength": 16000,
             "title": "Notes",
             "type": "string"
           },
@@ -13365,7 +13276,6 @@
               "format": "uuid",
               "type": "string"
             },
-            "maxItems": 32,
             "title": "Selected Candidate Ids",
             "type": "array"
           }
@@ -14955,81 +14865,6 @@
           }
         },
         "title": "LeaderboardRoundUsage",
-        "type": "object"
-      },
-      "MachineMeasureRead": {
-        "description": "A raw machine result and its quality meaning under the captured role.",
-        "properties": {
-          "context_origin": {
-            "title": "Context Origin",
-            "type": "string"
-          },
-          "label": {
-            "title": "Label",
-            "type": "string"
-          },
-          "quality_value": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Quality Value"
-          },
-          "role": {
-            "enum": [
-              "task_score",
-              "execution_integrity"
-            ],
-            "title": "Role",
-            "type": "string"
-          },
-          "solved": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Solved"
-          },
-          "source": {
-            "const": "machine",
-            "title": "Source",
-            "type": "string"
-          },
-          "status": {
-            "title": "Status",
-            "type": "string"
-          },
-          "value": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Value"
-          }
-        },
-        "required": [
-          "source",
-          "role",
-          "label",
-          "value",
-          "status",
-          "solved",
-          "quality_value",
-          "context_origin"
-        ],
-        "title": "MachineMeasureRead",
         "type": "object"
       },
       "MatchedBenchmarkRead": {
@@ -21793,15 +21628,6 @@
             "title": "Job Id",
             "type": "string"
           },
-          "machine_result_role": {
-            "default": "task_score",
-            "enum": [
-              "task_score",
-              "execution_integrity"
-            ],
-            "title": "Machine Result Role",
-            "type": "string"
-          },
           "metrics": {
             "items": {
               "additionalProperties": {
@@ -21818,12 +21644,6 @@
             },
             "title": "Pass At K",
             "type": "object"
-          },
-          "source": {
-            "const": "machine",
-            "default": "machine",
-            "title": "Source",
-            "type": "string"
           },
           "task_id": {
             "format": "uuid",
@@ -22874,13 +22694,6 @@
             },
             "title": "Harbor Aggregates",
             "type": "array"
-          },
-          "machine_measure_coverage": {
-            "additionalProperties": {
-              "type": "integer"
-            },
-            "title": "Machine Measure Coverage",
-            "type": "object"
           },
           "max_concurrency": {
             "anyOf": [
@@ -24217,16 +24030,6 @@
             },
             "title": "Trial Ids",
             "type": "array"
-          },
-          "trial_machine_measures": {
-            "additionalProperties": {
-              "$ref": "#/components/schemas/MachineMeasureRead"
-            },
-            "propertyNames": {
-              "format": "uuid"
-            },
-            "title": "Trial Machine Measures",
-            "type": "object"
           },
           "trial_rewards": {
             "additionalProperties": {
@@ -26099,7 +25902,6 @@
               "trial",
               "job",
               "run_group",
-              "run_group_review",
               "analysis",
               "analysis_evidence",
               "analyze_board",
@@ -28633,16 +28435,6 @@
               }
             ]
           },
-          "machine_measure": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/MachineMeasureRead"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
           "model_name": {
             "anyOf": [
               {
@@ -29431,16 +29223,6 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/JudgeSelectorsRead"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "machine_measure": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/MachineMeasureRead"
               },
               {
                 "type": "null"
@@ -30662,7 +30444,7 @@
   "info": {
     "description": "Backend for the general-environments platform. Harbor owns execution and grading; this service owns the index, the review pipeline, the catalog, and the market.",
     "title": "general-environments API",
-    "version": "0.2.0"
+    "version": "0.1.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -43298,7 +43080,7 @@
     },
     "/run-groups/{group_id}/human-review/{task_id}/candidates/{candidate_id}/documents/{document}": {
       "get": {
-        "description": "Return complete safe srcdoc JSON for an opaque-origin sandboxed iframe.",
+        "description": "Stream one safe document for an opaque-origin sandboxed iframe's srcdoc.",
         "operationId": "reviewDocument",
         "parameters": [
           {
@@ -43348,15 +43130,6 @@
         ],
         "responses": {
           "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Reviewdocument",
-                  "type": "object"
-                }
-              }
-            },
             "description": "Successful Response"
           },
           "422": {
@@ -43378,7 +43151,7 @@
     },
     "/run-groups/{group_id}/human-review/{task_id}/candidates/{candidate_id}/evidence": {
       "get": {
-        "description": "Read scrubbed explanations and provenance after a saved outcome.",
+        "description": "Stream scrubbed explanations and provenance after a saved outcome.",
         "operationId": "reviewEvidence",
         "parameters": [
           {
@@ -43414,15 +43187,6 @@
         ],
         "responses": {
           "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Reviewevidence",
-                  "type": "object"
-                }
-              }
-            },
             "description": "Successful Response"
           },
           "422": {
@@ -43508,7 +43272,7 @@
     },
     "/run-groups/{group_id}/human-review/{task_id}/export": {
       "get": {
-        "description": "Reveal/export the caller's history with frozen execution identities.",
+        "description": "Reveal/export the caller's decisions with frozen execution identities.",
         "operationId": "exportHumanReview",
         "parameters": [
           {
@@ -43529,23 +43293,6 @@
               "format": "uuid",
               "title": "Task Id",
               "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "collection_id",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "format": "uuid",
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Collection Id"
             }
           }
         ],
@@ -43574,62 +43321,6 @@
           }
         },
         "summary": "Reveal Review",
-        "tags": [
-          "human-review"
-        ]
-      }
-    },
-    "/run-groups/{group_id}/human-review/{task_id}/history": {
-      "get": {
-        "description": "Read this caller's earlier presentations and saved categorical decisions.",
-        "operationId": "reviewHistory",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "group_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Group Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "path",
-            "name": "task_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Task Id",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Reviewhistory",
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Review History",
         "tags": [
           "human-review"
         ]
@@ -43745,7 +43436,7 @@
     },
     "/run-groups/{group_id}/human-review/{task_id}/reveal": {
       "get": {
-        "description": "Reveal/export the caller's history with frozen execution identities.",
+        "description": "Reveal/export the caller's decisions with frozen execution identities.",
         "operationId": "revealHumanReview",
         "parameters": [
           {
@@ -43766,23 +43457,6 @@
               "format": "uuid",
               "title": "Task Id",
               "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "collection_id",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "format": "uuid",
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Collection Id"
             }
           }
         ],

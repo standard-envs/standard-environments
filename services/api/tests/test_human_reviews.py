@@ -271,10 +271,7 @@ async def test_personal_decisions_are_durable_categorical_and_reveal_every_outco
     assert exported.status_code == 200
     assert exported.json()["revisions"][0]["selected_candidate_ids"] == ids[:count]
     assert exported.json()["task_digest"].startswith("sha256:")
-    assert all(
-        row["projection"]["source"] == "machine" and row["projection"]["value"] is None
-        for row in exported.json()["machine_measures"]
-    )
+    assert all(row["reward"] is None for row in exported.json()["machine_measures"])
     assert (
         exported.json()["contract_snapshot"]["executed_task_digest"]
         == exported.json()["task_digest"]

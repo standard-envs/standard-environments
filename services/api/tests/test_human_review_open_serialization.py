@@ -1,4 +1,4 @@
-"""Admitted dataset-backed opens serialize on the existing common group row."""
+"""Dataset-backed opens serialize on the existing common group row."""
 
 import asyncio
 from contextlib import suppress
@@ -23,10 +23,10 @@ from ge_core.ports.identity import Principal, Role
 session = credential_session
 
 
-async def test_admitted_dataset_opens_reuse_one_mapping(
+async def test_concurrent_opens_reuse_one_mapping(
     client, session, users, monkeypatch, bundle_storage, api_app
 ):
-    """The second admitted opener waits for the first commit and reuses its mapping."""
+    """The second opener waits for the first commit and reuses its mapping."""
     original = cohorts._custom
 
     async def dataset_source(writer, actor, count=1):

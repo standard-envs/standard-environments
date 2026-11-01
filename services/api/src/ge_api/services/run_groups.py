@@ -151,6 +151,7 @@ from ge_core.harbor.trajectory_metrics import (
     metric_number,
     with_recorded_job_cost,
 )
+from ge_core.human_review import MachineResultRole
 from ge_core.layer_manifest import LayerEntry
 from ge_core.models.credential import CredentialRole
 from ge_core.models.load_settings import configuration_settings
@@ -223,7 +224,7 @@ class SelectedTask:
     #: The caller's draft revision that runs in this member's slot, if any.
     draft: DraftRunSubject | None = None
     review_snapshot: dict[str, Any] | None = None
-    machine_result_role: str = "task_score"
+    machine_result_role: MachineResultRole = "task_score"
 
     @property
     def ran(self) -> Task | DraftRunSubject:

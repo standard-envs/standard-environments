@@ -79,10 +79,12 @@ configuration mapping, including resolved model aliases and retry ordinals.
 
 Failed or cancelled current jobs are never candidates, even with valid artifacts, in
 every lane. A successful verifier-only regrade can use its retained original output,
-and regrades add no model candidates. Missing publication stays pending, and invalid
-final evidence stays unavailable coverage. Two compatible outputs make a ready
-collection. Any conflict between candidates aborts preparation instead of freezing a
-subset.
+and regrades add no model candidates. A terminal event can arrive before its files, so
+a trial with no sealed `result.json` stays pending. Each job folder ships as one tree, so
+once that result is readable a declared output still absent is unavailable coverage with reason
+`missing_output`, like any other invalid final evidence, and the other candidates carry
+on. Two compatible outputs make a ready collection. Any conflict between candidates
+aborts preparation instead of freezing a subset.
 
 There is one collection per group and task, and a ready one is immutable, enforced by
 guard triggers on the review tables. A later renderer change affects new collections

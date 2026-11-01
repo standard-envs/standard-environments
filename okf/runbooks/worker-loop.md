@@ -1138,7 +1138,7 @@ no display consumer. Raw task bundles and run artifacts remain in their original
 
 Focused display-consumer lifecycle tests cover control-only startup, unexpected completion or cancellation, and SIGINT/SIGTERM draining before resource cleanup.
 
-## Human-review display repair (2026-10-30)
+## Human-review display repair
 
 The worker's `human-review-repair` housekeeping sweep calls
 `prepare_human_reviews` once per minute. Each pass selects at most 25 pending

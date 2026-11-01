@@ -1,0 +1,154 @@
+- note: "okf/architectures/repository-human-review.md"
+  by: "claude/repo-preference-ui"
+  at: "2026-11-01T00:57:27Z"
+  kind: reread
+  status: pass
+  method: "Rewrote or re-read each note against the current code in this PR: human_review_access, _reads, _preparation, _decisions, _artifacts, _renderer, routers/human_reviews, worker human_reviews, the migration, and web human-review reader, group and events hook; claims about the trial download route read against trial_artifacts.open_output_member_download and visibility.py. Browser-checked on worktree servers. Chronology of removed mechanisms was deleted, not re-verified."
+  details: "Rewritten to current truth after the cut: contract line, seal rule for missing outputs, one collection per task, CAS documents per sample, events bumped from app code."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/repo-preference-ui"
+  at: "2026-11-01T00:57:27Z"
+  kind: reread
+  status: pass
+  method: "Rewrote or re-read each note against the current code in this PR: human_review_access, _reads, _preparation, _decisions, _artifacts, _renderer, routers/human_reviews, worker human_reviews, the migration, and web human-review reader, group and events hook; claims about the trial download route read against trial_artifacts.open_output_member_download and visibility.py. Browser-checked on worktree servers. Chronology of removed mechanisms was deleted, not re-verified."
+  details: "Rewritten to current truth after the cut: contract line, seal rule for missing outputs, one collection per task, CAS documents per sample, events bumped from app code."
+- note: "okf/runbooks/repository-human-review.md"
+  by: "claude/repo-preference-ui"
+  at: "2026-11-01T00:57:27Z"
+  kind: reread
+  status: pass
+  method: "Rewrote or re-read each note against the current code in this PR: human_review_access, _reads, _preparation, _decisions, _artifacts, _renderer, routers/human_reviews, worker human_reviews, the migration, and web human-review reader, group and events hook; claims about the trial download route read against trial_artifacts.open_output_member_download and visibility.py. Browser-checked on worktree servers. Chronology of removed mechanisms was deleted, not re-verified."
+  details: "Rewritten to current truth after the cut: contract line, seal rule for missing outputs, one collection per task, CAS documents per sample, events bumped from app code."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/repo-preference-ui"
+  at: "2026-11-01T00:57:28Z"
+  kind: reread
+  status: pass
+  method: "Read only the human-review sections this PR adds, against human_review_bindings, repo_imports, ge_core human_review, worker human_reviews, schedules, zero queries and publication.json; the rest of each note was not re-read."
+  details: "Each added section now states the cut design; role-consumer and reservation text removed."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/repo-preference-ui"
+  at: "2026-11-01T00:57:28Z"
+  kind: reread
+  status: pass
+  method: "Read only the human-review sections this PR adds, against human_review_bindings, repo_imports, ge_core human_review, worker human_reviews, schedules, zero queries and publication.json; the rest of each note was not re-read."
+  details: "Each added section now states the cut design; role-consumer and reservation text removed."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/repo-preference-ui"
+  at: "2026-11-01T00:57:28Z"
+  kind: reread
+  status: pass
+  method: "Read only the human-review sections this PR adds, against human_review_bindings, repo_imports, ge_core human_review, worker human_reviews, schedules, zero queries and publication.json; the rest of each note was not re-read."
+  details: "Each added section now states the cut design; role-consumer and reservation text removed."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/repo-preference-ui"
+  at: "2026-11-01T00:57:28Z"
+  kind: reread
+  status: pass
+  method: "Read only the human-review sections this PR adds, against human_review_bindings, repo_imports, ge_core human_review, worker human_reviews, schedules, zero queries and publication.json; the rest of each note was not re-read."
+  details: "Each added section now states the cut design; role-consumer and reservation text removed."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/repo-preference-ui"
+  at: "2026-11-01T00:57:28Z"
+  kind: reread
+  status: pass
+  method: "Read only the human-review sections this PR adds, against human_review_bindings, repo_imports, ge_core human_review, worker human_reviews, schedules, zero queries and publication.json; the rest of each note was not re-read."
+  details: "Each added section now states the cut design; role-consumer and reservation text removed."
+- note: "okf/architectures/repo-imports.md"
+  by: "claude/repo-preference-ui"
+  at: "2026-11-01T00:57:28Z"
+  kind: reread
+  status: pass
+  method: "Read only the human-review sections this PR adds, against human_review_bindings, repo_imports, ge_core human_review, worker human_reviews, schedules, zero queries and publication.json; the rest of each note was not re-read."
+  details: "Each added section now states the cut design; role-consumer and reservation text removed."
+- note: "okf/architectures/repo-sources.md"
+  by: "claude/repo-preference-ui"
+  at: "2026-11-01T00:57:28Z"
+  kind: reread
+  status: pass
+  method: "Read only the human-review sections this PR adds, against human_review_bindings, repo_imports, ge_core human_review, worker human_reviews, schedules, zero queries and publication.json; the rest of each note was not re-read."
+  details: "Each added section now states the cut design; role-consumer and reservation text removed."
+- note: "okf/schemas/task-toml.md"
+  by: "claude/repo-preference-ui"
+  at: "2026-11-01T00:57:28Z"
+  kind: reread
+  status: pass
+  method: "Read only the human-review sections this PR adds, against human_review_bindings, repo_imports, ge_core human_review, worker human_reviews, schedules, zero queries and publication.json; the rest of each note was not re-read."
+  details: "Each added section now states the cut design; role-consumer and reservation text removed."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/repo-preference-ui"
+  at: "2026-11-01T00:57:29Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check through main.py (router include), tasks.py (review_metadata column), authoring.py (one parse flag), client.ts (one label), and the notes above. Searched each note for human review, review_metadata, review outputs, run_group_review and repository-human-review: no hits. Notes not read."
+  details: "No claim here rests on the changed lines."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/repo-preference-ui"
+  at: "2026-11-01T00:57:29Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check through main.py (router include), tasks.py (review_metadata column), authoring.py (one parse flag), client.ts (one label), and the notes above. Searched each note for human review, review_metadata, review outputs, run_group_review and repository-human-review: no hits. Notes not read."
+  details: "No claim here rests on the changed lines."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/repo-preference-ui"
+  at: "2026-11-01T00:57:29Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check through main.py (router include), tasks.py (review_metadata column), authoring.py (one parse flag), client.ts (one label), and the notes above. Searched each note for human review, review_metadata, review outputs, run_group_review and repository-human-review: no hits. Notes not read."
+  details: "No claim here rests on the changed lines."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/repo-preference-ui"
+  at: "2026-11-01T00:57:29Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check through main.py (router include), tasks.py (review_metadata column), authoring.py (one parse flag), client.ts (one label), and the notes above. Searched each note for human review, review_metadata, review outputs, run_group_review and repository-human-review: no hits. Notes not read."
+  details: "No claim here rests on the changed lines."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/repo-preference-ui"
+  at: "2026-11-01T00:57:29Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check through main.py (router include), tasks.py (review_metadata column), authoring.py (one parse flag), client.ts (one label), and the notes above. Searched each note for human review, review_metadata, review outputs, run_group_review and repository-human-review: no hits. Notes not read."
+  details: "No claim here rests on the changed lines."
+- note: "okf/architectures/task-orgs.md"
+  by: "claude/repo-preference-ui"
+  at: "2026-11-01T00:57:29Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check through main.py (router include), tasks.py (review_metadata column), authoring.py (one parse flag), client.ts (one label), and the notes above. Searched each note for human review, review_metadata, review outputs, run_group_review and repository-human-review: no hits. Notes not read."
+  details: "No claim here rests on the changed lines."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/repo-preference-ui"
+  at: "2026-11-01T00:57:29Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check through main.py (router include), tasks.py (review_metadata column), authoring.py (one parse flag), client.ts (one label), and the notes above. Searched each note for human review, review_metadata, review outputs, run_group_review and repository-human-review: no hits. Notes not read."
+  details: "No claim here rests on the changed lines."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/repo-preference-ui"
+  at: "2026-11-01T01:16:08Z"
+  kind: reread
+  status: pass
+  method: "Re-read the rewritten sentences against human_review_artifacts._read_sealed, human_review_renderer._asset, human_review_preparation._prepare_human_review, trial_artifacts.open_job_trial and the run_phase row in lane-contract.md; browser-checked on worktree servers."
+  details: "Seal rule states the one-tree mechanism; unwritten and unembeddable local assets are removed with a notice."
+- note: "okf/architectures/repository-human-review.md"
+  by: "claude/repo-preference-ui"
+  at: "2026-11-01T01:16:08Z"
+  kind: reread
+  status: pass
+  method: "Re-read the rewritten sentences against human_review_artifacts._read_sealed, human_review_renderer._asset, human_review_preparation._prepare_human_review, trial_artifacts.open_job_trial and the run_phase row in lane-contract.md; browser-checked on worktree servers."
+  details: "Seal rule states the one-tree mechanism; unwritten and unembeddable local assets are removed with a notice."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/repo-preference-ui"
+  at: "2026-11-01T01:16:09Z"
+  kind: reread
+  status: pass
+  method: "Heading text only in this pass; section bodies were read against the code in the earlier stamp of this file."
+  details: "Removed the date from each human-review section heading."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/repo-preference-ui"
+  at: "2026-11-01T01:16:09Z"
+  kind: reread
+  status: pass
+  method: "Heading text only in this pass; section bodies were read against the code in the earlier stamp of this file."
+  details: "Removed the date from each human-review section heading."

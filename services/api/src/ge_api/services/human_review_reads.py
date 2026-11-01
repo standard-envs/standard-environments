@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from typing import Any
 from uuid import UUID
 
@@ -262,17 +263,12 @@ async def read_group_human_reviews(
         )
     )
     await _samples_allowed(session, principal, all_samples)
-    sample_counts = (
-        sa.select(HumanReviewSample.collection_id, sa.func.count().label("count"))
-        .group_by(HumanReviewSample.collection_id)
-        .subquery()
-    )
+    sample_counts = Counter(sample.collection_id for sample in all_samples)
     rows = (
         await session.execute(
             sa.select(
                 RunGroupTask,
                 HumanReviewCollection,
-                sample_counts.c.count,
                 HumanReviewPresentation.revision,
             )
             .select_from(RunGroupTask)
@@ -282,10 +278,6 @@ async def read_group_human_reviews(
                     HumanReviewCollection.group_id == RunGroupTask.group_id,
                     HumanReviewCollection.task_id == RunGroupTask.task_id,
                 ),
-            )
-            .outerjoin(
-                sample_counts,
-                sample_counts.c.collection_id == HumanReviewCollection.collection_id,
             )
             .outerjoin(
                 HumanReviewPresentation,
@@ -301,7 +293,7 @@ async def read_group_human_reviews(
     ).all()
     unprepared_rows: dict[UUID, list[_InventoryRow]] = {
         task.task_id: []
-        for task, collection, _, _ in rows
+        for task, collection, _ in rows
         if collection is None and task.review_snapshot is not None
     }
     if unprepared_rows:
@@ -309,12 +301,12 @@ async def read_group_human_reviews(
             if row.slot.task_id in unprepared_rows:
                 unprepared_rows[row.slot.task_id].append(row)
     tasks = []
-    for task, collection, count, revision in rows:
+    for task, collection, revision in rows:
         eligible_count = 0
         if collection:
             state = collection.state
             if collection.state == "ready":
-                eligible_count = count or 0
+                eligible_count = sample_counts[collection.collection_id]
             else:
                 eligible_count = sum(
                     item["state"] == "eligible" for item in collection.coverage

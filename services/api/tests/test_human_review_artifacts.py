@@ -148,6 +148,28 @@ def test_nonfinite_json_is_rejected_before_prepared_evidence(tmp_path, number, r
     assert error.value.code == "invalid_json"
 
 
+def test_sealed_trial_without_a_declared_output_is_final(tmp_path):
+    """Nothing more arrives after the seal, so absence is final, not a wait."""
+    trial = tmp_path / "trial"
+    output = bundle(trial)
+    source = resolved(trial)
+    (output / "after.htm").unlink()
+    with pytest.raises(review.ReviewArtifactError) as error:
+        review.prepare_review_artifacts(source, descriptor())
+    assert error.value.code == "missing_output"
+
+
+def test_unsealed_trial_is_still_publishing(tmp_path):
+    """Without the sealed result a terminal event simply beat its retained files."""
+    trial = tmp_path / "trial"
+    bundle(trial)
+    source = resolved(trial)
+    (trial / "result.json").unlink()
+    with pytest.raises(review.ReviewArtifactError) as error:
+        review.prepare_review_artifacts(source, descriptor())
+    assert error.value.code == "missing_artifacts"
+
+
 def test_symlinked_member_is_refused(tmp_path):
     """An unsafe retained file fails without returning a clipped review."""
     trial = tmp_path / "trial"
@@ -159,7 +181,7 @@ def test_symlinked_member_is_refused(tmp_path):
     (output / "after.htm").symlink_to(target)
     with pytest.raises(review.ReviewArtifactError) as error:
         review.prepare_review_artifacts(source, descriptor())
-    assert error.value.code == "missing_artifacts"
+    assert error.value.code == "missing_output"
 
 
 def test_mapping_rejects_collision_failed_or_missing_records(tmp_path):

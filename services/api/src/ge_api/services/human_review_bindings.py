@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import RepoBenchmark, RepoImport, RepoImportTask, Task
 from ge_core.human_review import (
+    MachineResultRole,
     ReviewSettings,
     resolve_human_review,
     resolve_machine_result_role,
@@ -24,7 +25,7 @@ class ReviewBinding:
     """The contextual human contract and independently declared machine measure role."""
 
     snapshot: dict[str, Any] | None
-    machine_result_role: str
+    machine_result_role: MachineResultRole
 
 
 def review_binding(

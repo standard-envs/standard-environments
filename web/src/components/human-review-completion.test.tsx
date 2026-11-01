@@ -20,8 +20,7 @@ const CANDIDATE = "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10";
 it("keeps a closed group reader closed when its successful save completes", async () => {
   const opened: HumanReview = {
     groupId: GROUP, taskId: TASK, state: "ready", intendedCount: 2, eligibleCount: 2,
-    unavailableCount: 0, coverage: [], collectionId: GROUP, rendererPolicyVersion: "fixture-v5",
-    isCurrentPolicy: true, previouslyRevealed: false, presentationId: TASK, revision: 0,
+    unavailableCount: 0, coverage: [], collectionId: GROUP, presentationId: TASK, revision: 0,
     revealed: false, canReview: true,
     candidates: [{ candidateId: CANDIDATE, label: "A", notices: [], identity: null }], decision: null,
   };

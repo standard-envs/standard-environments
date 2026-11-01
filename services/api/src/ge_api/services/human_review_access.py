@@ -94,7 +94,7 @@ async def _authorize(
     lock: bool = False,
     write: bool = False,
 ) -> tuple[RunGroup, bool]:
-    """Resolve group, benchmark and task access; *lock* serializes commands on the group."""
+    """Resolve group, benchmark and task access; *lock* serializes on the group."""
     group = await session.get(RunGroup, group_id)
     if group is None:
         raise HumanReviewNotFound("no human review group")

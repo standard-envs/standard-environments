@@ -121,6 +121,7 @@ async def test_review_membership_cascades_when_removing_one_task_version(
     [
         (None, "waiting_for_artifacts", "waiting_for_artifacts"),
         ("missing_artifacts", "waiting_for_artifacts", "missing_artifacts"),
+        ("missing_output", "insufficient_eligible_outputs", "missing_output"),
         ("invalid_provenance", "insufficient_eligible_outputs", "invalid_provenance"),
     ],
 )

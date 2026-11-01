@@ -25,8 +25,7 @@ const SECOND = "4990fc52-2a51-4a02-9a8a-0b4f4f3e2c10";
 /** Keep a saved personal presentation independent from its changing write capability. */
 function review(canReview = true): HumanReview {
   return { groupId: GROUP, taskId: TASK, state: "ready", intendedCount: 2, eligibleCount: 2,
-    unavailableCount: 0, coverage: [], collectionId: GROUP, rendererPolicyVersion: "current", isCurrentPolicy: true,
-    previouslyRevealed: false, presentationId: TASK, revision: 1, revealed: true, canReview,
+    unavailableCount: 0, coverage: [], collectionId: GROUP, presentationId: TASK, revision: 1, revealed: true, canReview,
     candidates: [{ candidateId: SECOND, label: "A", notices: [], identity: null }],
     decision: { revision: 1, outcome: "skip", selectedCandidateIds: [], notes: "Saved notes", createdAt: "2026-10-30T12:00:00Z" } };
 }

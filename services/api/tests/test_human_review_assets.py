@@ -12,6 +12,24 @@ from human_review_artifact_fixtures import (
 from ge_api.services import human_review_artifacts as review
 
 
+@pytest.mark.parametrize(
+    "markup,notice",
+    [
+        ('<img src="gone.png"><p>Body</p>', "A local asset the output never wrote"),
+        ('<link rel="stylesheet" href="gone.css"><p>Body</p>', "A local asset"),
+        ('<img src="icon.bmp"><p>Body</p>', "Unsupported embedded image"),
+    ],
+)
+def test_unusable_local_asset_is_removed_with_a_notice(tmp_path, markup, notice):
+    """One broken reference costs that asset, never the candidate's whole document."""
+    trial = tmp_path / "trial"
+    bundle(trial, revised=markup, extras={"icon.bmp": b"BM not a passive raster"})
+    prepared = review.prepare_review_artifacts(resolved(trial), descriptor())
+    assert "<p>Body</p>" in prepared.documents["revised"]
+    assert "src=" not in prepared.documents["revised"]
+    assert any(item.startswith(notice) for item in prepared.notices)
+
+
 def test_safe_html_css_svg_and_relative_assets(tmp_path):
     """Reconstructed markup retains passive graphics and local CSS without authored
     authority."""

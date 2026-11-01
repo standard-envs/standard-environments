@@ -24,6 +24,7 @@ from ge_api.services.human_review_renderer import CSP as CSP
 from ge_api.services.human_review_renderer import POLICY_VERSION as POLICY_VERSION
 from ge_api.services.human_review_renderer import _render_documents
 from ge_api.services.run_outputs import LaneOutputStorage, LaneOutputUnavailable
+from ge_api.services.transcript_projection import run_scrubber
 from ge_api.services.trial_artifacts import (
     ResolvedTrialArtifacts,
     _CorruptStoredFile,
@@ -31,7 +32,6 @@ from ge_api.services.trial_artifacts import (
     _open_entry,
     resolve_trial_artifacts,
 )
-from ge_api.services.transcript_projection import run_scrubber
 from ge_core.human_review import ReviewDescriptor
 from ge_core.ports.identity import Principal
 from ge_core.ports.secrets import SecretStore
@@ -123,6 +123,18 @@ def _read(resolved: ResolvedTrialArtifacts, path: PurePosixPath) -> bytes:
     return payload
 
 
+def _read_sealed(resolved: ResolvedTrialArtifacts, path: PurePosixPath) -> bytes:
+    """Read past the sealed result, where an absent file is never still publishing."""
+    try:
+        return _read(resolved, path)
+    except ReviewArtifactError as exc:
+        if exc.code != "missing_artifacts":
+            raise
+        raise ReviewArtifactError(
+            "missing_output", "This run did not retain a declared output"
+        ) from exc
+
+
 def _final_boundary(
     resolved: ResolvedTrialArtifacts, scrubber: Callable[[str], str]
 ) -> tuple[PurePosixPath, bytes]:
@@ -170,7 +182,7 @@ def _retained_root(
     scrubber: Callable[[str], str],
 ) -> tuple[PurePosixPath, bytes]:
     """Resolve a container path only through its exact Harbor collection records."""
-    raw_manifest = _read(resolved, boundary / "artifacts/manifest.json")
+    raw_manifest = _read_sealed(resolved, boundary / "artifacts/manifest.json")
     manifest = _json(raw_manifest, "Artifact manifest")
     if not isinstance(manifest, list):
         raise ReviewArtifactError(
@@ -243,7 +255,7 @@ class _Evidence:
         """Read a complete safe member once."""
         path = self.relative(name)
         if name not in self.raw:
-            self.raw[name] = _read(self.resolved, self.root / path)
+            self.raw[name] = _read_sealed(self.resolved, self.root / path)
         return self.raw[name]
 
     def relative(self, name: str) -> PurePosixPath:

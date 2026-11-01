@@ -139,6 +139,9 @@ _CSS_FUNCTIONS = _words(
 )
 
 
+_MISSING_ASSET = "A local asset the output never wrote was removed."
+
+
 def _raster_type(payload: bytes) -> str | None:
     """Recognize passive raster formats without trusting a filename or authored
     MIME type."""
@@ -191,7 +194,13 @@ def _asset(evidence: _ReviewEvidence, document: str, reference: str) -> str | No
     except ReviewArtifactError:
         evidence.notices.add("Remote or unsafe asset reference was removed.")
         return None
-    payload = evidence.read(name)
+    try:
+        payload = evidence.read(name)
+    except ReviewArtifactError as exc:
+        if exc.code != "missing_output":
+            raise
+        evidence.notices.add(_MISSING_ASSET)
+        return None
     if PurePosixPath(name).suffix.lower() == ".svg":
         safe = evidence.text(name)
         parser = _PassiveHTML(evidence, name, svg_only=True)
@@ -200,6 +209,9 @@ def _asset(evidence: _ReviewEvidence, document: str, reference: str) -> str | No
         encoded = rendered.encode()
         evidence.record(name, safe.encode(), encoded)
         return "data:image/svg+xml;base64," + base64.b64encode(encoded).decode()
+    if _raster_type(payload) is None:
+        evidence.notices.add("Unsupported embedded image was removed.")
+        return None
     data = _data_image(payload, evidence)
     evidence.record(name, payload, payload)
     return data
@@ -346,7 +358,13 @@ class _PassiveHTML(HTMLParser):
                         "Remote or unsafe stylesheet was removed."
                     )
                     return
-                safe = self.evidence.text(name)
+                try:
+                    safe = self.evidence.text(name)
+                except ReviewArtifactError as exc:
+                    if exc.code != "missing_output":
+                        raise
+                    self.evidence.notices.add(_MISSING_ASSET)
+                    return
                 rendered = self.evidence.scrub(_css(safe, self.evidence.notices))
                 self.evidence.record(name, safe.encode(), rendered.encode())
                 self._emit("<style>")
@@ -504,6 +522,7 @@ def _render_documents(
             body, title=evidence.scrub("".join(parser.html_title))
         )
         evidence.record(name, safe.encode(), documents[kind].encode())
+    # Runs in full on purpose: reviews carry no size limits, as the artifacts note says.
     redline = "\n".join(
         html.escape(line)
         for line in unified_diff(
