@@ -93,7 +93,7 @@ async def list_campaigns_route(
     "",
     response_model=CampaignJoinRead,
     status_code=status.HTTP_202_ACCEPTED,
-    summary="Start a campaign and launch the starter's range",
+    summary="Start a campaign and pledge the starter's range",
 )
 async def start_campaign_route(
     principal: CurrentUser,
@@ -201,7 +201,8 @@ async def join_campaign_route(
     campaign_id: UUID,
     body: CampaignJoinRequest,
 ) -> CampaignJoinRead:
-    """Claim what is open in the range and launch it on the caller's credential."""
+    """Claim what is open in the range and launch it on the caller's credential, held
+    while the campaign fills."""
     launch = _launcher(
         principal,
         session,

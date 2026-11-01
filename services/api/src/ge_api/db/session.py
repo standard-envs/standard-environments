@@ -52,6 +52,11 @@ def set_dispatcher_waker(waker: Callable[[], Awaitable[None]] | None) -> None:
     _waker = waker
 
 
+def wake_dispatcher_on_commit(session: Session) -> None:
+    """Ask for a dispatcher pass after this commit, for a change no job row shows."""
+    session.info[_WAKE_KEY] = True
+
+
 @event.listens_for(Session, "after_flush")
 def _note_job_changes(session: Session, _context: Any) -> None:
     from ge_api.db.tables import JobSubmission
@@ -98,7 +103,10 @@ def _note_job_failures(session: Session, _context: Any) -> None:
 
 @event.listens_for(Session, "after_rollback")
 def _forget_job_changes(session: Session) -> None:
-    session.info.pop(_WAKE_KEY, None)
+    """A rolled-back transaction changed no job rows, so it wakes nothing."""
+    # A rolled-back savepoint also fires after_rollback: the outer ask still stands.
+    if session.get_nested_transaction() is None:
+        session.info.pop(_WAKE_KEY, None)
 
 
 @event.listens_for(Session, "after_soft_rollback")
@@ -141,6 +149,9 @@ def _log_job_failures(session: Session) -> None:
 @event.listens_for(Session, "after_commit")
 def _wake_after_commit(session: Session) -> None:
     """The row is the outbox: a lost wake costs one dispatcher fallback pass."""
+    # A released savepoint also fires after_commit: the wake waits for the outermost.
+    if session.get_nested_transaction() is not None:
+        return
     if session.info.pop(_WAKE_KEY, False) and _waker is not None:
         run_beside(_waker, "job dispatcher wake")
 

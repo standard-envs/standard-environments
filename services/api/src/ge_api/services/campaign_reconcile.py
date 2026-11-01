@@ -160,7 +160,7 @@ async def reconcile_campaigns(session: AsyncSession) -> int:
         )
     )
     open_ids = await session.scalars(
-        sa.select(Campaign.campaign_id).where(Campaign.status == "open")
+        sa.select(Campaign.campaign_id).where(Campaign.status.in_(("filling", "open")))
     )
     if ids := touched | set(open_ids):
         await recount_campaigns(session, ids)

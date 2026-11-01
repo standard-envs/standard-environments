@@ -67,6 +67,7 @@
         "dataset_id",
         "ended_at",
         "finished_count",
+        "fired_at",
         "harness",
         "harness_version",
         "model",

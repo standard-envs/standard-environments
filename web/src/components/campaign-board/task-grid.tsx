@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { memo, useMemo, useRef, type CSSProperties, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
 
 import type { CampaignTask } from "@/data/campaigns-client";
+import { contributorColor, contributorInitials } from "@/lib/campaign-contributor";
 import type { CampaignRange } from "@/lib/campaign-range";
 import { cn } from "@/lib/utils";
 
@@ -37,14 +38,25 @@ function tileLabel(ordinal: number, tile: CampaignTask | undefined): string {
 function tileClass(tile: CampaignTask | undefined): string {
   switch (tile?.state) {
     case "claimed":
-      return "border border-border text-muted";
+      return "border-2 text-muted";
     case "running":
-      return "bg-accent/70 text-accent-fg motion-safe:animate-[pulse_1.6s_ease-in-out_infinite]";
+      return "text-black/80 motion-safe:animate-[pulse_1.6s_ease-in-out_infinite]";
     case "finished":
       return "text-accent-fg";
     default:
       return "bg-elev text-faint hover:bg-border-soft";
   }
+}
+
+/** A tile's colours: its holder's outline while pledged, their fill while running, its score once finished. */
+function tileStyle(tile: CampaignTask | undefined): CSSProperties | undefined {
+  if (tile?.state === "finished" && tile.reward !== null) {
+    return { backgroundColor: `color-mix(in oklab, var(--ok) ${Math.round(tile.reward * 100)}%, var(--err))` };
+  }
+  if (!tile?.contributorRef) return undefined;
+  const color = contributorColor(tile.contributorRef);
+  if (tile.state === "running") return { backgroundColor: color };
+  return tile.state === "claimed" ? { borderColor: color } : undefined;
 }
 
 /** Whether a tile would draw the same, so one row's update repaints one tile. */
@@ -73,19 +85,24 @@ const Tile = memo(function Tile({ ordinal, tile, selected, numbered }: TileProps
     title: label,
     "aria-label": label,
     tabIndex: ordinal === 0 ? 0 : -1,
-    style:
-      tile?.state === "finished" && tile.reward !== null
-        ? { backgroundColor: `color-mix(in oklab, var(--ok) ${Math.round(tile.reward * 100)}%, var(--err))` }
-        : undefined,
+    style: tileStyle(tile),
     className: cn(
       "relative grid aspect-square place-items-center rounded-[3px] font-mono text-[10px] leading-none",
       tileClass(tile),
       selected && "ring-2 ring-accent",
     ),
   };
+  const held = tile?.contributorRef ? tile : undefined;
   const body = (
     <>
-      {numbered ? ordinal + 1 : null}
+      {numbered ? (held && held.state !== "finished" ? contributorInitials(held.contributorLabel) : ordinal + 1) : null}
+      {held?.state === "finished" && held.contributorRef ? (
+        <span
+          aria-hidden
+          className="absolute bottom-0 left-0 size-1.5 rounded-full ring-1 ring-black/30"
+          style={{ backgroundColor: contributorColor(held.contributorRef) }}
+        />
+      ) : null}
       {tile && tile.returnCount > 0 ? (
         <span aria-hidden className="absolute right-0 top-0 size-1.5 rounded-full bg-warn" />
       ) : null}
@@ -115,15 +132,15 @@ function LegendEntry({ className, style, children }: { className: string; style?
 }
 
 /** What each tile state means, and how a viewer picks a range when they can. */
-function TileLegend({ selectable }: { selectable: boolean }) {
+function TileLegend({ selectable, filling }: { selectable: boolean; filling: boolean }) {
   return (
     <div className="mt-3 flex flex-wrap items-center justify-between gap-x-6 gap-y-1 font-mono text-[10.5px] text-faint">
       <ul aria-label="Tile states" className="flex flex-wrap items-center gap-x-4 gap-y-1">
         <LegendEntry className="w-6" style={{ background: "linear-gradient(in oklab to right, var(--err), var(--ok))" }}>
           Finished, low to high score
         </LegendEntry>
-        <LegendEntry className="bg-accent/70">Running</LegendEntry>
-        <LegendEntry className="border border-border">Claimed</LegendEntry>
+        <LegendEntry className="bg-accent/70">Running, in its holder&apos;s colour</LegendEntry>
+        <LegendEntry className="border-2 border-border">{filling ? "Pledged" : "Waiting to run"}</LegendEntry>
         <LegendEntry className="bg-elev">Open</LegendEntry>
         <LegendEntry className="size-1.5 rounded-full bg-warn">Returned</LegendEntry>
       </ul>
@@ -138,11 +155,14 @@ export function CampaignTaskGrid({
   tiles,
   range,
   onRange,
+  filling = false,
 }: {
   taskTotal: number;
   tiles: readonly CampaignTask[];
   range: CampaignRange | null;
   onRange?: (range: CampaignRange) => void;
+  /** Held tiles are pledges, which run nothing until the campaign fills. */
+  filling?: boolean;
 }) {
   const router = useRouter();
   const drag = useRef<{ anchor: number; moved: boolean } | null>(null);
@@ -226,7 +246,7 @@ export function CampaignTaskGrid({
           );
         })}
       </div>
-      <TileLegend selectable={Boolean(onRange)} />
+      <TileLegend selectable={Boolean(onRange)} filling={filling} />
     </>
   );
 }
