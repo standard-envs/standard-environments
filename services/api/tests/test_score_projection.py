@@ -200,6 +200,60 @@ async def test_a_no_answer_sibling_stays_uncounted_in_a_job_that_counts(session,
     assert not (await _outcome(session, blank)).eligible
 
 
+async def test_a_no_answer_after_agent_output_counts_as_a_zero(session, users):
+    """An agent that produced output but no answer scores its 0; one with no output
+    tokens (a refusal before generation) stays uncounted."""
+    _benchmark_row, task, group = await _family(session)
+    _worked_job, worked = await _trial(
+        session, group, task, reward=0.0, tokens=(13948, 2304, 7970)
+    )
+    worked.harbor_payload = {**worked.harbor_payload, SCORE_REASON_KEY: NO_ANSWER}
+    _refused_job, refused = await _trial(
+        session, group, task, reward=0.0, tokens=(0, 0, 0)
+    )
+    refused.harbor_payload = {**refused.harbor_payload, SCORE_REASON_KEY: NO_ANSWER}
+    await session.flush()
+    await project_family(session, task.org, task.name)
+    counted = await _outcome(session, worked)
+    assert counted.no_answer and counted.eligible and counted.score_reward == 0.0
+    uncounted = await _outcome(session, refused)
+    assert uncounted.no_answer and not uncounted.eligible
+
+
+async def test_a_no_answer_whose_step_reports_output_counts_as_a_zero(session, users):
+    """One unmeasured step leaves a multi-step output total NULL (54 production trials,
+    2026-11-01); the step that reports output still shows the agent worked."""
+    _benchmark_row, task, group = await _family(session)
+    _job, trial = await _trial(session, group, task, reward=0.0)
+    trial.harbor_payload = {
+        **trial.harbor_payload,
+        SCORE_REASON_KEY: NO_ANSWER,
+        "step_results": [
+            {
+                "step_name": "security",
+                "agent_result": {
+                    "n_input_tokens": 6903906,
+                    "n_cache_tokens": 6625792,
+                    "n_output_tokens": 13105,
+                },
+            },
+            {
+                "step_name": "tests",
+                "agent_result": {
+                    "n_input_tokens": None,
+                    "n_cache_tokens": None,
+                    "n_output_tokens": None,
+                },
+            },
+        ],
+    }
+    await session.flush()
+    await project_family(session, task.org, task.name)
+    counted = await _outcome(session, trial)
+    assert trial.n_output_tokens is None
+    assert counted.no_answer and counted.eligible and counted.score_reward == 0.0
+
+
 async def test_a_void_siblings_reward_is_not_the_jobs_best_reward(session, users):
     """A counted job shows its counted trials' best reward, never a voided sibling's."""
     _benchmark_row, task, group = await _family(session)
@@ -476,6 +530,47 @@ async def test_the_counted_trial_migration_repairs_rows_the_old_rule_stored(
         str(
             Path(__file__).parents[1]
             / "migrations/versions/20261025_count_graded_trials.py"
+        )
+    )
+
+    def upgrade(connection):
+        """Apply the data migration on the test's connection."""
+        with Operations.context(MigrationContext.configure(connection)):
+            revision["upgrade"]()
+
+    await session.run_sync(lambda sync: upgrade(sync.connection()))
+    assert await _queued(session, task) != []
+    assert await project_queued(_sessions(session)) >= 1
+    assert (await _outcome(session, trial)).eligible
+
+
+async def test_the_no_answer_migration_repairs_rows_the_old_rule_stored(session, users):
+    """A worked no-answer stored as uncounted before the rule changed is queued by the
+    migration and rebuilt by the start-up pass."""
+    from pathlib import Path
+    from runpy import run_path
+
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+
+    from ge_api.services.score_projection import project_queued
+
+    _benchmark_row, task, group = await _family(session)
+    _job, trial = await _trial(
+        session, group, task, reward=0.0, tokens=(13948, 2304, 7970)
+    )
+    trial.harbor_payload = {**trial.harbor_payload, SCORE_REASON_KEY: NO_ANSWER}
+    await session.flush()
+    await _commit(session)
+    await session.execute(
+        sa.update(TrialOutcome)
+        .where(TrialOutcome.trial_id == trial.trial_id)
+        .values(eligible=False)
+    )
+    revision = run_path(
+        str(
+            Path(__file__).parents[1]
+            / "migrations/versions/20261101_no_answer_counts.py"
         )
     )
 

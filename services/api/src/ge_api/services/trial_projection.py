@@ -69,7 +69,11 @@ from ge_api.services.regrade import (
 )
 from ge_api.services.reward_rules import display_reward, reward_rows, row_of
 from ge_api.services.task_storage import TaskStorageUnreachable
-from ge_api.services.trial_policy import authoritative_trial, complete_grade
+from ge_api.services.trial_policy import (
+    authoritative_trial,
+    complete_grade,
+    no_answer_counts,
+)
 from ge_api.services.visibility import trial_visible_to
 from ge_core.adapters.factory import Services
 from ge_core.harbor.attempt_outcome import (
@@ -125,6 +129,7 @@ def _attach_attempt_outcome(read: TrialRead, trial: Trial) -> None:
     payload = trial.harbor_payload if isinstance(trial.harbor_payload, dict) else {}
     if payload.get(SCORE_REASON_KEY) == NO_ANSWER:
         read.score_reason = "no_answer"
+        read.no_answer_counts = no_answer_counts(payload, trial.n_output_tokens)
     if payload.get(ATTEMPT_OUTCOME_KEY) != "failed":
         return
     failure = payload.get(ATTEMPT_FAILURE_KEY)

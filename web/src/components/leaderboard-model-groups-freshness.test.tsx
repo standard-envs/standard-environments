@@ -5,6 +5,13 @@ import { roundWire } from "@/data/custom-benchmark-rounds.test-support";
 import { modelGroupKey } from "@/data/leaderboard-model-groups";
 import { LeaderboardGrouping } from "./leaderboard-model-groups";
 
+/** Open the management panel when it is closed, then find a control inside it. */
+async function findManaged(name: string) {
+  const toggle = await screen.findByRole("button", { name: /Manage model groups/ });
+  if (toggle.getAttribute("aria-expanded") === "false") fireEvent.click(toggle);
+  return screen.findByRole("button", { name });
+}
+
 const replica = vi.hoisted(/** Share the observable metadata callback with the replica mock. */ () => ({ listener: undefined as undefined | ((row: unknown) => void) }));
 vi.mock("@/lib/zero-reads", /** Supply owner metadata while keeping the real freshness hook and REST reads. */ () => ({
   useZeroReadClient: /** Return a connected metadata replica. */ () => zero,
@@ -61,7 +68,7 @@ it.each([
   await waitFor(/** Wait for the settings subscription before delivering its initial row. */ () => expect(replica.listener).toBeDefined());
   await act(/** Establish initial metadata and complete its owner refresh. */ async () => { replica.listener!({ id: GROUP, dirty: false, updatedAt: 1, computedAt: 1 }); });
   await waitFor(/** Finish initial owner reads before opening the draft. */ () => expect(client.isFetching()).toBe(0));
-  fireEvent.click(await screen.findByRole("button", { name: "Edit Reliable model" }));
+  fireEvent.click(await findManaged("Edit Reliable model"));
   const editor = screen.getByRole("region", { name: "Model group editor" });
   fireEvent.change(within(editor).getByLabelText("Group name"), { target: { value: "Unsaved model" } });
   fireEvent.click(within(editor).getByRole("button", { name: "Preview" }));
