@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
@@ -16,7 +16,7 @@ from ge_api.db.tables.jobs import JobSubmission
 from ge_api.db.tables.tasks import Task
 from ge_api.services.task_runtime import verifier_environment_mode
 from ge_api.services.task_storage import TaskStorageUnreachable, task_storage_reachable
-from ge_api.services.visibility import visible_to
+from ge_api.services.visibility import runnable_to, visible_to
 from ge_core.bundle import read_bundle_files
 from ge_core.harbor.pin import running_harbor_commit
 from ge_core.harbor.regrade_policy import (
@@ -216,14 +216,34 @@ async def regrade_task_choices(
         await asyncio.gather(*tasks, return_exceptions=True)
 
 
-def default_regrade_choice(
-    choices: Sequence[RegradeTaskChoice], trial: Trial
-) -> RegradeTaskChoice | None:
-    """The trial's own version when it is regradable, else the newest that is;
-    with none regradable, the own version (or the newest) to name the refusal."""
-    own = next((c for c in choices if c.task.task_id == trial.task_id), None)
-    if own is not None and own.refusal is None:
-        return own
-    return next(
-        (c for c in choices if c.refusal is None), own or next(iter(choices), None)
+async def latest_task_versions(
+    session: AsyncSession, tasks: Iterable[Task], principal: Principal
+) -> dict[tuple[str, str], int]:
+    """The newest version of each task the principal may run, by org and name; a View
+    grant reads a version but cannot run it, so that author's verifier stays out."""
+    names = list({(task.org, task.name) for task in tasks})
+    if not names:
+        return {}
+    rows = await session.execute(
+        sa.select(Task.org, Task.name, sa.func.max(Task.version))
+        .where(sa.tuple_(Task.org, Task.name).in_(names), runnable_to(principal))
+        .group_by(Task.org, Task.name)
     )
+    return {(org, name): version for org, name, version in rows.tuples()}
+
+
+async def latest_regrade_choice(
+    session: AsyncSession, choices: Sequence[RegradeTaskChoice], principal: Principal
+) -> RegradeTaskChoice | None:
+    """The version a counted regrade grades against: the newest the principal may run,
+    whose refusal stops the regrade, since it never falls back to an older version."""
+    if not choices:
+        return None
+    task = choices[0].task
+    # Review finding shown invalid: an admin may run any version, but only a task's
+    # first author or an org member adds one, so a successor is by the author whose
+    # verifier that admin already ran. Production has no family with two contributors
+    # and no private version above a public one.
+    newest = await latest_task_versions(session, [task], principal)
+    version = newest.get((task.org, task.name))
+    return next((choice for choice in choices if choice.task.version == version), None)

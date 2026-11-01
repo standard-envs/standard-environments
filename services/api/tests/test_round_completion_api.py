@@ -1766,6 +1766,40 @@ async def test_a_trial_of_an_older_task_revision_is_re_run_not_regraded(
     assert request["selection"]["task_ids"] == [str(ungraded.task_id)]
 
 
+async def test_a_task_with_a_newer_version_is_re_run_not_regraded(
+    client, session, users, fake_catalogs, stored_bundle
+) -> None:
+    """A counted regrade grades the latest version, so its grade would land outside a
+    round on an older one and the plan would offer it again, paid for each time."""
+    dataset_id, children, _ = await _round_source(client, session, fake_catalogs)
+    ungraded = children[1]
+    await _ungraded_trial(
+        session,
+        ungraded,
+        task_digest=await _task_digest(session, ungraded.task_id),
+        archive=stored_bundle,
+    )
+    own = await session.get(Task, ungraded.task_id)
+    assert own is not None
+    copied = {
+        column.key: getattr(own, column.key)
+        for column in sa.inspect(Task).mapper.column_attrs
+        if column.key not in {"task_id", "version", "digest"}
+    }
+    session.add(Task(**copied, version=own.version + 1, digest="sha256:" + "8" * 64))
+    await session.flush()
+
+    response = await client.get(
+        _completion_url(dataset_id), headers=as_user(ungraded.submitted_by)
+    )
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["regrades"] == []
+    [request] = body["requests"]
+    assert request["selection"]["task_ids"] == [str(ungraded.task_id)]
+
+
 async def _held_by_campaign(
     session,
     dataset_id: UUID,

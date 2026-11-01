@@ -32,6 +32,7 @@ from watchfiles import awatch
 
 from ge_api.db.session import get_sessionmaker
 from ge_api.db.tables import (
+    ADDITIONAL_GRADING,
     JobSubmission,
     Task,
     Trial,
@@ -845,7 +846,8 @@ async def retry_trial_grading(
             storage=services.storage,
             judge_credential_id=request.judge_credential_id,
             env=request.env,
-            task_id=request.task_id,
+            # A counted regrade takes the latest version, whatever the request names.
+            task_id=request.task_id if request.purpose == ADDITIONAL_GRADING else None,
             environment=request.environment,
             admit_version=admit_version,
             gateway_route_lifecycle=services.gateway_route_lifecycle,

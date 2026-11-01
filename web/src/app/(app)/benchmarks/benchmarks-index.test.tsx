@@ -964,7 +964,7 @@ describe("BenchmarksPage", () => {
       await user.click(screen.getByRole("button", { name: "Launch 2 tasks" }));
 
       expect(submit).toHaveBeenCalledWith(request);
-      expect(regrade).toHaveBeenCalledWith(FINISHED_TRIAL, { taskId: FINISHED });
+      expect(regrade).toHaveBeenCalledWith(FINISHED_TRIAL, {});
       expect(await screen.findByRole("status")).toHaveTextContent("Launched 1 re-run and 1 regrade for this round.");
     });
 
@@ -1019,7 +1019,6 @@ describe("BenchmarksPage", () => {
         models: [{ slug: "gpt-5.6-sol", efforts: ["low"], defaultEffort: "low" }],
         label: "codex — Codex CLI",
         credentialProvider: "openai",
-        judgeSelector: "cli_name",
         credentialRequired: true,
       }];
       const credential: Credential = {
@@ -1120,7 +1119,6 @@ describe("BenchmarksPage", () => {
 
       expect(submit).toHaveBeenCalledWith({ idempotency_key: "with-judge" });
       expect(regrade).toHaveBeenCalledWith(FINISHED_TRIAL, {
-        taskId: FINISHED,
         env: judge?.env,
         judgeCredentialId: JUDGE_CREDENTIAL_ID,
       });

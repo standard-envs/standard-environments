@@ -372,6 +372,8 @@ export async function launchCampaignRange(input: {
   readonly target: { readonly campaignId: string } | { readonly datasetId: string };
   readonly fromOrdinal: number;
   readonly toOrdinal: number;
+  /** A join claims at most this many: the count its form showed. */
+  readonly maxTasks?: number;
   readonly idempotencyKey: string;
   readonly run: SubmitRunGroupInput["run"];
 }): Promise<CampaignRangeResult> {
@@ -392,11 +394,19 @@ export async function launchCampaignRange(input: {
               ...range,
               dataset_id: "datasetId" in input.target ? input.target.datasetId : undefined,
             })
-          : await launchPiece(`${API_BASE_URL}/campaigns/${campaignId}/joins`, range);
+          : await launchPiece(`${API_BASE_URL}/campaigns/${campaignId}/joins`, {
+              ...range,
+              ...(input.maxTasks === undefined ? {} : { max_tasks: input.maxTasks - claimed }),
+            });
       campaignId = reply.campaign_id;
       claimed += reply.claimed;
-      // A short piece means nothing is left: the server replaces rows it loses to a join.
-      if (reply.claimed < CAMPAIGN_LAUNCH_TASKS || reply.last_ordinal >= input.toOrdinal) {
+      // A short piece means the count is met or nothing is left: the server replaces rows
+      // it loses to a join. A reloaded form's replay can already cover its smaller count.
+      if (
+        reply.claimed < CAMPAIGN_LAUNCH_TASKS ||
+        reply.last_ordinal >= input.toOrdinal ||
+        (input.maxTasks !== undefined && claimed >= input.maxTasks)
+      ) {
         return { campaignId, claimed };
       }
       fromOrdinal = reply.last_ordinal + 1;

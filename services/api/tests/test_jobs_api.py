@@ -4000,7 +4000,7 @@ async def test_a_multi_step_trial_with_separate_steps_is_regradable(
 async def test_grading_retry_targets_another_version_of_the_task(
     client, api_app, session, users, task, bundle_storage, tmp_path
 ) -> None:
-    """Any visible version of the same task may grade the trial; the job runs it."""
+    """The latest visible version of the same task grades the trial; the job runs it."""
     _, trial, _ = await _failed_grading_source(
         client, api_app, session, task, tmp_path, suffix="cross-version"
     )
@@ -4020,7 +4020,7 @@ async def test_grading_retry_targets_another_version_of_the_task(
     assert detail.status_code == 200, detail.text
     assert [
         (v["task_id"], v["default"]) for v in detail.json()["grading_task_versions"]
-    ] == [(str(newer.task_id), False), (str(task.task_id), True)]
+    ] == [(str(newer.task_id), True), (str(task.task_id), False)]
     assert response.status_code == 202, response.text
     retry = await session.get(JobSubmission, response.json()["job_id"])
     assert retry is not None
@@ -4032,11 +4032,11 @@ async def test_grading_retry_targets_another_version_of_the_task(
     assert await _configured_task_digests(session, retry.job_id) == {newer.digest}
 
 
-async def test_a_shared_own_version_stays_the_default_and_a_newer_one_is_named(
+async def test_a_newer_version_takes_over_from_a_shared_own_version(
     client, api_app, session, users, task, bundle_storage, tmp_path
 ) -> None:
-    """Nemotron 9936ea3f: its own shared-step version regrades (2026-10-18) and
-    stays the default; a newer version is offered beside it."""
+    """Nemotron 9936ea3f: its own shared-step version can regrade, and a counted
+    regrade still takes the newer one with nothing named."""
     root = write_bundle(tmp_path / "shared-own")
     task_toml = root / "task.toml"
     task_toml.write_text(task_toml.read_text() + _SHARED_STEP)
@@ -4062,25 +4062,24 @@ async def test_a_shared_own_version_stays_the_default_and_a_newer_one_is_named(
 
     assert detail.json()["grading_retryable"] is True
     (default,) = [v for v in detail.json()["grading_task_versions"] if v["default"]]
-    assert default["task_id"] == str(task.task_id)
+    assert default["task_id"] == str(newer.task_id)
     (offered,) = [
         v
         for v in detail.json()["grading_task_versions"]
         if v["task_id"] == str(newer.task_id)
     ]
     assert offered["refusal"] is None
-    # Codex security review: no task_id never runs another version's verifier.
     assert unnamed.status_code == 202, unnamed.text
-    own = await session.get(JobSubmission, unnamed.json()["job_id"])
-    assert own is not None
-    assert own.task_id == task.task_id
+    latest = await session.get(JobSubmission, unnamed.json()["job_id"])
+    assert latest is not None
+    assert latest.task_id == newer.task_id
 
 
-async def test_a_version_with_other_steps_is_never_offered(
+async def test_a_latest_version_with_other_steps_refuses_the_regrade(
     client, api_app, session, users, task, bundle_storage, tmp_path
 ) -> None:
-    """Review: Harbor replays the recorded steps by name, so a version whose steps
-    differ is refused up front rather than failing after the job starts."""
+    """Harbor replays the recorded steps by name, so a latest version whose steps
+    differ refuses up front, and the regrade never falls back to an older version."""
     root = write_bundle(tmp_path / "shared-own-steps")
     task_toml = root / "task.toml"
     task_toml.write_text(task_toml.read_text() + _SHARED_STEP)
@@ -4102,8 +4101,14 @@ async def test_a_version_with_other_steps_is_never_offered(
         f"/trials/{trial.trial_id}", headers=as_user("dev-contributor")
     )
 
-    # The own version regrades (2026-10-18); only the renamed one is refused.
-    assert detail.json()["grading_retryable"] is True
+    response = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading",
+        headers=as_user("dev-contributor"),
+    )
+
+    assert detail.json()["grading_retryable"] is False
+    assert "differ from the recorded trial" in detail.json()["grading_retry_reason"]
+    assert response.status_code == 409, response.text
     (newer,) = [
         v
         for v in detail.json()["grading_task_versions"]
@@ -4112,11 +4117,11 @@ async def test_a_version_with_other_steps_is_never_offered(
     assert "differ from the recorded trial" in newer["refusal"]
 
 
-async def test_an_unreadable_sibling_version_does_not_block_the_regrade(
+async def test_an_unreadable_latest_version_holds_the_regrade(
     client, api_app, session, users, task, bundle_storage, tmp_path, monkeypatch
 ) -> None:
-    """Review: one sibling version whose bundle cannot be read is listed as such;
-    the trial's own version still regrades."""
+    """A latest version whose bundle cannot be read is listed as such, and the regrade
+    waits for it instead of grading against an older version."""
     from ge_api.services import regrade
 
     _, trial, _ = await _failed_grading_source(
@@ -4138,7 +4143,7 @@ async def test_an_unreadable_sibling_version_does_not_block_the_regrade(
         f"/trials/{trial.trial_id}", headers=as_user("dev-contributor")
     )
 
-    assert detail.json()["grading_retryable"] is True, detail.text
+    assert detail.json()["grading_retryable"] is False, detail.text
     (listed,) = [
         v
         for v in detail.json()["grading_task_versions"]
@@ -4147,24 +4152,25 @@ async def test_an_unreadable_sibling_version_does_not_block_the_regrade(
     assert "temporarily unavailable" in listed["refusal"]
 
 
-async def test_grading_retry_keeps_the_trial_version_when_it_is_regradable(
+async def test_a_counted_regrade_grades_the_latest_version_whatever_it_names(
     client, api_app, session, users, task, bundle_storage, tmp_path
 ) -> None:
-    """A newer version is offered, never forced: the default stays the trial's own."""
+    """Principal, 2026-10-31: a counted regrade picks the latest, no matter what."""
     _, trial, _ = await _failed_grading_source(
         client, api_app, session, task, tmp_path, suffix="default-own"
     )
-    await _task_version(session, bundle_storage, tmp_path, label="v2", steps="")
+    newer = await _task_version(session, bundle_storage, tmp_path, label="v2", steps="")
 
     response = await client.post(
         f"/trials/{trial.trial_id}/retry-grading",
+        json={"task_id": str(task.task_id)},
         headers=as_user("dev-contributor"),
     )
 
     assert response.status_code == 202, response.text
     retry = await session.get(JobSubmission, response.json()["job_id"])
     assert retry is not None
-    assert retry.task_id == task.task_id
+    assert retry.task_id == newer.task_id
 
 
 async def test_a_same_version_grading_retry_takes_its_images_from_the_shared_helper(
@@ -4313,11 +4319,11 @@ async def test_a_pinned_regrade_never_moves_to_another_version(
         )
 
 
-async def test_a_private_sibling_version_is_neither_listed_nor_selectable(
+async def test_a_private_sibling_version_is_neither_listed_nor_graded_against(
     client, api_app, session, users, task, bundle_storage, tmp_path
 ) -> None:
-    """Review: visibility bounds the choice; another author's private version of
-    the same task is not listed and its task_id is refused without a job."""
+    """Review: visibility bounds the latest; another author's private version of the
+    same task is not listed, and a regrade that names it grades the newest visible."""
     from ge_api.db.tables.tasks import TaskVisibility
 
     _, trial, _ = await _failed_grading_source(
@@ -4342,21 +4348,81 @@ async def test_a_private_sibling_version_is_neither_listed_nor_selectable(
     listed = {v["task_id"] for v in detail.json()["grading_task_versions"]}
     assert str(hidden.task_id) not in listed
     assert str(task.task_id) in listed
-    assert response.status_code == 404
-    assert (
-        await session.scalar(
-            sa.select(sa.func.count())
-            .select_from(JobSubmission)
-            .where(JobSubmission.retry_of_trial_id == trial.trial_id)
-        )
-        == 0
-    )
+    assert response.status_code == 202, response.text
+    retry = await session.get(JobSubmission, response.json()["job_id"])
+    assert retry is not None
+    assert retry.task_id == task.task_id
 
 
-async def test_grading_retry_refuses_another_task_as_the_version(
+async def test_a_version_only_viewable_never_grades_the_regrade(
     client, api_app, session, users, task, bundle_storage, tmp_path
 ) -> None:
-    """Only a version of the trial's own task (same org and name) can grade it."""
+    """A View grant reads a version but cannot run it, so a regrade stays on the newest
+    version its owner may run, and that author's verifier never gets the owner's key."""
+    from ge_api.db.tables import CustomBenchmark
+    from ge_api.db.tables.custom_benchmarks import (
+        CustomBenchmarkShare,
+        CustomBenchmarkTask,
+    )
+    from ge_api.db.tables.tasks import TaskVisibility
+
+    _, trial, _ = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="view-only"
+    )
+    viewed = await _task_version(
+        session, bundle_storage, tmp_path, label="viewed", steps=""
+    )
+    viewed.contributor_id = "dev-admin"
+    viewed.visibility = TaskVisibility.PRIVATE
+    benchmark = CustomBenchmark(
+        owner_id="dev-admin",
+        name="Shared successor",
+        domain_keys=["software_computing"],
+        capability_keys=["coding_software_maintenance"],
+        taxonomy_version="v1",
+    )
+    session.add(benchmark)
+    await session.flush()
+    session.add_all(
+        [
+            CustomBenchmarkTask(
+                benchmark_id=benchmark.benchmark_id,
+                ordinal=0,
+                task_id=viewed.task_id,
+                task_digest=viewed.digest,
+            ),
+            CustomBenchmarkShare(
+                benchmark_id=benchmark.benchmark_id,
+                user_id="dev-contributor",
+                granted_by="dev-admin",
+                can_edit=False,
+            ),
+        ]
+    )
+    await session.flush()
+
+    detail = await client.get(
+        f"/trials/{trial.trial_id}", headers=as_user("dev-contributor")
+    )
+    response = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading",
+        headers=as_user("dev-contributor"),
+    )
+
+    assert [
+        (row["task_id"], row["default"])
+        for row in detail.json()["grading_task_versions"]
+    ] == [(str(viewed.task_id), False), (str(task.task_id), True)]
+    assert response.status_code == 202, response.text
+    retry = await session.get(JobSubmission, response.json()["job_id"])
+    assert retry is not None
+    assert retry.task_id == task.task_id
+
+
+async def test_a_counted_regrade_never_grades_against_another_task(
+    client, api_app, session, users, task, bundle_storage, tmp_path
+) -> None:
+    """Naming another task changes nothing: its own task's latest version grades it."""
     _, trial, _ = await _failed_grading_source(
         client, api_app, session, task, tmp_path, suffix="other-task"
     )
@@ -4375,8 +4441,10 @@ async def test_grading_retry_refuses_another_task_as_the_version(
         headers=as_user("dev-contributor"),
     )
 
-    assert response.status_code == 404
-    assert response.json()["detail"] == f"no task {other.task_id}"
+    assert response.status_code == 202, response.text
+    retry = await session.get(JobSubmission, response.json()["job_id"])
+    assert retry is not None
+    assert retry.task_id == task.task_id
 
 
 async def test_trial_detail_survives_an_unreachable_task_store(

@@ -86,6 +86,6 @@ export function defaultMocks() {
   vi.spyOn(skillApi, "fetchSkillSharingRequests").mockResolvedValue([]);
   vi.spyOn(skillApi, "previewSkillSource").mockResolvedValue([source]);
   vi.spyOn(api, "fetchCredentials").mockResolvedValue([credential]);
-  vi.spyOn(api, "fetchJudgeCatalog").mockResolvedValue([{ id: "codex", state: "live", models: [{ slug: "gpt-5.6-sol", efforts: ["high", "xhigh"] }], label: "Codex", credentialProvider: "openai", judgeSelector: "cli_name", credentialRequired: true }]);
+  vi.spyOn(api, "fetchJudgeCatalog").mockResolvedValue([{ id: "codex", state: "live", models: [{ slug: "gpt-5.6-sol", efforts: ["high", "xhigh"] }], label: "Codex", credentialProvider: "openai", credentialRequired: true }]);
   vi.spyOn(benchmarkApi, "fetchCustomBenchmarks").mockResolvedValue([]);
 }

@@ -17,7 +17,6 @@ const pending: JudgeSourceCatalog = {
   reason: "listing",
   models: [],
   credentialProvider: "anthropic",
-  judgeSelector: "cli_name",
   credentialRequired: true,
 };
 const live: JudgeSourceCatalog = {
@@ -112,6 +111,15 @@ it.each([false, true])("shows a queued judge as waiting with retry, preserving i
   fireEvent.click(screen.getByRole("button", { name: "Retry judge catalog" }));
   expect(retry).toHaveBeenCalledOnce();
   expect(judgeConfigurationRefusal([source], "claude-code", "claude-sonnet-5-5", "", "key-1")).toMatch(stalled ? /Retry the judge catalog/ : /Wait for the judge models/);
+});
+
+it("always asks for a judge model, since a CLI's default is one no record can name", () => {
+  expect(judgeConfigurationRefusal([live], "claude-code", "", "", "key-1")).toBe("Choose a judge model.");
+  render(<JudgeControls judgeCredentialId="key-1" onPickJudgeCredential={vi.fn()} judgeBackend="claude-code"
+    onPickJudgeBackend={vi.fn()} judgeModel="" onPickJudgeModel={vi.fn()}
+    judgeEffort="" onPickJudgeEffort={vi.fn()} judgeChoices={[]} judgeSources={[live]} onRetryJudgeCatalog={vi.fn()} />);
+  expect(screen.getByRole("option", { name: "choose a judge model…" })).toBeInTheDocument();
+  expect(screen.queryByRole("option", { name: /CLI default model/ })).not.toBeInTheDocument();
 });
 
 it("blocks a terminal unavailable judge catalog before claiming the model disappeared", () => {

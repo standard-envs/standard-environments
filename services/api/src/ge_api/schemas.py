@@ -1281,6 +1281,13 @@ class CampaignStartRequest(CampaignRangeRequest):
     dataset_id: UUID
 
 
+class CampaignJoinRequest(CampaignRangeRequest):
+    """Join a campaign; *max_tasks* is the count the form showed, so tasks given back
+    just before the click cannot raise how many tasks the join claims."""
+
+    max_tasks: int | None = Field(default=None, ge=1)
+
+
 class CampaignJoinRead(BaseModel):
     """What a start or join took: a range bigger than one launch continues past
     `last_ordinal` with a new key."""
@@ -1827,8 +1834,8 @@ class GradingRetryRequest(BaseModel):
     #: Reviewed judge selectors (`REWARDKIT_JUDGE`, `REWARDKIT_MODEL`, effort)
     #: applied over the source job's; validated like a submission's `env`.
     env: dict[str, str] | None = None
-    #: Another version of the trial's task (same org and name) to grade against;
-    #: None takes the trial's own version when Harbor can regrade it, else the newest.
+    #: The version of the trial's task an `additional` grade runs, its own when None;
+    #: a counted regrade always grades the latest version, whatever this names.
     task_id: UUID | None = None
     #: The lane to regrade on, admitted as a fresh run's; None keeps the source's.
     environment: str | None = Field(default=None, max_length=32)
@@ -1844,7 +1851,7 @@ class GradingTaskVersionRead(BaseModel):
     version: int
     #: Why Harbor cannot regrade against this version; None when it can.
     refusal: str | None = None
-    #: The version a retry without `task_id` grades against.
+    #: The latest version, which a counted regrade always grades against.
     default: bool = False
 
 

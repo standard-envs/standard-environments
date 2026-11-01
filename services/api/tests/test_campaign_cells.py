@@ -23,7 +23,10 @@ from ge_api.db.tables import (
     TrialOutcome,
     TrialReward,
 )
+from ge_api.db.tables.jobs import ADDITIONAL_GRADING, REPLACE_GRADING
 from ge_api.services import campaign_cells
+from ge_api.services.job_env import build_job_env
+from ge_api.services.jobs import CAMPAIGN_REGRADE_LOCKED, campaign_regrade_refusal
 from ge_api.testing import as_user
 from ge_core.harbor.attempt_outcome import TIMEOUT_ZERO_KEY
 from ge_core.models.trial import CredentialSource, RewardStatus
@@ -32,6 +35,9 @@ from ge_core.ports.runner import RunStatus
 FINISHED = datetime(2026, 9, 30, tzinfo=UTC)
 HARNESS_VERSION = "0.156.1"
 EVIDENCE = {"_ge_evidence_authority": "batch_attested"}
+OTHER_JUDGE = {
+    "env": {"REWARDKIT_JUDGE": "claude-code", "REWARDKIT_MODEL": "claude-opus-5-5"}
+}
 #: A job with a registry failure the automatic scheduler may still replace.
 RETRYABLE = {
     "failure_stage": "agent",
@@ -152,6 +158,35 @@ async def _trial(
     return trial
 
 
+async def _grading(
+    session,
+    job: JobSubmission,
+    trial: Trial,
+    *,
+    purpose: str = REPLACE_GRADING,
+    judge: dict[str, str] | None = None,
+) -> JobSubmission:
+    """A grader rerun of `trial`, as `retry_grading_job` records one; it stays running
+    until `_land` gives it a result."""
+    grading = JobSubmission(
+        job_id=uuid4(),
+        kind="harbor_run",
+        submitted_by=job.submitted_by,
+        task_id=job.task_id,
+        status=RunStatus.RUNNING,
+        harbor_job_config={},
+        estimated_usd=None,
+        environment=job.environment,
+        env=build_job_env(judge),
+        grading_purpose=purpose,
+        retry_of_trial_id=trial.trial_id,
+        source_agent_job_id=job.job_id,
+    )
+    session.add(grading)
+    await session.flush()
+    return grading
+
+
 async def _plain_job(session, task_id, *, by: str = USER) -> JobSubmission:
     """A running job outside any campaign, on `task_id`."""
     job = JobSubmission(
@@ -270,6 +305,141 @@ async def test_a_scored_trial_finishes_its_task_in_that_commit(
     assert campaign.score_so_far == 0.25
     assert campaign.config_digest == ROUND_DIGEST
     assert campaign.status == "open"
+
+
+async def test_a_regrade_cannot_leave_the_judge_a_campaign_locked(
+    client, session, users, fake_catalogs
+) -> None:
+    """One person's regrade could hold the whole team's result, so until it publishes a
+    counted one keeps the campaign's judge; a grade added beside it replaces nothing."""
+    started, jobs = await _campaign(client, session, fake_catalogs)
+    trial = await _land(session, jobs[0], reward=0.25)
+    url = f"/trials/{trial.trial_id}/retry-grading"
+
+    refused = await client.post(url, json=OTHER_JUDGE, headers=as_user(USER))
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"] == CAMPAIGN_REGRADE_LOCKED
+
+    same = await client.post(url, json={}, headers=as_user(USER))
+    assert same.json().get("detail") != CAMPAIGN_REGRADE_LOCKED
+
+    beside = {**OTHER_JUDGE, "purpose": "additional"}
+    added = await client.post(url, json=beside, headers=as_user(USER))
+    assert added.json().get("detail") != CAMPAIGN_REGRADE_LOCKED
+
+    campaign = await _fresh_campaign(session, started)
+    campaign.published_at = FINISHED
+    await session.commit()
+    published = await client.post(url, json=OTHER_JUDGE, headers=as_user(USER))
+    assert published.json().get("detail") != CAMPAIGN_REGRADE_LOCKED
+
+
+async def test_a_regrade_lock_holds_after_the_cell_moves_to_the_regrade_job(
+    client, session, users, fake_catalogs
+) -> None:
+    """A finished regrade moves the cell's job, so the lock finds its campaign from the
+    agent job's run group, and a second regrade cannot leave the locked judge."""
+    started, jobs = await _campaign(client, session, fake_catalogs)
+    original = await _land(session, jobs[0], reward=0.25)
+    regrade = await _grading(session, jobs[0], original)
+    await _land(session, regrade, reward=0.75)
+    [first, _] = await _cells(session, started["campaign_id"])
+    assert first.job_id == regrade.job_id
+
+    refused = await client.post(
+        f"/trials/{original.trial_id}/retry-grading",
+        json=OTHER_JUDGE,
+        headers=as_user(USER),
+    )
+
+    assert refused.json()["detail"] == CAMPAIGN_REGRADE_LOCKED
+
+
+async def test_a_regrade_of_an_added_grade_cannot_make_its_judge_count(
+    client, session, users, fake_catalogs
+) -> None:
+    """A regrade with no picks inherits the requested grade's judge, so the lock reads
+    what would run: a judge added beside the count cannot become the count."""
+    _, jobs = await _campaign(client, session, fake_catalogs)
+    original = await _land(session, jobs[0], reward=0.25)
+    added = await _grading(
+        session,
+        jobs[0],
+        original,
+        purpose=ADDITIONAL_GRADING,
+        judge=OTHER_JUDGE["env"],
+    )
+    graded = await _land(session, added, reward=0.75)
+
+    refused = await client.post(
+        f"/trials/{graded.trial_id}/retry-grading", json={}, headers=as_user(USER)
+    )
+
+    assert refused.json()["detail"] == CAMPAIGN_REGRADE_LOCKED
+
+
+async def test_a_regrade_of_a_trial_its_cell_gave_back_is_not_locked(
+    client, session, users, fake_catalogs
+) -> None:
+    """A returned task no longer rests on that trial, so regrading it cannot hold the
+    campaign's result, and nothing locks it."""
+    started, jobs = await _campaign(client, session, fake_catalogs)
+    trial = await _land(session, jobs[0], reward=0.25, configured=False)
+    [first, _] = await _cells(session, started["campaign_id"])
+    assert (first.state, first.group_id) == ("open", None)
+
+    response = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading",
+        json=OTHER_JUDGE,
+        headers=as_user(USER),
+    )
+
+    assert response.json().get("detail") != CAMPAIGN_REGRADE_LOCKED
+
+
+async def test_a_regrade_naming_the_judge_alone_drops_the_locked_model(
+    client, session, users, fake_catalogs
+) -> None:
+    """A named judge is the whole selection, so the same judge with no model is another
+    one, and it would leave the trial with no evaluation record."""
+    started, jobs = await _campaign(client, session, fake_catalogs)
+    trial = await _land(session, jobs[0], reward=0.25)
+    campaign = await _fresh_campaign(session, started)
+    locked = {"REWARDKIT_JUDGE": "claude-code", "REWARDKIT_MODEL": "claude-haiku-5-5"}
+    campaign.setup = {**campaign.setup, "judge": locked}
+    for row in build_job_env(locked):
+        row.job_id = jobs[0].job_id
+        session.add(row)
+    await session.commit()
+    url = f"/trials/{trial.trial_id}/retry-grading"
+
+    for moved in ({"REWARDKIT_JUDGE": "claude-code"}, OTHER_JUDGE["env"]):
+        refused = await client.post(url, json={"env": moved}, headers=as_user(USER))
+        assert refused.json()["detail"] == CAMPAIGN_REGRADE_LOCKED
+
+    model = {"REWARDKIT_MODEL": "claude-opus-5-5"}
+    merged = await client.post(url, json={"env": model}, headers=as_user(USER))
+    assert merged.json()["detail"] == CAMPAIGN_REGRADE_LOCKED
+
+    for same in (locked, None):
+        kept = await client.post(url, json={"env": same}, headers=as_user(USER))
+        assert kept.json().get("detail") != CAMPAIGN_REGRADE_LOCKED
+
+
+async def test_a_regrade_cannot_leave_the_lane_a_campaign_locked(
+    client, session, users, fake_catalogs
+) -> None:
+    """The lane is locked with the judge, and its own lane and judge stay open to it."""
+    started, jobs = await _campaign(client, session, fake_catalogs)
+    await _land(session, jobs[0], reward=0.25)
+    campaign = await _fresh_campaign(session, started)
+    lane = campaign.setup["lane"]
+
+    judge = campaign.setup["judge"]
+    assert await campaign_regrade_refusal(session, jobs[0].job_id, judge, "other") == (
+        CAMPAIGN_REGRADE_LOCKED
+    )
+    assert await campaign_regrade_refusal(session, jobs[0].job_id, judge, lane) is None
 
 
 async def test_a_started_job_runs_its_cell(
@@ -519,19 +689,7 @@ async def test_a_later_regrade_moves_the_reward_and_the_score(
     """A grader rerun reaches the cell through its agent job, not a slot of its own."""
     started, jobs = await _campaign(client, session, fake_catalogs)
     original = await _land(session, jobs[0], reward=0.25)
-    regrade = JobSubmission(
-        job_id=uuid4(),
-        kind="harbor_run",
-        submitted_by=jobs[0].submitted_by,
-        task_id=jobs[0].task_id,
-        status=RunStatus.RUNNING,
-        harbor_job_config={},
-        estimated_usd=None,
-        retry_of_trial_id=original.trial_id,
-        source_agent_job_id=jobs[0].job_id,
-    )
-    session.add(regrade)
-    await session.flush()
+    regrade = await _grading(session, jobs[0], original)
 
     made = await _land(session, regrade, reward=0.75)
 

@@ -1,16 +1,16 @@
 "use client";
 
 import { useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { BenchmarkRunLauncher } from "@/app/(app)/runs/benchmark-run-launcher";
 import { CampaignRangeFields } from "@/components/campaign-board/range-fields";
 import { Button } from "@/components/ui/button";
-import { fetchCampaignTasks, launchCampaignRange, type Campaign, type CampaignTask } from "@/data/campaigns-client";
+import { launchCampaignRange, type Campaign, type CampaignTask } from "@/data/campaigns-client";
 import { campaignKeys } from "@/data/campaigns-hooks";
 import { cancelRunGroup, datasetSource } from "@/data/run-groups-client";
 import { PUBLIC_NAME_NOTE } from "@/lib/campaign-copy";
-import { lastOpenOrdinal, openInRange, type CampaignRange } from "@/lib/campaign-range";
+import { openInRange, type CampaignRange } from "@/lib/campaign-range";
 
 /** The range form, the locked launcher, and handing back tasks that have not started. */
 export function CampaignJoin({
@@ -19,7 +19,6 @@ export function CampaignJoin({
   range,
   onRange,
   devUserId,
-  stale,
   inFlight,
   onInFlightChange,
 }: {
@@ -28,8 +27,6 @@ export function CampaignJoin({
   range: CampaignRange;
   onRange: (range: CampaignRange) => void;
   devUserId: string;
-  /** The tiles are a stored read, so tasks may have changed since the form counted them. */
-  stale: boolean;
   /** A launch is running: the board holds it, because its grid can move the range too. */
   inFlight: boolean;
   onInFlightChange: (inFlight: boolean) => void;
@@ -42,18 +39,12 @@ export function CampaignJoin({
   const { campaignId, setup, taskTotal, viewerRef, viewerGroupIds } = campaign;
   const waiting = tiles.filter((tile) => tile.contributorRef === viewerRef && tile.state === "claimed").length;
   const open = openInRange(tiles, range);
+  // A retry replays its claimed pieces under their keys, so it keeps the count first shown.
+  const approved = useRef({ key: "", tasks: 0 });
 
   /** Bring this viewer's own fields and the stored tiles up to date. */
   function refresh() {
     return queryClient.invalidateQueries({ queryKey: campaignKeys.detail(devUserId, campaignId) });
-  }
-
-  /** A claim takes what is open now, so a count from a stored read is checked before spending. */
-  async function currentTiles() {
-    const fresh = await fetchCampaignTasks(campaignId);
-    if (openInRange(fresh, range) === open) return fresh;
-    await refresh();
-    throw new Error("Tasks in this range changed. Check the new count, then launch again.");
   }
 
   /** Cancel the viewer's groups: started tasks finish, the rest go back to open. */
@@ -110,12 +101,13 @@ export function CampaignJoin({
               intent: `join:${campaignId}:${range.first}-${range.last}`,
               notice: PUBLIC_NAME_NOTE,
               submit: async (run, key) => {
-                const current = stale ? await currentTiles() : tiles;
+                if (approved.current.key !== key) approved.current = { key, tasks: open };
                 try {
                   const result = await launchCampaignRange({
                     target: { campaignId },
                     fromOrdinal: range.first - 1,
-                    toOrdinal: lastOpenOrdinal(current, range),
+                    toOrdinal: range.last - 1,
+                    maxTasks: approved.current.tasks,
                     idempotencyKey: key,
                     run,
                   });

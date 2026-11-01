@@ -120,14 +120,10 @@ export function judgeConfigurationRefusal(
       : "Wait for the judge models to be listed.";
   }
   if (source.state === "unavailable") return "The judge catalog is unavailable.";
-  if (source.judgeSelector === "provider_route" && !model) {
-    return "Choose a judge model.";
-  }
+  if (!model) return "Choose a judge model.";
   const selectedModel = source.models.find((candidate) => candidate.slug === model);
-  if (model && !selectedModel) {
-    return "The selected judge model is no longer available.";
-  }
-  if (effort && !selectedModel?.efforts.includes(effort)) {
+  if (!selectedModel) return "The selected judge model is no longer available.";
+  if (effort && !selectedModel.efforts.includes(effort)) {
     return "The selected judge effort is no longer available.";
   }
   if (credentialId || !source.credentialRequired) return null;

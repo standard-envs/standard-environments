@@ -523,6 +523,15 @@ it("shows single-comparison coverage and pass@1 without a partition selector", a
   expect(screen.getByText("Tasks: 10/10 · Contributing runs: 1")).toBeInTheDocument();
 });
 
+it("names no run count for a public benchmark, whose rounds are not run groups", async () => {
+  mount((url) => /\/groups(?:\/summary)?$/.test(url) ? groupSettings() : page({
+    partition_id: CURRENT,
+    partitions: [{ partition_id: CURRENT, label: "All allowed values combined", run_group_ids: [], covered_tasks: 4, task_count: 4, eligible_trials: 4 }],
+    items: [row({ completed_rounds: 1 })],
+  }));
+  expect(await screen.findByText("Tasks: 4/4")).toBeInTheDocument();
+});
+
 
 it("reads the page once per change while the groups summary keeps failing", async () => {
   const fetch = mount((url) => { if (url.endsWith("/groups/summary")) throw new Error("summary down"); return page(); });

@@ -240,10 +240,11 @@ async def test_the_version_harbor_already_refused_names_that_refusal(monkeypatch
         return 'schema_version = "1.4"\n\n[task]\nname = "team/task"\n'
 
     monkeypatch.setattr(regrade, "stored_task_toml", task_toml)
+    principal = Principal(user_id="owner", role=Role.CONTRIBUTOR)
     own, other = await regrade.regrade_task_choices(
         session,
         trial,
-        principal=Principal(user_id="owner", role=Role.CONTRIBUTOR),
+        principal=principal,
         storage=AsyncMock(spec=ObjectStorage),
     )
 
@@ -251,4 +252,7 @@ async def test_the_version_harbor_already_refused_names_that_refusal(monkeypatch
     assert own.refusal.startswith("task cannot be regraded: Harbor already refused")
     assert "trajectory.json: collection failed" in own.refusal
     assert other.refusal is None
-    assert regrade.default_regrade_choice([own, other], trial) is other
+    session.execute.return_value = MagicMock(
+        **{"tuples.return_value": [("team", "task", own.task.version)]}
+    )
+    assert await regrade.latest_regrade_choice(session, [own, other], principal) is own

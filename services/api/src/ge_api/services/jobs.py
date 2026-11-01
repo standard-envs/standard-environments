@@ -50,6 +50,8 @@ from ge_api.adapters.harbor_roster import native_agent_definitions, native_key_p
 from ge_api.db.tables import (
     ADDITIONAL_GRADING,
     REPLACE_GRADING,
+    Campaign,
+    CampaignTask,
     DraftRevision,
     DraftRevisionRun,
     JobCredential,
@@ -105,7 +107,7 @@ from ge_api.services.model_catalogs import (
     user_listed_catalog,
 )
 from ge_api.services.platform_spend import PLATFORM_SPEND_REFUSAL, platform_funded
-from ge_api.services.regrade import regrade_task_choices
+from ge_api.services.regrade import latest_regrade_choice, regrade_task_choices
 from ge_api.services.run_outputs import (
     LOCAL_SHIP_PHASE,
     WORKER_LOCAL_ENVIRONMENTS,
@@ -238,6 +240,8 @@ ADDITIONAL_GRADING_UNSCORED = "another judge grades only a run that scored"
 JUDGE_REQUIRED = "name the judge to add (REWARDKIT_JUDGE)"
 #: Why another user's grading of a run offers no Retry: a replace is the run owner's.
 OWNER_REGRADES_THE_RUN = "only the run's owner regrades it; add another judge instead"
+#: Why a counted regrade cannot leave the setup of a campaign that has not published.
+CAMPAIGN_REGRADE_LOCKED = "a campaign keeps its judge and lane until it publishes"
 OTHERS_RUN_OWN_VERSION = (
     "a judge added to another user's run grades its own task version on its own lane"
 )
@@ -1727,6 +1731,39 @@ async def retry_agent_job(
     return replacement
 
 
+async def campaign_regrade_refusal(
+    session: AsyncSession,
+    agent_job_id: UUID,
+    judge: Mapping[str, str],
+    lane: str | None,
+) -> str | None:
+    """Why a counted regrade of *agent_job_id* under *judge* on *lane* cannot run: a
+    cell its run group still holds stays locked while the campaign can still publish."""
+    setup = await session.scalar(
+        sa.select(Campaign.setup)
+        .join(CampaignTask, CampaignTask.campaign_id == Campaign.campaign_id)
+        .join(
+            RunGroupAttemptExecution,
+            sa.and_(
+                RunGroupAttemptExecution.group_id == CampaignTask.group_id,
+                RunGroupAttemptExecution.task_id == CampaignTask.task_id,
+            ),
+        )
+        .where(
+            RunGroupAttemptExecution.job_id == agent_job_id,
+            # Review finding shown invalid: an ended campaign never publishes, so it has
+            # no result to hold, and a lock there would never lift: the ended first
+            # proof's trials could not take a named judge, their one way to a record.
+            Campaign.status.in_(("open", "complete")),
+            Campaign.published_at.is_(None),
+        )
+    )
+    if setup is None:
+        return None
+    moved = judge != setup["judge"] or lane != setup["lane"]
+    return CAMPAIGN_REGRADE_LOCKED if moved else None
+
+
 async def retry_grading_job(
     session: AsyncSession,
     source_trial_id: UUID,
@@ -1749,7 +1786,7 @@ async def retry_grading_job(
     purpose: str = REPLACE_GRADING,
 ) -> JobSubmission:
     """Queue one native Harbor regrade against retained agent evidence. *env* may
-    pick another reviewed judge, *task_id* another version, *environment* a lane;
+    pick another reviewed judge, *task_id* pin a version, *environment* pick a lane;
     an `additional` *purpose* grades beside the counted grade and never replaces it."""
     if purpose not in GRADING_PURPOSES:
         raise JobSubmissionRefused(f"unknown grading purpose {purpose}")
@@ -1829,6 +1866,17 @@ async def retry_grading_job(
         if not await run_scored(session, trial):
             raise JobSubmissionRefused(ADDITIONAL_GRADING_UNSCORED)
     else:
+        # The lock reads what would run, since a regrade with no picks inherits the
+        # requested grading's judge and lane, which an added grade may have moved.
+        if root.job_id is not None and (
+            locked := await campaign_regrade_refusal(
+                session,
+                root.job_id,
+                {row.name: row.value for row in env_rows},
+                environment or grading.environment,
+            )
+        ):
+            raise JobSubmissionRefused(locked)
         replacement = await session.scalar(
             replacement_gradings(trial.trial_id).limit(1)
         )
@@ -1839,10 +1887,18 @@ async def retry_grading_job(
     choices = await regrade_task_choices(
         session, trial, principal=principal, storage=storage
     )
-    # Only a named task_id runs another version's verifier (Codex security review);
-    # the page names its preselected default, and an API call without one stays put.
-    wanted = task_id if task_id is not None else trial.task_id
-    choice = next((c for c in choices if c.task.task_id == wanted), None)
+    # A counted regrade grades the latest version, no matter what (principal, Oct 31);
+    # only a run group's slot, one version by its foreign key, and an added grade pin.
+    if task_id is None and purpose == REPLACE_GRADING:
+        choice = await latest_regrade_choice(session, choices, principal)
+    else:
+        wanted = task_id if task_id is not None else trial.task_id
+        choice = next((c for c in choices if c.task.task_id == wanted), None)
+        # Another version runs its verifier on this user's key, so it must be runnable.
+        if wanted != trial.task_id and not await session.scalar(
+            sa.select(runnable_to(principal)).where(Task.task_id == wanted)
+        ):
+            choice = None
     if choice is None:
         raise JobSubmissionRefused(f"no task {task_id or trial.task_id}")
     task = choice.task

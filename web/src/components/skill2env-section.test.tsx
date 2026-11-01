@@ -110,7 +110,6 @@ function defaultMocks() {
       models: [{ slug: "gpt-5.6-sol", efforts: ["high", "xhigh"] }],
       label: "Codex",
       credentialProvider: "openai",
-      judgeSelector: "cli_name",
       credentialRequired: true,
     },
   ]);
@@ -129,7 +128,7 @@ afterEach(() => {
 describe("Skill2Env portfolio conversion", () => {
   it("waits for a refreshed login's model listing without reloading the form", async () => {
     vi.mocked(api.fetchJudgeCatalog).mockResolvedValueOnce([
-      { id: "codex", state: "unavailable", reason: "listing", models: [], label: "Codex", credentialProvider: "openai", judgeSelector: "cli_name", credentialRequired: true },
+      { id: "codex", state: "unavailable", reason: "listing", models: [], label: "Codex", credentialProvider: "openai", credentialRequired: true },
     ]);
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
@@ -159,7 +158,7 @@ describe("Skill2Env portfolio conversion", () => {
       reasoning_efforts: ["high", "xhigh"],
     });
     vi.mocked(api.fetchJudgeCatalog).mockResolvedValue([
-      { id: "codex", state: "live", models: [{ slug: "gpt-5-custom", efforts: ["high"] }], label: "Codex", credentialProvider: "openai", judgeSelector: "cli_name", credentialRequired: true },
+      { id: "codex", state: "live", models: [{ slug: "gpt-5-custom", efforts: ["high"] }], label: "Codex", credentialProvider: "openai", credentialRequired: true },
     ]);
     renderSection();
     await userEvent.click(screen.getByRole("button", { name: "Open Skill2Env" }));
@@ -212,7 +211,6 @@ describe("Skill2Env portfolio conversion", () => {
         id: "codex",
         label: "Codex",
         credentialProvider: "openai",
-        judgeSelector: "cli_name",
         credentialRequired: true,
         state: "live",
         models: [{ slug: "gpt-5.6-sol", efforts: ["high", "xhigh", "ultra"] }],
@@ -355,7 +353,6 @@ describe("Skill2Env portfolio conversion", () => {
         models: [{ slug: "other-model", efforts: ["high"] }],
         label: "Codex",
         credentialProvider: "openai",
-        judgeSelector: "cli_name",
         credentialRequired: true,
       },
     ]);

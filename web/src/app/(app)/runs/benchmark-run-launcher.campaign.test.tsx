@@ -35,7 +35,6 @@ const CODEX_JUDGE: JudgeSourceCatalog = {
   models: [{ slug: "gpt-5.6-sol", efforts: [], defaultEffort: "low" }],
   label: "codex — Codex CLI",
   credentialProvider: "openai",
-  judgeSelector: "cli_name",
   credentialRequired: true,
 };
 

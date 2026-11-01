@@ -999,11 +999,7 @@ export function JudgeControls({
             value={judgeModel}
             onChange={(event) => onPickJudgeModel(event.target.value)}
           >
-            {judgeSource?.judgeSelector === "provider_route" ? (
-              <option value="">choose a judge model…</option>
-            ) : (
-              <option value="">{judgeBackend} CLI default model</option>
-            )}
+            <option value="">choose a judge model…</option>
             {judgeModelChoices.map((model) => (
               <option key={model.slug} value={model.slug}>
                 {model.slug}

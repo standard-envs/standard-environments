@@ -56,6 +56,40 @@ describe("launchCampaignRange", () => {
     ]);
   });
 
+  it("tells each piece how many tasks the form still has left to claim", async () => {
+    const fetcher = claimingFetch();
+    vi.stubGlobal("fetch", fetcher);
+
+    const result = await launchCampaignRange({
+      target: { campaignId: CAMPAIGN },
+      fromOrdinal: 0,
+      toOrdinal: 1199,
+      maxTasks: 1000,
+      idempotencyKey: "key",
+      run: RUN,
+    });
+
+    expect(result).toEqual({ campaignId: CAMPAIGN, claimed: 1000 });
+    expect(bodies(fetcher).map(({ max_tasks }) => max_tasks)).toEqual([1000, 500]);
+  });
+
+  it("stops when a replayed piece already covers a count read after a reload", async () => {
+    const fetcher = claimingFetch();
+    vi.stubGlobal("fetch", fetcher);
+
+    const result = await launchCampaignRange({
+      target: { campaignId: CAMPAIGN },
+      fromOrdinal: 0,
+      toOrdinal: 1199,
+      maxTasks: 200,
+      idempotencyKey: "key",
+      run: RUN,
+    });
+
+    expect(result).toEqual({ campaignId: CAMPAIGN, claimed: 500 });
+    expect(bodies(fetcher)).toHaveLength(1);
+  });
+
   it("starts with the first piece and joins with the rest", async () => {
     const fetcher = claimingFetch();
     vi.stubGlobal("fetch", fetcher);

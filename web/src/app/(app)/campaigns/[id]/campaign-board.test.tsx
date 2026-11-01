@@ -382,8 +382,11 @@ describe("the finish", () => {
 
     const banner = await screen.findByRole("region", { name: "Final standing" });
     await within(banner).findByText(/Final standing: 1st of 2/);
-    expect(within(banner).getByRole("link", { name: "Leaderboard" })).toHaveAttribute("href", `/benchmarks/${campaign().datasetId}`);
-    expect(within(banner).getByRole("link", { name: "Analyze" })).toHaveAttribute("href", `/benchmarks/${campaign().datasetId}?view=analyze`);
+    // The leaderboard lives under Analyze: the benchmark's first tab lists only its tasks.
+    expect(within(banner).getByRole("link", { name: "Leaderboard and Analyze" })).toHaveAttribute(
+      "href",
+      `/benchmarks/${campaign().datasetId}?view=analyze`,
+    );
     expect(screen.getByRole("region", { name: "Scoreboard" })).not.toHaveTextContent("provisional");
     expect(screen.queryByRole("region", { name: "Join this campaign" })).not.toBeInTheDocument();
   });
@@ -597,12 +600,13 @@ describe("joining", () => {
       target: { campaignId: ID },
       fromOrdinal: 2,
       toOrdinal: 9,
+      maxTasks: 8,
       idempotencyKey: "key",
       run: RUN,
     });
   });
 
-  it("ends a join at the range's last open task, which a retry after a refusal also reaches", async () => {
+  it("sends the whole range, so a task given back past the last open tile can be claimed", async () => {
     const launch = vi.spyOn(campaignsApi, "launchCampaignRange").mockResolvedValue({ campaignId: ID, claimed: 8 });
     renderBoard(campaign(), [tile(8), tile(9)]);
     const user = userEvent.setup();
@@ -612,7 +616,27 @@ describe("joining", () => {
     await user.click(screen.getByRole("button", { name: "Join campaign" }));
 
     await waitFor(() => expect(launch).toHaveBeenCalled());
-    expect(launch.mock.calls[0]?.[0]).toMatchObject({ fromOrdinal: 0, toOrdinal: 7 });
+    expect(launch.mock.calls[0]?.[0]).toMatchObject({ fromOrdinal: 0, toOrdinal: 9, maxTasks: 8 });
+  });
+
+  it("keeps the count a join first showed when a retry replays its claimed pieces", async () => {
+    const launch = vi
+      .spyOn(campaignsApi, "launchCampaignRange")
+      .mockImplementationOnce(async () => {
+        zero.tiles = [tile(0), tile(1), tile(2)];
+        throw new campaignsApi.CampaignRangeError("3 tasks claimed, then: refused", ID, 3);
+      })
+      .mockResolvedValue({ campaignId: ID, claimed: 10 });
+    renderBoard(campaign(), []);
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole("button", { name: "Set up my run" }));
+    await user.click(screen.getByRole("button", { name: "Join campaign" }));
+    await screen.findByText("launching 7 of 10");
+    await user.click(screen.getByRole("button", { name: "Join campaign" }));
+
+    await waitFor(() => expect(launch).toHaveBeenCalledTimes(2));
+    expect(launch.mock.calls.map(([input]) => input.maxTasks)).toEqual([10, 10]);
   });
 
   it("holds the range and the form while a join is in flight", async () => {
@@ -640,24 +664,7 @@ describe("joining", () => {
     expect(join).toHaveTextContent("Compute is metered and not charged yet.");
   });
 
-  it("rereads a stale board before spending, and launches nothing when the count moved", async () => {
-    zero.client = undefined;
-    const read = vi.spyOn(campaignsApi, "fetchCampaignTasks").mockResolvedValue([tile(3)]);
-    const launch = vi.spyOn(campaignsApi, "launchCampaignRange").mockResolvedValue({ campaignId: ID, claimed: 9 });
-    renderBoard(campaign(), []);
-    zero.tiles = undefined;
-    const user = userEvent.setup();
-
-    await user.click(await screen.findByRole("button", { name: "Set up my run" }));
-    expect(screen.getByText("launching 9 of 10")).toBeInTheDocument();
-    read.mockResolvedValue([]);
-    await user.click(screen.getByRole("button", { name: "Join campaign" }));
-
-    await screen.findByText("launching 10 of 10");
-    expect(launch).not.toHaveBeenCalled();
-  });
-
-  it("launches from a stale board when the reread matches what the form showed", async () => {
+  it("caps a join at the count the form showed, however stale its tiles are", async () => {
     zero.client = undefined;
     vi.spyOn(campaignsApi, "fetchCampaignTasks").mockResolvedValue([tile(3)]);
     const launch = vi.spyOn(campaignsApi, "launchCampaignRange").mockResolvedValue({ campaignId: ID, claimed: 9 });
@@ -666,39 +673,10 @@ describe("joining", () => {
     const user = userEvent.setup();
 
     await user.click(await screen.findByRole("button", { name: "Set up my run" }));
-    await user.click(screen.getByRole("button", { name: "Join campaign" }));
-
-    await waitFor(() => expect(launch).toHaveBeenCalledTimes(1));
-  });
-
-  it("bounds a stale join by the reread, so a reopened last task is claimed", async () => {
-    zero.client = undefined;
-    const read = vi.spyOn(campaignsApi, "fetchCampaignTasks").mockResolvedValue([tile(9)]);
-    const launch = vi.spyOn(campaignsApi, "launchCampaignRange").mockResolvedValue({ campaignId: ID, claimed: 9 });
-    renderBoard(campaign(), []);
-    zero.tiles = undefined;
-    const user = userEvent.setup();
-
-    await user.click(await screen.findByRole("button", { name: "Set up my run" }));
-    fireEvent.change(screen.getByRole("spinbutton", { name: "To" }), { target: { value: "10" } });
     expect(screen.getByText("launching 9 of 10")).toBeInTheDocument();
-    read.mockResolvedValue([tile(3)]);
     await user.click(screen.getByRole("button", { name: "Join campaign" }));
 
-    await waitFor(() => expect(launch).toHaveBeenCalledWith(expect.objectContaining({ toOrdinal: 9 })));
-  });
-
-  it("does not reread a live board before a join", async () => {
-    const read = vi.spyOn(campaignsApi, "fetchCampaignTasks");
-    vi.spyOn(campaignsApi, "launchCampaignRange").mockResolvedValue({ campaignId: ID, claimed: 8 });
-    renderBoard(campaign(), [tile(0), tile(1)]);
-    const user = userEvent.setup();
-
-    await user.click(await screen.findByRole("button", { name: "Set up my run" }));
-    await user.click(screen.getByRole("button", { name: "Join campaign" }));
-
-    await screen.findByText("8 tasks claimed.");
-    expect(read).not.toHaveBeenCalled();
+    await waitFor(() => expect(launch).toHaveBeenCalledWith(expect.objectContaining({ maxTasks: 9 })));
   });
 
   it("reloads the viewer's groups when a later piece is refused", async () => {

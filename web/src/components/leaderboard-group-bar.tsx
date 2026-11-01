@@ -234,7 +234,7 @@ export function ComparisonScope({ data, partitionId, effectiveGroupId, chooseCom
 }) {
   return <>
       {data.partitions.length > 1 && <label>Comparison partition <select aria-label="Comparison partition" value={partitionId ?? data.partition_id ?? ""} onChange={/** Select a partition and reset its page. */ (e) => chooseComparison(effectiveGroupId, e.target.value)}>{data.partitions.map(/** Render each independent comparison partition. */ (part) => <option key={part.partition_id} value={part.partition_id}>{part.label} · {part.covered_tasks}/{part.task_count} tasks · {part.run_group_ids.length} runs</option>)}</select></label>}
-      {data.partitions.length === 1 && <p className="text-sm text-muted">Tasks: {data.partitions[0].covered_tasks}/{data.partitions[0].task_count} · Contributing runs: {data.partitions[0].run_group_ids.length}</p>}
+      {data.partitions.length === 1 && <p className="text-sm text-muted">Tasks: {data.partitions[0].covered_tasks}/{data.partitions[0].task_count}{data.partitions[0].run_group_ids.length > 0 && ` · Contributing runs: ${data.partitions[0].run_group_ids.length}`}</p>}
       {Object.entries(data.exclusions).some(/** Show exclusions only when some evidence was excluded. */ ([, count]) => count > 0) && <details><summary>Evidence exclusions</summary>{Object.entries(data.exclusions).map(/** Render each evidence exclusion count. */ ([reason, count]) => <p key={reason}>{reason}: {count}</p>)}</details>}
   </>;
 }

@@ -220,6 +220,16 @@ def judge_model_exposed_to_agent(
     return not grading_only
 
 
+def judge_model_unnamed(env: Mapping[str, str]) -> bool:
+    """Whether a CLI judge left its model to the CLI, which no record can name."""
+    provider = judge_provider_for_selector(env.get("REWARDKIT_JUDGE", TASK_DEFAULT))
+    return (
+        provider is not None
+        and provider.judge_selector is JudgeSelector.CLI_NAME
+        and env.get("REWARDKIT_MODEL", TASK_DEFAULT) == TASK_DEFAULT
+    )
+
+
 def _uses_only_defaults(value: object, defaults: Mapping[str, object]) -> bool:
     if not isinstance(value, Mapping):
         return False
@@ -1131,11 +1141,7 @@ def evaluation_config(
         and not uses_gateway_route
     ):
         return None
-    if (
-        judge_provider is not None
-        and judge_provider.judge_selector is JudgeSelector.CLI_NAME
-        and judge_model == TASK_DEFAULT
-    ):
+    if judge_model_unnamed(env):
         return None
     if (
         judge_provider is not None

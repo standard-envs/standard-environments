@@ -1208,7 +1208,8 @@ judge picker. `GET .../leaderboard/completion` takes that judge as `judge=NAME=v
 selectors and `judge_credential_id` (validated like a launch's `env`; a credential that
 is not the caller's live one is a 409) and returns `regrades`: missing tasks whose
 caller-owned trial in this configuration recorded an agent result but no complete grade (`complete_grade`), ran the
-current task revision, and keeps evidence `grading_evidence_refusal` accepts. The
+current task revision of the task's latest version, and keeps evidence `grading_evidence_refusal` accepts. A round on an
+older version re-runs that task instead, because a counted regrade grades the latest version and could never fill it (2026-10-31). The
 page posts each to `POST /trials/{trial_id}/retry-grading` with the same judge, which
 makes the final evidence call and whose refusal is named per task: the API's detail
 text, a validation refusal's messages, or the HTTP status when the response carries

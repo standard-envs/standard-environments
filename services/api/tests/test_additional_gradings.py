@@ -348,6 +348,68 @@ async def test_a_judge_someone_added_never_lets_them_replace_the_owners_grade(
     assert replacing.all() == []
 
 
+async def test_an_added_grade_cannot_name_a_version_it_may_only_view(
+    client, api_app, session, users, task, bundle_storage, tmp_path
+):
+    """A View grant reads a version but cannot run it, so naming one is refused like any
+    run, and that author's verifier never gets the caller's key."""
+    from ge_api.db.tables import CustomBenchmark
+    from ge_api.db.tables.custom_benchmarks import (
+        CustomBenchmarkShare,
+        CustomBenchmarkTask,
+    )
+    from ge_core.models.task import TaskVisibility
+
+    _, trial, _ = await _scored_source(
+        client, api_app, session, task, tmp_path, suffix="view-only"
+    )
+    bundle = write_bundle(tmp_path / "viewed-bundle")
+    instruction = bundle / "instruction.md"
+    instruction.write_text(instruction.read_text() + "\nVersion two.\n")
+    viewed = (await ingest_bundle(session, bundle_storage, CONTRIBUTOR, bundle)).task
+    viewed.contributor_id = ADMIN
+    viewed.visibility = TaskVisibility.PRIVATE
+    benchmark = CustomBenchmark(
+        owner_id=ADMIN,
+        name="Shared successor",
+        domain_keys=["software_computing"],
+        capability_keys=["coding_software_maintenance"],
+        taxonomy_version="v1",
+    )
+    session.add(benchmark)
+    await session.flush()
+    session.add_all(
+        [
+            CustomBenchmarkTask(
+                benchmark_id=benchmark.benchmark_id,
+                ordinal=0,
+                task_id=viewed.task_id,
+                task_digest=viewed.digest,
+            ),
+            CustomBenchmarkShare(
+                benchmark_id=benchmark.benchmark_id,
+                user_id=OWNER,
+                granted_by=ADMIN,
+                can_edit=False,
+            ),
+        ]
+    )
+    await session.flush()
+
+    response = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading",
+        json={
+            "env": JUDGE_A,
+            "purpose": "additional",
+            "task_id": str(viewed.task_id),
+        },
+        headers=as_user(OWNER),
+    )
+
+    assert response.status_code == 404, response.text
+    assert response.json()["detail"] == f"no task {viewed.task_id}"
+
+
 async def test_someone_elses_run_is_graded_on_its_own_task_version_and_lane(
     client, api_app, session, users, task, bundle_storage, tmp_path
 ):
@@ -362,11 +424,12 @@ async def test_someone_elses_run_is_graded_on_its_own_task_version_and_lane(
     instruction.write_text(instruction.read_text() + "\nVersion two.\n")
     other = await ingest_bundle(session, bundle_storage, CONTRIBUTOR, bundle)
 
+    key = await _admin_key(client)
     named = await client.post(
         f"/trials/{trial.trial_id}/retry-grading",
         json={
             "env": JUDGE_A,
-            "judge_credential_id": await _admin_key(client),
+            "judge_credential_id": key,
             "purpose": "additional",
             "task_id": str(other.task.task_id),
         },
@@ -376,6 +439,21 @@ async def test_someone_elses_run_is_graded_on_its_own_task_version_and_lane(
     assert other.task.task_id != trial.task_id
     assert named.status_code == 409, named.text
     assert named.json()["detail"] == OTHERS_RUN_OWN_VERSION
+
+    # Only a counted regrade moves to the latest: an added grade stays on its version.
+    added = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading",
+        json={
+            "env": JUDGE_A,
+            "judge_credential_id": key,
+            "purpose": "additional",
+        },
+        headers=as_user(ADMIN),
+    )
+
+    assert added.status_code == 202, added.text
+    job = await session.get(JobSubmission, added.json()["job_id"])
+    assert job is not None and job.task_id == trial.task_id
 
 
 async def test_a_reader_never_borrows_or_sees_the_owners_judge_credential(

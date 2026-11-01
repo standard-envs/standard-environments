@@ -884,12 +884,14 @@ do not become retryable. This adds no credential substitution or budget authorit
   open, since only Harbor can judge their declared inputs. A record nothing has refused
   is still asked of Harbor once. Before this, seven Gemini trials whose agent never ran
   each booted a grader VM that Harbor refused.
-  Since 2026-10-15 the request may name `task_id`, any version of the trial's task
-  (same org and name) the user can see, and the job grades against that archive;
-  without it the request stays on the trial's own version, so only a named
-  `task_id` runs another version's verifier. The trial page preselects the own
-  version when Harbor can regrade it, else the newest that can
-  (`regrade.default_regrade_choice`), and sends that choice by id. A version whose
+  Since 2026-10-31 a counted regrade grades against the latest version of the trial's
+  task (same org and name) the user may run, whatever the request names
+  (`regrade.latest_regrade_choice`), so a version a View grant only reads is never
+  picked and its verifier never gets the user's key: the trials route passes it no version, and the
+  trial page names the latest and offers no other. A latest version Harbor cannot
+  regrade refuses the regrade, with no fallback to an older one. A slot's regrade from
+  a run group stays on the slot's version, which an execution's foreign key holds, and
+  an added grade may name `task_id`, a version the user may run, staying on the trial's own without it. A version whose
   ordered step names differ from the recorded trial's is refused, since Harbor
   replays the same steps. Another version is admitted on the source's lane exactly
   as a fresh run of it would be (the trials route passes `resolve_sandbox` to
@@ -900,8 +902,10 @@ do not become retryable. This adds no credential substitution or budget authorit
   images: it keeps every valid digest the source froze, whether or not
   the stored index names it, and resolves the rest through the version's own bindings
   (`jobs.replacement_images`, 2026-10-30), so a later inspector fix reaches it. A regrade against another version or lane takes its admission's images.
-  A run-group slot's regrade and a benchmark round's regrade name the
-  trial's own `task_id`, because a slot is one round's version. A round plans a
+  A run-group slot's regrade names the trial's own `task_id`, because a slot is one
+  round's version. A benchmark round plans a regrade only for a trial on the latest
+  version the user may run and re-runs the others, since a regrade elsewhere could
+  never fill that round. It plans a
   multi-step trial as a regrade when every step's agent recorded a result
   (`round_completion._regradable` reads `step_results`, `agent_outputs_recorded`),
   and the run-group Regrade offers a job graded in place when it kept its trial
@@ -2074,12 +2078,14 @@ runs once however many of its versions were asked for, then pages them per asked
 
 `POST /campaigns` and `POST /campaigns/{id}/joins` (`services/campaigns.py`) launch through the same `submit_group` as any run group, so a contribution is an ordinary run group on the contributor's own credential, on any lane that group may use. `run_groups.campaign_id` is set by the server, never read from a request. A join claims its range and commits, launches, then binds the tasks to the new group in one commit: losing a claim costs no launch, and a launch that fails or loses its claims gives them back. A job a readable campaign's board links to (`campaign_job` in `services/visibility.py`, a `campaign_tasks.job_id` under the board's own `campaign_readable` rule, so a board whose member task goes private closes the grant too) opens to every signed-in user on `GET /jobs/{id}` and on its live trial stream, on every lane, so a teammate can watch a running task; its `/jobs/{id}/logs` stay with the owner, and an `owner_only` job stays private. These rules refuse a start or join:
 
-- **Own credential only.** A campaign runs on the caller's API key or sign-in, one harness on one model. A platform-funded run, a self-hosted model or judge, a private skill overlay and a task draft are refused, and so is a credential the caller does not own, before anything is written.
+- **Own credential only.** A campaign runs on the caller's API key or sign-in, one harness on one model. A platform-funded run, a self-hosted model or judge, a CLI judge with no named model (`judge_model_unnamed`, the check `evaluation_config` applies), a private skill overlay and a task draft are refused, and so is a credential the caller does not own, before anything is written.
 - **A public benchmark.** Every member must be public (`public_task_clause`); `campaign_readable()` hides the campaign from every read if that stops being true.
 - **One campaign per setup.** A start matching an open campaign's setup is a 409 naming that campaign and what the pick changes; one meeting a campaign still starting is a 409 asking it to try again, because that board reads as 404 until it opens.
 - **A locked setup.** A join compares what its launch resolved (`execution_snapshot`) with the first launch's and refuses, naming the fields that differ. An API key and a sign-in of one setup fill one round, so they may join one campaign.
-- **Free tasks only.** Two contributors never hold one task, and a range with none open says how many remain.
+- **Free tasks only.** Two contributors never hold one task, and a range with none open says how many remain. A join's `max_tasks` is the count its form showed, and the claim stops there.
 - **An open campaign only.** `_hold_open` takes `FOR KEY SHARE` on the campaign at the claim and again before the bind, so an end either sees the join's group and cancels it, or the join is refused and rolled back.
+
+`retry_grading_job` refuses a counted regrade whose effective judge or lane leaves the lock of a campaign that can still publish (`campaign_regrade_refusal`). It finds the campaign through the cell that the agent job's run group still holds, because a finished regrade moves the cell's job and a returned task rests on no trial. An `additional` grading replaces nothing and stays open, and an ended campaign holds no lock.
 
 An admin, or the starter while nobody else has joined, may end a campaign: waiting tasks stop through group cancel and running ones finish as public trials. A claim whose launch never bound is freed by the `campaign-reconcile` sweep after 15 minutes, on an ended campaign too. `GET /campaigns/{id}/comparison` runs the same live community read as the leaderboard, so it queues behind `leaderboard_admission` too. The sweep leaves a finished job's task claimed while `score_refresh_queue` still holds that job, so a score still owed is never read as unscored. A failed row retries on that family's next change or the score worker's next start, and the task stays claimed until then. Publishing allows one digest per pair of `environment.source_build` and `continue_until_budget`, because both follow the task, through its image policy and its timeout: `terminal-bench-4` 1.1.0 mixes image kinds, so one setup lands under two digests there, and its campaign board lists the other kind as a second row. A launch's own `continue_until_budget` override is locked with the rest of the setup, so that allowance never admits a choice.
 

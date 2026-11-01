@@ -12,18 +12,16 @@ const agy: JudgeSourceCatalog = {
   models: [{ slug: "gemini-3.8-flash", efforts: ["high", "medium", "low"] }],
   label: "agy",
   credentialProvider: "antigravity",
-  judgeSelector: "cli_name",
   credentialRequired: true,
 };
 
 describe("judgePickFromEnvironment", () => {
   it("takes the longest route prefix a stored judge matches", () => {
     const sources: JudgeSourceCatalog[] = [
-      { ...agy, id: "openai", judgeSelector: "provider_route", judgeRoutePrefix: "openai" },
+      { ...agy, id: "openai", judgeRoutePrefix: "openai" },
       {
         ...agy,
         id: "cheaperinference",
-        judgeSelector: "provider_route",
         judgeRoutePrefix: "openai/cheaperinference",
       },
     ];
