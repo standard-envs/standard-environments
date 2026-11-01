@@ -69,3 +69,31 @@
   status: pass
   method: "Read the outcome table row, the counted-trial sentence and the ui-lab-consoles no-answer paragraph against answered_or_worked and no_answer_counts in services/api/src/ge_api/services/trial_policy.py and the no answer chip in trial-review.tsx; the rest of both notes was not re-read."
   details: "Output evidence now includes any step agent_result when one unmeasured step leaves the total NULL; the trial page no longer claims a board counts a no-answer, since counted_trial decides which grade counts."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/no-answer-counts-zero"
+  at: "2026-11-01T16:06:11Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because schema_revision.py moved ALEMBIC_HEAD to 3e9b7c2d5a14, the data migration that queues no-answer families. Searched each body for ALEMBIC_HEAD, schema_revision, Alembic head and the old head d81f5c3a9e27: none names the current runtime revision (task-qa.md names only the historical merge heads e947b79d42e8 and b955d610a015). The notes were not re-read."
+  details: "Attestation only: the schema head moves for a data-only migration that queues score refreshes; nothing these notes describe changed."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/no-answer-counts-zero"
+  at: "2026-11-01T16:06:11Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because schema_revision.py moved ALEMBIC_HEAD to 3e9b7c2d5a14, the data migration that queues no-answer families. Searched each body for ALEMBIC_HEAD, schema_revision, Alembic head and the old head d81f5c3a9e27: none names the current runtime revision (task-qa.md names only the historical merge heads e947b79d42e8 and b955d610a015). The notes were not re-read."
+  details: "Attestation only: the schema head moves for a data-only migration that queues score refreshes; nothing these notes describe changed."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/no-answer-counts-zero"
+  at: "2026-11-01T16:06:11Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because schema_revision.py moved ALEMBIC_HEAD to 3e9b7c2d5a14, the data migration that queues no-answer families. Searched each body for ALEMBIC_HEAD, schema_revision, Alembic head and the old head d81f5c3a9e27: none names the current runtime revision (task-qa.md names only the historical merge heads e947b79d42e8 and b955d610a015). The notes were not re-read."
+  details: "Attestation only: the schema head moves for a data-only migration that queues score refreshes; nothing these notes describe changed."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "claude/no-answer-counts-zero"
+  at: "2026-11-01T16:06:11Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because schema_revision.py moved ALEMBIC_HEAD to 3e9b7c2d5a14, the data migration that queues no-answer families. Searched each body for ALEMBIC_HEAD, schema_revision, Alembic head and the old head d81f5c3a9e27: none names the current runtime revision (task-qa.md names only the historical merge heads e947b79d42e8 and b955d610a015). The notes were not re-read."
+  details: "Attestation only: the schema head moves for a data-only migration that queues score refreshes; nothing these notes describe changed."
