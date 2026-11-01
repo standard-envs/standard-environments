@@ -1,7 +1,7 @@
 import { focusManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { fetchBoardNewTrials, type Board } from "@/data/analyze-board";
+import { boardSchema, fetchBoardNewTrials, type Board } from "@/data/analyze-board";
 import { customBenchmarkSource } from "@/data/run-groups-client";
 import { apiUrl } from "@/data/test-support";
 import { buildModel, type Model } from "./board-model";
@@ -21,7 +21,7 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 /** The stored board with a trial list on each run group and these rows on its sections. */
 function model(sections: Partial<Pick<Board, "cells" | "task_field" | "outcomes">> = {}): Model {
-  const board = stored as unknown as Board;
+  const board = boardSchema.parse(stored);
   return buildModel({
     ...board,
     ...sections,
@@ -143,6 +143,12 @@ it("reads the count again when the reader comes back, since a filed report marks
   focusManager.setFocused(true);
   await vi.waitFor(() => expect(reads()).toBe(2));
   focusManager.setFocused(undefined);
+});
+
+it("says so when the read fails, so a failure does not read as nothing new", async () => {
+  const fetchMock = mount(model(), () => []);
+  fetchMock.mockImplementation(async () => new Response("{}", { status: 500 }));
+  expect(await screen.findByText("Could not read what is new.")).toBeTruthy();
 });
 
 it("reads a public dataset group's new trials from the dataset's own route", async () => {
