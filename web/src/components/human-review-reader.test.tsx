@@ -144,7 +144,8 @@ it("keeps exported review JSON alive through the browser download handoff", asyn
   show(review({ revealed: true, revision: 1, decision: { revision: 1, outcome: "skip",
     selectedCandidateIds: [], notes: "", createdAt: "2026-10-30T12:00:00Z" } }));
   fireEvent.click(await screen.findByRole("button", { name: "Export review JSON" }));
-  await waitFor(() => expect(fetchHumanReviewEvidence).toHaveBeenCalledWith(GROUP, TASK, "export"));
+  // The export names the round this reader holds, which may no longer be the newest.
+  await waitFor(() => expect(fetchHumanReviewEvidence).toHaveBeenCalledWith(GROUP, TASK, "export", GROUP));
   await waitFor(() => expect(click).toHaveBeenCalledTimes(1));
   expect(revoke).toBeDefined();
   expect(URL.revokeObjectURL).not.toHaveBeenCalled();

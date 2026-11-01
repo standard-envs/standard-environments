@@ -51,10 +51,14 @@ async def read_human_review(
     principal: Principal,
     group_id: UUID,
     task_id: UUID,
+    collection_id: UUID | None = None,
 ) -> HumanReviewRead:
-    """Read only the caller's personal presentation and reveal state."""
+    """Read only the caller's personal presentation and reveal state, on the newest
+    round or on *collection_id*, a round of the same scope and task."""
     group, writable = await _authorize(session, principal, group_id, task_id)
-    collection = await _collection(session, await _scope(session, group), task_id)
+    collection = await _collection(
+        session, await _scope(session, group), task_id, collection_id
+    )
     if collection is None:
         _, _, rows, _ = await _inventory(session, group, task_id)
         return HumanReviewRead(
@@ -197,11 +201,15 @@ async def export_human_review(
     principal: Principal,
     group_id: UUID,
     task_id: UUID,
+    collection_id: UUID | None = None,
 ) -> dict[str, Any]:
-    """Project frozen identities, raw machine measures and every saved revision."""
+    """Project frozen identities, raw machine measures and every saved revision of the
+    newest round, or of *collection_id*, the round a reader still holds."""
     from ge_api.services.runs import trial_reward_summaries
 
-    current = await read_human_review(session, principal, group_id, task_id)
+    current = await read_human_review(
+        session, principal, group_id, task_id, collection_id
+    )
     if not current.revealed:
         raise HumanReviewConflict("record a decision before revealing identities")
     # The round the reveal check read; a round committed since stays undisclosed.
@@ -331,8 +339,9 @@ async def read_group_human_reviews(
                 0,
             )
         else:
-            # A closed round keeps its counts: they carry no run's output, identity or
-            # evidence, and this reader's reads of the round itself refuse.
+            # A closed round keeps its counts, runs a share hides included: counts carry
+            # no run's output, identity or evidence, which is all the review contract
+            # guards, and this reader's reads of the round itself refuse.
             state = (
                 "unavailable"
                 if collection.collection_id in closed

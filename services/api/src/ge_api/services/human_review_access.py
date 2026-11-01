@@ -292,14 +292,20 @@ async def _samples_allowed(
 
 
 async def _collection(
-    session: AsyncSession, scope: _Scope, task_id: UUID
+    session: AsyncSession,
+    scope: _Scope,
+    task_id: UUID,
+    collection_id: UUID | None = None,
 ) -> HumanReviewCollection | None:
-    """Find the task's newest round; only a task's first round is ever not ready."""
+    """Find the task's newest round, or *collection_id* when it is one of the task's
+    rounds in *scope*; only a task's first round is ever not ready."""
+    query = sa.select(HumanReviewCollection).where(
+        _rounds_in(scope), HumanReviewCollection.task_id == task_id
+    )
+    if collection_id is not None:
+        query = query.where(HumanReviewCollection.collection_id == collection_id)
     return await session.scalar(
-        sa.select(HumanReviewCollection)
-        .where(_rounds_in(scope), HumanReviewCollection.task_id == task_id)
-        .order_by(HumanReviewCollection.round_number.desc())
-        .limit(1)
+        query.order_by(HumanReviewCollection.round_number.desc()).limit(1)
     )
 
 

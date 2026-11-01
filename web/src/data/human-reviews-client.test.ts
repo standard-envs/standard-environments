@@ -92,8 +92,11 @@ it("accepts a versioned saved export without manufacturing a numeric preference 
   const payload = { version: 1, reviewer_id: "reviewer", collection_id: FIRST, renderer_policy_version: "html-revision-passive-v2", machine_measures: [], task_digest: "task",
     contract_snapshot: { method: "n_way_preference" }, contract_digest: "contract", membership_digest: "members",
     coverage: [], presentation, revisions: [presentation.decision] };
-  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(reply(payload)));
-  expect(await fetchHumanReviewEvidence(GROUP, TASK, "export")).toEqual(payload);
+  const fetch = vi.fn().mockResolvedValue(reply(payload));
+  vi.stubGlobal("fetch", fetch);
+  expect(await fetchHumanReviewEvidence(GROUP, TASK, "export", FIRST)).toEqual(payload);
+  // The held round travels with the export, so a reader behind the newest round exports its own.
+  expect(fetch.mock.calls[0][0]).toBe(`${PATH}/export?collection_id=${FIRST}`);
 });
 
 it("keeps decision outcomes and fields aligned with the generated API contract", () => {

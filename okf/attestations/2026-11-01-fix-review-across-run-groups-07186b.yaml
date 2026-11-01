@@ -186,3 +186,10 @@
   status: pass
   method: "Review round 7 (2026-11-01): read the scope paragraph and main-vm.md cutover step 5 against job_deployment.retag_job_deployment (now stamps run_groups whose deployment is NULL with launch_deployment before moving job_submissions and analyses) and launch_deployment, now in job_deployment.py. Rest of both notes not re-read."
   details: "A retag first stamps a group an older API left without a deployment, so its review scope stays put."
+- note: "okf/architectures/repository-human-review.md"
+  by: "claude/fix-review-across-run-groups"
+  at: "2026-11-01T20:19:04Z"
+  kind: reread
+  status: pass
+  method: "Review round 8 (2026-11-01): read the presentations-and-decisions paragraph against human_review_reads.export_human_review and read_human_review (optional collection_id passed to human_review_access._collection, which keeps the _rounds_in(scope) and task filters), routers/human_reviews.reveal_review (collection_id query parameter) and web human-review-reader.tsx (export passes review.collectionId). Rest of the note not re-read."
+  details: "Export names the round the reader holds, so an earlier round's decision still exports."

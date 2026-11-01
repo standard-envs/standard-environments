@@ -123,8 +123,9 @@ export async function fetchHumanReviewDocument(groupId: string, taskId: string, 
 }
 
 /** Read identity evidence only after the server has accepted a decision, including skip. */
-export async function fetchHumanReviewEvidence(groupId: string, taskId: string, kind: "reveal" | "export", signal?: AbortSignal): Promise<HumanReviewExport> {
-  return exportWireSchema.parse(await request(`${taskPath(groupId, taskId)}/${kind}`, { signal }));
+export async function fetchHumanReviewEvidence(groupId: string, taskId: string, kind: "reveal" | "export", collectionId?: string | null, signal?: AbortSignal): Promise<HumanReviewExport> {
+  const round = collectionId ? `?collection_id=${encodeURIComponent(collectionId)}` : "";
+  return exportWireSchema.parse(await request(`${taskPath(groupId, taskId)}/${kind}${round}`, { signal }));
 }
 
 /** Fetch candidate explanations and provenance only after a recorded decision. */

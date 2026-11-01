@@ -147,7 +147,9 @@ saving keeps them hidden. Explanations and provenance require a saved decision. 
 stale save returns 409 and the reader offers Reload saved decision without discarding
 local edits. Reload goes through open, so it returns this reviewer's presentation. When
 a review event shows a newer round, the reader disables saving and offers Open round N,
-which opens that round and its candidates. Closing a reader does not cancel a successful save, and a late save or
+which opens that round and its candidates. Export passes the round the reader holds
+(`collection_id`, limited to the scope and task), so a decision on an earlier round
+still exports; without it, export reads the newest round. Closing a reader does not cancel a successful save, and a late save or
 reload refreshes readiness without reopening the dialog. A pending export does not
 download after the reader closes.
 

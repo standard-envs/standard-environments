@@ -93,7 +93,8 @@ export function HumanReviewReader({ initialReview, devUserId, onSaved, onClose }
     onSuccess: (payload, id) => { if (id === candidateId) setEvidence(payload); },
   });
   const exporting = useMutation({
-    mutationFn: () => fetchHumanReviewEvidence(review.groupId, review.taskId, "export"),
+    // The round this reader holds, which a newer round may have superseded.
+    mutationFn: () => fetchHumanReviewEvidence(review.groupId, review.taskId, "export", review.collectionId),
     onSuccess: (payload) => {
       if (!active.current) return;
       const url = URL.createObjectURL(new Blob([JSON.stringify(payload, null, 2) + "\n"], { type: "application/json" }));

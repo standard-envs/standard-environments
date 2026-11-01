@@ -197,6 +197,45 @@ async def test_a_later_run_starts_a_new_round_and_keeps_the_old_decision(
     ]
 
 
+async def test_an_earlier_round_exports_after_a_newer_round_is_ready(
+    client, session, users, monkeypatch, bundle_storage, api_app
+):
+    """A reader still on round 1 exports the decision it shows there."""
+    _, task, body, groups = await _groups(
+        client, session, monkeypatch, bundle_storage, api_app, "nop", "oracle"
+    )
+    task_id = task.task_id
+    late, late_rows = await _launch(client, session, body, ["nop"], finish=False)
+    await prepare_as_worker(client, groups[0], task_id, OWNER)
+    path = f"/run-groups/{groups[0]}/human-review/{task_id}"
+    opened = (await client.post(path + "/open", headers=as_user(OWNER))).json()
+    saved = await client.put(
+        path + "/decision",
+        json=dict(
+            presentation_id=opened["presentation_id"],
+            expected_revision=0,
+            idempotency_key="round-one-export",
+            outcome="skip",
+            selected_candidate_ids=[],
+        ),
+        headers=as_user(OWNER),
+    )
+    assert saved.status_code == 200, saved.text
+    await _finish(session, late_rows)
+    await prepare_as_worker(client, late, task_id, OWNER)
+
+    held = await client.get(
+        path + "/export",
+        params=dict(collection_id=opened["collection_id"]),
+        headers=as_user(OWNER),
+    )
+    newest = await client.get(path + "/export", headers=as_user(OWNER))
+
+    assert held.status_code == 200, held.text
+    assert held.json()["collection_id"] == opened["collection_id"]
+    assert newest.status_code == 409
+
+
 async def test_a_private_group_stays_out_of_the_shared_comparison(
     client, session, users, monkeypatch, bundle_storage, api_app
 ):
@@ -551,9 +590,8 @@ async def test_a_group_written_without_a_deployment_compares_with_its_jobs_stack
 async def test_a_job_retag_keeps_a_saved_review_reachable(
     client, session, users, monkeypatch, bundle_storage, api_app, written_by_old_api
 ):
-    """A cutover retags finished jobs to another stack; their groups keep the stack
-    they launched under, even groups an older API wrote without one, so a saved
-    decision stays with its review."""
+    """A cutover retags jobs; their groups, even ones an older API wrote without a
+    stack, keep the one they launched under, so a saved decision stays reachable."""
     _, task, _, groups = await _groups(
         client, session, monkeypatch, bundle_storage, api_app, "nop", "oracle"
     )
