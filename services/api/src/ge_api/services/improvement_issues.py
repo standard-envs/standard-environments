@@ -255,6 +255,25 @@ async def readable_issue_ids(
     return {issue_id for issue_id, origin in pairs if origin in readable}
 
 
+async def readable_issue_on(
+    session: AsyncSession,
+    principal: Principal,
+    issue_id: UUID,
+    *,
+    custom_benchmark_id: UUID | None,
+    dataset_id: UUID | None = None,
+) -> bool:
+    """Whether this reader reads the issue and it sits on exactly this benchmark or
+    dataset, the test for naming an issue from a conversation or a launch."""
+    issue = await session.get(ImprovementIssue, issue_id)
+    if issue is None or (issue.custom_benchmark_id, issue.dataset_id) != (
+        custom_benchmark_id,
+        dataset_id,
+    ):
+        return False
+    return issue_id in await readable_issue_ids(session, principal, [issue_id])
+
+
 async def dismiss_issue(
     session: AsyncSession, principal: Principal, issue_id: UUID, reason: str
 ) -> IssueView:
@@ -277,7 +296,16 @@ def _staged(rows: Iterable[ComparisonVerdictRead]) -> list[dict[str, Any]]:
     return [
         row.model_dump(
             mode="json",
-            include={"label", "verdict", "tasks", "delta", "ci_low", "ci_high", "mde"},
+            include={
+                "group_id",
+                "label",
+                "verdict",
+                "tasks",
+                "delta",
+                "ci_low",
+                "ci_high",
+                "mde",
+            },
         )
         for row in rows
     ]

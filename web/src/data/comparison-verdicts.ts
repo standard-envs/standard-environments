@@ -67,11 +67,13 @@ export async function fetchGroupVerdicts(groupId: string, signal?: AbortSignal):
   return wire.map(verdictFromWire);
 }
 
-/** The verdicts one group's comparison holds, for *userId*. */
-export function groupVerdictsQuery(userId: string | undefined, groupId: string) {
+/** The verdicts one group's comparison holds, for *userId*; a known *comparisonId* lets siblings share one read. */
+export function groupVerdictsQuery(userId: string | undefined, groupId: string, comparisonId?: string | null) {
   return queryOptions({
-    queryKey: ["comparison-verdicts", userId, groupId] as const,
+    queryKey: ["comparison-verdicts", userId, comparisonId ?? groupId] as const,
     queryFn: ({ signal }) => fetchGroupVerdicts(groupId, signal),
+    // Review note: an open card holds an empty answer until its next read, on focus or
+    // mount. A verdict sends the page no event, and nothing here polls per run by rule.
     staleTime: 30_000,
   });
 }

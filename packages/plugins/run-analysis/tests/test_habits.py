@@ -326,6 +326,17 @@ def _measured(**fields):
     }
 
 
+def test_measured_verdicts_of_several_runs_name_their_run():
+    """Two siblings' lines would otherwise read as one result stated twice."""
+    note = ra_common.measured_note(
+        {"measured": [_measured(group_id="aaaaaaaa-1"), _measured(group_id="bbbbbbbb-2", delta=-0.1)]}
+    )
+
+    assert "(run aaaaaaaa)" in note
+    assert "(run bbbbbbbb)" in note
+    assert "(run" not in ra_common.measured_note({"measured": [_measured(group_id="aaaaaaaa-1")]})
+
+
 def test_a_measured_verdict_reaches_the_master_brief_beside_its_issue(analyzed, out, tmp_path):
     """The analyst explains the app's number, and a crafted label cannot open a heading."""
     issue = {

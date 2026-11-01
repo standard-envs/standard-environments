@@ -188,6 +188,7 @@ async def _launch_with_origin(client, session, fake_catalogs, build_origin):
 async def test_a_verdict_lands_with_the_last_job_and_not_before(
     client, session, users, fake_catalogs
 ) -> None:
+    """A part-finished comparison must show nothing rather than a partial verdict."""
     comparison_id, (base, edit) = await _launched(client, session, fake_catalogs)
 
     await _land_arm(session, base, [0.2, 0.3, 0.1])
@@ -207,6 +208,7 @@ async def test_a_verdict_lands_with_the_last_job_and_not_before(
 async def test_the_baseline_is_the_first_arm_launched_whatever_lands_first(
     client, session, users, fake_catalogs
 ) -> None:
+    """Finish order must not flip which arm the deltas are measured against."""
     comparison_id, (base, edit) = await _launched(client, session, fake_catalogs)
 
     await _land_arm(session, edit, [0.7, 0.8, 0.75])
@@ -219,6 +221,7 @@ async def test_the_baseline_is_the_first_arm_launched_whatever_lands_first(
 async def test_a_failed_arm_task_leaves_too_few_tasks(
     client, session, users, fake_catalogs
 ) -> None:
+    """Only scored tasks pair, so one failure can leave nothing to compare."""
     comparison_id, (base, edit) = await _launched(
         client, session, fake_catalogs, tasks=2
     )
@@ -235,6 +238,7 @@ async def test_a_failed_arm_task_leaves_too_few_tasks(
 async def test_a_regrade_recomputes_the_verdict(
     client, session, users, fake_catalogs
 ) -> None:
+    """A grading job writes new rewards, so the old verdict must not survive it."""
     comparison_id, (base, edit) = await _launched(client, session, fake_catalogs)
     await _land_arm(session, base, [0.2, 0.3, 0.1])
     trials = await _land_arm(session, edit, [0.7, 0.8, 0.75])
@@ -257,6 +261,7 @@ async def test_a_regrade_recomputes_the_verdict(
 async def test_a_retry_replaces_the_failed_trial_in_the_verdict(
     client, session, users, fake_catalogs
 ) -> None:
+    """A retried task counts once, by its replacement, and waits for it to land."""
     comparison_id, (base, edit) = await _launched(client, session, fake_catalogs)
     await _land_arm(session, base, [0.2, 0.3, 0.1])
     await _land_arm(session, edit[:2], [0.7, 0.8])
@@ -275,6 +280,7 @@ async def test_a_retry_replaces_the_failed_trial_in_the_verdict(
 async def test_cost_is_read_lower_is_better_from_the_stored_metric(
     client, session, users, fake_catalogs
 ) -> None:
+    """Cost takes its direction from the registry row: a cheaper arm reads improved."""
     comparison_id, (base, edit) = await _launched(client, session, fake_catalogs)
     for jobs, costs in ((base, [2.0, 2.2, 2.1]), (edit, [1.0, 1.3, 1.1])):
         for job, cost in zip(jobs, costs, strict=True):
@@ -291,6 +297,7 @@ async def test_cost_is_read_lower_is_better_from_the_stored_metric(
 async def test_pass_at_k_is_its_own_line_over_the_mean_reward(
     client, session, users, fake_catalogs
 ) -> None:
+    """Pass@0.5 is read off each task's mean, beside reward, never in place of it."""
     comparison_id, (base, edit) = await _launched(client, session, fake_catalogs)
 
     await _land_arm(session, base, [0.2, 0.3, 0.1])
@@ -305,6 +312,7 @@ async def test_pass_at_k_is_its_own_line_over_the_mean_reward(
 async def test_an_improvement_resolves_the_issue_the_comparison_came_from(
     client, session, users, fake_catalogs
 ) -> None:
+    """The loop closes here: a measured gain resolves the issue it set out to fix."""
     comparison_id, (base, edit) = await _launched(client, session, fake_catalogs)
     issue = await _issue(session, comparison_id, base[0])
 
@@ -318,6 +326,7 @@ async def test_an_improvement_resolves_the_issue_the_comparison_came_from(
 async def test_a_regression_reopens_a_resolved_issue(
     client, session, users, fake_catalogs
 ) -> None:
+    """A later comparison can undo a resolution, so state follows the evidence."""
     comparison_id, (base, edit) = await _launched(client, session, fake_catalogs)
     issue = await _issue(session, comparison_id, base[0], IssueState.RESOLVED)
 
@@ -331,6 +340,7 @@ async def test_a_regression_reopens_a_resolved_issue(
 async def test_too_few_tasks_leaves_the_issue_where_it_stood(
     client, session, users, fake_catalogs
 ) -> None:
+    """Too few tasks says nothing, so it must not move a resolved issue either way."""
     comparison_id, (base, edit) = await _launched(
         client, session, fake_catalogs, tasks=1
     )
@@ -343,9 +353,28 @@ async def test_too_few_tasks_leaves_the_issue_where_it_stood(
     assert issue.state == IssueState.RESOLVED
 
 
+async def test_an_arm_that_lost_tasks_leaves_the_issue_where_it_stood(
+    client, session, users, fake_catalogs
+) -> None:
+    """An arm's finished tasks can show a gain while its failed ones hide a loss."""
+    comparison_id, (base, edit) = await _launched(client, session, fake_catalogs)
+    issue = await _issue(session, comparison_id, base[0])
+
+    await _land_arm(session, base, [0.2, 0.3, 0.1])
+    await _land_arm(session, edit[:2], [0.7, 0.8])
+    await _finish(session, edit[2], RunStatus.FAILED)
+    await measure_comparison(session, comparison_id)
+    await session.commit()
+
+    assert (await _reward(session, comparison_id, edit[0])).tasks == 2
+    await session.refresh(issue)
+    assert issue.state == IssueState.OPEN
+
+
 async def test_a_dismissed_issue_stays_dismissed(
     client, session, users, fake_catalogs
 ) -> None:
+    """A person's dismissal outranks a measurement."""
     comparison_id, (base, edit) = await _launched(client, session, fake_catalogs)
     issue = await _issue(session, comparison_id, base[0], IssueState.DISMISSED)
 
@@ -359,6 +388,7 @@ async def test_a_dismissed_issue_stays_dismissed(
 async def test_a_sibling_that_did_not_gain_keeps_the_issue_open(
     client, session, users, fake_catalogs
 ) -> None:
+    """One gaining sibling is not enough: every arm has to gain to resolve an issue."""
     comparison_id, (base, good, flat) = await _launched(
         client, session, fake_catalogs, arms=3
     )
@@ -375,9 +405,11 @@ async def test_a_sibling_that_did_not_gain_keeps_the_issue_open(
 async def test_a_launch_records_the_issue_and_analysis_it_names(
     client, session, users, fake_catalogs
 ) -> None:
+    """The origin row is what lets a verdict find its issue once the jobs land."""
     raised = {}
 
     async def origin(group):
+        """Raise an issue on the first arm and name it with its report."""
         raised["issue"] = await _raised(session, group)
         return {
             "issue_id": str(raised["issue"].issue_id),
@@ -395,7 +427,10 @@ async def test_a_launch_records_the_issue_and_analysis_it_names(
 async def test_an_origin_the_launcher_cannot_read_is_dropped_and_the_launch_stands(
     client, session, users, fake_catalogs
 ) -> None:
+    """An unreadable origin is dropped without a refusal, so the launch still runs."""
+
     async def origin(group):
+        """Name an owner-only issue of another user."""
         hidden = await _raised(session, group, submitted_by=OTHER, owner_only=True)
         return {
             "issue_id": str(hidden.issue_id),
@@ -410,7 +445,10 @@ async def test_an_origin_the_launcher_cannot_read_is_dropped_and_the_launch_stan
 async def test_an_issue_of_another_benchmark_is_not_an_origin(
     client, session, users, fake_catalogs
 ) -> None:
+    """A verdict may only move an issue of the benchmark these runs were on."""
+
     async def origin(group):
+        """Name an issue moved onto a different benchmark."""
         issue = await _raised(session, group)
         elsewhere = CustomBenchmark(
             owner_id=USER,
@@ -433,6 +471,7 @@ async def test_an_issue_of_another_benchmark_is_not_an_origin(
 async def test_a_rerun_keeps_its_sources_origin(
     client, session, users, fake_catalogs
 ) -> None:
+    """A rerun measures the same change, so its verdict lands on the same issue."""
     comparison_id, (base, edit) = await _launched(client, session, fake_catalogs)
     issue = await _issue(session, comparison_id, base[0])
     await _land_arm(session, base, [0.2, 0.3, 0.1])
@@ -455,6 +494,7 @@ async def test_a_rerun_keeps_its_sources_origin(
 async def test_the_verdict_route_answers_each_sibling_mean_reward_first(
     client, session, users, fake_catalogs
 ) -> None:
+    """Pages render rows in route order, so mean reward has to come first."""
     comparison_id, (base, edit) = await _launched(client, session, fake_catalogs)
     await _land_arm(session, base, [0.2, 0.3, 0.1])
     await _land_arm(session, edit, [0.7, 0.8, 0.75])
@@ -475,6 +515,7 @@ async def test_the_verdict_route_answers_each_sibling_mean_reward_first(
 async def test_a_group_nobody_else_reads_keeps_its_verdicts(
     client, session, users, fake_catalogs
 ) -> None:
+    """A reader who cannot read the group gets a 404, not an empty verdict list."""
     _, (base, edit) = await _launched(client, session, fake_catalogs)
     await _land_arm(session, base, [0.2, 0.3, 0.1])
     await _land_arm(session, edit, [0.7, 0.8, 0.75])
@@ -490,6 +531,7 @@ async def test_a_group_nobody_else_reads_keeps_its_verdicts(
 async def test_an_issue_shows_the_verdict_measured_on_it(
     client, session, users, fake_catalogs
 ) -> None:
+    """An issue's view carries every measure of the comparison launched from it."""
     comparison_id, (base, edit) = await _launched(client, session, fake_catalogs)
     issue = await _issue(session, comparison_id, base[0])
     await _land_arm(session, base, [0.2, 0.3, 0.1])
@@ -504,6 +546,7 @@ async def test_an_issue_shows_the_verdict_measured_on_it(
 async def test_a_reader_of_only_the_issue_sees_no_verdict_of_runs_they_cannot_read(
     client, session, users, fake_catalogs
 ) -> None:
+    """A verdict shows both arms' numbers, so it needs both arms readable."""
     comparison_id, (base, edit) = await _launched(client, session, fake_catalogs)
     issue = await _issue(session, comparison_id, base[0])
     await _land_arm(session, base, [0.2, 0.3, 0.1])
@@ -520,6 +563,7 @@ async def test_a_reader_of_only_the_issue_sees_no_verdict_of_runs_they_cannot_re
 async def test_the_next_analysis_is_handed_the_measured_verdict_beside_the_issue(
     client, session, users, fake_catalogs
 ) -> None:
+    """The analyst must see the app's number so it cannot contradict it unread."""
     comparison_id, (base, edit) = await _launched(client, session, fake_catalogs)
     issue = await _issue(session, comparison_id, base[0])
     await _land_arm(session, base, [0.2, 0.3, 0.1])
@@ -538,11 +582,13 @@ async def test_the_next_analysis_is_handed_the_measured_verdict_beside_the_issue
     assert known["id"] == f"issue:{issue.issue_id}"
     assert known["measured"][0]["label"] == "Mean reward"
     assert known["measured"][0]["verdict"] == "improved"
+    assert known["measured"][0]["group_id"]
 
 
 async def test_a_picked_issues_verdict_stands_on_its_suggestion(
     client, session, users, fake_catalogs
 ) -> None:
+    """A suggestion picked from an issue carries that issue's verdict with it."""
     comparison_id, (base, edit) = await _launched(client, session, fake_catalogs)
     issue = await _issue(session, comparison_id, base[0])
     await _land_arm(session, base, [0.2, 0.3, 0.1])
@@ -563,6 +609,7 @@ async def test_a_picked_issues_verdict_stands_on_its_suggestion(
 async def test_a_launch_from_a_report_alone_hands_its_verdict_to_the_next_analysis(
     client, session, users, fake_catalogs
 ) -> None:
+    """With no issue to stand beside, the verdict sits at the top of the context."""
     comparison_id, (base, edit) = await _launched(client, session, fake_catalogs)
     group = await _group_of(session, base[0])
     report = (await _raised(session, group)).origin_analysis_id
@@ -594,6 +641,7 @@ async def test_a_launch_from_a_report_alone_hands_its_verdict_to_the_next_analys
 async def test_the_reconcile_measures_what_a_drain_missed(
     client, session, users, fake_catalogs
 ) -> None:
+    """The sweep is the safety net for a drain that died, and it writes only once."""
     comparison_id, (base, edit) = await _launched(client, session, fake_catalogs)
     await _land_arm(session, base, [0.2, 0.3, 0.1])
     await _land_arm(session, edit, [0.7, 0.8, 0.75])
@@ -609,6 +657,7 @@ async def test_the_reconcile_measures_what_a_drain_missed(
 async def test_the_reconcile_leaves_a_running_comparison_alone(
     client, session, users, fake_catalogs
 ) -> None:
+    """A sweep over a running comparison must not write a partial verdict."""
     comparison_id, (base, _edit) = await _launched(client, session, fake_catalogs)
     await _land_arm(session, base, [0.2, 0.3, 0.1])
 

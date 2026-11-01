@@ -1014,7 +1014,7 @@ function GroupRow({
                 comparison {group.comparisonId.slice(0, 8)}
               </span>
             ) : null}
-            {group.comparisonId ? <ComparisonVerdicts groupIds={[group.groupId]} only={group.groupId} /> : null}
+            {group.comparisonId ? <ComparisonVerdicts groupIds={[group.groupId]} comparisonId={group.comparisonId} only={group.groupId} /> : null}
             {group.skillOverlay ? (
               <span
                 className="text-[10.5px] text-faint"

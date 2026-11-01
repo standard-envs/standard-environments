@@ -163,13 +163,15 @@ launch goes ahead. A comparison with neither holds no row, which covers a plain 
 experiment, a launch from the benchmark page and any comparison from before this table.
 
 An issue origin moves that issue on mean reward alone. A dismissed issue keeps its state, and a
-comparison with only an analysis behind it moves nothing.
+comparison with only an analysis behind it moves nothing. A sibling that shares fewer tasks than the
+baseline scored says nothing about the issue, as `too_few` does, because the tasks it failed may hide
+a loss; its row still shows its numbers.
 
-| Siblings on mean reward | Issue state |
+| Siblings on mean reward, counting only those that say something | Issue state |
 | --- | --- |
-| Every sibling with numbers `improved` | Resolved |
-| Any sibling `no_change` or `regressed` | Open; a resolved issue reopens |
-| Every sibling `too_few` | Unchanged |
+| Every one `improved` | Resolved |
+| Any one `no_change` or `regressed` | Open; a resolved issue reopens |
+| None | Unchanged |
 
 `GET /run-groups/{group_id}/verdicts` answers the comparison a readable group sits in, mean reward
 first, and nothing until every job has settled. On every lane a row shows only to a reader of both its
@@ -183,7 +185,8 @@ Each analysis reads them too, staged by the same rule as a contributor reads the
 already does. A known issue carries `measured`, a picked issue carries it on its `suggestions` entry,
 and comparisons launched from `previous_analysis` with no issue land in a top-level `measured`.
 Run-analysis 0.14.0 prints "Measured by the app: ..." beside each one and in `run_prior`, and its master
-brief tells the analyst to explain the number and never recompute it.
+brief tells the analyst to explain the number and never recompute it. Each staged row names its
+`group_id`, and the printed clauses end in `(run <first 8 characters>)` when they cover several runs.
 
 ## Shared analysis reads
 

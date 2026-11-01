@@ -46,9 +46,9 @@ function RunVerdict({ rows }: { rows: readonly ComparisonVerdict[] }) {
 }
 
 /** The verdicts of the comparisons *groupIds* sit in, each once; *only* narrows them to one run's line. */
-export function ComparisonVerdicts({ groupIds, only }: { groupIds: readonly string[]; only?: string }) {
+export function ComparisonVerdicts({ groupIds, comparisonId, only }: { groupIds: readonly string[]; comparisonId?: string | null; only?: string }) {
   const { identity } = useIdentity();
-  const results = useQueries({ queries: groupIds.map((groupId) => groupVerdictsQuery(identity.userId, groupId)) });
+  const results = useQueries({ queries: groupIds.map((groupId) => groupVerdictsQuery(identity.userId, groupId, comparisonId)) });
   const rows = new Map(results.flatMap((result) => result.data ?? [])
     .filter((row) => !only || row.groupId === only)
     .map((row) => [`${row.comparisonId}:${row.groupId}:${row.measure}`, row] as const));

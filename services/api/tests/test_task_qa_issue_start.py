@@ -118,6 +118,7 @@ async def test_an_issue_starts_from_its_report_and_only_its_tasks_trials(
     session,
     qa,  # noqa: F811
 ) -> None:
+    """Refine gets the issue's evidence, not every trial the report read."""
     _, _, runs = await seed_comparison_evidence(session)
     group = runs[0]
     trials = await _trials(session, group)
@@ -145,6 +146,7 @@ async def test_the_started_evidence_opens_a_conversation_that_keeps_the_issue(
     session,
     qa,  # noqa: F811
 ) -> None:
+    """The issue id is how the eventual verdict finds its way back to the issue."""
     _, _, runs = await seed_comparison_evidence(session)
     group = runs[0]
     trials = await _trials(session, group)
@@ -171,6 +173,7 @@ async def test_changing_the_evidence_keeps_the_conversations_issue(
     session,
     qa,  # noqa: F811
 ) -> None:
+    """An evidence edit sends no issue id, and that must not sever the link."""
     _, _, runs = await seed_comparison_evidence(session)
     group = runs[0]
     trials = await _trials(session, group)
@@ -203,6 +206,7 @@ async def test_a_whole_run_issue_takes_everything_its_report_read(
     session,
     qa,  # noqa: F811
 ) -> None:
+    """An issue naming no task concerns the whole run, so all its trials come."""
     _, _, runs = await seed_comparison_evidence(session)
     group = runs[0]
     trials = await _trials(session, group)
@@ -219,6 +223,7 @@ async def test_a_jobs_report_brings_every_job_it_read_so_task_qa_can_open_it(
     session,
     qa,  # noqa: F811
 ) -> None:
+    """Task QA opens a jobs report only with every job it read in the selection."""
     _, _, runs = await seed_comparison_evidence(session)
     group = runs[0]
     trials = await _trials(session, group)
@@ -247,6 +252,7 @@ async def test_an_issue_of_another_benchmark_starts_nothing(
     session,
     qa,  # noqa: F811
 ) -> None:
+    """The route is keyed by benchmark, so a mismatched pair reads as not found."""
     _, _, runs = await seed_comparison_evidence(session)
     group = runs[0]
     analysis = await _report(session, group, await _trials(session, group))
@@ -265,6 +271,7 @@ async def test_a_conversation_loses_the_link_to_an_issue_gone_from_its_benchmark
     session,
     qa,  # noqa: F811
 ) -> None:
+    """A deleted issue clears the link instead of refusing the conversation."""
     _, _, runs = await seed_comparison_evidence(session)
     group = runs[0]
     trials = await _trials(session, group)

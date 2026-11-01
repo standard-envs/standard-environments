@@ -64,6 +64,16 @@ it("gives one run's verdict one line, with every measure's numbers on hover", as
   expect(screen.queryByText("Cost: No detectable change")).not.toBeInTheDocument();
 });
 
+it("asks once for the sibling rows of one comparison", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json([wire()])));
+  render(withClient(<>
+    <ComparisonVerdicts groupIds={["g1"]} comparisonId="c1" only="g1" />
+    <ComparisonVerdicts groupIds={["g2"]} comparisonId="c1" only="g2" />
+  </>));
+  await screen.findByText("Mean reward: Improved");
+  expect(vi.mocked(fetch)).toHaveBeenCalledTimes(1);
+});
+
 it("keeps only the asked run's rows", async () => {
   vi.stubGlobal("fetch", vi.fn(async () => Response.json([wire()])));
   const { container } = render(withClient(<ComparisonVerdicts groupIds={["g1"]} only="g1" />));

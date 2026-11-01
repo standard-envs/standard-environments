@@ -29,7 +29,7 @@ from ge_api.db.tables import (
 from ge_api.schemas import ComparisonOriginRequest
 from ge_api.services.analyses import analysis_facts
 from ge_api.services.analyze_statistics import holm, pair
-from ge_api.services.improvement_issues import readable_issue_ids
+from ge_api.services.improvement_issues import readable_issue_on
 from ge_api.services.metric_registry import (
     PASS_MEASURE,
     REWARD_MEASURE,
@@ -88,18 +88,17 @@ def _measure_rows(
     """Each sibling of *groups* against the first on one measure, Holm-adjusted."""
     baseline, *siblings = groups
     keyed = {str(group): means.get(group, {}) for group in groups}
-    paired = {group: pair(str(group), str(baseline), keyed) for group in siblings}
-    judged = [group for group in siblings if paired[group] is not None]
+    paired = {
+        group: row
+        for group in siblings
+        if (row := pair(str(group), str(baseline), keyed)) is not None
+    }
     adjusted = dict(
-        zip(
-            judged,
-            holm([paired[group]["p_t"] for group in judged]),  # type: ignore[index]
-            strict=True,
-        )
+        zip(paired, holm([row["p_t"] for row in paired.values()]), strict=True)
     )
     rows = []
     for group in siblings:
-        row = paired[group]
+        row = paired.get(group)
         if row is None:
             shared = set(keyed[str(group)]) & set(keyed[str(baseline)])
             rows.append(_no_numbers(measure.key, group, baseline, len(shared)))
@@ -238,22 +237,17 @@ async def _readable_origin(
     analysis = (
         await session.get(Analysis, origin.analysis_id) if origin.analysis_id else None
     )
-    issue = (
-        await session.get(ImprovementIssue, origin.issue_id)
-        if origin.issue_id
-        else None
-    )
     reads_analysis = (
         analysis is not None
         and analysis.analysis_id
         in (await analysis_facts(session, [analysis], principal)).readable
     )
-    reads_issue = (
-        issue is not None
-        and issue.custom_benchmark_id == group.custom_benchmark_id
-        and issue.dataset_id == group.dataset_id
-        and issue.issue_id
-        in await readable_issue_ids(session, principal, [issue.issue_id])
+    reads_issue = origin.issue_id is not None and await readable_issue_on(
+        session,
+        principal,
+        origin.issue_id,
+        custom_benchmark_id=group.custom_benchmark_id,
+        dataset_id=group.dataset_id,
     )
     return (
         origin.analysis_id if reads_analysis else None,
@@ -294,10 +288,14 @@ async def record_origin(
 
 
 async def _move_issue(
-    session: AsyncSession, comparison_id: UUID, rows: Sequence[Mapping[str, Any]]
+    session: AsyncSession,
+    comparison_id: UUID,
+    rows: Sequence[Mapping[str, Any]],
+    scored: int,
 ) -> None:
     """Move the issue the comparison set out to fix on its mean reward: any sibling
-    that did not gain keeps it open, as the analyst's "still there" does."""
+    that did not gain keeps it open, as the analyst's "still there" does. A sibling
+    short of the baseline's *scored* tasks says nothing: those may hide a loss."""
     issue_id = await session.scalar(
         sa.select(ComparisonOrigin.issue_id).where(
             ComparisonOrigin.comparison_id == comparison_id
@@ -308,6 +306,7 @@ async def _move_issue(
         for row in rows
         if row["measure"] == REWARD_MEASURE.key
         and row["verdict"] is not MeasuredVerdict.TOO_FEW
+        and row["tasks"] >= scored
     }
     if issue_id is None or not said:
         return
@@ -324,7 +323,8 @@ async def measure_comparison(session: AsyncSession, comparison_id: UUID) -> bool
     groups = await _siblings(session, comparison_id)
     if len(groups) < 2 or await unsettled(session, groups):
         return False
-    rows = verdict_rows(groups, _means(await _trial_values(session, groups)))
+    means = _means(await _trial_values(session, groups))
+    rows = verdict_rows(groups, means)
     statement = insert(ComparisonVerdict).values(
         [{**row, "comparison_id": comparison_id} for row in rows]
     )
@@ -343,7 +343,8 @@ async def measure_comparison(session: AsyncSession, comparison_id: UUID) -> bool
             | {"computed_at": sa.func.now()},
         )
     )
-    await _move_issue(session, comparison_id, rows)
+    baseline_tasks = means.get(REWARD_MEASURE.key, {}).get(groups[0], {})
+    await _move_issue(session, comparison_id, rows, len(baseline_tasks))
     return True
 
 
@@ -379,7 +380,8 @@ async def follow_comparisons(session: AsyncSession, job_ids: Collection[UUID]) -
     if not job_ids:
         return
     try:
-        comparisons = await _comparisons_of(session, job_ids)
+        async with session.begin_nested():
+            comparisons = await _comparisons_of(session, job_ids)
     except Exception as exc:
         logger.warning(
             "comparisons of %d jobs failed type=%s", len(job_ids), type(exc).__name__
@@ -406,6 +408,9 @@ async def follow_comparisons(session: AsyncSession, job_ids: Collection[UUID]) -
 async def reconcile_comparisons(session: AsyncSession) -> int:
     """Measure every comparison with no verdict yet, as part of the campaign sweep, one
     commit each; a running one stays unmeasured. Returns how many it wrote."""
+    # Review note: no per-sweep limit, on purpose. Production held 2 comparisons on
+    # 2026-11-01, the slower read 317 ms, and each is measured once; a running one
+    # costs one `unsettled` read a sweep. Add a limit only if a sweep is measured slow.
     missing = await session.scalars(
         sa.select(RunGroup.comparison_id)
         .where(

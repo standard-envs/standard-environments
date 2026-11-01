@@ -274,7 +274,11 @@ def _measured_clause(row: dict[str, Any]) -> str:
 def measured_note(item: dict[str, Any]) -> str:
     """The app's measured verdicts on a staged entry as one sentence, or nothing when it has none."""
     rows = [row for row in item.get("measured") or [] if isinstance(row, dict)]
-    return f" Measured by the app: {'; '.join(map(_measured_clause, rows))}." if rows else ""
+    several = len({row.get("group_id") for row in rows}) > 1
+    clauses = [
+        _measured_clause(row) + (f" (run {one_line(row.get('group_id'))[:8]})" if several else "") for row in rows
+    ]
+    return f" Measured by the app: {'; '.join(clauses)}." if clauses else ""
 
 
 def measured_comparisons(out: Path) -> str:

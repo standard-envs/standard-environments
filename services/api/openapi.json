@@ -5165,6 +5165,174 @@
         "title": "CommentIn",
         "type": "object"
       },
+      "ComparisonOriginRequest": {
+        "additionalProperties": false,
+        "description": "What a comparison sets out to test: the report its launch came from, and the\nissue its measured verdict moves.",
+        "properties": {
+          "analysis_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Analysis Id"
+          },
+          "issue_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Issue Id"
+          }
+        },
+        "title": "ComparisonOriginRequest",
+        "type": "object"
+      },
+      "ComparisonVerdictRead": {
+        "description": "One sibling's measured verdict on one measure, against the comparison's first\ngroup; a too-few-tasks row carries no numbers.",
+        "properties": {
+          "baseline_group_id": {
+            "format": "uuid",
+            "title": "Baseline Group Id",
+            "type": "string"
+          },
+          "ci_high": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ci High"
+          },
+          "ci_low": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ci Low"
+          },
+          "comparison_id": {
+            "format": "uuid",
+            "title": "Comparison Id",
+            "type": "string"
+          },
+          "computed_at": {
+            "format": "date-time",
+            "title": "Computed At",
+            "type": "string"
+          },
+          "delta": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delta"
+          },
+          "group_id": {
+            "format": "uuid",
+            "title": "Group Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "losses": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Losses"
+          },
+          "mde": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mde"
+          },
+          "measure": {
+            "title": "Measure",
+            "type": "string"
+          },
+          "p_holm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P Holm"
+          },
+          "tasks": {
+            "title": "Tasks",
+            "type": "integer"
+          },
+          "verdict": {
+            "$ref": "#/components/schemas/MeasuredVerdict"
+          },
+          "wins": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Wins"
+          }
+        },
+        "required": [
+          "comparison_id",
+          "group_id",
+          "baseline_group_id",
+          "measure",
+          "label",
+          "verdict",
+          "tasks",
+          "delta",
+          "ci_low",
+          "ci_high",
+          "mde",
+          "wins",
+          "losses",
+          "p_holm",
+          "computed_at"
+        ],
+        "title": "ComparisonVerdictRead",
+        "type": "object"
+      },
       "CompletedRoundMemberRead": {
         "description": "One trial counted in a completed round, with the job and run group it ran in.",
         "properties": {
@@ -13401,6 +13569,13 @@
             "title": "May Dismiss",
             "type": "boolean"
           },
+          "measured": {
+            "items": {
+              "$ref": "#/components/schemas/ComparisonVerdictRead"
+            },
+            "title": "Measured",
+            "type": "array"
+          },
           "origin_analysis_id": {
             "format": "uuid",
             "title": "Origin Analysis Id",
@@ -15723,6 +15898,17 @@
         ],
         "title": "MeasuredHintCurve",
         "type": "object"
+      },
+      "MeasuredVerdict": {
+        "description": "What a comparison's scores say about a change, with no model in the loop.",
+        "enum": [
+          "improved",
+          "regressed",
+          "no_change",
+          "too_few"
+        ],
+        "title": "MeasuredVerdict",
+        "type": "string"
       },
       "MemberIn": {
         "description": "A reviewer added to the open round, with the version the Worker kept for them.",
@@ -18667,6 +18853,18 @@
               }
             ],
             "title": "Edited Overlay Id"
+          },
+          "origin_issue_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Origin Issue Id"
           }
         },
         "title": "PromptOverlaysRead",
@@ -19226,6 +19424,18 @@
             "title": "Group Ids",
             "type": "array"
           },
+          "issue_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Issue Id"
+          },
           "job_ids": {
             "items": {
               "format": "uuid",
@@ -19631,6 +19841,30 @@
           "value"
         ],
         "title": "QaFeedback",
+        "type": "object"
+      },
+      "QaIssueStart": {
+        "additionalProperties": false,
+        "description": "A conversation's start from one issue: its evidence and what to ask for.",
+        "properties": {
+          "context": {
+            "$ref": "#/components/schemas/QaContext"
+          },
+          "objective": {
+            "title": "Objective",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "context",
+          "title",
+          "objective"
+        ],
+        "title": "QaIssueStart",
         "type": "object"
       },
       "QaMessage": {
@@ -22287,6 +22521,16 @@
             "minLength": 1,
             "title": "Idempotency Key",
             "type": "string"
+          },
+          "origin": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ComparisonOriginRequest"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "qa_proposal_id": {
             "anyOf": [
@@ -45119,6 +45363,54 @@
         ]
       }
     },
+    "/run-groups/{group_id}/verdicts": {
+      "get": {
+        "description": "Each sibling against the comparison's first group; none until all jobs are done.",
+        "operationId": "getRunGroupVerdicts",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "group_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Group Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ComparisonVerdictRead"
+                  },
+                  "title": "Response Getrungroupverdicts",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read the measured verdicts of the comparison a run group sits in",
+        "tags": [
+          "run-groups"
+        ]
+      }
+    },
     "/runs": {
       "get": {
         "description": "Runs you may see, filtered and sorted server-side.\n\n**Who is in the page.** Your own runs at any status -- an errored run is a\nrow carrying its `last_error`, which is the whole point -- plus the runs of\ntasks that are themselves public (`benchmark`, or `listed` and accepted). A\nrun inherits its task's audience and has none of its own: a successful run\nof an unpublished task someone is still testing stays theirs.\n\n**What a row says.** Everything about the run, including the error text and\nthe spend, on a stranger's row as much as on yours: the ruling is that a\n*visible* run row is fully public. The two rulings meet here -- the first\nnarrows which rows are visible, the second says a visible one holds nothing\nback except the fields that describe the machine rather than the run\n(`external_ref` and the `env` selectors). No row at any level carries the\n`harbor_job_config` bundle path.\n\n**Filtering, searching, and sorting are the server's job**, not a client's\nover a page it already has: filtering after pagination filters one page and\nreports a total for another, so the table says \"1-12 of 340\" over three\nmatching rows. That is why `q` exists as a parameter rather than as a\n`.filter()` in the browser.\n\n`status` repeats (`?status=failed&status=cancelled`) because \"everything\nthat did not work\" is one question, not two requests. `submitted_by`\nnarrows and never widens -- it is the \"only mine\" checkbox, and pointing it\nat another user shows only their runs you could already see. `q` is a\ncase-insensitive substring over task org/name/title and the agent/model\nmatrix; `?agent=` remains the exact structural filter when precision\nmatters (see `services.runs.text_search`).\n\nGate and image jobs share `job_submissions` and are never listed: the kind\nfilter is applied here rather than offered, because a runs table showing\nthe platform's own bookkeeping is a bug with a query parameter for a cause.",
@@ -48310,6 +48602,60 @@
           }
         },
         "summary": "Benchmark Evidence Choices",
+        "tags": [
+          "task-qa"
+        ]
+      }
+    },
+    "/task-qa/benchmarks/{benchmark_id}/issues/{issue_id}/start": {
+      "get": {
+        "description": "The evidence and objective a refinement of this issue starts from.",
+        "operationId": "startFromIssue",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "benchmark_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Benchmark Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "issue_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Issue Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QaIssueStart"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Start From Issue",
         "tags": [
           "task-qa"
         ]

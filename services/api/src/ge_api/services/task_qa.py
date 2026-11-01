@@ -404,14 +404,12 @@ async def _readable_issue(
     named = context.get("issue_id")
     if named is None:
         return None
-    from ge_api.db.tables import ImprovementIssue
-    from ge_api.services.improvement_issues import readable_issue_ids
+    from ge_api.services.improvement_issues import readable_issue_on
 
-    issue = await db.get(ImprovementIssue, UUID(named))
-    if issue is None or issue.custom_benchmark_id != benchmark_id:
-        return None
-    readable = await readable_issue_ids(db, principal, [issue.issue_id])
-    return named if issue.issue_id in readable else None
+    readable = await readable_issue_on(
+        db, principal, UUID(named), custom_benchmark_id=benchmark_id
+    )
+    return named if readable else None
 
 
 async def authorize_context(
