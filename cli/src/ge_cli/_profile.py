@@ -3,7 +3,8 @@
 The governing constraint is that a ge task must remain runnable by plain
 `harbor run`. So the profile is never a different format: it is an `[ge]` table
 that vanilla Harbor ignores, plus optional sidecar files it never reads. This
-module writes and validates that table and nothing else.
+module writes and validates that table, and reading a task also checks any
+human review metadata through the shared ge-core resolver.
 
 Reading uses the stdlib ``tomllib``. Writing appends text rather than
 round-tripping through a TOML writer, because a round-trip would reformat the
