@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import hashlib
 import json
-from contextlib import AbstractAsyncContextManager, nullcontext
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
@@ -19,7 +20,6 @@ from ge_api.db.tables import (
     RunGroupTask,
     Task,
     Trial,
-    User,
 )
 from ge_api.db.tables.custom_benchmarks import CustomBenchmark
 from ge_api.db.tables.human_reviews import (
@@ -30,15 +30,14 @@ from ge_api.db.tables.run_groups import (
     RunGroupAttemptCurrentExecution,
     RunGroupAttemptExecution,
     RunGroupAttemptSlot,
+    RunGroupReviewEvent,
 )
 from ge_api.services.benchmark_access import benchmark_grant
 from ge_api.services.run_groups import can_see_run_group
-from ge_api.services.visibility import visible_to, visible_trial_ids
+from ge_api.services.visibility import trial_visible_to, visible_to
 from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
-from ge_core.ports.secrets import SecretStore
 
-MAX_REVIEW_CANDIDATES = 32
 PRESENTATION_POLICY = "ge-blind-html-v1"
 _TERMINAL = {RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED}
 
@@ -63,90 +62,6 @@ class HumanReviewConflict(ValueError):
 
 class HumanReviewReadOnly(PermissionError):
     """A View recipient may inspect but cannot record a personal outcome."""
-
-
-def _display_policy() -> dict[str, str]:
-    """Name the renderer and scrubber that jointly define served display bytes."""
-    from ge_api.services.human_review_artifacts import (
-        POLICY_VERSION,
-        scrub_policy_version,
-    )
-
-    return {"renderer": POLICY_VERSION, "scrub": scrub_policy_version()}
-
-
-def renderer_policy_version() -> str:
-    """Address both policies so scrubber changes also create a new collection."""
-    return _digest(_display_policy())
-
-
-def _current_collections(
-    group_id: UUID | None = None, task_id: UUID | None = None
-) -> Any:
-    """Select one latest code-compatible display per task without credential reads."""
-    policy = renderer_policy_version()
-    query = sa.select(
-        HumanReviewCollection.collection_id,
-        HumanReviewCollection.group_id,
-        HumanReviewCollection.task_id,
-        sa.func.row_number()
-        .over(
-            partition_by=(
-                HumanReviewCollection.group_id,
-                HumanReviewCollection.task_id,
-            ),
-            order_by=(
-                HumanReviewCollection.created_at.desc(),
-                HumanReviewCollection.collection_id.desc(),
-            ),
-        )
-        .label("position"),
-    ).where(
-        sa.or_(
-            HumanReviewCollection.renderer_policy_version == policy,
-            HumanReviewCollection.renderer_policy_version.startswith(
-                policy + ":context:"
-            ),
-        ),
-    )
-    if group_id is not None:
-        query = query.where(HumanReviewCollection.group_id == group_id)
-    if task_id is not None:
-        query = query.where(HumanReviewCollection.task_id == task_id)
-    ranked = query.subquery()
-    return (
-        sa.select(ranked.c.collection_id, ranked.c.group_id, ranked.c.task_id)
-        .where(ranked.c.position == 1)
-        .subquery()
-    )
-
-
-def _effective_policy_version(
-    parent_id: UUID | None,
-    samples: list[HumanReviewSample],
-    contexts: dict[UUID, Any],
-) -> str:
-    """Address a context revision by its parent and stable frozen execution inputs."""
-    bindings = sorted(
-        (
-            {
-                "trial_id": str(sample.trial_id),
-                "job_id": str(sample.job_id),
-                "context": contexts[sample.sample_id].binding(),
-            }
-            for sample in samples
-        ),
-        key=lambda item: (item["trial_id"], item["job_id"]),
-    )
-    revision = _digest(
-        {"parent_id": str(parent_id) if parent_id else None, "bindings": bindings}
-    )
-    return renderer_policy_version() + ":context:" + revision.removeprefix("sha256:")
-
-
-def _matches_display_policy(renderer: str | None, scrubber: str | None) -> bool:
-    """Refuse cached bytes prepared under either obsolete display policy."""
-    return _display_policy() == {"renderer": renderer, "scrub": scrubber}
 
 
 def _digest(value: Any) -> str:
@@ -179,20 +94,17 @@ async def _authorize(
     lock: bool = False,
     write: bool = False,
 ) -> tuple[RunGroup, bool]:
-    """Serialize benchmark/task revocation before group and presentation row locks."""
+    """Resolve group, benchmark and task access; *lock* serializes commands on the group."""
     group = await session.get(RunGroup, group_id)
     if group is None:
         raise HumanReviewNotFound("no human review group")
     can_write = group.submitted_by == principal.user_id
     if group.custom_benchmark_id is not None:
-        statement = sa.select(CustomBenchmark).where(
-            CustomBenchmark.benchmark_id == group.custom_benchmark_id
-        )
-        if lock:
-            statement = statement.with_for_update().execution_options(
-                populate_existing=True
+        benchmark = await session.scalar(
+            sa.select(CustomBenchmark).where(
+                CustomBenchmark.benchmark_id == group.custom_benchmark_id
             )
-        benchmark = await session.scalar(statement)
+        )
         grant = await session.scalar(
             sa.select(benchmark_grant(principal, group.custom_benchmark_id))
         )
@@ -218,10 +130,6 @@ async def _authorize(
     )
     if task_id is not None:
         task_query = task_query.where(Task.task_id == task_id)
-    if lock:
-        task_query = task_query.with_for_update(of=Task, read=True).execution_options(
-            populate_existing=True
-        )
     tasks = list(await session.scalars(task_query))
     if not tasks or not await can_see_run_group(session, group, principal):
         raise HumanReviewNotFound("no human review group")
@@ -235,6 +143,10 @@ async def _authorize(
     )
     if len(visible) != len(tasks):
         raise HumanReviewNotFound("no human review task")
+    if write and not can_write:
+        raise HumanReviewReadOnly(
+            "benchmark Edit access is required to record your review"
+        )
     if lock:
         group = await session.scalar(
             sa.select(RunGroup)
@@ -244,196 +156,52 @@ async def _authorize(
         )
         if group is None:
             raise HumanReviewNotFound("no human review group")
-    if write and not can_write:
-        raise HumanReviewReadOnly(
-            "benchmark Edit access is required to record your review"
-        )
     return group, can_write
 
 
+async def _touch_review_events(session: AsyncSession, group_id: UUID) -> None:
+    """Tell open review pages this group moved; the next read stays authoritative."""
+    statement = insert(RunGroupReviewEvent).values(group_id=group_id, revision=1)
+    await session.execute(
+        statement.on_conflict_do_update(
+            index_elements=[RunGroupReviewEvent.group_id],
+            set_={"revision": RunGroupReviewEvent.revision + 1},
+        )
+    )
+
+
+async def _visible_trial_ids(
+    session: AsyncSession, principal: Principal, trial_ids: Iterable[UUID]
+) -> set[UUID]:
+    """Read which of *trial_ids* the caller may currently see, in one query."""
+    return set(
+        await session.scalars(
+            sa.select(Trial.trial_id).where(
+                Trial.trial_id.in_(set(trial_ids)), trial_visible_to(principal)
+            )
+        )
+    )
+
+
 async def _samples_allowed(
-    session: AsyncSession,
-    principal: Principal,
-    samples: list[HumanReviewSample],
-    *,
-    lock: bool = False,
+    session: AsyncSession, principal: Principal, samples: list[HumanReviewSample]
 ) -> None:
     """Require the intersection of every frozen sample's current evidence grants."""
     ids = {sample.trial_id for sample in samples}
-    if not ids:
-        return
-    if lock:
-        await session.execute(
-            sa.select(JobSubmission.job_id)
-            .where(JobSubmission.job_id.in_({sample.job_id for sample in samples}))
-            .order_by(JobSubmission.job_id)
-            .with_for_update(read=True)
-        )
-        await session.execute(
-            sa.select(Trial.trial_id)
-            .where(Trial.trial_id.in_(ids))
-            .order_by(Trial.trial_id)
-            .with_for_update(read=True)
-        )
-    allowed = await visible_trial_ids(session, principal, ids)
-    if allowed != ids:
+    if ids and await _visible_trial_ids(session, principal, ids) != ids:
         raise HumanReviewNotFound("review evidence is unavailable")
 
 
-async def _sample_scrub_contexts(
-    session: AsyncSession,
-    secrets: SecretStore | None,
-    samples: list[HumanReviewSample],
-    *,
-    principal: Principal,
-    prepared: dict[UUID, Any] | None = None,
-    require_binding: bool = True,
-) -> dict[UUID, Any]:
-    """Recertify every frozen sample before exposing cached evidence or identity."""
-    from ge_api.services.human_review_contract import ReviewArtifactError
-    from ge_api.services.human_review_credentials import (
-        ReviewScrubContext,
-        load_review_scrub_context,
-        review_scrub_reservation,
-        validate_review_scrub_context,
-    )
-
-    reservation: AbstractAsyncContextManager[None] = nullcontext()
-    if prepared is None and samples:
-        reservation = review_scrub_reservation(session, principal)
-    try:
-        async with reservation:
-            contexts = {}
-            for sample in samples:
-                try:
-                    context: ReviewScrubContext | None
-                    if prepared is None:
-                        if require_binding:
-                            context = await validate_review_scrub_context(
-                                session,
-                                secrets,
-                                sample.job_id,
-                                sample.trial_id,
-                                sample.evidence.get("scrub_context"),
-                                principal=principal,
-                            )
-                        else:
-                            context = await load_review_scrub_context(
-                                session,
-                                secrets,
-                                sample.job_id,
-                                trial_id=sample.trial_id,
-                                principal=principal,
-                            )
-                    else:
-                        context = prepared.get(sample.sample_id)
-                        if context is None:
-                            context = next(
-                                (
-                                    value
-                                    for value in prepared.values()
-                                    if value.matches_trial(
-                                        sample.trial_id, sample.job_id
-                                    )
-                                ),
-                                None,
-                            )
-                        if (
-                            context is None
-                            or not context.matches_trial(sample.trial_id, sample.job_id)
-                            or context.binding() != sample.evidence.get("scrub_context")
-                        ):
-                            raise HumanReviewConflict(
-                                "review credential binding changed"
-                            )
-                    contexts[sample.sample_id] = context
-                except ReviewArtifactError as exc:
-                    raise HumanReviewConflict(str(exc)) from None
-            return contexts
-
-    except ReviewArtifactError as exc:
-        raise HumanReviewConflict(str(exc)) from None
-
-
-async def _check_scrub_revisions(
-    session: AsyncSession,
-    samples: list[HumanReviewSample],
-    contexts: dict[UUID, Any],
-) -> None:
-    """Check certificates under final authorization locks using metadata only."""
-    from ge_api.services.human_review_contract import ReviewArtifactError
-    from ge_api.services.human_review_credentials import validate_review_scrub_revision
-
-    jobs = {
-        item.job_id
-        for context in contexts.values()
-        for item in context.contributors or (context,)
-    }
-    if jobs:
-        await session.execute(
-            sa.select(JobSubmission.job_id)
-            .where(JobSubmission.job_id.in_(jobs))
-            .order_by(JobSubmission.job_id)
-            .with_for_update(read=True)
-        )
-    owners = {
-        item.owner_id
-        for context in contexts.values()
-        for item in context.contributors or (context,)
-        if item.owner_id is not None
-    }
-    if owners:
-        await session.execute(
-            sa.select(User.user_id)
-            .where(User.user_id.in_(owners))
-            .order_by(User.user_id)
-            .with_for_update(read=True)
-        )
-    for sample in samples:
-        try:
-            await validate_review_scrub_revision(
-                session, contexts[sample.sample_id], sample.trial_id
-            )
-        except ReviewArtifactError as exc:
-            raise HumanReviewConflict(str(exc)) from None
-
-
 async def _collection(
-    session: AsyncSession,
-    group_id: UUID,
-    task_id: UUID,
-    *,
-    collection_id: UUID | None = None,
-    policy_version: str | None = None,
+    session: AsyncSession, group_id: UUID, task_id: UUID
 ) -> HumanReviewCollection | None:
-    """Find the frozen review child without introducing a second group hierarchy."""
-    query = sa.select(HumanReviewCollection).where(
-        HumanReviewCollection.group_id == group_id,
-        HumanReviewCollection.task_id == task_id,
+    """Find the one frozen review child without a second group hierarchy."""
+    return await session.scalar(
+        sa.select(HumanReviewCollection).where(
+            HumanReviewCollection.group_id == group_id,
+            HumanReviewCollection.task_id == task_id,
+        )
     )
-    if collection_id is not None:
-        query = query.where(HumanReviewCollection.collection_id == collection_id)
-    elif policy_version is not None:
-        query = query.where(
-            HumanReviewCollection.renderer_policy_version == policy_version
-        )
-    else:
-        current = _current_collections(group_id, task_id)
-        query = query.where(
-            HumanReviewCollection.collection_id.in_(sa.select(current.c.collection_id))
-        )
-    return await session.scalar(query)
-
-
-async def _require_current_collection(
-    session: AsyncSession, group_id: UUID, task_id: UUID, collection_id: UUID
-) -> None:
-    """Reject a handle superseded before the final authorized operation."""
-    current = await _collection(session, group_id, task_id)
-    if current is None or current.collection_id != collection_id:
-        raise HumanReviewConflict(
-            "this saved display is obsolete; prepare the current review"
-        )
 
 
 async def _samples(
@@ -525,10 +293,8 @@ async def _inventory(
     )
     if task is None or task.review_snapshot is None:
         raise HumanReviewConflict("this launch has no captured human-review contract")
-    if group.n_attempts != 1 or not 1 <= group.target_count <= MAX_REVIEW_CANDIDATES:
-        raise HumanReviewConflict(
-            "human review requires one attempt and 1 to 32 configurations"
-        )
+    if group.n_attempts != 1:
+        raise HumanReviewConflict("human review requires one attempt per model")
     rows = await _inventory_rows(session, group, task_id)
     trials = list(
         await session.scalars(

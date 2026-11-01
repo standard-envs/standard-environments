@@ -18,7 +18,7 @@ class HumanReviewCollection(Base):
 
     __tablename__ = "human_review_collections"
     __table_args__ = (
-        sa.UniqueConstraint("group_id", "task_id", "renderer_policy_version"),
+        sa.UniqueConstraint("group_id", "task_id"),
         sa.ForeignKeyConstraint(
             ["group_id", "task_id"],
             ["run_group_tasks.group_id", "run_group_tasks.task_id"],
@@ -27,7 +27,7 @@ class HumanReviewCollection(Base):
         digest_check("task_digest"),
         digest_check("contract_digest"),
         digest_check("membership_digest"),
-        sa.CheckConstraint("intended_count BETWEEN 1 AND 32", name="intended_bounded"),
+        sa.CheckConstraint("intended_count >= 1", name="intended_positive"),
         sa.CheckConstraint(
             "state IN ('collecting_runs', 'waiting_for_artifacts', "
             "'insufficient_eligible_outputs', 'ready')",
@@ -55,13 +55,16 @@ class HumanReviewCollection(Base):
 
 
 class HumanReviewSample(Base):
-    """One frozen eligible slot and its digest-addressed prepared display."""
+    """One frozen eligible slot and the CAS objects holding its prepared display."""
 
     __tablename__ = "human_review_samples"
     __table_args__ = (
         sa.UniqueConstraint("collection_id", "slot_id"),
         sa.UniqueConstraint("collection_id", "sample_id"),
         digest_check("prepared_digest"),
+        digest_check("original_digest"),
+        digest_check("revised_digest"),
+        digest_check("redline_digest"),
         digest_check("configuration_digest"),
         sa.CheckConstraint("prepared_size > 0", name="prepared_size_positive"),
     )
@@ -80,6 +83,12 @@ class HumanReviewSample(Base):
     configuration: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
     prepared_digest: Mapped[str] = mapped_column(sa.Text, nullable=False)
     prepared_size: Mapped[int] = mapped_column(sa.BigInteger, nullable=False)
+    original_digest: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    original_size: Mapped[int] = mapped_column(sa.BigInteger, nullable=False)
+    revised_digest: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    revised_size: Mapped[int] = mapped_column(sa.BigInteger, nullable=False)
+    redline_digest: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    redline_size: Mapped[int] = mapped_column(sa.BigInteger, nullable=False)
     evidence: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
     created_at: Mapped[datetime] = created_at()
 
@@ -149,10 +158,6 @@ class HumanReviewDecision(Base):
         sa.UniqueConstraint("presentation_id", "idempotency_key"),
         digest_check("request_digest"),
         sa.CheckConstraint("revision > 0", name="revision_positive"),
-        sa.CheckConstraint("length(notes) <= 16000", name="notes_bounded"),
-        sa.CheckConstraint(
-            "cardinality(selected_candidate_ids) <= 32", name="selection_bounded"
-        ),
         sa.CheckConstraint(
             "length(btrim(idempotency_key)) BETWEEN 1 AND 128", name="key_bounded"
         ),
@@ -178,38 +183,3 @@ class HumanReviewDecision(Base):
     idempotency_key: Mapped[str] = mapped_column(sa.Text, nullable=False)
     request_digest: Mapped[str] = mapped_column(sa.Text, nullable=False)
     created_at: Mapped[datetime] = created_at()
-
-
-class HumanReviewPreparation(Base):
-    """One active cohort reservation held by a live dedicated database connection."""
-
-    __tablename__ = "human_review_preparations"
-    __table_args__ = (
-        sa.Index("ix_human_review_preparations_principal_id", "principal_id"),
-    )
-
-    group_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
-    task_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
-    policy_version: Mapped[str] = mapped_column(sa.Text, primary_key=True)
-    principal_id: Mapped[str] = mapped_column(sa.Text, nullable=False)
-    token: Mapped[UUID] = mapped_column(sa.Uuid, nullable=False)
-    backend_pid: Mapped[int] = mapped_column(sa.Integer, nullable=False)
-    backend_started_at: Mapped[datetime] = mapped_column(
-        sa.DateTime(timezone=True), nullable=False
-    )
-
-
-class HumanReviewReadReservation(Base):
-    """One logical document read owned by a live backend independently of its group."""
-
-    __tablename__ = "human_review_read_reservations"
-    __table_args__ = (
-        sa.Index("ix_human_review_read_reservations_principal_id", "principal_id"),
-    )
-
-    token: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
-    principal_id: Mapped[str] = mapped_column(sa.Text, nullable=False)
-    backend_pid: Mapped[int] = mapped_column(sa.Integer, nullable=False)
-    backend_started_at: Mapped[datetime] = mapped_column(
-        sa.DateTime(timezone=True), nullable=False
-    )

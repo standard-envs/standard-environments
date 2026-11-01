@@ -179,7 +179,7 @@ class RunGroup(Base):
 
 
 class RunGroupReviewEvent(Base):
-    """A precreated invalidation token that never locks execution membership rows."""
+    """A change counter open review pages watch; the first bump creates its row."""
 
     __tablename__ = "run_group_review_events"
     group_id: Mapped[UUID] = mapped_column(

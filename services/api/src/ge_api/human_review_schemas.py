@@ -6,40 +6,7 @@ from datetime import datetime
 from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
-
-
-def public_review_evidence(evidence: dict[str, Any]) -> dict[str, Any]:
-    """Copy public provenance fields without server-private credential certificates."""
-    public = {
-        name: evidence[name]
-        for name in (
-            "policy_version",
-            "scrub_version",
-            "boundary",
-            "boundary_evidence",
-            "baseline_sha256",
-            "document_sha256",
-            "files",
-            "notices",
-        )
-        if name in evidence
-    }
-    if "files" in public:
-        public["files"] = {
-            path: {
-                name: metadata[name]
-                for name in (
-                    "raw_sha256",
-                    "scrubbed_sha256",
-                    "display_sha256",
-                    "raw_bytes",
-                )
-                if name in metadata
-            }
-            for path, metadata in public["files"].items()
-        }
-    return public
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class HumanReviewSave(BaseModel):
@@ -50,10 +17,8 @@ class HumanReviewSave(BaseModel):
     expected_revision: int = Field(ge=0)
     idempotency_key: str = Field(min_length=1, max_length=128, pattern=r"\S")
     outcome: Literal["favorite", "tie", "none", "skip"]
-    selected_candidate_ids: list[UUID] = Field(default_factory=list, max_length=32)
-    # Pydantic rejects lone surrogates before after-validators run.
-    # Python-decoded JSON regressions cover both free-text fields.
-    notes: str = Field(default="", max_length=16000)
+    selected_candidate_ids: list[UUID] = Field(default_factory=list)
+    notes: str = ""
 
     @model_validator(mode="after")
     def validate_selection(self) -> HumanReviewSave:
@@ -89,16 +54,6 @@ class HumanReviewCandidateRead(BaseModel):
     notices: list[str] = Field(default_factory=list)
     identity: dict[str, Any] | None = None
 
-    @field_validator("identity")
-    @classmethod
-    def project_public_evidence(
-        cls, identity: dict[str, Any] | None
-    ) -> dict[str, Any] | None:
-        """Project public evidence from stored and directly constructed identities."""
-        if identity is None or "evidence" not in identity:
-            return identity
-        return {**identity, "evidence": public_review_evidence(identity["evidence"])}
-
 
 class HumanReviewRead(BaseModel):
     """A caller's presentation or bounded readiness without hidden model mappings."""
@@ -111,9 +66,6 @@ class HumanReviewRead(BaseModel):
     unavailable_count: int
     coverage: list[dict[str, Any]] = Field(default_factory=list)
     collection_id: UUID | None = None
-    renderer_policy_version: str | None = None
-    is_current_policy: bool = True
-    previously_revealed: bool = False
     presentation_id: UUID | None = None
     revision: int = 0
     revealed: bool = False

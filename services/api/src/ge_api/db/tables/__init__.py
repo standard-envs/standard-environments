@@ -148,9 +148,7 @@ from ge_api.db.tables.human_reviews import (
     HumanReviewCandidate,
     HumanReviewCollection,
     HumanReviewDecision,
-    HumanReviewPreparation,
     HumanReviewPresentation,
-    HumanReviewReadReservation,
     HumanReviewSample,
 )
 from ge_api.db.tables.identity import (
@@ -353,9 +351,7 @@ __all__ = [
     "HumanReviewCandidate",
     "HumanReviewCollection",
     "HumanReviewDecision",
-    "HumanReviewPreparation",
     "HumanReviewPresentation",
-    "HumanReviewReadReservation",
     "HumanReviewSample",
     "Identity",
     "IdentityDeletion",

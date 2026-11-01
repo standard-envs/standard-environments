@@ -1,12 +1,8 @@
-"""Shared review refusal, safe member names and byte limits without service cycles."""
+"""Shared review refusal and safe member names without service cycles."""
 
 from pathlib import PurePosixPath
 
 from ge_core.scrubber import scrub
-
-MAX_FILE_BYTES = 16 * 1024 * 1024
-MAX_TOTAL_BYTES = 64 * 1024 * 1024
-MAX_COHORT_BYTES = 128 * 1024 * 1024
 
 
 class ReviewArtifactError(ValueError):

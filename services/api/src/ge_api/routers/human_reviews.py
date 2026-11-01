@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Iterator
-from contextlib import asynccontextmanager, contextmanager
-from pathlib import Path
-from typing import Annotated, Any, Literal
+import asyncio
+from collections.abc import Iterator
+from contextlib import contextmanager
+from typing import Any, BinaryIO, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, HTTPException, Response
+from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.deps import (
@@ -18,14 +19,8 @@ from ge_api.deps import (
     LaneOutputs,
     OriginalArtifactStorage,
     Storage,
-    get_core_settings,
-    get_session,
 )
 from ge_api.human_review_schemas import HumanReviewRead, HumanReviewSave
-from ge_api.services.human_review_delivery import (
-    EncodedReviewJSON,
-    HumanReviewJSONResponse,
-)
 from ge_api.services.human_reviews import (
     HumanReviewConflict,
     HumanReviewNotFound,
@@ -35,18 +30,14 @@ from ge_api.services.human_reviews import (
     prepare_human_review,
     read_group_human_reviews,
     read_human_review,
-    read_human_review_document,
-    read_human_review_history,
+    review_object,
     save_human_review,
 )
-from ge_core.config import Settings
 from ge_core.ports.identity import Principal
-from ge_core.ports.secrets import SecretStore
 from ge_core.ports.storage import ObjectStorage
 
 router = APIRouter(prefix="/run-groups", tags=["human-review"])
-_DocumentSession = Annotated[AsyncSession, Depends(get_session, scope="request")]
-_ReadSettings = Annotated[Settings, Depends(get_core_settings)]
+_READ_BYTES = 64 * 1024
 
 
 @contextmanager
@@ -83,7 +74,14 @@ def _private(response: Response, result: HumanReviewRead | None = None) -> None:
         response.headers["ETag"] = f'"{result.revision}"'
 
 
-def _document_response(
+def _chunks(reader: BinaryIO) -> Iterator[bytes]:
+    """Yield one open object in pieces, closing it when the response ends."""
+    with reader:
+        while chunk := reader.read(_READ_BYTES):
+            yield chunk
+
+
+async def _object_response(
     session: AsyncSession,
     principal: Principal,
     group_id: UUID,
@@ -91,30 +89,27 @@ def _document_response(
     candidate_id: UUID,
     document: str,
     storage: ObjectStorage,
-    data_dir: Path,
-    secrets: SecretStore,
-) -> HumanReviewJSONResponse:
-    """Defer owned work until ASGI execution beneath the full delivery boundary."""
-
-    @asynccontextmanager
-    async def content() -> AsyncIterator[EncodedReviewJSON]:
-        """Translate pre-delivery refusals while retaining the request session."""
-        with _refusals():
-            async with read_human_review_document(
-                session,
-                principal,
-                group_id,
-                task_id,
-                candidate_id,
-                document,
-                storage,
-                data_dir=data_dir,
-                secrets=secrets,
-            ) as encoded:
-                yield encoded
-
-    response = HumanReviewJSONResponse(content)
+    media_type: str,
+) -> StreamingResponse:
+    """Stream one authorized CAS object; `text/plain` keeps HTML off the app origin."""
+    with _refusals():
+        digest, size = await review_object(
+            session, principal, group_id, task_id, candidate_id, document
+        )
+    await session.close()
+    try:
+        reader = await asyncio.to_thread(
+            storage.open_reader, digest, expected_size=size
+        )
+    except FileNotFoundError as exc:
+        raise HTTPException(
+            status_code=404,
+            detail="prepared review evidence is unavailable",
+            headers={"Cache-Control": "private, no-store"},
+        ) from exc
+    response = StreamingResponse(_chunks(reader), media_type=media_type)
     _private(response)
+    response.headers["Content-Security-Policy"] = "sandbox; default-src 'none'"
     return response
 
 
@@ -139,13 +134,10 @@ async def human_review(
     principal: CurrentUser,
     session: DbSession,
     response: Response,
-    services: CoreServices,
 ) -> HumanReviewRead:
     """Read this caller's frozen task presentation without preparing artifacts."""
     with _refusals():
-        result = await read_human_review(
-            session, principal, group_id, task_id, secrets=services.secrets
-        )
+        result = await read_human_review(session, principal, group_id, task_id)
     _private(response, result)
     return result
 
@@ -187,13 +179,10 @@ async def open_review(
     principal: CurrentUser,
     session: DbSession,
     response: Response,
-    services: CoreServices,
 ) -> HumanReviewRead:
     """Open or reuse the caller's one randomly labelled presentation."""
     with _refusals():
-        result = await open_human_review(
-            session, principal, group_id, task_id, secret_store=services.secrets
-        )
+        result = await open_human_review(session, principal, group_id, task_id)
     _private(response, result)
     return result
 
@@ -208,20 +197,17 @@ async def save_review(
     principal: CurrentUser,
     session: DbSession,
     response: Response,
-    services: CoreServices,
 ) -> HumanReviewRead:
     """Save only the authenticated caller's personal categorical revision."""
     with _refusals():
-        result = await save_human_review(
-            session, principal, group_id, task_id, body, secret_store=services.secrets
-        )
+        result = await save_human_review(session, principal, group_id, task_id, body)
     _private(response, result)
     return result
 
 
 @router.get(
     "/{group_id}/human-review/{task_id}/candidates/{candidate_id}/documents/{document}",
-    response_model=dict[str, Any],
+    response_class=StreamingResponse,
 )
 async def review_document(
     group_id: UUID,
@@ -229,13 +215,11 @@ async def review_document(
     candidate_id: UUID,
     document: Literal["original", "revised", "redline"],
     principal: CurrentUser,
-    session: _DocumentSession,
+    session: DbSession,
     storage: Storage,
-    settings: _ReadSettings,
-    services: CoreServices,
-) -> Response:
-    """Return complete safe srcdoc JSON for an opaque-origin sandboxed iframe."""
-    return _document_response(
+) -> StreamingResponse:
+    """Stream one safe document for an opaque-origin sandboxed iframe's srcdoc."""
+    return await _object_response(
         session,
         principal,
         group_id,
@@ -243,68 +227,44 @@ async def review_document(
         candidate_id,
         document,
         storage,
-        settings.data_dir,
-        services.secrets,
+        "text/plain; charset=utf-8",
     )
 
 
 @router.get(
-    "/{group_id}/human-review/{task_id}/reveal",
-    operation_id="revealHumanReview",
-    response_model=dict[str, Any],
+    "/{group_id}/human-review/{task_id}/reveal", operation_id="revealHumanReview"
 )
 @router.get(
-    "/{group_id}/human-review/{task_id}/export",
-    operation_id="exportHumanReview",
-    response_model=dict[str, Any],
+    "/{group_id}/human-review/{task_id}/export", operation_id="exportHumanReview"
 )
 async def reveal_review(
     group_id: UUID,
     task_id: UUID,
     principal: CurrentUser,
-    session: _DocumentSession,
-    settings: _ReadSettings,
-    services: CoreServices,
-    collection_id: UUID | None = None,
-) -> Response:
-    """Reveal/export the caller's history with frozen execution identities."""
-
-    @asynccontextmanager
-    async def content() -> AsyncIterator[EncodedReviewJSON]:
-        """Translate refusals while retaining export and session ownership."""
-        with _refusals():
-            async with export_human_review(
-                session,
-                principal,
-                group_id,
-                task_id,
-                data_dir=settings.data_dir,
-                collection_id=collection_id,
-                secrets=services.secrets,
-            ) as encoded:
-                yield encoded
-
-    response = HumanReviewJSONResponse(content)
+    session: DbSession,
+    response: Response,
+) -> dict[str, Any]:
+    """Reveal/export the caller's decisions with frozen execution identities."""
+    with _refusals():
+        result = await export_human_review(session, principal, group_id, task_id)
     _private(response)
-    return response
+    return result
 
 
 @router.get(
     "/{group_id}/human-review/{task_id}/candidates/{candidate_id}/evidence",
-    response_model=dict[str, Any],
+    response_class=StreamingResponse,
 )
 async def review_evidence(
     group_id: UUID,
     task_id: UUID,
     candidate_id: UUID,
     principal: CurrentUser,
-    session: _DocumentSession,
+    session: DbSession,
     storage: Storage,
-    settings: _ReadSettings,
-    services: CoreServices,
-) -> Response:
-    """Read scrubbed explanations and provenance after a saved outcome."""
-    return _document_response(
+) -> StreamingResponse:
+    """Stream scrubbed explanations and provenance after a saved outcome."""
+    return await _object_response(
         session,
         principal,
         group_id,
@@ -312,21 +272,5 @@ async def review_evidence(
         candidate_id,
         "evidence",
         storage,
-        settings.data_dir,
-        services.secrets,
+        "application/json",
     )
-
-
-@router.get("/{group_id}/human-review/{task_id}/history")
-async def review_history(
-    group_id: UUID,
-    task_id: UUID,
-    principal: CurrentUser,
-    session: DbSession,
-    response: Response,
-) -> dict[str, Any]:
-    """Read this caller's earlier presentations and saved categorical decisions."""
-    with _refusals():
-        result = await read_human_review_history(session, principal, group_id, task_id)
-    _private(response)
-    return result

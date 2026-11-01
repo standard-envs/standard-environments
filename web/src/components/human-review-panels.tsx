@@ -1,10 +1,8 @@
 "use client";
 
-import type { HumanReview, fetchHumanReviewHistory } from "@/data/human-reviews-client";
+import type { HumanReview } from "@/data/human-reviews-client";
 
 export const buttonClass = "rounded border border-border px-3 py-1.5 text-xs disabled:opacity-40";
-
-type ReviewHistory = Awaited<ReturnType<typeof fetchHumanReviewHistory>>;
 
 /** Show execution identities and provenance after a persisted decision. */
 export function RevealedReviewEvidence({ review, evidence, revealing, exporting, onReveal, onExport }: {
@@ -47,23 +45,4 @@ export function RevealedReviewEvidence({ review, evidence, revealing, exporting,
         <pre className="max-h-96 overflow-auto whitespace-pre-wrap break-words">{JSON.stringify(evidence, null, 2)}</pre>
       </details> : null}
   </section>;
-}
-
-/** Show earlier decisions without requesting their obsolete documents. */
-export function EarlierReviewHistory({ showHistory, pending, error, data, exporting, onToggle, onExport }: {
-  showHistory: boolean; pending: boolean; error: Error | null; data: ReviewHistory | undefined;
-  exporting: boolean; onToggle: () => void; onExport: (collectionId: string) => void;
-}) {
-  return <section aria-label="Earlier review history" className="grid gap-2 border-t border-border pt-3">
-      <button type="button" className={`${buttonClass} w-fit`} onClick={() => onToggle()}>{showHistory ? "Hide earlier reviews" : "Earlier reviews"}</button>
-      {showHistory && pending ? <p role="status">Loading earlier reviews…</p> : null}
-      {showHistory && error ? <p role="alert">{error.message}</p> : null}
-      {showHistory && data?.presentations.filter((item) => !item.isCurrentPolicy).map((item) => <div key={item.collectionId} className="grid gap-1 text-xs">
-        <p>{item.decision ? `Saved ${item.decision.outcome} · revision ${item.revision}` : "Opened without a saved decision"} · earlier display version</p>
-        {item.decision?.notes ? <p className="whitespace-pre-wrap">{item.decision.notes}</p> : null}
-        {item.revealed ? <button type="button" className={`${buttonClass} w-fit`} disabled={exporting}
-          onClick={() => onExport(item.collectionId)}>Export earlier review JSON</button> : null}
-      </div>)}
-      {showHistory && data && !data.presentations.some((item) => !item.isCurrentPolicy) ? <p className="text-xs text-muted">No earlier display versions.</p> : null}
-    </section>;
 }

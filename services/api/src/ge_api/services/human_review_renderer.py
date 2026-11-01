@@ -4,28 +4,21 @@ from __future__ import annotations
 
 import base64
 import binascii
-import hashlib
 import html
 import re
-from collections.abc import Iterator
 from difflib import unified_diff
 from html.parser import HTMLParser
 from pathlib import PurePosixPath
 from typing import Protocol
 
-from ge_api.services.human_review_contract import MAX_FILE_BYTES, ReviewArtifactError
-from ge_api.services.human_review_images import raster_dimensions
+from ge_api.services.human_review_contract import ReviewArtifactError
 from ge_core.human_review import ReviewDescriptor
 
 
 class _ReviewEvidence(Protocol):
-    """Expose scrubbed evidence and preparation-local asset accounting to rendering."""
+    """Expose scrubbed evidence to rendering."""
 
     notices: set[str]
-    raster_hashes: set[str]
-    raster_pixels: int
-    image_uses: int
-    image_documents: set[str]
 
     def scrub(self, value: str) -> str:
         """Apply the submitting job's complete canonical credential policy."""
@@ -48,14 +41,7 @@ class _ReviewEvidence(Protocol):
         ...
 
 
-POLICY_VERSION = "html-revision-passive-v6-image-ownership"
-MAX_DISPLAY_BYTES = 64 * 1024 * 1024
-MAX_HTML_NODES = 100_000
-MAX_HTML_DEPTH = 128
-MAX_DIFF_LINES = 40_000
-MAX_RASTER_DIMENSION = 8192
-MAX_RASTER_PIXELS = 16_000_000
-MAX_TOTAL_RASTER_PIXELS = 64_000_000
+POLICY_VERSION = "html-revision-passive-v1"
 CSP = (
     "default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; "
     "img-src data:; font-src 'none'; connect-src 'none'; media-src 'none'; "
@@ -71,50 +57,6 @@ _DOCUMENT_HEAD = (
 )
 _DOCUMENT_BODY = "</head><body>"
 _DOCUMENT_END = "</body></html>"
-_SERIALIZE_CHARS = 8192
-
-
-class _DisplayBudget:
-    """Bound accepted serialized output across one complete prepared display."""
-
-    def __init__(self, maximum: int) -> None:
-        """Keep temporary SVG capacity separate from the shared final-output ledger."""
-        self.remaining = maximum
-
-    def require(self, size: int) -> None:
-        """Refuse an expansion before constructing or accepting its complete result."""
-        if size > self.remaining:
-            raise ReviewArtifactError(
-                "resource_limit", "Review exceeds 64 MiB display limit"
-            )
-
-    def consume(self, size: int) -> None:
-        """Reserve serialized bytes before they enter a retained output fragment."""
-        self.require(size)
-        self.remaining -= size
-
-
-def _utf8_size(value: str) -> int:
-    """Count serialized bytes without allocating a whole second encoded string."""
-    return sum(
-        len(value[offset : offset + _SERIALIZE_CHARS].encode())
-        for offset in range(0, len(value), _SERIALIZE_CHARS)
-    )
-
-
-def _escaped_size(value: str, *, quote: bool = True) -> int:
-    """Count exact HTML-escaped UTF-8 bytes before allocating expanded markup."""
-    size = _utf8_size(value)
-    size += 4 * value.count("&") + 3 * (value.count("<") + value.count(">"))
-    if quote:
-        size += 5 * (value.count('"') + value.count("'"))
-    return size
-
-
-def _escaped_fragments(value: str, *, quote: bool = True) -> Iterator[str]:
-    """Escape bounded slices without changing the original text-event projection."""
-    for offset in range(0, len(value), _SERIALIZE_CHARS):
-        yield html.escape(value[offset : offset + _SERIALIZE_CHARS], quote=quote)
 
 
 def _words(value: str) -> frozenset[str]:
@@ -211,56 +153,28 @@ def _raster_type(payload: bytes) -> str | None:
     return None
 
 
-def _data_image(
-    payload: bytes, evidence: _ReviewEvidence, budget: _DisplayBudget
-) -> str:
+def _data_image(payload: bytes, evidence: _ReviewEvidence) -> str:
     """Encode only a recognized raster whose complete bytes survive credential
     scrubbing."""
     media = _raster_type(payload)
-    if media is None or len(payload) > MAX_FILE_BYTES:
-        raise ReviewArtifactError(
-            "unsupported_asset", "Image format or size is unsupported"
-        )
-    try:
-        width, height = raster_dimensions(payload, media)
-    except ValueError as exc:
-        raise ReviewArtifactError("invalid_asset", str(exc)) from exc
-    if max(width, height) > MAX_RASTER_DIMENSION or width * height > MAX_RASTER_PIXELS:
-        raise ReviewArtifactError(
-            "resource_limit", "Raster exceeds dimension or pixel limit"
-        )
-    identity = hashlib.sha256(payload).hexdigest()
-    if identity not in evidence.raster_hashes:
-        evidence.raster_pixels += width * height
-        evidence.raster_hashes.add(identity)
-    if evidence.raster_pixels > MAX_TOTAL_RASTER_PIXELS:
-        raise ReviewArtifactError(
-            "resource_limit", "Review exceeds raster pixel budget"
-        )
+    if media is None:
+        raise ReviewArtifactError("unsupported_asset", "Image format is unsupported")
     if evidence.scrub(payload.decode("latin-1")).encode("latin-1") != payload:
         raise ReviewArtifactError(
             "scrubbed_asset",
             "Image contains a credential and cannot be displayed safely",
         )
-    prefix = f"data:{media};base64,"
-    budget.require(len(prefix) + 4 * ((len(payload) + 2) // 3))
-    evidence.image_uses += 1
-    return prefix + base64.b64encode(payload).decode("ascii")
+    return f"data:{media};base64," + base64.b64encode(payload).decode("ascii")
 
 
-def _asset(
-    evidence: _ReviewEvidence,
-    document: str,
-    reference: str,
-    budget: _DisplayBudget,
-) -> str | None:
+def _asset(evidence: _ReviewEvidence, document: str, reference: str) -> str | None:
     """Embed safe local assets; remote, navigation and authored data SVG references
     disappear."""
     if reference.startswith("data:"):
         match = re.fullmatch(
             r"data:(image/(?:png|jpeg|gif|webp));base64,([A-Za-z0-9+/=\s]+)", reference
         )
-        if match is None or len(reference) > MAX_FILE_BYTES * 2:
+        if match is None:
             evidence.notices.add("Unsupported embedded image was removed.")
             return None
         try:
@@ -269,7 +183,7 @@ def _asset(
             raise ReviewArtifactError(
                 "invalid_asset", "Embedded image has invalid base64"
             ) from exc
-        return _data_image(payload, evidence, budget)
+        return _data_image(payload, evidence)
     try:
         name = (
             PurePosixPath(document).parent / evidence.relative(reference)
@@ -280,18 +194,13 @@ def _asset(
     payload = evidence.read(name)
     if PurePosixPath(name).suffix.lower() == ".svg":
         safe = evidence.text(name)
-        prefix = "data:image/svg+xml;base64,"
-        budget.require(len(prefix))
-        scratch = _DisplayBudget(((budget.remaining - len(prefix)) // 4) * 3)
-        parser = _PassiveHTML(evidence, name, scratch, svg_only=True)
+        parser = _PassiveHTML(evidence, name, svg_only=True)
         parser.feed(safe)
         rendered, _ = parser.finish()
         encoded = rendered.encode()
-        budget.require(len(prefix) + 4 * ((len(encoded) + 2) // 3))
         evidence.record(name, safe.encode(), encoded)
-        evidence.image_uses += 1
-        return prefix + base64.b64encode(encoded).decode()
-    data = _data_image(payload, evidence, budget)
+        return "data:image/svg+xml;base64," + base64.b64encode(encoded).decode()
+    data = _data_image(payload, evidence)
     evidence.record(name, payload, payload)
     return data
 
@@ -326,11 +235,9 @@ def _css_declarations(source: str, notices: set[str]) -> str:
     return ";".join(result)
 
 
-def _css(source: str, notices: set[str], depth: int = 0) -> str:
+def _css(source: str, notices: set[str]) -> str:
     """Retain passive rules and media/container groups without markup or URL escapes."""
     source = re.sub(r"/\*.*?\*/", "", source, flags=re.S)
-    if depth > 8:
-        raise ReviewArtifactError("resource_limit", "CSS exceeds nesting limit")
     if any(character in source for character in "\\\x00") or "</" in source:
         notices.add("Unsupported stylesheet syntax was removed.")
         return ""
@@ -353,7 +260,7 @@ def _css(source: str, notices: set[str], depth: int = 0) -> str:
         if re.fullmatch(
             r"@(?:media|container)\b[\w\s():.,/%<>=+-]+", selector
         ) and not re.search(r"(?i)(?:url|expression|image-set)\s*\(", selector):
-            output.append(selector + "{" + _css(body, notices, depth + 1) + "}")
+            output.append(selector + "{" + _css(body, notices) + "}")
         elif (
             selector
             and not selector.startswith("@")
@@ -374,46 +281,31 @@ class _PassiveHTML(HTMLParser):
         self,
         evidence: _ReviewEvidence,
         document: str,
-        budget: _DisplayBudget,
         *,
         svg_only: bool = False,
     ) -> None:
-        """Initialize bounded output, passive SVG state and text extraction."""
+        """Initialize output, passive SVG state and text extraction."""
         super().__init__(convert_charrefs=True)
         self.evidence, self.document, self.svg_only = evidence, document, svg_only
-        self.budget = budget
         self.output: list[str] = []
         self.text: list[str] = []
-        self.accepted_text: list[str] = []
         self.stack: list[str] = []
         self.dropped: list[str] = []
         self.style: list[str] | None = None
         self.html_title: list[str] = []
         self.in_html_title = False
         self.in_head = False
-        self.nodes = 0
 
     def _emit(self, markup: str) -> None:
-        """Charge shared capacity before accepting any body or asset fragment."""
-        self.budget.consume(_utf8_size(markup))
+        """Accept one serialized body or asset fragment."""
         self.output.append(markup)
 
     def _emit_escaped(self, value: str, *, quote: bool = True) -> None:
-        """Check complete escaped size before creating bounded serialization slices."""
-        self.budget.require(_escaped_size(value, quote=quote))
-        for fragment in _escaped_fragments(value, quote=quote):
-            self._emit(fragment)
+        """Escape authored text before it enters the document."""
+        self._emit(html.escape(value, quote=quote))
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         """Emit only passive markup and sanitize each attribute independently."""
-        self.nodes += 1
-        if (
-            self.nodes > MAX_HTML_NODES
-            or len(self.stack) + len(self.dropped) > MAX_HTML_DEPTH
-        ):
-            raise ReviewArtifactError(
-                "resource_limit", "HTML exceeds node or nesting limit"
-            )
         if self.dropped:
             if tag in _DROP_CONTENT:
                 self.dropped.append(tag)
@@ -492,7 +384,7 @@ class _PassiveHTML(HTMLParser):
                     _css_declarations(value, self.evidence.notices)
                 )
             elif tag == "img" and key == "src":
-                value = _asset(self.evidence, self.document, value, self.budget)
+                value = _asset(self.evidence, self.document, value)
                 if value is None:
                     continue
             elif (
@@ -517,7 +409,6 @@ class _PassiveHTML(HTMLParser):
             safe_attrs = [(key, value) for key, value in safe_attrs if key != "type"]
             safe_attrs.extend((("type", "button"), ("disabled", "")))
         if tag == "svg":
-            self.evidence.image_uses += 1
             safe_attrs.append(("xmlns", "http://www.w3.org/2000/svg"))
         self._emit(f"<{tag}")
         for key, value in safe_attrs:
@@ -578,79 +469,50 @@ class _PassiveHTML(HTMLParser):
         if self.in_head:
             return
         self._emit_escaped(data, quote=False)
-        self.accepted_text.append(data)
         if data.strip():
             self.text.append(data.strip())
 
     def finish(self) -> tuple[str, str]:
         """Seal balanced passive markup and its complete text projection."""
         self.close()
-        normalized = "".join(self.accepted_text)
-        if self.evidence.scrub(normalized) != normalized:
-            raise ReviewArtifactError(
-                "scrubbed_document",
-                "Review text reconstructs a credential and cannot be displayed safely",
-            )
         while self.stack:
             self._emit(f"</{self.stack.pop()}>")
         return "".join(self.output), "\n".join(self.text)
 
 
-def _document(body: str, budget: _DisplayBudget, *, title: str = "") -> str:
-    """Wrap passive markup after accounting for final escaped HTML metadata."""
-    if title:
-        budget.consume(len("<title></title>") + _escaped_size(title))
-    return (
-        _DOCUMENT_HEAD
-        + ("<title>" + "".join(_escaped_fragments(title)) + "</title>" if title else "")
-        + _DOCUMENT_BODY
-        + body
-        + _DOCUMENT_END
-    )
+def _document(body: str, *, title: str = "") -> str:
+    """Wrap passive markup with the deny-by-default policy and escaped metadata."""
+    heading = f"<title>{html.escape(title)}</title>" if title else ""
+    return _DOCUMENT_HEAD + heading + _DOCUMENT_BODY + body + _DOCUMENT_END
 
 
 def _render_documents(
     evidence: _ReviewEvidence, descriptor: ReviewDescriptor
 ) -> dict[str, str]:
-    """Render full passive documents and a mechanical redline under shared budgets."""
-    budget = _DisplayBudget(MAX_DISPLAY_BYTES)
-    wrapper_bytes = _utf8_size(_DOCUMENT_HEAD + _DOCUMENT_BODY + _DOCUMENT_END)
-    budget.consume(3 * wrapper_bytes + len("<pre></pre>"))
+    """Render full passive documents and a mechanical redline of their text."""
     documents: dict[str, str] = {}
     texts: dict[str, str] = {}
     for kind, name in (
         ("original", descriptor.original),
         ("revised", descriptor.revised),
     ):
-        image_uses = evidence.image_uses
         safe = evidence.text(name)
-        parser = _PassiveHTML(evidence, name, budget)
+        parser = _PassiveHTML(evidence, name)
         parser.feed(safe)
         body, texts[kind] = parser.finish()
         documents[kind] = _document(
-            body, budget, title=evidence.scrub("".join(parser.html_title))
+            body, title=evidence.scrub("".join(parser.html_title))
         )
-        if evidence.image_uses != image_uses:
-            evidence.image_documents.add(kind)
         evidence.record(name, safe.encode(), documents[kind].encode())
-    if sum(len(text.splitlines()) for text in texts.values()) > MAX_DIFF_LINES:
-        raise ReviewArtifactError(
-            "resource_limit", "Text redline exceeds 40,000 input lines"
+    redline = "\n".join(
+        html.escape(line)
+        for line in unified_diff(
+            texts["original"].splitlines(),
+            texts["revised"].splitlines(),
+            fromfile="Original",
+            tofile="Revised",
+            lineterm="",
         )
-    redline: list[str] = []
-    for line in unified_diff(
-        texts["original"].splitlines(),
-        texts["revised"].splitlines(),
-        fromfile="Original",
-        tofile="Revised",
-        lineterm="",
-    ):
-        if redline:
-            budget.consume(1)
-            redline.append("\n")
-        budget.require(_escaped_size(line))
-        for fragment in _escaped_fragments(line):
-            budget.consume(_utf8_size(fragment))
-            redline.append(fragment)
-    documents["redline"] = _document("<pre>" + "".join(redline) + "</pre>", budget)
+    )
+    documents["redline"] = _document(f"<pre>{redline}</pre>")
     return documents

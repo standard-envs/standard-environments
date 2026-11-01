@@ -8,8 +8,6 @@ import hashlib
 import json
 import re
 from collections.abc import Callable
-from functools import lru_cache
-from importlib.resources import files
 from pathlib import PurePosixPath
 from typing import Any
 from uuid import UUID
@@ -17,19 +15,11 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.services.human_review_contract import MAX_FILE_BYTES as MAX_FILE_BYTES
-from ge_api.services.human_review_contract import MAX_TOTAL_BYTES as MAX_TOTAL_BYTES
+from ge_api.db.tables import JobSubmission
 from ge_api.services.human_review_contract import (
     ReviewArtifactError as ReviewArtifactError,
 )
 from ge_api.services.human_review_contract import review_relative_path as _relative
-from ge_api.services.human_review_execution import (
-    complete_owned_work,
-    preparation_budget,
-    prepare_in_thread,
-    require_review_members,
-)
-from ge_api.services.human_review_json import decode_review_json
 from ge_api.services.human_review_renderer import CSP as CSP
 from ge_api.services.human_review_renderer import POLICY_VERSION as POLICY_VERSION
 from ge_api.services.human_review_renderer import _render_documents
@@ -41,14 +31,13 @@ from ge_api.services.trial_artifacts import (
     _open_entry,
     resolve_trial_artifacts,
 )
+from ge_api.services.transcript_projection import run_scrubber
 from ge_core.human_review import ReviewDescriptor
 from ge_core.ports.identity import Principal
 from ge_core.ports.secrets import SecretStore
 from ge_core.ports.storage import ObjectStorage
-from ge_core.scrubber import scrub, scrub_structure
+from ge_core.scrubber import Scrubber, scrub, scrub_structure
 
-MAX_FILES = 256
-MAX_JSON_STRUCTURE = 100_000
 _HASH = re.compile(r"[0-9a-f]{64}\Z")
 
 
@@ -67,14 +56,11 @@ class PreparedReviewArtifacts(BaseModel):
 
     model_config = ConfigDict(frozen=True)
     policy_version: str
-    scrub_version: str
-    scrub_context: dict[str, Any] | None = None
     boundary: str
     boundary_evidence: dict[str, str]
     baseline_sha256: str
     documents: dict[str, str]
     document_sha256: dict[str, str]
-    image_documents: tuple[str, ...] = ()
     changes: dict[str, Any] | list[Any]
     provenance: dict[str, Any]
     completion: dict[str, Any]
@@ -87,19 +73,19 @@ def _digest(payload: bytes) -> str:
     return hashlib.sha256(payload).hexdigest()
 
 
-@lru_cache(maxsize=1)
-def scrub_policy_version() -> str:
-    """Invalidate displays when either scrubber implementation or its key policy
-    changes."""
-    package = files("ge_core")
-    payload = package.joinpath("scrubber.py").read_bytes()
-    payload += package.joinpath("sensitive-key-policy.json").read_bytes()
-    return "sha256:" + _digest(payload)
+def _refuse_constant(value: str) -> None:
+    """Refuse the NaN and Infinity constants the standard decoder would accept."""
+    raise ValueError(f"non-finite number {value}")
 
 
 def _json(payload: bytes, label: str) -> Any:
-    """Decode authority records under one scalar-Unicode and structure budget."""
-    return decode_review_json(payload, label, structure_limit=MAX_JSON_STRUCTURE)
+    """Decode an authority record that can also be encoded back to UTF-8 for display."""
+    try:
+        value = json.loads(payload, parse_constant=_refuse_constant)
+        json.dumps(value, ensure_ascii=False).encode()
+    except (ValueError, RecursionError) as exc:
+        raise ReviewArtifactError("invalid_json", f"{label} is not valid JSON") from exc
+    return value
 
 
 def _read(resolved: ResolvedTrialArtifacts, path: PurePosixPath) -> bytes:
@@ -121,13 +107,6 @@ def _read(resolved: ResolvedTrialArtifacts, path: PurePosixPath) -> bytes:
         )
     try:
         with opened:
-            if opened.size > MAX_FILE_BYTES:
-                raise ReviewArtifactError(
-                    "resource_limit", "Review file exceeds 16 MiB limit"
-                )
-            budget = preparation_budget.get()
-            if budget is not None:
-                budget.consume(opened.size)
             payload = opened.read_exact()
     except _CorruptStoredFile as exc:
         raise ReviewArtifactError(
@@ -245,7 +224,7 @@ def _require_safe_name(name: str, scrubber: Callable[[str], str]) -> None:
 
 
 class _Evidence:
-    """A bounded preparation-local byte ledger; it never holds a database lock."""
+    """A preparation-local byte ledger; it never holds a database lock."""
 
     def __init__(
         self,
@@ -259,28 +238,12 @@ class _Evidence:
         self.raw: dict[str, bytes] = {}
         self.evidence: dict[str, ReviewFileEvidence] = {}
         self.notices: set[str] = set()
-        self.total = 0
-        self.raster_hashes: set[str] = set()
-        self.raster_pixels = 0
-        self.image_uses = 0
-        self.image_documents: set[str] = set()
 
     def read(self, name: str) -> bytes:
-        """Read a complete safe member once and account for the combined evidence
-        budget."""
+        """Read a complete safe member once."""
         path = self.relative(name)
         if name not in self.raw:
-            if len(self.raw) >= MAX_FILES:
-                raise ReviewArtifactError(
-                    "resource_limit", "Review exceeds 256 retained files"
-                )
-            payload = _read(self.resolved, self.root / path)
-            self.total += len(payload)
-            if self.total > MAX_TOTAL_BYTES:
-                raise ReviewArtifactError(
-                    "resource_limit", "Review exceeds 64 MiB source limit"
-                )
-            self.raw[name] = payload
+            self.raw[name] = _read(self.resolved, self.root / path)
         return self.raw[name]
 
     def relative(self, name: str) -> PurePosixPath:
@@ -394,7 +357,6 @@ def prepare_review_artifacts(
     descriptor: ReviewDescriptor,
     *,
     scrubber: Callable[[str], str] = scrub,
-    scrub_context: dict[str, Any] | None = None,
 ) -> PreparedReviewArtifacts:
     """Prepare a complete immutable display from one already-authorized retained
     trial; blocking."""
@@ -409,13 +371,6 @@ def prepare_review_artifacts(
         descriptor.changes,
         descriptor.provenance,
         descriptor.completion,
-    )
-    require_review_members(
-        resolved,
-        root,
-        tuple(evidence.relative(name) for name in required),
-        max_file_bytes=MAX_FILE_BYTES,
-        max_total_bytes=MAX_TOTAL_BYTES,
     )
     for name in required:
         evidence.read(name)
@@ -440,8 +395,6 @@ def prepare_review_artifacts(
     )
     return PreparedReviewArtifacts(
         policy_version=POLICY_VERSION,
-        scrub_version=scrub_policy_version(),
-        scrub_context=scrub_context,
         boundary=boundary.as_posix(),
         boundary_evidence={
             "result_sha256": _digest(raw_result),
@@ -449,7 +402,6 @@ def prepare_review_artifacts(
         },
         baseline_sha256=baseline,
         documents=documents,
-        image_documents=tuple(sorted(evidence.image_documents)),
         document_sha256={
             name: _digest(document.encode()) for name, document in documents.items()
         },
@@ -461,29 +413,33 @@ def prepare_review_artifacts(
     )
 
 
+async def review_scrubber(
+    session: AsyncSession, secrets: SecretStore | None, job_id: UUID
+) -> Callable[[str], str]:
+    """The run's exact scrubber joined with its source agent run's for a regrade; the
+    shape scrub the trial download routes use when either cannot be built."""
+    job = await session.get(JobSubmission, job_id)
+    if job is None or secrets is None:
+        return scrub
+    job_ids = {job_id, job.source_agent_job_id or job_id}
+    built = [await run_scrubber(session, secrets, item) for item in job_ids]
+    scrubbers = [item for item in built if isinstance(item, Scrubber)]
+    return Scrubber.combine(scrubbers) if len(scrubbers) == len(built) else scrub
+
+
 async def prepare_trial_review_artifacts(
     session: AsyncSession,
     principal: Principal,
     trial_id: UUID,
     descriptor: ReviewDescriptor,
     *,
+    scrubber: Callable[[str], str] = scrub,
     storage: ObjectStorage | None = None,
     original_storage: ObjectStorage | None = None,
     lane_output_storage: LaneOutputStorage | None = None,
-    secrets: SecretStore | None = None,
 ) -> PreparedReviewArtifacts | None:
     """Authorize via the existing trial reader, then prepare outside transactions
     and close storage."""
-    from ge_api.services.human_review_credentials import (
-        authorized_review_scrub_context,
-        validate_review_scrub_context,
-    )
-
-    context = await authorized_review_scrub_context(
-        session, principal, trial_id, secrets
-    )
-    if context is None:
-        return None
     try:
         resolved = await resolve_trial_artifacts(
             session,
@@ -501,23 +457,8 @@ async def prepare_trial_review_artifacts(
         return None
     try:
         await session.close()
-        prepared = await prepare_in_thread(
-            lambda: prepare_review_artifacts(
-                resolved,
-                descriptor,
-                scrubber=context.scrubber,
-                scrub_context=context.binding(),
-            )
+        return await asyncio.to_thread(
+            prepare_review_artifacts, resolved, descriptor, scrubber=scrubber
         )
-        await validate_review_scrub_context(
-            session,
-            secrets,
-            context.job_id,
-            trial_id,
-            context.binding(),
-            principal=principal,
-        )
-        await session.close()
-        return prepared
     finally:
-        await complete_owned_work(asyncio.create_task(resolved.aclose()))
+        await resolved.aclose()

@@ -110,7 +110,6 @@ from ge_api.services.capabilities import (
     static_capabilities,
 )
 from ge_api.services.cli_evidence_storage import build_private_evidence_storage
-from ge_api.services.human_review_delivery import HumanReviewDeliveryMiddleware
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.model_catalogs import (
     cancel_platform_catalog_warm,
@@ -589,7 +588,6 @@ def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
         allow_headers=["*"],
     )
     app.middleware("http")(_private_cache_boundary)
-    app.add_middleware(HumanReviewDeliveryMiddleware)
 
     # Registered before the routers so nothing can 422 with an echoed body.
     app.add_exception_handler(RequestValidationError, _validation_error_without_echo)

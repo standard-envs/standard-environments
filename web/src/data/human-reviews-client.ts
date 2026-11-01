@@ -11,8 +11,7 @@ export const humanReviewWireSchema = z.object({
   group_id: z.string().uuid(), task_id: z.string().uuid(), state: z.string(),
   intended_count: z.number().int().nonnegative(), eligible_count: z.number().int().nonnegative(),
   unavailable_count: z.number().int().nonnegative(), coverage: z.array(z.record(z.string(), z.unknown())),
-  collection_id: z.string().uuid().nullable(), renderer_policy_version: z.string().nullable(),
-  is_current_policy: z.boolean(), previously_revealed: z.boolean(),
+  collection_id: z.string().uuid().nullable(),
   presentation_id: z.string().uuid().nullable(), revision: z.number().int().nonnegative(),
   revealed: z.boolean(), can_review: z.boolean(),
   candidates: z.array(z.object({ candidate_id: z.string().uuid(), label: z.string(),
@@ -30,15 +29,9 @@ const groupWireSchema = z.object({
 const exportWireSchema = z.object({
   version: z.literal(1), reviewer_id: z.string(), collection_id: z.string().uuid(), renderer_policy_version: z.string(),
   task_digest: z.string(), contract_snapshot: z.record(z.string(), z.unknown()),
-  contract_digest: z.string(), membership_digest: z.string(), display_policy: z.record(z.string(), z.unknown()),
+  contract_digest: z.string(), membership_digest: z.string(),
   coverage: z.array(z.record(z.string(), z.unknown())), presentation: humanReviewWireSchema,
   revisions: z.array(decisionWireSchema), machine_measures: z.array(z.record(z.string(), z.unknown())),
-});
-const historyWireSchema = z.object({
-  group_id: z.string().uuid(), task_id: z.string().uuid(), previously_revealed: z.boolean(),
-  presentations: z.array(z.object({ collection_id: z.string().uuid(), renderer_policy_version: z.string(),
-    is_current_policy: z.boolean(), presentation_id: z.string().uuid(), revision: z.number().int().nonnegative(),
-    revealed: z.boolean(), created_at: z.string(), decision: decisionWireSchema.nullable() })),
 });
 
 /** Convert the validated API presentation without deriving or sorting blind labels. */
@@ -47,8 +40,7 @@ export function humanReviewFromWire(wire: z.infer<typeof humanReviewWireSchema>)
     groupId: wire.group_id, taskId: wire.task_id, state: wire.state,
     intendedCount: wire.intended_count, eligibleCount: wire.eligible_count,
     unavailableCount: wire.unavailable_count, coverage: wire.coverage,
-    collectionId: wire.collection_id, rendererPolicyVersion: wire.renderer_policy_version,
-    isCurrentPolicy: wire.is_current_policy, previouslyRevealed: wire.previously_revealed,
+    collectionId: wire.collection_id,
     presentationId: wire.presentation_id, revision: wire.revision, revealed: wire.revealed,
     canReview: wire.can_review,
     candidates: wire.candidates.map((candidate) => ({ candidateId: candidate.candidate_id,
@@ -123,14 +115,15 @@ export async function saveHumanReview(groupId: string, taskId: string, input: Hu
 
 /** Fetch one complete sanitized display only when its reader tab is selected. */
 export async function fetchHumanReviewDocument(groupId: string, taskId: string, candidateId: string, document: HumanReviewDocument, signal?: AbortSignal): Promise<string> {
-  const payload = await request(`${taskPath(groupId, taskId)}/candidates/${encodeURIComponent(candidateId)}/documents/${document}`, { signal });
-  return z.object({ srcdoc: z.string() }).parse(payload).srcdoc;
+  const response = await fetch(`${API_BASE_URL}${taskPath(groupId, taskId)}/candidates/${encodeURIComponent(candidateId)}/documents/${document}`, { signal, cache: "no-store" });
+  if (response.ok) return response.text();
+  const payload: unknown = await response.json().catch(() => null);
+  throw new ApiRequestError(requestErrorDetail(payload, response.status, "Human review"), response.status);
 }
 
 /** Read identity evidence only after the server has accepted a decision, including skip. */
-export async function fetchHumanReviewEvidence(groupId: string, taskId: string, kind: "reveal" | "export", signal?: AbortSignal, collectionId?: string): Promise<HumanReviewExport> {
-  const query = collectionId ? `?collection_id=${encodeURIComponent(collectionId)}` : "";
-  return exportWireSchema.parse(await request(`${taskPath(groupId, taskId)}/${kind}${query}`, { signal }));
+export async function fetchHumanReviewEvidence(groupId: string, taskId: string, kind: "reveal" | "export", signal?: AbortSignal): Promise<HumanReviewExport> {
+  return exportWireSchema.parse(await request(`${taskPath(groupId, taskId)}/${kind}`, { signal }));
 }
 
 /** Fetch candidate explanations and provenance only after a recorded decision. */
@@ -139,13 +132,3 @@ export async function fetchHumanReviewCandidateEvidence(groupId: string, taskId:
   return z.object({ changes: z.unknown(), provenance: z.unknown(), completion: z.unknown() }).parse(payload);
 }
 
-
-/** Read the caller's earlier display versions without fetching their obsolete HTML. */
-export async function fetchHumanReviewHistory(groupId: string, taskId: string, signal?: AbortSignal) {
-  const wire = historyWireSchema.parse(await request(`${taskPath(groupId, taskId)}/history`, { signal }));
-  return { previouslyRevealed: wire.previously_revealed, presentations: wire.presentations.map((item) => ({
-    collectionId: item.collection_id, rendererPolicyVersion: item.renderer_policy_version,
-    isCurrentPolicy: item.is_current_policy, presentationId: item.presentation_id, revision: item.revision,
-    revealed: item.revealed, createdAt: item.created_at, decision: item.decision,
-  })) };
-}

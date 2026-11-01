@@ -9,9 +9,6 @@ from ge_api.services.human_review_access import (
 from ge_api.services.human_review_access import (
     HumanReviewReadOnly as HumanReviewReadOnly,
 )
-from ge_api.services.human_review_access import (
-    renderer_policy_version as renderer_policy_version,
-)
 from ge_api.services.human_review_decisions import (
     open_human_review as open_human_review,
 )
@@ -31,8 +28,5 @@ from ge_api.services.human_review_reads import (
     read_human_review as read_human_review,
 )
 from ge_api.services.human_review_reads import (
-    read_human_review_document as read_human_review_document,
-)
-from ge_api.services.human_review_reads import (
-    read_human_review_history as read_human_review_history,
+    review_object as review_object,
 )

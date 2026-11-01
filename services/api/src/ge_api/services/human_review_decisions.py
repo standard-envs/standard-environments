@@ -22,23 +22,15 @@ from ge_api.services.human_review_access import (
     PRESENTATION_POLICY,
     HumanReviewConflict,
     _authorize,
-    _check_scrub_revisions,
     _collection,
     _digest,
     _label,
-    _require_current_collection,
-    _sample_scrub_contexts,
     _samples,
     _samples_allowed,
+    _touch_review_events,
 )
 from ge_api.services.human_review_reads import read_human_review
 from ge_core.ports.identity import Principal
-from ge_core.ports.secrets import SecretStore
-
-MAX_PRESENTATION_REVISIONS = 128
-REVISION_LIMIT_MESSAGE = (
-    "This review has reached its revision limit. Your saved history remains available."
-)
 
 
 async def open_human_review(
@@ -46,27 +38,15 @@ async def open_human_review(
     principal: Principal,
     group_id: UUID,
     task_id: UUID,
-    *,
-    secret_store: SecretStore | None = None,
 ) -> HumanReviewRead:
     """Randomize once per reviewer and reuse that immutable opaque mapping forever."""
-    await _authorize(session, principal, group_id, task_id, write=True)
+    await _authorize(session, principal, group_id, task_id, lock=True, write=True)
     collection = await _collection(session, group_id, task_id)
     if collection is None or collection.state != "ready":
         raise HumanReviewConflict("prepare the complete comparison before opening it")
     samples = await _samples(session, collection.collection_id)
     await _samples_allowed(session, principal, samples)
-    contexts = await _sample_scrub_contexts(
-        session, secret_store, samples, principal=principal
-    )
-    await _authorize(session, principal, group_id, task_id, lock=True, write=True)
-    await _require_current_collection(
-        session, group_id, task_id, collection.collection_id
-    )
-    await _samples_allowed(session, principal, samples, lock=True)
-    await _check_scrub_revisions(session, samples, contexts)
-    # _authorize(lock=True) holds the exclusive RunGroup row lock for dataset and
-    # custom groups, so competing opens reuse the first committed immutable mapping.
+    # The RunGroup row lock above makes competing opens reuse the first mapping.
     existing = await session.scalar(
         sa.select(HumanReviewPresentation).where(
             HumanReviewPresentation.collection_id == collection.collection_id,
@@ -96,14 +76,8 @@ async def open_human_review(
             for index, sample in enumerate(samples)
         )
         await session.flush()
-    return await read_human_review(
-        session,
-        principal,
-        group_id,
-        task_id,
-        secrets=secret_store,
-        _scrub_contexts=contexts,
-    )
+        await _touch_review_events(session, group_id)
+    return await read_human_review(session, principal, group_id, task_id)
 
 
 async def save_human_review(
@@ -112,25 +86,15 @@ async def save_human_review(
     group_id: UUID,
     task_id: UUID,
     body: HumanReviewSave,
-    *,
-    secret_store: SecretStore | None = None,
 ) -> HumanReviewRead:
     """Append a revision atomically, rejecting stale edits and changed-body replays."""
     await _authorize(session, principal, group_id, task_id, write=True)
     collection = await _collection(session, group_id, task_id)
     if collection is None:
         raise HumanReviewConflict("no prepared comparison")
-    samples = await _samples(session, collection.collection_id)
-    await _samples_allowed(session, principal, samples)
-    contexts = await _sample_scrub_contexts(
-        session, secret_store, samples, principal=principal
+    await _samples_allowed(
+        session, principal, await _samples(session, collection.collection_id)
     )
-    await _authorize(session, principal, group_id, task_id, lock=True, write=True)
-    await _require_current_collection(
-        session, group_id, task_id, collection.collection_id
-    )
-    await _samples_allowed(session, principal, samples, lock=True)
-    await _check_scrub_revisions(session, samples, contexts)
     presentation = await session.scalar(
         sa.select(HumanReviewPresentation)
         .where(
@@ -156,14 +120,7 @@ async def save_human_review(
             raise HumanReviewConflict(
                 "idempotency key was already used for a different decision"
             )
-        return await read_human_review(
-            session,
-            principal,
-            group_id,
-            task_id,
-            secrets=secret_store,
-            _scrub_contexts=contexts,
-        )
+        return await read_human_review(session, principal, group_id, task_id)
     if presentation.revision != body.expected_revision:
         raise HumanReviewConflict("review revision changed; reload before saving")
     members = set(
@@ -175,8 +132,6 @@ async def save_human_review(
     )
     if not set(body.selected_candidate_ids) <= members:
         raise HumanReviewConflict("a selected candidate is outside this presentation")
-    if presentation.revision >= MAX_PRESENTATION_REVISIONS:
-        raise HumanReviewConflict(REVISION_LIMIT_MESSAGE)
     presentation.revision += 1
     presentation.revealed_at = presentation.revealed_at or datetime.now(UTC)
     session.add(
@@ -191,11 +146,5 @@ async def save_human_review(
         )
     )
     await session.flush()
-    return await read_human_review(
-        session,
-        principal,
-        group_id,
-        task_id,
-        secrets=secret_store,
-        _scrub_contexts=contexts,
-    )
+    await _touch_review_events(session, group_id)
+    return await read_human_review(session, principal, group_id, task_id)

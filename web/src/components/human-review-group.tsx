@@ -23,11 +23,11 @@ export function HumanReviewGroup({ devUserId, groupId, taskNames }: {
   devUserId: string; groupId: string; taskNames: ReadonlyMap<string, string | null | undefined>;
 }) {
   const queryClient = useQueryClient();
-  const revoked = useHumanReviewEvents(groupId, true);
+  useHumanReviewEvents(groupId, true);
   const [opened, setOpened] = useState<HumanReview | null>(null);
   const readiness = useQuery({ queryKey: humanReviewKeys.group(devUserId, groupId),
     queryFn: ({ signal }) => fetchGroupHumanReviews(groupId, signal), retry: false,
-    refetchOnWindowFocus: false, enabled: !revoked,
+    refetchOnWindowFocus: false,
   });
   const open = useMutation({ mutationFn: (taskId: string) => openHumanReview(groupId, taskId), onSuccess: (next) => {
     if (next.presentationId) setOpened(next);
@@ -35,9 +35,7 @@ export function HumanReviewGroup({ devUserId, groupId, taskNames }: {
   } });
   const tasks = readiness.data?.tasks.filter((task) => task.supported) ?? [];
   const reviewed = tasks.filter((task) => task.reviewed).length;
-  if (revoked && opened !== null) setOpened(null);
   if (opened !== null && readiness.data && !tasks.some((task) => task.taskId === opened.taskId)) setOpened(null);
-  if (revoked) return <p role="alert" className="text-err">Access to this group is no longer available.</p>;
   if (readiness.error) return <p role="alert" className="text-err">Human review: {readiness.error.message}</p>;
   if (!tasks.length) return null;
   return <section aria-label="Group human review" className="mt-2 rounded border border-border p-2">
