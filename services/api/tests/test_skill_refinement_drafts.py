@@ -116,11 +116,11 @@ async def test_a_refinement_carries_the_issue_its_conversation_names(
     issue = await issue_on(session, UUID(benchmark), ADMIN)
     await session.commit()
     current = (await client.get(base, headers=as_user(ADMIN))).json()
-    updated = await client.put(
-        base + "/context",
+    opened = await client.post(
+        "/task-qa/sessions",
         headers=as_user(ADMIN),
         json={
-            "expected_revision": current["context_revision"],
+            "benchmark_id": benchmark,
             "context": {
                 "task_ids": current["context"]["task_ids"],
                 "job_ids": current["context"]["job_ids"],
@@ -128,12 +128,13 @@ async def test_a_refinement_carries_the_issue_its_conversation_names(
             },
         },
     )
-    assert updated.status_code == 200, updated.text
+    assert opened.status_code == 201, opened.text
+    conversation = opened.json()
 
     prepared = await client.post(
-        base + "/refinements",
+        f"/task-qa/sessions/{conversation['session_id']}/refinements",
         headers=as_user(ADMIN),
-        json={**body, "expected_context_revision": updated.json()["context_revision"]},
+        json={**body, "expected_context_revision": conversation["context_revision"]},
     )
 
     assert prepared.status_code == 200, prepared.text
