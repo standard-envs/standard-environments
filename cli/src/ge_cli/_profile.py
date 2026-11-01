@@ -3,7 +3,8 @@
 The governing constraint is that a ge task must remain runnable by plain
 `harbor run`. So the profile is never a different format: it is an `[ge]` table
 that vanilla Harbor ignores, plus optional sidecar files it never reads. This
-module writes and validates that table and nothing else.
+module writes and validates that table, and reading a task also checks any
+human review metadata through the shared ge-core resolver.
 
 Reading uses the stdlib ``tomllib``. Writing appends text rather than
 round-tripping through a TOML writer, because a round-trip would reformat the
@@ -18,6 +19,7 @@ from pathlib import Path
 
 from ge_core.harbor.scaffold import DEFAULT_VERIFIER_IMAGE, instruction_has_canary
 from ge_core.harbor.task_instruction import has_required_instruction
+from ge_core.human_review import validate_human_review_metadata
 
 PROFILE_VERSION = "1"
 
@@ -47,9 +49,11 @@ def load_task_toml(task_dir: Path) -> dict:
     if not path.exists():
         raise FileNotFoundError(f"{path} not found -- is {task_dir} a task directory?")
     try:
-        return tomllib.loads(path.read_text(encoding="utf-8"))
+        config = tomllib.loads(path.read_text(encoding="utf-8"))
     except tomllib.TOMLDecodeError as exc:
         raise ValueError(f"{path} is not valid TOML: {exc}") from exc
+    validate_human_review_metadata(config, allow_unresolved_review_defaults=True)
+    return config
 
 
 def profile_block(

@@ -1526,7 +1526,7 @@ async def _regrade_trial_id(
     return own or source.retry_of_trial_id
 
 
-async def _owner_principal(session: AsyncSession, user_id: str) -> Principal:
+async def owner_principal(session: AsyncSession, user_id: str) -> Principal:
     """The run's owner with their own role, so the task page's visibility rule is
     theirs and not that of an admin who pressed the button."""
     role = await session.scalar(sa.select(User.role).where(User.user_id == user_id))
@@ -1831,7 +1831,7 @@ async def _create_run_group_attempt_replacement(
             session,
             regrade_trial_id,
             # A retry runs for the run's owner, whoever was allowed to press it.
-            await _owner_principal(session, source.submitted_by or principal.user_id),
+            await owner_principal(session, source.submitted_by or principal.user_id),
             regrade,
             gateway_route_lifecycle=gateway_route_lifecycle,
         )
@@ -2663,7 +2663,7 @@ async def schedule_automatic_run_group_retries(
                     await create_run_group_attempt_replacement(
                         session,
                         slot.slot_id,
-                        await _owner_principal(session, group.submitted_by),
+                        await owner_principal(session, group.submitted_by),
                         idempotency_key=key,
                         policy=AttemptRetryPolicy(
                             max_retries=group.retry_max_retries,

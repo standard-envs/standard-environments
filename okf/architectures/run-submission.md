@@ -2468,6 +2468,10 @@ Purge and owned-run deletion remove the derived rows. Raw evidence remains in it
 existing store, and live playback keeps the existing stream. See
 [prepared display reads](prepared-display-reads.md) for freshness and access rules.
 
+Human review prepares its final documents from a run's retained files and stores each one
+as its own object in the shared CAS, named by digest columns on `human_review_samples`. Run
+files stay where they are, unchanged, and a review only reads them.
+
 An analysis's report files stay in shared CAS under its `manifest_digest`; since
 2026-10-21 Cloud SQL also holds one `analysis_files` row per file (path, digest, size,
 mode, whether every reader sees it), written in the transaction that files or uploads the
@@ -3377,3 +3381,12 @@ Runtime schema readiness uses xAI-provider revision head `9e1a2b3c4d5f`, which a
 Revision `a9e6c023d710` adds derived task/trial content and its preparation queue
 following compute-amount-parts head `a4c2f90b1d37`; `d4e10f962ab7` adds revocable
 replica read grants. Retained run evidence stays in its existing storage.
+
+## Human preference on run groups
+
+The group page mounts **Review outputs** when the launch captured supported review
+tasks. Each authorized editor gets a private presentation and can save a categorical
+choice with notes; this launches no work and changes no machine grade. Prepared review
+documents live where "Where run files live" says. The review contract and same-launch
+scope are in
+[repository human review](repository-human-review.md).

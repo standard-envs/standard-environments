@@ -33,6 +33,9 @@ const jobs = table('jobs').from('job_submissions').columns({
   kind: string(), status: string(), submittedAt: number().from('submitted_at'),
   startedAt: number().from('started_at').optional(), finishedAt: number().from('finished_at').optional(),
 }).primaryKey('jobId');
+const runGroupReviewEvents = table('runGroupReviewEvents').from('run_group_review_events').columns({
+  groupId: string().from('group_id'), revision: number(),
+}).primaryKey('groupId');
 const runGroups = table('runGroups').from('run_groups').columns({
   groupId: string().from('group_id'), selectedTaskCount: number().from('selected_task_count'),
   totalTaskCount: number().from('total_task_count').optional(), plannedTrialCount: number().from('planned_trial_count'),
@@ -78,7 +81,7 @@ const trialDisplayRelations = relationships(trialDisplay, ({many}) => ({
   currentScrubOwner: many({sourceField: ['scrubOwnerId', 'scrubGeneration'], destField: ['userId', 'displayScrubGeneration'], destSchema: scrubOwners}),
 }));
 
-export const schema = createSchema({enableLegacyQueries: false, enableLegacyMutators: false, tables: [scrubOwners, tasks, taskDisplay, trials, trialDisplay, jobs, runGroups, leaderboardPages, modelGroupSettings, analysisFiles, analyzeBoardParts, campaigns, campaignTasks],
+export const schema = createSchema({enableLegacyQueries: false, enableLegacyMutators: false, tables: [scrubOwners, tasks, taskDisplay, trials, trialDisplay, jobs, runGroups, runGroupReviewEvents, leaderboardPages, modelGroupSettings, analysisFiles, analyzeBoardParts, campaigns, campaignTasks],
   relationships: [trialDisplayRelations]});
 export type Schema = typeof schema;
 export type SyncContext = {userId: string; allowedTasks?: string[]; allowedTrials?: string[]; allowedJobs?: string[]; allowedGroups?: string[]; allowedLeaderboardPages?: string[]; allowedModelGroupSettings?: string[]; allowedAnalyses?: string[]; evidenceAnalyses?: string[]; allowedBoards?: string[]; allowedCampaigns?: string[]};

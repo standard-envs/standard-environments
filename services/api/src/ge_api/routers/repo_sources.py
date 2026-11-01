@@ -114,6 +114,9 @@ def _import_read(item: RepoImport, tasks: list[RepoImportTask]) -> RepoImportRea
             "created_at": item.created_at,
             "finished_at": item.finished_at,
             "tasks": [RepoImportTaskRead.model_validate(row) for row in tasks],
+            "human_review_task_count": sum(
+                row.review_snapshot is not None for row in tasks
+            ),
         }
     )
 

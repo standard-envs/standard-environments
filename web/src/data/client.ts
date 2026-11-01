@@ -671,6 +671,7 @@ export function requestErrorDetail(
     | "Skill overlay"
     | "Repository"
     | "Grading retry"
+    | "Human review"
     | "Campaign",
 ): string {
   if (!payload || typeof payload !== "object" || !("detail" in payload)) {

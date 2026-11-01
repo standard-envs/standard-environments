@@ -1046,6 +1046,7 @@ class RepoImportRead(BaseModel):
     created_at: datetime
     finished_at: datetime | None
     tasks: list[RepoImportTaskRead]
+    human_review_task_count: int = 0
 
 
 class RepoBenchmarkLink(RepoImportCreate):

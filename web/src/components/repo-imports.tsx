@@ -41,7 +41,8 @@ export const repoImportKeys = {
 export function importSummary(item: RepoImport): string {
   const read = item.tasks.filter((task) => task.state === "done").length;
   const counts = `${read} of ${item.tasks.length} read`;
-  return item.reason ? `${counts} · ${item.reason}` : counts;
+  const review = item.human_review_task_count ? ` · Human review supported: ${item.human_review_task_count} tasks` : "";
+  return (item.reason ? `${counts} · ${item.reason}` : counts) + review;
 }
 
 /** One source's eval sets, the query Settings and the benchmark picker share. The read

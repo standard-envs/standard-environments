@@ -20,10 +20,11 @@ the review pipeline, and two enums over one lifecycle drift (SPEC 7).
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
-from sqlalchemy.dialects.postgresql import ARRAY
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -240,6 +241,10 @@ class Task(Base):
     #: `[metadata] case`: tasks naming one case are the same item under different
     #: graders (a review case's answer-key task and its LLM-judge copy).
     case_key: Mapped[str | None] = mapped_column(sa.Text)
+    #: Validated task-owned review metadata; null marks versions indexed before support.
+    review_metadata: Mapped[dict[str, Any] | None] = mapped_column(
+        JSONB(none_as_null=True)
+    )
     tags: Mapped[list[str]] = mapped_column(
         ARRAY(sa.Text), nullable=False, server_default="{}"
     )

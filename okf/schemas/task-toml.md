@@ -13,6 +13,9 @@ timestamp: "2026-10-10T13:12:47Z"
 status: stable
 sources:
   - "packages/ge-core/src/ge_core/harbor/scaffold.py"
+  - "packages/ge-core/src/ge_core/human_review.py"
+  - "packages/ge-core/src/ge_core/repo_manifest.py"
+  - "packages/ge-core/src/ge_core/harbor/authoring.py"
   - "cli/example/demo-sheet/task.toml"
   - "cli/example/demo-mcp/task.toml"
 verified:
@@ -113,3 +116,35 @@ GE turns it on when `[agent].timeout_sec` is at least 8 h and off otherwise; a u
 can still flip it per launch. When `[environment.env]` sets `TASK_BUDGET_SECS`, codex
 reads the remaining time from `sandbox-timer remaining`; otherwise its budget is
 `[agent].timeout_sec`. Any value other than a boolean refuses the launch.
+
+## Human review declaration
+
+`ge_core.human_review` defines the closed, immutable v1 declaration, shared validator and resolver.
+Authoring compilation and static draft gate seeding explicitly defer only the missing-descriptor check for `human_review_enabled = true` while repository defaults are unavailable; types, inline descriptors and conflicting opt-outs are still validated.
+These static authoring operations preserve declarations without selecting an import or materializing its defaults, including on fork drafts.
+Import, upload, execution, quality preparation and promotion remain strict: without a captured repository context or complete inline descriptor, explicit enablement still fails there.
+An instruction edit or passing static draft check therefore does not establish that an uncontextualized quality check or finalization can run.
+Parsing a repository manifest retains `[review]` as typed settings while unrelated root keys retain the existing ignore behavior.
+These declarations establish contract validation; they do not themselves enable hosted review, run agents, read artifacts or save decisions.
+
+The repository wrapper requires `version = 1`, `renderer = "html_revision"` and a complete `[review.defaults]` descriptor.
+Its optional `machine_result_role` is `task_score` by default or explicitly `execution_integrity`.
+A complete `[metadata.human_review]` replaces the entire repository descriptor; partial overrides, unknown descriptor/wrapper keys and unsupported values fail validation.
+Without a declaration the resolver returns no human review capability.
+
+The descriptor requires these exact v1 policy fields: `version = 1`, `method = "n_way_preference"`, `group_by = "task_version"`, `candidates = "selected_trials"`, `min_candidates = 2` and `reveal = "after_selection"`.
+It also requires `artifact_root`, `original`, `revised`, `changes`, `provenance`, `completion`, `completion_field` and `completion_values`.
+`artifact_root` is a canonical absolute container directory; the five file paths are canonical relative POSIX paths, each bounded to 1,024 characters and containing only letters, digits, underscores, dots, hyphens and separators.
+Traversal, empty/dot components, trailing or repeated separators, shell/URL syntax, aliases and file-directory collisions are rejected; paths remain data rather than host filesystem access.
+`completion_field` names one top-level JSON key using a letter/underscore followed by letters, digits, underscores or hyphens, at most 128 characters.
+`completion_values` contains 1–16 distinct nonempty strings of at most 128 characters without control characters.
+Artifact existence, retained-tree links, finality, provenance and rendering safety require the artifact reader's separate validation.
+
+`[metadata.ge] human_review_enabled = false` explicitly disables repository inheritance and conflicts with a task descriptor.
+An explicit `true` requires a descriptor supplied by the task or repository; all nonboolean values fail.
+`[metadata.ge] machine_result_role` overrides the repository role independently, including for opted-out tasks; unrelated GE metadata remains untouched.
+Human preference alone never changes the default machine role to execution integrity.
+Recognized metadata is validated even without repository defaults.
+
+The effective contract serializes renderer, descriptor, result role and their task/repository/default origins into detached JSON and canonical SHA-256 identity.
+Its frozen models and immutable completion markers permit historical snapshots without consulting a later mutable repository manifest.
