@@ -59,6 +59,7 @@ from ge_api.routers import (
     identity,
     jobs,
     judges,
+    leaderboard_model_groups,
     observability,
     orgs,
     owned_run_deletion,
@@ -615,6 +616,7 @@ def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
     app.include_router(tasks.router)
     app.include_router(datasets.router)
     app.include_router(custom_benchmarks.router)
+    app.include_router(leaderboard_model_groups.router)
     app.include_router(skill2env.router)
     app.include_router(forks.router)
     app.include_router(dataset_pipelines.router)

@@ -44,6 +44,10 @@ const leaderboardPages = table('leaderboardPages').from('analyze_group_stats').c
   page: json().optional(), pageOrders: json().from('page_orders').optional(), scoresUpdating: boolean().from('scores_updating'),
   scoresStale: boolean().from('scores_stale'), computedAt: number().from('computed_at'),
 }).primaryKey('benchmarkId', 'groupId', 'partitionId');
+const modelGroupSettings = table('modelGroupSettings').from('leaderboard_model_settings').columns({
+  id: string(), dirty: boolean(), updatedAt: number().from('updated_at'),
+  computedAt: number().from('computed_at').optional(),
+}).primaryKey('id');
 const analysisFiles = table('analysisFiles').from('analysis_files').columns({
   analysisId: string().from('analysis_id'), path: string(), digest: string(),
   sizeBytes: number().from('size_bytes'), narrative: boolean(),
@@ -74,10 +78,10 @@ const trialDisplayRelations = relationships(trialDisplay, ({many}) => ({
   currentScrubOwner: many({sourceField: ['scrubOwnerId', 'scrubGeneration'], destField: ['userId', 'displayScrubGeneration'], destSchema: scrubOwners}),
 }));
 
-export const schema = createSchema({enableLegacyQueries: false, enableLegacyMutators: false, tables: [scrubOwners, tasks, taskDisplay, trials, trialDisplay, jobs, runGroups, leaderboardPages, analysisFiles, analyzeBoardParts, campaigns, campaignTasks],
+export const schema = createSchema({enableLegacyQueries: false, enableLegacyMutators: false, tables: [scrubOwners, tasks, taskDisplay, trials, trialDisplay, jobs, runGroups, leaderboardPages, modelGroupSettings, analysisFiles, analyzeBoardParts, campaigns, campaignTasks],
   relationships: [trialDisplayRelations]});
 export type Schema = typeof schema;
-export type SyncContext = {userId: string; allowedTasks?: string[]; allowedTrials?: string[]; allowedJobs?: string[]; allowedGroups?: string[]; allowedLeaderboardPages?: string[]; allowedAnalyses?: string[]; evidenceAnalyses?: string[]; allowedBoards?: string[]; allowedCampaigns?: string[]};
+export type SyncContext = {userId: string; allowedTasks?: string[]; allowedTrials?: string[]; allowedJobs?: string[]; allowedGroups?: string[]; allowedLeaderboardPages?: string[]; allowedModelGroupSettings?: string[]; allowedAnalyses?: string[]; evidenceAnalyses?: string[]; allowedBoards?: string[]; allowedCampaigns?: string[]};
 export const zql = createBuilder(schema);
 
 declare module '@rocicorp/zero' {

@@ -1,0 +1,496 @@
+"""Independent model groups preserve eligible pooling, permissions and identities."""
+
+from datetime import timedelta
+from uuid import uuid4
+
+import pytest
+from leaderboard_groups_support import seed_comparison_evidence
+from test_custom_benchmark_leaderboard import _launch, _read
+from test_custom_benchmark_rounds_api import (
+    ADMIN,
+    FINISHED,
+    OWNER,
+    STRANGER,
+    _benchmark,
+    _trial,
+)
+from test_dataset_groups import _pool
+
+from ge_api.db.tables import LeaderboardModelSettings
+from ge_api.leaderboard_model_schemas import LeaderboardModelSettingsWrite
+from ge_api.services.leaderboard_model_groups import refresh_model_group_settings
+from ge_api.testing import as_user
+
+
+def _url(benchmark):
+    """The independent model-group collection of this benchmark."""
+    return f"/custom-benchmarks/{benchmark.benchmark_id}/leaderboard/model-groups"
+
+
+def _group(name="Model A", **changes):
+    """An exact model tuple pooling selected versions and harness releases."""
+    return {
+        "group_id": str(uuid4()),
+        "name": name,
+        "model_provider": "openai",
+        "model_name": "model-a",
+        "reasoning_effort": "high",
+        "task_version_from": 1,
+        "task_version_to": 3,
+        "harness_versions": {"codex": ["1.0.0", "2.0.0"], "claude-code": ["1.0.0"]},
+        **changes,
+    }
+
+
+async def _settings(client, url, user=OWNER, **params):
+    """Read one audience's setup with its current optimistic token."""
+    response = await client.get(f"{url}/settings", headers=as_user(user), params=params)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def _body(settings, groups):
+    """Select all offered task families and the requested ordered model rows."""
+    return {
+        "version": settings["version"],
+        "task_ids": [task["task_id"] for task in settings["tasks"]],
+        "groups": groups,
+    }
+
+
+@pytest.mark.parametrize("count", [0, 33])
+def test_model_group_collection_takes_empty_and_long_lists(count):
+    """An empty setup and the largest supported comparison remain valid."""
+    body = LeaderboardModelSettingsWrite.model_validate(
+        {
+            "version": "current",
+            "task_ids": [uuid4()],
+            "groups": [_group(f"Model {index}") for index in range(count)],
+        }
+    )
+    assert len(body.groups) == count
+
+
+async def test_settings_are_separate_and_stale_saves_conflict(client, session, users):
+    """Model setup leaves legacy settings and the exact Standard page unchanged."""
+    benchmark, _versions, _runs = await seed_comparison_evidence(session)
+    url = _url(benchmark)
+    standard = (await _read(client, benchmark)).json()
+    legacy_url = f"/custom-benchmarks/{benchmark.benchmark_id}/leaderboard/groups"
+    legacy = (await client.get(legacy_url, headers=as_user(OWNER))).json()
+    settings = await _settings(client, url)
+    assert settings["groups"] == [] and settings["task_ids"] == []
+    body = _body(settings, [_group()])
+    saved = await client.put(f"{url}/settings", headers=as_user(OWNER), json=body)
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["settings_id"] is not None
+    stale = await client.put(f"{url}/settings", headers=as_user(OWNER), json=body)
+    assert stale.status_code == 409
+    assert (await _read(client, benchmark)).json() == standard
+    assert (await client.get(legacy_url, headers=as_user(OWNER))).json() == legacy
+    current = saved.json()
+    deleted = await client.put(
+        f"{url}/settings",
+        headers=as_user(OWNER),
+        json={
+            "version": current["version"],
+            "task_ids": current["task_ids"],
+            "groups": [],
+        },
+    )
+    assert deleted.status_code == 200, deleted.text
+    assert deleted.json()["task_ids"] == current["task_ids"]
+    assert (await client.get(url, headers=as_user(OWNER))).json()["total"] == 0
+
+
+async def test_pooling_identity_boundaries_and_zero_groups(client, session, users):
+    """Exact tuples pool across days and allowed releases, keeping empty rows."""
+    benchmark, _versions, _runs = await seed_comparison_evidence(session)
+    url = _url(benchmark)
+    settings = await _settings(client, url)
+    groups = [
+        _group(),
+        _group("Medium", reasoning_effort="medium"),
+        _group("No evidence", model_name="future-model"),
+        _group("Wrong provider", model_provider="other"),
+    ]
+    response = await client.post(
+        f"{url}/preview", headers=as_user(OWNER), json=_body(settings, groups)
+    )
+    assert response.status_code == 200, response.text
+    page = response.json()
+    assert page["total"] == 4 and len(page["items"]) == 4
+    rows = {row["model_group_name"]: row for row in page["items"]}
+    high = rows["Model A"]
+    assert high["mean_score"] == pytest.approx((0.2 + 0.8 + 0.6) / 3)
+    assert high["completed_rounds"] == 3 and high["rank"] == 1
+    assert high["pass_at_k"] == {"1": 0, "2": 0, "3": 0}
+    assert len(high["evidence"]) == 6 and len(high["original_configurations"]) == 3
+    assert {item["task_version"] for item in high["evidence"]} == {1, 2}
+    assert rows["Medium"]["completed_rounds"] == 1
+    for name in ("No evidence", "Wrong provider"):
+        assert rows[name]["rank"] is None
+        assert rows[name]["covered_tasks"] == 0
+        assert rows[name]["mean_score"] is None
+    assert {row["model_group_id"] for row in page["items"]} == {
+        group["group_id"] for group in groups
+    }
+
+
+async def test_empty_group_names_every_allowed_harness_and_version(
+    client, session, users
+):
+    """A group with no evidence shows its whole allowed set, never one first entry."""
+    benchmark, _versions, _runs = await seed_comparison_evidence(session)
+    url = _url(benchmark)
+    settings = await _settings(client, url)
+    allowed = {
+        "One": {"codex": ["1.0.0"]},
+        "Versions": {"codex": ["2.0.0", "1.0.0"]},
+        "Harnesses": {"codex": ["1.0.0"], "claude-code": ["3.0.0"]},
+    }
+    groups = [
+        _group(name, model_name=f"future-{name}", harness_versions=harness_versions)
+        for name, harness_versions in allowed.items()
+    ]
+    response = await client.post(
+        f"{url}/preview", headers=as_user(OWNER), json=_body(settings, groups)
+    )
+    assert response.status_code == 200, response.text
+    shown = {
+        row["model_group_name"]: (
+            row["configuration"]["harness"],
+            row["configuration"]["harness_version"],
+        )
+        for row in response.json()["items"]
+    }
+    assert shown == {
+        "One": ("codex", "1.0.0"),
+        "Versions": ("codex", "Mixed (1.0.0, 2.0.0)"),
+        "Harnesses": ("Mixed (claude-code, codex)", "Mixed (1.0.0, 3.0.0)"),
+    }
+
+
+async def test_partial_groups_and_global_sort_before_page(client, session, users):
+    """An incomplete group stays present, and sorting never recomputes global rank."""
+    benchmark, tasks = await _benchmark(session, 2)
+    run = await _launch(session, benchmark, tasks, tasks)
+    await _trial(session, run, tasks[0], model="partial", reward=1)
+    for task in tasks:
+        await _trial(session, run, task, model="low", reward=0.2)
+        await _trial(session, run, task, model="high", reward=0.8)
+    url = _url(benchmark)
+    settings = await _settings(client, url)
+    groups = [
+        _group("Partial", model_name="partial"),
+        _group("Low", model_name="low"),
+        _group("High", model_name="high"),
+    ]
+    saved = await client.put(
+        f"{url}/settings", headers=as_user(OWNER), json=_body(settings, groups)
+    )
+    assert saved.status_code == 200, saved.text
+    response = await client.get(
+        url,
+        headers=as_user(OWNER),
+        params={"sort": "mean_score:asc,model:desc", "limit": 1},
+    )
+    assert response.status_code == 200, response.text
+    row = response.json()["items"][0]
+    assert row["model_group_name"] == "Low" and row["rank"] == 2
+    partial = response.json()["incomplete"][0]
+    assert partial["covered_tasks"] == 1 and partial["completed_rounds"] == 0
+    assert partial["mean_score"] is None
+
+
+@pytest.mark.parametrize("regrade", [False, True])
+async def test_retry_and_regrade_keep_one_root_sample(client, session, users, regrade):
+    """A retry or regrade supplies its root's one final fractional grade."""
+    benchmark, tasks = await _benchmark(session, 1)
+    run = await _launch(session, benchmark, tasks, tasks)
+    source, original = await _trial(
+        session, run, tasks[0], reward=0.2 if regrade else None, failed=not regrade
+    )
+    replacement, final = await _trial(
+        session,
+        run,
+        tasks[0],
+        reward=0.6,
+        member=False,
+        retry_of=None if regrade else source,
+        finished_at=FINISHED + timedelta(days=1),
+    )
+    if regrade:
+        replacement.retry_of_trial_id = original.trial_id
+        replacement.source_agent_job_id = source.job_id
+    await session.flush()
+    url = _url(benchmark)
+    settings = await _settings(client, url)
+    result = await client.post(
+        f"{url}/preview", headers=as_user(OWNER), json=_body(settings, [_group()])
+    )
+    assert result.status_code == 200, result.text
+    row = result.json()["items"][0]
+    assert row["mean_score"] == 0.6 and row["completed_rounds"] == 1
+    assert [item["trial_id"] for item in row["evidence"]] == [str(final.trial_id)]
+
+
+async def test_prepared_page_reuses_scorer_and_checks_current_scope(
+    client, session, users, monkeypatch
+):
+    """Matching authorized evidence reuses prepared scoring with current permissions."""
+    import sqlalchemy as sa
+
+    from ge_api.services import leaderboard_model_groups
+
+    benchmark, _versions, _runs = await seed_comparison_evidence(session)
+    url = _url(benchmark)
+    settings = await _settings(client, url)
+    saved = await client.put(
+        f"{url}/settings", headers=as_user(OWNER), json=_body(settings, [_group()])
+    )
+    assert saved.status_code == 200, saved.text
+    stored = await session.scalar(
+        sa.select(LeaderboardModelSettings).where(
+            LeaderboardModelSettings.custom_benchmark_id == benchmark.benchmark_id
+        )
+    )
+    await refresh_model_group_settings(session, stored)
+    await session.flush()
+    assert (
+        stored.aggregate_page is not None and stored.aggregate_fingerprint is not None
+    )
+
+    async def forbidden(*args, **kwargs):
+        """Fail if a validated prepared page repeats the scoring query."""
+        raise AssertionError("prepared page should reuse scoring")
+
+    monkeypatch.setattr(leaderboard_model_groups, "score_samples", forbidden)
+    response = await client.get(url, headers=as_user(OWNER))
+    assert response.status_code == 200, response.text
+    assert response.json()["items"][0]["completed_rounds"] == 3
+    assert (await client.get(url, headers=as_user(STRANGER))).status_code == 404
+
+
+async def test_dataset_audiences_and_public_write_permissions(client, session, users):
+    """Datasets share public setup with admin writes and keep creator setup private."""
+    dataset, members, _families = await _pool(session)
+    url = f"/datasets/{dataset}/leaderboard/model-groups"
+    public = await _settings(client, url, kind="public")
+    group = _group(model_name="gpt-test")
+    body = _body(public, [group])
+    refused = await client.put(
+        f"{url}/settings", params={"kind": "public"}, headers=as_user(OWNER), json=body
+    )
+    assert refused.status_code == 403
+    allowed = await client.put(
+        f"{url}/settings", params={"kind": "public"}, headers=as_user(ADMIN), json=body
+    )
+    assert allowed.status_code == 200, allowed.text
+    page = await client.get(url, params={"kind": "public"}, headers=as_user(STRANGER))
+    assert page.status_code == 200, page.text
+    assert page.json()["items"][0]["mean_score"] == 0.75
+    own = await _settings(client, url)
+    saved = await client.put(
+        f"{url}/settings", headers=as_user(OWNER), json=_body(own, [group])
+    )
+    assert saved.status_code == 200, saved.text
+    other = await _settings(client, url, STRANGER)
+    assert other["groups"] == []
+    assert (await _settings(client, url, STRANGER, kind="public"))[
+        "groups"
+    ] == allowed.json()["groups"]
+
+
+async def test_overlapping_groups_keep_independent_rows_and_unique_roots(
+    client, session, users
+):
+    """One exact model can occupy two stable named rows with overlapping evidence."""
+    benchmark, _versions, _runs = await seed_comparison_evidence(session)
+    url = _url(benchmark)
+    settings = await _settings(client, url)
+    groups = [
+        _group("Broad"),
+        _group("Codex only", harness_versions={"codex": ["1.0.0", "2.0.0"]}),
+    ]
+    response = await client.post(
+        f"{url}/preview", headers=as_user(OWNER), json=_body(settings, groups)
+    )
+    assert response.status_code == 200, response.text
+    page = response.json()
+    rows = {row["model_group_name"]: row for row in page["items"]}
+    assert page["total"] == 2 and len(rows) == 2
+    assert rows["Broad"]["configuration_id"] == rows["Codex only"]["configuration_id"]
+    assert rows["Broad"]["model_group_id"] != rows["Codex only"]["model_group_id"]
+    assert rows["Broad"]["completed_rounds"] == 3
+    assert rows["Codex only"]["completed_rounds"] == 2
+    assert rows["Codex only"]["mean_score"] == pytest.approx(0.5)
+    broad = [item["trial_id"] for item in rows["Broad"]["evidence"]]
+    narrow = [item["trial_id"] for item in rows["Codex only"]["evidence"]]
+    assert len(broad) == len(set(broad)) == 6
+    assert len(narrow) == len(set(narrow)) == 4
+    assert set(narrow) < set(broad)
+
+
+async def test_uneven_next_round_keeps_balanced_score_and_usage(client, session, users):
+    """Only a complete balanced round contributes grades, passes and usage totals."""
+    benchmark, tasks = await _benchmark(session, 2)
+    run = await _launch(session, benchmark, tasks, tasks)
+    included = []
+    for task, reward, cost, tokens, seconds in [
+        (tasks[0], 1.0, 0.1, (100, 20, 50), 15),
+        (tasks[1], 0.5, 0.2, (200, 40, 100), 25),
+    ]:
+        _, trial = await _trial(
+            session, run, task, reward=reward, cost=cost, tokens=tokens, seconds=seconds
+        )
+        included.append(str(trial.trial_id))
+    next_run = await _launch(session, benchmark, tasks[:1], tasks)
+    _, extra = await _trial(
+        session,
+        next_run,
+        tasks[0],
+        reward=0,
+        cost=9,
+        tokens=(9000, 900, 9000),
+        seconds=900,
+        finished_at=FINISHED + timedelta(days=1),
+    )
+    url = _url(benchmark)
+    settings = await _settings(client, url)
+    response = await client.post(
+        f"{url}/preview", headers=as_user(OWNER), json=_body(settings, [_group()])
+    )
+    assert response.status_code == 200, response.text
+    row = response.json()["items"][0]
+    assert row["completed_rounds"] == 1 and row["next_round_covered_tasks"] == 1
+    assert row["mean_score"] == pytest.approx(0.75)
+    assert row["pass_at_k"] == {"1": 0.5}
+    assert {item["trial_id"] for item in row["evidence"] if item["included"]} == set(
+        included
+    )
+    assert [item["trial_id"] for item in row["evidence"] if not item["included"]] == [
+        str(extra.trial_id)
+    ]
+    usage = row["usage"]
+    assert usage["scored_attempts"] == 2 and usage["rounds"] == 1
+    assert usage["input_tokens"] == 300 and usage["output_tokens"] == 150
+    assert usage["cached_input_tokens"] == 60 and usage["total_tokens"] == 450
+    assert usage["cost_usd"] == pytest.approx(0.3)
+    assert usage["total_completion_seconds"] == 40
+    assert usage["per_round"]["total_tokens"] == 450
+    assert usage["per_round"]["cost_usd"] == pytest.approx(0.3)
+    assert usage["per_round"]["completion_seconds"] == 40
+
+
+async def test_shared_viewer_cannot_reuse_owner_private_prepared_evidence(
+    client, session, users, monkeypatch
+):
+    """A shared viewer scores its subset instead of reading an owner's private cache."""
+    import sqlalchemy as sa
+
+    from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
+    from ge_api.services import leaderboard_model_groups
+
+    benchmark, tasks = await _benchmark(session, 1)
+    public_run = await _launch(session, benchmark, tasks, tasks)
+    _, public_trial = await _trial(session, public_run, tasks[0], reward=0.25)
+    private_run = await _launch(session, benchmark, tasks, tasks)
+    private_run.owner_only = True
+    private_job, private_trial = await _trial(
+        session,
+        private_run,
+        tasks[0],
+        reward=1,
+        finished_at=FINISHED + timedelta(days=1),
+    )
+    private_trial.owner_only = True
+    private_job.harbor_job_config = {"owner_only": True}
+    session.add(
+        CustomBenchmarkShare(
+            benchmark_id=benchmark.benchmark_id,
+            user_id=STRANGER,
+            granted_by=OWNER,
+            can_edit=False,
+        )
+    )
+    await session.flush()
+    url = _url(benchmark)
+    settings = await _settings(client, url)
+    saved = await client.put(
+        f"{url}/settings", headers=as_user(OWNER), json=_body(settings, [_group()])
+    )
+    assert saved.status_code == 200, saved.text
+    stored = await session.scalar(
+        sa.select(LeaderboardModelSettings).where(
+            LeaderboardModelSettings.custom_benchmark_id == benchmark.benchmark_id
+        )
+    )
+    await refresh_model_group_settings(session, stored)
+    await session.flush()
+    assert stored.aggregate_page["items"][0]["completed_rounds"] == 2
+    assert stored.aggregate_page["items"][0]["mean_score"] == pytest.approx(0.625)
+    scorer = leaderboard_model_groups.score_samples
+    calls = []
+
+    async def observed(*args, **kwargs):
+        """Record that the shared reader receives a fresh authorized score."""
+        calls.append(True)
+        return await scorer(*args, **kwargs)
+
+    monkeypatch.setattr(leaderboard_model_groups, "score_samples", observed)
+    response = await client.get(url, headers=as_user(STRANGER))
+    assert response.status_code == 200, response.text
+    assert calls == [True]
+    row = response.json()["items"][0]
+    assert row["completed_rounds"] == 1 and row["mean_score"] == 0.25
+    assert [item["trial_id"] for item in row["evidence"]] == [
+        str(public_trial.trial_id)
+    ]
+    shared_settings = await _settings(client, url, STRANGER)
+    assert shared_settings["editable"] is False
+    refused = await client.put(
+        f"{url}/settings",
+        headers=as_user(STRANGER),
+        json=_body(shared_settings, [_group()]),
+    )
+    assert refused.status_code == 404
+
+
+async def test_unavailable_saved_scope_conflicts_without_hiding_benchmark(
+    client, session, users
+):
+    """An unavailable model comparison preserves the accessible Standard benchmark."""
+    import sqlalchemy as sa
+
+    from ge_api.db.tables import CustomBenchmarkTask
+
+    benchmark, tasks = await _benchmark(session, 2)
+    url = _url(benchmark)
+    settings = await _settings(client, url)
+    body = _body(settings, [_group()])
+    body["task_ids"] = [str(tasks[0].task_id)]
+    saved = await client.put(f"{url}/settings", headers=as_user(OWNER), json=body)
+    assert saved.status_code == 200, saved.text
+    await session.execute(
+        sa.delete(CustomBenchmarkTask).where(
+            CustomBenchmarkTask.benchmark_id == benchmark.benchmark_id,
+            CustomBenchmarkTask.task_id == tasks[0].task_id,
+        )
+    )
+    await session.flush()
+    standard = await _read(client, benchmark)
+    assert standard.status_code == 200, standard.text
+    page = await client.get(url, headers=as_user(OWNER))
+    assert page.status_code == 409, page.text
+    assert "unavailable" in page.json()["detail"]
+    current = await _settings(client, url)
+    assert current["unavailable"] is True and current["editable"] is True
+    assert current["task_ids"] == []
+    after = await _read(client, benchmark)
+    assert after.status_code == 200 and after.json() == standard.json()
+    missing = await client.get(
+        f"/custom-benchmarks/{uuid4()}/leaderboard/model-groups",
+        headers=as_user(OWNER),
+    )
+    assert missing.status_code == 404

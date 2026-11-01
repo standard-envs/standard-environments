@@ -907,7 +907,10 @@ async def test_version_vectors_preserve_multiple_family_versions_and_slot_overri
     client, session, users
 ):
     """Keep complete, deterministic revision sets with matching execution overrides."""
-    from ge_api.services.leaderboard_groups import _evidence, _version_vectors
+    from ge_api.services.leaderboard_groups import (
+        _version_vectors,
+        benchmark_group_evidence,
+    )
     from ge_core.ports.identity import Principal, Role
 
     benchmark, versions, _ = await seed_comparison_evidence(session, task_count=1)
@@ -946,7 +949,7 @@ async def test_version_vectors_preserve_multiple_family_versions_and_slot_overri
         (str(single.group_id),),
     }
     principal = Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
-    _, slots, runs = await _evidence(session, benchmark, principal)
+    _, slots, runs = await benchmark_group_evidence(session, benchmark, principal)
     families = {(first.org, first.name): group["task_ids"][0]}
     forward = await _version_vectors(session, benchmark, slots, runs, families)
     backward = await _version_vectors(

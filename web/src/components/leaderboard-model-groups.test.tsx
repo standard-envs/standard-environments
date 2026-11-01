@@ -1,0 +1,539 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+import { roundWire } from "@/data/custom-benchmark-rounds.test-support";
+import { modelGroupKey } from "@/data/leaderboard-model-groups";
+import { LeaderboardGrouping } from "./leaderboard-model-groups";
+
+const ID = "11111111-0000-4000-8000-0000000000aa";
+const GROUP = "11111111-0000-4000-8000-0000000000bb";
+const SECOND = "11111111-0000-4000-8000-0000000000cc";
+const model = { model_provider: "openai", model_name: "gpt-test", reasoning_effort: "high" };
+const saved = { group_id: GROUP, name: "Reliable model", ...model, task_version_from: 2, task_version_to: 3, harness_versions: { codex: ["1"] } };
+
+/** Match production settings, including exact reasoning and version choices. */
+function settings(overrides: Record<string, unknown> = {}) {
+  return { version: "v1", groups: [saved], task_ids: [ID], archived: false, editable: true, unavailable: false,
+    tasks: [{ task_id: ID, task_name: "Task A", org: "ge", versions: [2, 3] }, { task_id: SECOND, task_name: "Task B", org: "ge", versions: [2, 3] }],
+    task_versions: [2, 3], harness_versions: { codex: ["1", "2"] }, models: [model, { ...model, reasoning_effort: null }], ...overrides };
+}
+
+/** Preserve projected configuration identity and original trial evidence on each model-group row. */
+function row(overrides: Record<string, unknown> = {}) {
+  return { configuration_id: "sha256:projected", model_group_id: GROUP, model_group_name: saved.name, configuration: roundWire().configuration,
+    rank: 1, mean_score: 0.42, completed_rounds: 2, covered_tasks: 2, task_count: 2, next_round_covered_tasks: 1, pass_at_k: { "2": 0.6 },
+    evidence: [{ task_id: ID, task_name: "Task A", trial_id: ID, job_id: ID, group_id: GROUP, round_number: 1, score: 0.42, included: true, task_version: 2 }], ...overrides };
+}
+
+/** Match the aggregate page, with incomplete groups included once in items. */
+function page(overrides: Record<string, unknown> = {}) {
+  return { items: [row()], total: 1, limit: 50, offset: 0, revision: "sha256:tasks", revisions: [], incomplete: [], unresolved_group_ids: [], ...overrides };
+}
+
+/** Mount either public or custom owners against observable production-shaped REST responses. */
+function mount(handler: (url: string, init?: RequestInit) => object | Promise<object> = /** Return the default model settings or aggregate page. */ (url) => url.includes("/settings") ? settings() : page(), ownerKind: "custom" | "dataset" = "custom", isAdmin = false, canEdit = true, retry: boolean | number = false) {
+  const fetch = vi.fn(/** Preserve HTTP errors and delayed responses from the fixture handler. */ async (url: string, init?: RequestInit) => {
+    const result = await handler(String(url), init);
+    return result instanceof Response ? result : new Response(JSON.stringify(result));
+  });
+  vi.stubGlobal("fetch", fetch);
+  const client = new QueryClient({ defaultOptions: { queries: { retry, retryDelay: 60_000 } } });
+  render(<QueryClientProvider client={client}><LeaderboardGrouping benchmarkId={ID} devUserId="owner" ownerKind={ownerKind} isAdmin={isAdmin} canEdit={canEdit} standard={<p>Original Standard leaderboard</p>} /></QueryClientProvider>);
+  return { fetch, client };
+}
+
+/** Select model mode through the exact explicit URL flag. */
+function modelUrl() { window.history.replaceState(null, "", `/?leaderboard_grouping=models`); }
+
+/** Navigate to an adjacent browser history entry and wait for its popstate event. */
+function navigateHistory(direction: "back" | "forward") {
+  const navigation = new Promise<void>(/** Resolve when the browser changes history entries. */ (resolve) => {
+    window.addEventListener("popstate", /** Release the navigation wait after one event. */ () => resolve(), { once: true });
+  });
+  window.history[direction]();
+  return navigation;
+}
+
+afterEach(/** Reset mounted views, browser state and mocked requests. */ () => { cleanup(); vi.unstubAllGlobals(); localStorage.clear(); window.history.replaceState(null, "", "/"); });
+
+it("always defaults to Standard without an explicit models URL, even with stored mode preferences", /** Ignore stale preferences unless the URL selects model mode. */ () => {
+  localStorage.setItem("leaderboard_grouping", "models");
+  window.history.replaceState(null, "", `/?view=leaderboard&leaderboard_sort=mean_score%3Adesc&leaderboard_group=${GROUP}`);
+  const { fetch } = mount();
+  expect(screen.getByText("Original Standard leaderboard")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Standard", pressed: true })).toBeInTheDocument();
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it("keeps model sort independent and preserves Standard sort and group URL state across toggles", /** Retain each mode's sort and group navigation across toggles. */ async () => {
+  window.history.replaceState(null, "", `/?leaderboard_sort=mean_score%3Adesc&leaderboard_group=${GROUP}`);
+  const { fetch } = mount();
+  fireEvent.click(screen.getByRole("button", { name: "Model groups" }));
+  await screen.findByRole("table", { name: "Ranked configurations" });
+  expect(fetch.mock.calls.some(/** Identify a model-group sort request. */ ([url]) => url.includes("sort="))).toBe(false);
+  fireEvent.click(screen.getByRole("button", { name: "Rounds" }));
+  await waitFor(/** Wait for the model sort request. */ () => expect(fetch.mock.calls.some(/** Identify a model-group sort request. */ ([url]) => url.includes("sort=rounds%3Adesc"))).toBe(true));
+  fireEvent.click(screen.getByRole("button", { name: "Standard" }));
+  const params = new URLSearchParams(window.location.search);
+  expect(params.get("leaderboard_sort")).toBe("mean_score:desc"); expect(params.get("leaderboard_group")).toBe(GROUP);
+  expect(params.get("leaderboard_models_sort")).toBe("rounds:desc"); expect(params.has("leaderboard_grouping")).toBe(false);
+  fireEvent.click(screen.getByRole("button", { name: "Model groups" }));
+  expect(await screen.findByRole("button", { name: /Rounds, sorted descending/ })).toBeInTheDocument();
+});
+
+it("restores the active grouping when Back and Forward navigate browser history", /** Follow Standard and model grouping entries through browser history. */ async () => {
+  window.history.replaceState(null, "", "/?view=leaderboard");
+  mount();
+  expect(screen.getByRole("button", { name: "Standard", pressed: true })).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("button", { name: "Model groups" }));
+  await screen.findByRole("table", { name: "Ranked configurations" });
+  expect(screen.getByRole("button", { name: "Model groups", pressed: true })).toBeInTheDocument();
+
+  await act(/** Apply the Back navigation to the mounted grouping control. */ async () => { await navigateHistory("back"); });
+  expect(new URLSearchParams(window.location.search).has("leaderboard_grouping")).toBe(false);
+  expect(screen.getByRole("button", { name: "Standard", pressed: true })).toBeInTheDocument();
+  expect(screen.getByText("Original Standard leaderboard")).toBeInTheDocument();
+
+  await act(/** Apply the Forward navigation to the mounted grouping control. */ async () => { await navigateHistory("forward"); });
+  expect(new URLSearchParams(window.location.search).get("leaderboard_grouping")).toBe("models");
+  expect(screen.getByRole("button", { name: "Model groups", pressed: true })).toBeInTheDocument();
+  expect(await screen.findByRole("table", { name: "Ranked configurations" })).toBeInTheDocument();
+});
+
+it("shows complete, incomplete and zero-attempt groups exactly once with the same full columns and evidence", /** Keep ranked and unranked evidence in one consistent table. */ async () => {
+  modelUrl();
+  const incomplete = row({ model_group_id: SECOND, model_group_name: "No attempts", rank: null, mean_score: null, completed_rounds: 0, covered_tasks: 0, next_round_covered_tasks: 0, evidence: [], pass_at_k: {} });
+  mount(/** Return settings and evidence for this scenario. */ (url) => url.includes("/settings") ? settings() : page({ items: [row(), incomplete], total: 2, incomplete: [incomplete] }));
+  const table = await screen.findByRole("table", { name: "Ranked configurations" });
+  expect(within(table).getAllByText("No attempts")).toHaveLength(1);
+  expect(within(table).getByText("Unranked")).toBeInTheDocument(); expect(within(table).getByText("0/2")).toBeInTheDocument();
+  expect(within(table).getByText("Reliable model")).toBeInTheDocument(); expect(within(table).getAllByText("0.4200")).toHaveLength(2);
+  expect(within(table).getByText("60.00%")).toBeInTheDocument();
+  fireEvent.click(within(table).getAllByText("Details", { selector: "summary" })[0]);
+  expect(within(table).getByRole("link", { name: "Trial" })).toHaveAttribute("href", `/trials/${ID}`);
+  expect(within(table).getAllByText("Configuration: sha256:projected")).toHaveLength(2);
+});
+
+it("captures all current task families and explicit versions on the first setup save", /** Freeze the first setup's current task and version choices. */ async () => {
+  modelUrl();
+  const { fetch } = mount(/** Return settings and evidence for this scenario. */ (url, init) => url.includes("/settings") ? settings(init?.method === "PUT" ? {} : { groups: [], task_ids: [] }) : page({ items: [], total: 0 }));
+  fireEvent.click(await screen.findByRole("button", { name: "Create model group" }));
+  const editor = screen.getByRole("region", { name: "Model group editor" });
+  expect(within(editor).getByLabelText("Task A")).toBeChecked(); expect(within(editor).getByLabelText("Task B")).toBeChecked();
+  fireEvent.change(within(editor).getByLabelText("Group name"), { target: { value: "First model" } });
+  fireEvent.click(within(editor).getByRole("button", { name: "Save model groups" }));
+  await waitFor(/** Wait for the settings write. */ () => expect(fetch.mock.calls.some(/** Identify settings writes. */ ([, init]) => init?.method === "PUT")).toBe(true));
+  const body = JSON.parse(fetch.mock.calls.find(/** Identify settings writes. */ ([, init]) => init?.method === "PUT")![1]!.body as string);
+  expect(body.task_ids).toEqual([ID, SECOND]); expect(body.version).toBe("v1");
+  expect(body.groups[0]).toMatchObject({ name: "First model", ...model, task_version_from: 2, task_version_to: 3, harness_versions: { codex: ["1", "2"] } });
+});
+
+it("edits saved closed version rules and previews without changing Standard settings", /** Preview the exact unsaved model tuple without persisting it. */ async () => {
+  modelUrl(); const { fetch } = mount();
+  fireEvent.click(await screen.findByRole("button", { name: "Edit Reliable model" }));
+  expect(screen.getByLabelText("codex 2")).not.toBeChecked();
+  fireEvent.change(screen.getByLabelText("Model and reasoning"), { target: { value: "1" } });
+  fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+  await screen.findByRole("heading", { name: "Preview" });
+  const previewCall = fetch.mock.calls.find(/** Identify the preview request. */ ([url]) => url.includes("/preview"))!;
+  expect(JSON.parse(previewCall[1]!.body as string)).toMatchObject({ task_ids: [ID], groups: [{ ...saved, reasoning_effort: null }] });
+  expect(fetch.mock.calls.some(/** Identify settings writes. */ ([, init]) => init?.method === "PUT")).toBe(false);
+});
+
+it.each([null, "adaptive"] as const)("creates and previews an unobserved exact identity with reasoning %s before the first model run", /** Submit a manually entered future identity with the first setup's captured rules. */ async (reasoning) => {
+  modelUrl();
+  const { fetch } = mount(/** Return the empty model and harness catalogs before the first run. */ (url) => url.includes("/settings") ? settings({ groups: [], task_ids: [], models: [], harness_versions: {} }) : page({ items: [], total: 0 }));
+  fireEvent.click(await screen.findByRole("button", { name: "Create model group" }));
+  expect(screen.getByLabelText("Model provider")).toHaveValue("");
+  expect(screen.getByLabelText("Model name")).toHaveValue("");
+  expect(screen.getByLabelText("Reasoning setting (optional)")).toHaveValue("");
+  expect(screen.getByRole("button", { name: "Add allowed harness version" })).toBeDisabled();
+  fireEvent.change(screen.getByLabelText("Group name"), { target: { value: "Future model" } });
+  fireEvent.change(screen.getByLabelText("Model provider"), { target: { value: "future-provider" } });
+  fireEvent.change(screen.getByLabelText("Model name"), { target: { value: "future/model-v2" } });
+  if (reasoning) fireEvent.change(screen.getByLabelText("Reasoning setting (optional)"), { target: { value: reasoning } });
+  fireEvent.change(screen.getByLabelText("Harness name"), { target: { value: " future-harness " } });
+  fireEvent.change(screen.getByLabelText("Harness version"), { target: { value: " build-v2 " } });
+  fireEvent.click(screen.getByRole("button", { name: "Add allowed harness version" }));
+  expect(screen.getByLabelText("future-harness build-v2")).toBeChecked();
+  fireEvent.click(screen.getByLabelText("future-harness build-v2"));
+  expect(screen.queryByLabelText("future-harness build-v2")).not.toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText("Harness name"), { target: { value: "future-harness" } });
+  fireEvent.change(screen.getByLabelText("Harness version"), { target: { value: "build-v2" } });
+  fireEvent.click(screen.getByRole("button", { name: "Add allowed harness version" }));
+  fireEvent.change(screen.getByLabelText("Harness name"), { target: { value: "future-harness" } });
+  fireEvent.change(screen.getByLabelText("Harness version"), { target: { value: "build-v2" } });
+  fireEvent.click(screen.getByRole("button", { name: "Add allowed harness version" }));
+  fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+  await screen.findByRole("heading", { name: "Preview" });
+  const preview = fetch.mock.calls.find(/** Read the unsaved future-model preview request. */ ([url]) => url.includes("/preview"))!;
+  const body = JSON.parse(preview[1]!.body as string);
+  expect(body).toEqual({ version: "v1", task_ids: [ID, SECOND], groups: [{ group_id: expect.any(String), name: "Future model", model_provider: "future-provider", model_name: "future/model-v2", reasoning_effort: reasoning, task_version_from: 2, task_version_to: 3, harness_versions: { "future-harness": ["build-v2"] } }] });
+  expect(fetch.mock.calls.some(/** Detect an unexpected write during preview. */ ([, init]) => init?.method === "PUT")).toBe(false);
+  fireEvent.click(screen.getByRole("button", { name: "Save model groups" }));
+  await waitFor(/** Wait for the future-model settings write. */ () => expect(fetch.mock.calls.some(/** Identify settings writes. */ ([, init]) => init?.method === "PUT")).toBe(true));
+  expect(JSON.parse(fetch.mock.calls.find(/** Read the saved future-model setup. */ ([, init]) => init?.method === "PUT")![1]!.body as string)).toEqual(body);
+});
+
+it("edits an unobserved saved identity and can return to an observed exact tuple", /** Preserve saved rules while manual identity edits and observed choices update the same draft. */ async () => {
+  modelUrl();
+  const unknown = { ...saved, model_provider: "future-provider", model_name: "future/model-v1", reasoning_effort: "adaptive" };
+  const { fetch } = mount(/** Keep the saved identity outside the observed model catalog. */ (url) => url.includes("/settings") ? settings({ groups: [unknown] }) : page());
+  fireEvent.click(await screen.findByRole("button", { name: "Edit Reliable model" }));
+  expect(screen.getByLabelText("Model and reasoning")).toHaveDisplayValue("future-provider / future/model-v1 · adaptive");
+  expect(screen.getByLabelText("Model provider")).toHaveValue(unknown.model_provider);
+  expect(screen.getByLabelText("Model name")).toHaveValue(unknown.model_name);
+  expect(screen.getByLabelText("Reasoning setting (optional)")).toHaveValue(unknown.reasoning_effort);
+  fireEvent.change(screen.getByLabelText("Model name"), { target: { value: "future/model-v2" } });
+  fireEvent.change(screen.getByLabelText("Reasoning setting (optional)"), { target: { value: "" } });
+  fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+  await screen.findByRole("heading", { name: "Preview" });
+  const preview = fetch.mock.calls.find(/** Read the edited unobserved-model preview request. */ ([url]) => url.includes("/preview"))!;
+  expect(JSON.parse(preview[1]!.body as string)).toEqual({ version: "v1", task_ids: [ID], groups: [{ ...unknown, model_name: "future/model-v2", reasoning_effort: null }] });
+  fireEvent.change(screen.getByLabelText("Model and reasoning"), { target: { value: "0" } });
+  expect(screen.queryByRole("heading", { name: "Preview" })).not.toBeInTheDocument();
+  expect(screen.getByLabelText("Model provider")).toHaveValue(model.model_provider);
+  expect(screen.getByLabelText("Model name")).toHaveValue(model.model_name);
+  expect(screen.getByLabelText("Reasoning setting (optional)")).toHaveValue(model.reasoning_effort);
+  fireEvent.click(screen.getByRole("button", { name: "Save model groups" }));
+  await waitFor(/** Wait for the observed tuple to replace the saved identity. */ () => expect(fetch.mock.calls.some(/** Identify settings writes. */ ([, init]) => init?.method === "PUT")).toBe(true));
+  expect(JSON.parse(fetch.mock.calls.find(/** Read the saved observed-model setup. */ ([, init]) => init?.method === "PUT")![1]!.body as string)).toEqual({ version: "v1", task_ids: [ID], groups: [{ ...saved }] });
+});
+
+it("duplicates exact saved rules with a new identity and deletes only the chosen dedicated group", /** Keep copy and delete operations scoped to the selected model group. */ async () => {
+  modelUrl(); const { fetch } = mount();
+  fireEvent.click(await screen.findByRole("button", { name: "Duplicate Reliable model" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save model groups" }));
+  await waitFor(/** Wait for the settings write. */ () => expect(fetch.mock.calls.some(/** Identify settings writes. */ ([, init]) => init?.method === "PUT")).toBe(true));
+  const copy = JSON.parse(fetch.mock.calls.find(/** Identify settings writes. */ ([, init]) => init?.method === "PUT")![1]!.body as string);
+  expect(copy.groups).toHaveLength(2); expect(copy.groups[1]).toMatchObject({ ...saved, group_id: expect.any(String), name: "Reliable model copy" });
+  expect(copy.groups[1].group_id).not.toBe(GROUP);
+  await waitFor(/** Wait for the saved editor to close. */ () => expect(screen.queryByRole("region", { name: "Model group editor" })).not.toBeInTheDocument());
+  fireEvent.click(screen.getByRole("button", { name: "Edit Reliable model" }));
+  fireEvent.click(screen.getByRole("button", { name: "Delete model group" }));
+  fireEvent.click(screen.getByRole("button", { name: "Confirm delete model group" }));
+  await waitFor(/** Wait for the settings write. */ () => expect(fetch.mock.calls.filter(/** Identify settings writes. */ ([, init]) => init?.method === "PUT")).toHaveLength(2));
+  const deleted = JSON.parse(fetch.mock.calls.filter(/** Identify settings writes. */ ([, init]) => init?.method === "PUT")[1][1]!.body as string);
+  expect(deleted).toEqual({ version: "v1", task_ids: [ID], groups: [] });
+});
+
+it("names a repeat duplicate so the draft can be saved unchanged", /** Skip taken names, compared as the API compares them, within its name limit. */ async () => {
+  modelUrl();
+  const long = { ...saved, group_id: SECOND, name: "x".repeat(200) };
+  const groups = [saved, { ...saved, group_id: ID, name: " reliable MODEL copy " }, long];
+  mount(/** Return settings that already hold a copy and a full-length name. */ (url) => url.includes("/settings") ? settings({ groups }) : page());
+  fireEvent.click(await screen.findByRole("button", { name: "Duplicate Reliable model" }));
+  expect(screen.getByLabelText("Group name")).toHaveValue("Reliable model copy 2");
+  fireEvent.click(screen.getByRole("button", { name: `Duplicate ${long.name}` }));
+  expect(screen.getByLabelText("Group name")).toHaveValue(`${"x".repeat(195)} copy`);
+});
+
+it("keeps a failed draft and exposes retry and reload actions", /** Preserve unsaved input after an optimistic settings conflict. */ async () => {
+  modelUrl(); mount(/** Reject writes while preserving readable settings. */ (url, init) => { if (init?.method === "PUT") throw new Error("Settings changed; reload"); return url.includes("/settings") ? settings() : page(); });
+  fireEvent.click(await screen.findByRole("button", { name: "Edit Reliable model" }));
+  fireEvent.change(screen.getByLabelText("Group name"), { target: { value: "Unsaved edit" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save model groups" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Settings changed; reload");
+  expect(screen.getByLabelText("Group name")).toHaveValue("Unsaved edit");
+  expect(screen.getByRole("button", { name: "Reload model group settings" })).toBeInTheDocument();
+});
+
+it.each([
+  ["custom", "custom", "write"], ["custom", "custom", "refresh"],
+  ["dataset", "custom", "write"], ["dataset", "custom", "refresh"],
+  ["dataset", "public", "write"], ["dataset", "public", "refresh"],
+] as const)("preserves a newer %s/%s draft when an earlier save finishes its %s", /** Complete an unmounted editor's write or refresh without closing the replacement draft. */ async (ownerKind, audience, boundary) => {
+  modelUrl();
+  if (audience === "public") window.history.replaceState(null, "", "/?leaderboard_grouping=models&leaderboard_models_audience=public");
+  let release!: (value: object) => void;
+  const pending = new Promise<object>(/** Hold one save completion until a newer editor is open. */ (resolve) => { release = resolve; });
+  let saving = false; let held = false;
+  const { client } = mount(/** Delay either the settings write or its first settings refresh. */ (url, init) => {
+    if (init?.method === "PUT") { saving = true; if (boundary === "write") { held = true; return pending; } return settings(); }
+    if (saving && boundary === "refresh" && !held && url.includes("/settings")) { held = true; return pending; }
+    return url.includes("/settings") ? settings() : page();
+  }, ownerKind, true);
+  fireEvent.click(await screen.findByRole("button", { name: "Edit Reliable model" }));
+  fireEvent.change(screen.getByLabelText("Group name"), { target: { value: "Earlier saved name" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save model groups" }));
+  await waitFor(/** Wait until the requested save boundary is in flight. */ () => expect(held).toBe(true));
+  if (ownerKind === "dataset" && boundary === "write") {
+    fireEvent.change(screen.getByLabelText("Model group audience"), { target: { value: audience === "public" ? "custom" : "public" } });
+    expect(screen.queryByRole("region", { name: "Model group editor" })).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Model group audience"), { target: { value: audience } });
+  }
+  fireEvent.click(await screen.findByRole("button", { name: "Create model group" }));
+  expect(screen.getByLabelText("Group name")).toHaveValue("Model group 2");
+  fireEvent.change(screen.getByLabelText("Group name"), { target: { value: "New unsaved draft" } });
+  await act(/** Deliver the earlier editor's completion after the replacement mounts. */ async () => { release(settings()); });
+  await waitFor(/** Finish the saved owner's refresh before inspecting its replacement editor. */ () => expect(client.isFetching()).toBe(0));
+  expect(screen.getByRole("region", { name: "Model group editor" })).toBeInTheDocument();
+  expect(screen.getByLabelText("Group name")).toHaveValue("New unsaved draft");
+});
+
+it("reports aggregate and settings read errors with separate retry actions", /** Expose independent recovery for settings and aggregate failures. */ async () => {
+  modelUrl(); mount(/** Fail both model-group reads. */ () => { throw new Error("offline"); });
+  expect(await screen.findByRole("button", { name: "Retry model group leaderboard" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Retry model group settings" })).toBeInTheDocument();
+});
+
+it("uses the public dataset model-group trial and omits its pooled run link", /** Link public evidence to its original trial and restrict public edits. */ async () => {
+  modelUrl();
+  const pooledEvidence = row().evidence.map(/** Read the saved group order. */ (item) => ({ ...item, trial_id: SECOND, group_id: ID }));
+  const { fetch } = mount(/** Return distinct personal and public aggregate evidence. */ (url) => url.includes("/settings") ? settings() : url.includes("kind=public")
+    ? page({ items: [row({ model_group_name: "Public model", evidence: pooledEvidence })] })
+    : page({ items: [row({ model_group_name: "Personal model", evidence: [] })] }), "dataset");
+  await screen.findByText("Personal model");
+  expect(fetch.mock.calls.every(/** Require personal dataset model-group endpoints for every request. */ ([url]) => url.includes(`/datasets/${ID}/leaderboard/model-groups`) && url.includes("kind=custom"))).toBe(true);
+  fireEvent.change(screen.getByLabelText("Model group audience"), { target: { value: "public" } });
+  await waitFor(/** Wait for the public audience request. */ () => expect(fetch.mock.calls.some(/** Identify the public audience request. */ ([url]) => url.includes("kind=public"))).toBe(true));
+  await screen.findByText("Public model");
+  fireEvent.click(screen.getByText("Details", { selector: "summary" }));
+  expect(screen.getByRole("link", { name: "Trial" })).toHaveAttribute("href", `/trials/${SECOND}`);
+  expect(screen.queryByRole("link", { name: "Run" })).not.toBeInTheDocument();
+  expect(await screen.findByRole("button", { name: "Create model group" })).toBeDisabled();
+});
+
+it("refreshes a mounted model leaderboard through owner-scoped invalidation", /** Refresh the mounted owner after its aggregate evidence changes. */ async () => {
+  modelUrl(); let score = 0.42;
+  const { client } = mount(/** Return settings and evidence for this scenario. */ (url) => url.includes("/settings") ? settings() : page({ items: [row({ mean_score: score })] }));
+  await screen.findAllByText("0.4200"); score = 0.73;
+  await act(/** Deliver owner-scoped settings invalidation. */ async () => { await client.invalidateQueries({ queryKey: modelGroupKey("custom", "owner", ID, "custom") }); });
+  expect(await screen.findByText("0.7300")).toBeInTheDocument();
+});
+
+it("removes an unchecked harness key while retaining other explicit allowed versions", /** Remove an empty harness selection without changing other allowed versions. */ async () => {
+  modelUrl();
+  const { fetch } = mount(/** Return settings and evidence for this scenario. */ (url) => url.includes("/settings") ? settings({ groups: [{ ...saved, harness_versions: { codex: ["1"], other: ["5"] } }], harness_versions: { codex: ["1"], other: ["5"] } }) : page());
+  fireEvent.click(await screen.findByRole("button", { name: "Edit Reliable model" }));
+  fireEvent.click(screen.getByLabelText("codex 1")); fireEvent.click(screen.getByRole("button", { name: "Save model groups" }));
+  await waitFor(/** Wait for the settings write. */ () => expect(fetch.mock.calls.some(/** Identify settings writes. */ ([, init]) => init?.method === "PUT")).toBe(true));
+  expect(JSON.parse(fetch.mock.calls.find(/** Identify settings writes. */ ([, init]) => init?.method === "PUT")![1]!.body as string).groups[0].harness_versions).toEqual({ other: ["5"] });
+});
+
+it("preserves saved group order when editing an earlier group", /** Replace an edited group at its original position. */ async () => {
+  modelUrl();
+  const { fetch } = mount(/** Return settings and evidence for this scenario. */ (url) => url.includes("/settings") ? settings({ groups: [saved, { ...saved, group_id: SECOND, name: "Later model" }] }) : page());
+  fireEvent.click(await screen.findByRole("button", { name: "Edit Reliable model" }));
+  fireEvent.change(screen.getByLabelText("Group name"), { target: { value: "Renamed model" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save model groups" }));
+  await waitFor(/** Wait for the settings write. */ () => expect(fetch.mock.calls.some(/** Identify settings writes. */ ([, init]) => init?.method === "PUT")).toBe(true));
+  const body = JSON.parse(fetch.mock.calls.find(/** Identify settings writes. */ ([, init]) => init?.method === "PUT")![1]!.body as string);
+  expect(body.groups.map(/** Read the saved group order. */ (group: { group_id: string }) => group.group_id)).toEqual([GROUP, SECOND]);
+  expect(body.groups[0].name).toBe("Renamed model");
+});
+
+it("keeps the editor's original token when live settings update beneath an unsaved draft", /** Submit an open draft with the token it originally read. */ async () => {
+  modelUrl(); let version = "v1";
+  const { fetch, client } = mount(/** Return settings and evidence for this scenario. */ (url) => url.includes("/settings") ? settings({ version }) : page());
+  fireEvent.click(await screen.findByRole("button", { name: "Edit Reliable model" }));
+  version = "v2";
+  await act(/** Deliver owner-scoped settings invalidation. */ async () => { await client.invalidateQueries({ queryKey: modelGroupKey("custom", "owner", ID, "custom") }); });
+  fireEvent.click(screen.getByRole("button", { name: "Save model groups" }));
+  await waitFor(/** Wait for the settings write. */ () => expect(fetch.mock.calls.some(/** Identify settings writes. */ ([, init]) => init?.method === "PUT")).toBe(true));
+  expect(JSON.parse(fetch.mock.calls.find(/** Identify settings writes. */ ([, init]) => init?.method === "PUT")![1]!.body as string).version).toBe("v1");
+});
+
+it("recovers unavailable saved tasks by explicitly replacing them with current visible families", /** Recover saved membership only through an explicit visible-task selection. */ async () => {
+  modelUrl();
+  const { fetch } = mount(/** Return settings and evidence for this scenario. */ (url) => url.includes("/settings") ? settings({ unavailable: true, task_ids: [] }) : page());
+  fireEvent.click(await screen.findByRole("button", { name: "Edit shared tasks" }));
+  expect(screen.getByText(/includes unavailable tasks/)).toBeInTheDocument();
+  expect(screen.getByLabelText("Task A")).not.toBeChecked();
+  fireEvent.click(screen.getByRole("button", { name: "Select all current tasks" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save model groups" }));
+  await waitFor(/** Wait for the settings write. */ () => expect(fetch.mock.calls.some(/** Identify settings writes. */ ([, init]) => init?.method === "PUT")).toBe(true));
+  const body = JSON.parse(fetch.mock.calls.find(/** Identify settings writes. */ ([, init]) => init?.method === "PUT")![1]!.body as string);
+  expect(body.task_ids).toEqual([ID, SECOND]); expect(body.groups).toEqual([saved]);
+});
+
+it("retains shared benchmark edit restrictions even when model settings are editable", /** Keep the shared benchmark caller's read-only permission authoritative. */ async () => {
+  modelUrl(); mount(undefined, "custom", false, false);
+  expect(await screen.findByRole("button", { name: "Create model group" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Edit shared tasks" })).toBeDisabled();
+});
+
+it("honors model settings editability for personal dataset audiences", /** Deny editor actions when the API denies this personal setup. */ async () => {
+  modelUrl(); mount(/** Return denied settings with otherwise valid choices. */ (url) => url.includes("/settings") ? settings({ editable: false }) : page(), "dataset");
+  expect(await screen.findByRole("button", { name: "Create model group" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Edit shared tasks" })).toBeDisabled();
+});
+
+it.each(["settings", "page"] as const)("hides cached scores and previews when %s first reports unavailable tasks", /** Remove evidence as soon as either owner read reports lost task access. */ async (first) => {
+  modelUrl(); let unavailable = false; let recovered = false;
+  window.history.pushState(null, "", "/?leaderboard_grouping=models&leaderboard_models_sort=rounds%3Adesc");
+  let release!: () => void;
+  const delayed = new Promise<void>(/** Hold the second owner read until the first has rendered. */ (resolve) => { release = resolve; });
+  const { client, fetch } = mount(/** Return visible evidence, then race the scope warning against its aggregate conflict. */ async (url, init) => {
+    if (init?.method === "PUT") { unavailable = false; recovered = true; }
+    if (!unavailable) return url.includes("/settings") ? settings(recovered ? { version: "v3", task_ids: [SECOND], tasks: [settings().tasks[1]] } : {})
+      : page(recovered ? { items: [row({ mean_score: 0.81, evidence: [{ ...row().evidence[0], task_id: SECOND, trial_id: SECOND, score: 0.81 }] })] } : {});
+    const read = url.includes("/settings") ? "settings" : "page";
+    if (read !== first) await delayed;
+    return read === "settings" ? settings({ version: "v2", unavailable: true, task_ids: [], tasks: [settings().tasks[1]] })
+      : new Response(JSON.stringify({ detail: "saved model-group tasks are unavailable; choose visible tasks" }), { status: 409 });
+  });
+  const ownerKey = modelGroupKey("custom", "owner", ID, "custom");
+  const currentPageKey = [...ownerKey, "page", { offset: 0, sort: "rounds:desc" }];
+  const previousPageKey = [...ownerKey, "page", { offset: 0, sort: "" }];
+  const standardKey = [...ownerKey.slice(0, -2), "snapshot"];
+  const standard = { scores: "Standard saved scores" };
+  client.setQueryData(standardKey, standard);
+  client.setQueryData(previousPageKey, page());
+  fireEvent.click(await screen.findByRole("button", { name: "Edit Reliable model" }));
+  fireEvent.change(screen.getByLabelText("Group name"), { target: { value: "Unsaved name" } });
+  fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+  await screen.findByRole("heading", { name: "Preview" });
+  screen.getAllByText("Details", { selector: "summary" }).forEach(/** Open original trial links in the aggregate and preview. */ (summary) => fireEvent.click(summary));
+  expect(screen.getAllByRole("link", { name: "Trial" })).toHaveLength(2);
+  unavailable = true;
+  let refresh!: Promise<void>;
+  await act(/** Start both owner reads without resolving the delayed response. */ async () => { refresh = client.invalidateQueries({ queryKey: ownerKey }); });
+  try {
+    await waitFor(/** Wait for the first scope response to remove both scored tables. */ () => {
+      if (first === "settings") expect(client.getQueryData([...ownerKey, "settings"])).toMatchObject({ unavailable: true });
+      else expect(client.getQueryState(currentPageKey)?.error).toMatchObject({ status: 409 });
+      expect(screen.queryAllByRole("table", { name: "Ranked configurations" })).toHaveLength(0);
+    });
+    expect(screen.queryAllByRole("link", { name: "Trial" })).toHaveLength(0);
+    expect(screen.queryAllByText("0.4200")).toHaveLength(0);
+    expect(screen.getByRole("region", { name: "Model group editor" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Group name")).toHaveValue("Unsaved name");
+    expect(screen.getByRole("button", { name: "Edit shared tasks" })).toBeEnabled();
+    expect(client.getQueryData(standardKey)).toEqual(standard);
+    expect(client.getQueryState(standardKey)?.isInvalidated).toBe(false);
+    expect(client.getQueryData(currentPageKey)).toBeUndefined();
+    expect(client.getQueryData(previousPageKey)).toBeUndefined();
+    expect(fetch.mock.calls.filter(/** Count aggregate reads without settings or preview requests. */ ([url]) => !url.includes("/settings") && !url.includes("/preview"))).toHaveLength(2);
+    await act(/** Revisit the earlier cached sort through browser history. */ async () => { await navigateHistory("back"); });
+    expect(screen.queryAllByRole("table", { name: "Ranked configurations" })).toHaveLength(0);
+    expect(screen.queryAllByRole("link", { name: "Trial" })).toHaveLength(0);
+  } finally {
+    await act(/** Finish the remaining owner read before leaving the scenario. */ async () => { release(); await refresh; });
+  }
+  fireEvent.click(screen.getByRole("button", { name: "Close editor" }));
+  fireEvent.click(screen.getByRole("button", { name: "Edit shared tasks" }));
+  expect(screen.getByRole("region", { name: "Model group tasks" })).toBeInTheDocument();
+  expect(screen.queryByLabelText("Task A")).not.toBeInTheDocument();
+  expect(screen.getByLabelText("Task B")).not.toBeChecked();
+  fireEvent.click(screen.getByRole("button", { name: "Select all current tasks" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save model groups" }));
+  await screen.findByRole("table", { name: "Ranked configurations" });
+  fireEvent.click(screen.getByText("Details", { selector: "summary" }));
+  expect(screen.getByRole("link", { name: "Trial" })).toHaveAttribute("href", `/trials/${SECOND}`);
+  expect(screen.getAllByText("0.8100")).toHaveLength(2);
+  expect(screen.queryAllByText("0.4200")).toHaveLength(0);
+  expect(client.getQueryData(standardKey)).toEqual(standard);
+});
+
+it("hides a denied aggregate immediately while the production retry is waiting", /** Remove saved evidence on the first denied response before retry exhaustion. */ async () => {
+  modelUrl(); let denied = false;
+  const { client, fetch } = mount(/** Deny the later aggregate while settings remain readable. */ (url) => url.includes("/settings") ? settings()
+    : denied ? new Response(JSON.stringify({ detail: "saved model-group tasks are unavailable; choose visible tasks" }), { status: 409 }) : page(), "custom", false, true, 1);
+  await screen.findByRole("table", { name: "Ranked configurations" });
+  const ownerKey = modelGroupKey("custom", "owner", ID, "custom");
+  const pageKey = [...ownerKey, "page", { offset: 0, sort: "" }];
+  denied = true;
+  let refresh!: Promise<void>;
+  await act(/** Start a refresh whose first response schedules a delayed retry. */ async () => { refresh = client.invalidateQueries({ queryKey: ownerKey }); });
+  try {
+    await waitFor(/** Hide the saved aggregate before the delayed retry can run. */ () => {
+      expect(screen.queryByRole("table", { name: "Ranked configurations" })).not.toBeInTheDocument();
+      expect(client.getQueryData(pageKey)).toBeUndefined();
+      expect(client.getQueryState(pageKey)?.error).toMatchObject({ status: 409 });
+    });
+    expect(fetch.mock.calls.filter(/** Count only aggregate requests. */ ([url]) => !url.includes("/settings"))).toHaveLength(2);
+  } finally {
+    await act(/** Release any remaining retry timer before leaving the test. */ async () => { await client.cancelQueries({ queryKey: ownerKey }); await refresh; });
+  }
+});
+
+it("discards a preview when its task loses access while the saved task selection remains available", /** Keep valid saved scores while removing evidence from an unavailable draft task. */ async () => {
+  modelUrl(); let revoked = false;
+  const { client } = mount(/** Revoke only the preview's task without invalidating the saved task family. */ (url) => {
+    if (url.includes("/settings")) return settings(revoked ? { version: "v2", tasks: [settings().tasks[0]] } : {});
+    if (url.includes("/preview")) return page({ items: [row({ mean_score: 0.88, evidence: [{ ...row().evidence[0], task_id: SECOND, trial_id: SECOND }] })] });
+    return page();
+  });
+  const ownerKey = modelGroupKey("custom", "owner", ID, "custom");
+  fireEvent.click(await screen.findByRole("button", { name: "Edit Reliable model" }));
+  fireEvent.change(screen.getByLabelText("Group name"), { target: { value: "Unsaved name" } });
+  fireEvent.click(screen.getByLabelText("Task A")); fireEvent.click(screen.getByLabelText("Task B"));
+  fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+  await screen.findByText("0.8800");
+  revoked = true;
+  await act(/** Refresh the visible catalog after losing the unsaved task family. */ async () => { await client.invalidateQueries({ queryKey: ownerKey }); });
+  await waitFor(/** Remove the old preview while retaining the readable aggregate. */ () => {
+    expect(screen.queryByLabelText("Task B")).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Preview" })).not.toBeInTheDocument();
+    expect(screen.getAllByRole("table", { name: "Ranked configurations" })).toHaveLength(1);
+  });
+  expect(screen.getByLabelText("Group name")).toHaveValue("Unsaved name");
+  revoked = false;
+  await act(/** Restore the catalog without restoring the discarded preview result. */ async () => { await client.invalidateQueries({ queryKey: ownerKey }); });
+  await screen.findByLabelText("Task B");
+  expect(screen.queryByRole("heading", { name: "Preview" })).not.toBeInTheDocument();
+});
+
+it("ignores pre-revocation preview responses after recovery and permits newly authorized repair previews", /** Keep draft tokens while preview results follow live access and visible task choices. */ async () => {
+  modelUrl(); let unavailable = false; let editable = true; let previewCalls = 0;
+  let release!: (value: object) => void;
+  const pending = new Promise<object>(/** Hold a preview that began before task access changed. */ (resolve) => { release = resolve; });
+  const { fetch, client } = mount(/** Return changing access with an independently delayed preview response. */ (url) => {
+    if (url.includes("/preview")) {
+      previewCalls += 1;
+      if (previewCalls === 2) return pending;
+      return page({ items: [row({ mean_score: previewCalls === 1 ? 0.11 : 0.88, evidence: [{ ...row().evidence[0], trial_id: SECOND }] })] });
+    }
+    if (url.includes("/settings")) return settings(unavailable ? { version: "v2", unavailable, editable, task_ids: [], tasks: [settings().tasks[1]] } : {});
+    return unavailable ? new Response(JSON.stringify({ detail: "saved model-group tasks are unavailable; choose visible tasks" }), { status: 409 }) : page();
+  });
+  const ownerKey = modelGroupKey("custom", "owner", ID, "custom");
+  fireEvent.click(await screen.findByRole("button", { name: "Edit Reliable model" }));
+  fireEvent.change(screen.getByLabelText("Group name"), { target: { value: "Unsaved name" } });
+  fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+  await screen.findByText("0.1100");
+  fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+  await waitFor(/** Wait for the delayed preview to start. */ () => expect(previewCalls).toBe(2));
+  unavailable = true;
+  await act(/** Revoke the task family while the second preview is in flight. */ async () => { await client.invalidateQueries({ queryKey: ownerKey }); });
+  await waitFor(/** Wait for the live access transition to reach the open editor. */ () => expect(screen.queryByRole("heading", { name: "Preview" })).not.toBeInTheDocument());
+  unavailable = false;
+  await act(/** Restore access before the earlier preview response arrives. */ async () => { await client.invalidateQueries({ queryKey: ownerKey }); });
+  await screen.findByRole("table", { name: "Ranked configurations" });
+  await act(/** Deliver the response authorized under the old access generation. */ async () => { release(page({ items: [row({ mean_score: 0.17 })] })); });
+  await waitFor(/** Wait for the old request to release the editor controls. */ () => expect(screen.getByRole("button", { name: "Preview" })).toBeEnabled());
+  expect(screen.queryByRole("heading", { name: "Preview" })).not.toBeInTheDocument();
+  expect(screen.queryByText("0.1700")).not.toBeInTheDocument();
+  expect(screen.getByLabelText("Group name")).toHaveValue("Unsaved name");
+  unavailable = true;
+  await act(/** Expose only the currently visible replacement family. */ async () => { await client.invalidateQueries({ queryKey: ownerKey }); });
+  await waitFor(/** Wait for the current visible choices to replace the old catalog. */ () => expect(screen.queryByLabelText("Task A")).not.toBeInTheDocument());
+  fireEvent.click(screen.getByRole("button", { name: "Select all current tasks" }));
+  fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+  expect(await screen.findByText("0.8800")).toBeInTheDocument();
+  const body = JSON.parse(fetch.mock.calls.filter(/** Read only preview writes. */ ([url]) => url.includes("/preview")).at(-1)![1]!.body as string);
+  expect(body).toMatchObject({ version: "v1", task_ids: [SECOND], groups: [{ ...saved, name: "Unsaved name" }] });
+  editable = false;
+  await act(/** Apply a live edit restriction without replacing the draft. */ async () => { await client.invalidateQueries({ queryKey: ownerKey }); });
+  await waitFor(/** Wait for the live edit restriction to reach the draft. */ () => expect(screen.getByRole("button", { name: "Save model groups" })).toBeDisabled());
+});
+
+it.each(["offline", 500] as const)("keeps cached evidence after an ordinary %s refresh failure", /** Preserve saved aggregate evidence when task access has not changed. */ async (failure) => {
+  modelUrl(); let failing = false;
+  const { client } = mount(/** Fail the later owner reads without changing task access. */ (url) => {
+    if (!failing) return url.includes("/settings") ? settings() : page();
+    if (failure === "offline") throw new Error("offline");
+    return new Response(JSON.stringify({ detail: "temporary server failure" }), { status: failure });
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Edit Reliable model" }));
+  fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+  await screen.findByRole("heading", { name: "Preview" });
+  screen.getAllByText("Details", { selector: "summary" }).forEach(/** Open original trial links in both saved results. */ (summary) => fireEvent.click(summary));
+  failing = true;
+  await act(/** Refresh this model-group owner after the transport failure. */ async () => { await client.invalidateQueries({ queryKey: modelGroupKey("custom", "owner", ID, "custom") }); });
+  expect(screen.getAllByRole("table", { name: "Ranked configurations" })).toHaveLength(2);
+  screen.getAllByRole("link", { name: "Trial" }).forEach(/** Retain each original evidence destination. */ (link) => expect(link).toHaveAttribute("href", `/trials/${ID}`));
+  expect(screen.getAllByText("0.4200")).toHaveLength(4);
+});

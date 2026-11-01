@@ -1,0 +1,716 @@
+"""Pool proven eligible rounds into independent, fixed-task model group rows."""
+
+import json
+from collections import defaultdict
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import Any, cast
+from uuid import UUID
+
+import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import aggregate_order_by
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ge_api.db.tables import (
+    CanonicalDatasetTask,
+    CustomBenchmark,
+    LeaderboardModelGroup,
+    LeaderboardModelSettings,
+    Task,
+)
+from ge_api.leaderboard_model_schemas import (
+    LeaderboardModelGroupDefinition,
+    LeaderboardModelPage,
+    LeaderboardModelRow,
+    LeaderboardModelSettingsRead,
+    LeaderboardModelSettingsWrite,
+    ModelIdentity,
+)
+from ge_api.leaderboard_serialization import public_configuration
+from ge_api.schemas import (
+    BenchmarkLeaderboardRow,
+    LeaderboardComparisonGroup,
+    LeaderboardGroupTaskChoice,
+)
+from ge_api.services.custom_benchmarks import (
+    CustomBenchmarkConflict,
+    CustomBenchmarkInvalid,
+    CustomBenchmarkNotFound,
+    load_owned,
+)
+from ge_api.services.dataset_groups import DatasetGroupForbidden
+from ge_api.services.dataset_leaderboard import community_scope, creator_scope
+from ge_api.services.identity import DatabasePrincipalRepository
+from ge_api.services.leaderboard_groups import (
+    benchmark_group_evidence,
+    classify_executions,
+    group_evidence,
+    merge_original_configurations,
+    mixed_label,
+    observed_harness_choices,
+    projected_configuration_id,
+    selected_family_rows,
+    visible_benchmark_group_tasks,
+)
+from ge_api.services.leaderboard_scoring import (
+    BenchmarkRevisionNotFound,
+    ScoredConfiguration,
+    leaderboard_row,
+    rank_rows,
+    sample_roots,
+    score_samples,
+)
+from ge_api.services.leaderboard_sort import SortKey, order_page, sort_rows
+from ge_api.services.run_groups import canonical_run_group_digest
+from ge_api.services.score_state import scores_state
+from ge_api.services.visibility import public_task_clause, visible_to
+from ge_core.ports.identity import Principal
+
+
+@dataclass(frozen=True)
+class ModelGroupOwner:
+    """A benchmark's shared setup or one dataset audience's setup."""
+
+    owner_id: UUID
+    principal: Principal | None
+    benchmark: CustomBenchmark | None = None
+    kind: str = "custom"
+    can_edit: bool = True
+
+    def personal(self) -> bool:
+        """Whether this is one creator's dataset setup, which always scores live."""
+        return self.benchmark is None and self.kind == "custom"
+
+    def prepares(self) -> bool:
+        """Whether this reader's evidence scope is the one a shared page is built in."""
+        if self.benchmark is None:
+            return self.kind == "public"
+        return (
+            self.principal is not None
+            and self.principal.user_id == self.benchmark.owner_id
+        )
+
+    def holds(self) -> sa.ColumnElement[bool]:
+        """The settings row this reader may see."""
+        if self.benchmark is not None:
+            return LeaderboardModelSettings.custom_benchmark_id == self.owner_id
+        clauses = [
+            LeaderboardModelSettings.dataset_id == self.owner_id,
+            LeaderboardModelSettings.kind == self.kind,
+        ]
+        if self.kind == "custom":
+            assert self.principal is not None
+            clauses.append(
+                LeaderboardModelSettings.created_by == self.principal.user_id
+            )
+        return sa.and_(*clauses)
+
+    def editable(self) -> bool:
+        """Dataset write authority; benchmark routes check editors."""
+        if self.principal is None:
+            return False
+        return (
+            (self.benchmark is not None and self.can_edit)
+            or self.benchmark is None
+            and self.kind == "custom"
+            or self.principal.is_admin
+        )
+
+
+@dataclass(frozen=True)
+class ModelGroupContext:
+    """A request's single eligible evidence source and visible family choices."""
+
+    owner: ModelGroupOwner
+    evidence: sa.CTE
+    tasks: list[Task]
+    row: LeaderboardModelSettings | None
+    groups: list[LeaderboardModelGroupDefinition]
+
+
+# Review 4433117784: requests and rebuilds share this owner policy context.
+# Scoring, ranking and evidence classification live in their shared services.
+# Keeping the context helpers local preserves that single policy boundary.
+async def model_group_context(
+    session: AsyncSession, owner: ModelGroupOwner
+) -> ModelGroupContext:
+    """Load one authorized evidence source and the independent saved definitions."""
+    if owner.benchmark is not None:
+        assert owner.principal is not None
+        evidence, slots, _runs = await benchmark_group_evidence(
+            session, owner.benchmark, owner.principal
+        )
+        tasks = await visible_benchmark_group_tasks(
+            session, owner.benchmark, owner.principal, slots
+        )
+    else:
+        if owner.kind == "public":
+            scope = community_scope(owner.owner_id)
+        else:
+            assert owner.principal is not None
+            scope = creator_scope(owner.owner_id, owner.principal.user_id)
+        evidence = group_evidence(scope)
+        tasks = list(
+            await session.scalars(
+                sa.select(Task)
+                .join(
+                    CanonicalDatasetTask, CanonicalDatasetTask.task_id == Task.task_id
+                )
+                .where(
+                    CanonicalDatasetTask.dataset_id == owner.owner_id,
+                    public_task_clause()
+                    if owner.kind == "public"
+                    else visible_to(owner.principal),
+                )
+                .order_by(CanonicalDatasetTask.ordinal)
+            )
+        )
+    saved = (
+        await session.execute(
+            sa.select(LeaderboardModelSettings, LeaderboardModelGroup.definition)
+            .outerjoin(
+                LeaderboardModelGroup,
+                LeaderboardModelGroup.settings_id == LeaderboardModelSettings.id,
+            )
+            .where(owner.holds())
+            .order_by(LeaderboardModelGroup.position)
+            .execution_options(populate_existing=True)
+        )
+    ).all()
+    row = saved[0][0] if saved else None
+    groups = [
+        LeaderboardModelGroupDefinition.model_validate(value)
+        for _, value in saved
+        if value is not None
+    ]
+    return ModelGroupContext(owner, evidence, tasks, row, groups)
+
+
+def _definition(context: ModelGroupContext) -> dict[str, Any]:
+    """The saved fixed task identities and ordered model definitions."""
+    return {
+        **(
+            context.row.definition
+            if context.row
+            else {"task_ids": [], "task_families": {}}
+        ),
+        "groups": [group.model_dump(mode="json") for group in context.groups],
+    }
+
+
+def _version(context: ModelGroupContext) -> str:
+    """An independent concurrency token unaffected by legacy leaderboard settings."""
+    return canonical_run_group_digest(_definition(context))
+
+
+def _families(
+    context: ModelGroupContext, definition: dict[str, Any]
+) -> dict[tuple[str, str], str]:
+    """Resolve fixed saved families without dropping an unavailable required task."""
+    visible = {(task.org, task.name) for task in context.tasks}
+    current = {str(task.task_id): (task.org, task.name) for task in context.tasks}
+    families = {}
+    for task_id in definition["task_ids"]:
+        value = definition.get("task_families", {}).get(str(task_id)) or current.get(
+            str(task_id)
+        )
+        if value is None or tuple(value) not in visible:
+            raise BenchmarkRevisionNotFound(
+                "saved model-group tasks are unavailable; choose visible tasks"
+            )
+        families[tuple(value)] = str(task_id)
+    return families
+
+
+def _model_identity_key(identity: ModelIdentity) -> tuple[str, str, str]:
+    """Order provider, model and effort lexically, treating missing effort as empty."""
+    return (
+        identity.model_provider,
+        identity.model_name,
+        identity.reasoning_effort or "",
+    )
+
+
+async def read_model_settings(
+    session: AsyncSession, context: ModelGroupContext
+) -> LeaderboardModelSettingsRead:
+    """Read the saved setup and choices from the same authorized evidence source."""
+    families: dict[tuple[str, str], Task] = {}
+    for task in context.tasks:
+        key = (task.org, task.name)
+        if key not in families or task.version > families[key].version:
+            families[key] = task
+    versions: dict[tuple[str, str], set[int]] = defaultdict(set)
+    if families:
+        family_rows = selected_family_rows({key: "" for key in families})
+        for org, name, version in await session.execute(
+            sa.select(Task.org, Task.name, Task.version)
+            .join(
+                family_rows,
+                sa.and_(Task.org == family_rows.c.org, Task.name == family_rows.c.name),
+            )
+            .where(
+                public_task_clause()
+                if context.owner.benchmark is None and context.owner.kind == "public"
+                else visible_to(context.owner.principal),
+            )
+        ):
+            versions[org, name].add(version)
+    tasks = [
+        LeaderboardGroupTaskChoice(
+            task_id=task.task_id,
+            task_name=task.name,
+            org=task.org,
+            versions=sorted(versions[key] | {task.version}),
+        )
+        for key, task in families.items()
+    ]
+    harnesses, _models = await observed_harness_choices(session, context.evidence)
+    config = context.evidence.c.config
+    identities = [
+        ModelIdentity(model_provider=p, model_name=m, reasoning_effort=r)
+        for p, m, r in await session.execute(
+            sa.select(
+                config["model_provider"].astext,
+                config["model_name"].astext,
+                config["reasoning_effort"].astext,
+            ).distinct()
+        )
+        if p and m
+    ]
+    identities.sort(key=_model_identity_key)
+    definition = _definition(context)
+    unavailable = False
+    try:
+        selected = _families(context, definition)
+    except BenchmarkRevisionNotFound:
+        selected = {}
+        unavailable = True
+    aliases = {key: task.task_id for key, task in families.items()}
+    selected_ids = [aliases[key] for key in selected]
+    return LeaderboardModelSettingsRead(
+        settings_id=context.row.id if context.row else None,
+        version=_version(context),
+        task_ids=selected_ids,
+        groups=context.groups,
+        archived=context.owner.benchmark is not None
+        and context.owner.benchmark.archived_at is not None,
+        editable=context.owner.editable(),
+        unavailable=unavailable,
+        tasks=tasks,
+        task_versions=sorted({v for task in tasks for v in task.versions}),
+        harness_versions=harnesses,
+        models=identities,
+    )
+
+
+def validate_model_settings(
+    context: ModelGroupContext, body: LeaderboardModelSettingsWrite
+) -> dict[str, Any]:
+    """Validate one shared task-family list and each group's inclusive boundaries."""
+    if body.groups and not body.task_ids:
+        raise CustomBenchmarkInvalid("select at least one shared task family")
+    if len(set(body.task_ids)) != len(body.task_ids):
+        raise CustomBenchmarkInvalid("select each task family once")
+    tasks = {task.task_id: task for task in context.tasks}
+    if not set(body.task_ids) <= tasks.keys():
+        raise CustomBenchmarkInvalid("select visible task families")
+    selected = {(tasks[tid].org, tasks[tid].name) for tid in body.task_ids}
+    if len(selected) != len(body.task_ids):
+        raise CustomBenchmarkInvalid("select each task family once")
+    if len({g.group_id for g in body.groups}) != len(body.groups) or len(
+        {g.name.strip().casefold() for g in body.groups}
+    ) != len(body.groups):
+        raise CustomBenchmarkInvalid("use unique group names and identities")
+    for group in body.groups:
+        group.name = group.name.strip()
+        if (
+            not group.name
+            or not group.model_provider.strip()
+            or not group.model_name.strip()
+        ):
+            raise CustomBenchmarkInvalid(
+                "group name, model provider and model name are required"
+            )
+        if group.task_version_from > group.task_version_to:
+            raise CustomBenchmarkInvalid(
+                "task version range must be inclusive and ordered"
+            )
+        if not group.harness_versions or any(
+            not name.strip()
+            or not versions
+            or any(not version.strip() for version in versions)
+            or len(set(versions)) != len(versions)
+            for name, versions in group.harness_versions.items()
+        ):
+            raise CustomBenchmarkInvalid(
+                "select allowed harness versions for each group"
+            )
+    return {
+        "task_ids": [str(tid) for tid in body.task_ids],
+        "task_families": {
+            str(tid): [tasks[tid].org, tasks[tid].name] for tid in body.task_ids
+        },
+    }
+
+
+async def write_model_settings(
+    session: AsyncSession,
+    context: ModelGroupContext,
+    body: LeaderboardModelSettingsWrite,
+) -> ModelGroupContext:
+    """Replace only this independent setup while retaining stable group UUIDs."""
+    if not context.owner.editable():
+        raise DatasetGroupForbidden("only an admin can change public model groups")
+    if body.version != _version(context):
+        raise CustomBenchmarkConflict(
+            "model-group settings changed; reload settings and try again"
+        )
+    definition = validate_model_settings(context, body)
+    row = context.row
+    if row is None:
+        assert context.owner.principal is not None
+        row = LeaderboardModelSettings(
+            custom_benchmark_id=context.owner.owner_id
+            if context.owner.benchmark
+            else None,
+            dataset_id=None if context.owner.benchmark else context.owner.owner_id,
+            kind="benchmark" if context.owner.benchmark else context.owner.kind,
+            created_by=context.owner.principal.user_id,
+            definition=definition,
+        )
+        session.add(row)
+        await session.flush()
+    row.definition = definition
+    row.dirty = not context.owner.personal()
+    row.aggregate_page = None
+    row.updated_at = datetime.now(UTC)
+    existing = {
+        group.group_id: group
+        for group in await session.scalars(
+            sa.select(LeaderboardModelGroup).where(
+                LeaderboardModelGroup.settings_id == row.id
+            )
+        )
+    }
+    for position, group in enumerate(body.groups):
+        stored = existing.pop(group.group_id, None)
+        if stored is None:
+            stored = LeaderboardModelGroup(
+                settings_id=row.id,
+                group_id=group.group_id,
+                position=position,
+                definition=group.model_dump(mode="json"),
+            )
+            session.add(stored)
+        else:
+            stored.position = position
+            stored.definition = group.model_dump(mode="json")
+    for removed in existing.values():
+        await session.delete(removed)
+    await session.flush()
+    from ge_api.services.analyze_rebuild import request_rebuilds
+
+    if not context.owner.personal():
+        request_rebuilds(
+            session,
+            [
+                (
+                    "benchmark" if context.owner.benchmark else "dataset",
+                    context.owner.owner_id,
+                )
+            ],
+        )
+    return ModelGroupContext(
+        context.owner, context.evidence, context.tasks, row, body.groups
+    )
+
+
+async def _fingerprint(session: AsyncSession, context: ModelGroupContext) -> str:
+    """Prove a prepared page has exactly this viewer's current evidence and tasks."""
+    document = sa.cast(sa.func.to_jsonb(context.evidence.table_valued()), sa.Text())
+    row_digest = sa.func.encode(
+        sa.func.sha256(sa.func.convert_to(document, "UTF8")), "hex"
+    )
+    ordered = sa.func.string_agg(
+        row_digest, aggregate_order_by(sa.literal(""), context.evidence.c.trial_id)
+    )
+    evidence_digest = await session.scalar(
+        sa.select(
+            sa.func.encode(
+                sa.func.sha256(
+                    sa.func.convert_to(sa.func.coalesce(ordered, ""), "UTF8")
+                ),
+                "hex",
+            )
+        )
+    )
+    return canonical_run_group_digest(
+        {
+            "definition": _definition(context),
+            "tasks": sorted(
+                (str(task.task_id), task.org, task.name, task.version)
+                for task in context.tasks
+            ),
+            "evidence": evidence_digest,
+        }
+    )
+
+
+async def _prepared_model_page(
+    session: AsyncSession,
+    context: ModelGroupContext,
+    task_keys: Sequence[str],
+    *,
+    limit: int,
+    offset: int,
+    sort: Sequence[SortKey],
+) -> LeaderboardModelPage | None:
+    """Reuse a shared page only when it holds this reader's exact evidence; a stale page
+    read in its own scope is marked, which covers a change no event marked."""
+    stored = context.row
+    if stored is None or stored.dirty:
+        return None
+    if (
+        stored.aggregate_page is None
+        or stored.aggregate_fingerprint != await _fingerprint(session, context)
+    ):
+        stored.dirty = context.owner.prepares()
+        return None
+    prepared = LeaderboardModelPage.model_validate(stored.aggregate_page)
+    prepared.items = cast(
+        list[LeaderboardModelRow],
+        sort_rows(cast(list[BenchmarkLeaderboardRow], prepared.items), sort)[
+            offset : offset + limit
+        ],
+    )
+    prepared.limit, prepared.offset = limit, offset
+    prepared.computed_at = stored.computed_at
+    prepared.scores_updating, prepared.scores_stale = await scores_state(
+        session, [UUID(key) for key in task_keys]
+    )
+    return prepared
+
+
+def _model_rows(
+    groups: Sequence[LeaderboardModelGroupDefinition],
+    task_keys: Sequence[str],
+    scored: dict[str, ScoredConfiguration],
+    merged: dict[str, list[Any]],
+    *,
+    round_group: UUID | None,
+) -> list[BenchmarkLeaderboardRow]:
+    """Project scored and empty groups with their saved identities and provenance."""
+    aggregated: list[BenchmarkLeaderboardRow] = []
+    for group in groups:
+        identity = projected_configuration_id(
+            json.dumps([group.model_provider, group.model_name, group.reasoning_effort])
+        )
+        if str(group.group_id) in scored:
+            row = leaderboard_row(
+                identity,
+                scored[str(group.group_id)],
+                task_keys,
+                include_pass_at_1=True,
+                round_group=round_group,
+            )
+            merge_original_configurations(row, merged[str(group.group_id)])
+        else:
+            harnesses = group.harness_versions
+            versions = {v for allowed in harnesses.values() for v in allowed}
+            placeholder_config: dict[str, Any] = {
+                "model_provider": group.model_provider,
+                "model_name": group.model_name,
+                "reasoning_effort": group.reasoning_effort or "",
+                "harness": mixed_label(harnesses)
+                if len(harnesses) > 1
+                else next(iter(harnesses)),
+                "harness_version": mixed_label(versions)
+                if len(versions) > 1
+                else next(iter(versions)),
+                "agent_options": {},
+            }
+            row = LeaderboardModelRow(
+                configuration_id=identity,
+                configuration=public_configuration(placeholder_config, []),
+                mean_score=None,
+                completed_rounds=0,
+                task_count=len(task_keys),
+                covered_tasks=0,
+                next_round_covered_tasks=0,
+                pass_at_k={},
+                evidence=[],
+                model_group_id=group.group_id,
+                model_group_name=group.name,
+            )
+        aggregated.append(
+            LeaderboardModelRow(
+                **row.model_dump(exclude={"model_group_id", "model_group_name"}),
+                model_group_id=group.group_id,
+                model_group_name=group.name,
+            )
+        )
+    return aggregated
+
+
+async def model_group_page(
+    session: AsyncSession,
+    context: ModelGroupContext,
+    *,
+    body: LeaderboardModelSettingsWrite | None = None,
+    limit: int = 50,
+    offset: int = 0,
+    sort: Sequence[SortKey] = (),
+    include_usage: bool = True,
+    use_prepared: bool = True,
+) -> LeaderboardModelPage:
+    """Score all groups once, rank complete groups globally, then order the page."""
+    definition = (
+        _definition(context) if body is None else validate_model_settings(context, body)
+    )
+    groups = context.groups if body is None else body.groups
+    families = _families(context, definition)
+    task_keys = list(families.values())
+    if body is None and use_prepared:
+        prepared = await _prepared_model_page(
+            session, context, task_keys, limit=limit, offset=offset, sort=sort
+        )
+        if prepared is not None:
+            return prepared
+        if context.row is not None and context.row.dirty:
+            from ge_api.services.analyze_rebuild import request_rebuilds
+
+            request_rebuilds(
+                session,
+                [
+                    (
+                        "benchmark" if context.owner.benchmark else "dataset",
+                        context.owner.owner_id,
+                    )
+                ],
+            )
+    evidence = context.evidence
+    family_rows = sa.select(selected_family_rows(families)).cte("model_group_families")
+    task_ids = [UUID(key) for key in task_keys]
+    selects = []
+    for index, group in enumerate(groups):
+        comparison = LeaderboardComparisonGroup(
+            group_id=group.group_id,
+            name=group.name,
+            task_ids=task_ids,
+            task_version_from=group.task_version_from,
+            task_version_to=group.task_version_to,
+            harness_versions=group.harness_versions,
+        )
+        filtered = classify_executions(
+            evidence, families, comparison, None, family_rows=family_rows
+        ).cte(f"model_group_filtered_{index}")
+        config = filtered.c.config
+        selects.append(
+            sa.select(
+                filtered,
+                sa.literal(str(group.group_id)).label("config_key"),
+                filtered.c.task_id.label("executed_task_id"),
+                filtered.c.config_digest.label("original_config_digest"),
+                sa.literal(0).label("match_order"),
+            ).where(
+                filtered.c.exclusion.is_(None),
+                config["model_provider"].astext == group.model_provider,
+                config["model_name"].astext == group.model_name,
+                # Review 4432851321: current evidence admission and public rows require
+                # string reasoning; null identities remain future empty placeholders.
+                # Retain exact nullable matching if that shared contract later expands.
+                config["reasoning_effort"].astext.is_not_distinct_from(
+                    group.reasoning_effort
+                ),
+            )
+        )
+    scored = {}
+    merged: dict[str, list[Any]] = defaultdict(list)
+    if selects and task_keys:
+        samples = sa.union_all(*selects).cte("model_group_samples")
+        scored = await score_samples(session, samples, task_keys)
+        for key, digest, document in await session.execute(
+            sa.select(
+                samples.c.config_key, samples.c.original_config_digest, samples.c.config
+            ).distinct()
+        ):
+            merged[key].append((digest, document))
+    aggregated = _model_rows(
+        groups,
+        task_keys,
+        scored,
+        merged,
+        round_group=None if context.owner.benchmark else context.owner.owner_id,
+    )
+    ranked = rank_rows(aggregated)
+    incomplete = [row for row in aggregated if row.mean_score is None]
+    page = await order_page(
+        session,
+        ranked + incomplete,
+        sample_roots(scored),
+        sort,
+        offset=offset,
+        limit=limit,
+        include_usage=include_usage,
+    )
+    updating, stale = await scores_state(session, [UUID(key) for key in task_keys])
+    return LeaderboardModelPage(
+        items=cast(list[LeaderboardModelRow], page),
+        total=len(aggregated),
+        limit=limit,
+        offset=offset,
+        benchmark_id=context.owner.owner_id,
+        revision=canonical_run_group_digest(
+            {**definition, "groups": [g.model_dump(mode="json") for g in groups]}
+        ),
+        revisions=[],
+        incomplete=cast(list[LeaderboardModelRow], incomplete),
+        unresolved_group_ids=[],
+        ignore_task_versions=True,
+        scores_updating=updating,
+        scores_stale=stale,
+    )
+
+
+async def refresh_model_group_settings(
+    session: AsyncSession, settings_row: LeaderboardModelSettings
+) -> None:
+    """Prepare a shared page: a dataset's community output, or a benchmark's as its
+    current owner, whoever saved the setup and whatever became of their access."""
+    principal: Principal | None = None
+    benchmark = None
+    if settings_row.custom_benchmark_id is not None:
+        benchmark = await session.get(CustomBenchmark, settings_row.custom_benchmark_id)
+        assert benchmark is not None
+        principal = await DatabasePrincipalRepository.read_principal(
+            session, benchmark.owner_id
+        )
+        try:
+            if principal is None:
+                raise CustomBenchmarkNotFound("no active owner")
+            benchmark = await load_owned(
+                session, principal, settings_row.custom_benchmark_id, edit=False
+            )
+        except CustomBenchmarkNotFound:
+            settings_row.aggregate_page = None
+            settings_row.aggregate_fingerprint = None
+            settings_row.dirty = False
+            return
+    owner_id = settings_row.custom_benchmark_id or settings_row.dataset_id
+    assert owner_id is not None
+    owner = ModelGroupOwner(owner_id, principal, benchmark, settings_row.kind)
+    context = await model_group_context(session, owner)
+    try:
+        page = await model_group_page(
+            session, context, limit=max(1, len(context.groups)), use_prepared=False
+        )
+    except BenchmarkRevisionNotFound:
+        settings_row.aggregate_page = None
+        settings_row.aggregate_fingerprint = None
+    else:
+        settings_row.aggregate_page = page.model_dump(mode="json")
+        settings_row.aggregate_fingerprint = await _fingerprint(session, context)
+    settings_row.computed_at = datetime.now(UTC)
+    settings_row.dirty = False

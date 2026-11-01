@@ -24,6 +24,7 @@ covers:
   - "services/api/migrations/versions/20261027_stored_leaderboard_page.py"
   - "services/worker/src/ge_worker/main.py"
   - "web/src/lib/zero-leaderboard-page*"
+  - "web/src/lib/leaderboard-model-group-freshness.ts"
   - "web/src/lib/comparison-query-keys.ts"
   - "web/src/components/benchmark-analyze.tsx"
   - "web/src/components/leaderboard-group-bar.tsx"
@@ -44,6 +45,20 @@ stale_after: "2026-11-17T00:00:00Z"
 ---
 
 # Zero Display Sync Pilot
+
+Model-group leaderboards subscribe to `modelGroupSettings.get({settingsId})` for
+the separate setup's dirty flag and update/computation times. The publication exposes
+only these timestamps, the dirty flag and the opaque id from `leaderboard_model_settings`.
+The `model_group_settings` permission rule checks current benchmark access or the
+dataset setup's public/creator audience. The browser reads all settings and scores over
+REST after a metadata change; definitions and aggregate evidence are not replicated.
+Model settings authorization batches benchmark grants through the existing access
+predicate. One shared 30-second fallback timer covers all waiting owner prefixes,
+with duplicate subscribers sharing one registration per query client and prefix.
+A share or role change writes no metadata: the next query transformation rechecks access
+and removes the row from a reader who lost it, and the next REST read rejects them.
+An inactive identity returns 401; Zero enters `needs-auth`, restoring the shared REST
+fallback without a global settings invalidation.
 
 The optional Zero service synchronizes bounded task, trial, job and run-group metadata and prepared task documents. Cloud SQL remains authoritative. All writes and large playback chunk reads use the existing API. Catalog discovery still uses REST; the client submits up to 100 visible IDs for live metadata.
 
