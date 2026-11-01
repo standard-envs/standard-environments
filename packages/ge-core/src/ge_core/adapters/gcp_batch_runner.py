@@ -79,6 +79,7 @@ from ge_core.gcp_batch.manifest import (
     done_object,
     error_object,
     manifest_object,
+    usage_object,
 )
 from ge_core.gcp_batch.objects import NamedObjectMissing, NamedObjectStore
 from ge_core.gcp_batch.placement import (
@@ -119,6 +120,7 @@ from ge_core.gcp_batch.shape import (
 from ge_core.gcp_batch.shape import (
     boot_disk_gb as derive_boot_disk_gb,
 )
+from ge_core.gcp_batch.usage import PhaseUsage
 from ge_core.harbor.batch_evidence import PhaseTree, load_phase_tree
 from ge_core.harbor.evidence import LOCAL_JOBS_SUBDIR, EvidenceCleanupResult
 from ge_core.ports.model_gateway import ModelRoute
@@ -2705,6 +2707,16 @@ class GcpBatchRunner:
             return None
         return PhaseDone.model_validate_json(raw)
 
+    async def _usage(
+        self, typed: GcpBatchHandle, phase: BatchPhase
+    ) -> PhaseUsage | None:
+        """What the phase used, when its VM wrote usage.json; never fails the phase."""
+        try:
+            raw = await self._read_named(usage_object(typed.job_id, phase))
+            return PhaseUsage.model_validate_json(raw)
+        except Exception:  # noqa: BLE001 -- a measurement, missing or unreadable
+            return None
+
     async def _error_detail(self, typed: GcpBatchHandle) -> str | None:
         """The runner's own last words, when it managed to write them."""
         try:
@@ -3427,6 +3439,7 @@ class GcpBatchRunner:
             )
         record = record.model_copy(
             update={
+                "usage": await self._usage(typed, typed.phase),
                 "output_digest": done.output_digest,
                 "harbor_status": done.status.value,
                 "harbor_exit_code": done.harbor_exit_code,
@@ -3966,6 +3979,7 @@ def _ending(record: PhaseRecord, now: datetime, *, completed: bool) -> PhaseEndi
         ended_at=record.ended_at or now,
         completed=completed,
         machine_type=record.machine_type,
+        usage=record.usage.model_dump(mode="json") if record.usage else None,
     )
 
 

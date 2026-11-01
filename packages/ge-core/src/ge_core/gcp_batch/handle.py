@@ -16,6 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ge_core.gcp_batch.client import TERMINAL_STATES
 from ge_core.gcp_batch.manifest import BatchPhase, CasLocation
+from ge_core.gcp_batch.usage import PhaseUsage
 
 #: Newest schema read/written: 4 adds preparation holds; 5 adds VM-slot ownership;
 #: 6 adds `graded_in_place`.
@@ -80,6 +81,8 @@ class PhaseRecord(BaseModel):
     harbor_commit: str | None = None
     #: The VM this phase actually asked for (reserve-then-run may pick the fallback).
     machine_type: str | None = None
+    #: What the phase used, from the VM's usage.json read with its done.json.
+    usage: PhaseUsage | None = None
     #: Reserve-then-run: the one-VM reservation this phase consumes, and where.
     reservation: str | None = None
     zone: str | None = None

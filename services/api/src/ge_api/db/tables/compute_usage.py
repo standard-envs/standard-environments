@@ -1,7 +1,8 @@
 """Category B -- the compute usage books (okf/architectures/compute-usage-metering.md).
 
-Seven append-only tables record every attempt that starts platform-paid compute,
-the bill lines Google exports, and the numbers that tie one to the other. A
+Eight append-only tables record every attempt that starts platform-paid compute,
+what its machine used, the bill lines Google exports, and the numbers that tie one
+to the other. A
 trigger refuses every UPDATE and DELETE, so a correction is always a new row.
 
 References to runs, analyses, Task QA sessions and users are soft (text ids, no
@@ -27,6 +28,7 @@ from ge_core.metering.usage import AmountKind, UsageSource
 COMPUTE_USAGE_APPEND_ONLY_TABLES = (
     "compute_usage_attempts",
     "compute_usage_closes",
+    "compute_usage_measurements",
     "compute_usage_amounts",
     "compute_bill_lines",
     "compute_prices",
@@ -122,6 +124,42 @@ class ComputeUsageClose(Base):
     approximations: Mapped[list[str]] = mapped_column(
         sa.ARRAY(sa.Text), nullable=False, server_default=sa.text("'{}'")
     )
+    recorded_at: Mapped[datetime] = created_at()
+
+
+class ComputeUsageMeasurement(Base):
+    """What one attempt's machine used, as the lane sampled it, written at its close."""
+
+    __tablename__ = "compute_usage_measurements"
+    __table_args__ = (
+        sa.CheckConstraint("oom_kills >= 0", name="oom_kills_non_negative"),
+        sa.Index("ix_compute_usage_measurements_task", "task_digest", "agent", "model"),
+    )
+
+    attempt_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("compute_usage_attempts.attempt_id", ondelete="RESTRICT"),
+        primary_key=True,
+    )
+    #: The job's one task bundle and agent; NULL for a job that ran several.
+    task_digest: Mapped[str | None] = mapped_column(sa.Text)
+    agent: Mapped[str | None] = mapped_column(sa.Text)
+    model: Mapped[str | None] = mapped_column(sa.Text)
+    vm_memory_peak_mib: Mapped[int | None] = mapped_column(sa.Integer)
+    vm_memory_total_mib: Mapped[int | None] = mapped_column(sa.Integer)
+    #: The largest trial's containers, summed per sample, at their highest.
+    trial_memory_peak_mib: Mapped[int | None] = mapped_column(sa.Integer)
+    trial_cpu_peak_cores: Mapped[Decimal | None] = mapped_column(sa.Numeric)
+    oom_kills: Mapped[int] = mapped_column(
+        sa.Integer, nullable=False, server_default="0"
+    )
+    disk_used_gib: Mapped[int | None] = mapped_column(sa.Integer)
+    disk_total_gib: Mapped[int | None] = mapped_column(sa.Integer)
+    #: The container limits trials ran under; NULL is the task's declaration.
+    limit_cpus: Mapped[int | None] = mapped_column(sa.Integer)
+    limit_memory_mib: Mapped[int | None] = mapped_column(sa.Integer)
+    samples: Mapped[int] = mapped_column(sa.Integer, nullable=False)
+    interval_seconds: Mapped[Decimal] = mapped_column(sa.Numeric, nullable=False)
     recorded_at: Mapped[datetime] = created_at()
 
 

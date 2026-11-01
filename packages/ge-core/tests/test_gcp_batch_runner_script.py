@@ -980,15 +980,17 @@ async def test_a_manifest_naming_no_tree_cas_is_refused(tmp_path: Path) -> None:
         )
 
 
-async def _run_disk_phase(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, used: list):
+async def _run_disk_phase(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, used: list, usage=None
+):
     """One agent phase whose boot disk reads *used* GiB in turn, of 56 GiB."""
     from collections import namedtuple
 
-    usage = namedtuple("usage", "total used free")
+    disk = namedtuple("disk", "total used free")
     readings = iter(used)
     monkeypatch.setattr(
         "ge_core.gcp_batch.runner.shutil.disk_usage",
-        lambda _path: usage(56 * 1024**3, next(readings) * 1024**3, 0),
+        lambda _path: disk(56 * 1024**3, next(readings) * 1024**3, 0),
     )
     harbor = _fake_harbor(tmp_path)
     named, trees, task_cas, manifest = await _stage(tmp_path, phase=BatchPhase.AGENT)
@@ -1002,6 +1004,7 @@ async def _run_disk_phase(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, used:
         harbor_bin=str(harbor),
         poll_seconds=0.05,
         stage=lambda _images: None,
+        usage=usage,
     )
     return named, manifest
 
@@ -1032,3 +1035,56 @@ async def test_a_phase_done_json_stays_readable_by_the_previous_worker(
     named, manifest = await _run_disk_phase(tmp_path, monkeypatch, [12, 52, 40])
     written = await named.read(done_object(manifest.job_id, BatchPhase.AGENT))
     assert set(json.loads(written)) <= deployed
+
+
+class _Sampled:
+    """A sampler that saw one 3 GiB, 1.5-core trial and one out-of-memory kill."""
+
+    def __init__(self) -> None:
+        """Not yet started."""
+        self.started = False
+
+    def start(self) -> None:
+        """Harbor was submitted."""
+        self.started = True
+
+    async def stop(self):
+        """The peaks, as `UsageSampler.stop` returns them."""
+        from ge_core.gcp_batch.usage import PhaseUsage
+
+        return PhaseUsage(
+            trial_memory_peak_mib=3072, trial_cpu_peak_cores=1.5, oom_kills=1, samples=4
+        )
+
+
+async def test_a_phase_writes_what_it_used_beside_done_json(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The sampler's peaks and the disk's highest reading go to usage.json, which the
+    worker reads when it sees done.json."""
+    from ge_core.gcp_batch.manifest import usage_object
+    from ge_core.gcp_batch.usage import PhaseUsage
+
+    sampler = _Sampled()
+    named, manifest = await _run_disk_phase(
+        tmp_path, monkeypatch, [12, 52, 40], usage=sampler
+    )
+    assert sampler.started
+    usage = PhaseUsage.model_validate_json(
+        await named.read(usage_object(manifest.job_id, BatchPhase.AGENT))
+    )
+    assert (usage.trial_memory_peak_mib, usage.trial_cpu_peak_cores) == (3072, 1.5)
+    assert (usage.oom_kills, usage.disk_used_gib, usage.disk_total_gib) == (1, 52, 56)
+    await named.read(done_object(manifest.job_id, BatchPhase.AGENT))
+
+
+async def test_a_phase_without_a_sampler_writes_no_usage(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Nothing sampled, nothing written: the worker then records no measurement."""
+    from ge_core.gcp_batch.manifest import usage_object
+    from ge_core.gcp_batch.objects import NamedObjectMissing
+
+    named, manifest = await _run_disk_phase(tmp_path, monkeypatch, [12, 52, 40])
+    with pytest.raises(NamedObjectMissing):
+        await named.read(usage_object(manifest.job_id, BatchPhase.AGENT))

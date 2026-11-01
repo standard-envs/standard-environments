@@ -441,3 +441,102 @@ async def test_a_books_failure_never_fails_a_terminal_ack(session, users):
 
     assert await session.scalar(sa.select(sa.literal(1))) == 1
     assert await _closes(session, job) == {}
+
+
+#: What the runner reads off the VM's usage.json and hands over with the ending.
+USED = {
+    "vm_memory_peak_mib": 5200,
+    "vm_memory_total_mib": 7953,
+    "trial_memory_peak_mib": 3072,
+    "trial_cpu_peak_cores": 1.5,
+    "oom_kills": 1,
+    "disk_used_gib": 31,
+    "disk_total_gib": 49,
+    "limit_cpus": None,
+    "limit_memory_mib": None,
+    "samples": 40,
+    "interval_seconds": 5.0,
+}
+TASK = "sha256:" + "ab" * 32
+
+
+async def _measurements(session, job: JobSubmission) -> dict[str, object]:
+    """The job's measurement rows keyed by attempt key."""
+    from ge_api.db.tables import ComputeUsageMeasurement
+
+    rows = await session.execute(
+        sa.select(ComputeUsageAttempt.attempt_key, ComputeUsageMeasurement)
+        .join(ComputeUsageMeasurement)
+        .where(ComputeUsageAttempt.subject_id == str(job.job_id))
+    )
+    return {key: row for key, row in rows.all()}
+
+
+async def test_a_finished_phase_records_what_its_machine_used(session, users):
+    """The ending's usage becomes one row keyed by the job's task, agent and model;
+    an ending with none writes no row."""
+    job = await _job(session)
+    job.harbor_job_config = {
+        "tasks": [{"path": f"cas:{TASK}"}],
+        "agents": [{"name": "claude-code", "model_name": "anthropic/claude-x"}],
+        "n_attempts": 1,
+    }
+    await session.flush()
+    meter = _meter(session, job)
+    await meter.launched(_launch(job, "agent"))
+    await meter.launched(_launch(job, "grader"))
+    for phase, usage in (("agent", USED), ("grader", None)):
+        await meter.ended(
+            PhaseEnding(
+                attempt_key=f"ge-{job.job_id}-{phase}",
+                running_at=NOW,
+                ended_at=NOW + timedelta(minutes=6),
+                completed=True,
+                usage=usage,
+            )
+        )
+    rows = await _measurements(session, job)
+    assert set(rows) == {f"ge-{job.job_id}-agent"}
+    row = rows[f"ge-{job.job_id}-agent"]
+    assert (row.task_digest, row.agent, row.model) == (
+        TASK,
+        "claude-code",
+        "anthropic/claude-x",
+    )
+    assert (row.trial_memory_peak_mib, row.trial_cpu_peak_cores) == (
+        3072,
+        Decimal("1.5"),
+    )
+    assert (row.oom_kills, row.vm_memory_peak_mib, row.disk_used_gib) == (1, 5200, 31)
+    assert len(await _closes(session, job)) == 2
+
+
+async def test_a_terminal_close_records_usage_from_the_phase_report(session, users):
+    """A phase closed at job terminal takes its usage from the handle's record; a job
+    of two tasks keys no task."""
+    job = await _job(session)
+    job.harbor_job_config = {
+        "tasks": [{"path": f"cas:{TASK}"}, {"path": "cas:sha256:" + "cd" * 32}],
+        "agents": [{"name": "nop"}],
+    }
+    await session.flush()
+    meter = _meter(session, job)
+    await meter.launched(_launch(job, "agent"))
+
+    async def report():
+        """The runner's phase report with the agent's usage on its record."""
+        return {
+            "phases": {
+                "agent": {
+                    "job_name": f"projects/p/locations/r/jobs/ge-{job.job_id}-agent",
+                    "running_at": NOW.isoformat(),
+                    "ended_at": (NOW + timedelta(minutes=4)).isoformat(),
+                    "usage": USED,
+                }
+            }
+        }
+
+    await close_job_attempts(session, job, RunStatus.FAILED, report, NOW)
+    (row,) = (await _measurements(session, job)).values()
+    assert (row.task_digest, row.agent, row.model) == (None, "nop", None)
+    assert row.trial_memory_peak_mib == 3072

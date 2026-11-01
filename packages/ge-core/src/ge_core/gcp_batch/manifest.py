@@ -161,6 +161,11 @@ def done_object(job_id: UUID, phase: BatchPhase) -> str:
     return f"jobs/{job_id}/{phase.value}/done.json"
 
 
+def usage_object(job_id: UUID, phase: BatchPhase) -> str:
+    """What the phase used (`gcp_batch.usage.PhaseUsage`), written before done.json."""
+    return f"jobs/{job_id}/{phase.value}/usage.json"
+
+
 def error_object(job_id: UUID, phase: BatchPhase) -> str:
     """Written by the runner when it dies before `done.json`; text, not JSON."""
     return f"jobs/{job_id}/{phase.value}/error.txt"

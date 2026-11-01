@@ -271,6 +271,8 @@ class PhaseEnding(BaseModel):
     #: True when the phase completed; False when the runner replaced the attempt.
     completed: bool
     machine_type: str | None = None
+    #: What the attempt used, as the lane measured it; None when it measured nothing.
+    usage: dict[str, Any] | None = None
 
 
 @runtime_checkable

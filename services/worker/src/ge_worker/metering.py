@@ -13,19 +13,27 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from functools import partial
 from typing import Any, Protocol
+from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from ge_api.db.tables import ComputeUsageAttempt, ComputeUsageClose, JobSubmission
+from ge_api.db.tables import (
+    ComputeUsageAttempt,
+    ComputeUsageClose,
+    ComputeUsageMeasurement,
+    JobSubmission,
+)
 from ge_core.adapters.cloud_run_jobs import (
     ExecutionState,
     ExecutionView,
     JobShape,
     LaunchRecorder,
 )
+from ge_core.bundle import task_reference_digest
 from ge_core.gcp_batch.gpus import GpuUnavailable, gpu_of
+from ge_core.gcp_batch.usage import PhaseUsage
 from ge_core.metering.payer import PAYER_RULE_VERSION, AttemptOutcome, payer_for
 from ge_core.metering.pricing import CLOUD_RUN_LANE
 from ge_core.metering.shapes import machine_shape
@@ -118,8 +126,10 @@ async def record_close(
     machine_type: str | None = None,
     execution_name: str | None = None,
     approximations: tuple[str, ...] = (),
+    usage: Mapping[str, Any] | None = None,
 ) -> bool:
-    """Close the attempt named *attempt_key* once; False when it was never recorded."""
+    """Close the attempt named *attempt_key* once, with what its machine used when the
+    lane measured it; False when the attempt was never recorded."""
     attempt = await session.scalar(
         sa.select(ComputeUsageAttempt).where(
             ComputeUsageAttempt.attempt_key == attempt_key
@@ -148,7 +158,54 @@ async def record_close(
         )
         .on_conflict_do_nothing(index_elements=["attempt_id"])
     )
+    if usage:
+        await _record_measurement(session, attempt, PhaseUsage.model_validate(usage))
     return True
+
+
+async def _record_measurement(
+    session: AsyncSession, attempt: ComputeUsageAttempt, used: PhaseUsage
+) -> None:
+    """Append *used* for *attempt*, keyed by its job's one task, agent and model."""
+    task = agent = model = None
+    if attempt.subject_kind == "job":
+        job = await session.get(JobSubmission, UUID(attempt.subject_id))
+        if job is not None:
+            task, agent, model = job_task_and_agent(job.harbor_job_config)
+    cores = used.trial_cpu_peak_cores
+    await session.execute(
+        pg_insert(ComputeUsageMeasurement)
+        .values(
+            attempt_id=attempt.attempt_id,
+            task_digest=task,
+            agent=agent,
+            model=model,
+            **used.model_dump(exclude={"trial_cpu_peak_cores", "interval_seconds"}),
+            trial_cpu_peak_cores=None if cores is None else Decimal(str(cores)),
+            interval_seconds=Decimal(str(used.interval_seconds)),
+        )
+        .on_conflict_do_nothing(index_elements=["attempt_id"])
+    )
+
+
+def job_task_and_agent(
+    config: Mapping[str, Any] | None,
+) -> tuple[str | None, str | None, str | None]:
+    """(task digest, agent, model) of a job running one task with one agent; each is
+    None where the job names several or none."""
+    tasks, agents = (
+        (config or {}).get("tasks") or [],
+        (config or {}).get("agents") or [],
+    )
+    task = (
+        task_reference_digest(str(tasks[0].get("path", "")))
+        if len(tasks) == 1 and isinstance(tasks[0], Mapping)
+        else None
+    )
+    if len(agents) != 1 or not isinstance(agents[0], Mapping):
+        return task, None, None
+    name, model = agents[0].get("name"), agents[0].get("model_name")
+    return task, str(name) if name else None, str(model) if model else None
 
 
 def feature_of(job: JobSubmission) -> str:
@@ -228,6 +285,7 @@ class JobUsageMeter:
                 else AttemptOutcome.FAILED,
                 failure_reason=None if ending.completed else REPLACED_REASON,
                 machine_type=ending.machine_type,
+                usage=ending.usage,
             )
             await session.commit()
 
@@ -332,6 +390,7 @@ async def _close_job_attempts(
             else None,
             machine_type=record.get("machine_type") if record else None,
             approximations=approximations,
+            usage=record.get("usage") if record else None,
         )
 
 

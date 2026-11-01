@@ -45,8 +45,10 @@ from ge_core.gcp_batch.manifest import (
     SecretPayload,
     done_object,
     manifest_object,
+    usage_object,
 )
 from ge_core.gcp_batch.objects import NamedObjectStore
+from ge_core.gcp_batch.usage import PhaseUsage, UsageSampler
 from ge_core.harbor.evidence import LOCAL_JOBS_SUBDIR
 from ge_core.harbor.image_build import cleanup_image_builds
 from ge_core.harbor.local_image_staging import validate_digest_aliases
@@ -228,6 +230,7 @@ async def run_phase(
     stage: Callable[[dict[str, str]], None] = stage_images,
     before_submit: Callable[[], Awaitable[None]] | None = None,
     on_started: Callable[[RunHandle], Awaitable[None]] | None = None,
+    usage: UsageSampler | None = None,
 ) -> PhaseDone:
     """Run one Harbor phase with pinned image aliases and publish its evidence."""
     started_at = datetime.now(UTC)
@@ -332,6 +335,7 @@ async def run_phase(
         else None
     )
     cleanup_error: str | None = None
+    measured: PhaseUsage | None = None
     async with token_channel if token_channel is not None else nullcontext() as channel:
         runner = LocalHarborRunner(
             work / "runner",
@@ -349,6 +353,8 @@ async def run_phase(
         if before_submit is not None:
             await before_submit()
         handle: RunHandle = await runner.submit(spec)
+        if usage is not None:
+            usage.start()
         # 414: the agent phase publishes live steps to the job's prefix as it
         # runs; the grader phase streams nothing new.
         live: VmLivePublication | None = None
@@ -397,6 +403,7 @@ async def run_phase(
             # Only the role-credential material goes; the evidence state dir is
             # part of the receipt and must ship (`discard_secrets` would GC it).
             disk_used["before_cleanup"] = _disk_gib(work)[0]
+            measured = await usage.stop() if usage is not None else None
             try:
                 await cleanup_image_builds(
                     work / "runner" / ".image-builds" / str(job_id)
@@ -420,6 +427,17 @@ async def run_phase(
         json.dumps({"used_gib": disk_used, "total_gib": disk_total}), encoding="utf-8"
     )
     stored = await put_run_tree(tree_cas, job_dir)
+    if measured is not None:
+        measured.disk_used_gib, measured.disk_total_gib = (
+            max(disk_used.values()),
+            disk_total,
+        )
+        try:
+            await named.write(
+                usage_object(job_id, phase), measured.model_dump_json().encode()
+            )
+        except Exception:  # noqa: BLE001 -- usage is a measurement, never the result
+            logger.warning("usage.json not written", exc_info=True)
     code = _read_exit_code(job_dir / "exit_code")
     done = PhaseDone(
         job_id=job_id,
@@ -549,6 +567,7 @@ def main(argv: list[str] | None = None) -> int:
             runner_image=args.runner_image,
             source_build_gcp_registry_host=args.registry_host,
             stage=stage,
+            usage=UsageSampler(),
         )
 
     done = asyncio.run(_run())
