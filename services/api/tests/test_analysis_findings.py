@@ -498,7 +498,7 @@ async def test_keeping_findings_leaves_a_bad_report_filed_and_says_why(
 async def test_a_lost_object_never_fails_a_report_already_filed(
     session, api_app, tmp_path: Path, monkeypatch, caplog
 ) -> None:
-    """Filing and upload have committed by now, so a storage error is logged, not raised."""
+    """Filing and upload have committed by now, so a storage error is only logged."""
     group = await _custom_run_group(session, OWNER)
     analysis = await _filed(session, api_app, tmp_path, _report(), group=group)
     storage = api_app.state.services.storage
