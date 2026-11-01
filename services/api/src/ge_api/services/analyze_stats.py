@@ -1058,7 +1058,9 @@ def _untimed(table: str, key: str, page: str) -> str:
         f"SELECT DISTINCT a.id FROM ({arms}) a "
         "JOIN trial_outcomes o ON o.trial_id = a.trial_id::uuid "
         "JOIN trial_outcomes r ON r.trial_id = o.root_trial_id "
-        # A root with no usage stores JSON null (2,261 of 6,616 rows, 2026-11-01).
+        # A root with no usage stores JSON null (2,261 of 6,616 rows, 2026-11-01). Review
+        # (#1362, usage without timestamps re-marked each start): none of the 4,355 usage
+        # objects lacks either timestamp, and one would cost a rebuild per worker start.
         "WHERE jsonb_typeof(r.usage) = 'object'"
     )
 
