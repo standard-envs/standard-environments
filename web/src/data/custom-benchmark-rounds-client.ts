@@ -15,9 +15,8 @@ const roundWireSchema = z.object({
   group_submitted_at: z.string().datetime({ offset: true }),
   configuration: leaderboardConfigurationWireSchema,
   round_number: z.number().int().positive(),
-  score: z.number().nullable(),
-  best_grade: z.number().nullable(),
-  machine_measure_coverage: z.record(z.string(), z.number()).default({}),
+  score: z.number(),
+  best_grade: z.number(),
   task_count: z.number().int().positive(),
   covered_tasks: z.number().int().nonnegative(),
   complete: z.boolean(),
@@ -62,9 +61,8 @@ export interface CustomBenchmarkRound {
   readonly groupSubmittedAt: string;
   readonly configuration: LeaderboardConfiguration;
   readonly roundNumber: number;
-  readonly score: number | null;
-  readonly bestGrade: number | null;
-  readonly machineMeasureCoverage?: Readonly<Record<string, number>>;
+  readonly score: number;
+  readonly bestGrade: number;
   readonly taskCount: number;
   readonly coveredTasks: number;
   /** False while tasks are still unscored: the round is in progress. */
@@ -143,7 +141,6 @@ export async function fetchCustomBenchmarkRounds(
       roundNumber: item.round_number,
       score: item.score,
       bestGrade: item.best_grade,
-      machineMeasureCoverage: item.machine_measure_coverage,
       taskCount: item.task_count,
       coveredTasks: item.covered_tasks,
       complete: item.complete,

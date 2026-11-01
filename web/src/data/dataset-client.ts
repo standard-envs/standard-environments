@@ -1,4 +1,3 @@
-import type { MachineMeasure } from "@/lib/machine-measure";
 import { benchmarkFetch } from "@/lib/benchmark-cache/client";
 import { retainedMetricsSchema, type RetainedMetrics } from "@/lib/retained-metrics";
 /**
@@ -184,8 +183,7 @@ export interface DatasetLeaderboardRow {
   readonly configuration: LeaderboardConfiguration;
   readonly contributors: readonly DatasetLeaderboardContributor[];
   readonly roundNumber: number;
-  readonly score: number | null;
-  readonly machineMeasureCoverage?: Readonly<Record<string, number>>;
+  readonly score: number;
   readonly completedAt: string;
   readonly taskCount: number;
   readonly retainedMetrics?: RetainedMetrics | null;
@@ -341,8 +339,7 @@ const datasetLeaderboardWireSchema = z.object({
     configuration: leaderboardConfigurationWireSchema,
     contributors: datasetLeaderboardContributorsWireSchema,
     round_number: z.number().int().positive(),
-    score: z.number().nullable(),
-    machine_measure_coverage: z.record(z.string(), z.number()).default({}),
+    score: z.number(),
     completed_at: z.string().datetime({ offset: true }),
     task_count: z.number().int().positive(),
     retained_metrics: retainedMetricsSchema.nullable().default(null),
@@ -743,7 +740,6 @@ async function readDatasetLeaderboard(path: string, signal?: AbortSignal): Promi
       contributors: contributorsFromWire(row.contributors),
       roundNumber: row.round_number,
       score: row.score,
-      machineMeasureCoverage: row.machine_measure_coverage,
       completedAt: row.completed_at,
       taskCount: row.task_count,
       retainedMetrics: row.retained_metrics,
@@ -1472,7 +1468,6 @@ export interface TaskRun {
   readonly reward: number | null;
   /** The dimension `reward` was read from; not `reward` when the verifier wrote none (TrialRead.reward_dimension). */
   readonly rewardDimension?: string | null;
-  readonly machineMeasure?: MachineMeasure | null;
   /** Whether the task's pass measure marks the trial solved; null when unknown (TrialRead.solved). */
   readonly solved?: boolean | null;
   readonly stepCount: number | null;
@@ -1586,7 +1581,6 @@ export async function fetchTaskRuns(
       model: trial.model_name,
       reward: trial.reward,
       rewardDimension: trial.reward_dimension,
-      machineMeasure: trial.machine_measure,
       solved: trial.solved,
       jobId: trial.job_id,
       submittedBy: trial.submitted_by,

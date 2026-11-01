@@ -19,14 +19,11 @@ from ge_api.db.tables import (
     Analysis,
     AnalysisFile,
     Campaign,
-    CustomBenchmark,
     JobSubmission,
     RunGroup,
-    RunGroupTask,
     Task,
     Trial,
 )
-from ge_api.db.tables.human_reviews import HumanReviewCollection, HumanReviewSample
 from ge_api.services import signed_tokens
 from ge_api.services.analyses import (
     analysis_facts,
@@ -38,16 +35,11 @@ from ge_api.services.analyze_stats import (
     zero_readable_boards,
 )
 from ge_api.services.custom_benchmarks import CustomBenchmarkNotFound, load_owned
-from ge_api.services.human_review_access import _current_collections
 from ge_api.services.run_groups import _evidence_readable_group_ids
 from ge_api.services.run_visibility import job_visible_to
 from ge_api.services.stored_leaderboard import PageRequest, allowed_page_ids
-from ge_api.services.task_access import benchmark_grant, visible_to
-from ge_api.services.visibility import (
-    campaign_readable,
-    trial_readable_to,
-    trial_visible_to,
-)
+from ge_api.services.task_access import visible_to
+from ge_api.services.visibility import campaign_readable, trial_readable_to
 from ge_api.settings import ApiSettings
 from ge_core.ports.identity import Principal
 
@@ -59,7 +51,6 @@ ResourceKind = Literal[
     "trial",
     "job",
     "run_group",
-    "run_group_review",
     "analysis",
     "analysis_evidence",
     "analyze_board",
@@ -182,62 +173,7 @@ async def _run_group_loader(
     groups = list(
         await session.scalars(sa.select(RunGroup).where(RunGroup.group_id.in_(ids)))
     )
-    readable = await _evidence_readable_group_ids(session, groups, principal)
-    return {
-        "run_group": readable,
-        "run_group_review": await _review_group_ids(session, principal, readable),
-    }
-
-
-async def _review_group_ids(
-    session: AsyncSession, principal: Principal, group_ids: set[UUID]
-) -> set[UUID]:
-    """Batch the review API's benchmark, frozen-task and current sample grants."""
-    if not group_ids:
-        return set()
-    current = _current_collections()
-    tasks = (
-        sa.select(Task.task_id)
-        .join(RunGroupTask, RunGroupTask.task_id == Task.task_id)
-        .where(RunGroupTask.group_id == RunGroup.group_id)
-    )
-    benchmark = sa.exists().where(
-        CustomBenchmark.benchmark_id == RunGroup.custom_benchmark_id,
-        sa.or_(
-            CustomBenchmark.owner_id == principal.user_id,
-            benchmark_grant(principal, CustomBenchmark.benchmark_id),
-        ),
-    )
-    invisible_samples = (
-        sa.select(HumanReviewSample.sample_id)
-        .join(
-            HumanReviewCollection,
-            HumanReviewCollection.collection_id == HumanReviewSample.collection_id,
-        )
-        .where(
-            HumanReviewCollection.group_id == RunGroup.group_id,
-            HumanReviewCollection.collection_id.in_(sa.select(current.c.collection_id)),
-            ~sa.select(Trial.trial_id)
-            .where(
-                Trial.trial_id == HumanReviewSample.trial_id,
-                trial_visible_to(principal),
-            )
-            .correlate(HumanReviewSample)
-            .exists(),
-        )
-        .exists()
-    )
-    return set(
-        await session.scalars(
-            sa.select(RunGroup.group_id).where(
-                RunGroup.group_id.in_(group_ids),
-                sa.or_(RunGroup.custom_benchmark_id.is_(None), benchmark),
-                tasks.exists(),
-                ~tasks.where(~visible_to(principal)).exists(),
-                ~invisible_samples,
-            )
-        )
-    )
+    return {"run_group": await _evidence_readable_group_ids(session, groups, principal)}
 
 
 async def _analysis_loader(
@@ -271,7 +207,7 @@ READ_KINDS: tuple[ReadKind, ...] = (
         ("job",),
         _policy_loader("job", JobSubmission.job_id, job_visible_to),
     ),
-    ReadKind("run_group", ("run_group", "run_group_review"), _run_group_loader),
+    ReadKind("run_group", ("run_group",), _run_group_loader),
     ReadKind("analysis", ("analysis", "analysis_evidence"), _analysis_loader),
     ReadKind("analyze_board", ("analyze_board",), _board_loader),
     ReadKind(
@@ -294,8 +230,8 @@ async def readable_resources(
     written to Postgres; a marked board on a screen asks for a rebuild."""
     requested: dict[ResourceKind, set[UUID]] = defaultdict(set)
     for resource in resources:
-        # Derived evidence kinds are decided with their parent resource.
-        asked = next(row.asked for row in kinds if resource.kind in row.kinds)
+        # An evidence id is decided with its analysis, never alone.
+        asked = "analysis" if resource.kind == "analysis_evidence" else resource.kind
         requested[asked].add(resource.id)
     allowed: list[SyncResource] = []
     for row in kinds:

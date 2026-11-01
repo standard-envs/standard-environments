@@ -418,7 +418,6 @@ def execution(out: Path, entry: dict[str, Any]) -> dict[str, Any]:
                 "run_group_id",
                 "outcome",
                 "reward",
-                "machine_measure",
                 "started_at",
                 "finished_at",
                 "draft_revision_id",

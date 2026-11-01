@@ -4629,7 +4629,6 @@ async def _run_job_submit(args: argparse.Namespace) -> int:
             job = await submit_task_job(
                 session,
                 task,
-                storage=build_object_storage(settings),
                 meter=build_cost_meter(settings),
                 model_catalogs=api_settings.credential_model_catalogs,
                 agents=agents,

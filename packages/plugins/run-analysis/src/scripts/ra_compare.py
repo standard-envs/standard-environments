@@ -72,11 +72,7 @@ def means(executions: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     """Task-level means across scored attempts, keeping failed executions outside the denominator."""
     tasks: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for entry in executions:
-        if (
-            ra_common.is_task_score(entry)
-            and entry["outcome"] == "scored"
-            and isinstance(entry.get("reward"), (int, float))
-        ):
+        if entry["outcome"] == "scored" and isinstance(entry.get("reward"), (int, float)):
             tasks[entry["task_id"]].append(entry)
     return {
         key: {

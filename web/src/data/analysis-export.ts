@@ -52,9 +52,6 @@ const IDENTITY: Column<ExecutionMetrics>[] = [
   { name: "trial_id", read: (e) => e.trial_id },
   { name: "task_id", read: (e) => e.task_id },
   { name: "task_name", read: (e) => e.task_name },
-  { name: "measure_source", read: () => "machine" },
-  { name: "machine_result_role", read: (e) => e.machine_measure?.role ?? "task_score" },
-  { name: "measure_context_origin", read: (e) => e.machine_measure?.context_origin ?? "legacy" },
   // One-based, as the run history shows it.
   { name: "round", read: (e) => (e.lineage?.sample_ordinal != null ? e.lineage.sample_ordinal + 1 : null) },
 ];
@@ -297,7 +294,7 @@ export function buildExport(reports: readonly MetricsReport[], options: ExportOp
     filters: { run_filter: options.filter, include_criterion_text: options.includeCriterionText },
     statistics: {
       pass_line: options.passLine,
-      method: "Captured execution_integrity measures remain raw technical evidence and are excluded from numeric quality and pass statistics. Attempts with failure_class=system, ungraded attempts, regrades and attempts a retry replaced are left out of rates; agent failures count as reward 0. "
+      method: "Attempts with failure_class=system, ungraded attempts, regrades and attempts a retry replaced are left out of rates; agent failures count as reward 0. "
         + "Intervals are 95% Student's t over rounds (each run group's repeat ordinal, else attempt order per task); comparisons are Welch's t on the tasks both configurations ran. "
         + "pass@k (Chen et al. 2021) and pass^k (Yao et al. 2025) use one k per configuration: its fewest counted runs on any task. "
         + "Rows with grading_purpose=additional are other judges' grades of a run, read only by the judge files. "

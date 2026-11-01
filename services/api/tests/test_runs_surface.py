@@ -1657,36 +1657,12 @@ async def test_active_runs_honour_the_custom_benchmark_filter(
 
 
 def test_reward_sort_uses_one_grouped_summary_instead_of_a_lateral_scan() -> None:
-    """Use grouped reward summaries without a per-run lateral scan."""
     summary = runs_service.best_reward_summary()
     statement = sa.select(summary.c.best_reward).select_from(summary)
     sql = str(statement.compile(dialect=postgresql.dialect()))
 
     assert "LATERAL" not in sql
-    grouping = tuple(summary.element._group_by_clauses)
-    assert len(grouping) == 1
-    assert grouping[0].compare(summary.element.selected_columns.job_id)
-
-
-@pytest.mark.parametrize("outer_group", ["missing", "reward"])
-def test_reward_sort_guard_rejects_losing_only_the_outer_job_group(
-    monkeypatch, outer_group
-) -> None:
-    """Nested family grouping cannot stand in for the summary's outer job key."""
-    summary = runs_service.best_reward_summary()
-    statement = summary.element.group_by(None)
-    if outer_group == "reward":
-        statement = statement.group_by(summary.element.selected_columns.best_reward)
-    malformed = statement.subquery("malformed_reward_summary")
-    assert "GROUP BY" in str(statement.compile(dialect=postgresql.dialect()))
-
-    def malformed_summary():
-        """Retain nested family groups while mutating only the outer summary."""
-        return malformed
-
-    monkeypatch.setattr(runs_service, "best_reward_summary", malformed_summary)
-    with pytest.raises(AssertionError):
-        test_reward_sort_uses_one_grouped_summary_instead_of_a_lateral_scan()
+    assert "GROUP BY job_outcomes.job_id" in sql
 
 
 async def test_default_sort_is_newest_first(client, corpus) -> None:

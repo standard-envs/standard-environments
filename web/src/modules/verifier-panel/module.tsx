@@ -37,7 +37,6 @@ export default function VerifierPanel({ config, data, actions }: Props) {
     data.verifier.rewardDetails,
     data.verifier.scoreReason ?? null,
   );
-  const machineLabel = data.verifier.machineMeasure?.label ?? "Machine result";
   const notJudged = data.verifier.exceptionType === null &&
     (verdict.reward === null || verdict.reward === 0) &&
     (verdict.dimensions.length > 0
@@ -85,7 +84,6 @@ export default function VerifierPanel({ config, data, actions }: Props) {
       {/* The headline. A void trial gets a dash, never a zero (SPEC R9). */}
       <header className="flex items-start gap-4 border-b border-border-soft px-3.5 py-3.5">
         <div>
-          <p className="mb-2 text-xs text-muted">{machineLabel}</p>
           {/* Named, because "—" and "1.00" are otherwise indistinguishable from
               the rung scores below them to a screen reader and to a test. */}
           <div
@@ -127,7 +125,7 @@ export default function VerifierPanel({ config, data, actions }: Props) {
           ) : verdict.foreignDetails ? (
             <>Task-specific grading report</>
           ) : graded ? (
-            <>{data.verifier.machineMeasure?.role === "execution_integrity" ? "Technical integrity measure" : verdict.reward !== null ? "Overall score" : "Dimension scores"}</>
+            <>{verdict.reward !== null ? "Overall score" : "Dimension scores"}</>
           ) : (
             <>No grading result has been recorded.</>
           )}

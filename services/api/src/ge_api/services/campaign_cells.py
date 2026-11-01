@@ -25,12 +25,7 @@ from ge_api.db.tables import (
     Trial,
     TrialOutcome,
 )
-from ge_api.services.machine_measure_roles import (
-    quality_mean,
-    trial_machine_role_expression,
-)
 from ge_api.services.run_group_retries import awaiting_automatic_retry
-from ge_core.human_review import MachineResultRole
 from ge_core.ports.runner import RunStatus
 
 logger = logging.getLogger(__name__)
@@ -44,7 +39,6 @@ CELL_COLUMNS = (
     CampaignTask.job_id,
     CampaignTask.trial_id,
     CampaignTask.reward,
-    CampaignTask.machine_result_role,
     CampaignTask.finished_at,
     CampaignTask.last_failure,
     RunGroup.n_attempts,
@@ -61,7 +55,6 @@ class _Attempts:
     job_id: UUID | None = None
     #: (finished_at, trial_id, job_id, reward) of each attempt the leaderboard counts.
     scores: list[tuple[datetime, UUID, UUID, float]] = field(default_factory=list)
-    machine_result_role: MachineResultRole = "task_score"
     #: Why the first uncounted attempt failed, as a fixed label, never error text.
     failure: str | None = None
 
@@ -73,45 +66,6 @@ def _pairs_clause(pairs: Sequence[tuple[UUID, UUID]]) -> sa.ColumnElement[bool]:
     return sa.tuple_(
         RunGroupAttemptExecution.group_id, RunGroupAttemptExecution.task_id
     ).in_(sa.select(sa.func.unnest(groups), sa.func.unnest(tasks)))
-
-
-def _attempt_outcomes(pairs: sa.ColumnElement[bool]) -> sa.Subquery:
-    """Authoritative outcomes of these execution pairs, excluding replaced outputs."""
-    jobs = (
-        sa.select(
-            RunGroupAttemptExecution.group_id,
-            RunGroupAttemptExecution.task_id,
-            RunGroupAttemptExecution.job_id,
-        )
-        .where(pairs)
-        .distinct()
-        .subquery()
-    )
-    replaced = sa.select(RunGroupAttemptExecution.replaces_trial_id).where(
-        pairs,
-        RunGroupAttemptExecution.replaces_trial_id.is_not(None),
-    )
-    return (
-        sa.select(
-            jobs.c.group_id,
-            jobs.c.task_id,
-            TrialOutcome.trial_id,
-            TrialOutcome.job_id,
-            TrialOutcome.eligible,
-            TrialOutcome.score_reward,
-            TrialOutcome.outcome_class,
-            TrialOutcome.finished_at,
-            TrialOutcome.root_agent_job_id,
-            TrialOutcome.root_trial_id,
-            Trial.task_id.label("output_task_id"),
-            Trial.task_digest,
-        )
-        .select_from(jobs)
-        .join(Trial, Trial.job_id == jobs.c.job_id)
-        .join(TrialOutcome, TrialOutcome.root_trial_id == Trial.trial_id)
-        .where(TrialOutcome.authoritative, Trial.trial_id.not_in(replaced))
-        .subquery()
-    )
 
 
 async def _attempts(
@@ -155,25 +109,35 @@ async def _attempts(
         attempts.cancelled = attempts.cancelled or status is RunStatus.CANCELLED
         if attempts.job_id is None or running:
             attempts.job_id = job_id
-    counted = _attempt_outcomes(_pairs_clause(pairs))
+    jobs = (
+        sa.select(
+            RunGroupAttemptExecution.group_id,
+            RunGroupAttemptExecution.task_id,
+            RunGroupAttemptExecution.job_id,
+        )
+        .where(_pairs_clause(pairs))
+        .distinct()
+        .subquery()
+    )
+    replaced = sa.select(RunGroupAttemptExecution.replaces_trial_id).where(
+        _pairs_clause(pairs),
+        RunGroupAttemptExecution.replaces_trial_id.is_not(None),
+    )
     outcomes = await session.execute(
         sa.select(
-            counted.c.group_id,
-            counted.c.task_id,
-            counted.c.trial_id,
-            counted.c.job_id,
-            counted.c.eligible,
-            counted.c.score_reward,
-            counted.c.outcome_class,
-            counted.c.finished_at,
-            trial_machine_role_expression(
-                counted.c.root_agent_job_id,
-                counted.c.output_task_id,
-                counted.c.task_digest,
-                root_trial_id=counted.c.root_trial_id,
-                group_id=counted.c.group_id,
-            ).label("machine_result_role"),
-        ).order_by(counted.c.finished_at, counted.c.trial_id)
+            jobs.c.group_id,
+            jobs.c.task_id,
+            TrialOutcome.trial_id,
+            TrialOutcome.job_id,
+            TrialOutcome.eligible,
+            TrialOutcome.score_reward,
+            TrialOutcome.outcome_class,
+            TrialOutcome.finished_at,
+        )
+        .join(Trial, Trial.job_id == jobs.c.job_id)
+        .join(TrialOutcome, TrialOutcome.root_trial_id == Trial.trial_id)
+        .where(TrialOutcome.authoritative, Trial.trial_id.not_in(replaced))
+        .order_by(TrialOutcome.finished_at, TrialOutcome.trial_id)
     )
     for (
         group_id,
@@ -184,13 +148,10 @@ async def _attempts(
         reward,
         kind,
         finished,
-        role,
     ) in outcomes:
         attempts = seen.setdefault((group_id, task_id), _Attempts())
         if eligible and reward is not None:
             attempts.scores.append((finished, trial_id, job_id, reward))
-            if role == "execution_integrity":
-                attempts.machine_result_role = role
         elif attempts.failure is None:
             # A graded trial outside the round cannot fill it, whatever it scored.
             attempts.failure = "not_comparable" if reward is not None else kind
@@ -209,7 +170,6 @@ def open_cell(now: datetime) -> dict[str, Any]:
         "job_id": None,
         "trial_id": None,
         "reward": None,
-        "machine_result_role": "task_score",
         "claimed_at": None,
         "finished_at": None,
         "updated_at": now,
@@ -234,7 +194,6 @@ def _next_cell(cell: Any, attempts: _Attempts, now: datetime) -> dict[str, Any]:
         target: dict[str, Any] = {
             "state": "finished",
             "reward": sum(rewards) / len(rewards),
-            "machine_result_role": attempts.machine_result_role,
             "trial_id": attempts.scores[0][1],
             "job_id": attempts.scores[0][2],
             "finished_at": attempts.scores[-1][0],
@@ -307,26 +266,6 @@ async def follow_jobs(session: AsyncSession, job_ids: Collection[UUID]) -> set[U
     return await recompute_cells(session, cells) if cells else set()
 
 
-def _quality_scores(ids: Any) -> sa.Subquery:
-    """Average finished cell rewards only when every captured role is a task score."""
-    samples = (
-        sa.select(
-            CampaignTask.campaign_id,
-            CampaignTask.reward,
-            CampaignTask.machine_result_role,
-        )
-        .where(
-            CampaignTask.campaign_id == sa.any_(ids), CampaignTask.state == "finished"
-        )
-        .subquery()
-    )
-    return (
-        sa.select(samples.c.campaign_id, quality_mean(samples).label("score"))
-        .group_by(samples.c.campaign_id)
-        .subquery()
-    )
-
-
 async def recount_campaigns(
     session: AsyncSession, campaign_ids: Collection[UUID]
 ) -> None:
@@ -334,7 +273,6 @@ async def recount_campaigns(
     complete a campaign with no task left; a racing miss is the sweep's to repair."""
     ids = uuid_array(campaign_ids)
     finished = CampaignTask.state == "finished"
-    scores = _quality_scores(ids)
     tally = (
         sa.select(
             CampaignTask.campaign_id,
@@ -342,11 +280,10 @@ async def recount_campaigns(
             sa.func.count().filter(CampaignTask.state == "running").label("running"),
             sa.func.count().filter(CampaignTask.state == "claimed").label("claimed"),
             sa.func.count(CampaignTask.contributor_ref.distinct()).label("team"),
-            scores.c.score,
+            sa.func.avg(CampaignTask.reward).filter(finished).label("score"),
         )
-        .outerjoin(scores, scores.c.campaign_id == CampaignTask.campaign_id)
         .where(CampaignTask.campaign_id == sa.any_(ids))
-        .group_by(CampaignTask.campaign_id, scores.c.score)
+        .group_by(CampaignTask.campaign_id)
         .subquery()
     )
     first_digest = (

@@ -17,7 +17,6 @@ from ge_api.db.tables import (
 from ge_api.schemas import CampaignComparisonRead, CampaignComparisonRow
 from ge_api.services.campaigns import CampaignNotFound
 from ge_api.services.dataset_leaderboard import community_scope, eligible_round_trials
-from ge_api.services.machine_measure_roles import quality_mean
 from ge_api.services.run_group_membership import group_job_membership
 from ge_api.services.visibility import campaign_readable
 
@@ -48,7 +47,7 @@ async def read_campaign_comparison(
             eligible.c.config_digest,
             eligible.c.config,
             CanonicalDatasetTask.ordinal,
-            quality_mean(eligible).label("mean"),
+            sa.func.avg(eligible.c.reward).label("mean"),
             sa.func.count().filter(outside).label("outside"),
         )
         .join(TrialOutcome, TrialOutcome.trial_id == eligible.c.trial_id)

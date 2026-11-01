@@ -33,13 +33,13 @@ const jobs = table('jobs').from('job_submissions').columns({
   kind: string(), status: string(), submittedAt: number().from('submitted_at'),
   startedAt: number().from('started_at').optional(), finishedAt: number().from('finished_at').optional(),
 }).primaryKey('jobId');
+const runGroupReviewEvents = table('runGroupReviewEvents').from('run_group_review_events').columns({
+  groupId: string().from('group_id'), revision: number(),
+}).primaryKey('groupId');
 const runGroups = table('runGroups').from('run_groups').columns({
   groupId: string().from('group_id'), selectedTaskCount: number().from('selected_task_count'),
   totalTaskCount: number().from('total_task_count').optional(), plannedTrialCount: number().from('planned_trial_count'),
   cancelRequestedAt: number().from('cancel_requested_at').optional(), createdAt: number().from('created_at'),
-}).primaryKey('groupId');
-const runGroupReviewEvents = table('runGroupReviewEvents').from('run_group_review_events').columns({
-  groupId: string().from('group_id'), revision: number(),
 }).primaryKey('groupId');
 const leaderboardPages = table('leaderboardPages').from('analyze_group_stats').columns({
   benchmarkId: string().from('benchmark_id'), groupId: string().from('group_id'), partitionId: string().from('partition_id'),
@@ -69,8 +69,7 @@ const campaignTasks = table('campaignTasks').from('campaign_tasks').columns({
   campaignId: string().from('campaign_id'), taskId: string().from('task_id'), ordinal: number(),
   taskName: string().from('task_name'), state: string(), contributorRef: string().from('contributor_ref').optional(),
   contributorLabel: string().from('contributor_label').optional(), jobId: string().from('job_id').optional(),
-  trialId: string().from('trial_id').optional(), reward: number().optional(),
-  machineResultRole: string().from('machine_result_role'), returnCount: number().from('return_count'),
+  trialId: string().from('trial_id').optional(), reward: number().optional(), returnCount: number().from('return_count'),
   lastFailure: string().from('last_failure').optional(), finishedAt: number().from('finished_at').optional(),
   updatedAt: number().from('updated_at'),
 }).primaryKey('campaignId', 'taskId');
@@ -81,7 +80,7 @@ const trialDisplayRelations = relationships(trialDisplay, ({many}) => ({
 export const schema = createSchema({enableLegacyQueries: false, enableLegacyMutators: false, tables: [scrubOwners, tasks, taskDisplay, trials, trialDisplay, jobs, runGroups, runGroupReviewEvents, leaderboardPages, analysisFiles, analyzeBoardParts, campaigns, campaignTasks],
   relationships: [trialDisplayRelations]});
 export type Schema = typeof schema;
-export type SyncContext = {userId: string; allowedTasks?: string[]; allowedTrials?: string[]; allowedJobs?: string[]; allowedGroups?: string[]; allowedReviewGroups?: string[]; allowedLeaderboardPages?: string[]; allowedAnalyses?: string[]; evidenceAnalyses?: string[]; allowedBoards?: string[]; allowedCampaigns?: string[]};
+export type SyncContext = {userId: string; allowedTasks?: string[]; allowedTrials?: string[]; allowedJobs?: string[]; allowedGroups?: string[]; allowedLeaderboardPages?: string[]; allowedAnalyses?: string[]; evidenceAnalyses?: string[]; allowedBoards?: string[]; allowedCampaigns?: string[]};
 export const zql = createBuilder(schema);
 
 declare module '@rocicorp/zero' {

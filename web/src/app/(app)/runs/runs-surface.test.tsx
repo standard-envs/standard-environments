@@ -597,57 +597,6 @@ describe("RunsSurface table", () => {
     expect(row).toHaveTextContent("1.00");
   });
 
-  it("shows mixed machine roles as neutral per-trial evidence without a combined reward", async () => {
-    const secondTrialId = "8a2d2f70-1d3f-4a52-9a1e-1b0a0c0d0e10";
-    vi.spyOn(runsApi, "fetchRuns").mockResolvedValue(pageOf([run({
-      reward: 1,
-      solved: true,
-      trialIds: [TRIAL_ID, secondTrialId],
-      trialMachineMeasures: {
-        [TRIAL_ID]: {
-          source: "machine", role: "execution_integrity", label: "Execution integrity",
-          value: 1, status: "scored", solved: true, quality_value: null, context_origin: "captured_group",
-        },
-        [secondTrialId]: {
-          source: "machine", role: "task_score", label: "Accuracy",
-          value: 0.75, status: "scored", solved: false, quality_value: 0.75, context_origin: "captured_group",
-        },
-      },
-    })]));
-
-    renderRuns();
-
-    const row = (await screen.findByRole("link", {
-      name: "apex-agents/world131-ib-05",
-    })).closest("tr")!;
-    const rewardCell = within(row).getByRole("cell", { name: /Execution integrity/ });
-    expect(rewardCell).toHaveClass("text-muted");
-    expect(rewardCell).not.toHaveClass("text-ok");
-    expect(rewardCell).not.toHaveTextContent("1.00");
-    expect(rewardCell).toHaveTextContent(`Execution integrity: 1 · trial ${TRIAL_ID}`);
-    expect(rewardCell).toHaveTextContent(`Machine task score · Accuracy: 0.75 · trial ${secondTrialId}`);
-  });
-
-  /** Failed status keeps its error tone while the integrity value stays visible. */
-  it("keeps a failed run's error tone ahead of its integrity measure", async () => {
-    vi.spyOn(runsApi, "fetchRuns").mockResolvedValue(pageOf([run({
-      status: "failed",
-      reward: null,
-      trialMachineMeasures: {
-        [TRIAL_ID]: {
-          source: "machine", role: "execution_integrity", label: "Execution integrity",
-          value: 1, status: "scored", solved: true, quality_value: null, context_origin: "captured_group",
-        },
-      },
-    })]));
-
-    renderRuns();
-
-    const rewardCell = await screen.findByRole("cell", { name: /Execution integrity/ });
-    expect(rewardCell).toHaveClass("text-err");
-    expect(rewardCell).toHaveTextContent(`Execution integrity: 1 · trial ${TRIAL_ID}`);
-  });
-
   /**
    * "In runs, we should show some type of an error log, or something as
    * opposed to this" (principal item 5). An errored run is a row carrying its

@@ -160,22 +160,6 @@ it("renders partial evidence without treating provisional Harbor metrics as auth
   );
 });
 
-it("labels integrity groups by samples, models, and configured outputs", async () => {
-  vi.stubGlobal(
-    "fetch",
-    vi.fn().mockResolvedValue(
-      pageResponse(groupWire({
-        machine_measure_coverage: { execution_integrity: 24, task_score: 0 },
-      })),
-    ),
-  );
-  renderTable();
-
-  expect(await screen.findByText("4 samples × 2 models")).toBeInTheDocument();
-  expect(screen.getByText("24 configured outputs")).toBeInTheDocument();
-  expect(screen.queryByText("4 rounds · pass@4 enabled")).not.toBeInTheDocument();
-});
-
 it("shows a metadata line under a target for whatever the launch snapshot resolved (430)", async () => {
   vi.stubGlobal(
     "fetch",

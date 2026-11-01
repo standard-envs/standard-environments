@@ -55,7 +55,7 @@ export function bestRounds(rounds: readonly CustomBenchmarkRound[]): {
   readonly overall: ReadonlySet<CustomBenchmarkRound>;
   readonly perGroup: ReadonlySet<CustomBenchmarkRound>;
 } {
-  const complete = rounds.filter((round): round is CustomBenchmarkRound & { score: number } => round.complete && round.score !== null);
+  const complete = rounds.filter((round) => round.complete);
   const groupTop = new Map<string, number>();
   for (const round of complete) {
     groupTop.set(round.groupId, Math.max(groupTop.get(round.groupId) ?? -Infinity, round.score));
@@ -114,7 +114,7 @@ export function CustomBenchmarkRounds({
       <p className="mb-3 text-faint">
         One row per run group, target configuration and attempt. Full marks counts solved
         tasks: reward 1.0, or the dataset&apos;s own pass measure; a dash means no trial
-        reported the value. Execution integrity has separate coverage and no quality grade. Judge cost is not included in cost.
+        reported the value. Judge cost is not included in cost.
       </p>
       {status}
       {failures}
@@ -159,7 +159,6 @@ function RoundRow({
   readonly overallBest: boolean;
 }) {
   const { configuration } = round;
-  const integrity = round.machineMeasureCoverage?.execution_integrity ?? 0;
   const tasks = coverage(round.coveredTasks, round.taskCount);
   const costCoverage = coverage(round.costCoveredTasks, round.coveredTasks);
   const completeTokens = round.tokenCoveredTasks === round.coveredTasks;
@@ -169,13 +168,12 @@ function RoundRow({
       title={configuration.digest}
     >
       <td className="px-2 py-2 text-ok">
-        {round.score?.toFixed(3) ?? "—"}
-        {integrity > 0 && <span className="block text-faint">Execution integrity: {integrity}; machine task scores: {round.machineMeasureCoverage?.task_score ?? 0}</span>}
+        {round.score.toFixed(3)}
         {overallBest ? " ★ best" : groupBest ? " ★" : ""}
       </td>
-      <td className="px-2 py-2">{round.bestGrade?.toFixed(3) ?? "—"}</td>
+      <td className="px-2 py-2">{round.bestGrade.toFixed(3)}</td>
       <td className="px-2 py-2" title="Solved tasks: reward 1.0, or the dataset's pass measure">
-        {round.machineMeasureCoverage?.execution_integrity ? "—" : `${round.fullMarksTasks}/${round.coveredTasks}`}
+        {round.fullMarksTasks}/{round.coveredTasks}
       </td>
       <td className="px-2 py-2">
         {configurationModelLabel(configuration.modelProvider, configuration.modelName)}

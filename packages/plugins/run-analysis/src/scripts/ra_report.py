@@ -22,7 +22,7 @@ import ra_common
 import ra_metrics
 from ra_common import EXIT_FINDINGS, EXIT_OK, cli, emit
 
-STATUSES = ("passed in the first round", "passed after a rerun", "never passed", "never ran", "no numeric quality")
+STATUSES = ("passed in the first round", "passed after a rerun", "never passed", "never ran")
 NOT_ANALYZED = "(not analyzed)"
 HELD_BACK = "## Run suggestions held back"
 CSV_COLUMNS = (
@@ -42,9 +42,6 @@ CSV_COLUMNS = (
     "started_at",
     "outcome",
     "reward",
-    "measure_source",
-    "machine_result_role",
-    "measure_context_origin",
     "passed",
     "pass_rule",
     "task_status",
@@ -166,7 +163,7 @@ class Run:
 
     def error_type(self, execution: dict[str, Any]) -> str:
         """The analyst's error type for an execution, empty when it passed."""
-        if execution["passed"] or (not ra_common.is_task_score(execution) and execution["outcome"] == "scored"):
+        if execution["passed"]:
             return ""
         return (self.judged.get(execution["execution_id"]) or {}).get("error_type") or NOT_ANALYZED
 
@@ -181,18 +178,12 @@ class Run:
             per_target = [e["task_status"] for e in self.by_task[task_id]]
             statuses[min(per_target, key=STATUSES.index) if per_target else "never ran"] += 1
         for execution in executions:
-            if not ra_common.is_task_score(execution):
-                continue
             tally = rounds.setdefault(execution["round"], [0, 0])
             tally[0] += 1
             tally[1] += execution["passed"]
             if not execution["passed"]:
                 errors[self.error_type(execution)] = errors.get(self.error_type(execution), 0) + 1
-        rewards = [
-            e["reward"]
-            for e in executions
-            if ra_common.is_task_score(e) and e["outcome"] == "scored" and e["reward"] is not None
-        ]
+        rewards = [e["reward"] for e in executions if e["outcome"] == "scored" and e["reward"] is not None]
         return {
             "tasks": len(task_ids),
             "statuses": statuses,
@@ -200,14 +191,7 @@ class Run:
             "scored": sum(e["outcome"] == "scored" for e in executions),
             "failed": sum(e["outcome"] == "failed" for e in executions),
             "ungraded": sum(e["outcome"] == "ungraded" for e in executions),
-            "passed": (
-                sum(bool(e["passed"]) for e in executions if ra_common.is_task_score(e))
-                if any(ra_common.is_task_score(e) for e in executions)
-                else None
-            ),
-            "machine_measure_coverage": dict(
-                Counter((e.get("machine_measure") or {}).get("role", "task_score") for e in executions)
-            ),
+            "passed": sum(e["passed"] for e in executions),
             "mean_scored_reward": round(sum(rewards) / len(rewards), 4) if rewards else None,
             "rounds": {number: {"executions": ran, "passed": won} for number, (ran, won) in sorted(rounds.items())},
             "error_types": dict(sorted(errors.items(), key=lambda item: (-item[1], item[0]))),
@@ -268,11 +252,7 @@ class Run:
         headings = ["Target", "Executions", "Mean reward", *(c[0] for c in USAGE_COLUMNS)]
         lines = ["| " + " | ".join(headings) + " |", "|" + "---|" * len(headings)]
         for name, executions in sorted(targets.items()):
-            rewards = [
-                e["reward"]
-                for e in executions
-                if ra_common.is_task_score(e) and e["outcome"] == "scored" and e["reward"] is not None
-            ]
+            rewards = [e["reward"] for e in executions if e["outcome"] == "scored" and e["reward"] is not None]
             measured = [self.measure(e) for e in executions]
             cells = [usage_cell(measured, key, combine, unit) for _, key, combine, unit in USAGE_COLUMNS]
             reward = round(statistics.mean(rewards), 4) if rewards else UNKNOWN
@@ -290,9 +270,7 @@ class Run:
             f"| Executions scored | {s['scored']} |",
             f"| Executions failed | {s['failed']} |",
             f"| Executions ungraded | {s['ungraded']} |",
-            f"| Executions passed | {s['passed'] if s['passed'] is not None else UNKNOWN} |",
-            f"| Machine task-score executions | {s['machine_measure_coverage'].get('task_score', 0)} |",
-            f"| Execution-integrity executions | {s['machine_measure_coverage'].get('execution_integrity', 0)} |",
+            f"| Executions passed | {s['passed']} |",
             f"| Mean reward of scored executions | {s['mean_scored_reward']} |",
             "",
             "| Round | Executions | Passed |",
@@ -324,13 +302,7 @@ class Run:
                 f"{e['attempt']}"
                 + (f" ({short[e['task_id']]})" if several else "")
                 + f": {e['outcome']} {e['reward']}"
-                + (
-                    " execution integrity"
-                    if not ra_common.is_task_score(e)
-                    else f" {self.error_type(e)}"
-                    if not e["passed"]
-                    else " passed"
-                )
+                + (f" {self.error_type(e)}" if not e["passed"] else " passed")
                 + f" ({self.execution_usage(e)})"
                 for e in executions
             )
@@ -396,14 +368,13 @@ class Run:
         """One line per capability group for the master summary."""
         lines = [
             "| Capability group | Tasks | First round | After a rerun | Never passed | Never ran"
-            " | No numeric quality | Executions | Passed |",
-            "|---|---|---|---|---|---|---|---|---|",
+            " | Executions | Passed |",
+            "|---|---|---|---|---|---|---|---|",
         ]
         for capability, task_ids in self.capabilities().items():
             s = self.stats(task_ids)
             counts = " | ".join(str(s["statuses"][status]) for status in STATUSES)
-            passed = UNKNOWN if s["passed"] is None else s["passed"]
-            lines.append(f"| {self.label(capability)} | {s['tasks']} | {counts} | {s['executions']} | {passed} |")
+            lines.append(f"| {self.label(capability)} | {s['tasks']} | {counts} | {s['executions']} | {s['passed']} |")
         return "\n".join(lines)
 
     def download_line(self) -> str:
@@ -821,9 +792,6 @@ def csv_text(run: Run) -> str:
                                     "platform_signal",
                                 )
                             },
-                            "measure_source": "machine",
-                            "machine_result_role": (e.get("machine_measure") or {}).get("role", "task_score"),
-                            "measure_context_origin": (e.get("machine_measure") or {}).get("context_origin", "legacy"),
                             "benchmark_id": benchmark,
                             "pass_rule": ra_common.pass_rule(run.index.get("pass_bar")),
                             "capability_key": task["capability_key"],

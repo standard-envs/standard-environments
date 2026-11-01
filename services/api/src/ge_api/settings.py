@@ -116,7 +116,7 @@ class ApiSettings(BaseSettings):
     title: str = "general-environments API"
     #: Bumped when the OpenAPI contract changes, since the frontend generates
     #: its types from it.
-    version: str = "0.2.0"
+    version: str = "0.1.0"
     cors_origins: list[str] = ["http://localhost:3000"]
     #: Cap on how many rows any list endpoint will return, whatever the caller
     #: asks for. An unbounded list endpoint is a denial of service with good

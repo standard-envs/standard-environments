@@ -214,31 +214,6 @@ it("labels every execution of a task and leaves unrecorded outcomes out of its p
   for (const label of ["Execution 1 · passed · 1.00", "Execution 2 · not recorded", "Execution 3 · missed · 0.00"]) expect(screen.getByText(label)).toBeInTheDocument();
 });
 
-/** Integrity stays distinct from pass, miss, and unrecorded task-score labels. */
-it("labels integrity evidence before legacy pass flags and missing task-score verdicts", async () => {
-  const user = userEvent.setup();
-  const path = "sections/unclassified/tasks/task-b.md";
-  const csv = `task_id,task_name,passed,reward,machine_result_role,analysis_path
-t1,task-b,True,1,execution_integrity,${path}
-t1,task-b,,1,execution_integrity,${path}
-t1,task-b,True,1,task_score,${path}
-t1,task-b,False,0,task_score,${path}
-t1,task-b,,,task_score,${path}
-`;
-  await citingReport({ "SUMMARY.md": "# Master", "results.csv": csv, [path]: "# Task B report" });
-  await user.click(await screen.findByRole("button", { name: /task-b/ }));
-
-  for (const label of [
-    "Execution 1 · Execution integrity · 1.00",
-    "Execution 2 · Execution integrity · 1.00",
-    "Execution 3 · passed · 1.00",
-    "Execution 4 · missed · 0.00",
-    "Execution 5 · not recorded",
-  ]) {
-    expect(screen.getByText(label)).toBeInTheDocument();
-  }
-});
-
 /** Analysis 599006a8 (2026-10-27) read "47 of 50 executions passed" without saying it counted any
  *  reward above 0, while the leaderboards counted 3 at full marks; a 0.10.0 report names its rule. */
 it("states the pass rule beside the pass count", async () => {

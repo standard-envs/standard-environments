@@ -349,7 +349,7 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
                 const options = optionsText(row.configuration.agentOptions);
                 return (
                   <tr key={row.roundId ?? `${row.configuration.digest}-${row.roundNumber}-${index}`} className="border-t border-border-soft" title={row.configuration.digest}>
-                    <td className="px-2 py-2 text-ok">{row.score?.toFixed(3) ?? "—"}{(row.machineMeasureCoverage?.execution_integrity ?? 0) > 0 && <span className="block text-faint">Execution integrity: {row.machineMeasureCoverage?.execution_integrity}; machine task scores: {row.machineMeasureCoverage?.task_score ?? 0}</span>}</td>
+                    <td className="px-2 py-2 text-ok">{row.score.toFixed(3)}</td>
                     <td className="px-2 py-2">
                       {configurationModelLabel(row.configuration.modelProvider, row.configuration.modelName)}
                       {row.configuration.modelQuantization ? ` · ${row.configuration.modelQuantization}` : ""}

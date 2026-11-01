@@ -493,7 +493,6 @@ async def _export_header(
         session, group_id, task_id, collection_id=collection_id
     )
     assert collection is not None
-    from ge_api.services.machine_measure_roles import machine_measure_projection
     from ge_api.services.runs import trial_reward_summaries
 
     samples = await _samples(session, collection.collection_id)
@@ -507,7 +506,6 @@ async def _export_header(
             )
         )
     )
-    role = collection.contract_snapshot["contract"]["machine_result_role"]
     machine_measures = []
     for sample in samples:
         dimensions: list[dict[str, Any]] = [
@@ -521,20 +519,13 @@ async def _export_header(
             if reward.trial_id == sample.trial_id
         ]
         dimension, value = summaries.get(sample.trial_id, (None, None))
-        primary = next(
-            (entry for entry in dimensions if entry["dimension"] == dimension), None
-        )
         machine_measures.append(
             dict(
                 trial_id=str(sample.trial_id),
                 job_id=str(sample.job_id),
                 dimensions=dimensions,
-                projection=machine_measure_projection(
-                    reward=value,
-                    role=role,
-                    status=primary["status"] if primary else "not_recorded",
-                    context_origin="captured_group",
-                ),
+                selected_dimension=dimension,
+                reward=value,
             )
         )
     result = dict(

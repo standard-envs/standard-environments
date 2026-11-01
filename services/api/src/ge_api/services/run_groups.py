@@ -9,7 +9,6 @@ import hashlib
 import json
 import re
 import unicodedata
-from collections import Counter
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
@@ -94,7 +93,6 @@ from ge_api.services.human_review_bindings import (
     launch_review_bindings,
 )
 from ge_api.services.jobs import DraftRunSubject, judge_selectors_for_jobs
-from ge_api.services.machine_measure_roles import captured_machine_role
 from ge_api.services.retained_metrics import (
     combine_trial_summaries,
     retained_metrics_read,
@@ -1841,7 +1839,6 @@ async def _run_group_reads(
     if not groups:
         return []
     group_ids = tuple(group.group_id for group in groups)
-    task_roles: dict[UUID, dict[UUID, str]] = {key: {} for key in group_ids}
     # Execution FKs pin each job to its slot's task version, including migrated rows.
     # External cross-version regrades are not registered here or in slot history.
     lineage_jobs = (
@@ -2034,14 +2031,8 @@ async def _run_group_reads(
     )
     children = await session.execute(
         sa.select(
-            RunGroupTask.group_id,
-            RunGroupTask.task_id,
-            captured_machine_role(
-                RunGroupTask,
-                sa.func.coalesce(
-                    RunGroupTaskRevision.revision_digest, RunGroupTask.task_digest
-                ),
-            ),
+            current_jobs.c.group_id,
+            current_jobs.c.task_id,
             Task.org,
             Task.name,
             Task.version,
@@ -2055,35 +2046,33 @@ async def _run_group_reads(
             JobSubmission.external_ref,
             JobSubmission.wait_reason,
         )
-        .select_from(RunGroupTask)
-        .outerjoin(
-            current_jobs,
-            sa.and_(
-                current_jobs.c.group_id == RunGroupTask.group_id,
-                current_jobs.c.task_id == RunGroupTask.task_id,
-            ),
-        )
-        .outerjoin(JobSubmission, JobSubmission.job_id == current_jobs.c.job_id)
-        .join(Task, Task.task_id == RunGroupTask.task_id)
+        .join(JobSubmission, JobSubmission.job_id == current_jobs.c.job_id)
+        .join(Task, Task.task_id == current_jobs.c.task_id)
         .outerjoin(
             RunGroupTaskRevision,
             sa.and_(
-                RunGroupTaskRevision.group_id == RunGroupTask.group_id,
-                RunGroupTaskRevision.task_id == RunGroupTask.task_id,
+                RunGroupTaskRevision.group_id == current_jobs.c.group_id,
+                RunGroupTaskRevision.task_id == current_jobs.c.task_id,
             ),
         )
         .outerjoin(
             DraftRevision, DraftRevision.revision_id == RunGroupTaskRevision.revision_id
         )
-        .outerjoin(
+        .join(
             representative_jobs,
             sa.and_(
                 representative_jobs.c.group_id == current_jobs.c.group_id,
                 representative_jobs.c.task_id == current_jobs.c.task_id,
             ),
         )
-        .where(RunGroupTask.group_id.in_(group_ids))
-        .order_by(RunGroupTask.group_id, RunGroupTask.ordinal, current_jobs.c.job_id)
+        .join(
+            RunGroupTask,
+            sa.and_(
+                RunGroupTask.group_id == current_jobs.c.group_id,
+                RunGroupTask.task_id == current_jobs.c.task_id,
+            ),
+        )
+        .order_by(current_jobs.c.group_id, RunGroupTask.ordinal, current_jobs.c.job_id)
     )
     trial_summaries = (
         sa.select(
@@ -2212,7 +2201,6 @@ async def _run_group_reads(
     for (
         group_id,
         task_id,
-        role,
         task_org,
         task_name,
         task_version,
@@ -2226,9 +2214,6 @@ async def _run_group_reads(
         external_ref,
         wait_reason,
     ) in children:
-        task_roles[group_id][task_id] = role
-        if current_job_id is None or representative_job_id is None:
-            continue
         task_labels[(group_id, task_id)] = (
             f"{task_org}/{task_name}",
             task_version,
@@ -2452,12 +2437,8 @@ async def _run_group_reads(
                     ]
                 )
             ),
-            machine_measure_coverage=dict(Counter(task_roles[group.group_id].values())),
             harbor_aggregates=(
-                _harbor_aggregates(
-                    metric_jobs_by_group[group.group_id],
-                    task_roles=task_roles[group.group_id],
-                )
+                _harbor_aggregates(metric_jobs_by_group[group.group_id])
                 if all(child.is_durably_terminal for child in by_group[group.group_id])
                 else []
             ),
@@ -2580,10 +2561,8 @@ def _cost_usd(jobs: list[RetainedJobProjection]) -> float | None:
 
 def _harbor_aggregates(
     jobs: list[RetainedJobProjection],
-    *,
-    task_roles: Mapping[UUID, str] | None = None,
 ) -> list[RunGroupHarborAggregateRead]:
-    """Label raw Harbor technical summaries with each frozen task role."""
+    """Decode retained eval summaries without fetching full Harbor payloads."""
     aggregates: list[RunGroupHarborAggregateRead] = []
     for row in jobs:
         evals = row.harbor_evals
@@ -2597,9 +2576,6 @@ def _harbor_aggregates(
                     task_id=row.task_id,
                     job_id=row.job_id,
                     eval_name=eval_name,
-                    machine_result_role=(task_roles or {}).get(
-                        row.task_id, "task_score"
-                    ),
                     metrics=retained.get("metrics", []),
                     pass_at_k=retained.get("pass_at_k", {}),
                 )

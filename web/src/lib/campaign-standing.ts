@@ -1,5 +1,3 @@
-import type { MachineMeasure } from "./machine-measure";
-
 /** The fewest shared tasks a difference between two run groups is shown on. */
 const MIN_SHARED_TASKS = 2;
 
@@ -8,13 +6,12 @@ export interface StandingTile {
   readonly ordinal: number;
   readonly state: string;
   readonly reward: number | null;
-  readonly machineResultRole?: MachineMeasure["role"];
 }
 
-/** One other run group: nullable quality means per benchmark ordinal. */
+/** One other run group on the benchmark: its mean reward per benchmark ordinal. */
 export interface StandingRun {
   readonly configDigest: string;
-  readonly taskMeans: Readonly<Record<string, number | null>>;
+  readonly taskMeans: Readonly<Record<string, number>>;
 }
 
 /** One rung of the ladder; `run` is null for the team. */
@@ -58,9 +55,6 @@ export function campaignStanding<Run extends StandingRun>(
       ? [{ ordinal: tile.ordinal, reward: tile.reward }]
       : [],
   );
-  if (tiles.some((tile) => tile.state === "finished" && tile.machineResultRole === "execution_integrity")) {
-    return { finished: finished.length, score: null, position: null, outOf: 0, ladder: [], short: [] };
-  }
   if (finished.length === 0) {
     return { finished: 0, score: null, position: null, outOf: 0, ladder: [], short: [] };
   }
@@ -70,7 +64,6 @@ export function campaignStanding<Run extends StandingRun>(
   // Review finding shown invalid: the worst real board, 7,280 finished tasks against 73 run
   // groups, took a median 11 ms per tile update (Oct 31), so this stays a plain filter.
   for (const run of runs) {
-    if (finished.some((tile) => run.taskMeans[tile.ordinal] === null)) continue;
     const shared = finished.filter((tile) => run.taskMeans[tile.ordinal] !== undefined);
     if (shared.length === finished.length) {
       covering.push({ run, score: mean(shared.map((tile) => run.taskMeans[tile.ordinal]!)) });

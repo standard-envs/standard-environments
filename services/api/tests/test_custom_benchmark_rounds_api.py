@@ -16,7 +16,6 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from uuid import UUID, uuid4
 
-import pytest
 import sqlalchemy as sa
 
 from ge_api.db.tables import (
@@ -48,15 +47,7 @@ from ge_api.services.custom_benchmark_run_scores import (
     custom_benchmark_rounds,
     private_group_scope,
 )
-from ge_api.services.dataset_leaderboard import (
-    community_scope,
-    dataset_leaderboard,
-    eligible_round_trials,
-)
-from ge_api.services.human_review_bindings import (
-    executed_review_snapshot,
-    launch_review_bindings,
-)
+from ge_api.services.dataset_leaderboard import community_scope, eligible_round_trials
 from ge_api.testing import (
     as_user,
     drain_score_queue,
@@ -824,103 +815,13 @@ async def test_a_private_benchmark_trial_never_reaches_the_public_scope(
 
 async def test_the_community_scope_keeps_the_public_task_clause(session) -> None:
     """The community scope still joins public dataset tasks and pools into one round."""
-    sql = str(
-        eligible_round_trials(community_scope(UUID(int=1))).compile(
-            compile_kwargs={"literal_binds": True}
-        )
-    )
+    sql = str(eligible_round_trials(community_scope(UUID(int=1))).compile())
 
     assert "canonical_dataset_tasks" in sql
-    assert "owner_only IS false" in sql
+    # Retry lineage reads slot executions; only private scopes pool by a group's pins.
+    for private_join in ("run_group_jobs", "run_group_tasks", "scored_group"):
+        assert private_join not in sql
     assert "'community'" in sql
-
-
-@pytest.mark.parametrize(
-    "role,reward,quality,coverage",
-    [
-        ("execution_integrity", 1.0, None, {"execution_integrity": 1, "task_score": 0}),
-        ("task_score", 0.4, 0.4, {"execution_integrity": 0, "task_score": 1}),
-    ],
-)
-async def test_community_results_preserve_captured_roles_and_legacy_quality(
-    session, users, role, reward, quality, coverage
-) -> None:
-    """Public results preserve roles, quality semantics and owner-only privacy."""
-    from test_dataset_reads_api import _member, _publication
-    from test_human_reviews import DESCRIPTOR
-
-    dataset_id = await _publication(
-        session, name="community-roles", seed="community-roles", task_count=1
-    )
-    task = await _member(session, dataset_id, ordinal=0, seed="community-roles")
-    benchmark, _ = await _benchmark(session, count=0)
-    session.add(
-        CustomBenchmarkTask(
-            benchmark_id=benchmark.benchmark_id,
-            ordinal=0,
-            task_id=task.task_id,
-            task_digest=task.digest,
-        )
-    )
-    if role == "execution_integrity":
-        task.review_metadata = {
-            "metadata": {
-                "human_review": DESCRIPTOR,
-                "ge": {"machine_result_role": role},
-            }
-        }
-    bindings = await launch_review_bindings(session, benchmark.benchmark_id, [task])
-    binding = bindings[task.task_id]
-    group = await _group(session, benchmark, [task])
-    private_group = await _group(session, benchmark, [task])
-    members = (
-        await session.scalars(
-            sa.select(RunGroupTask).where(
-                RunGroupTask.group_id.in_([group.group_id, private_group.group_id])
-            )
-        )
-    ).all()
-    for member in members:
-        member.machine_result_role = binding.machine_result_role
-        member.review_snapshot = executed_review_snapshot(binding.snapshot, task.digest)
-    _, public_trial = await _trial(session, group, task, reward=reward)
-    _, private_trial = await _trial(session, private_group, task, reward=0.0)
-    private_trial.owner_only = True
-    await session.flush()
-    await drain_score_queue(session)
-
-    eligible = eligible_round_trials(community_scope(dataset_id))
-    samples = (await session.execute(sa.select(eligible))).mappings().all()
-    assert [
-        (
-            sample["trial_id"],
-            sample["machine_result_role"],
-            sample["reward"],
-            sample["round_pool"],
-        )
-        for sample in samples
-    ] == [(public_trial.trial_id, role, reward, "community")]
-    if role == "execution_integrity":
-        assert len(members) == 2
-        assert all(
-            member.review_snapshot["executed_task_digest"] == public_trial.task_digest
-            for member in members
-        )
-        assert public_trial.task_digest == task.digest
-    page = await dataset_leaderboard(
-        session,
-        Principal(user_id=OWNER, role=Role.CONTRIBUTOR),
-        dataset_id,
-        limit=10,
-        offset=0,
-        incomplete_offset=0,
-        missing_limit=10,
-        missing_offset=0,
-        section="completed",
-    )
-    [row] = page.rows
-    assert row.score == quality
-    assert row.machine_measure_coverage == coverage
 
 
 async def test_mixed_retained_and_legacy_round_does_not_claim_full_usage(

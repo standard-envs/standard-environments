@@ -273,13 +273,3 @@ describe("other judges", () => {
   });
 
 });
-
-it("keeps integrity values out of quality, pass rates and judge comparisons", () => {
-  const technical = { ...execution("luna", "writing", 0, 1), machine_measure: { source: "machine" as const, role: "execution_integrity" as const, label: "Execution integrity", value: 1, status: "scored", solved: true, quality_value: null, context_origin: "captured_group" } };
-  const numeric = execution("luna", "numeric", 0, 0.4);
-  const result = summarize([technical, numeric]);
-  expect(result.configurations[0]).toMatchObject({ runs: 1, passAt1: 0, reward: { mean: 0.4 } });
-  expect(result.tasks.find((task) => task.taskId === "writing")).toMatchObject({ runs: 0, meanReward: null, passAtK: null });
-  expect(judgeMeans([technical])).toEqual([]);
-  expect(technical.reward).toBe(1);
-});

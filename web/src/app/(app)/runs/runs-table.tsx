@@ -54,15 +54,6 @@ function runStageTone(run: Run): ChipProps["tone"] {
   return stageTone(run.stage, STATUS_TONE[run.status]);
 }
 
-/** Failed runs stay red before integrity, missing reward, or pass tone applies. */
-function runRewardTone(run: Run, hasExecutionIntegrity: boolean): string {
-  if (run.status === "failed") return "text-err";
-  if (hasExecutionIntegrity) return "text-muted";
-  if (run.reward === null) return "text-faint";
-  if (passes(run.reward, run.solved)) return "text-ok";
-  return "text-warn";
-}
-
 const FAILURE_REASON_LABEL: Readonly<Record<string, string>> = {
   agent_execution: "The agent stopped before grading completed.",
   batch_job_failed: "The phase's Batch VM exited with an error before finishing.",
@@ -402,10 +393,6 @@ function RunRow({
   const logsHref = runLogsHref(run, devUserId);
   const own = isOwnRun(run, devUserId);
   const active = run.status === "pending" || run.status === "running";
-  const machineMeasures = Object.entries(run.trialMachineMeasures ?? {});
-  const hasExecutionIntegrity = machineMeasures.some(
-    ([, measure]) => measure.role === "execution_integrity",
-  );
   const hasRowError = Boolean(
     cancelError || retryError || run.lastError || run.failureReason,
   );
@@ -479,19 +466,16 @@ function RunRow({
         <td
           className={cn(
             "px-3.5 py-2.5 font-mono text-[12px]",
-            runRewardTone(run, hasExecutionIntegrity),
+            run.status === "failed"
+              ? "text-err"
+              : run.reward === null
+                ? "text-faint"
+                : passes(run.reward, run.solved)
+                  ? "text-ok"
+                  : "text-warn",
           )}
         >
-          {hasExecutionIntegrity ? (
-            machineMeasures.map(([trialId, measure]) => (
-              <span key={trialId} className="block">
-                {measure.role === "execution_integrity"
-                  ? "Execution integrity"
-                  : `Machine task score · ${measure.label}`}: {measure.value ?? "—"}
-                <span className="text-faint"> · trial {trialId}</span>
-              </span>
-            ))
-          ) : run.status === "failed"
+          {run.status === "failed"
             ? "error"
             : run.reward === null
               ? "not graded"

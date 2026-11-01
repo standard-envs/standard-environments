@@ -18,9 +18,8 @@ import urllib.parse
 import urllib.request
 from collections import Counter
 from pathlib import Path, PurePosixPath
-from typing import Any, Protocol
+from typing import Any
 
-import ra_common
 from ra_common import (
     EXIT_FINDINGS,
     EXIT_OK,
@@ -55,18 +54,6 @@ def uid(value: Any, what: str) -> str:
 
 class NotFound(Exception):
     """The platform answered 404, which it also does for a run the key's user does not own."""
-
-
-class ReadApi(Protocol):
-    """The JSON and file reads shared by live and recorded platform clients."""
-
-    def json(self, route: str, **params: Any) -> Any:
-        """Read a JSON response for the route and query parameters."""
-        ...
-
-    def download(self, route: str, dest: Path, **params: Any) -> None:
-        """Read a file response into its destination."""
-        ...
 
 
 class Api:
@@ -162,7 +149,7 @@ def credentials() -> tuple[str, str]:
     return base, key
 
 
-def list_groups(api: ReadApi, benchmark: str) -> list[dict[str, Any]]:
+def list_groups(api: Api, benchmark: str) -> list[dict[str, Any]]:
     """Every run group of a benchmark, whichever kind of benchmark the id names."""
     for kind in ("dataset_id", "custom_benchmark_id"):
         groups: list[dict[str, Any]] = []
@@ -176,7 +163,7 @@ def list_groups(api: ReadApi, benchmark: str) -> list[dict[str, Any]]:
     return []
 
 
-def resolve_groups(api: ReadApi, given: list[str], benchmark: str | None) -> list[dict[str, Any]]:
+def resolve_groups(api: Api, given: list[str], benchmark: str | None) -> list[dict[str, Any]]:
     """Read each run group named by a full id or by the start of one, oldest first."""
     listed: list[dict[str, Any]] | None = None
     groups: dict[str, dict[str, Any]] = {}
@@ -204,7 +191,7 @@ def resolve_groups(api: ReadApi, given: list[str], benchmark: str | None) -> lis
     return sorted(groups.values(), key=lambda g: g["created_at"])
 
 
-def lineage(api: ReadApi, group_id: str) -> list[dict[str, Any]]:
+def lineage(api: Api, group_id: str) -> list[dict[str, Any]]:
     """Every attempt row of a run group, following the cursor."""
     rows: list[dict[str, Any]] = []
     cursor = None
@@ -236,7 +223,7 @@ def outcome_of(trial: dict[str, Any] | None, job_status: str | None = None) -> s
 
 
 def job_executions(
-    api: ReadApi,
+    api: Api,
     job: dict[str, Any],
     bar: float | None,
     *,
@@ -260,10 +247,7 @@ def job_executions(
             **{k: v for k, v in (trial or {}).items() if v is not None},
         }
         outcome = outcome_of(trial, job["status"])
-        execution_id = job["job_id"]
-        if len(trials) > 1:
-            assert trial is not None
-            execution_id = trial["trial_id"]
+        execution_id = job["job_id"] if len(trials) <= 1 else trial["trial_id"]
         executions.append(
             {
                 "execution_id": execution_id,
@@ -281,10 +265,7 @@ def job_executions(
                 "finished_at": facts.get("finished_at"),
                 "outcome": outcome,
                 "reward": trial and trial.get("reward"),
-                "machine_measure": (trial or {}).get("machine_measure"),
-                "passed": passed(outcome, trial.get("reward") if trial is not None else None, bar)
-                if ra_common.is_task_score(trial or {})
-                else None,
+                "passed": passed(outcome, trial and trial.get("reward"), bar),
                 "platform_signal": "; ".join(f"{name}={facts[name]}" for name in SIGNAL_FIELDS if facts.get(name)),
                 "error_excerpt": (job.get("last_error") or "")[:400],
                 "tokens_in": facts.get("n_input_tokens"),
@@ -342,7 +323,7 @@ def task_record(task: dict[str, Any]) -> dict[str, Any]:
 ROUND_FIELDS = ("round_id", "dataset_id", "config_digest", "round_number", "revision", "membership_digest")
 
 
-def build_index(api: ReadApi, groups: list[dict[str, Any]], job_ids: list[str], bar: float | None) -> dict[str, Any]:
+def build_index(api: Api, groups: list[dict[str, Any]], job_ids: list[str], bar: float | None) -> dict[str, Any]:
     """Read lineage, jobs, trials and tasks into the index every later script works from."""
     executions: list[dict[str, Any]] = []
     task_ids: list[str] = []
@@ -406,7 +387,7 @@ def build_index(api: ReadApi, groups: list[dict[str, Any]], job_ids: list[str], 
     }
 
 
-def build_round_index(api: ReadApi, round_id: str, bar: float | None) -> dict[str, Any]:
+def build_round_index(api: Api, round_id: str, bar: float | None) -> dict[str, Any]:
     """Index one completed leaderboard round: each member trial, read through its job."""
     found = api.json(f"/rounds/{uid(round_id, 'round')}")
     executions: list[dict[str, Any]] = []
@@ -450,7 +431,7 @@ def given_to_agent(path: str, not_given: list[str]) -> bool:
     return True
 
 
-def task_problem(api: ReadApi, task_id: str, not_given: list[str]) -> str | None:
+def task_problem(api: Api, task_id: str, not_given: list[str]) -> str | None:
     """A digest of the files a task gives the agent, which tasks graded differently share; None when
     the tree is not served (unreadable, or stored before layered bundles), so the task stands alone."""
     entries: list[dict[str, Any]] = []
@@ -474,7 +455,7 @@ def task_problem(api: ReadApi, task_id: str, not_given: list[str]) -> str | None
     return "sha256:" + hashlib.sha256("".join(f"{path}\t{digest}\n" for path, digest in given).encode()).hexdigest()
 
 
-def file_tasks(api: ReadApi, executions: list[dict[str, Any]], task_ids: list[str]) -> dict[str, Any]:
+def file_tasks(api: Api, executions: list[dict[str, Any]], task_ids: list[str]) -> dict[str, Any]:
     """Read each task once with the problem it belongs to, give each a unique folder slug, and place
     every execution's files under it."""
     not_given = load_config("task-files.toml")["not_given"]
@@ -507,7 +488,7 @@ def file_tasks(api: ReadApi, executions: list[dict[str, Any]], task_ids: list[st
     return tasks
 
 
-def list_files(api: ReadApi, trial_id: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+def list_files(api: Api, trial_id: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Every file row of a trial's run folder, walking it by directory when the one-call listing is cut."""
     route = f"/trials/{trial_id}/files"
     whole = api.json(route)
@@ -541,7 +522,7 @@ def omit_reason(
 
 
 def fetch_trial(
-    api: ReadApi,
+    api: Api,
     trial_id: str,
     dest: Path,
     archive_suffixes: tuple[str, ...],

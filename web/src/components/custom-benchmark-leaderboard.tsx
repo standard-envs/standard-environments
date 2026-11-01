@@ -96,7 +96,7 @@ function Evidence({ row, benchmarkId }: { row: BenchmarkLeaderboardRow; benchmar
             <tr key={item.trial_id}>
               <td><Link href={taskPageHref(item.task_id)}>{item.task_name}</Link>{item.task_version != null && <span> · v{item.task_version}</span>}{item.task_digest && <span className="block text-faint">{item.task_digest.slice(7, 19)}</span>}</td>
               <td>{item.round_number}{!item.included ? " (in progress)" : ""}</td>
-              <td>{item.score.toFixed(4)}<small className="block text-faint">{item.machine_result_role === "execution_integrity" ? "Execution integrity" : "Machine result"}</small></td>
+              <td>{item.score.toFixed(4)}</td>
               <td>{leaderboardDurationLabel(item.completion_seconds, item.completion_seconds === null ? 0 : 1, 1)}</td>
               <td>
                 <Link className="underline" href={`/benchmarks/custom/${benchmarkId}?view=runs&group=${item.group_id}`}>Run</Link>
@@ -236,14 +236,13 @@ export function CustomBenchmarkLeaderboard({ benchmarkId, devUserId, working = f
       ) : null}
       {data.incomplete.length > 0 ? (
         <div>
-          <h3>{data.incomplete.some((row) => (row.machine_measure_coverage?.execution_integrity ?? 0) > 0) ? "Unranked machine results" : "In progress · unranked"}</h3>
+          <h3>In progress · unranked</h3>
           {data.incomplete.map(/** Render an incomplete configuration and its coverage. */ (row) => (
             <div key={row.configuration_id} className="my-3 font-mono text-xs">
               <p>
                 {modelLabel(row.configuration)} · {row.configuration.harness} / {row.configuration.harnessVersion}
                 {" · "}{row.configuration.reasoningEffort} · {row.covered_tasks}/{row.task_count} tasks
               </p>
-              {(row.machine_measure_coverage?.execution_integrity ?? 0) > 0 && <p>Execution integrity: {row.machine_measure_coverage?.execution_integrity}; machine task scores: {row.machine_measure_coverage?.task_score ?? 0}. Human choices and coverage are shown in the run group.</p>}
               <Evidence row={row} benchmarkId={benchmarkId} />
             </div>
           ))}

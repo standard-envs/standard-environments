@@ -1789,7 +1789,6 @@ async def test_run_group_detail_reports_retained_evidence_without_deriving_score
 async def test_run_group_detail_reports_cost_and_wall_elapsed_only_when_complete(
     client, session, users
 ) -> None:
-    """Expose complete-group cost, elapsed time and captured machine-result roles."""
     dataset_id, tasks = await _benchmark(session, count=2)
     created = await client.post(
         "/run-groups",
@@ -1884,8 +1883,6 @@ async def test_run_group_detail_reports_cost_and_wall_elapsed_only_when_complete
             "task_id": str(tasks[0].task_id),
             "job_id": str(child_ids[0]),
             "eval_name": "nop__ticket-154/benchmark",
-            "source": "machine",
-            "machine_result_role": "task_score",
             "metrics": [{"reward": 0.75}],
             "pass_at_k": {"4": 0.9},
         }
@@ -2765,7 +2762,7 @@ async def test_a_generic_effort_option_replays_a_group_launched_with_the_alias(
     assert replay.json()["group_id"] == created.json()["group_id"]
 
 
-@pytest.mark.parametrize("group_count", [1, 15])
+@pytest.mark.parametrize("group_count", [1, 3])
 async def test_run_group_list_batches_target_reads(
     session, users, client, group_count
 ) -> None:

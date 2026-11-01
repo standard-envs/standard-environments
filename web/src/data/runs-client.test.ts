@@ -161,7 +161,6 @@ describe("fetchRuns", () => {
       submittedBy: "dev-contributor",
       trialIds: [TRIAL_ID],
       trialRewards: {},
-      trialMachineMeasures: {},
       trialSummaries: {},
       trialSummariesDeferred: false,
       reasoningEfforts: [],
@@ -177,46 +176,6 @@ describe("fetchRuns", () => {
     const result = await fetchRuns();
     expect(result?.items[0]?.trialIds).toEqual(ids);
     expect(result?.items[0]?.trialRewards).toEqual(rewards);
-  });
-
-  it("maps a populated execution-integrity measure without replacing the trial reward", async () => {
-    const measure = {
-      source: "machine",
-      role: "execution_integrity",
-      label: "Execution integrity",
-      value: 0.42,
-      status: "scored",
-      solved: null,
-      quality_value: null,
-      context_origin: "captured_task",
-    };
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockResolvedValue(
-        page([
-          runWire({
-            trial_rewards: { [TRIAL_ID]: 0.42 },
-            trial_machine_measures: { [TRIAL_ID]: measure },
-          }),
-        ]),
-      ),
-    );
-
-    const result = await fetchRuns();
-
-    expect(result?.items[0]?.trialRewards).toEqual({ [TRIAL_ID]: 0.42 });
-    expect(result?.items[0]?.trialMachineMeasures).toEqual({
-      [TRIAL_ID]: {
-        source: "machine",
-        role: "execution_integrity",
-        label: "Execution integrity",
-        value: 0.42,
-        status: "scored",
-        solved: null,
-        quality_value: null,
-        context_origin: "captured_task",
-      },
-    });
   });
 
   it("maps strict evaluation configuration including reasoning effort", async () => {

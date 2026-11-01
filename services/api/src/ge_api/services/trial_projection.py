@@ -44,7 +44,6 @@ from ge_api.db.tables import (
 from ge_api.schemas import (
     AttemptFailureRead,
     GradingTaskVersionRead,
-    MachineMeasureRead,
     TrialCriterionResultRead,
     TrialDetail,
     TrialRead,
@@ -62,10 +61,6 @@ from ge_api.services.jobs import (
     may_grade,
     regrade_root_trial,
     replacement_gradings,
-)
-from ge_api.services.machine_measure_roles import (
-    machine_measure_projection,
-    trial_machine_contexts,
 )
 from ge_api.services.regrade import (
     RegradeEligibilityUnavailable,
@@ -293,16 +288,4 @@ async def load_trial_detail(
                         detail.grading_retryable = chosen.refusal is None
     if not detail.redacted and (source_job is None or source_job.purged_at is None):
         detail.harbor_payload = trial.harbor_payload
-    roles = await trial_machine_contexts(session, [trial.trial_id])
-    detail.machine_measure = MachineMeasureRead.model_validate(
-        machine_measure_projection(
-            reward=detail.reward,
-            solved=detail.solved,
-            role=roles.get(trial.trial_id, {}).get("role", "task_score"),
-            status="scored" if detail.reward is not None else "unscored",
-            context_origin=roles.get(trial.trial_id, {}).get(
-                "context_origin", "legacy"
-            ),
-        )
-    )
     return detail

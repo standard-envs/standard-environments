@@ -191,7 +191,6 @@ def test_a_campaign_publishes_its_named_columns_only() -> None:
         "job_id",
         "trial_id",
         "reward",
-        "machine_result_role",
         "return_count",
         "last_failure",
         "finished_at",

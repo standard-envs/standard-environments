@@ -1,4 +1,3 @@
-import { machineMeasureSchema, type MachineMeasure } from "@/lib/machine-measure";
 import { retainedMetricsSchema, type RetainedMetrics } from "@/lib/retained-metrics";
 /**
  * The runs seam — list, active, and bounded per-task batch reads.
@@ -234,7 +233,6 @@ const runWireSchema = z.object({
   submitted_by: z.string().nullable().default(null),
   trial_ids: z.array(z.string().uuid()).default([]),
   trial_rewards: z.record(z.string(), z.number().nullable()).default({}),
-  trial_machine_measures: z.record(z.string(), machineMeasureSchema).default({}),
   trial_summaries: z.record(z.string(), trialSummaryWireSchema).default({}),
   trial_summaries_deferred: z.boolean().default(false),
   evaluation_configurations: z.array(evaluationConfigurationWireSchema).default([]),
@@ -330,7 +328,6 @@ export interface Run {
   readonly submittedBy: string | null;
   readonly trialIds: readonly string[];
   readonly trialRewards?: Readonly<Record<string, number | null>>;
-  readonly trialMachineMeasures?: Readonly<Record<string, MachineMeasure>>;
   readonly trialSummaries?: Readonly<Record<string, RunTrialSummary>>;
   readonly trialSummariesDeferred?: boolean;
   readonly evaluationConfigurations?: readonly EvaluationConfiguration[];
@@ -569,7 +566,6 @@ function runFromWire(wire: z.infer<typeof runWireSchema>): Run {
     submittedBy: wire.submitted_by,
     trialIds: wire.trial_ids,
     trialRewards: wire.trial_rewards,
-    trialMachineMeasures: wire.trial_machine_measures,
     trialSummaries: wire.trial_summaries,
     trialSummariesDeferred: wire.trial_summaries_deferred,
     evaluationConfigurations: wire.evaluation_configurations.map(

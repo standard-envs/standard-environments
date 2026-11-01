@@ -364,7 +364,6 @@ async def create_job(
         job = await submit_task_job(
             session,
             subject,
-            storage=services.storage,
             meter=services.meter,
             agents=body.agents,
             targets=(

@@ -58,7 +58,6 @@ from ge_api.deps import (
 from ge_api.schemas import (
     GradingRetryRead,
     GradingRetryRequest,
-    MachineMeasureRead,
     Page,
     SandboxSelection,
     TrialAnalysisRead,
@@ -82,10 +81,6 @@ from ge_api.services.jobs import (
     JobSubmissionRefused,
     judge_selectors_for_jobs,
     retry_grading_job,
-)
-from ge_api.services.machine_measure_roles import (
-    machine_measure_projection,
-    trial_machine_contexts,
 )
 from ge_api.services.platform_spend import may_spend_platform
 from ge_api.services.retained_grading import (
@@ -747,9 +742,6 @@ async def list_trials(
     # column empty and its status heuristic reading finished rows as "running"
     # (ticket 139-A item 2). One `IN` over the page, not a query per row.
     summaries = await trial_reward_summaries(session, [row.trial_id for row in rows])
-    measure_roles = await trial_machine_contexts(
-        session, [row.trial_id for row in rows]
-    )
     solved: dict[UUID, bool | None] = {
         trial_id: flag
         for trial_id, flag in await session.execute(
@@ -779,18 +771,6 @@ async def list_trials(
         )
         read.reward_dimension, read.reward = summaries.get(row.trial_id, (None, None))
         read.solved = solved.get(row.trial_id)
-        role = measure_roles.get(row.trial_id, {}).get("role", "task_score")
-        read.machine_measure = MachineMeasureRead.model_validate(
-            machine_measure_projection(
-                reward=read.reward,
-                solved=read.solved,
-                role=role,
-                status="scored" if read.reward is not None else "unscored",
-                context_origin=measure_roles.get(row.trial_id, {}).get(
-                    "context_origin", "legacy"
-                ),
-            )
-        )
         read.judge = judge_by_job_id.get(row.job_id) if row.job_id else None
         items.append(read)
     return Page(items=items, total=total or 0, limit=limit, offset=offset)

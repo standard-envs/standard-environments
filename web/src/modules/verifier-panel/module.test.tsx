@@ -163,28 +163,6 @@ describe("the headline score", () => {
     expect(screen.getByLabelText("trial reward")).toHaveTextContent("1.00");
   });
 
-  it("labels a raw execution-integrity reward as technical integrity", () => {
-    renderPanel({
-      trialId: "integrity",
-      reward: { reward: 0.42 },
-      rewardDetails: null,
-      exceptionType: null,
-      machineMeasure: {
-        source: "machine",
-        role: "execution_integrity",
-        label: "Execution integrity",
-        value: 0.42,
-        status: "scored",
-        solved: null,
-        quality_value: null,
-        context_origin: "captured_task",
-      },
-    }, NO_GATE);
-
-    expect(screen.getByText("Technical integrity measure")).toBeInTheDocument();
-    expect(screen.getByLabelText("trial reward")).toHaveTextContent("0.42");
-  });
-
   it.each(["legacy-note", "structured"])("labels a %s no-answer attempt as not graded", (source) => {
     renderPanel({
       trialId: "no-answer", reward: { reward: 0, mean_score: 0 }, exceptionType: null,

@@ -77,11 +77,7 @@ function byTask(rows: Record<string, string>[]) {
 /** An execution's outcome word and reward, as a task row shows it. */
 function outcome(row: Record<string, string>) {
   const passed = row.passed?.toLowerCase(), reward = Number.parseFloat(row.reward);
-  let word: string;
-  if (row.machine_result_role === "execution_integrity") word = "Execution integrity";
-  else if (passed === "true") word = "passed";
-  else if (passed === "false") word = "missed";
-  else word = "not recorded";
+  const word = passed === "true" ? "passed" : passed === "false" ? "missed" : "not recorded";
   return { passed, word, reward: Number.isFinite(reward) ? reward.toFixed(2) : "–", label: Number.isFinite(reward) ? `${word} · ${reward.toFixed(2)}` : word };
 }
 

@@ -2,7 +2,6 @@
 
 import hashlib
 import json
-from datetime import timedelta
 from uuid import UUID, uuid4
 
 import pytest
@@ -14,18 +13,12 @@ from leaderboard_groups_support import (
     store_groups,
 )
 from test_analyses_api import _job
-from test_custom_benchmark_leaderboard import _launch
-from test_custom_benchmark_rounds_api import FINISHED, OWNER, _benchmark, _trial
-from test_human_review_bindings import _import
+from test_custom_benchmark_rounds_api import OWNER, _trial
 from test_leaderboard_groups import _save, _settings
 from test_task_qa_api import qa as qa  # noqa: F401 -- fixture
 
-from ge_api.db.tables import Analysis, AnalysisJob, RunGroupTask
+from ge_api.db.tables import Analysis, AnalysisJob
 from ge_api.services.custom_benchmark_leaderboard import benchmark_leaderboard
-from ge_api.services.human_review_bindings import (
-    executed_review_snapshot,
-    review_binding,
-)
 from ge_api.services.run_groups import canonical_run_group_digest
 from ge_api.services.task_qa import authorize_context, selected_context
 from ge_api.services.task_qa_analyze import analyze_context, retain_analyze_snapshot
@@ -166,153 +159,6 @@ async def test_handoff_narrows_one_run_without_losing_row_identity(session, sele
     saved = context["analyze_snapshot"]["rows"][0]
     assert saved["mean_score"] == pytest.approx(sum(scores) / len(scores))
     assert saved["scored_attempts"] == len(scores)
-
-
-async def _capture_review_role(session, run, tasks, role, commit):
-    """Freeze the production resolver's full import contract before retained trials."""
-    imported = _import(role, commit)
-    for task in tasks:
-        binding = review_binding({}, task.digest, imported)
-        assert binding.snapshot is not None
-        snapshot = executed_review_snapshot(binding.snapshot, task.digest)
-        assert snapshot is not None
-        assert snapshot["contract"]["machine_result_role"] == role
-        assert snapshot["executed_task_digest"] == task.digest
-        await session.execute(
-            sa.update(RunGroupTask)
-            .where(
-                RunGroupTask.group_id == run.group_id,
-                RunGroupTask.task_id == task.task_id,
-            )
-            .values(
-                review_snapshot=snapshot,
-                machine_result_role=binding.machine_result_role,
-            )
-        )
-
-
-@pytest.mark.parametrize("scope", ["row", "run"])
-@pytest.mark.parametrize(
-    "population", ["integrity", "mixed", "ordinary", "excluded_integrity"]
-)
-async def test_handoff_machine_roles_preserve_selected_quality_and_provenance(
-    client, session, users, population, scope
-):
-    """Captured roles suppress combined quality without hiding selected attempts."""
-    benchmark, tasks = await _benchmark(session, 2)
-    runs, attempts = [], []
-    for index, rewards in enumerate(((0.2, 0.6), (0.4, 0.8))):
-        run = await _launch(session, benchmark, tasks, tasks)
-        runs.append(run)
-        integrity = population == "integrity" or (population == "mixed" and index == 1)
-        await _capture_review_role(
-            session,
-            run,
-            tasks,
-            "execution_integrity" if integrity else "task_score",
-            f"{index + 1:040x}",
-        )
-        for task, reward in zip(tasks, rewards, strict=True):
-            _, trial = await _trial(
-                session,
-                run,
-                task,
-                reward=1.0 if integrity else reward,
-                finished_at=FINISHED + timedelta(days=index),
-            )
-            attempts.append(trial)
-    if population == "excluded_integrity":
-        run = await _launch(session, benchmark, tasks[:1], tasks)
-        runs.append(run)
-        await _capture_review_role(
-            session, run, tasks[:1], "execution_integrity", f"{3:040x}"
-        )
-        _, trial = await _trial(
-            session, run, tasks[0], reward=1.0, finished_at=FINISHED + timedelta(days=2)
-        )
-        attempts.append(trial)
-    settings = await _settings(client, benchmark)
-    group = comparison_document(settings, harness_versions={"codex": ["1.0.0"]})
-    response = await _save(client, benchmark, settings, group)
-    assert response.status_code == 200, response.text
-    await session.refresh(benchmark)
-    await drain_score_queue(session)
-    principal = Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
-    page = await benchmark_leaderboard(
-        session,
-        benchmark,
-        principal,
-        revision=None,
-        limit=100,
-        offset=0,
-        group_id=UUID(group["group_id"]),
-    )
-    [row] = [*page.items, *page.incomplete]
-    assert row.completed_rounds == 2
-    assert sum(item.included for item in row.evidence) == 4
-    assert {item.trial_id for item in row.evidence} == {
-        trial.trial_id for trial in attempts
-    }
-    expected_coverage = {
-        "integrity": {"execution_integrity": 4},
-        "mixed": {"task_score": 2, "execution_integrity": 2},
-        "ordinary": {"task_score": 4},
-        "excluded_integrity": {"task_score": 4, "execution_integrity": 1},
-    }[population]
-    assert row.machine_measure_coverage == expected_coverage
-    if population == "ordinary":
-        assert row.mean_score == pytest.approx(0.5)
-    else:
-        assert row.mean_score is None
-        assert row.pass_at_k == {}
-    if population == "excluded_integrity":
-        [extra] = [item for item in row.evidence if not item.included]
-        assert extra.trial_id == attempts[-1].trial_id
-        assert extra.score == 1.0 and extra.machine_result_role == "execution_integrity"
-    candidate_id = f"row:{row.configuration_id}"
-    chosen_attempts = attempts
-    chosen_runs = runs
-    if scope == "run":
-        candidate_id += f"/run:{runs[0].group_id}"
-        chosen_attempts = attempts[:2]
-        chosen_runs = runs[:1]
-        expected_coverage = {
-            "execution_integrity" if population == "integrity" else "task_score": 2
-        }
-    trial_ids = sorted(str(trial.trial_id) for trial in chosen_attempts)
-    selection = QaAnalyzeSelection(
-        group_id=UUID(group["group_id"]),
-        partition_id=page.partition_id,
-        revision=page.revision,
-        candidate_ids=[candidate_id],
-        baseline_id=candidate_id,
-        evidence_digest=hashlib.sha256(
-            json.dumps(trial_ids, separators=(",", ":")).encode()
-        ).hexdigest(),
-    )
-    context = await analyze_context(
-        session, principal, benchmark.benchmark_id, selection
-    )
-    assert context["trial_ids"] == trial_ids
-    assert context["task_ids"] == sorted(str(task.task_id) for task in tasks)
-    assert context["group_ids"] == sorted(str(run.group_id) for run in chosen_runs)
-    assert context["selected_jobs"] == {
-        str(run.group_id): sorted(
-            str(item.job_id) for item in row.evidence if item.group_id == run.group_id
-        )
-        for run in chosen_runs
-    }
-    assert context["analyze_selection"] == selection.model_dump(mode="json")
-    [saved] = context["analyze_snapshot"]["rows"]
-    assert saved["id"] == candidate_id
-    assert saved["trial_ids"] == trial_ids
-    assert saved["run_ids"] == context["group_ids"]
-    assert saved["scored_attempts"] == expected_coverage.get("task_score", 0)
-    if population == "integrity" or (scope == "row" and population != "ordinary"):
-        assert saved["mean_score"] is None
-    else:
-        assert saved["mean_score"] == pytest.approx(0.4 if scope == "run" else 0.5)
-    assert saved["machine_measure_coverage"] == expected_coverage
 
 
 @pytest.mark.parametrize("change", ["attempts", "revision", "baseline", "row"])
@@ -526,7 +372,6 @@ async def test_small_handoff_skips_unrelated_usage(
         assert response.status_code == 200, response.text
     await session.refresh(benchmark)
     principal = Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
-    await drain_score_queue(session)
     usage_reads = []
 
     def record_read(_conn, _cursor, statement, parameters, *_args):
@@ -541,6 +386,7 @@ async def test_small_handoff_skips_unrelated_usage(
         lambda: sa.event.remove(sa.engine.Engine, "before_cursor_execute", record_read)
     )
     arguments = {"revision": None, "group_id": UUID(group["group_id"])}
+    await drain_score_queue(session)
     ordinary = await benchmark_leaderboard(
         session, benchmark, principal, limit=50, offset=0, **arguments
     )

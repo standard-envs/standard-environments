@@ -32,9 +32,6 @@ from ge_api.services.dataset_leaderboard import (
     eligible_round_trials,
     round_score_columns,
 )
-from ge_api.services.machine_measure_roles import (
-    task_score_clause,
-)
 from ge_api.services.retained_metrics import retained_metrics_from_row
 from ge_api.services.run_group_membership import group_job_membership
 from ge_api.services.score_state import scores_state
@@ -129,7 +126,6 @@ def private_group_scope(
         restrict_lineage=lineage,
         restrict_rounds=rounds,
         round_pool=sa.cast(group.group_id, sa.Text),
-        role_group_id=group.group_id,
     )
 
 
@@ -170,10 +166,7 @@ async def custom_benchmark_rounds(
     # does (dataset_leaderboard.py ordinal note); a slot-based numbering would change
     # that shared round definition and is the principal's call.
     eligible = eligible_round_trials(scope)
-    quality = task_score_clause(eligible)
-    reward_with_cost = sa.case(
-        (sa.and_(quality, eligible.c.cost_usd.is_not(None)), eligible.c.reward)
-    )
+    reward_with_cost = sa.case((eligible.c.cost_usd.is_not(None), eligible.c.reward))
     both_cache = sa.and_(
         eligible.c.n_cache_tokens.is_not(None), eligible.c.n_input_tokens.is_not(None)
     )
@@ -184,12 +177,8 @@ async def custom_benchmark_rounds(
             eligible.c.round_pool,
             eligible.c.round_number,
             *round_score_columns(eligible),
-            sa.func.max(sa.case((quality, eligible.c.reward))).label("best_grade"),
-            sa.func.count().filter(quality).label("task_score_count"),
-            sa.func.count().filter(~quality).label("integrity_count"),
-            sa.func.count()
-            .filter(sa.and_(quality, eligible.c.solved.is_(True)))
-            .label("full_marks"),
+            sa.func.max(eligible.c.reward).label("best_grade"),
+            sa.func.count().filter(eligible.c.solved.is_(True)).label("full_marks"),
             sa.func.sum(reward_with_cost).label("reward_with_cost"),
             sa.func.sum(eligible.c.n_input_tokens).label("input_tokens"),
             sa.func.sum(eligible.c.n_cache_tokens).label("cache_tokens"),
@@ -229,7 +218,7 @@ async def custom_benchmark_rounds(
     )
     page = sa.select(selected).order_by(
         selected.c.complete.desc(),
-        selected.c.score.desc().nullslast(),
+        selected.c.score.desc(),
         selected.c.completed_at.desc(),
         selected.c.group_id,
         selected.c.config_digest,
@@ -270,14 +259,8 @@ async def custom_benchmark_rounds(
                     judges.get(key + (int(row["round_number"]),), []),
                 ),
                 round_number=row["round_number"],
-                score=float(row["score"]) if row["score"] is not None else None,
-                best_grade=float(row["best_grade"])
-                if row["best_grade"] is not None
-                else None,
-                machine_measure_coverage={
-                    "task_score": int(row["task_score_count"]),
-                    "execution_integrity": int(row["integrity_count"]),
-                },
+                score=float(row["score"]),
+                best_grade=float(row["best_grade"]),
                 task_count=row["selected_task_count"],
                 covered_tasks=covered,
                 complete=bool(row["complete"]),
@@ -287,15 +270,9 @@ async def custom_benchmark_rounds(
                 cost_usd=float(row["cost_usd"]) if cost_covered else None,
                 cost_covered_tasks=cost_covered,
                 cost_per_full_marks_task=(
-                    _ratio(row["cost_usd"], full_marks)
-                    if cost_covered and not row["integrity_count"]
-                    else None
+                    _ratio(row["cost_usd"], full_marks) if cost_covered else None
                 ),
-                reward_per_dollar=(
-                    _ratio(row["reward_with_cost"], row["cost_usd"])
-                    if not row["integrity_count"]
-                    else None
-                ),
+                reward_per_dollar=_ratio(row["reward_with_cost"], row["cost_usd"]),
                 input_tokens=_count(row["input_tokens"]),
                 cache_tokens=_count(row["cache_tokens"]),
                 output_tokens=_count(row["output_tokens"]),

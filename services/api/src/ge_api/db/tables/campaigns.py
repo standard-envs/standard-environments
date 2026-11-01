@@ -10,7 +10,6 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ge_api.db.base import Base, created_at, digest_check
-from ge_core.human_review import MachineResultRole
 
 
 class Campaign(Base):
@@ -98,10 +97,6 @@ class CampaignTask(Base):
         sa.CheckConstraint(
             "state <> 'finished' OR reward IS NOT NULL", name="finished_has_reward"
         ),
-        sa.CheckConstraint(
-            "machine_result_role IN ('task_score', 'execution_integrity')",
-            name="machine_result_role",
-        ),
         sa.CheckConstraint("ordinal >= 0", name="ordinal_nonnegative"),
         sa.CheckConstraint("return_count >= 0", name="return_count_nonnegative"),
         sa.UniqueConstraint("campaign_id", "ordinal"),
@@ -136,11 +131,7 @@ class CampaignTask(Base):
     trial_id: Mapped[UUID | None] = mapped_column(
         sa.ForeignKey("trials.trial_id", ondelete="SET NULL"), index=True
     )
-    #: Raw attempt mean retained as completion evidence, independent of quality role.
     reward: Mapped[float | None] = mapped_column(sa.Float)
-    machine_result_role: Mapped[MachineResultRole] = mapped_column(
-        sa.Text, nullable=False, server_default="task_score", default="task_score"
-    )
     return_count: Mapped[int] = mapped_column(
         sa.Integer, nullable=False, server_default="0"
     )

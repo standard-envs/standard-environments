@@ -853,17 +853,6 @@ async def test_imported_job_without_task_id_is_stored_per_family(session, users)
     assert sorted((row.task_name, row.trial_count) for row in rows) == sorted(
         (task.name, 1) for task in tasks
     )
-    from ge_api.services.runs import best_reward_summary
-
-    summary = best_reward_summary(
-        sa.select(JobSubmission.job_id).where(JobSubmission.job_id == job.job_id)
-    )
-    result = await session.execute(
-        sa.select(summary.c.best_reward, summary.c.solved).where(
-            summary.c.job_id == job.job_id
-        )
-    )
-    assert result.one() == (1.0, True)
 
 
 async def test_errored_regrade_in_a_succeeded_job_keeps_the_earlier_grade(

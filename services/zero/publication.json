@@ -46,7 +46,6 @@
         "finished_at",
         "job_id",
         "last_failure",
-        "machine_result_role",
         "ordinal",
         "return_count",
         "reward",
@@ -95,13 +94,6 @@
       ]
     },
     {
-      "table": "run_group_review_events",
-      "columns": [
-        "group_id",
-        "revision"
-      ]
-    },
-    {
       "table": "run_groups",
       "columns": [
         "cancel_requested_at",
@@ -110,6 +102,13 @@
         "planned_trial_count",
         "selected_task_count",
         "total_task_count"
+      ]
+    },
+    {
+      "table": "run_group_review_events",
+      "columns": [
+        "group_id",
+        "revision"
       ]
     },
     {

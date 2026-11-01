@@ -2,7 +2,6 @@
 
 import hashlib
 import json
-from collections import Counter
 from typing import Any
 from uuid import UUID
 
@@ -81,20 +80,12 @@ async def analyze_context(
             jobs.setdefault(str(item.group_id), set()).add(str(item.job_id))
             tasks.add(str(item.task_id))
             trials.add(str(item.trial_id))
-        measure_coverage = dict(Counter(item.machine_result_role for item in evidence))
-        scores = [
-            item.score
-            for item in evidence
-            if item.included and item.machine_result_role == "task_score"
-        ]
+        scores = [item.score for item in evidence if item.included]
         chosen.append(
             {
                 "id": candidate_id,
-                "mean_score": sum(scores) / len(scores)
-                if scores and not measure_coverage.get("execution_integrity")
-                else None,
+                "mean_score": sum(scores) / len(scores) if scores else None,
                 "scored_attempts": len(scores),
-                "machine_measure_coverage": measure_coverage,
                 "configuration": row.configuration.model_dump(
                     mode="json",
                     include={

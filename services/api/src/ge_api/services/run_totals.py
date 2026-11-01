@@ -20,7 +20,6 @@ from ge_api.db.tables import (
 )
 from ge_api.schemas import RunConfigurationTotalRead
 from ge_api.services.leaderboard_scoring import binary_pass_at_k
-from ge_api.services.machine_measure_roles import trial_machine_role_expression
 from ge_api.services.run_visibility import job_visible_to
 from ge_api.services.runs import RunRow, public_evaluation_configuration
 from ge_api.services.score_state import family_states
@@ -75,31 +74,22 @@ async def _configuration_totals(
     families: Sequence[tuple[str, str]],
 ) -> dict[tuple[UUID, str], RunConfigurationTotalRead]:
     """Totals per task version and public digest over eligible visible outcomes."""
-    quality = (
-        trial_machine_role_expression(
-            TrialOutcome.root_agent_job_id,
-            Trial.task_id,
-            Trial.task_digest,
-            root_trial_id=TrialOutcome.root_trial_id,
-        )
-        == "task_score"
-    )
     best = sa.func.array_agg(
         aggregate_order_by(
             TrialOutcome.trial_id,
             TrialOutcome.display_reward.desc().nullslast(),
             sa.cast(TrialOutcome.trial_id, sa.Text),
         )
-    ).filter(quality)[1]
+    )[1]
     rows = await session.execute(
         sa.select(
             TrialOutcome.task_id,
             TrialOutcome.evaluation_config_digest,
             Trial.evaluation_config,
             sa.func.count(),
-            sa.func.count(TrialOutcome.score_reward).filter(quality),
-            sa.func.count().filter(sa.and_(quality, TrialOutcome.solved.is_(True))),
-            sa.func.max(TrialOutcome.display_reward).filter(quality),
+            sa.func.count(TrialOutcome.score_reward),
+            sa.func.count().filter(TrialOutcome.solved.is_(True)),
+            sa.func.max(TrialOutcome.display_reward),
             best,
         )
         .join(Trial, Trial.trial_id == TrialOutcome.trial_id)
@@ -174,8 +164,6 @@ async def task_run_totals(
     session: AsyncSession,
     principal: Principal,
     pages: Mapping[UUID, Sequence[RunRow]],
-    *,
-    states: Mapping[UUID, tuple[bool, bool]] | None = None,
 ) -> dict[UUID, TaskRunTotals]:
     """Totals, grade counts and projection state for each requested task's page."""
     rows = [row for page in pages.values() for row in page]
@@ -186,10 +174,9 @@ async def task_run_totals(
     versions = list({row.task.task_id for row in rows if row.task is not None})
     families = list({(row.task.org, row.task.name) for row in rows if row.task})
     trial_ids = [trial_id for row in rows for trial_id in row.trial_ids]
-    if states is None:
-        states = await family_states(
-            session, [task_id for task_id in pages if pages[task_id]]
-        )
+    states = await family_states(
+        session, [task_id for task_id in pages if pages[task_id]]
+    )
     totals = await _configuration_totals(session, principal, versions, families)
     grades = await _grade_counts(session, principal, trial_ids) if trial_ids else {}
     result: dict[UUID, TaskRunTotals] = {}

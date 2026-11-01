@@ -1,7 +1,6 @@
 import { z } from "zod";
 
 import { API_BASE_URL } from "@/lib/api-base";
-import { machineMeasureSchema, type MachineMeasure } from "@/lib/machine-measure";
 
 import { ApiRequestError, requestErrorDetail } from "./client";
 import { runBody, type SubmitRunGroupInput } from "./run-groups-client";
@@ -71,7 +70,6 @@ const campaignTaskWireSchema = z.object({
   job_id: z.string().uuid().nullable(),
   trial_id: z.string().uuid().nullable(),
   reward: z.number().nullable(),
-  machine_result_role: machineMeasureSchema.shape.role.default("task_score"),
   return_count: z.number().int(),
   last_failure: z.string().nullable(),
   finished_at: timeSchema.nullable(),
@@ -98,7 +96,7 @@ const comparisonWireSchema = z.object({
       model_provider: z.string(),
       model_name: z.string(),
       reasoning_effort: z.string(),
-      task_means: z.record(z.string(), z.number().nullable()),
+      task_means: z.record(z.string(), z.number()),
     }),
   ),
   outside_trials: z.number().int(),
@@ -169,7 +167,6 @@ export interface CampaignTask {
   readonly jobId: string | null;
   readonly trialId: string | null;
   readonly reward: number | null;
-  readonly machineResultRole?: MachineMeasure["role"];
   readonly returnCount: number;
   readonly lastFailure: string | null;
   readonly finishedAt: number | null;
@@ -184,7 +181,7 @@ export interface CampaignComparisonRow {
   readonly modelProvider: string;
   readonly modelName: string;
   readonly reasoningEffort: string;
-  readonly taskMeans: Readonly<Record<string, number | null>>;
+  readonly taskMeans: Readonly<Record<string, number>>;
 }
 
 /** What a board's ladder needs beyond its own tiles. */
@@ -293,7 +290,6 @@ function taskFromWire(wire: z.infer<typeof campaignTaskWireSchema>): CampaignTas
     jobId: wire.job_id,
     trialId: wire.trial_id,
     reward: wire.reward,
-    machineResultRole: wire.machine_result_role,
     returnCount: wire.return_count,
     lastFailure: wire.last_failure,
     finishedAt: wire.finished_at,
