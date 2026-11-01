@@ -1,0 +1,91 @@
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/improvement-findings"
+  at: "2026-11-01T08:40:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for previous-recommendations, recommendations.json, plugin_run_finish, narrative_path, TASK_QA_SPEC, /sync/authorize and READ_KINDS; the notes were named through cli.py, routers/analyses.py or a note this PR edits, and were not re-read in full."
+  details: "This PR adds the analysis-findings-backfill command, projects findings after filing and on upload, and publishes improvement_issues."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "claude/improvement-findings"
+  at: "2026-11-01T08:40:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for previous-recommendations, recommendations.json, plugin_run_finish, narrative_path, TASK_QA_SPEC, /sync/authorize and READ_KINDS; the notes were named through cli.py, routers/analyses.py or a note this PR edits, and were not re-read in full."
+  details: "This PR adds the analysis-findings-backfill command, projects findings after filing and on upload, and publishes improvement_issues."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/improvement-findings"
+  at: "2026-11-01T08:40:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for previous-recommendations, recommendations.json, plugin_run_finish, narrative_path, TASK_QA_SPEC, /sync/authorize and READ_KINDS; the notes were named through cli.py, routers/analyses.py or a note this PR edits, and were not re-read in full."
+  details: "This PR adds the analysis-findings-backfill command, projects findings after filing and on upload, and publishes improvement_issues."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/improvement-findings"
+  at: "2026-11-01T08:40:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for previous-recommendations, recommendations.json, plugin_run_finish, narrative_path, TASK_QA_SPEC, /sync/authorize and READ_KINDS; the notes were named through cli.py, routers/analyses.py or a note this PR edits, and were not re-read in full."
+  details: "This PR adds the analysis-findings-backfill command, projects findings after filing and on upload, and publishes improvement_issues."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/improvement-findings"
+  at: "2026-11-01T08:40:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for previous-recommendations, recommendations.json, plugin_run_finish, narrative_path, TASK_QA_SPEC, /sync/authorize and READ_KINDS; the notes were named through cli.py, routers/analyses.py or a note this PR edits, and were not re-read in full."
+  details: "This PR adds the analysis-findings-backfill command, projects findings after filing and on upload, and publishes improvement_issues."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/improvement-findings"
+  at: "2026-11-01T08:40:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for previous-recommendations, recommendations.json, plugin_run_finish, narrative_path, TASK_QA_SPEC, /sync/authorize and READ_KINDS; the notes were named through cli.py, routers/analyses.py or a note this PR edits, and were not re-read in full."
+  details: "This PR adds the analysis-findings-backfill command, projects findings after filing and on upload, and publishes improvement_issues."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/improvement-findings"
+  at: "2026-11-01T08:40:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for previous-recommendations, recommendations.json, plugin_run_finish, narrative_path, TASK_QA_SPEC, /sync/authorize and READ_KINDS; the notes were named through cli.py, routers/analyses.py or a note this PR edits, and were not re-read in full."
+  details: "This PR adds the analysis-findings-backfill command, projects findings after filing and on upload, and publishes improvement_issues."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/improvement-findings"
+  at: "2026-11-01T08:40:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for previous-recommendations, recommendations.json, plugin_run_finish, narrative_path, TASK_QA_SPEC, /sync/authorize and READ_KINDS; the notes were named through cli.py, routers/analyses.py or a note this PR edits, and were not re-read in full."
+  details: "This PR adds the analysis-findings-backfill command, projects findings after filing and on upload, and publishes improvement_issues."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/improvement-findings"
+  at: "2026-11-01T08:40:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for previous-recommendations, recommendations.json, plugin_run_finish, narrative_path, TASK_QA_SPEC, /sync/authorize and READ_KINDS; the notes were named through cli.py, routers/analyses.py or a note this PR edits, and were not re-read in full."
+  details: "This PR adds the analysis-findings-backfill command, projects findings after filing and on upload, and publishes improvement_issues."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/improvement-findings"
+  at: "2026-11-01T08:40:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for previous-recommendations, recommendations.json, plugin_run_finish, narrative_path, TASK_QA_SPEC, /sync/authorize and READ_KINDS; the notes were named through cli.py, routers/analyses.py or a note this PR edits, and were not re-read in full."
+  details: "This PR adds the analysis-findings-backfill command, projects findings after filing and on upload, and publishes improvement_issues."
+- note: "okf/runbooks/controlled-taxonomy-rollout.md"
+  by: "claude/improvement-findings"
+  at: "2026-11-01T08:40:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for previous-recommendations, recommendations.json, plugin_run_finish, narrative_path, TASK_QA_SPEC, /sync/authorize and READ_KINDS; the notes were named through cli.py, routers/analyses.py or a note this PR edits, and were not re-read in full."
+  details: "This PR adds the analysis-findings-backfill command, projects findings after filing and on upload, and publishes improvement_issues."
+- note: "okf/runbooks/dataset-image-readiness.md"
+  by: "claude/improvement-findings"
+  at: "2026-11-01T08:40:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for previous-recommendations, recommendations.json, plugin_run_finish, narrative_path, TASK_QA_SPEC, /sync/authorize and READ_KINDS; the notes were named through cli.py, routers/analyses.py or a note this PR edits, and were not re-read in full."
+  details: "This PR adds the analysis-findings-backfill command, projects findings after filing and on upload, and publishes improvement_issues."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/improvement-findings"
+  at: "2026-11-01T08:40:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for previous-recommendations, recommendations.json, plugin_run_finish, narrative_path, TASK_QA_SPEC, /sync/authorize and READ_KINDS; the notes were named through cli.py, routers/analyses.py or a note this PR edits, and were not re-read in full."
+  details: "This PR adds the analysis-findings-backfill command, projects findings after filing and on upload, and publishes improvement_issues."
