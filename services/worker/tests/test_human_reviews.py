@@ -150,6 +150,19 @@ def _sessions(session):
     )
 
 
+async def test_preparation_keeps_the_submitters_own_role(session, users, monkeypatch):
+    """An operator's launch of someone else's benchmark must still be prepared."""
+    group, _, _ = await _group(session)
+    group.submitted_by = "dev-admin"
+    await session.commit()
+    prepare = AsyncMock(return_value=SimpleNamespace(state="ready"))
+    monkeypatch.setattr(human_reviews, "prepare_human_review", prepare)
+    await human_reviews.prepare_reviews(
+        _sessions(session), object(), object(), deployment="reviews"
+    )
+    assert prepare.await_args.args[1].is_admin
+
+
 async def test_review_helper_forwards_the_protected_evidence_store(
     session, users, monkeypatch
 ):

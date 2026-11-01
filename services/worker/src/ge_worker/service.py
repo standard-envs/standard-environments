@@ -675,7 +675,7 @@ class JobService:
         self._sessionmaker = sessionmaker
         self._control_lease = control_lease
         self._services = services
-        #: The protected-evidence store; `main` sets it on control workers.
+        #: The protected-evidence store; `main` sets it on control and finish workers.
         self.evidence_storage: ObjectStorage | None = None
         self._model_catalogs = build_model_catalog_service(
             services.model_gateway,

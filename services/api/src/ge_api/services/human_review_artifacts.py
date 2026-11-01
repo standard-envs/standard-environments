@@ -107,6 +107,9 @@ def _read(resolved: ResolvedTrialArtifacts, path: PurePosixPath) -> bytes:
         )
     try:
         with opened:
+            # Whole and uncapped on purpose: sanitizing needs the parsed document, only
+            # the worker runs this, and no measured incident backs a limit. The reader
+            # can already download these same bytes.
             payload = opened.read_exact()
     except _CorruptStoredFile as exc:
         raise ReviewArtifactError(
@@ -372,6 +375,21 @@ def prepare_review_artifacts(
 ) -> PreparedReviewArtifacts:
     """Prepare a complete immutable display from one already-authorized retained
     trial; blocking."""
+    try:
+        return _prepared_artifacts(resolved, descriptor, scrubber)
+    except RecursionError as exc:
+        # No retry can render this, so it is final instead of repeating every sweep.
+        raise ReviewArtifactError(
+            "unprocessable_output", "Review output is nested too deeply to render"
+        ) from exc
+
+
+def _prepared_artifacts(
+    resolved: ResolvedTrialArtifacts,
+    descriptor: ReviewDescriptor,
+    scrubber: Callable[[str], str],
+) -> PreparedReviewArtifacts:
+    """Check the retained evidence, then render its documents and changes."""
     boundary, raw_result = _final_boundary(resolved, scrubber)
     root, raw_manifest = _retained_root(
         resolved, boundary, descriptor.artifact_root, scrubber

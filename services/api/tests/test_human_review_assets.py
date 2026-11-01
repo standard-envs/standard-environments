@@ -18,12 +18,19 @@ from ge_api.services import human_review_artifacts as review
         ('<img src="gone.png"><p>Body</p>', "A local asset the output never wrote"),
         ('<link rel="stylesheet" href="gone.css"><p>Body</p>', "A local asset"),
         ('<img src="icon.bmp"><p>Body</p>', "Unsupported embedded image"),
+        ('<img src="bad.svg"><p>Body</p>', "Unsupported embedded image"),
+        ('<link rel="stylesheet" href="bad.css"><p>Body</p>', "Unsupported stylesheet"),
     ],
 )
 def test_unusable_local_asset_is_removed_with_a_notice(tmp_path, markup, notice):
     """One broken reference costs that asset, never the candidate's whole document."""
     trial = tmp_path / "trial"
-    bundle(trial, revised=markup, extras={"icon.bmp": b"BM not a passive raster"})
+    extras = {
+        "icon.bmp": b"BM not a passive raster",
+        "bad.svg": b"\xff\xfe not text",
+        "bad.css": b"\xff\xfe not text",
+    }
+    bundle(trial, revised=markup, extras=extras)
     prepared = review.prepare_review_artifacts(resolved(trial), descriptor())
     assert "<p>Body</p>" in prepared.documents["revised"]
     assert "src=" not in prepared.documents["revised"]

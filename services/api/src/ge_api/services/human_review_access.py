@@ -32,7 +32,7 @@ from ge_api.db.tables.run_groups import (
     RunGroupAttemptSlot,
     RunGroupReviewEvent,
 )
-from ge_api.services.benchmark_access import benchmark_grant
+from ge_api.services.benchmark_access import benchmark_access
 from ge_api.services.run_groups import can_see_run_group
 from ge_api.services.visibility import trial_visible_to, visible_to
 from ge_core.ports.identity import Principal
@@ -100,21 +100,19 @@ async def _authorize(
         raise HumanReviewNotFound("no human review group")
     can_write = group.submitted_by == principal.user_id
     if group.custom_benchmark_id is not None:
-        benchmark = await session.scalar(
-            sa.select(CustomBenchmark).where(
-                CustomBenchmark.benchmark_id == group.custom_benchmark_id
+        found = (
+            await session.execute(
+                sa.select(
+                    CustomBenchmark, benchmark_access(principal, edit=True)
+                ).where(
+                    CustomBenchmark.benchmark_id == group.custom_benchmark_id,
+                    benchmark_access(principal),
+                )
             )
-        )
-        grant = await session.scalar(
-            sa.select(benchmark_grant(principal, group.custom_benchmark_id))
-        )
-        if benchmark is None or not (benchmark.owner_id == principal.user_id or grant):
+        ).first()
+        if found is None:
             raise HumanReviewNotFound("no human review benchmark")
-        can_write = benchmark.owner_id == principal.user_id or bool(
-            await session.scalar(
-                sa.select(benchmark_grant(principal, benchmark.benchmark_id, edit=True))
-            )
-        )
+        benchmark, can_write = found
         if (
             benchmark.archived_at is not None
             or benchmark.deletion_started_at is not None

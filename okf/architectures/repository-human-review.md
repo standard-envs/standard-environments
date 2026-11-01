@@ -47,7 +47,9 @@ complete task-owned descriptor when it enables review.
 
 Static authoring, forks, task compilation and `ge task validate` defer only unresolved
 repository defaults while validating recognized review metadata. Malformed settings
-still fail. Import, quality preparation and promotion resolve strictly.
+still fail. Import, quality preparation and promotion resolve strictly. An unchanged
+task whose repository defaults left the manifest is read again, so that folder fails as a
+fresh one would and the rest of the import carries on.
 
 Import stores the raw manifest digest and normalized defaults before any Prompts
 cache read, and each imported folder stores its effective review snapshot. Launch
@@ -120,8 +122,9 @@ sample's raw reward dimensions with the selected dimension's value.
 
 ## Access
 
-Benchmark owner or Edit authority is required to create a presentation or decision.
-View is read-only. Archived benchmarks and benchmarks being deleted report read-only
+Benchmark owner, Edit recipient or operator is required to create a presentation or
+decision, through the same `benchmark_access` predicate launches use. A group with no
+benchmark is reviewed by its submitter alone. View is read-only. Archived benchmarks and benchmarks being deleted report read-only
 in group and task reads, including for owners and Edit recipients.
 
 Every read intersects group, task and every sample of the collection through
@@ -156,8 +159,9 @@ Only the worker prepares, so the API process never reads a run's retained output
 review. Job finish triggers preparation after its execution transaction, and one
 housekeeping sweep repairs pending work every minute in bounded batches ordered by each
 pair's last attempt. The group reader waits: it shows "Preparing documents" and opens a
-task once it is ready. Preparation runs as the group's submitter, so a group whose
-submitter has lost Edit access stops preparing. Selection locks task rows with `SKIP LOCKED` and
+task once it is ready. Preparation runs as the group's submitter with their own role, so
+an operator's launch of someone else's benchmark prepares, and a group whose submitter
+has lost Edit access stops preparing. Selection locks task rows with `SKIP LOCKED` and
 commits `review_last_attempted_at` first, so a revoked grant or a transient failure
 cannot monopolize the window. A completed replacement can revisit its own insufficient
 collection; repair otherwise skips insufficient and ready collections. A preparation

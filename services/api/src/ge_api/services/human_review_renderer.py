@@ -203,7 +203,13 @@ def _asset(evidence: _ReviewEvidence, document: str, reference: str) -> str | No
         evidence.notices.add(_MISSING_ASSET)
         return None
     if PurePosixPath(name).suffix.lower() == ".svg":
-        safe = evidence.text(name)
+        try:
+            safe = evidence.text(name)
+        except ReviewArtifactError as exc:
+            if exc.code != "invalid_encoding":
+                raise
+            evidence.notices.add("Unsupported embedded image was removed.")
+            return None
         parser = _PassiveHTML(evidence, name, svg_only=True)
         parser.feed(safe)
         rendered, _ = parser.finish()
@@ -364,6 +370,11 @@ class _PassiveHTML(HTMLParser):
                 try:
                     safe = self.evidence.text(name)
                 except ReviewArtifactError as exc:
+                    if exc.code == "invalid_encoding":
+                        self.evidence.notices.add(
+                            "Unsupported stylesheet rules were removed."
+                        )
+                        return
                     if exc.code != "missing_output":
                         raise
                     self.evidence.notices.add(_MISSING_ASSET)
@@ -425,7 +436,7 @@ class _PassiveHTML(HTMLParser):
                 self.evidence.notices.add("Active SVG attributes were removed.")
                 continue
             safe_attrs.append(("viewBox" if key == "viewbox" else key, value))
-            seen_attrs.add(safe_attrs[-1][0])
+            seen_attrs.add(key)
         if tag == "button":
             safe_attrs = [(key, value) for key, value in safe_attrs if key != "type"]
             safe_attrs.extend((("type", "button"), ("disabled", "")))

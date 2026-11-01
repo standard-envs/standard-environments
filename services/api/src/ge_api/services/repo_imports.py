@@ -325,6 +325,15 @@ async def start_import(
         ) from exc
     for folder in folders:
         prior, prior_task = earlier.get((folder.path, folder.tree_sha), (None, None))
+        binding = None
+        if prior_task is not None:
+            try:
+                binding = review_binding(
+                    prior_task.review_metadata or {}, prior_task.digest, imported
+                )
+            except ValueError:
+                # Its defaults left the manifest: a fresh read fails only this folder.
+                prior, prior_task = None, None
         trusted, reason = False, None
         if prior is not None and prior.task_id is not None:
             # Older imports named a missing gate file; versions now run without one.
@@ -336,13 +345,6 @@ async def start_import(
             trusted, reason = await _standing(
                 session, prior.task_id, prior.trusted, reason
             )
-        binding = (
-            review_binding(
-                prior_task.review_metadata or {}, prior_task.digest, imported
-            )
-            if prior_task
-            else None
-        )
         session.add(
             RepoImportTask(
                 import_id=imported.import_id,

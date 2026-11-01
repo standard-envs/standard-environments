@@ -62,7 +62,10 @@ DESCRIPTOR = dict(
 
 def _prepared(marker: str = "synthetic") -> PreparedReviewArtifacts:
     """Match the renderer's complete CAS payload without asserting model quality."""
-    from ge_api.services.human_review_artifacts import POLICY_VERSION
+    from ge_api.services.human_review_artifacts import (
+        POLICY_VERSION,
+        ReviewFileEvidence,
+    )
 
     return PreparedReviewArtifacts(
         policy_version=POLICY_VERSION,
@@ -77,7 +80,14 @@ def _prepared(marker: str = "synthetic") -> PreparedReviewArtifacts:
         changes={"explanation": "private explanation"},
         provenance={"private": marker},
         completion={"state": "finished"},
-        files={},
+        files={
+            "after.htm": ReviewFileEvidence(
+                raw_sha256="c" * 64,
+                scrubbed_sha256="f" * 64,
+                display_sha256="b" * 64,
+                raw_bytes=24,
+            )
+        },
         notices=(),
     )
 
@@ -201,6 +211,51 @@ async def _cohort(
     )
     api_app.dependency_overrides[get_object_storage] = storage
     return benchmark.benchmark_id, group_id, task.task_id, rows
+
+
+async def test_a_revealed_identity_carries_no_hash_of_unscrubbed_bytes(
+    client, session, users, monkeypatch, bundle_storage, api_app
+):
+    """A digest of raw bytes would confirm a guess at a secret the scrubber removed."""
+    _, group_id, task_id, _ = await _cohort(
+        client, session, users, monkeypatch, bundle_storage, api_app
+    )
+    path, opened = await _open(client, group_id, task_id)
+    saved = await client.put(
+        path + "/decision",
+        json=dict(
+            presentation_id=opened["presentation_id"],
+            expected_revision=0,
+            idempotency_key="reveal",
+            outcome="skip",
+            selected_candidate_ids=[],
+        ),
+        headers=as_user(OWNER),
+    )
+    assert saved.status_code == 200, saved.text
+    _, revealed = await _open(client, group_id, task_id)
+    exported = await client.get(path + "/export", headers=as_user(OWNER))
+    for reply in (str(revealed), str(exported.json())):
+        assert "scrubbed_sha256" in reply
+        assert "raw_sha256" not in reply and "raw_bytes" not in reply
+        assert "result_sha256" not in reply and "manifest_sha256" not in reply
+
+
+@pytest.mark.parametrize("operator", ["dev-admin", "dev-dev"])
+async def test_operators_review_the_benchmarks_they_may_launch(
+    client, session, users, monkeypatch, bundle_storage, api_app, operator
+):
+    """Reviews follow `benchmark_access`, so a launcher is never refused its own run."""
+    _, group_id, task_id, _ = await _cohort(
+        client, session, users, monkeypatch, bundle_storage, api_app
+    )
+    read = await client.get(
+        f"/run-groups/{group_id}/human-review", headers=as_user(operator)
+    )
+    assert read.status_code == 200, read.text
+    assert read.json()["can_review"] is True
+    _, opened = await _open(client, group_id, task_id, user=operator)
+    assert opened["presentation_id"] is not None
 
 
 async def test_opening_never_prepares_in_the_api(
@@ -445,7 +500,6 @@ async def test_editor_isolation_view_read_only_and_revoked_handles(
     assert (
         await client.put(path + "/decision", json=vote, headers=as_user(EDITOR))
     ).status_code == 404
-    assert (await client.get(path, headers=as_user("dev-dev"))).status_code == 404
 
 
 async def test_publication_wait_is_durable_and_ready_membership_freezes(

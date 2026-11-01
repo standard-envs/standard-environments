@@ -12,8 +12,8 @@ from ge_api.db.tables import JobSubmission, RunGroup, RunGroupTask
 from ge_api.db.tables.human_reviews import HumanReviewCollection
 from ge_api.services.human_reviews import prepare_human_review
 from ge_api.services.run_group_membership import group_job_membership
+from ge_api.services.run_group_retries import owner_principal
 from ge_api.services.run_outputs import LaneOutputStorage
-from ge_core.ports.identity import Principal, Role
 from ge_core.ports.secrets import SecretStore
 from ge_core.ports.storage import ObjectStorage
 
@@ -93,7 +93,7 @@ async def prepare_reviews(
             async with sessions() as session:
                 result = await prepare_human_review(
                     session,
-                    Principal(user_id=owner, role=Role.CONTRIBUTOR),
+                    await owner_principal(session, owner),
                     group_id,
                     task_id,
                     storage,

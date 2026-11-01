@@ -179,6 +179,59 @@ async def test_repository_explicit_enablement_validates_captured_defaults(
         }
 
 
+async def test_dropping_defaults_a_reused_task_needs_fails_only_its_folders(
+    client, session, users, repo, monkeypatch
+) -> None:
+    """An unchanged task whose defaults left the manifest cannot sink the import."""
+    for folder in repo.folders.values():
+        task_toml = folder / "task.toml"
+        task_toml.write_text(
+            task_toml.read_text().replace(
+                "[metadata.ge]\n", "[metadata.ge]\nhuman_review_enabled = true\n", 1
+            )
+        )
+    lines = [
+        "\n[review]",
+        "version = 1",
+        'renderer = "html_revision"',
+        'machine_result_role = "execution_integrity"',
+        "[review.defaults]",
+        *(f"{key} = {json.dumps(value)}" for key, value in DESCRIPTOR.items()),
+    ]
+    route = f"GET {repository_fixtures.REPO}/contents/ge.toml"
+    repo.install(
+        {
+            route: (
+                200,
+                repository_fixtures._manifest_at(
+                    "evals/tasks", "\n".join(lines).encode()
+                ),
+            )
+        }
+    )
+    source_id = await repository_fixtures._source(client)
+    response = await repository_fixtures._import(client, source_id)
+    assert response.status_code == 202, response.text
+    new_commit = "b" * 40
+    monkeypatch.setattr(repository_fixtures, "COMMIT", new_commit)
+    repo.install(
+        {
+            route: (200, repository_fixtures._manifest_at("evals/tasks")),
+            f"GET {repository_fixtures.REPO}/commits/main": (
+                200,
+                {**repository_fixtures.recorded("commit_head"), "sha": new_commit},
+            ),
+        }
+    )
+    response = await repository_fixtures._import(client, source_id)
+    assert response.status_code == 202, response.text
+    second, _ = await repository_fixtures._imports(client, source_id)
+    assert all(row["state"] == "failed" for row in second["tasks"]), second
+    assert all(
+        "invalid human review declaration" in row["reason"] for row in second["tasks"]
+    ), second
+
+
 async def test_manifest_only_reimport_reuses_tasks_and_freezes_each_contract(
     client, session, users, repo, monkeypatch
 ) -> None:

@@ -32,7 +32,7 @@ from ge_api.services.human_review_renderer import _PassiveHTML
         (
             '<svg viewbox="url(evil)" viewbox="0 0 10 10" viewbox="1 1 9 9">'
             '<path fill="url(evil)" fill="red" fill="blue"></path></svg>',
-            '<svg viewBox="0 0 10 10" viewBox="1 1 9 9" '
+            '<svg viewBox="0 0 10 10" '
             'xmlns="http://www.w3.org/2000/svg"><path fill="red"></path></svg>',
             ("Active SVG attributes were removed.",),
         ),
@@ -75,6 +75,29 @@ def test_duplicate_attributes_preserve_accepted_order_and_notices(
         )
     )
     assert "missing.png" not in prepared.files
+
+
+@pytest.mark.parametrize(
+    "revised,extras",
+    [
+        (
+            "<style>"
+            + "@media screen{" * 2000
+            + "p{color:red}"
+            + "}" * 2000
+            + "</style><p>Body</p>",
+            {},
+        ),
+        ("<p>Body</p>", {"edits.json": b"[" * 3000 + b"]" * 3000}),
+    ],
+)
+def test_output_nested_past_the_stack_is_a_final_refusal(tmp_path, revised, extras):
+    """Recursion has no review reason, so uncaught it would repeat every sweep."""
+    trial = tmp_path / "trial"
+    bundle(trial, revised=revised, extras=extras)
+    with pytest.raises(artifacts.ReviewArtifactError) as refused:
+        artifacts.prepare_review_artifacts(resolved(trial), descriptor())
+    assert refused.value.code == "unprocessable_output"
 
 
 class _UnscannableStack(list):

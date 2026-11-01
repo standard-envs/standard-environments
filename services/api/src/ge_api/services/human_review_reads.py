@@ -117,6 +117,16 @@ async def read_human_review(
     return result
 
 
+def _revealed_evidence(evidence: dict[str, Any]) -> dict[str, Any]:
+    """Keep raw hashes server-side: one could confirm a guess at a scrubbed secret."""
+    revealed = {key: evidence[key] for key in evidence if key != "boundary_evidence"}
+    revealed["files"] = {
+        name: {key: hashes[key] for key in ("scrubbed_sha256", "display_sha256")}
+        for name, hashes in evidence["files"].items()
+    }
+    return revealed
+
+
 def _identity(sample: HumanReviewSample) -> dict[str, Any]:
     """Project captured execution identity only after the first persisted outcome."""
     return dict(
@@ -126,7 +136,7 @@ def _identity(sample: HumanReviewSample) -> dict[str, Any]:
         attempt_number=sample.attempt_number,
         configuration=sample.configuration,
         configuration_digest=sample.configuration_digest,
-        evidence=sample.evidence,
+        evidence=_revealed_evidence(sample.evidence),
     )
 
 
