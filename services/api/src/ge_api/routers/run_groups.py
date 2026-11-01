@@ -30,6 +30,7 @@ from ge_api.deps import (
     ModelCatalogs,
 )
 from ge_api.schemas import (
+    ComparisonVerdictRead,
     Page,
     RunGroupAdditionalGradingRead,
     RunGroupAdditionalGradingRequest,
@@ -50,6 +51,8 @@ from ge_api.schemas import (
     require_one_task_source,
 )
 from ge_api.services.additional_gradings import add_judge_to_run_group
+from ge_api.services.comparison_verdict_reads import group_verdicts
+from ge_api.services.comparison_verdicts import record_origin
 from ge_api.services.continuation import read_task_continuations
 from ge_api.services.credentials import (
     CredentialForbidden,
@@ -582,10 +585,16 @@ async def create_run_group_comparison(
     Every check that can refuse runs for every version before anything leaves it."""
     proposal = None
     if body.qa_proposal_id:
-        from ge_api.services.task_qa_proposals import validate_experiment
+        from ge_api.services.task_qa_proposals import (
+            experiment_origin,
+            validate_experiment,
+        )
 
         proposal = await validate_experiment(
             session, principal, body.qa_proposal_id, body
+        )
+        body = body.model_copy(
+            update={"origin": await experiment_origin(session, proposal) or body.origin}
         )
     with http_refusals():
         result = await submit_comparison(
@@ -808,6 +817,9 @@ async def submit_comparison(
         user_id=principal.user_id,
         estimated_usd=sum(job.estimated_usd or 0.0 for job in jobs),
     )
+    await record_origin(
+        session, principal, comparison_id, created[0], body.origin, rerun_of
+    )
     return RunGroupComparisonRead(
         comparison_id=comparison_id,
         groups=await read_run_groups(
@@ -826,6 +838,23 @@ async def get_run_group(
 ) -> RunGroupRead:
     try:
         return await read_run_group(session, group_id, principal)
+    except RunGroupNotFound as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
+        ) from exc
+
+
+@router.get(
+    "/{group_id}/verdicts",
+    response_model=list[ComparisonVerdictRead],
+    summary="Read the measured verdicts of the comparison a run group sits in",
+)
+async def get_run_group_verdicts(
+    principal: CurrentUser, session: DbSession, group_id: UUID
+) -> list[ComparisonVerdictRead]:
+    """Each sibling against the comparison's first group; none until all jobs are done."""
+    try:
+        return await group_verdicts(session, principal, group_id)
     except RunGroupNotFound as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)

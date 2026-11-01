@@ -550,6 +550,7 @@ async def create_refinement(
         objective=request.objective,
         base_overlay_id=baseline.overlay_id,
         feedback=feedback,
+        issue_id=UUID(context["issue_id"]) if context.get("issue_id") else None,
     )
     try:
         baseline_entries = await read_manifest(storage, baseline.manifest_digest)

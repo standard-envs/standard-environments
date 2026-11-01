@@ -43,6 +43,7 @@ import {
   submitComparison,
   submitRunGroup,
   type BenchmarkSource,
+  type ComparisonOrigin,
   type RunGroup,
   type SubmitRunGroupInput,
 } from "@/data/run-groups-client";
@@ -121,6 +122,8 @@ function writePendingLaunch(slot: string, pending: PendingLaunch | null): void {
 /** The two prompt arms a benchmark's Prompts workspace launches side by side. */
 export interface PromptArms {
   readonly qaProposalId?: string;
+  /** What the edits came from, so the comparison's verdict lands on it. */
+  readonly origin?: ComparisonOrigin;
   /** Overlay of the repository's committed skills: the "Committed prompts" arm; null
    *  when the repository declares no skills. */
   readonly committedOverlayId: string | null;
@@ -729,6 +732,7 @@ function BenchmarkRunLauncherIntent({
                 idempotencyKey: key,
                 runs: requests,
                 qaProposalId: promptArms?.qaProposalId,
+                origin: promptArms?.origin,
               })
             ).groups
           : [

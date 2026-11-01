@@ -1,0 +1,72 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, waitFor } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+
+import type { ComparisonVerdict } from "@/data/comparison-verdicts";
+
+import { ComparisonVerdicts, MeasuredRows } from "./measured-verdicts";
+
+vi.mock("@/lib/identity", () => ({ useIdentity: () => ({ identity: { userId: "me" } }) }));
+
+/** A row as the verdicts route returns it. */
+function wire(overrides: Record<string, unknown> = {}) {
+  return {
+    comparison_id: "c1", group_id: "g2", baseline_group_id: "g1", measure: "reward", label: "Mean reward", verdict: "improved",
+    tasks: 12, delta: 0.125, ci_low: 0.03, ci_high: 0.21, mde: 0.06, wins: 9, losses: 2, ...overrides,
+  };
+}
+
+/** The same row as the client holds it. */
+function row(overrides: Partial<ComparisonVerdict> = {}): ComparisonVerdict {
+  return {
+    comparisonId: "c1", groupId: "g2", baselineGroupId: "g1", measure: "reward", label: "Mean reward", verdict: "improved",
+    tasks: 12, delta: 0.125, ciLow: 0.03, ciHigh: 0.21, mde: 0.06, wins: 9, losses: 2, ...overrides,
+  };
+}
+
+/** *ui* inside a fresh query client. */
+function withClient(ui: React.ReactNode) {
+  return <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>{ui}</QueryClientProvider>;
+}
+
+afterEach(() => { vi.unstubAllGlobals(); });
+
+it("prints the smallest gap the run could have seen beside no detectable change", () => {
+  render(<MeasuredRows rows={[row({ verdict: "no_change", delta: 0.01, ciLow: -0.2, ciHigh: 0.22 })]} />);
+  expect(screen.getByText("Mean reward: No detectable change")).toBeInTheDocument();
+  expect(screen.getByText(/smallest detectable gap 0\.060/)).toBeInTheDocument();
+});
+
+it("says how few tasks there were when there are no numbers", () => {
+  render(<MeasuredRows rows={[row({ verdict: "too_few", tasks: 1, delta: null, ciLow: null, ciHigh: null, wins: null, losses: null })]} />);
+  expect(screen.getByText("Mean reward: Too few shared tasks")).toBeInTheDocument();
+  expect(screen.getByText(/1 shared/)).toBeInTheDocument();
+});
+
+it("names the run when a comparison has several siblings", () => {
+  render(<MeasuredRows rows={[row({ groupId: "aaaaaaaa-1" }), row({ groupId: "bbbbbbbb-2" })]} />);
+  expect(screen.getByText(/run aaaaaaaa/)).toBeInTheDocument();
+  expect(screen.getByText(/run bbbbbbbb/)).toBeInTheDocument();
+});
+
+it("shows each row once when two chosen groups share a comparison", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json([wire()])));
+  render(withClient(<ComparisonVerdicts groupIds={["g1", "g2"]} />));
+  expect(await screen.findAllByText("Mean reward: Improved")).toHaveLength(1);
+});
+
+it("gives one run's verdict one line, with every measure's numbers on hover", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json([wire(), wire({ measure: "cost_usd", label: "Cost", verdict: "no_change" })])));
+  render(withClient(<ComparisonVerdicts groupIds={["g2"]} only="g2" />));
+  const line = await screen.findByText("Mean reward: Improved");
+  expect(line).toHaveAttribute("title", expect.stringContaining("Cost: No detectable change"));
+  expect(line).toHaveAttribute("title", expect.stringContaining("+0.125"));
+  expect(screen.queryByText("Cost: No detectable change")).not.toBeInTheDocument();
+});
+
+it("keeps only the asked run's rows", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json([wire()])));
+  const { container } = render(withClient(<ComparisonVerdicts groupIds={["g1"]} only="g1" />));
+  await waitFor(() => expect(vi.mocked(fetch)).toHaveBeenCalled());
+  expect(container).toBeEmptyDOMElement();
+});

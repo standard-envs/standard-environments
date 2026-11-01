@@ -21,6 +21,15 @@ class IssueState(StrEnum):
     DISMISSED = "dismissed"
 
 
+class MeasuredVerdict(StrEnum):
+    """What a comparison's scores say about a change, with no model in the loop."""
+
+    IMPROVED = "improved"
+    REGRESSED = "regressed"
+    NO_CHANGE = "no_change"
+    TOO_FEW = "too_few"
+
+
 class AnalysisStatus(StrEnum):
     """Where an analysis stands: an upload is `ready` at once; a launched one is
     `queued` until its run files the report, fails, or is cancelled."""

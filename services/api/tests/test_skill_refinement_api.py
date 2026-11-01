@@ -3589,6 +3589,85 @@ async def test_preparation_accepts_uploaded_reports_without_analyst_execution(
     assert response.json()["status"] == "prepared"
 
 
+async def test_a_refinement_evaluation_and_its_rerun_name_the_issue(
+    client, session, bundle_storage, refinement
+):
+    """The issue comes from the refinement, so the launch never has to say it."""
+    import sqlalchemy as sa
+    from prompt_workspace_helpers import issue_on
+    from test_custom_benchmarks_api import _create
+
+    from ge_api.db.tables import ComparisonOrigin, JobSubmission
+    from ge_core.ports.runner import RunStatus
+
+    _, record, _ = refinement
+    await install_candidate(session, bundle_storage, record["refinement_id"])
+    row = await session.get(SkillRefinement, UUID(record["refinement_id"]))
+    principal = Principal(user_id=ADMIN, role=Role.ADMIN)
+    await service.collect_candidate(session, bundle_storage, principal, row)
+    benchmark = await _create(client, user=ADMIN)
+    await add_evaluation_members(
+        session, benchmark["benchmark_id"], row.context["task_ids"]
+    )
+    issue = await issue_on(session, UUID(benchmark["benchmark_id"]), ADMIN)
+    row.issue_id = issue.issue_id
+    proposal = await service.prepare_comparison(
+        session,
+        bundle_storage,
+        principal,
+        row,
+        list(map(UUID, row.context["task_ids"])),
+        UUID(benchmark["benchmark_id"]),
+    )
+    await session.commit()
+    first = await client.post(
+        "/run-groups/comparisons",
+        headers=as_user(ADMIN),
+        json={
+            "custom_benchmark_id": benchmark["benchmark_id"],
+            "idempotency_key": str(uuid4()),
+            "qa_proposal_id": str(proposal.proposal_id),
+            "selection": {"mode": "subset", "task_ids": row.context["task_ids"]},
+            "runs": [
+                {
+                    "agents": ["nop"],
+                    "sandbox": {"provider": "docker"},
+                    "skill_overlay_id": proposal.experiment[key],
+                }
+                for key in ["committed_overlay_id", "edited_overlay_id"]
+            ],
+        },
+    )
+    assert first.status_code == 202, first.text
+    launched = first.json()
+    origin = await session.get(ComparisonOrigin, UUID(launched["comparison_id"]))
+    assert origin.issue_id == issue.issue_id
+    await session.execute(
+        sa.update(JobSubmission)
+        .where(
+            JobSubmission.job_id.in_(
+                [
+                    UUID(child["job_id"])
+                    for group in launched["groups"]
+                    for child in group["children"]
+                ]
+            )
+        )
+        .values(status=RunStatus.CANCELLED)
+    )
+    await session.commit()
+
+    rerun = await client.post(
+        f"/run-groups/{launched['groups'][0]['group_id']}/rerun",
+        headers=as_user(ADMIN),
+        json={"idempotency_key": "again"},
+    )
+
+    assert rerun.status_code == 202, rerun.text
+    again = await session.get(ComparisonOrigin, UUID(rerun.json()["comparison_id"]))
+    assert again.issue_id == issue.issue_id
+
+
 @pytest.mark.parametrize(
     "outcome",
     ["success", "failed", "stale", "submit_failed", "changed_tasks", "legacy"],

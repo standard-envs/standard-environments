@@ -68,6 +68,7 @@ from ge_api.services.task_tree import TaskTreeError, read_manifest_file
 from ge_api.task_qa_schemas import (
     QaAnalyzeSelection,
     QaEvidenceChoices,
+    QaIssueStart,
     QaRuntimeEvent,
     QaToolCall,
 )
@@ -109,6 +110,21 @@ async def preview_analyze_context(
     await validate_execution_capacity(db, context, principal)
     frozen = await authorize_context(db, principal, benchmark_id, context)
     return selected_context(frozen)
+
+
+@router.get(
+    "/benchmarks/{benchmark_id}/issues/{issue_id}/start", response_model=QaIssueStart
+)
+async def start_from_issue(
+    benchmark_id: UUID,
+    issue_id: UUID,
+    principal: Admin,
+    db: DbSession,
+) -> dict[str, Any]:
+    """The evidence and objective a refinement of this issue starts from."""
+    from ge_api.services.task_qa_issues import issue_start
+
+    return await issue_start(db, principal, benchmark_id, issue_id)
 
 
 router.include_router(sessions_router)

@@ -1,6 +1,7 @@
 "use client";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useSearchParams } from "next/navigation";
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 
 import { BenchmarkRunLauncher, type PromptArms } from "@/app/(app)/runs/benchmark-run-launcher";
@@ -597,8 +598,10 @@ function RunEdits({
     onSuccess: () => setBuiltKey(editsKey),
   });
   const stale = overlays.data !== undefined && builtKey !== editsKey;
+  const previousAnalysis = useSearchParams()?.get("previous_analysis") ?? undefined;
   const arms: PromptArms | null = overlays.data && !stale
     ? {
+        origin: { analysisId: previousAnalysis, issueId: overlays.data.originIssueId ?? undefined },
         committedOverlayId: overlays.data.committedOverlayId,
         editedOverlayId: overlays.data.editedOverlayId,
         taskDrafts: Object.fromEntries(

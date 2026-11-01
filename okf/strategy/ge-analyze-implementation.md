@@ -16,6 +16,8 @@ sources:
   - resource: "packages/plugins/run-analysis/src/scripts/ra_compare.py"
   - resource: "packages/plugins/run-analysis/src/scripts/ra_check.py"
   - resource: "packages/plugins/run-analysis/src/config/miss-causes.toml"
+  - resource: "services/api/src/ge_api/services/comparison_verdicts.py"
+  - resource: "services/api/src/ge_api/services/comparison_verdict_reads.py"
 related:
   - "okf/architectures/run-submission.md"
   - "okf/architectures/prompt-workspaces.md"
@@ -131,6 +133,57 @@ list. A report reads `ready` before the worker keeps its findings, so each chang
 re-reads the list once more after 5 seconds; slower findings appear on the next focus or report
 change. The next analysis reads every open and resolved issue on its tasks and owes none a verdict; no
 cap is set, since none has been measured as a problem.
+
+## Measured verdicts (2026-11-01)
+
+A comparison ends in numbers the app computes, with no model in the loop. Once every job of a
+comparison has settled, `comparison_verdicts` holds one row per sibling run group and measure. The
+first group by launch order (`<key>:0`) is the baseline and each other group pairs against it. Tasks
+pair by `task_org/task_name` over authoritative scored `trial_outcomes`: a trial a retry replaced is
+left out, and a regrade counts through the run it regraded. `VERDICT_MEASURES` in `metric_registry.py`
+lists the measures: mean reward, `pass@0.5` read from the same rewards, and every `MetricRow` marked
+`verdict=True` (`cost_usd`), so a new measure is a registry row.
+
+| Verdict | Rule |
+| --- | --- |
+| `improved`, `regressed` | The paired 95% interval excludes zero and the Holm-adjusted p across siblings is under 0.05; the measure's direction names which |
+| `no_change` | Two or more shared tasks and either test not met |
+| `too_few` | Under two shared tasks; the row holds the count and no numbers |
+
+`follow_comparisons` runs in `drain` after `follow_queued_jobs`, each comparison in its own savepoint.
+`reconcile_comparisons` in the five-minute `campaign-reconcile` sweep measures any comparison with no
+rows, so verdicts add no timer. Rows are upserted, so a regrade or retry recomputes in place. Production
+held 2 comparisons on 2026-11-01: `too_few` on one task and `no_change` on three, the slower read 317 ms.
+
+`comparison_origins` records what a comparison set out to test: the analysis and the issue behind it.
+Prompts sends the `previous_analysis` of its URL and the issue its applied refinement named, a
+refinement evaluation reads its issue from the proposal (`experiment_origin`), and a rerun copies its
+source's row. An origin the launcher cannot read, or an issue of another benchmark, is dropped and the
+launch goes ahead. A comparison with neither holds no row, which covers a plain Task QA prompt
+experiment, a launch from the benchmark page and any comparison from before this table.
+
+An issue origin moves that issue on mean reward alone. A dismissed issue keeps its state, and a
+comparison with only an analysis behind it moves nothing.
+
+| Siblings on mean reward | Issue state |
+| --- | --- |
+| Every sibling with numbers `improved` | Resolved |
+| Any sibling `no_change` or `regressed` | Open; a resolved issue reopens |
+| Every sibling `too_few` | Unchanged |
+
+`GET /run-groups/{group_id}/verdicts` answers the comparison a readable group sits in, mean reward
+first, and nothing until every job has settled. On every lane a row shows only to a reader of both its
+run groups (`evidence_readable_group_ids`, benchmark shares included), so a reader of one sibling sees
+no number that used the other. The runs table, Analyze's saved comparison, and Task QA's proposal and
+evaluation cards read this route. An issue carries its own rows as `measured` on `GET
+/improvement-issues`, so the Analyze panel shows them under the issue. Issue state is live through Zero;
+`measured` arrives with the next read of the list, because a verdict files no report.
+
+Each analysis reads them too, staged by the same rule as a contributor reads them, as `issue_context`
+already does. A known issue carries `measured`, a picked issue carries it on its `suggestions` entry,
+and comparisons launched from `previous_analysis` with no issue land in a top-level `measured`.
+Run-analysis 0.14.0 prints "Measured by the app: ..." beside each one and in `run_prior`, and its master
+brief tells the analyst to explain the number and never recompute it.
 
 ## Shared analysis reads
 

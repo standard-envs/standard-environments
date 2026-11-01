@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
+from uuid import UUID
+
 import sqlalchemy as sa
 from test_custom_benchmarks_api import BODY as BENCHMARK
 from test_repo_imports_api import COMMIT, REPO, FakeRepo, _import, _source, task_folder
 from test_repo_imports_api import repo as repo
 from test_repo_sources_api import OWNER, VALID_MANIFEST, recorded
 
+from ge_api.analysis_targets import AnalysisStatus, AnalysisTarget, IssueState
+from ge_api.db.tables import Analysis, ImprovementIssue
 from ge_api.testing import as_user
 
 SKILLS = "src/plugin/skills"
@@ -34,6 +39,36 @@ PLUGIN_FILES = {
     TEMPLATE: b"Review {{ repo }} carefully.\n",
     "README.md": b"# plugin\n",
 }
+
+
+async def issue_on(session, benchmark_id: UUID, owner: str) -> ImprovementIssue:
+    """An open agent-setup issue on *benchmark_id*, from a report *owner* launched."""
+    now = datetime.now(UTC)
+    analysis = Analysis(
+        target_kind=AnalysisTarget.JOBS,
+        producer="run-analysis@0.13.0",
+        submitted_by=owner,
+        status=AnalysisStatus.READY,
+        manifest_digest="sha256:" + "a" * 64,
+        file_count=1,
+        unpacked_bytes=1,
+        ended_at=now,
+    )
+    session.add(analysis)
+    await session.flush()
+    issue = ImprovementIssue(
+        custom_benchmark_id=benchmark_id,
+        origin_analysis_id=analysis.analysis_id,
+        suggestion_id="run:1",
+        suggestion={"where": "agent_setup", "change": "Ask first"},
+        tasks=[],
+        state=IssueState.OPEN,
+        first_seen_at=now,
+        last_seen_at=now,
+    )
+    session.add(issue)
+    await session.flush()
+    return issue
 
 
 def committed(

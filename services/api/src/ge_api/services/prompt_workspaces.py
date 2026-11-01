@@ -956,6 +956,8 @@ async def discard_prompt_file(
     workspace = await synchronize_workspace(session, storage, principal, base)
     if task is None:
         await _forget_file(session, workspace, path)
+        if workspace is not None and not await _edited_files(session, workspace):
+            workspace.origin_issue_id = None
         return
     if workspace is not None:
         text = await committed_instruction_text(
@@ -1239,6 +1241,7 @@ async def build_overlays(
         [entry.sha for files in folders.values() for entry in files],
     )
     workspace_id, committed_id = workspace.workspace_id, None
+    origin_issue_id = workspace.origin_issue_id if edits else None
     if workspace.committed_commit == commit:
         committed_id = workspace.committed_overlay_id
     if committed_id is None:
@@ -1273,7 +1276,9 @@ async def build_overlays(
         )
         edited_id = row.overlay_id
     return PromptOverlaysRead(
-        committed_overlay_id=committed_id, edited_overlay_id=edited_id
+        committed_overlay_id=committed_id,
+        edited_overlay_id=edited_id,
+        origin_issue_id=origin_issue_id,
     )
 
 

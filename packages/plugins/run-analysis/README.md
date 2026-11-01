@@ -91,7 +91,9 @@ row in the results table and a `pass_rule` column in `results.csv`.
   previous/       the earlier recommendations.json ra_previous.py fetched, when one was given; in
                   an app run it also holds the benchmark's `known_issues` (ids `issue:<uuid>`),
                   which the analyst may add to and owes no verdict, and a `do_not_raise` list of
-                  those dismissed or raised from these same runs
+                  those dismissed or raised from these same runs. An entry's `measured` list,
+                  and a top-level one for a launch from the earlier report, hold the app's
+                  paired verdicts on whole runs, which the analyst explains and never recomputes
   report.tar.gz   the packed report ra_publish.py sends
 ```
 

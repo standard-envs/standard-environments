@@ -71,7 +71,7 @@ A start or join claims its range and commits, launches, then binds the tasks to 
 
 No new topic or per-task timer exists. `score_projection.drain` already wakes on every landed trial; after its loop `follow_queued_jobs` moves the affected tiles and `recount_campaigns` updates the counts, in savepoints, so a job outside any campaign pays one query.
 
-`reconcile_campaigns` runs as the `campaign-reconcile` sweep every five minutes, across all campaigns. It repairs tiles a drain missed, frees claims a crashed launch left unbound after 15 minutes, and publishes completed campaigns. Publishing adds the campaign's harness and model to the benchmark's system-maintained Community group (`publish_campaign_group`), then marks its boards for rebuild; a failure is stored in `publish_error` and shown on the board.
+`reconcile_campaigns` runs as the `campaign-reconcile` sweep every five minutes, across all campaigns. It repairs tiles a drain missed, frees claims a crashed launch left unbound after 15 minutes, and publishes completed campaigns. Publishing adds the campaign's harness and model to the benchmark's system-maintained Community group (`publish_campaign_group`), then marks its boards for rebuild; a failure is stored in `publish_error` and shown on the board. The same sweep then measures any settled comparison with no verdict rows (`reconcile_comparisons`, [measured verdicts](../strategy/ge-analyze-implementation.md)), which adds no timer.
 
 ## Reads
 

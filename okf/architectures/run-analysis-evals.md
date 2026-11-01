@@ -71,4 +71,4 @@ The grader image's pins come from the code-review evals' `bundle.toml` (`shared`
 
 Each skill version bumps `version` in the plugin and the dataset (`bundle.toml`), the dataset runs on the platform, and each case's leaderboard row is read against its `baseline.json`; about three trials per case before calling a change real. The project skill `.claude/skills/run-analysis-eval-builder` adds a case from an analysis the owner flags as weak.
 
-Dataset 0.7.0 (run-analysis 0.13.0, 2026-11-01) replanned every case from its recorded inputs. Those inputs predate improvement issues, so no case stages `known_issues` or a `do_not_raise` list, and these evals do not grade how an analyst uses an issue.
+Dataset 0.8.0 (run-analysis 0.14.0, 2026-11-01) replanned every case from its recorded inputs. Those inputs predate improvement issues and measured verdicts, so no case stages `known_issues`, a `do_not_raise` list or `measured`, and these evals do not grade how an analyst uses an issue or a measured number.

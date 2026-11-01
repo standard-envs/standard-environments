@@ -15,6 +15,7 @@ import { Chip, type ChipProps } from "@/components/ui/chip";
 import type { PersonName as PersonNameData } from "@/data/person-names-client";
 import { customBenchmarkKeys } from "@/data/custom-benchmarks-hooks";
 import { usePersonNames } from "@/data/person-names-hooks";
+import { ComparisonVerdicts } from "@/components/measured-verdicts";
 import { ADD_JUDGE_HELP, AddJudgePanel } from "./add-judge-panel";
 import { STAGE_TONE, stageTone } from "./stage-tone";
 import { useRunAgain } from "./use-run-again";
@@ -1013,6 +1014,7 @@ function GroupRow({
                 comparison {group.comparisonId.slice(0, 8)}
               </span>
             ) : null}
+            {group.comparisonId ? <ComparisonVerdicts groupIds={[group.groupId]} only={group.groupId} /> : null}
             {group.skillOverlay ? (
               <span
                 className="text-[10.5px] text-faint"

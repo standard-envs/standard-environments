@@ -98,7 +98,9 @@ reader (see "Marks and the lazy rebuild"). The writers:
   marks its boards (`mark_family_boards`) unless the change cannot reach one. After its loop
   it moves campaign tiles (`follow_queued_jobs`) in savepoints of their own, so a campaign
   failure leaves the scores and marks written and the sweep repairs the tile; a job in no
-  campaign pays one read. A board reads
+  campaign pays one read. `follow_comparisons` runs next and writes a settled comparison's
+  [measured verdicts](../strategy/ge-analyze-implementation.md), on the same terms: a
+  failed one is repaired by the sweep, and a job in no comparison pays one read. A board reads
   only trials, so a queue row marks when it is family-wide (a task's visibility or state),
   its job is gone or purged, or its job holds a trial (`_holds_a_trial`); a launch, an
   agent retry or a cancel before any trial landed holds none and marks nothing. No stored

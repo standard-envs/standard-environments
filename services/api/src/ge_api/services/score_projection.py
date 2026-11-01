@@ -693,6 +693,7 @@ async def drain(session: AsyncSession, queued: Sequence[Any]) -> int:
     from ge_api.services.analyze_rebuild import request_rebuilds
     from ge_api.services.analyze_stats import mark_family_boards
     from ge_api.services.campaign_cells import follow_queued_jobs
+    from ge_api.services.comparison_verdicts import follow_comparisons
 
     failed = 0
     projected: set[UUID] = set()
@@ -745,6 +746,7 @@ async def drain(session: AsyncSession, queued: Sequence[Any]) -> int:
                 )
             )
     await follow_queued_jobs(session, projected)
+    await follow_comparisons(session, projected)
     return failed
 
 

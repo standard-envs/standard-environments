@@ -100,6 +100,8 @@ class QaContext(QaModel):
     trial_ids: list[UUID] | None = None
     evidence_filter: QaEvidenceFilter | None = None
     analyze_selection: QaAnalyzeSelection | None = None
+    #: The issue this conversation sets out to fix; its refinements carry it onward.
+    issue_id: UUID | None = None
 
     @model_validator(mode="after")
     def unique(self) -> QaContext:
@@ -109,6 +111,14 @@ class QaContext(QaModel):
             if isinstance(value, list):
                 setattr(self, name, list(dict.fromkeys(value)))
         return self
+
+
+class QaIssueStart(QaModel):
+    """A conversation's start from one issue: its evidence and what to ask for."""
+
+    context: QaContext
+    title: str
+    objective: str
 
 
 class QaCreate(QaModel):

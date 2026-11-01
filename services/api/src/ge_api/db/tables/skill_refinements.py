@@ -48,6 +48,10 @@ class SkillRefinement(Base):
     proposal_id: Mapped[UUID | None] = mapped_column(
         sa.ForeignKey("task_qa_proposals.proposal_id")
     )
+    #: The issue this refinement set out to fix; its rerun's verdict lands there.
+    issue_id: Mapped[UUID | None] = mapped_column(
+        sa.ForeignKey("improvement_issues.issue_id", ondelete="SET NULL")
+    )
     candidate: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
     feedback: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list)
     status: Mapped[str] = mapped_column(sa.Text, default="prepared")

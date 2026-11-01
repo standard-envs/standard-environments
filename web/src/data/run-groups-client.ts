@@ -1023,8 +1023,15 @@ function selectionBody(selection: SubmitRunGroupInput["selection"]) {
     : { mode: "subset", task_ids: selection.taskIds };
 }
 
+/** What a comparison sets out to test; the server drops what its launcher cannot read. */
+export interface ComparisonOrigin {
+  readonly analysisId?: string;
+  readonly issueId?: string;
+}
+
 export interface SubmitComparisonInput {
   readonly qaProposalId?: string;
+  readonly origin?: ComparisonOrigin;
   readonly source: BenchmarkSource;
   readonly selection: SubmitRunGroupInput["selection"];
   readonly idempotencyKey: string;
@@ -1054,6 +1061,7 @@ export async function submitComparison(
       idempotency_key: input.idempotencyKey,
       runs: input.runs.map(runBody),
       ...(input.qaProposalId ? { qa_proposal_id: input.qaProposalId } : {}),
+      ...(input.origin ? { origin: { analysis_id: input.origin.analysisId, issue_id: input.origin.issueId } } : {}),
     }),
   });
   const payload: unknown = await response.json().catch(() => null);

@@ -2,7 +2,7 @@
 
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { qaRequest, qaContextRequest, type QaContext, type QaSession } from "@/data/task-qa-client";
+import { qaRequest, qaContextRequest, type QaContext, type QaIssueStart, type QaSession } from "@/data/task-qa-client";
 import { fetchLeaderboardGroupsSummary } from "@/data/custom-benchmark-leaderboard";
 import { forgetQaAnalyzeSelection, useQaAnalyzeSelection } from "@/data/task-qa-analyze";
 import { useIdentity } from "@/lib/identity";
@@ -11,6 +11,7 @@ import { conversationOptions } from "./conversation-title";
 import type { TaskQaProps } from "./types";
 import { AnalyzeSelection } from "./analyze-selection";
 import { GroupPicker } from "./group-picker";
+import { IssueStart } from "./issue-start";
 import { MAX_SELECTED_RUNS, MAX_SELECTED_EXECUTION_IDENTITIES, emptyFilter, executionContext, executionIdentityCount, filterExecutions, type EvidenceChoices } from "./evidence-selection";
 import { useLeaderboardGroupSelection } from "@/lib/leaderboard-group-selection";
 
@@ -64,6 +65,8 @@ export function TaskQaWorkspace({
   onRetryAvailableTasks,
   onOpen,
   plugin,
+  issueId,
+  onIssueLeft,
 }: TaskQaProps) {
   const { capabilities, identity } = useIdentity();
   const title = plugin?.title ?? "Task QA";
@@ -84,6 +87,17 @@ export function TaskQaWorkspace({
   const [contextNotice, setContextNotice] = useState("");
   const [creating, setCreating] = useState(false);
   const [precreate, setPrecreate] = useState<{ context: QaContext; choices: EvidenceChoices; initialTaskIds: string[] } | null>(null);
+  const [objective, setObjective] = useState<{ sessionId: string; text: string } | null>(null);
+  // The URL drops the issue a server round trip later, so a started issue hides at once.
+  const [startedIssue, setStartedIssue] = useState<string | null>(null);
+  if (startedIssue && !issueId) setStartedIssue(null);
+  const issueStart = useQuery({
+    queryKey: ["task-qa-issue-start", identity.userId, benchmarkId, issueId],
+    enabled: open && Boolean(benchmarkId && issueId),
+    queryFn: ({ signal }) => qaRequest<QaIssueStart>(`/benchmarks/${benchmarkId}/issues/${issueId}/start`, "GET", undefined, signal),
+    retry: false,
+    refetchOnWindowFocus: false,
+  });
   // Composer mode and rail state survive switching conversations, which remounts each one.
   const layout = useConversationLayout();
   const [headerSlot, setHeaderSlot] = useState<HTMLDivElement | null>(null);
@@ -143,6 +157,38 @@ export function TaskQaWorkspace({
     }
   }
 
+  /** List a new conversation at once and open it; the refetch replaces this page. */
+  async function adopt(row: QaSession) {
+    client.setQueryData<typeof history.data>(historyKey, (data) => data ? {
+      ...data, pages: data.pages.map((page, index) => index ? page : { ...page, items: [row, ...page.items] }),
+    } : { pages: [{ items: [row], next_offset: null }], pageParams: [0] });
+    select(row.session_id);
+    await client.invalidateQueries({ queryKey: historyKey });
+  }
+
+  /** Open a conversation on the issue's frozen evidence, Refine skills chosen. */
+  async function startFromIssue(start: QaIssueStart) {
+    setCreating(true);
+    setError(null);
+    try {
+      const row = await qaRequest<QaSession>("/sessions", "POST", {
+        benchmark_id: benchmarkId,
+        title: start.title,
+        context: qaContextRequest(start.context),
+      });
+      layout.setMode("refine");
+      layout.setShowSelectors(true);
+      setObjective({ sessionId: row.session_id, text: start.objective });
+      setStartedIssue(issueId ?? null);
+      onIssueLeft?.();
+      await adopt(row);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setCreating(false);
+    }
+  }
+
   /** Compute starts on the first message, after the user selects evidence. */
   async function create({ withoutAnalyze = false } = {}) {
     if (tasksUnavailable) return setError("Benchmark tasks are still loading; start the conversation once they load.");
@@ -177,14 +223,10 @@ export function TaskQaWorkspace({
         context: qaContextRequest(context),
       });
       if (fromAnalyze && benchmarkId) forgetQaAnalyzeSelection(identity.userId, benchmarkId);
-      // The picker lists the new row at once; the refetch below replaces this page.
-      client.setQueryData<typeof history.data>(historyKey, (data) => data ? {
-        ...data, pages: data.pages.map((page, index) => index ? page : { ...page, items: [row, ...page.items] }),
-      } : { pages: [{ items: [row], next_offset: null }], pageParams: [0] });
-      select(row.session_id);
       setPrecreate(null);
+      const adopted = adopt(row);
       setContextNotice(notice);
-      await client.invalidateQueries({ queryKey: historyKey });
+      await adopted;
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
@@ -307,10 +349,19 @@ export function TaskQaWorkspace({
               <button type="button" className="button-primary" disabled={creating || tasksUnavailable || !precreateValid} onClick={() => void create()}>Create conversation</button>
               <button type="button" className="button-secondary" disabled={creating} onClick={() => setPrecreate(null)}>Cancel</button>
             </div>
-          </section> : sessionId ? (
+          </section> : issueId && benchmarkId && startedIssue !== issueId ? (
+            <IssueStart
+              start={issueStart.data}
+              error={issueStart.error?.message}
+              creating={creating}
+              onStart={(start) => void startFromIssue(start)}
+              onCancel={() => onIssueLeft?.()}
+            />
+          ) : sessionId ? (
             <Conversation
               key={`${identity.userId}:${sessionId}`}
               sessionId={sessionId}
+              objective={objective?.sessionId === sessionId ? objective.text : undefined}
               benchmarkId={benchmarkId}
               taskIds={taskIds}
               availableTasks={availableTasks}

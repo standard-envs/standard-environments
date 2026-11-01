@@ -42,6 +42,29 @@ function created() {
     .map(([, , body]) => (body as { context: qa.QaContext }).context);
 }
 
+it("starts a refinement from an issue on its frozen evidence, in Refine skills, with its objective", async () => {
+  const start = { title: "Refine: Ask first", objective: "Ask first Expected: Fewer misses",
+    context: { ...context, issue_id: "issue", trial_ids: ["trial"], group_ids: ["run"], analysis_ids: ["report"], selected_jobs: { run: ["job"] } } };
+  serveBenchmark(async () => { throw new Error("no handoff"); });
+  const served = vi.mocked(qa.qaRequest).getMockImplementation()!;
+  vi.mocked(qa.qaRequest).mockImplementation(async (path, ...args) =>
+    path.endsWith("/issues/issue/start") ? start : served(path, ...args));
+  const left = vi.fn();
+  const user = userEvent.setup();
+  mount("benchmark", undefined, { issueId: "issue", onIssueLeft: left });
+  await user.click(screen.getByRole("button", { name: "Task QA" }));
+  expect(await screen.findByText("Ask first Expected: Fewer misses")).toBeInTheDocument();
+  expect(screen.getByText(/1 run · .* · 1 report · 1 attempt selected/)).toBeInTheDocument();
+
+  await user.click(screen.getByRole("button", { name: "Start refinement" }));
+
+  await waitFor(() => expect(created()).toHaveLength(1));
+  expect(created()[0]!.issue_id).toBe("issue");
+  await waitFor(() => expect(left).toHaveBeenCalled());
+  expect(await screen.findByRole("combobox", { name: "Message action" })).toHaveValue("refine");
+  expect(await screen.findByDisplayValue("Ask first Expected: Fewer misses")).toBeInTheDocument();
+});
+
 it("opens a new conversation from New and selects it before history refreshes", async () => {
   serveBenchmark(async () => { throw new Error("no handoff"); });
   let release!: () => void;

@@ -129,6 +129,8 @@ class MetricRow:
     needs: Needs = "stored"
     #: Set by the counted grade, so a regrade's own value; others are the run's.
     graded: bool = False
+    #: A comparison's measured verdict reports this metric beside mean reward.
+    verdict: bool = False
 
 
 def _mapping(value: Any) -> Mapping[str, Any]:
@@ -399,6 +401,7 @@ def _row(
     extract: Callable[[TrialMetricInput], Measured | None],
     config_aggregate: Literal["mean", "median"] = "mean",
     graded: bool = False,
+    verdict: bool = False,
 ) -> MetricRow:
     """One registry row, in the order the columns read; every Quality and Rubric row is
     graded."""
@@ -412,6 +415,7 @@ def _row(
         extract,
         config_aggregate=config_aggregate,
         graded=graded or group in (_QUALITY, _RUBRIC),
+        verdict=verdict,
     )
 
 
@@ -583,6 +587,7 @@ STORED_METRICS: tuple[MetricRow, ...] = (
         _EFFICIENCY,
         "Cost of the trial in US dollars, as recorded with its measurement source.",
         _column("cost_usd"),
+        verdict=True,
     ),
     _row(
         "wall_seconds",
@@ -745,6 +750,33 @@ STORED_METRICS: tuple[MetricRow, ...] = (
     ),
 )
 _BY_KEY = {row.key: row for row in STORED_METRICS}
+
+
+@dataclass(frozen=True)
+class VerdictMeasure:
+    """One line of a comparison's measured verdict and which way is better."""
+
+    key: str
+    label: str
+    direction: Direction
+
+
+#: A task's reward at or above this passes, on the verdict's pass@k line.
+VERDICT_PASS_LINE = 0.5
+REWARD_MEASURE = VerdictMeasure("reward", "Mean reward", "higher")
+PASS_MEASURE = VerdictMeasure(
+    f"pass@{VERDICT_PASS_LINE}", f"Pass at {VERDICT_PASS_LINE}", "higher"
+)
+#: Mean reward first and pass@k its own line; a metric row joins with `verdict=True`.
+VERDICT_MEASURES: tuple[VerdictMeasure, ...] = (
+    REWARD_MEASURE,
+    PASS_MEASURE,
+    *(
+        VerdictMeasure(row.key, row.label, row.direction)
+        for row in STORED_METRICS
+        if row.verdict
+    ),
+)
 
 
 def _reward_row(dimension: str) -> MetricRow:
