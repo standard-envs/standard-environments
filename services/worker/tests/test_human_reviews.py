@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
+import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from ge_api.db.tables import (
@@ -407,6 +408,12 @@ async def test_repair_rotates_past_a_full_batch_of_revoked_edit_grants(
             )
             == 0
         )
+        assert (
+            await session.scalar(
+                sa.select(sa.func.count()).select_from(HumanReviewCollection)
+            )
+            == 0
+        )
         assert caplog.text.count("HumanReviewReadOnly") == 25
         calls.clear()
         assert (
@@ -416,6 +423,13 @@ async def test_repair_rotates_past_a_full_batch_of_revoked_edit_grants(
             == 0
         )
     assert calls == [(healthy.group_id, task.task_id)]
+    # Refusals persist nothing, and the healthy group has no slots to record yet.
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count()).select_from(HumanReviewCollection)
+        )
+        == 0
+    )
 
 
 async def test_finish_survives_review_selection_failure(monkeypatch, caplog):
