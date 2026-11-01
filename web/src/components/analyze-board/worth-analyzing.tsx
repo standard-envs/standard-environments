@@ -9,7 +9,7 @@ import { analyzeBoardKey, fetchBoardNewTrials, type BoardSource } from "@/data/a
 import { issuesQuery, type ImprovementIssue } from "@/data/improvement-issues";
 import type { BenchmarkSource } from "@/data/run-groups-client";
 
-import type { Model } from "./board-model";
+import { failedBy, type Model } from "./board-model";
 
 /** How many tasks each run group's line names; the board's task charts hold the rest. */
 const SHOWN_TASKS = 3;
@@ -37,15 +37,15 @@ export function worthRows(m: Model, fresh: ReadonlySet<string>, issues: readonly
         ? [{ task: cell.task, gap: cell.mean - median, issues: open.filter((issue) => issue.tasks.includes(cell.task)).length }]
         : [];
     });
-    const failed = m.d.outcomes.filter((row) => row.config === id && row.outcome_class === "failed");
-    /** How many of this run group's failed trials pass *test*. */
-    const count = (test: (fclass: string | null) => boolean) =>
-      failed.filter((row) => test(row.fclass)).reduce((sum, row) => sum + row.trials, 0);
+    /** How many of this run group's trials failed by *who*. */
+    const count = (who: "agent" | "system") => m.d.outcomes
+      .filter((row) => row.config === id && failedBy(row) === who)
+      .reduce((sum, row) => sum + row.trials, 0);
     return [{
       id, fresh: held,
       tasks: under.sort((a, b) => a.gap - b.gap).slice(0, SHOWN_TASKS),
-      agent: count((fclass) => fclass !== "system"),
-      system: count((fclass) => fclass === "system"),
+      agent: count("agent"),
+      system: count("system"),
     }];
   }).sort((a, b) => b.fresh - a.fresh);
 }

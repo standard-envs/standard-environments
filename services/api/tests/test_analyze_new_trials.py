@@ -20,8 +20,10 @@ from ge_api.db.tables import (
     CompletedRound,
     Trial,
 )
+from ge_api.services import analyze_parts, analyze_stats
 from ge_api.services.leaderboard_groups import LEGACY_GROUP_ID
 from ge_api.testing import as_user, drain_score_queue
+from ge_core.ports.identity import Principal, Role
 
 DIGEST = "sha256:" + "a" * 64
 NOW = datetime(2026, 11, 1, tzinfo=UTC)
@@ -236,6 +238,30 @@ async def test_only_the_readers_own_runs_can_be_sent_to_an_analysis(
     assert stranger.json()["launch_trial_ids"] == []
     assert len(submitter.json()["launch_trial_ids"]) == len(trials)
     assert len(admin.json()["launch_job_ids"]) == len(trials)
+
+
+async def test_a_partition_not_built_lists_no_other_partitions_trials(
+    session, users
+) -> None:
+    """A pending partition's row is another board, so both lanes refuse as it does."""
+    benchmark, _, _ = await _custom_board(session)
+    dataset, group, _ = await _public_board(session)
+    [stored] = await _boards(session, benchmark)
+    board = await _board(session, dataset, group)
+    await analyze_parts.mark_boards(
+        session, [stored.board_id, board.board_id], analyze_parts.DEFINITION
+    )
+    owner = Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
+    reader = Principal(user_id=READER, role=Role.CONTRIBUTOR)
+
+    with pytest.raises(analyze_stats.AnalyzeStatsUnavailable, match="being built"):
+        await analyze_stats.read_group_new_trials(
+            session, owner, benchmark, stored.group_id, "not-stored"
+        )
+    with pytest.raises(analyze_stats.AnalyzeStatsUnavailable, match="being built"):
+        await analyze_stats.read_dataset_new_trials(
+            session, reader, dataset, group, "not-stored"
+        )
 
 
 async def test_a_viewer_the_board_refuses_reads_no_new_trials(

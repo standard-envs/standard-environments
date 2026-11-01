@@ -115,6 +115,12 @@ export function labelFor(c: { model: string; effort: string | null }): string {
 }
 
 /** Every lookup the charts make, as indexes over the stored document's rows. */
+/** Who an outcome row's failure falls to, or null when the row did not fail. */
+export function failedBy(row: Board["outcomes"][number]): "agent" | "system" | null {
+  if (row.outcome_class !== "failed") return null;
+  return row.fclass === "system" ? "system" : "agent";
+}
+
 export interface Model {
   d: Board;
   ids: string[];

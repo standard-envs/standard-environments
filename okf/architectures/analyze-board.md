@@ -443,7 +443,9 @@ by `analysis_attempts.trial_id`, whatever the report's target. `launch_job_ids` 
 read. `resolve_target` lets a launch name exactly those runs, and a public board's reader
 learns no other person's job id. It takes 15 to 34 ms on the largest board, 773 trials
 (production, read-only, 2026-11-01). The read stands apart from the status, which refires on
-every rewritten part. A filed analysis marks no board, since nothing stored changes.
+every rewritten part. A filed analysis marks no board, since nothing stored changes. A board
+still building refuses this read as the board read does, because a pending partition's row
+is another partition's board.
 
 The Worth analyzing card (`worth-analyzing.tsx`) shows over the lineup while a trial is new,
 and stores nothing. A run group's tasks furthest under the field median come from `cells`
