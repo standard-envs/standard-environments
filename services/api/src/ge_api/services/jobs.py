@@ -1894,6 +1894,11 @@ async def retry_grading_job(
     else:
         wanted = task_id if task_id is not None else trial.task_id
         choice = next((c for c in choices if c.task.task_id == wanted), None)
+        # Another version runs its verifier on this user's key, so it must be runnable.
+        if wanted != trial.task_id and not await session.scalar(
+            sa.select(runnable_to(principal)).where(Task.task_id == wanted)
+        ):
+            choice = None
     if choice is None:
         raise JobSubmissionRefused(f"no task {task_id or trial.task_id}")
     task = choice.task

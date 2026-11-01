@@ -891,7 +891,7 @@ do not become retryable. This adds no credential substitution or budget authorit
   trial page names the latest and offers no other. A latest version Harbor cannot
   regrade refuses the regrade, with no fallback to an older one. A slot's regrade from
   a run group stays on the slot's version, which an execution's foreign key holds, and
-  an added grade may name `task_id`, staying on the trial's own without it. A version whose
+  an added grade may name `task_id`, a version the user may run, staying on the trial's own without it. A version whose
   ordered step names differ from the recorded trial's is refused, since Harbor
   replays the same steps. Another version is admitted on the source's lane exactly
   as a fresh run of it would be (the trials route passes `resolve_sandbox` to

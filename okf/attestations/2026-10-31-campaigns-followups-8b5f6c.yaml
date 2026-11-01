@@ -119,3 +119,10 @@
   status: pass
   method: "Re-read the retry-grading paragraph against latest_regrade_choice and latest_task_versions."
   details: "Latest means the newest version the user may run."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/campaigns-followups"
+  at: "2026-11-01T00:53:59Z"
+  kind: reread
+  status: pass
+  method: "Re-read the retry-grading paragraph against the named version check in retry_grading_job."
+  details: "A named version other than the trial's own must be runnable."
