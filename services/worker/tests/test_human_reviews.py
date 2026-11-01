@@ -681,6 +681,43 @@ async def test_a_refused_late_run_falls_back_to_an_editor_already_prepared(
     assert calls == [first.group_id, second.group_id]
 
 
+async def test_the_benchmark_owner_prepares_when_no_submitter_still_edits(
+    session, users, monkeypatch
+):
+    """A late run whose every launcher lost Edit is prepared as the benchmark's owner,
+    who keeps Edit without having launched a group."""
+    group, _, _ = await _group(session, age=20)
+    benchmark = await session.get(CustomBenchmark, group.custom_benchmark_id)
+    benchmark.owner_id = "dev-reviewer"
+    session.add(
+        CustomBenchmarkShare(
+            benchmark_id=benchmark.benchmark_id,
+            user_id=OWNER,
+            granted_by="dev-reviewer",
+            can_edit=False,
+        )
+    )
+    await session.commit()
+    outcomes = []
+    real = human_reviews.prepare_human_review
+
+    async def recording(*args, **kwargs):
+        """Record who prepared and whether they were refused."""
+        try:
+            result = await real(*args, **kwargs)
+        except Exception as exc:
+            outcomes.append((args[1].user_id, type(exc).__name__))
+            raise
+        outcomes.append((args[1].user_id, "prepared"))
+        return result
+
+    monkeypatch.setattr(human_reviews, "prepare_human_review", recording)
+    await human_reviews.prepare_reviews(
+        _sessions(session), object(), object(), deployment="reviews"
+    )
+    assert outcomes == [(OWNER, "HumanReviewReadOnly"), ("dev-reviewer", "prepared")]
+
+
 async def test_an_output_publishing_for_another_deployment_is_left_to_it(
     session, users, monkeypatch
 ):

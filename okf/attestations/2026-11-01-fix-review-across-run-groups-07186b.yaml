@@ -158,3 +158,10 @@
   status: pass
   method: "Review round 5 (2026-11-01): read the reader paragraph against web/src/components/human-review-reader.tsx (reload calls openHumanReview; superseded = current.data.collectionId differs from the held round). Not otherwise re-read."
   details: "The reader offers the newer round and reloads through open."
+- note: "okf/architectures/repository-human-review.md"
+  by: "claude/fix-review-across-run-groups"
+  at: "2026-11-01T19:52:36Z"
+  kind: reread
+  status: pass
+  method: "Review round 6 (2026-11-01): read the scope paragraph against human_review_access.launch_deployment (coalesce of run_groups.deployment with the first job's stack, ordered by job_id like the migration backfill), _scope, _groups_in and scope_key, and the migration's now nullable, default-free column; read the readiness paragraph against ge_worker.human_reviews._other_submitters (submitters, then the benchmark owner when the scope is shared). Rest of the note not re-read."
+  details: "A group written without a deployment reads its first job's stack; a shared scope falls back to the benchmark owner."

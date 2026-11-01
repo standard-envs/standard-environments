@@ -11,8 +11,10 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.tables import JobSubmission, RunGroup, RunGroupTask
+from ge_api.db.tables.custom_benchmarks import CustomBenchmark
 from ge_api.db.tables.human_reviews import HumanReviewCollection
 from ge_api.human_review_schemas import HumanReviewRead
+from ge_api.services.benchmark_access import private_group
 from ge_api.services.human_review_access import scope_key
 from ge_api.services.human_reviews import (
     HumanReviewNotFound,
@@ -169,7 +171,8 @@ async def _prepare_scope(
             )
             settled = [*(settled or []), group_id]
             if not queue and not widened:
-                # The scope's other submitters, so one revoked grant strands no run.
+                # The scope's other submitters, then a shared scope's benchmark owner,
+                # so revoked grants strand no run.
                 tried = {submitter for _, submitter in candidates}
                 others = await _other_submitters(sessions, key, task_id)
                 queue = [row for row in others if row[1] not in tried]
@@ -194,21 +197,36 @@ async def _prepare_scope(
 async def _other_submitters(
     sessions: async_sessionmaker[AsyncSession], key: str, task_id: UUID
 ) -> list[tuple[UUID, str]]:
-    """Every in-scope group with the task, newest first, one per submitter."""
+    """Every in-scope group with the task, newest first, one per submitter, then the
+    benchmark's owner for a shared scope, who keeps Edit without launching a group."""
     async with sessions() as session:
-        rows = await session.execute(
-            sa.select(RunGroup.group_id, RunGroup.submitted_by)
-            .join(RunGroupTask, RunGroupTask.group_id == RunGroup.group_id)
-            .where(
-                RunGroupTask.task_id == task_id,
-                RunGroupTask.review_snapshot.is_not(None),
-                scope_key() == key,
+        rows = (
+            await session.execute(
+                sa.select(
+                    RunGroup.group_id,
+                    RunGroup.submitted_by,
+                    CustomBenchmark.owner_id,
+                    private_group().label("private"),
+                )
+                .join(RunGroupTask, RunGroupTask.group_id == RunGroup.group_id)
+                .outerjoin(
+                    CustomBenchmark,
+                    CustomBenchmark.benchmark_id == RunGroup.custom_benchmark_id,
+                )
+                .where(
+                    RunGroupTask.task_id == task_id,
+                    RunGroupTask.review_snapshot.is_not(None),
+                    scope_key() == key,
+                )
+                .order_by(RunGroup.created_at.desc())
             )
-            .order_by(RunGroup.created_at.desc())
-        )
+        ).all()
     seen: dict[str, UUID] = {}
-    for group_id, owner in rows:
-        seen.setdefault(owner, group_id)
+    for group_id, submitter, _, _ in rows:
+        seen.setdefault(submitter, group_id)
+    # One scope shares one benchmark and privacy, so the newest row speaks for all.
+    if rows and rows[0].owner_id is not None and not rows[0].private:
+        seen.setdefault(rows[0].owner_id, rows[0].group_id)
     return [(group_id, owner) for owner, group_id in seen.items()]
 
 

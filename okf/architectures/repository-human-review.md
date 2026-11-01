@@ -80,7 +80,9 @@ collaborators read. It is compared only with the same owner's private groups on 
 benchmark. Groups compare only within the deployment that launched them
 (`run_groups.deployment`, set at launch and backfilled from each group's jobs), since one
 worker reads only its own estate's buckets: a local worker's groups on a benchmark form
-their own review beside production's. `ge-ingest retag-deployment` moves job rows but
+their own review beside production's. The column has no default, so a group the old API
+writes between the migration and the deploy stays NULL and `launch_deployment` reads its
+first job's stack, the same choice as the backfill. `ge-ingest retag-deployment` moves job rows but
 never this column, so a cutover keeps every scope key and its saved decisions; the
 worker that owns the retagged jobs prepares those scopes. A preference group still refuses
 repeated attempts; a group
@@ -200,7 +202,8 @@ pair's last attempt. The sweep takes only tasks with a job that finished after t
 never polled, and a worker takes only its own deployment's runs. One scope's task is
 prepared once per pass, as the first selected submitter who still has Edit access, with
 that submitter's own role; when every selected submitter is refused, the scope's other
-submitters are tried before the task settles. An operator's
+submitters are tried, then the benchmark's owner for a shared scope, before the task
+settles. An operator's
 launch of someone else's benchmark therefore prepares. Selection locks task rows with
 `SKIP LOCKED` and commits `review_last_attempted_at` first, so a revoked grant or a
 failing task cannot monopolize the window. `review_prepared_at` moves only after a
