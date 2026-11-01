@@ -381,6 +381,44 @@ def sized_for(
     )
 
 
+def sized_from_peak(
+    machine_type: str,
+    cpus: int,
+    memory_mib: int,
+    peak: Mapping[str, Any],
+    *,
+    at_once: int,
+) -> tuple[str, int | None, int | None] | None:
+    """The cheapest type for *at_once* trials at a measured *peak* (whole cores and GiB,
+    never above the declared *cpus* and *memory_mib*), and the per-trial CPU and memory
+    limits that type needs below the declaration; None when there is nothing to use."""
+    cores, mib = (_positive(peak.get(key)) for key in ("cores", "memory_mib"))
+    if not (cpus and memory_mib and cores and mib):
+        return None
+    need_cpus = min(cpus, math.ceil(cores))
+    need_mib = min(memory_mib, math.ceil(mib / 1024) * 1024)
+    sized = sized_like(
+        machine_type, need_cpus * at_once, need_mib * at_once + HOST_RESERVE_MIB
+    )
+    match = _TYPE.match(sized or "")
+    if sized is None or match is None:
+        return None
+    vcpus = int(match["vcpus"])
+    room = (type_memory_mib(sized) - HOST_RESERVE_MIB) // at_once
+    return (
+        sized,
+        vcpus if vcpus < cpus else None,
+        room if room < memory_mib else None,
+    )
+
+
+def _positive(value: object) -> float | None:
+    """*value* as a positive number, else None (a bool is not one)."""
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    return float(value) if value > 0 else None
+
+
 def sizes(machine_type: str) -> bool:
     """Whether *machine_type* is a standard or highmem type of a family listed here."""
     match = _TYPE.match(machine_type)

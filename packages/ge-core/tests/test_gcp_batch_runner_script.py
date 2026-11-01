@@ -1088,3 +1088,48 @@ async def test_a_phase_without_a_sampler_writes_no_usage(
     named, manifest = await _run_disk_phase(tmp_path, monkeypatch, [12, 52, 40])
     with pytest.raises(NamedObjectMissing):
         await named.read(usage_object(manifest.job_id, BatchPhase.AGENT))
+
+
+async def test_a_manifests_lowered_limits_reach_harbor_and_its_usage(
+    tmp_path: Path,
+) -> None:
+    """The grader manifest's container limits go to Harbor's own environment, where
+    the guarded Docker environment reads them, and are recorded with what was used."""
+    from ge_core.gcp_batch.manifest import ContainerLimits, usage_object
+    from ge_core.gcp_batch.usage import PhaseUsage
+    from ge_core.harbor.guarded_environment import (
+        CONTAINER_CPUS_ENV,
+        CONTAINER_MEMORY_ENV,
+    )
+
+    harbor = _fake_harbor(tmp_path)
+    named, trees, task_cas, manifest = await _stage(tmp_path, phase=BatchPhase.AGENT)
+    manifest = manifest.model_copy(
+        update={"container_limits": ContainerLimits(cpus=2, memory_mib=6144)}
+    )
+    await named.write(
+        manifest_object(manifest.job_id, BatchPhase.AGENT),
+        manifest.model_dump_json().encode(),
+    )
+    done = await run_phase(
+        job_id=manifest.job_id,
+        phase=BatchPhase.AGENT,
+        named=named,
+        task_cas_for=_stores(task_cas, trees),
+        work=tmp_path / "work",
+        secret=None,
+        harbor_bin=str(harbor),
+        poll_seconds=0.05,
+        stage=lambda _images: None,
+        usage=_Sampled(),
+    )
+    restored = tmp_path / "restored"
+    await trees.materialise_dir(done.output_digest, restored)
+    seen = json.loads(
+        (restored / "jobs" / str(manifest.job_id) / "seen-env.json").read_text()
+    )
+    assert (seen[CONTAINER_CPUS_ENV], seen[CONTAINER_MEMORY_ENV]) == ("2", "6144")
+    usage = PhaseUsage.model_validate_json(
+        await named.read(usage_object(manifest.job_id, BatchPhase.AGENT))
+    )
+    assert (usage.limit_cpus, usage.limit_memory_mib) == (2, 6144)

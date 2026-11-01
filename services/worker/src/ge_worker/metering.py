@@ -188,6 +188,38 @@ async def _record_measurement(
     )
 
 
+async def measured_grader_peak(
+    session: AsyncSession, config: Mapping[str, Any] | None
+) -> dict[str, float | int] | None:
+    """The largest cores and memory the grader of this job's one task, agent and model
+    reached at its declared limits; None unmeasured or after any out-of-memory kill."""
+    task, agent, model = job_task_and_agent(config)
+    if task is None:
+        return None
+    m, a = ComputeUsageMeasurement, ComputeUsageAttempt
+    # A run under lowered limits peaks below them, so it never sizes the next one.
+    declared = m.limit_cpus.is_(None) & m.limit_memory_mib.is_(None)
+    cores, memory, killed = (
+        await session.execute(
+            sa.select(
+                sa.func.max(m.trial_cpu_peak_cores).filter(declared),
+                sa.func.max(m.trial_memory_peak_mib).filter(declared),
+                sa.func.bool_or(m.oom_kills > 0),
+            )
+            .join(a, a.attempt_id == m.attempt_id)
+            .where(
+                m.task_digest == task,
+                m.agent.is_not_distinct_from(agent),
+                m.model.is_not_distinct_from(model),
+                a.phase == "grader",
+            )
+        )
+    ).one()
+    if killed or cores is None or memory is None:
+        return None
+    return {"cores": float(cores), "memory_mib": int(memory)}
+
+
 def job_task_and_agent(
     config: Mapping[str, Any] | None,
 ) -> tuple[str | None, str | None, str | None]:

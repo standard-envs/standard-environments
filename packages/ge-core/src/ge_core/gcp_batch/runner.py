@@ -336,6 +336,7 @@ async def run_phase(
     )
     cleanup_error: str | None = None
     measured: PhaseUsage | None = None
+    limits = manifest.container_limits
     async with token_channel if token_channel is not None else nullcontext() as channel:
         runner = LocalHarborRunner(
             work / "runner",
@@ -349,6 +350,8 @@ async def run_phase(
             source_build_registry_hosts=source_registry_hosts,
             source_build_gcp_registry_host=source_build_gcp_registry_host,
             source_build_registry_token_path=str(channel.path) if channel else None,
+            container_cpus=limits.cpus if limits else None,
+            container_memory_mib=limits.memory_mib if limits else None,
         )
         if before_submit is not None:
             await before_submit()
@@ -428,6 +431,11 @@ async def run_phase(
     )
     stored = await put_run_tree(tree_cas, job_dir)
     if measured is not None:
+        if limits is not None:
+            measured.limit_cpus, measured.limit_memory_mib = (
+                limits.cpus,
+                limits.memory_mib,
+            )
         measured.disk_used_gib, measured.disk_total_gib = (
             max(disk_used.values()),
             disk_total,

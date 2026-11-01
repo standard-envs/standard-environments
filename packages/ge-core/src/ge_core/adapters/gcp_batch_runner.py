@@ -66,6 +66,7 @@ from ge_core.gcp_batch.handle import (
 from ge_core.gcp_batch.manifest import (
     BUILT_AT_LABEL,
     GRADED_IN_PLACE,
+    GRADER_PEAK,
     SECRET_VERSION_ENV_NAME,
     SOURCE_BRANCH_LABEL,
     SOURCE_COMMIT_LABEL,
@@ -73,6 +74,7 @@ from ge_core.gcp_batch.manifest import (
     TASK_PATH_SCHEME,
     BatchPhase,
     CasLocation,
+    ContainerLimits,
     PhaseDone,
     PhaseManifest,
     SecretPayload,
@@ -111,6 +113,7 @@ from ge_core.gcp_batch.shape import (
     declared_task,
     run_seconds,
     sized_for,
+    sized_from_peak,
     sized_like,
     sizes,
     trial_waves,
@@ -2532,6 +2535,9 @@ class GcpBatchRunner:
                 gateway_channel=config.get("gateway_channel"),
                 submitted_by=spec.submitted_by,
                 n_concurrent_trials=self._n_concurrent_trials,
+                container_limits=shape.grader_limits
+                if phase is BatchPhase.GRADER
+                else None,
             )
             await self._write_named(
                 manifest_object(spec.job_id, phase), manifest.model_dump_json().encode()
@@ -2645,6 +2651,7 @@ class GcpBatchRunner:
             gateway_channel=config.get("gateway_channel"),
             submitted_by=spec.submitted_by,
             n_concurrent_trials=self._n_concurrent_trials,
+            container_limits=shape.grader_limits,
         )
         await self._write_named(
             manifest_object(spec.job_id, BatchPhase.GRADER),
@@ -2791,6 +2798,8 @@ class GcpBatchRunner:
             machine_type_requested=requested,
             machine_type_derived=is_derived,
             grader_machine_type=grader,
+            # A GPU shape keeps its own size, so no limit is lowered for it.
+            grader_limits=None if gpu_shapes else derived.grader_limits,
             boot_image=s.boot_image_for(str(dataset) if dataset else None),
             boot_disk_gb=boot_disk_gb,
             provisioning_model=provisioning_model,
@@ -2868,6 +2877,24 @@ class GcpBatchRunner:
             else phase_type(declared.task_cpus, declared.task_memory_mib)
         )
         grader = phase_type(declared.grader_cpus, declared.grader_memory_mib)
+        limits = None
+        # Only the grader drops to what it measured: an agent's run is what scores
+        # compare, so it keeps its declared size and limits.
+        peak = kwargs.get(GRADER_PEAK)
+        if isinstance(peak, Mapping) and not (
+            in_place or _job_named_machine_type(kwargs)
+        ):
+            measured = sized_from_peak(
+                base,
+                declared.grader_cpus,
+                declared.grader_memory_mib,
+                peak,
+                at_once=at_once,
+            )
+            if measured is not None:
+                grader, cpus, memory_mib = measured
+                if cpus or memory_mib:
+                    limits = ContainerLimits(cpus=cpus, memory_mib=memory_mib)
         machine = agent if agent != base else None
         image_bytes = 0
         # One remote behind several local aliases (`frozen_images`) is stored once.
@@ -2916,6 +2943,7 @@ class GcpBatchRunner:
         return _DerivedShape(
             machine_type=machine,
             grader_machine_type=None if in_place else grader,
+            grader_limits=limits,
             boot_disk_gb=disk,
             run_seconds=run,
         )
@@ -3894,6 +3922,7 @@ class _SubmitShape:
     machine_type_requested: bool
     machine_type_derived: bool
     grader_machine_type: str | None
+    grader_limits: ContainerLimits | None
     boot_image: str
     boot_disk_gb: int
     provisioning_model: str
@@ -3908,6 +3937,8 @@ class _DerivedShape:
     machine_type: str | None = None
     #: The grader's type for its own need; None graded in place.
     grader_machine_type: str | None = None
+    #: Container limits the grader's measured type sets below the declaration.
+    grader_limits: ContainerLimits | None = None
     boot_disk_gb: int | None = None
     run_seconds: dict[str, int] = field(default_factory=dict)
 

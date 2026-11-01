@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from uuid import UUID
+
 import pytest
 
 from ge_core.adapters.gcp_batch_runner import GcpBatchRunner
@@ -932,3 +934,86 @@ def test_a_handle_without_a_grader_type_grades_on_the_agents(tmp_path):
     new = GcpBatchHandle.model_validate(raw)
     assert h.runner._machine_type_of(new, BatchPhase.GRADER) == "n2-standard-2"
     assert h.runner._machine_type_of(new, BatchPhase.AGENT) == "n2-standard-4"
+
+
+#: A 4-CPU, 8 GiB task graded in its own environment (shared mode).
+FOUR = b"""
+[agent]
+timeout_sec = 1800.0
+[environment]
+cpus = 4
+memory_mb = 8192
+"""
+
+
+async def _graded_with(tmp_path, monkeypatch, toml: bytes, **kwargs):
+    """`_graded` for a launch carrying *kwargs*; also the grader's manifest."""
+    from ge_core.gcp_batch.handle import GcpBatchHandle
+    from ge_core.gcp_batch.manifest import BatchPhase, manifest_object
+    from ge_core.gcp_batch.testing import Harness
+    from ge_core.ports.runner import RunStatus
+
+    async def fake_read(_storage, _digest, _patterns):
+        """*toml* as the task.toml of every digest."""
+        return {"task.toml": toml}
+
+    monkeypatch.setattr(
+        "ge_core.adapters.gcp_batch_runner.read_bundle_files", fake_read
+    )
+    h = Harness(tmp_path)
+    spec = h.spec(job_id=UUID(int=7), **kwargs)
+    spec = spec.model_copy(
+        update={"harbor_job_config": {**spec.harbor_job_config, "n_attempts": 1}}
+    )
+    handle = await h.launch(spec)
+    h.batch.set_state(h.job_name(spec.job_id, BatchPhase.AGENT), "SUCCEEDED")
+    await h.ship_done(spec.job_id, BatchPhase.AGENT, status=RunStatus.SUCCEEDED)
+    handle = await h.runner.status(handle)
+    assert handle.external_ref is not None
+    manifests = {
+        phase: await h.named.read(manifest_object(spec.job_id, phase))
+        for phase in BatchPhase
+    }
+    return h, GcpBatchHandle.model_validate_json(handle.external_ref), manifests
+
+
+async def test_a_grader_that_peaked_low_gets_a_smaller_vm_and_matching_limits(
+    tmp_path, monkeypatch
+):
+    """The 4-CPU task's grader peaked at 0.9 cores and 1,800 MiB: it grades on 2 vCPUs
+    with a 2-CPU, 6 GiB container limit; the agent keeps its size and limits, and the
+    grader's Harbor config, the evaluation identity's input, does not change."""
+    import json
+
+    from ge_core.gcp_batch.manifest import GRADER_PEAK, BatchPhase, PhaseManifest
+
+    peak = {GRADER_PEAK: {"cores": 0.9, "memory_mib": 1800}}
+    h, _, lowered = await _graded_with(tmp_path / "a", monkeypatch, FOUR, **peak)
+    assert [r.machine_type for r in h.batch.requests] == [
+        "e2-standard-4",
+        "e2-standard-2",
+    ]
+    grader = PhaseManifest.model_validate_json(lowered[BatchPhase.GRADER])
+    assert grader.container_limits is not None
+    assert grader.container_limits.model_dump() == {"cpus": 2, "memory_mib": 6144}
+    assert "container_limits" not in json.loads(lowered[BatchPhase.AGENT])
+    _, _, declared = await _graded_with(tmp_path / "b", monkeypatch, FOUR)
+    assert "container_limits" not in json.loads(declared[BatchPhase.GRADER])
+    unlowered = PhaseManifest.model_validate_json(declared[BatchPhase.GRADER])
+    assert grader.harbor_job_config == unlowered.harbor_job_config
+
+
+async def test_a_peak_at_or_above_the_declaration_keeps_it(tmp_path, monkeypatch):
+    """Measured above what the task declares: the declaration's size, no limit."""
+    import json
+
+    from ge_core.gcp_batch.manifest import GRADER_PEAK, BatchPhase
+
+    peak = {GRADER_PEAK: {"cores": 6.2, "memory_mib": 12000}}
+    h, typed, manifests = await _graded_with(tmp_path, monkeypatch, FOUR, **peak)
+    assert [r.machine_type for r in h.batch.requests] == [
+        "e2-standard-4",
+        "e2-standard-4",
+    ]
+    assert typed.grader_machine_type is None
+    assert "container_limits" not in json.loads(manifests[BatchPhase.GRADER])

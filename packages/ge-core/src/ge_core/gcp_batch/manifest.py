@@ -23,6 +23,9 @@ SOURCE_PATH_PLACEHOLDER = "batch:agent"
 #: Sandbox kwarg: the job's tasks have `[[steps]]` or a shared verifier, so its one
 #: agent phase grades in place and no grader job follows; a trial regrades later.
 GRADED_IN_PLACE = "graded_in_place"
+#: Lane kwarg the worker stamps with a grader's measured `{"cores", "memory_mib"}`: the
+#: largest its task, agent and model reached at their declared limits.
+GRADER_PEAK = "grader_peak"
 #: Legacy inline payload accepted from older Batch launchers during rollout.
 SECRET_ENV_NAME = "GE_BATCH_SECRET_PAYLOAD"
 SECRET_VERSION_ENV_NAME = "GE_BATCH_SECRET_VERSION"
@@ -44,6 +47,15 @@ class CasLocation(BaseModel):
 
     bucket: str
     project: str
+
+
+class ContainerLimits(BaseModel):
+    """Limits a phase's VM sets below its task's declaration so its trials fit it."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    cpus: int | None = None
+    memory_mib: int | None = None
 
 
 class PhaseManifest(BaseModel):
@@ -88,6 +100,10 @@ class PhaseManifest(BaseModel):
     gateway_channel: dict[str, Any] | None = None
     submitted_by: str | None = None
     n_concurrent_trials: int | None = None
+    #: Absent from the JSON unless set, so a runner without the field still reads it.
+    container_limits: ContainerLimits | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
     @field_validator("images")
     @classmethod

@@ -540,3 +540,62 @@ async def test_a_terminal_close_records_usage_from_the_phase_report(session, use
     (row,) = (await _measurements(session, job)).values()
     assert (row.task_digest, row.agent, row.model) == (None, "nop", None)
     assert row.trial_memory_peak_mib == 3072
+
+
+async def _graded(session, job, phase: str, attempt: int, **used) -> None:
+    """One closed attempt of *job*'s *phase* that measured *used*."""
+    meter = _meter(session, job)
+    await meter.launched(_launch(job, phase, attempt))
+    suffix = f"-r{attempt}" if attempt else ""
+    await meter.ended(
+        PhaseEnding(
+            attempt_key=f"ge-{job.job_id}-{phase}{suffix}",
+            running_at=NOW,
+            ended_at=NOW + timedelta(minutes=3),
+            completed=True,
+            usage={**USED, "oom_kills": 0, **used},
+        )
+    )
+
+
+async def test_a_graders_peak_is_its_largest_at_the_declared_limits(session, users):
+    """Largest cores and memory over this task, agent and model's grader runs that ran
+    at the declaration; a run under lowered limits, an agent run, another model's run
+    or any out-of-memory kill never lowers it further."""
+    from ge_worker.metering import measured_grader_peak
+
+    config = {
+        "tasks": [{"path": f"cas:{TASK}"}],
+        "agents": [{"name": "claude-code", "model_name": "anthropic/claude-x"}],
+    }
+    jobs = []
+    for _ in range(3):
+        job = await _job(session)
+        job.harbor_job_config = config
+        jobs.append(job)
+    other = await _job(session)
+    other.harbor_job_config = {**config, "agents": [{"name": "claude-code"}]}
+    await session.flush()
+    await _graded(session, jobs[0], "grader", 0, trial_cpu_peak_cores=0.9)
+    await _graded(
+        session,
+        jobs[1],
+        "grader",
+        0,
+        trial_cpu_peak_cores=1.2,
+        trial_memory_peak_mib=1500,
+    )
+    await _graded(session, jobs[2], "grader", 0, trial_cpu_peak_cores=1.9, limit_cpus=2)
+    await _graded(session, jobs[2], "agent", 0, trial_cpu_peak_cores=3.8)
+    await _graded(session, other, "grader", 0, trial_cpu_peak_cores=3.5)
+
+    assert await measured_grader_peak(session, config) == {
+        "cores": 1.2,
+        "memory_mib": 3072,
+    }
+    assert await measured_grader_peak(session, {**config, "tasks": []}) is None
+    killed = await _job(session)
+    killed.harbor_job_config = config
+    await session.flush()
+    await _graded(session, killed, "grader", 0, oom_kills=1, limit_memory_mib=2048)
+    assert await measured_grader_peak(session, config) is None

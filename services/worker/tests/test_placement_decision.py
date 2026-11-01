@@ -1831,3 +1831,41 @@ async def test_a_start_elsewhere_learns_the_decision_in_either_direction(
         )
         assert answer is not None and answer.candidate_index == 1
         assert (await _decision(session, group_id)).candidate_index == 1
+
+
+async def test_a_measured_graders_peak_reaches_the_lane(
+    session, users, monkeypatch
+) -> None:
+    """The launch path stamps the peak its lookup finds, and nothing when it finds
+    none; the lookup itself runs on real rows in test_compute_metering_batch."""
+    from ge_core.gcp_batch.manifest import GRADER_PEAK
+
+    peak = {"cores": 0.9, "memory_mib": 1800}
+
+    async def lookup(_session, config):
+        """The measured job's peak; nothing for any other."""
+        return peak if config["agents"][0].get("model_name") == "measured" else None
+
+    monkeypatch.setattr("ge_worker.service.measured_grader_peak", lookup)
+    gcp = GcpBatchSettings(
+        machine_type="n2-standard-4",
+        placements=[
+            PlacementCandidate(
+                region="us-east1", zones=["us-east1-b"], machine_types=["n2-standard-4"]
+            )
+        ],
+    )
+    _, (measured, unmeasured) = await _seed_group(session, count=2)
+    measured.harbor_job_config = {
+        "n_attempts": 1,
+        "agents": [{"name": "nop", "model_name": "measured"}],
+    }
+    await session.commit()
+    runner = PlacementFakeRunner(
+        capacity=FakeCapacity({"us-east1": {"N2_CPUS": 100.0}})
+    )
+    service = _service(session, runner, gcp=gcp)
+    await _launch(service, session, measured)
+    await _launch(service, session, unmeasured)
+    stamped = [s.environment_kwargs.get(GRADER_PEAK) for s in runner.submissions]
+    assert stamped == [peak, None]
