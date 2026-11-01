@@ -1,0 +1,13 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix-analyze-chart-audit"
+  at: "2026-11-01T23:43:40Z"
+  kind: reread
+  status: pass
+  method: "Read the changed paragraphs (share-task table summary, log scales, share bars, default-effort label, Ranked task counts, By task legend and order, task heatmap order and header, the new 'one value everywhere' rule) against board-charts.ts (logScale, stacked share mode, linesByTask, spread, taskGrid, lengthBias, metricRows, frontierScatter), board-cards.tsx (avail, flatOf, r-fail, r-measures, r-passk, SharedTotals), board-model.ts (labelFor, flat, fmt) and analyze-board.tsx; board-charts.test.ts and analyze-board.test.tsx pass (121 tests). The rest of the note was not re-read."
+  details: "Analyze chart audit (2026-11-01): log scales for time and wide counts, share bars for tokens and time, By task legend and lineup-median order, constant measures not offered, heatmap header at the top, provider_default reads 'default effort'."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/fix-analyze-chart-audit"
+  at: "2026-11-01T23:43:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze-board.md changed. Searched its body for analyze, log axis, effort, provider_default, By task, heatmap, stacked and measure: it names the Analyze board only as where a finished campaign appears and reasoning effort only as a locked field, neither stating anything this diff changes. The note was not re-read."
