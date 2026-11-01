@@ -179,8 +179,9 @@ first, and nothing until every job has settled. On every lane a row shows only t
 run groups (`evidence_readable_group_ids`, benchmark shares included), so a reader of one sibling sees
 no number that used the other. The runs table, Analyze's saved comparison, and Task QA's proposal and
 evaluation cards read this route. An issue carries its own rows as `measured` on `GET
-/improvement-issues`, so the Analyze panel shows them under the issue. Issue state is live through Zero;
-`measured` arrives with the next read of the list, because a verdict files no report.
+/improvement-issues`, so the Analyze panel shows them under the issue. Issue state is live through Zero,
+and the panel reads the list again when a live state changes, which brings `measured` with it. A verdict
+that moves no state files no report and sends the page nothing, so its rows wait for the next read.
 
 Each analysis reads them too. `issue_context` stages what a contributor may read, the rule it already
 applies to issues. A known issue carries `measured`, a picked issue carries it on its `suggestions` entry,

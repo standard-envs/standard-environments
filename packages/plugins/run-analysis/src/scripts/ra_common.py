@@ -262,13 +262,15 @@ def prior_run_suggestions(out: Path, key: str = EARLIER_SUGGESTIONS) -> list[dic
 
 def _measured_clause(row: dict[str, Any]) -> str:
     """One measured verdict as a clause; the app's numbers, never recomputed here."""
-    label, verdict = one_line(row.get("label")), row.get("verdict")
+    label, verdict, tasks = one_line(row.get("label")), row.get("verdict"), one_line(row.get("tasks"))
     if verdict == "too_few":
-        return f"{label}: too few shared tasks ({one_line(row.get('tasks'))})"
+        return f"{label}: too few shared tasks ({tasks})"
+    span = f" ({row['ci_low']:.3f} to {row['ci_high']:.3f})" if row.get("ci_low") is not None else ""
     if verdict in ("improved", "regressed") and row.get("delta") is not None:
-        span = f" ({row['ci_low']:.3f} to {row['ci_high']:.3f})" if row.get("ci_low") is not None else ""
-        return f"{label} {verdict} by {row['delta']:.3f}{span} over {one_line(row.get('tasks'))} tasks"
-    return f"{label}: no detectable change over {one_line(row.get('tasks'))} tasks"
+        return f"{label} {verdict} by {row['delta']:.3f}{span} over {tasks} tasks"
+    numbers = f", difference {row['delta']:.3f}{span}" if row.get("delta") is not None else ""
+    gap = f", smallest detectable gap {row['mde']:.3f}" if row.get("mde") is not None else ""
+    return f"{label}: no detectable change over {tasks} tasks{numbers}{gap}"
 
 
 def measured_note(item: dict[str, Any]) -> str:

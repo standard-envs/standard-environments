@@ -45365,7 +45365,7 @@
     },
     "/run-groups/{group_id}/verdicts": {
       "get": {
-        "description": "Each sibling against the comparison's first group; none until all jobs are done.",
+        "description": "Each sibling against the first group; none until every job is done.",
         "operationId": "getRunGroupVerdicts",
         "parameters": [
           {

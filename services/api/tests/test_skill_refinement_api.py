@@ -3668,6 +3668,60 @@ async def test_a_refinement_evaluation_and_its_rerun_name_the_issue(
     assert again.issue_id == issue.issue_id
 
 
+async def test_a_proposal_launch_takes_its_origin_only_from_the_proposal(
+    client, session, bundle_storage, refinement
+):
+    """The approved request ignores `origin`, so a sent one must not move an issue."""
+    from prompt_workspace_helpers import issue_on
+    from test_custom_benchmarks_api import _create
+
+    from ge_api.db.tables import ComparisonOrigin
+
+    _, record, _ = refinement
+    await install_candidate(session, bundle_storage, record["refinement_id"])
+    row = await session.get(SkillRefinement, UUID(record["refinement_id"]))
+    principal = Principal(user_id=ADMIN, role=Role.ADMIN)
+    await service.collect_candidate(session, bundle_storage, principal, row)
+    benchmark = await _create(client, user=ADMIN)
+    await add_evaluation_members(
+        session, benchmark["benchmark_id"], row.context["task_ids"]
+    )
+    unrelated = await issue_on(session, UUID(benchmark["benchmark_id"]), ADMIN)
+    proposal = await service.prepare_comparison(
+        session,
+        bundle_storage,
+        principal,
+        row,
+        list(map(UUID, row.context["task_ids"])),
+        UUID(benchmark["benchmark_id"]),
+    )
+    await session.commit()
+
+    launched = await client.post(
+        "/run-groups/comparisons",
+        headers=as_user(ADMIN),
+        json={
+            "custom_benchmark_id": benchmark["benchmark_id"],
+            "idempotency_key": str(uuid4()),
+            "qa_proposal_id": str(proposal.proposal_id),
+            "origin": {"issue_id": str(unrelated.issue_id)},
+            "selection": {"mode": "subset", "task_ids": row.context["task_ids"]},
+            "runs": [
+                {
+                    "agents": ["nop"],
+                    "sandbox": {"provider": "docker"},
+                    "skill_overlay_id": proposal.experiment[key],
+                }
+                for key in ["committed_overlay_id", "edited_overlay_id"]
+            ],
+        },
+    )
+
+    assert launched.status_code == 202, launched.text
+    comparison_id = UUID(launched.json()["comparison_id"])
+    assert await session.get(ComparisonOrigin, comparison_id) is None
+
+
 @pytest.mark.parametrize(
     "outcome",
     ["success", "failed", "stale", "submit_failed", "changed_tasks", "legacy"],

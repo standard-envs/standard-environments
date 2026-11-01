@@ -54,9 +54,8 @@ function serve(...issues: unknown[]) {
   return posted;
 }
 
-/** The panel inside a fresh query client. */
-function panel(): ReactNode {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+/** The panel inside a query client, fresh unless a rerender passes the same one. */
+function panel(client = new QueryClient({ defaultOptions: { queries: { retry: false } } })): ReactNode {
   return <QueryClientProvider client={client}><AnalyzeIssues source={customBenchmarkSource(BENCHMARK)} reports="a1:ready" /></QueryClientProvider>;
 }
 
@@ -71,6 +70,20 @@ it("shows what was measured on an issue", async () => {
   render(panel());
   expect(await screen.findByText("Mean reward: Improved")).toBeInTheDocument();
   expect(screen.getByText(/\+0\.125 \(\+0\.030 to \+0\.210\) · 12 tasks · 9 up, 2 down/)).toBeInTheDocument();
+});
+
+it("reads the list again when a verdict moves an issue, so its numbers arrive with the state", async () => {
+  serve(wire());
+  zero.rows = [{ issueId: "i1", state: "open", dismissedReason: null }];
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const view = render(panel(client));
+  await screen.findByText(/1 open/);
+  const reads = vi.mocked(fetch).mock.calls.length;
+
+  zero.rows = [{ issueId: "i1", state: "resolved", dismissedReason: null }];
+  view.rerender(panel(client));
+
+  await waitFor(() => expect(vi.mocked(fetch).mock.calls.length).toBe(reads + 1));
 });
 
 it("opens Task QA on an agent setup issue", async () => {

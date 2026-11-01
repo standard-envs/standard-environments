@@ -594,7 +594,7 @@ async def create_run_group_comparison(
             session, principal, body.qa_proposal_id, body
         )
         body = body.model_copy(
-            update={"origin": await experiment_origin(session, proposal) or body.origin}
+            update={"origin": await experiment_origin(session, proposal)}
         )
     with http_refusals():
         result = await submit_comparison(
@@ -852,7 +852,7 @@ async def get_run_group(
 async def get_run_group_verdicts(
     principal: CurrentUser, session: DbSession, group_id: UUID
 ) -> list[ComparisonVerdictRead]:
-    """Each sibling against the comparison's first group; none until all jobs are done."""
+    """Each sibling against the first group; none until every job is done."""
     try:
         return await group_verdicts(session, principal, group_id)
     except RunGroupNotFound as exc:

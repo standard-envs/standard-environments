@@ -326,6 +326,16 @@ def _measured(**fields):
     }
 
 
+def test_a_no_change_verdict_keeps_its_numbers():
+    """The brief says to explain the number, and "no change" is the commonest one."""
+    row = _measured(verdict="no_change", delta=0.02, ci_low=-0.1, ci_high=0.14, mde=0.12)
+
+    assert ra_common.measured_note({"measured": [row]}) == (
+        " Measured by the app: Mean reward: no detectable change over 12 tasks,"
+        " difference 0.020 (-0.100 to 0.140), smallest detectable gap 0.120."
+    )
+
+
 def test_measured_verdicts_of_several_runs_name_their_run():
     """Two siblings' lines would otherwise read as one result stated twice."""
     note = ra_common.measured_note(
