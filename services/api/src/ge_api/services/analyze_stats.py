@@ -70,7 +70,6 @@ from ge_api.services.custom_benchmark_leaderboard import benchmark_leaderboard
 from ge_api.services.custom_benchmark_run_scores import private_group_scope
 from ge_api.services.dataset_groups import readable_group, score_saved_group
 from ge_api.services.dataset_leaderboard import (
-    ModelEvidenceChanges,
     RoundScope,
     community_scope,
     creator_scope,
@@ -1102,7 +1101,8 @@ async def mark_member_boards(
 ) -> None:
     """Mark the legacy group and each saved group naming a `changed` (added or dropped)
     member version or comparing its family, as the leaderboard resolves it."""
-    await mark_model_group_settings(session, "benchmark", benchmark.benchmark_id)
+    if await mark_model_group_settings(session, "benchmark", benchmark.benchmark_id):
+        request_rebuilds(session, [("benchmark", benchmark.benchmark_id)])
     changed = changed or {}
     families = set(changed.values())
     groups: set[UUID] = set()
@@ -1495,11 +1495,7 @@ def owner_of(row: StoredBoard) -> tuple[str, UUID]:
 
 
 async def mark_family_boards(
-    session: AsyncSession,
-    families: Iterable[Family],
-    why: str = DATA,
-    *,
-    model_changes: ModelEvidenceChanges | None = None,
+    session: AsyncSession, families: Iterable[Family], why: str = DATA
 ) -> list[tuple[str, UUID]]:
     """Mark stale every stored board holding one of these families; returns the
     (kind, owner) of each owner whose boards were marked. Nothing is rebuilt."""
@@ -1508,9 +1504,7 @@ async def mark_family_boards(
     for kind in BOARD_OWNERS:
         for owner_id in await kind.holdings(session, changed, None):
             boards = await kind.affected(session, owner_id, changed)
-            models = await mark_model_group_settings(
-                session, kind.kind, owner_id, changes=model_changes
-            )
+            models = await mark_model_group_settings(session, kind.kind, owner_id)
             if boards:
                 await mark_boards(session, boards, why)
             if boards or models:

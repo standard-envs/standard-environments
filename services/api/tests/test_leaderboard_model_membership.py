@@ -1,17 +1,17 @@
-"""Canonical membership edits invalidate both dataset model audiences together."""
+"""Canonical membership edits reach both dataset audiences on their next read."""
 
 from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
-from leaderboard_model_api_support import prepare_personal_model_pages
 from test_custom_benchmark_rounds_api import ADMIN, OWNER
 from test_dataset_reads_api import _member, _publication
 from test_leaderboard_model_consistency import _save
 
-from ge_api.db.tables import CanonicalDatasetTask, Dataset, LeaderboardModelSettings
+from ge_api.db.tables import CanonicalDatasetTask, Dataset
 from ge_api.services import analyze_rebuild
 from ge_api.services import leaderboard_model_groups as groups
+from ge_api.services.analyze_rebuild import REBUILD_KEY
 from ge_api.testing import drain_score_queue, worker_sessions
 from ge_core.ports.identity import Principal, Role
 
@@ -79,10 +79,10 @@ async def _change_membership(session, change, member, replacement):
 
 
 @pytest.mark.parametrize("change", ["insert", "delete", "update"])
-async def test_canonical_membership_invalidates_dataset_model_audiences(
-    session, users, monkeypatch, change
+async def test_canonical_membership_reaches_each_audience_and_heals_the_public_page(
+    session, users, change
 ):
-    """Each membership event clears affected pages and commits one owner refresh."""
+    """No event names this edit: reads see it, and the public page repairs itself."""
     dataset, tasks = await _dataset(session, 3)
     member = await _member_values(session, dataset, 1)
     replacement = await _member_values(session, dataset, 2)
@@ -97,75 +97,37 @@ async def test_canonical_membership_invalidates_dataset_model_audiences(
         .where(Dataset.dataset_id == dataset)
         .values(task_count=1 if change == "insert" else 2)
     )
-    affected = await _audiences(session, dataset, tasks)
-    other, other_tasks = await _dataset(session, 1)
-    controls = await _audiences(session, other, other_tasks)
+    public, personal = await _audiences(session, dataset, tasks)
     await drain_score_queue(session)
-    await prepare_personal_model_pages(worker_sessions(session), dataset, [OWNER])
-    await prepare_personal_model_pages(worker_sessions(session), other, [OWNER])
-    previous = {}
-    for context in affected + controls:
-        await session.refresh(context.row)
-        row = context.row
-        assert not row.dirty and row.aggregate_page is not None
-        assert row.aggregate_fingerprint is not None
-        current = await groups.read_model_settings(session, context)
-        previous[row.id] = (
-            row.updated_at,
-            row.aggregate_page,
-            row.aggregate_fingerprint,
-            current.version,
-            frozenset(task.task_id for task in current.tasks),
-        )
-    requested = []
-
-    def record(owners):
-        """Observe the actual commit hook's coalesced owner workflow request."""
-        requested.extend(owners)
-
-    monkeypatch.setattr(analyze_rebuild, "start_rebuilds", record)
-    async with worker_sessions(session)() as writer, writer.begin():
-        await _change_membership(writer, change, member, replacement)
-        for context in affected:
-            row = await writer.get(LeaderboardModelSettings, context.row.id)
-            assert row is not None
-            assert row.dirty and row.aggregate_page is None
-            assert row.updated_at > previous[row.id][0]
-        assert requested == []
-    assert requested == [("dataset", dataset)]
+    await session.refresh(public.row)
+    assert not public.row.dirty and public.row.aggregate_page is not None
+    old_fingerprint = public.row.aggregate_fingerprint
+    versions = {
+        context.row.id: (await groups.read_model_settings(session, context)).version
+        for context in (public, personal)
+    }
+    await _change_membership(session, change, member, replacement)
     expected = {tasks[0].task_id}
     if change != "delete":
         expected.add(tasks[2 if change == "update" else 1].task_id)
-    for context in affected:
-        await session.refresh(context.row)
-        assert context.row.dirty and context.row.aggregate_page is None
+    for context in (public, personal):
         latest = await groups.model_group_context(session, context.owner)
         metadata = await groups.read_model_settings(session, latest)
-        assert metadata.version == previous[context.row.id][3]
+        assert metadata.version == versions[context.row.id]
         assert {task.task_id for task in metadata.tasks} == expected
-        assert expected != previous[context.row.id][4]
         assert metadata.task_ids == [tasks[0].task_id]
         assert not metadata.unavailable
-    for context in controls:
-        await session.refresh(context.row)
-        current = await groups.read_model_settings(session, context)
-        assert not context.row.dirty
-        assert (
-            context.row.updated_at,
-            context.row.aggregate_page,
-            context.row.aggregate_fingerprint,
-            current.version,
-            frozenset(task.task_id for task in current.tasks),
-        ) == previous[context.row.id]
+    session.sync_session.info.pop(REBUILD_KEY, None)
+    latest = await groups.model_group_context(session, public.owner)
+    await groups.model_group_page(session, latest)
+    await session.flush()
+    assert public.row.dirty
+    assert session.sync_session.info[REBUILD_KEY] == {("dataset", dataset)}
     await analyze_rebuild.rebuild_all_marked(worker_sessions(session))
-    await session.refresh(affected[1].row)
-    assert affected[1].row.dirty
-    await prepare_personal_model_pages(worker_sessions(session), dataset, [OWNER])
-    for context in affected:
-        await session.refresh(context.row)
-        assert not context.row.dirty and context.row.aggregate_page is not None
-        latest = await groups.model_group_context(session, context.owner)
-        assert context.row.aggregate_fingerprint == await groups._fingerprint(
-            session, latest
-        )
-        assert context.row.aggregate_fingerprint != previous[context.row.id][2]
+    await session.refresh(public.row)
+    assert not public.row.dirty and public.row.aggregate_page is not None
+    latest = await groups.model_group_context(session, public.owner)
+    assert public.row.aggregate_fingerprint == await groups._fingerprint(
+        session, latest
+    )
+    assert public.row.aggregate_fingerprint != old_fingerprint

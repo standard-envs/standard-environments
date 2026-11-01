@@ -26,7 +26,6 @@ from ge_api.leaderboard_model_schemas import (
     LeaderboardModelSettingsRead,
     LeaderboardModelSettingsWrite,
     ModelIdentity,
-    validate_model_group_work,
 )
 from ge_api.leaderboard_serialization import public_configuration
 from ge_api.schemas import (
@@ -79,8 +78,17 @@ class ModelGroupOwner:
     can_edit: bool = True
 
     def personal(self) -> bool:
-        """Whether only an admitted creator request prepares this dataset setup."""
+        """Whether this is one creator's dataset setup, which always scores live."""
         return self.benchmark is None and self.kind == "custom"
+
+    def prepares(self) -> bool:
+        """Whether this reader's evidence scope is the one a shared page is built in."""
+        if self.benchmark is None:
+            return self.kind == "public"
+        return (
+            self.principal is not None
+            and self.principal.user_id == self.benchmark.owner_id
+        )
 
     def holds(self) -> sa.ColumnElement[bool]:
         """The settings row this reader may see."""
@@ -374,7 +382,7 @@ async def write_model_settings(
         session.add(row)
         await session.flush()
     row.definition = definition
-    row.dirty = True
+    row.dirty = not context.owner.personal()
     row.aggregate_page = None
     row.updated_at = datetime.now(UTC)
     existing = {
@@ -458,54 +466,30 @@ async def _prepared_model_page(
     offset: int,
     sort: Sequence[SortKey],
 ) -> LeaderboardModelPage | None:
-    """Reuse a prepared page only after checking the current viewer's fingerprint."""
+    """Reuse a shared page only when it holds this reader's exact evidence; a stale page
+    read in its own scope is marked, which covers a change no event marked."""
     stored = context.row
+    if stored is None or stored.dirty:
+        return None
     if (
-        stored is not None
-        and not stored.dirty
-        and stored.aggregate_page is not None
-        and stored.aggregate_fingerprint == await _fingerprint(session, context)
+        stored.aggregate_page is None
+        or stored.aggregate_fingerprint != await _fingerprint(session, context)
     ):
-        prepared = LeaderboardModelPage.model_validate(stored.aggregate_page)
-        prepared.items = cast(
-            list[LeaderboardModelRow],
-            sort_rows(cast(list[BenchmarkLeaderboardRow], prepared.items), sort)[
-                offset : offset + limit
-            ],
-        )
-        prepared.limit, prepared.offset = limit, offset
-        prepared.computed_at = stored.computed_at
-        prepared.scores_updating, prepared.scores_stale = await scores_state(
-            session, [UUID(key) for key in task_keys]
-        )
-        return prepared
-    return None
-
-
-async def prepare_personal_model_settings(
-    session: AsyncSession, owner: ModelGroupOwner
-) -> ModelGroupContext:
-    """Prepare only the requested personal setup inside its route's admission."""
-    assert owner.personal()
-    locked = await session.scalar(
-        sa.select(LeaderboardModelSettings)
-        .where(owner.holds())
-        .with_for_update()
-        .execution_options(populate_existing=True)
+        stored.dirty = context.owner.prepares()
+        return None
+    prepared = LeaderboardModelPage.model_validate(stored.aggregate_page)
+    prepared.items = cast(
+        list[LeaderboardModelRow],
+        sort_rows(cast(list[BenchmarkLeaderboardRow], prepared.items), sort)[
+            offset : offset + limit
+        ],
     )
-    context = await model_group_context(session, owner)
-    row = context.row
-    if (
-        locked is not None
-        and row is not None
-        and (
-            row.dirty
-            or row.aggregate_page is None
-            or row.aggregate_fingerprint != await _fingerprint(session, context)
-        )
-    ):
-        await refresh_model_group_settings(session, row)
-    return context
+    prepared.limit, prepared.offset = limit, offset
+    prepared.computed_at = stored.computed_at
+    prepared.scores_updating, prepared.scores_stale = await scores_state(
+        session, [UUID(key) for key in task_keys]
+    )
+    return prepared
 
 
 def _model_rows(
@@ -579,10 +563,6 @@ async def model_group_page(
         _definition(context) if body is None else validate_model_settings(context, body)
     )
     groups = context.groups if body is None else body.groups
-    try:
-        validate_model_group_work(len(definition["task_ids"]), len(groups))
-    except ValueError as exc:
-        raise CustomBenchmarkInvalid(str(exc)) from exc
     families = _families(context, definition)
     task_keys = list(families.values())
     if body is None and use_prepared:
@@ -591,11 +571,7 @@ async def model_group_page(
         )
         if prepared is not None:
             return prepared
-        if (
-            context.row is not None
-            and context.row.dirty
-            and not context.owner.personal()
-        ):
+        if context.row is not None and context.row.dirty:
             from ge_api.services.analyze_rebuild import request_rebuilds
 
             request_rebuilds(
@@ -694,31 +670,19 @@ async def model_group_page(
 async def refresh_model_group_settings(
     session: AsyncSession, settings_row: LeaderboardModelSettings
 ) -> None:
-    """Prepare community output or an authorized personal/benchmark evidence scope."""
+    """Prepare a shared page: a dataset's community output, or a benchmark's as its
+    current owner, whoever saved the setup and whatever became of their access."""
     principal: Principal | None = None
     benchmark = None
     if settings_row.custom_benchmark_id is not None:
         benchmark = await session.get(CustomBenchmark, settings_row.custom_benchmark_id)
-    if settings_row.custom_benchmark_id is not None or settings_row.kind != "public":
-        user_id = (
-            settings_row.created_by
-            if settings_row.created_by is not None
-            else benchmark.owner_id
-            if benchmark
-            else None
+        assert benchmark is not None
+        principal = await DatabasePrincipalRepository.read_principal(
+            session, benchmark.owner_id
         )
-        if user_id is not None:
-            principal = await DatabasePrincipalRepository.read_principal(
-                session, user_id
-            )
-        if principal is None:
-            settings_row.aggregate_page = None
-            settings_row.aggregate_fingerprint = None
-            settings_row.dirty = False
-            return
-    if settings_row.custom_benchmark_id is not None:
-        assert principal is not None
         try:
+            if principal is None:
+                raise CustomBenchmarkNotFound("no active owner")
             benchmark = await load_owned(
                 session, principal, settings_row.custom_benchmark_id, edit=False
             )

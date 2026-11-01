@@ -16,6 +16,7 @@ from ge_api.leaderboard_model_schemas import (
 from ge_api.services import analyze_rebuild
 from ge_api.services import leaderboard_model_groups as groups
 from ge_api.services.analyze_rebuild import REBUILD_KEY
+from ge_api.services.leaderboard_model_refresh import marked_model_group_owners
 from ge_api.testing import as_user, drain_score_queue, worker_sessions
 from ge_core.ports.identity import Principal, Role
 
@@ -82,7 +83,7 @@ def _rest_commits(api_app, session, monkeypatch):
     return sessions, started
 
 
-@pytest.mark.parametrize("audience", ["benchmark", "public", "custom"])
+@pytest.mark.parametrize("audience", ["benchmark", "public"])
 async def test_rest_read_retries_failed_saved_preparation(
     client, api_app, session, users, monkeypatch, audience
 ):
@@ -111,10 +112,10 @@ async def test_rest_read_retries_failed_saved_preparation(
     live = await client.get(url, params=params, headers=as_user(OWNER))
     assert live.status_code == 200, live.text
     assert live.json()["items"][0]["mean_score"] == pytest.approx(expected)
-    assert (live.json()["computed_at"] is not None) == (audience == "custom")
-    assert started == ([] if audience == "custom" else [{owner}])
+    assert live.json()["computed_at"] is None
+    assert started == [{owner}]
     await session.refresh(context.row)
-    assert context.row.dirty == (audience != "custom")
+    assert context.row.dirty
     assert context.row.updated_at == updated_at
 
     started.clear()
@@ -133,6 +134,29 @@ async def test_rest_read_retries_failed_saved_preparation(
     assert prepared.json()["items"][0]["mean_score"] == pytest.approx(expected)
     assert prepared.json()["computed_at"] is not None
     assert started == []
+
+
+async def test_personal_page_scores_live_and_never_asks_a_worker(
+    client, api_app, session, users, monkeypatch
+):
+    """A personal setup keeps no page: each read scores live and wakes nothing."""
+    context, _, url, params, expected = await _saved(session, "custom")
+    _, started = _rest_commits(api_app, session, monkeypatch)
+
+    async def forbidden(*_args, **_kwargs):
+        """Reject hashing evidence for a page a personal setup can never reuse."""
+        raise AssertionError("a personal read hashed its evidence")
+
+    monkeypatch.setattr(groups, "_fingerprint", forbidden)
+    for _ in range(2):
+        live = await client.get(url, params=params, headers=as_user(OWNER))
+        assert live.status_code == 200, live.text
+        assert live.json()["items"][0]["mean_score"] == pytest.approx(expected)
+        assert live.json()["computed_at"] is None
+    await session.refresh(context.row)
+    assert not context.row.dirty and context.row.aggregate_page is None
+    assert started == []
+    assert not await marked_model_group_owners(session)
 
 
 @pytest.mark.parametrize("audience", ["benchmark", "public", "custom"])
@@ -157,5 +181,5 @@ async def test_preview_and_other_owners_do_not_retry_saved_preparation(
     if audience != "benchmark":
         assert unrelated.json()["total"] == 0
     await session.refresh(context.row)
-    assert context.row.dirty
+    assert context.row.dirty == (audience != "custom")
     assert started == []

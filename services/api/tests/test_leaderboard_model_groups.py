@@ -5,7 +5,6 @@ from uuid import uuid4
 
 import pytest
 from leaderboard_groups_support import seed_comparison_evidence
-from pydantic import ValidationError
 from test_custom_benchmark_leaderboard import _launch, _read
 from test_custom_benchmark_rounds_api import (
     ADMIN,
@@ -59,8 +58,8 @@ def _body(settings, groups):
     }
 
 
-@pytest.mark.parametrize("count", [0, 32])
-def test_model_group_collection_accepts_supported_boundaries(count):
+@pytest.mark.parametrize("count", [0, 33])
+def test_model_group_collection_takes_empty_and_long_lists(count):
     """An empty setup and the largest supported comparison remain valid."""
     body = LeaderboardModelSettingsWrite.model_validate(
         {
@@ -70,54 +69,6 @@ def test_model_group_collection_accepts_supported_boundaries(count):
         }
     )
     assert len(body.groups) == count
-
-
-def test_model_group_collection_rejects_sql_fanout():
-    """The shared input contract refuses a comparison beyond its SQL budget."""
-    with pytest.raises(ValidationError) as raised:
-        LeaderboardModelSettingsWrite.model_validate(
-            {
-                "version": "current",
-                "task_ids": [uuid4()],
-                "groups": [_group(f"Model {index}") for index in range(33)],
-            }
-        )
-    assert raised.value.errors()[0]["loc"] == ("groups",)
-    assert raised.value.errors()[0]["type"] == "too_long"
-
-
-@pytest.mark.parametrize(
-    ("owner", "kind"),
-    [("custom-benchmarks", None), ("datasets", "custom"), ("datasets", "public")],
-)
-@pytest.mark.parametrize(
-    ("method", "suffix"), [("post", "preview"), ("put", "settings")]
-)
-async def test_model_group_collection_is_rejected_before_service_entry(
-    client, users, monkeypatch, owner, kind, method, suffix
-):
-    """Preview and save reject excessive groups before admission or query building."""
-    from ge_api.routers import leaderboard_model_groups
-
-    async def forbidden(*args, **kwargs):
-        """Fail if an oversized request reaches the operation that builds SQL."""
-        raise AssertionError("oversized model groups reached the service")
-
-    monkeypatch.setattr(leaderboard_model_groups, "_operation", forbidden)
-    response = await getattr(client, method)(
-        f"/{owner}/{uuid4()}/leaderboard/model-groups/{suffix}",
-        headers=as_user(OWNER),
-        params={"kind": kind} if kind else {},
-        json={
-            "version": "current",
-            "task_ids": [str(uuid4())],
-            "groups": [_group(f"Model {index}") for index in range(33)],
-        },
-    )
-    assert response.status_code == 422, response.text
-    error = response.json()["detail"][0]
-    assert error["loc"] == ["body", "groups"]
-    assert error["type"] == "too_long"
 
 
 async def test_settings_are_separate_and_stale_saves_conflict(client, session, users):

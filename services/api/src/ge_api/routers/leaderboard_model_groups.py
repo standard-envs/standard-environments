@@ -1,19 +1,16 @@
 """Independent model-group settings, previews and ranked leaderboard pages."""
 
 import asyncio
-from collections.abc import Callable, Coroutine
-from typing import Annotated, Any, Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
 import sqlalchemy as sa
-from fastapi import APIRouter, HTTPException, Query, Request, Response
-from fastapi.routing import APIRoute
+from fastapi import APIRouter, HTTPException, Query
 
 from ge_api import leaderboard_admission
 from ge_api.db.tables import CustomBenchmark, LeaderboardModelSettings
 from ge_api.deps import ApiConfig, CurrentUser, DbSession
 from ge_api.leaderboard_model_schemas import (
-    MAX_MODEL_GROUP_REQUEST_BYTES,
     LeaderboardModelPage,
     LeaderboardModelSettingsRead,
     LeaderboardModelSettingsWrite,
@@ -33,46 +30,13 @@ from ge_api.services.leaderboard_model_groups import (
     ModelGroupOwner,
     model_group_context,
     model_group_page,
-    prepare_personal_model_settings,
     read_model_settings,
     write_model_settings,
 )
 from ge_api.services.leaderboard_scoring import BenchmarkRevisionNotFound
 from ge_api.services.leaderboard_sort import parse_sort
 
-
-class ModelGroupRoute(APIRoute):
-    """Bound setup writes before FastAPI buffers and parses their JSON."""
-
-    def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
-        """Apply the shared preview/save body cap without changing read routes."""
-        handler = super().get_route_handler()
-
-        async def bounded(request: Request) -> Response:
-            """Count streamed bytes even without an honest Content-Length."""
-            if request.method in {"POST", "PUT"}:
-                detail = "Model group requests must be at most 5 MiB."
-                declared = request.headers.get("content-length", "")
-                significant = declared.lstrip("0") if declared.isdecimal() else ""
-                maximum = str(MAX_MODEL_GROUP_REQUEST_BYTES)
-                if len(significant) > len(maximum) or (
-                    len(significant) == len(maximum) and significant > maximum
-                ):
-                    raise HTTPException(413, detail)
-                chunks: list[bytes] = []
-                size = 0
-                async for chunk in request.stream():
-                    size += len(chunk)
-                    if size > MAX_MODEL_GROUP_REQUEST_BYTES:
-                        raise HTTPException(413, detail)
-                    chunks.append(chunk)
-                request._body = b"".join(chunks)
-            return await handler(request)
-
-        return bounded
-
-
-router = APIRouter(tags=["leaderboard-model-groups"], route_class=ModelGroupRoute)
+router = APIRouter(tags=["leaderboard-model-groups"])
 
 
 async def _operation(
@@ -144,15 +108,11 @@ async def _operation(
             # FastAPI requires each save/preview's typed body before dispatch.
             if save and body is not None:
                 context = await write_model_settings(session, context, body)
-                if owner.personal():
-                    context = await prepare_personal_model_settings(session, owner)
                 result = await read_model_settings(session, context)
                 await session.commit()
                 return result
             if settings:
                 return await read_model_settings(session, context)
-            if owner.personal() and body is None:
-                context = await prepare_personal_model_settings(session, owner)
             return await model_group_page(
                 session, context, body=body, limit=limit, offset=offset, sort=parsed
             )

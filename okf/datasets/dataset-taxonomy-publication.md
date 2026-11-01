@@ -690,29 +690,15 @@ the public setup and community evidence. Lab users can edit their own custom set
 every signed-in user reads the public setup, and only admins change it.
 Public task and version choices include benchmark tasks and listed accepted tasks,
 using the community scorer's visibility rule. Standard's groups and Community remain separate.
-Both audience kinds use the shared [Model groups input limits](custom-benchmarks.md),
-including 32 groups and 256 KiB of definitions; excess input returns 422 before scoring
-or saving. Both preview and save also reject unknown fields and apply the shared
-pre-JSON request-body limit with 413. Empty setups and bounded future identity/version
-allowlists remain valid.
+Both preview and save reject unknown fields. Empty setups and future identity and
+version allowlists remain valid.
 Public setups survive preparer deletion and rebuild from community evidence without
 that account; personal setups and their model groups are removed with their creator.
-Public evidence still marks every affected audience dirty and updates its freshness
-metadata. The owner workflow prepares only the public setup; it does not score saved
-personal setups in the background. An authorized personal page read or successful save
-prepares only its own setup inside request admission, persists the complete page and
-settles dirty/computed metadata. Cached pages are reused only after fingerprint checks.
-Settings-only reads and unsaved previews do not prepare a saved personal page.
-Ordinary trial inserts invalidate model settings only when eligible lineage evidence
-reaches their audience. A private dataset run affects its creator's personal setup;
-standalone private or ungraded inserts leave unrelated setups unchanged. Draft-launch
-task and revision membership also leave prepared dataset model pages unchanged.
-Linking or removing existing eligible run evidence refreshes the corresponding
-personal creator's setup, including slot replacements. Community
-evidence still reaches public and personal audiences. Privacy changes, removals and
-ambiguous source changes retain conservative cache invalidation. A REST read of a dirty
-shared page requests another owner rebuild after failed preparation; a failed personal
-request retries on its next authorized read.
+A score change marks the dataset's setups. The owner workflow prepares only the public
+setup. A personal setup keeps no page and scores live on each read under request
+admission, so a mark only tells an open page to refetch. A public page is reused only
+after its fingerprint check, and reading a dirty public page serves the live result and
+requests the rebuild.
 A late save from a closed audience editor cannot close a newer draft; its completed
 write still refreshes the original audience's data.
 Successful evidence refreshes clear retained or pending previews in both audiences,

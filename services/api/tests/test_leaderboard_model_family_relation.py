@@ -1,6 +1,6 @@
-"""Shared family relations retain bounded query work and exact nullable identity."""
+"""One shared family relation keeps query binds flat and identity matching exact."""
 
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
@@ -16,57 +16,13 @@ from test_custom_benchmark_rounds_api import (
 )
 from test_leaderboard_model_groups import _body, _group, _settings, _url
 
-from ge_api.db.tables import LeaderboardModelSettings, Task
+from ge_api.db.tables import Task
 from ge_api.leaderboard_model_schemas import LeaderboardModelSettingsWrite
 from ge_api.services import leaderboard_model_groups as groups
-from ge_api.services.custom_benchmarks import CustomBenchmarkInvalid
 from ge_api.services.run_groups import canonical_run_group_digest
 from ge_api.testing import as_user, drain_score_queue
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal, Role
-
-
-@pytest.mark.parametrize(("count", "models"), [(100_000, 1), (3125, 32), (258, 32)])
-def test_supported_group_family_capacity(count, models):
-    """The original single-group capacity and ordinary RandomBench remain valid."""
-    body = LeaderboardModelSettingsWrite(
-        version="current",
-        task_ids=[UUID(int=i + 1) for i in range(count)],
-        groups=[_group(f"Model {i}") for i in range(models)],
-    )
-    assert len(body.task_ids) * len(body.groups) <= 100_000
-
-
-@pytest.mark.parametrize(
-    ("owner", "kind"),
-    [("custom-benchmarks", None), ("datasets", "custom"), ("datasets", "public")],
-)
-@pytest.mark.parametrize(
-    ("method", "suffix"), [("post", "preview"), ("put", "settings")]
-)
-async def test_group_family_budget_rejects_before_operation(
-    client, users, monkeypatch, owner, kind, method, suffix
-):
-    """All write routes reject excessive combined work before authorization or SQL."""
-    from ge_api.routers import leaderboard_model_groups
-
-    async def forbidden(*args, **kwargs):
-        """Refuse any service work for an oversized request."""
-        raise AssertionError("group-family budget reached operation")
-
-    monkeypatch.setattr(leaderboard_model_groups, "_operation", forbidden)
-    response = await getattr(client, method)(
-        f"/{owner}/{uuid4()}/leaderboard/model-groups/{suffix}",
-        headers=as_user(OWNER),
-        params={"kind": kind} if kind else {},
-        json={
-            "version": "current",
-            "task_ids": [str(UUID(int=i + 1)) for i in range(3126)],
-            "groups": [_group(f"Model {i}") for i in range(32)],
-        },
-    )
-    assert response.status_code == 422, response.text
-    assert "100000 group-family" in response.text
 
 
 async def test_family_settings_above_postgres_bind_limit(session, users):
@@ -211,28 +167,6 @@ async def test_null_identity_remains_empty_under_existing_admission(
     assert [item["configuration_id"] for item in high["original_configurations"]] == [
         trials[1].evaluation_config_digest
     ]
-
-
-async def test_saved_work_budget_is_checked_before_query_building():
-    """Persisted definitions also reject excessive combined work before SQL."""
-    context = groups.ModelGroupContext(
-        groups.ModelGroupOwner(
-            uuid4(), Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
-        ),
-        None,
-        [],
-        LeaderboardModelSettings(
-            definition={"task_ids": [str(UUID(int=i + 1)) for i in range(3126)]}
-        ),
-        [
-            LeaderboardModelSettingsWrite(
-                version="v", task_ids=[], groups=[_group(f"Model {i}")]
-            ).groups[0]
-            for i in range(32)
-        ],
-    )
-    with pytest.raises(CustomBenchmarkInvalid, match="100000 group-family pairs"):
-        await groups.model_group_page(None, context)
 
 
 async def test_shared_family_relation_preserves_complete_page(

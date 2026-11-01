@@ -148,11 +148,6 @@ it.each([null, "adaptive"] as const)("creates and previews an unobserved exact i
   expect(screen.getByLabelText("Model provider")).toHaveValue("");
   expect(screen.getByLabelText("Model name")).toHaveValue("");
   expect(screen.getByLabelText("Reasoning setting (optional)")).toHaveValue("");
-  expect(screen.getByLabelText("Model provider")).toHaveAttribute("maxlength", "200");
-  expect(screen.getByLabelText("Model name")).toHaveAttribute("maxlength", "500");
-  expect(screen.getByLabelText("Reasoning setting (optional)")).toHaveAttribute("maxlength", "32");
-  expect(screen.getByLabelText("Harness name")).toHaveAttribute("maxlength", "200");
-  expect(screen.getByLabelText("Harness version")).toHaveAttribute("maxlength", "64");
   expect(screen.getByRole("button", { name: "Add allowed harness version" })).toBeDisabled();
   fireEvent.change(screen.getByLabelText("Group name"), { target: { value: "Future model" } });
   fireEvent.change(screen.getByLabelText("Model provider"), { target: { value: "future-provider" } });

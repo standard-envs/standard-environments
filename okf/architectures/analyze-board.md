@@ -23,7 +23,6 @@ covers:
   - "services/api/src/ge_api/services/analyze_rebuild.py"
   - "services/api/src/ge_api/services/leaderboard_model_groups.py"
   - "services/api/src/ge_api/services/leaderboard_model_refresh.py"
-  - "services/api/migrations/model_group_refresh.py"
   - "services/api/src/ge_api/services/score_projection.py"
   - "services/api/migrations/versions/20261030_stored_flag_follows_mark.py"
   - "services/worker/src/ge_worker/workflows/analyze_rebuild.py"
@@ -57,63 +56,35 @@ report) is separate and unchanged.
 
 The optional Model groups leaderboard stores its own aggregate page on
 `leaderboard_model_settings`; it does not add groups or boards to Standard or Analyze.
-Score-family, membership and authorization changes mark affected setups dirty.
-The existing owner workflow prepares the shared benchmark or public dataset setup,
-even when no Standard group exists. Personal dataset setups are prepared only by an
-authorized saved-page read or successful save, inside request admission. The request
-locks and reloads its own row and groups, stores a complete page, and clears its dirty
-mark; a valid existing cache avoids scoring again. Preview and settings-only reads do
-not prepare personal pages. Worker selection, retry discovery and pending checks skip
-personal dirty rows, so they cannot keep an owner workflow running.
-`leaderboard_model_refresh` owns model audience selection, invalidation and preparation;
-the existing Analyze owner workflow dispatches to it alongside its board rebuilds.
-Model invalidation triggers record exact benchmark/dataset owners in transaction-local
-`ge.model_rebuild_owners`; the commit hook reads it with the existing transaction-id
-lookup and requests those workflows after commit. The trigger adds no score queue rows.
-Native score triggers still project the actual changed jobs or families. Rollback and
-savepoint rollback discard their owner hints; dirty settings remain the recovery mark
-for writes outside the application session.
-Task-share invalidation includes selectable members, retained benchmark run slots and
-dataset member families, so unselected member grants also refresh editor choices.
-Task visibility and state changes use the existing commit-time score-family projection.
-Preparer changes and benchmark reader role/capability changes invalidate model metadata.
-Every benchmark share change invalidates its shared setup, including a grant or revoke
-for a reader who did not prepare it.
-Public preparation is account-independent; shared benchmark preparation can use its
-actual owner after the original preparer disappears, without deleting the saved rules.
+The page follows the owner events Standard already uses: `mark_family_boards` (each
+score-family change the native score triggers project), `mark_member_boards` and
+`mark_dataset_boards` mark the owner's setups through
+`leaderboard_model_refresh.mark_model_group_settings`. No trigger watches sources for
+this feature; its one trigger deletes a personal setup with its creator.
 
-Ordinary job-scoped score changes retain old and new eligible lineage candidates before
-replacing stored outcomes. Model-group marks apply the shared audience rules to that
-candidate batch, without computing full-history fingerprints in the writer. An ungraded
-insert marks no model setups; private evidence marks only personal setups whose dataset
-run-group roots admit it. Community evidence can still mark every matching personal setup
-because their evidence includes community trials. Family-wide changes, missing sources
-and ambiguous identity changes retain conservative marking. Trial and job privacy or
-identity updates and deletes also hard-clear cached pages. Standard and Analyze marks
-keep their existing selection rules.
-Eligible private dataset admission uses one community query and one correlated settings query;
-the number of matching creators adds no serial database round trips. The correlated
-query uses the same creator scope as the page scorer and retains dataset task pins.
-Run-group task and draft-revision edges change benchmark catalog metadata; dataset
-model membership comes from the canonical publication. Those edges do not request
-dataset model rebuilds. Launch-job and slot-execution membership changes admit only
-the matching personal creator and dataset, with an indexed eligible agent-root check.
-Run-group owner/dataset moves mark both old and new personal scopes; inserting an empty
-group does not mark dataset settings. Public evidence is admitted by score projection.
-Benchmark metadata is shared across readers: an eligible changed root belonging to
-one of its run groups signals that setup even when the preparer cannot see the trial.
-Per-reader evidence and prepared-page reuse still apply the normal visibility rules.
+Marks follow Standard's lazy rule. A score change only marks. A removal, a definition
+save, a dirty REST read or a permission pass asks for the owner workflow, which prepares
+shared pages beside its boards, even when no Standard group exists.
 
-REST checks the saved page against the viewer's current eligible evidence and visible
+Only shared pages are prepared. A benchmark page is prepared as the benchmark's current
+owner, never the account that saved the setup, and a public page from community evidence
+with no account. A personal dataset setup keeps no page: each read scores live under
+request admission, and a mark only moves its `updated_at` so an open page refetches.
+
+REST checks a saved page against the reader's own current eligible evidence and visible
 task families before reusing it. PostgreSQL hashes the ordered evidence into one
 64-character SHA-256 digest; Python combines it with the task families and definitions.
-A changed definition or evidence scope requires fresh calculation.
-Reading a dirty shared setup requests its owner rebuild, so a later REST read can
-repair a failed preparation while serving the live result. A failed personal request
-rolls back its preparation and the next authorized read retries it. Preview and worker
-reads do not request that shared retry.
+A reader with a different digest scores live, as Standard does for a viewer whose scope
+differs, so a share, privacy or membership change is right on the next read whether or
+not anything marked the page. A reader in the page's own scope (the benchmark owner, or
+anyone on a public page) who finds it stale marks it for rebuild, which covers a change
+no event marked. Reading a dirty shared setup serves the live result and requests the rebuild;
+previews do not.
+
 Zero exposes only the setup id, dirty flag and update/computation times
 to an authorized viewer, so a mounted Model groups view can invalidate its REST page.
+A mark reaches an open tab that way. A share or privacy change marks nothing, so that tab
+updates on its next fetch.
 The metadata contains no model definitions or trial evidence. Without a connected
 replica, one shared reconcile timer refreshes all waiting owners' displayed pages.
 

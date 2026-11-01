@@ -14563,29 +14563,19 @@
           "harness_versions": {
             "additionalProperties": {
               "items": {
-                "maxLength": 64,
-                "minLength": 1,
                 "type": "string"
               },
-              "maxItems": 256,
               "type": "array"
-            },
-            "maxProperties": 32,
-            "propertyNames": {
-              "maxLength": 200,
-              "minLength": 1
             },
             "title": "Harness Versions",
             "type": "object"
           },
           "model_name": {
-            "maxLength": 500,
             "minLength": 1,
             "title": "Model Name",
             "type": "string"
           },
           "model_provider": {
-            "maxLength": 200,
             "minLength": 1,
             "title": "Model Provider",
             "type": "string"
@@ -14599,7 +14589,6 @@
           "reasoning_effort": {
             "anyOf": [
               {
-                "maxLength": 32,
                 "type": "string"
               },
               {
@@ -14888,7 +14877,6 @@
             "items": {
               "$ref": "#/components/schemas/LeaderboardModelGroupDefinition"
             },
-            "maxItems": 32,
             "title": "Groups",
             "type": "array"
           },
@@ -14922,12 +14910,10 @@
             "title": "Settings Id"
           },
           "task_ids": {
-            "description": "Task count times model group count must not exceed 100000.",
             "items": {
               "format": "uuid",
               "type": "string"
             },
-            "maxItems": 100000,
             "title": "Task Ids",
             "type": "array"
           },
@@ -14951,7 +14937,6 @@
             "type": "boolean"
           },
           "version": {
-            "maxLength": 200,
             "title": "Version",
             "type": "string"
           }
@@ -14978,22 +14963,18 @@
             "items": {
               "$ref": "#/components/schemas/LeaderboardModelGroupDefinition"
             },
-            "maxItems": 32,
             "title": "Groups",
             "type": "array"
           },
           "task_ids": {
-            "description": "Task count times model group count must not exceed 100000.",
             "items": {
               "format": "uuid",
               "type": "string"
             },
-            "maxItems": 100000,
             "title": "Task Ids",
             "type": "array"
           },
           "version": {
-            "maxLength": 200,
             "title": "Version",
             "type": "string"
           }
@@ -15326,13 +15307,11 @@
         "description": "One exact provider, model and reasoning tuple.",
         "properties": {
           "model_name": {
-            "maxLength": 500,
             "minLength": 1,
             "title": "Model Name",
             "type": "string"
           },
           "model_provider": {
-            "maxLength": 200,
             "minLength": 1,
             "title": "Model Provider",
             "type": "string"
@@ -15340,7 +15319,6 @@
           "reasoning_effort": {
             "anyOf": [
               {
-                "maxLength": 32,
                 "type": "string"
               },
               {

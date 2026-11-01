@@ -1,8 +1,5 @@
 """Keep model-group settings and stable rows separate from legacy comparisons."""
 
-from pathlib import Path
-from runpy import run_path
-
 import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects.postgresql import JSONB
@@ -11,6 +8,18 @@ revision = "f34c1d9e7a62"
 down_revision = "e41c7d2a9b03"
 branch_labels = None
 depends_on = None
+
+# A shared setup keeps its row when its creator goes (created_by SET NULL), but the
+# custom_creator check refuses that for a personal setup, which is deleted with them.
+PERSONAL_DELETE = """
+CREATE FUNCTION delete_personal_model_settings() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+ DELETE FROM leaderboard_model_settings
+ WHERE dataset_id IS NOT NULL AND kind = 'custom' AND created_by = OLD.user_id;
+ RETURN OLD;
+END $$;
+"""
 
 
 def upgrade() -> None:
@@ -110,16 +119,16 @@ def upgrade() -> None:
         "leaderboard_model_groups",
         ["settings_id"],
     )
-
-    run_path(str(Path(__file__).parents[1] / "model_group_refresh.py"))[
-        "upgrade_model_refresh"
-    ]()
+    op.execute(PERSONAL_DELETE)
+    op.execute(
+        "CREATE TRIGGER model_settings_personal_delete BEFORE DELETE ON users"
+        " FOR EACH ROW EXECUTE FUNCTION delete_personal_model_settings()"
+    )
 
 
 def downgrade() -> None:
     """Remove independent model setup without changing legacy leaderboard groups."""
-    run_path(str(Path(__file__).parents[1] / "model_group_refresh.py"))[
-        "downgrade_model_refresh"
-    ]()
+    op.execute("DROP TRIGGER model_settings_personal_delete ON users")
+    op.execute("DROP FUNCTION delete_personal_model_settings()")
     op.drop_table("leaderboard_model_groups")
     op.drop_table("leaderboard_model_settings")

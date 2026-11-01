@@ -1,4 +1,4 @@
-"""Invalidate affected model audiences and automatically prepare shared pages."""
+"""Mark model setups on their owner's rebuild events and prepare the shared pages."""
 
 import logging
 from typing import cast
@@ -7,17 +7,8 @@ from uuid import UUID
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from ge_api.db.base import uuid_array
-from ge_api.db.tables import LeaderboardModelSettings, RunGroup
-from ge_api.services.analyze_rebuild import request_rebuilds
-from ge_api.services.dataset_leaderboard import (
-    ModelEvidenceChanges,
-    community_scope,
-    creator_scope,
-    scoped_evidence_candidates,
-)
+from ge_api.db.tables import LeaderboardModelSettings
 from ge_api.services.leaderboard_model_groups import refresh_model_group_settings
-from ge_api.services.run_group_membership import group_job_membership
 
 logger = logging.getLogger(__name__)
 
@@ -28,95 +19,28 @@ _SETTINGS_OWNER_COLUMNS = {
 _AUTOMATIC_SETTINGS = LeaderboardModelSettings.kind != "custom"
 
 
-async def _model_changed_settings(
-    session: AsyncSession, kind: str, owner_id: UUID, changes: ModelEvidenceChanges
-) -> list[UUID] | None:
-    """Signal benchmark root changes or admit dataset changes to their audiences."""
-    if changes.ambiguous:
-        return None
-    if not changes.trials:
-        return []
-    changed = changes.source()
-    if kind == "benchmark":
-        launched = group_job_membership(job_ids=sa.select(changed.c.root_agent_job_id))
-        belongs = (
-            sa.select(1)
-            .select_from(launched)
-            .join(RunGroup, RunGroup.group_id == launched.c.group_id)
-            .where(RunGroup.custom_benchmark_id == owner_id)
-            .exists()
-        )
-        return list(
-            await session.scalars(
-                sa.select(LeaderboardModelSettings.id).where(
-                    LeaderboardModelSettings.custom_benchmark_id == owner_id,
-                    belongs,
-                )
-            )
-        )
-    communal = await session.scalar(
-        sa.select(
-            scoped_evidence_candidates(community_scope(owner_id), changed).exists()
-        )
-    )
-    if communal:
-        return None
-    launched = group_job_membership(job_ids=sa.select(changed.c.root_agent_job_id))
-    creators = (
-        sa.select(RunGroup.submitted_by)
-        .join(launched, launched.c.group_id == RunGroup.group_id)
-        .where(RunGroup.dataset_id == owner_id)
-    )
-    scope = creator_scope(owner_id, LeaderboardModelSettings.created_by)
-    return list(
-        await session.scalars(
-            sa.select(LeaderboardModelSettings.id).where(
-                LeaderboardModelSettings.dataset_id == owner_id,
-                LeaderboardModelSettings.kind == "custom",
-                LeaderboardModelSettings.created_by.in_(creators),
-                scoped_evidence_candidates(scope, changed).exists(),
-            )
-        )
-    )
-
-
 async def mark_model_group_settings(
-    session: AsyncSession,
-    kind: str,
-    owner_id: UUID,
-    *,
-    changes: ModelEvidenceChanges | None = None,
+    session: AsyncSession, kind: str, owner_id: UUID
 ) -> bool:
-    """Invalidate affected model pages and coalesce their owner's rebuild."""
-    column = _SETTINGS_OWNER_COLUMNS[kind]
-    affected = (
-        None
-        if changes is None
-        else await _model_changed_settings(session, kind, owner_id, changes)
-    )
-    if affected == []:
+    """Mark an owner's shared pages stale and move every setup so open pages refetch;
+    True when a shared page was marked, since a personal setup scores live."""
+    column = _SETTINGS_OWNER_COLUMNS.get(kind)
+    # A board kind with no settings owner column holds no model setups.
+    if column is None:
         return False
-    changed = await session.scalars(
+    marked = await session.scalars(
         sa.update(LeaderboardModelSettings)
-        .where(
-            column == owner_id,
-            sa.true()
-            if affected is None
-            else LeaderboardModelSettings.id == sa.any_(uuid_array(affected)),
-        )
-        .values(dirty=True, updated_at=sa.func.clock_timestamp())
-        .returning(LeaderboardModelSettings.id)
+        .where(column == owner_id)
+        .values(dirty=_AUTOMATIC_SETTINGS, updated_at=sa.func.clock_timestamp())
+        .returning(LeaderboardModelSettings.dirty)
     )
-    if not list(changed):
-        return False
-    request_rebuilds(session, [(kind, owner_id)])
-    return True
+    return any(marked)
 
 
 async def rebuild_model_group_settings(
     sessions: async_sessionmaker[AsyncSession], kind: str, owner_id: UUID
 ) -> bool:
-    """Prepare marked shared pages; personal caches await admitted owner requests."""
+    """Prepare an owner's marked shared pages; True when a mark arrived during it."""
     column = _SETTINGS_OWNER_COLUMNS[kind]
     owned = sa.and_(column == owner_id, _AUTOMATIC_SETTINGS)
     async with sessions() as session:

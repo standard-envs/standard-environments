@@ -15,16 +15,15 @@ from ge_api.db.tables import (
     LeaderboardModelGroup,
     LeaderboardModelSettings,
     User,
-    UserCapability,
 )
 from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
-from ge_api.services import analyze_rebuild
 from ge_api.services import leaderboard_model_groups as groups
+from ge_api.services import leaderboard_model_refresh
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.sync_reads import SyncResource, readable_resources
-from ge_api.testing import drain_score_queue, worker_sessions
+from ge_api.testing import drain_score_queue
 from ge_core.models.task import TaskVisibility
-from ge_core.ports.identity import Capability, Principal, Role
+from ge_core.ports.identity import Principal, Role
 
 
 async def _setup(session, audience, *, evidence=False):
@@ -101,10 +100,10 @@ async def _stored_groups(session, settings_id):
 async def test_account_delete_preserves_shared_setup_and_cleans_personal_setup(
     session, users, audience, monkeypatch
 ):
-    """Actual user deletion preserves shared definitions and rebuilds their pages."""
+    """Actual user deletion leaves shared pages valid; none used the saver's access."""
     actor, context = await _setup(session, audience, evidence=True)
     if audience == "custom":
-        assert context.row.dirty and context.row.aggregate_page is None
+        assert not context.row.dirty and context.row.aggregate_page is None
     row = context.row
     saved_id, definition = row.id, row.definition
     stored = await _stored_groups(session, saved_id)
@@ -129,12 +128,8 @@ async def test_account_delete_preserves_shared_setup_and_cleans_personal_setup(
     assert surviving.created_by is None
     assert surviving.definition == definition
     assert await _stored_groups(session, saved_id) == stored
-    assert surviving.dirty and surviving.aggregate_page is None
-    assert surviving.updated_at > before
-    await drain_score_queue(session, rebuild=False)
-    await analyze_rebuild.rebuild_all_marked(worker_sessions(session))
-    await session.refresh(surviving)
-    assert not surviving.dirty and surviving.aggregate_page is not None
+    assert not surviving.dirty and surviving.updated_at == before
+    assert surviving.aggregate_page is not None
     assert [item["model_group_name"] for item in surviving.aggregate_page["items"]] == [
         "First model",
         "Second model",
@@ -165,8 +160,6 @@ async def test_account_delete_preserves_shared_setup_and_cleans_personal_setup(
 async def test_parent_delete_cascades_settings_and_all_groups(session, users, audience):
     """Each parent retains cascade ownership independently of the setup preparer."""
     _, context = await _setup(session, audience)
-    if audience == "custom":
-        assert context.row.dirty and context.row.aggregate_page is None
     settings_id = context.row.id
     parent: type[CustomBenchmark] | type[CanonicalDatasetPublication]
     if audience == "benchmark":
@@ -187,15 +180,6 @@ async def test_parent_delete_cascades_settings_and_all_groups(session, users, au
     assert await _stored_groups(session, settings_id) == []
 
 
-async def test_preparer_change_invalidates_shared_page(session, users):
-    """Changing the actor clears preparation before its evidence scope can change."""
-    _, context = await _setup(session, "benchmark")
-    context.row.created_by = OWNER
-    await session.flush()
-    await session.refresh(context.row)
-    assert context.row.dirty and context.row.aggregate_page is None
-
-
 async def test_public_refresh_does_not_resolve_a_preparer_principal(
     session, users, monkeypatch
 ):
@@ -211,41 +195,24 @@ async def test_public_refresh_does_not_resolve_a_preparer_principal(
     assert context.row.aggregate_page["items"][0]["mean_score"] == pytest.approx(0.7)
 
 
-@pytest.mark.parametrize("policy", ["role", "is_active", "capability"])
-async def test_deleted_preparer_follows_live_benchmark_owner_policy(
-    session, users, policy
-):
-    """Fallback preparation invalidates on owner policy changes and fails closed."""
-    actor, context = await _setup(session, "benchmark", evidence=True)
-    settings_id = context.row.id
-    stored = await _stored_groups(session, settings_id)
-    await session.execute(sa.delete(User).where(User.user_id == actor.user_id))
+async def test_inactive_owner_fails_closed_and_keeps_the_saved_rules(session, users):
+    """With no active owner to prepare as, the page clears and the rules survive."""
+    _, context = await _setup(session, "benchmark", evidence=True)
+    stored = await _stored_groups(session, context.row.id)
+    await session.execute(
+        sa.update(User).where(User.user_id == OWNER).values(is_active=False)
+    )
+    await leaderboard_model_refresh.mark_model_group_settings(
+        session, "benchmark", context.owner.owner_id
+    )
     await drain_score_queue(session)
     await session.refresh(context.row)
-    assert context.row.created_by is None
-    assert not context.row.dirty and context.row.aggregate_page is not None
-    if policy == "capability":
-        session.add(UserCapability(user_id=OWNER, capability=Capability.CAN_REVIEW))
-        await session.flush()
-    else:
-        await session.execute(
-            sa.update(User)
-            .where(User.user_id == OWNER)
-            .values({policy: Role.ADMIN if policy == "role" else False})
-        )
-    await session.refresh(context.row)
-    assert context.row.dirty and context.row.aggregate_page is None
-    await drain_score_queue(session)
-    await session.refresh(context.row)
-    assert not context.row.dirty
-    assert (context.row.aggregate_page is None) == (policy == "is_active")
-    assert await _stored_groups(session, settings_id) == stored
+    assert not context.row.dirty and context.row.aggregate_page is None
+    assert await _stored_groups(session, context.row.id) == stored
 
 
-async def test_nonpreparer_reader_demotion_signals_changed_private_task_scope(
-    session, users, monkeypatch
-):
-    """A reader retaining its Share gets fresh metadata when operator access ends."""
+async def test_reader_demotion_changes_that_readers_next_read(session, users):
+    """A reader who keeps their share loses operator-only choices on the next read."""
     _, context = await _setup(session, "benchmark")
     reader = User(user_id=str(uuid4()), role=Role.ADMIN)
     session.add(reader)
@@ -263,46 +230,26 @@ async def test_nonpreparer_reader_demotion_signals_changed_private_task_scope(
     await session.flush()
     await _group(session, context.owner.benchmark, private_tasks)
     await drain_score_queue(session)
-    await session.refresh(context.row)
-    reader_owner = groups.ModelGroupOwner(
-        context.owner.owner_id,
-        Principal(user_id=reader.user_id, role=Role.ADMIN),
-        context.owner.benchmark,
-        can_edit=False,
-    )
-    before_context = await groups.model_group_context(session, reader_owner)
-    before_choices = await groups.read_model_settings(session, before_context)
-    assert private_tasks[0].task_id in {task.task_id for task in before_choices.tasks}
-    before = context.row.updated_at
-    requested = []
 
-    def record(owners):
-        """Record the role commit's existing owner workflow wake."""
-        requested.extend(owners)
-
-    monkeypatch.setattr(analyze_rebuild, "start_rebuilds", record)
-    async with worker_sessions(session)() as writer, writer.begin():
-        await writer.execute(
-            sa.update(User)
-            .where(User.user_id == reader.user_id)
-            .values(role=Role.CONTRIBUTOR)
+    async def choices(role):
+        """Read this reader's editor choices as the role they hold now."""
+        owner = groups.ModelGroupOwner(
+            context.owner.owner_id,
+            Principal(user_id=reader.user_id, role=role),
+            context.owner.benchmark,
+            can_edit=False,
         )
-    await session.refresh(context.row)
-    assert context.row.updated_at > before and context.row.dirty
-    assert requested == [("benchmark", context.owner.owner_id)]
+        current = await groups.model_group_context(session, owner)
+        read = await groups.read_model_settings(session, current)
+        return {task.task_id for task in read.tasks}
+
+    assert private_tasks[0].task_id in await choices(Role.ADMIN)
+    await session.execute(
+        sa.update(User)
+        .where(User.user_id == reader.user_id)
+        .values(role=Role.CONTRIBUTOR)
+    )
+    assert private_tasks[0].task_id not in await choices(Role.CONTRIBUTOR)
     principal = Principal(user_id=reader.user_id, role=Role.CONTRIBUTOR)
     resource = SyncResource(kind="model_group_settings", id=context.row.id)
     assert await readable_resources(session, principal, [resource]) == [resource]
-    after_context = await groups.model_group_context(
-        session,
-        groups.ModelGroupOwner(
-            context.owner.owner_id,
-            principal,
-            context.owner.benchmark,
-            can_edit=False,
-        ),
-    )
-    after_choices = await groups.read_model_settings(session, after_context)
-    assert private_tasks[0].task_id not in {
-        task.task_id for task in after_choices.tasks
-    }

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from typing import Any, Literal
 from uuid import UUID
@@ -253,20 +253,13 @@ def community_scope(dataset_id: UUID) -> RoundScope:
     )
 
 
-def creator_scope(
-    dataset_id: UUID, creator_id: str | sa.SQLColumnExpression[str | None]
-) -> RoundScope:
+def creator_scope(dataset_id: UUID, creator_id: str) -> RoundScope:
     """The community pool plus the creator's own runs on this dataset, in one pool, so a
     trial both admit counts once; another user's private run is in neither."""
     community = community_scope(dataset_id)
     launched = group_job_membership(
-        group_ids=(
-            sa.select(RunGroup.group_id)
-            .where(
-                RunGroup.dataset_id == dataset_id, RunGroup.submitted_by == creator_id
-            )
-            # A creator column binds to its outer row; the selected group stays local.
-            .correlate_except(RunGroup)
+        group_ids=sa.select(RunGroup.group_id).where(
+            RunGroup.dataset_id == dataset_id, RunGroup.submitted_by == creator_id
         )
     )
 
@@ -653,83 +646,6 @@ def compute_round_trials(
     return eligible
 
 
-@dataclass(frozen=True)
-class ModelEvidenceChanges:
-    """Old and new eligible lineage candidates; ambiguity retains broad invalidation."""
-
-    trials: tuple[tuple[UUID, UUID, UUID], ...]
-    ambiguous: bool = False
-
-    def source(self) -> sa.CTE:
-        """Bind a changed batch as one JSON document, regardless of its trial count."""
-        records = (
-            sa.func.jsonb_to_recordset(
-                sa.bindparam(
-                    None,
-                    [
-                        {
-                            "trial_id": str(trial),
-                            "root_trial_id": str(root),
-                            "root_agent_job_id": str(job),
-                        }
-                        for trial, root, job in self.trials
-                    ],
-                    type_=JSONB,
-                )
-            )
-            .table_valued(
-                sa.column("trial_id", sa.Uuid),
-                sa.column("root_trial_id", sa.Uuid),
-                sa.column("root_agent_job_id", sa.Uuid),
-            )
-            .render_derived(name="model_changed_rows", with_types=True)
-        )
-        return sa.select(records).cte("model_changed_trials")
-
-
-def _scoped_trials(
-    scope: RoundScope,
-    trial_ids: (
-        sa.Select[tuple[UUID]]
-        | sa.CompoundSelect[tuple[UUID]]
-        | Collection[UUID]
-        | None
-    ) = None,
-) -> sa.CTE:
-    """Apply lineage admission, optionally only to changed trials and their roots."""
-    statement = (
-        sa.select(Trial.trial_id)
-        .select_from(Trial)
-        .join(JobSubmission, JobSubmission.job_id == Trial.job_id)
-        .where(JobSubmission.kind == HARBOR_RUN_KIND)
-    )
-    if trial_ids is not None:
-        statement = statement.where(Trial.trial_id.in_(trial_ids))
-    return scope.restrict_lineage(statement).cte("scoped_trials")
-
-
-def scoped_evidence_candidates(scope: RoundScope, changed: sa.CTE) -> sa.Select[Any]:
-    """Admit changed eligible candidates before any history-wide round numbering."""
-    in_scope = _scoped_trials(
-        scope,
-        sa.union(sa.select(changed.c.trial_id), sa.select(changed.c.root_trial_id)),
-    )
-    root_agent_job = sa.orm.aliased(JobSubmission, name="root_agent_job")
-    return scope.restrict_rounds(
-        sa.select(changed.c.trial_id)
-        .select_from(changed)
-        .join(Trial, Trial.trial_id == changed.c.trial_id)
-        .join(JobSubmission, JobSubmission.job_id == Trial.job_id)
-        .join(root_agent_job, root_agent_job.job_id == changed.c.root_agent_job_id)
-        .where(
-            JobSubmission.purged_at.is_(None),
-            changed.c.trial_id.in_(sa.select(in_scope.c.trial_id)),
-            changed.c.root_trial_id.in_(sa.select(in_scope.c.trial_id)),
-        ),
-        root_agent_job,
-    )
-
-
 def eligible_round_trials(
     scope: RoundScope,
     *,
@@ -741,7 +657,12 @@ def eligible_round_trials(
     `compute_round_trials` gives; `ungraded` selects stored unpositioned errors."""
     # A trial and its lineage root must both fall in scope, as the rebuilt lineage
     # requires: a root outside it leaves the trial with no root there.
-    in_scope = _scoped_trials(scope)
+    in_scope = scope.restrict_lineage(
+        sa.select(Trial.trial_id)
+        .select_from(Trial)
+        .join(JobSubmission, JobSubmission.job_id == Trial.job_id)
+        .where(JobSubmission.kind == HARBOR_RUN_KIND)
+    ).cte("scoped_trials")
     root_agent_job = sa.orm.aliased(JobSubmission, name="root_agent_job")
     round_pool = scope.round_pool
     sample_order = (

@@ -10,6 +10,9 @@ function subscribe(listener: () => void) {
   return /** Remove navigation observers. */ () => { window.removeEventListener("popstate", listener); window.removeEventListener(EVENT, listener); };
 }
 
+// Review (PR 1343, per-card grouping): this is page-wide URL state, like `leaderboard_sort`.
+// Two expanded dataset cards switch together and each shows correct data; a shared link
+// keeps the one `leaderboard_grouping=models` parameter the feature documents.
 /** Only the explicit shared URL selects model grouping. */
 function read() { return new URLSearchParams(window.location.search).get("leaderboard_grouping") === "models"; }
 

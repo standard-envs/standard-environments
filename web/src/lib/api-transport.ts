@@ -186,16 +186,9 @@ const MAX_SESSION_FILE_BYTES = 2 * 1024 ** 3;
 /** Mirrors _LIST_BYTES in cli/src/ge_cli/_push.py: an upload session's file list, which the API parses whole. */
 const MAX_SESSION_LIST_BYTES = 1024 * 1024;
 
-/** Mirrors MAX_MODEL_GROUP_REQUEST_BYTES in services/api/src/ge_api/leaderboard_model_schemas.py. */
-const MAX_MODEL_GROUP_REQUEST_BYTES = 5 * 1024 * 1024;
-
-/** The body cap for a route with its own bounded reader; undefined retains the default. */
+/** The body an upload session's file PUT or file list may carry, whoever sends it; undefined leaves a route its default cap. */
 function uploadBodyLimit(request: Request, path: string[]): number | undefined {
   const route = path.join("/");
-  if (
-    /^(custom-benchmarks|datasets)\/[^/]+\/leaderboard\/model-groups\/(preview|settings)$/.test(route) &&
-    ((request.method === "POST" && route.endsWith("/preview")) || (request.method === "PUT" && route.endsWith("/settings"))) && path.length === 5
-  ) return MAX_MODEL_GROUP_REQUEST_BYTES;
   if (request.method === "POST" && route === "harnesses/versions") return 32 * 1024 * 1024;
   if (request.method === "PUT" && UPLOAD_PUT_ROUTES.some((upload) => upload.test(route))) return MAX_SESSION_FILE_BYTES;
   return request.method === "POST" && route === "uploads" ? MAX_SESSION_LIST_BYTES : undefined;

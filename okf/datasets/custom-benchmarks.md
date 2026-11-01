@@ -913,25 +913,14 @@ Settings and ordered group definitions are read in one statement, so concurrent
 replacements cannot combine two saved revisions.
 First saves serialize on the database owner/audience lock; a request whose initial
 definition token became outdated after the winner committed returns 409.
-Benchmark share changes invalidate shared model metadata for every reader; a revoked
-reader's subsequent REST request returns 404. Reading a dirty saved page requests its
-owner rebuild again, allowing a failed preparation to recover through the REST fallback.
-Shared metadata also signals eligible changes in benchmark run groups visible only to
-another reader; each reader's returned scores still use their own visibility rules.
-Committed archive, deletion-fence and run-group privacy changes invalidate prepared
-model metadata. Rebuilt pages retain each reader's evidence visibility.
-Model-group previews and saves accept at most 32 groups and 256 KiB of serialized
-group definitions. Each group allows 32 harness names (200 characters each), 256
-versions per harness (64 characters each), and a 32-character reasoning setting.
-Selections accept up to the benchmark member limit of 100,000 task ids; save tokens
-allow 200 characters. Excess input returns 422 before scoring or saving.
-Preview and save requests reject unknown fields in the setup and each group.
-The API counts the request stream before JSON parsing and refuses bodies above
-5 MiB with 413, including missing or understated Content-Length. The browser bridge
-uses the same route limit; the existing stricter API-key limit still applies.
-An empty group list and bounded future identity/version allowlists remain valid.
-Groups multiplied by selected task ids cannot exceed 100,000; this retains a
-100,000-task single group and 32 groups over RandomBench's 258 tasks.
+A revoked reader's next REST request returns 404. Reading a dirty saved page requests its
+owner rebuild, so a failed preparation recovers through the REST fallback. Each reader's
+scores use their own visibility rules: a prepared page is reused only when it holds that
+reader's exact evidence (`okf/architectures/analyze-board.md`), so a share or run-privacy
+change is right on the next read.
+Preview and save requests reject unknown fields in the setup and each group, and group
+names must be unique within a setup, compared trimmed and case-insensitively.
+An empty group list and future identity and version allowlists remain valid.
 Settings version lookups and model comparisons reuse one bound task-family relation.
 The editor accepts exact future identities and harness versions before any runs exist.
 Missing-reasoning identities remain unranked under the existing nonempty-string
@@ -939,7 +928,7 @@ trial admission contract; this mode does not broaden Standard's admission rules.
 Shared setups and ordered groups survive deletion of their preparer. Only personal
 dataset setups follow their creator's lifetime; deleting a parent still removes its setup.
 Public preparation uses community evidence without an account; benchmark preparation
-falls back to the actual parent owner and fails closed if no live preparer is available.
+always uses the benchmark's current owner, whoever saved the setup.
 Migration `f34c1d9e7a62` follows the repository-import migration `e41c7d2a9b03`, keeping one head.
 Model-group navigation, sorting and caches are separate from Standard and Analyze.
 An unavailable saved model-group task scope returns 409 while its benchmark still

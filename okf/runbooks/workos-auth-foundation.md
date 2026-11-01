@@ -268,10 +268,7 @@ proxied request and passes on only its first 10 MB, so an upload through it arri
 route handler reads the WorkOS session from the cookie with AuthKit's `authkit()` instead of
 `withAuth()`, and puts AuthKit's session cookie writes (refreshed or cleared, never the
 sign-in verifier) on the response, sent when the upload is answered, as the proxy's were. A presented key is not verified until the API reads the body, so on
-every other route its body is capped at 1 MiB (413). An upload session's file list (`POST /uploads`) is held to that 1 MiB on the sign-in lanes too.
-Model-group previews and settings writes have the
-[shared request limit](../datasets/custom-benchmarks.md) on session and development
-bridges; API keys keep the stricter 1 MiB cap. The API repeats the per-user limit after
+every other route its body is capped at 1 MiB (413). An upload session's file list (`POST /uploads`) is held to that 1 MiB on the sign-in lanes too. The API repeats the per-user limit after
 sign-in (`deps.upload_slot`): two uploads at once per user id on those six routes and on an upload session's open and finalize, whichever keys
 or sessions they use, so one user's self-issued keys cannot hold every upload reader (429). FastAPI still
 authenticates every protected call independently. Requests have a 128 MiB body limit. An
