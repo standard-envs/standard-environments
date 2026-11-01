@@ -16,7 +16,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.db.tables import (
     JobSubmission,
     RunGroup,
-    RunGroupJob,
     RunGroupTarget,
     RunGroupTask,
     Task,
@@ -151,11 +150,11 @@ async def _authorize(
 @dataclass(frozen=True)
 class _Scope:
     """Run groups compared together: a benchmark's shared groups, or one owner's own,
-    within the one deployment whose worker can read their runs' files."""
+    launched by one deployment, whose worker can read their runs' files."""
 
     benchmark_id: UUID | None
     owner_id: str | None
-    deployment: str | None
+    deployment: str
 
     @property
     def key(self) -> str:
@@ -165,28 +164,15 @@ class _Scope:
             parts.append(f"benchmark:{self.benchmark_id}")
         if self.owner_id is not None:
             parts.append(f"owner:{self.owner_id}")
-        parts.append(f"deployment:{self.deployment or ''}")
+        parts.append(f"deployment:{self.deployment}")
         return ":".join(parts)
-
-
-def _deployment(group: Any = RunGroup) -> sa.ScalarSelect[str]:
-    """The deployment whose worker runs a group's jobs and stores their files."""
-    return (
-        sa.select(JobSubmission.deployment)
-        .join(RunGroupJob, RunGroupJob.job_id == JobSubmission.job_id)
-        .where(RunGroupJob.group_id == group.group_id)
-        .order_by(JobSubmission.job_id)
-        .limit(1)
-        .correlate_except(JobSubmission, RunGroupJob)
-        .scalar_subquery()
-    )
 
 
 def scope_key(group: Any = RunGroup) -> sa.ColumnElement[str]:
     """Compute a group's review scope key in SQL, matching `_Scope.key`."""
     benchmark = sa.literal("benchmark:") + sa.cast(group.custom_benchmark_id, sa.Text)
     owner = sa.literal("owner:") + group.submitted_by
-    deployment = sa.literal(":deployment:") + sa.func.coalesce(_deployment(group), "")
+    deployment = sa.literal(":deployment:") + group.deployment
     return (
         sa.case(
             (group.custom_benchmark_id.is_(None), owner),
@@ -199,23 +185,22 @@ def scope_key(group: Any = RunGroup) -> sa.ColumnElement[str]:
 
 async def _scope(session: AsyncSession, group: RunGroup) -> _Scope:
     """Shared groups compare across the benchmark; private ones with the owner's."""
-    deployment = await session.scalar(
-        sa.select(_deployment()).where(RunGroup.group_id == group.group_id)
-    )
     if group.custom_benchmark_id is None:
-        return _Scope(None, group.submitted_by, deployment)
+        return _Scope(None, group.submitted_by, group.deployment)
     private = await session.scalar(
         sa.select(private_group()).where(RunGroup.group_id == group.group_id)
     )
     return _Scope(
-        group.custom_benchmark_id, group.submitted_by if private else None, deployment
+        group.custom_benchmark_id,
+        group.submitted_by if private else None,
+        group.deployment,
     )
 
 
 def _groups_in(scope: _Scope) -> sa.ColumnElement[bool]:
     """Filter run groups to *scope*."""
     # One worker reads one deployment's buckets, so groups across two never compare.
-    same_deployment = _deployment() == scope.deployment
+    same_deployment = RunGroup.deployment == scope.deployment
     if scope.benchmark_id is None:
         return sa.and_(
             RunGroup.custom_benchmark_id.is_(None),

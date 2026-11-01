@@ -137,3 +137,24 @@
   status: pass
   method: "Review round 4 (2026-11-01): re-read the 'One review per task version' paragraph against run_groups launch (a group holds every target of one launch). Not otherwise re-read."
   details: "A group is one launch of one or more models, not one model's unit."
+- note: "okf/architectures/repository-human-review.md"
+  by: "claude/fix-review-across-run-groups"
+  at: "2026-11-01T19:16:21Z"
+  kind: reread
+  status: pass
+  method: "Review round 5 (2026-11-01): read the scope paragraph against human_review_access (_Scope, scope_key, _groups_in now read run_groups.deployment), the migration backfill, and job_deployment.retag_job_deployment (updates job_submissions and analyses only). In main-vm.md read only cutover step 5 against the same function; the rest of the runbook was not re-read."
+  details: "Review scopes key on run_groups.deployment, which a retag never moves."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/fix-review-across-run-groups"
+  at: "2026-11-01T19:16:21Z"
+  kind: reread
+  status: pass
+  method: "Review round 5 (2026-11-01): read the scope paragraph against human_review_access (_Scope, scope_key, _groups_in now read run_groups.deployment), the migration backfill, and job_deployment.retag_job_deployment (updates job_submissions and analyses only). In main-vm.md read only cutover step 5 against the same function; the rest of the runbook was not re-read."
+  details: "Review scopes key on run_groups.deployment, which a retag never moves."
+- note: "okf/architectures/repository-human-review.md"
+  by: "claude/fix-review-across-run-groups"
+  at: "2026-11-01T19:16:46Z"
+  kind: reread
+  status: pass
+  method: "Review round 5 (2026-11-01): read the reader paragraph against web/src/components/human-review-reader.tsx (reload calls openHumanReview; superseded = current.data.collectionId differs from the held round). Not otherwise re-read."
+  details: "The reader offers the newer round and reloads through open."

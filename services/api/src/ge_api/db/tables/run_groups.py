@@ -11,7 +11,13 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
-from ge_api.db.base import Base, created_at, digest_check, pg_enum
+from ge_api.db.base import (
+    Base,
+    created_at,
+    current_deployment,
+    digest_check,
+    pg_enum,
+)
 from ge_api.db.job_env_sql import render_exact_selector_check
 from ge_core.human_review import MachineResultRole
 from ge_core.retry_policy import OPERATOR_RETRYABLE_SYSTEM_ERRORS, SystemErrorKind
@@ -176,6 +182,10 @@ class RunGroup(Base):
     )
     #: The `run` part of the submit request, replayed by Run again; null before it.
     launch_request: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    #: The stack that launched the group; unlike its jobs' rows, a retag never moves it.
+    deployment: Mapped[str] = mapped_column(
+        sa.Text, nullable=False, default=current_deployment, server_default="local"
+    )
     created_at: Mapped[datetime] = created_at()
 
 

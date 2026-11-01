@@ -3,13 +3,13 @@ import { defaultScheduler, notifyManager, QueryClient, QueryClientProvider } fro
 import { beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { ApiRequestError } from "@/data/client";
 import { fetchHumanReview, fetchHumanReviewCandidateEvidence, fetchHumanReviewDocument,
-  fetchHumanReviewEvidence, humanReviewKeys, saveHumanReview, type HumanReview } from "@/data/human-reviews-client";
+  fetchHumanReviewEvidence, humanReviewKeys, openHumanReview, saveHumanReview, type HumanReview } from "@/data/human-reviews-client";
 import { HumanReviewReader } from "./human-review-reader";
 
 vi.mock("@/data/human-reviews-client", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/data/human-reviews-client")>(),
   fetchHumanReview: vi.fn(), fetchHumanReviewDocument: vi.fn(), fetchHumanReviewCandidateEvidence: vi.fn(),
-  fetchHumanReviewEvidence: vi.fn(), saveHumanReview: vi.fn(),
+  fetchHumanReviewEvidence: vi.fn(), openHumanReview: vi.fn(), saveHumanReview: vi.fn(),
 }));
 const GROUP = "63e9790c-66c5-489b-90de-09fe18ed07fa";
 const TASK = "138920ac-ccea-4887-b7f7-d8e53cd0d2f3";
@@ -167,7 +167,7 @@ it.each(["Skip", "None acceptable"])("clears candidates for %s and reveals only 
 
 it("preserves edits on conflict until the reviewer explicitly loads the remote saved revision", async () => {
   vi.mocked(saveHumanReview).mockRejectedValue(new ApiRequestError("stale", 409));
-  vi.mocked(fetchHumanReview).mockResolvedValue(review({ revision: 2, revealed: true, decision: { revision: 2,
+  vi.mocked(openHumanReview).mockResolvedValue(review({ revision: 2, revealed: true, decision: { revision: 2,
     outcome: "none", selectedCandidateIds: [], notes: "Saved in another tab", createdAt: "2026-10-30T12:00:00Z" } }));
   show(); fireEvent.click(screen.getByRole("radio", { name: "Skip" }));
   fireEvent.change(screen.getByLabelText("Notes (optional)"), { target: { value: "My unsaved notes" } });
@@ -181,6 +181,21 @@ it("preserves edits on conflict until the reviewer explicitly loads the remote s
   await waitFor(() => expect(screen.getByLabelText("Notes (optional)")).toHaveValue("Saved in another tab"));
   expect(screen.getByRole("radio", { name: "None acceptable" })).toBeChecked();
   expect(screen.getByRole("button", { name: "Save updated decision" })).toBeEnabled();
+});
+
+it("offers a newer round as soon as it forms, instead of a save that cannot land", async () => {
+  const later = IDS.map((id) => `6${id.slice(1)}`);
+  vi.mocked(fetchHumanReview).mockResolvedValue(review({ collectionId: TASK, roundNumber: 2, presentationId: null, candidates: [] }));
+  vi.mocked(openHumanReview).mockResolvedValue(review({ collectionId: TASK, roundNumber: 2, presentationId: TASK,
+    candidates: review().candidates.map((item, index) => ({ ...item, candidateId: later[index] })) }));
+  const { client } = show();
+  await act(() => client.invalidateQueries({ queryKey: humanReviewKeys.task("reviewer", GROUP, TASK) }));
+  expect(await screen.findByText(/Round 2 of this comparison is ready/)).toBeVisible();
+  expect(screen.getByRole("button", { name: "Save decision and reveal identities" })).toBeDisabled();
+  fireEvent.click(screen.getByRole("button", { name: "Open round 2" }));
+  await waitFor(() => expect(openHumanReview).toHaveBeenCalledWith(GROUP, TASK));
+  await waitFor(() => expect(fetchHumanReviewDocument).toHaveBeenLastCalledWith(GROUP, TASK, later[0], "revised", expect.any(AbortSignal)));
+  expect(screen.queryByText(/Round 2 of this comparison is ready/)).toBeNull();
 });
 
 it("reuses an idempotency key for the same decision after a transport error", async () => {

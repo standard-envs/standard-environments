@@ -26,6 +26,7 @@ from ge_api.db.tables.run_groups import RunGroupReviewEvent
 from ge_api.services import human_review_reads as reads
 from ge_api.services.human_review_access import _inventory
 from ge_api.services.human_review_bindings import executed_review_snapshot
+from ge_api.services.job_deployment import retag_job_deployment
 from ge_api.testing import as_user
 
 
@@ -494,6 +495,7 @@ async def test_groups_from_two_deployments_compare_apart(
         .where(JobSubmission.job_id.in_({c.job_id for _, c, _ in there_rows}))
         .values(deployment="another-deployment")
     )
+    (await session.get(RunGroup, there)).deployment = "another-deployment"
     await session.commit()
 
     prepared = [
@@ -506,3 +508,40 @@ async def test_groups_from_two_deployments_compare_apart(
         (2, 2),
     ]
     assert prepared[0]["collection_id"] != prepared[1]["collection_id"]
+
+
+async def test_a_job_retag_keeps_a_saved_review_reachable(
+    client, session, users, monkeypatch, bundle_storage, api_app
+):
+    """A cutover retags finished jobs to another stack; their groups keep the stack
+    they launched under, so a saved decision stays with its review."""
+    _, task, _, groups = await _groups(
+        client, session, monkeypatch, bundle_storage, api_app, "nop", "oracle"
+    )
+    task_id = task.task_id
+    await prepare_as_worker(client, groups[0], task_id, OWNER)
+    path = f"/run-groups/{groups[0]}/human-review/{task_id}"
+    opened = (await client.post(path + "/open", headers=as_user(OWNER))).json()
+    saved = await client.put(
+        path + "/decision",
+        json=dict(
+            presentation_id=opened["presentation_id"],
+            expected_revision=0,
+            idempotency_key="before-retag",
+            outcome="favorite",
+            selected_candidate_ids=[opened["candidates"][0]["candidate_id"]],
+        ),
+        headers=as_user(OWNER),
+    )
+    assert saved.status_code == 200, saved.text
+    source = (await session.get(RunGroup, groups[0])).deployment
+    await retag_job_deployment(session, source=source, target="cutover-target")
+    await session.commit()
+
+    after = (await client.get(path, headers=as_user(OWNER))).json()
+
+    assert (after["collection_id"], after["presentation_id"], after["revision"]) == (
+        opened["collection_id"],
+        opened["presentation_id"],
+        1,
+    )

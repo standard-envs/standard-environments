@@ -94,6 +94,7 @@ async def _group(session, *, age=1, deployment="reviews", declared=True, states=
         retry_max_retries=0,
         retry_spend_ceiling_usd=0,
         environment="docker",
+        deployment=deployment,
         created_at=created,
     )
     job = JobSubmission(
@@ -583,6 +584,7 @@ async def _two_submitters(session):
                 "retry_max_retries",
                 "retry_spend_ceiling_usd",
                 "environment",
+                "deployment",
             )
         },
         group_id=uuid4(),

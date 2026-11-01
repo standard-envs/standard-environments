@@ -551,6 +551,8 @@ Set up once:
 5. `ge-ingest retag-deployment --from local --to prod` moves the laptop's job rows and
    plugin analyses to the VM's deployment (`--dry-run` counts them first). It reads
    `analyses.deployment`, so apply migration `c4e8a1f6d203` first (`mise run migrate`).
+   Run groups keep `run_groups.deployment`, the stack that launched them, so their human
+   reviews keep their scope and saved decisions; the VM worker prepares them from then on.
 6. Set `DEPLOY_PAUSED=false` and run `gh workflow run migrate-database.yml`; Deploy
    follows it and releases `main`. The VM worker
    takes the control lease for `prod`, ensures its Schedules and starts its dispatcher.

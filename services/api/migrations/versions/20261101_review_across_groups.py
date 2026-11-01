@@ -26,6 +26,15 @@ _FOREIGN_KEYS = {
     "owner_id": ("users", "user_id"),
     "task_id": ("tasks", "task_id"),
 }
+_BACKFILL_DEPLOYMENT = """
+UPDATE run_groups AS g SET deployment = launched.deployment
+FROM (
+    SELECT DISTINCT ON (j.group_id) j.group_id, s.deployment
+    FROM run_group_jobs AS j JOIN job_submissions AS s ON s.job_id = j.job_id
+    ORDER BY j.group_id, j.job_id
+) AS launched
+WHERE launched.group_id = g.group_id
+"""
 _REFUSE_SAVED_WORK = """
 DO $$ BEGIN
   IF EXISTS (SELECT 1 FROM human_review_presentations) THEN
@@ -117,11 +126,18 @@ def upgrade() -> None:
         "run_group_tasks",
         sa.Column("review_prepared_at", sa.DateTime(timezone=True), nullable=True),
     )
+    # The stack that launched each group: a review scope must outlive a job retag.
+    op.add_column(
+        "run_groups",
+        sa.Column("deployment", sa.Text(), nullable=False, server_default="local"),
+    )
+    op.execute(_BACKFILL_DEPLOYMENT)
 
 
 def downgrade() -> None:
     """Restore the one-collection-per-group key; derived rows are rebuilt."""
     op.execute(_REFUSE_SAVED_WORK)
+    op.drop_column("run_groups", "deployment")
     op.drop_column("run_group_tasks", "review_prepared_at")
     op.execute(f"TRUNCATE {_TABLE} CASCADE")
     op.drop_index(op.f(_INDEX), table_name=_TABLE)

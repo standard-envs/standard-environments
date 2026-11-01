@@ -4,7 +4,8 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ApiRequestError } from "@/data/client";
 import {
-  fetchHumanReview, fetchHumanReviewDocument, fetchHumanReviewEvidence, fetchHumanReviewCandidateEvidence, saveHumanReview,
+  fetchHumanReview, fetchHumanReviewDocument, fetchHumanReviewEvidence, fetchHumanReviewCandidateEvidence, openHumanReview,
+  saveHumanReview,
   humanReviewKeys, type HumanReview, type HumanReviewDocument, type HumanReviewOutcome,
   type HumanReviewSave,
 } from "@/data/human-reviews-client";
@@ -32,6 +33,8 @@ export function HumanReviewReader({ initialReview, devUserId, onSaved, onClose }
     initialData: initialReview, staleTime: Infinity, retry: false, gcTime: 0, refetchOnWindowFocus: false,
   });
   const canReview = current.data.canReview;
+  // A later finish can start a newer round; this one's presentation can no longer save.
+  const superseded = current.data.collectionId !== review.collectionId;
   const [candidateId, setCandidateId] = useState(initialReview.candidates[0]?.candidateId ?? "");
   const [view, setView] = useState<HumanReviewDocument>("revised");
   const [selected, setSelected] = useState(initialReview.decision?.selectedCandidateIds ?? []);
@@ -54,6 +57,7 @@ export function HumanReviewReader({ initialReview, devUserId, onSaved, onClose }
   /** Adopt a saved revision and clear edits made against the previous one. */
   function adopt(next: HumanReview) {
     queryClient.setQueryData(taskKey, next);
+    if (next.presentationId !== review.presentationId) setCandidateId(next.candidates[0]?.candidateId ?? "");
     setReview(next); setSelected(next.decision?.selectedCandidateIds ?? []);
     setOutcome(next.decision?.outcome === "none" || next.decision?.outcome === "skip" ? next.decision.outcome : "preferred");
     setNotes(next.decision?.notes ?? "");
@@ -66,9 +70,15 @@ export function HumanReviewReader({ initialReview, devUserId, onSaved, onClose }
       if (active.current && error instanceof ApiRequestError && error.status === 403) void current.refetch();
     },
   });
+  // Opening reuses this reviewer's presentation, or makes one on a newer round.
   const reload = useMutation({
-    mutationFn: () => fetchHumanReview(review.groupId, review.taskId),
-    onSuccess: (next) => { if (!acceptCompletion()) return; adopt(next); save.reset(); setNotice("Loaded the saved decision. Local edits were replaced."); },
+    mutationFn: () => openHumanReview(review.groupId, review.taskId),
+    onSuccess: (next) => {
+      if (!acceptCompletion()) return;
+      const opened = next.collectionId !== review.collectionId;
+      adopt(next); save.reset();
+      setNotice(opened ? `Opened round ${next.roundNumber ?? 1}.` : "Loaded the saved decision. Local edits were replaced.");
+    },
   });
   const document = useQuery({
     queryKey: humanReviewKeys.document(devUserId, review.collectionId, review.presentationId, candidateId, view),
@@ -94,7 +104,7 @@ export function HumanReviewReader({ initialReview, devUserId, onSaved, onClose }
     .some((error) => error instanceof ApiRequestError && [403, 404].includes(error.status))
     || (save.error instanceof ApiRequestError && save.error.status === 404);
   const conflict = save.error instanceof ApiRequestError && save.error.status === 409;
-  const canSave = review.presentationId !== null && canReview && !save.isPending && !reload.isPending && !current.isFetching && !conflict
+  const canSave = review.presentationId !== null && canReview && !superseded && !save.isPending && !reload.isPending && !current.isFetching && !conflict
     && (outcome !== "preferred" || selected.length > 0);
   /** Reuse the same idempotency key when an identical save is retried after a transport failure. */
   function record() {
@@ -164,7 +174,9 @@ export function HumanReviewReader({ initialReview, devUserId, onSaved, onClose }
       </button>
     </fieldset>
     {save.error ? <p role="alert" className="text-err">{conflict ? "This review changed elsewhere. Your edits remain here. Reload the saved decision before saving again." : save.error.message}</p> : null}
-    {conflict ? <button type="button" disabled={reload.isPending} className={`${buttonClass} w-fit`} onClick={() => reload.mutate()}>Reload saved decision</button> : null}
+    {conflict && !superseded ? <button type="button" disabled={reload.isPending} className={`${buttonClass} w-fit`} onClick={() => reload.mutate()}>Reload saved decision</button> : null}
+    {superseded ? <p role="status" className="text-warn">Round {current.data.roundNumber ?? 1} of this comparison is ready. Decisions on this round can no longer be saved.</p> : null}
+    {superseded && canReview ? <button type="button" disabled={reload.isPending} className={`${buttonClass} w-fit`} onClick={() => reload.mutate()}>Open round {current.data.roundNumber ?? 1}</button> : null}
     {reload.error || reveal.error || exporting.error ? <p role="alert" className="text-err">{(reload.error ?? reveal.error ?? exporting.error)?.message}</p> : null}
     {notice ? <p role="status">{notice}</p> : null}
     <RevealedReviewEvidence review={review} evidence={evidence} revealing={reveal.isPending} exporting={exporting.isPending}

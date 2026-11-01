@@ -77,9 +77,12 @@ one launch of one or more models, and models launched separately are compared ac
 their groups, so any group's panel opens the same review. A group the benchmark's shares hide (`private_group`: private
 credentials or a draft task revision) stays out of the shared comparison, which its
 collaborators read. It is compared only with the same owner's private groups on that
-benchmark. Groups compare only within one deployment (the `deployment` of their jobs),
-since one worker reads only its own estate's buckets: a local worker's groups on a
-benchmark form their own review beside production's. A preference group still refuses
+benchmark. Groups compare only within the deployment that launched them
+(`run_groups.deployment`, set at launch and backfilled from each group's jobs), since one
+worker reads only its own estate's buckets: a local worker's groups on a benchmark form
+their own review beside production's. `ge-ingest retag-deployment` moves job rows but
+never this column, so a cutover keeps every scope key and its saved decisions; the
+worker that owns the retagged jobs prepares those scopes. A preference group still refuses
 repeated attempts; a group
 with more than one attempt is left out. A revision or source refresh is authored,
 committed and imported, which makes a new task version and so a new review.
@@ -139,7 +142,9 @@ are append-only.
 Every saved outcome reveals identities under v1, including skip. Leaving without
 saving keeps them hidden. Explanations and provenance require a saved decision. A
 stale save returns 409 and the reader offers Reload saved decision without discarding
-local edits. Closing a reader does not cancel a successful save, and a late save or
+local edits. Reload goes through open, so it returns this reviewer's presentation. When
+a review event shows a newer round, the reader disables saving and offers Open round N,
+which opens that round and its candidates. Closing a reader does not cancel a successful save, and a late save or
 reload refreshes readiness without reopening the dialog. A pending export does not
 download after the reader closes.
 
