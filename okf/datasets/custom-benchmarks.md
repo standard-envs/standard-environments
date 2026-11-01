@@ -1251,9 +1251,10 @@ one-round row; the table shows these per-round means, Details also shows the sam
 totals, and evidence shows each attempt's duration and Details its average. An attempt
 outside a complete round still shows its stored duration in evidence but adds to no total,
 in a ranked row and in Standard's `In progress · unranked` rows alike (`order_page` times both).
-A row with no complete round (a partial model group) shows `—` for per-round tokens,
-completion time and cost, titled as a mean awaiting its first complete round, on every lane,
-in place of `Not recorded`, which stays for usage a completed round did not record.
+A row with no complete round shows `—` for per-round tokens, completion time and cost, on
+every lane, in place of `Not recorded`, which stays for usage a completed round did not record.
+Its title names how many selected tasks have no counted attempt (`task_count - covered_tasks`):
+a run can finish with one task's attempts excluded, for example ungraded, so no round completes.
 These accounting rules apply to every private execution lane and do not change ranking.
 
 Rank is descending mean of unchanged fractional scores over all complete rounds;

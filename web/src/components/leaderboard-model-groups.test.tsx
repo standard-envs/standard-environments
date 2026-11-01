@@ -117,7 +117,7 @@ it("keeps the opening Model groups view after its last group is deleted", /** De
     if (init?.method === "PUT") groups = [];
     return url.includes("/settings") ? settings({ groups }) : page();
   });
-  fireEvent.click(await screen.findByRole("button", { name: "Edit Reliable model" }));
+  fireEvent.click(await findManaged("Edit Reliable model"));
   opening = { audience: null };
   fireEvent.click(screen.getByRole("button", { name: "Delete model group" }));
   fireEvent.click(screen.getByRole("button", { name: "Confirm delete model group" }));
@@ -201,7 +201,7 @@ it.each([["no included attempt on the page", null], ["a zero-round usage summary
   mount(/** Return one partial group, the shape a benchmark has before any round completes. */ (url) => url.includes("/settings") ? settings() : page({ items: [partial], incomplete: [partial] }));
   const table = await screen.findByRole("table", { name: "Ranked configurations" });
   expect(within(table).queryAllByText("Not recorded")).toHaveLength(0);
-  const cells = within(table).getAllByTitle("No complete round yet. Tokens, completion time and cost are means per complete round.");
+  const cells = within(table).getAllByTitle("No complete round: 1 of 2 tasks has no counted attempt. Tokens, completion time and cost are means per complete round.");
   expect(cells.map(/** Read each usage cell's text. */ (cell) => cell.textContent)).toEqual(["—", "—", "—"]);
 });
 

@@ -131,7 +131,7 @@ export function LeaderboardTable({ rows, benchmarkId, ownerKind = "custom", mode
           <table aria-label="Ranked configurations" className="w-full text-left font-mono text-xs">
             <thead><tr>{columns.map(/** Render a sortable leaderboard column heading. */ (column) => <SortHeader key={column.label} column={column} sort={sort} onSort={/** Cycle this column in the URL's order. */ (id) => setSort(nextLeaderboardSort(sort, id))} />)}</tr></thead>
             <tbody>
-              {rows.map(/** Render one ranked configuration and its evidence. */ (row) => { const usage = leaderboardRoundUsageCells(row.completed_rounds, row.usage); return (
+              {rows.map(/** Render one ranked configuration and its evidence. */ (row) => { const usage = leaderboardRoundUsageCells(row, row.usage); return (
                 <tr key={row.model_group_id ?? row.configuration_id} className="border-t border-border-soft align-top">
                   <td className="p-2">{row.rank ?? "Unranked"}</td>
                   {modelGroups && <td className="p-2">{row.model_group_name}</td>}
