@@ -470,6 +470,7 @@ def narrative_path(path: str) -> bool:
     return path in (
         "SUMMARY.md",
         "recommendations.json",
+        "findings.json",
         "results.csv",
         "ledger.tsv",
     ) or (path.startswith("sections/") and path.endswith(".md"))

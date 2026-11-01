@@ -594,6 +594,22 @@ class Run:
             "verdicts": verdicts,
         }
 
+    def findings(self) -> dict[str, Any]:
+        """findings.json: each valid page's misses, one row per miss, for the app to keep as rows."""
+        misses = [
+            {
+                "task_id": self.units[unit_id]["task_id"],
+                "task": ra_common.page_name(self.index, self.units[unit_id]),
+                "configuration": self.units[unit_id]["configuration"],
+                "cause": miss["cause"],
+                "habit": miss.get("habit", "").strip() or None,
+            }
+            for unit_id in self.units_of(list(self.index["tasks"]))
+            if unit_id in self.blocks
+            for miss in self.blocks[unit_id]["misses"]
+        ]
+        return {"schema": 1, "misses": misses}
+
     def verdict_table(self) -> str:
         """The task analyses' verdicts on the previous suggestions, counted and listed, for the summaries;
         the master's own verdicts are left out, since the master brief is built from this table."""
@@ -881,6 +897,7 @@ def finish(run: Run, partial: bool = False) -> dict[str, Any]:
     ra_common.write_text(run.out / "results.csv", text)
     recommendations = run.recommendations(partial)
     ra_common.write_json(run.out / ra_common.RECOMMENDATIONS_NAME, recommendations)
+    ra_common.write_json(run.out / "findings.json", run.findings())
     ra_common.write_json(run.out / "metrics.json", ra_metrics.report(run.out, run.index, run.judged))
     if ra_common.single_task(run.index):
         write_single_summary(run)

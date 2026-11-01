@@ -154,6 +154,18 @@ class ReportSpec(_Strict):
         return self
 
 
+class FindingsSpec(_Strict):
+    """Which report files the app keeps as rows after filing; each is optional, so a
+    plugin declares only what it writes, and a new analyst needs no code."""
+
+    #: A csv with one line per attempt, in the columns `analysis_findings` reads.
+    attempts: str | None = None
+    #: A json object whose `misses` list holds one row per miss.
+    misses: str | None = None
+    #: A json object with `suggestions` and `verdicts` lists, as `plugin_inputs` stages.
+    suggestions: str | None = None
+
+
 class InstructionSpec(_Strict):
     """The agent's instruction template, and how each target kind is named to it."""
 
@@ -193,6 +205,7 @@ class PluginManifest(_Strict):
     skill: SkillSpec
     inputs: InputSpec | None = None
     report: ReportSpec | None = None
+    findings: FindingsSpec | None = None
     instruction: InstructionSpec | None = None
 
     @model_validator(mode="after")
@@ -203,6 +216,17 @@ class PluginManifest(_Strict):
             raise ValueError(
                 "a one-shot plugin needs targets, inputs, report and instruction"
             )
+        return self
+
+    @model_validator(mode="after")
+    def recorded_findings(self) -> PluginManifest:
+        """Rows come only from files the report records."""
+        spec = self.findings
+        named = (spec.attempts, spec.misses, spec.suggestions) if spec else ()
+        files = self.report.files if self.report else ()
+        unrecorded = [name for name in named if name and name not in files]
+        if unrecorded:
+            raise ValueError(f"findings name unrecorded files: {unrecorded}")
         return self
 
     @model_validator(mode="after")
