@@ -11,7 +11,8 @@ import { duplicateGroupName, fetchModelGroupDefault, fetchModelGroupPage, fetchM
 import { BenchmarkFreshness } from "./benchmark-freshness";
 import { ScoresStatus } from "./scores-status";
 import { LeaderboardTable } from "./leaderboard-table";
-import { isNewModelGroupSettings, ModelGroupEditor, newModelGroup } from "./leaderboard-model-group-editor";
+import { ModelGroupEditor, newModelGroup } from "./leaderboard-model-group-editor";
+import { ModelGroupManager } from "./leaderboard-model-group-manager";
 
 const AUDIENCE_EVENT = "ge-leaderboard-model-audience";
 
@@ -34,6 +35,9 @@ function serverAudience(): ModelGroupAudience | null { return null; }
 function modelGroupAccessFailure(error: unknown): boolean {
   return accessFailure(error) || (!!error && typeof error === "object" && "status" in error && Number(error.status) === 409);
 }
+
+/** Segmented-control button; the pressed state reads from aria-pressed. */
+const SEGMENT = "rounded-[calc(var(--radius)-3px)] px-3 py-1 text-xs font-semibold text-muted transition-colors hover:text-text focus-visible:outline-2 focus-visible:outline-accent aria-pressed:bg-accent aria-pressed:text-accent-fg";
 
 type Props = { benchmarkId: string; devUserId: string; ownerKind?: GroupOwnerKind; canEdit?: boolean; isAdmin?: boolean };
 
@@ -59,10 +63,12 @@ export function LeaderboardGrouping({ standard, ...props }: Props & { standard: 
   const models = grouping ? grouping === "models" : opening === undefined ? undefined : opening !== null;
   const waiting = models === undefined || (models && props.ownerKind === "dataset" && !audience && opening === undefined);
   return <div className="space-y-3">
-    <div role="group" aria-label="Leaderboard grouping" className="flex items-center gap-3 px-4 pt-3 text-sm">
+    <div role="group" aria-label="Leaderboard grouping" className="flex items-center gap-3 px-4 pt-3 text-sm text-muted">
       <span>Grouping:</span>
-      <button type="button" aria-pressed={models === false} onClick={/** Return to the unchanged Standard leaderboard. */ () => chooseGrouping("standard")}>Standard</button>
-      <button type="button" aria-pressed={models === true} onClick={/** Open the separately saved model leaderboard. */ () => chooseGrouping("models")}>Model groups</button>
+      <div className="inline-flex rounded-[var(--radius)] border border-border bg-panel p-0.5">
+        <button type="button" aria-pressed={models === false} className={SEGMENT} onClick={/** Return to the unchanged Standard leaderboard. */ () => chooseGrouping("standard")}>Standard</button>
+        <button type="button" aria-pressed={models === true} className={SEGMENT} onClick={/** Open the separately saved model leaderboard. */ () => chooseGrouping("models")}>Model groups</button>
+      </div>
     </div>
     {waiting ? <p role="status" className="px-4 text-sm text-muted">Loading leaderboard…</p> : models ? <ModelGroupsLeaderboard {...props} openingAudience={opening ?? "custom"} /> : standard}
   </div>;
@@ -127,25 +133,19 @@ export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "cu
   }
 
   return <section aria-label="Model group leaderboard" className="space-y-4 p-4">
-    {ownerKind === "dataset" && <label>Model group audience <select aria-label="Model group audience" value={audience} onChange={/** Select public or personal dedicated settings. */ (event) => chooseAudience(event.target.value as ModelGroupAudience)}><option value="custom">Yours</option><option value="public">Public</option></select></label>}
-    <p className="text-sm text-muted">All groups share one task selection. Ranked groups completed every selected task; partial groups and groups with no attempts stay unranked. Matching runs contribute across days within the saved inclusive task version range and allowed harness versions.</p>
-    {settingsQuery.isPending && <p role="status">Loading model group settings…</p>}
-    {settingsQuery.isError && <p role="alert">Could not load model group settings: {settingsQuery.error.message} <button onClick={/** Retry reading the setup. */ () => void settingsQuery.refetch()}>Retry model group settings</button></p>}
+    {ownerKind === "dataset" && <label className="flex items-center gap-2 text-sm text-muted">Model group audience <select aria-label="Model group audience" className="input text-text" value={audience} onChange={/** Select public or personal dedicated settings. */ (event) => chooseAudience(event.target.value as ModelGroupAudience)}><option value="custom">Yours</option><option value="public">Public</option></select></label>}
+    {settingsQuery.isPending && <p role="status" className="text-sm text-muted">Loading model group settings…</p>}
+    {settingsQuery.isError && <p role="alert" className="flex flex-wrap items-center gap-3 rounded-lg border border-err/40 bg-err-dim px-3 py-2 text-sm text-text">Could not load model group settings: {settingsQuery.error.message} <button type="button" className="rounded-[var(--radius)] border border-border bg-elev px-3 py-1 text-xs font-semibold hover:border-accent focus-visible:outline-2 focus-visible:outline-accent" onClick={/** Retry reading the setup. */ () => void settingsQuery.refetch()}>Retry model group settings</button></p>}
     {settings && <>
-      {settings.unavailable && <p role="alert">The saved task selection includes unavailable tasks. Edit shared tasks to choose visible replacements.</p>}
-      {settings.tasks.length === 0 && <p role="status">No visible task families are available. Restore task source access before saving this setup.</p>}
-      <p>Shared tasks: {isNewModelGroupSettings(settings) ? settings.tasks.length : settings.task_ids.length}{isNewModelGroupSettings(settings) ? " current tasks selected when setup is first saved" : " selected"}</p>
-      <div className="flex flex-wrap gap-3">
-        <button disabled={!writable} onClick={/** Open a new exact model tuple draft. */ () => setEditing({ group: newModelGroup(settings), key: Date.now(), scope: editorScope })}>Create model group</button>
-        <button disabled={!writable} onClick={/** Edit membership shared by every model group. */ () => setEditing({ key: Date.now(), scope: editorScope })}>Edit shared tasks</button>
-      </div>
-      <details><summary>Model group rules ({settings.groups.length})</summary>{settings.groups.map(/** Show every group's saved identity and closed allowed-value choices. */ (group) => <div key={group.group_id} className="my-3 space-y-1">
-        <p><strong>{group.name}</strong> · {group.model_provider} / {group.model_name} · {group.reasoning_effort ?? "No reasoning setting"}</p>
-        <p>Task versions v{group.task_version_from}–v{group.task_version_to} inclusive · {Object.entries(group.harness_versions).map(/** Summarize the saved allowed versions for this harness. */ ([name, versions]) => `${name}: ${versions.join(", ")}`).join(" · ")}</p>
-        <button disabled={!writable} aria-label={`Edit ${group.name}`} onClick={/** Edit this saved group using the current setup token. */ () => setEditing({ group, key: Date.now(), scope: editorScope })}>Edit group</button>{" "}
-        <button disabled={!writable} aria-label={`Duplicate ${group.name}`} onClick={/** Copy the exact saved rules with a new independent identity. */ () => setEditing({ group: { ...group, group_id: crypto.randomUUID(), name: duplicateGroupName(group.name, settings.groups) }, key: Date.now(), scope: editorScope })}>Duplicate group</button>
-      </div>)}</details>
-      {editing && <ModelGroupEditor key={`${audience}:${editing.key}`} settings={settings} accessGeneration={access.generation} evidenceGeneration={evidenceGeneration} canEdit={canEdit} initialGroup={editing.group} benchmarkId={benchmarkId} ownerKind={ownerKind} audience={audience} onSaved={refresh} onClose={/** Discard the open draft. */ () => setEditing(undefined)} onReload={reloadEditor} />}
+      {settings.unavailable && <p role="alert" className="rounded-lg border border-warn/40 bg-warn-dim px-3 py-2 text-sm text-text">The saved task selection includes unavailable tasks. Edit shared tasks to choose visible replacements.</p>}
+      {settings.tasks.length === 0 && <p role="status" className="rounded-lg border border-warn/40 bg-warn-dim px-3 py-2 text-sm text-text">No visible task families are available. Restore task source access before saving this setup.</p>}
+      <ModelGroupManager key={audience} settings={settings} writable={!!writable} editorOpen={!!editing}
+        onCreate={/** Open a new exact model tuple draft. */ () => setEditing({ group: newModelGroup(settings), key: Date.now(), scope: editorScope })}
+        onEditTasks={/** Edit membership shared by every model group. */ () => setEditing({ key: Date.now(), scope: editorScope })}
+        onEditGroup={/** Edit this saved group using the current setup token. */ (group) => setEditing({ group, key: Date.now(), scope: editorScope })}
+        onDuplicate={/** Copy the exact saved rules with a new independent identity. */ (group) => setEditing({ group: { ...group, group_id: crypto.randomUUID(), name: duplicateGroupName(group.name, settings.groups) }, key: Date.now(), scope: editorScope })}>
+        {editing && <ModelGroupEditor key={`${audience}:${editing.key}`} settings={settings} accessGeneration={access.generation} evidenceGeneration={evidenceGeneration} canEdit={canEdit} initialGroup={editing.group} benchmarkId={benchmarkId} ownerKind={ownerKind} audience={audience} onSaved={refresh} onClose={/** Discard the open draft. */ () => setEditing(undefined)} onReload={reloadEditor} />}
+      </ModelGroupManager>
     </>}
     {query.isPending ? <p role="status">Loading model group leaderboard…</p> : query.isError && (!query.data || accessFailure(query.error) || scopeUnavailable) ? <p role="alert">Could not load model group leaderboard: {query.error.message} <button onClick={/** Retry the aggregate read. */ () => void query.refetch()}>Retry model group leaderboard</button></p> : !scopeUnavailable && query.data && <>
       <BenchmarkFreshness query={query} />
