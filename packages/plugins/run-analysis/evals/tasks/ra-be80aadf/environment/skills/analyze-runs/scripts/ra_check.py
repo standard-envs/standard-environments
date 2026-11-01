@@ -177,6 +177,16 @@ def check_refusals(answers: Any, rows: list[dict[str, Any]], rules: dict[str, st
     return refused
 
 
+def kept_refusals(recommendations: Any, rows: list[dict[str, Any]], rules: dict[str, str]) -> dict[str, str]:
+    """The holds of the check that a report's recommendations.json already lists, for *rows*
+    still in the report; a hold no rule names belongs to another check."""
+    listed = recommendations.get("held_back") if isinstance(recommendations, dict) else None
+    entries = [h for h in listed if isinstance(h, dict)] if isinstance(listed, list) else []
+    reasons = {h.get("id"): h.get("reason") for h in entries if isinstance(h.get("id"), str)}
+    kept = {row["id"]: reasons.get(row["id"]) for row in rows}
+    return {key: why for key, why in kept.items() if isinstance(why, str) and why.split(": ")[0] in rules}
+
+
 def split_problems(problems: list[str]) -> tuple[list[str], dict[int, list[str]]]:
     """A block's problems split into the block's own and each suggestion's, by its number from 1."""
     own: list[str] = []

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import re
 import tomllib
 from pathlib import Path
 
@@ -154,6 +155,35 @@ def test_a_rewritten_suggestion_is_no_longer_held_by_the_old_quote(suggested, an
     found = _published(out, capsys)
 
     assert len(found["suggestions"]) == 1 and "held_back" not in found
+
+
+def test_a_hold_survives_the_apps_final_check(suggested, out, capsys):
+    """The app copies only the report's files and runs finish again, so its answer file is gone."""
+    _answer(out, [{"id": suggested, "rule": "answer-leak", "quote": LEAK}])
+    _published(out, capsys)
+    (out / ra_common.SUGGESTION_CHECK_NAME).unlink()
+
+    found = _published(out, capsys)
+
+    assert found["suggestions"] == [] and [row["id"] for row in found["held_back"]] == [suggested]
+
+
+def test_the_final_check_keeps_only_this_checks_holds(suggested, out, capsys):
+    """A held row no rule names is another check's to decide again."""
+    held = {"held_back": [{"id": suggested, "reason": "some other check: refused"}]}
+    (out / ra_common.RECOMMENDATIONS_NAME).write_text(json.dumps(held))
+
+    assert _publishes(_published(out, capsys), suggested)
+
+
+def test_the_app_stops_at_finish_and_leaves_publish_to_the_platform():
+    """The app's instruction names skill steps by number, so a renumbering must move it too."""
+    source = Path(__file__).parents[1] / "src"
+    skill = (source / "plugin/skills/analyze-runs/SKILL.md").read_text()
+    instruction = (source / "app/instruction.md").read_text()
+    publish = int(re.search(r"^(\d+)\. \*\*Publish\.\*\*", skill, re.M).group(1))
+
+    assert f"through step {publish - 1} " in instruction and f"Skip step {publish}:" in instruction
 
 
 def test_a_current_answer_needs_no_new_brief(suggested, out):

@@ -6,7 +6,7 @@ description: "Explain a finished benchmark run from its files: fetch one or more
 # Analyze runs
 
 Scripts fetch, count and check. Agents read the downloaded files and write the judgment.
-The scripts never change anything on the platform, except the one publish in step 8: every
+The scripts never change anything on the platform, except the one publish in step 9: every
 other request is a GET. In an app job nothing reaches the platform at all: the app staged
 its recorded responses and the run files, and it collects the report itself.
 
@@ -22,7 +22,7 @@ the plugin root: `scripts/` sits beside this file. Below, `S` is `<plugin-root>/
 - `--model <name>`: the model the analysis agents run on. If it is missing, ask the user which model to use before starting any agent.
 - `--pass-at <reward>`: optional. By default any reward above 0 passes.
 - `--previous <analysis-id>`: optional. The earlier analysis whose suggestions this run judges, so each task's analysis says whether they worked.
-- `--yes`: optional, for a run with nobody to ask (an app job). Skip the questions in steps 3 and 8 and go ahead; `--model` must then be given.
+- `--yes`: optional, for a run with nobody to ask (an app job). Skip the questions in steps 3 and 9 and go ahead; `--model` must then be given.
 
 - `--recorded <folder>`: an app job's staged inputs (`responses.json` and `files/`), read instead of the platform.
 
@@ -48,7 +48,7 @@ If either is missing, stop and point the user at the plugin README. An app job u
 
 2. **Plan.** `python3 S/ra_plan.py --out <out> --json`
 
-3. **Ask before starting agents.** Show the user the plan's `downloaded_files` and `downloaded_bytes`, and `total_agents` with its breakdown (`helper_agents`, `master_agents`). Continue only on a yes (or with `--yes`). If `total_agents` is 0, skip to step 7.
+3. **Ask before starting agents.** Show the user the plan's `downloaded_files` and `downloaded_bytes`, and `total_agents` with its breakdown (`helper_agents`, `master_agents`, `check_agents`). Continue only on a yes (or with `--yes`). If `helper_agents` and `master_agents` are both 0, skip to step 7.
 
 4. **Helpers.** The plan's `helpers` lists at most 6 helpers. Each has a `brief` holding a fair share of the pending tasks by attempt count, in capability-group order, and the `reports` of the groups whose last task it holds. Start one agent per helper with a brief, on the chosen model, with only this prompt: `Read <brief path> and do exactly what it says.` Run at most three at once, and never start more agents than the plan lists.
 
@@ -66,7 +66,7 @@ If either is missing, stop and point the user at the plugin README. An app job u
 
 7. **Check the suggestions.** `python3 S/ra_report.py check --out <out> --json`, then one agent for its `brief` when it is not null. That agent did not write the report: it sets each suggestion beside the grading criteria and writes `suggestion-check.json`, and a suggestion it quotes under a rule is held back by id and reason.
 
-8. **Finish.** `python3 S/ra_report.py finish --out <out> --json` writes `results.csv` and checks that all three levels exist. If any of its `problems` start with `suggestion-check.json:`, rewrite that suggestion without the leak and go back to step 7. If any start with `SUMMARY.md:` and step 6 now returns a brief, send that brief and those problems to the master agent once (resume it), then run finish again. Report what `problems` remain, or say the analysis is complete and name `<out>/SUMMARY.md` and `<out>/results.csv`.
+8. **Finish.** `python3 S/ra_report.py finish --out <out> --json` writes `results.csv` and checks that all three levels exist. If any of its `problems` start with `suggestion-check.json:`, rewrite that suggestion without the leak and go back to step 7, once. If any start with `SUMMARY.md:` and step 6 now returns a brief, send that brief and those problems to the master agent once (resume it), then run finish again. Report what `problems` remain, or say the analysis is complete and name `<out>/SUMMARY.md` and `<out>/results.csv`.
 
 9. **Publish.** Skip this step in an app job: the app records the report from `<out>`. Otherwise, when the run was fetched with `--round`, exactly one `--group`, or `--job`, and step 8 found no problems, ask whether to publish it to the platform (with `--yes`, publish without asking). `python3 S/ra_publish.py --out <out> --model <model> --json` sends only the report (`SUMMARY.md`, `results.csv`, `ledger.tsv`, `run.json`, `sections/`); downloaded run files never leave this machine. Give the user the `url` it prints.
 

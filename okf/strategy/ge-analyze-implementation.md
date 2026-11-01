@@ -218,10 +218,11 @@ manifest's `report.files`, so a quoted leak is never filed. A run with no hidden
 has nothing to give away, so nothing is checked and every suggestion goes out, as before.
 
 Rules this sets for users, on every lane: a suggestion the reader quotes as a leak is held back,
-listed by id and reason in `SUMMARY.md` and `recommendations.json`, and never becomes an issue. So
-is one no current answer settled, including when the reader never ran or quoted words the
-suggestion does not hold, because publishing unread is the failure this check exists to stop. An
-app run still finishes; a person's own run hears the reason from `finish`.
+listed by id and reason in `SUMMARY.md` and `recommendations.json`, and never becomes an issue. An
+app run still finishes; a person's own run hears the reason from `finish`. The app's final check
+copies only the report's files, so it never sees the answer file: it keeps the check's holds from
+the `recommendations.json` the run's own `finish` wrote, which is why the app's instruction runs
+the skill through Finish. A comparison has no check, since it publishes no suggestion of its own.
 
 ## Shared analysis reads
 

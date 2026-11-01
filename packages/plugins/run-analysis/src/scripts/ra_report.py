@@ -546,17 +546,25 @@ class Run:
         rows = [[s[k] for k in ("id", "where", "change", "expect")] for s in self.checked_suggestions()]
         return ra_common.fingerprint(json.dumps(rows), *self.criteria)
 
-    def check_answers(self) -> Any:
-        """The check's answer file as written, or None when it never ran or left no JSON."""
+    def agent_json(self, name: str) -> Any:
+        """A file an agent wrote as JSON, or None when it is missing or holds none."""
         try:
-            return json.loads((self.out / ra_common.SUGGESTION_CHECK_NAME).read_text(encoding="utf-8"))
+            return json.loads((self.out / name).read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return None
 
+    def check_answers(self) -> Any:
+        """The check's answer file as written, or None when it never ran or left no JSON."""
+        return self.agent_json(ra_common.SUGGESTION_CHECK_NAME)
+
     def check_refusals(self) -> dict[str, str]:
-        """Why the check holds each suggestion back, by id: what its answer proves breaks a rule."""
+        """Why the check holds each suggestion back, by id: what its answer proves breaks a rule.
+        The app's final check copies only the report's files, so it keeps the run's own holds."""
         rules = {row["id"]: row["reason"] for row in ra_common.load_config("suggestion-rules.toml")["rule"]}
-        return ra_check.check_refusals(self.check_answers(), self.checked_suggestions(), rules)
+        rows, answers = self.checked_suggestions(), self.check_answers()
+        if answers is not None:
+            return ra_check.check_refusals(answers, rows, rules)
+        return ra_check.kept_refusals(self.agent_json(ra_common.RECOMMENDATIONS_NAME), rows, rules)
 
     def run_recommendations(
         self, partial: bool = False
