@@ -235,6 +235,26 @@ def test_a_verdict_given_twice_for_one_earlier_suggestion_is_named():
     assert any("more than once" in problem for problem in problems), problems
 
 
+def test_a_known_issue_needs_no_verdict_and_may_take_one():
+    """A known issue is memory: silence is fine, and a verdict on it is kept like any other."""
+    known = [{"id": "issue:a"}]
+    said = {"verdict": "no_change", "evidence": "Step 4 still skips it."}
+    silent = {"suggestions": [], "verdicts": []}
+    heard = {"suggestions": [], "verdicts": [{"id": "issue:a", **said}]}
+    stray = {"suggestions": [], "verdicts": [{"id": "issue:b", **said}]}
+
+    assert ra_check.check_loop(silent, [], known=known) == []
+    assert ra_check.check_loop(heard, [], known=known) == []
+    assert "issue:b" in " ".join(ra_check.check_loop(stray, [], known=known))
+
+
+def test_a_verdict_whose_id_is_not_text_is_named_beside_known_issues():
+    """A list id cannot be looked up in a set, and a bad block is a problem, never a crash."""
+    block = {"suggestions": [], "verdicts": [{"id": ["issue:a"], "verdict": "no_change", "evidence": "Seen."}]}
+
+    assert "is not an earlier suggestion" in " ".join(ra_check.check_loop(block, [], known=[{"id": "issue:a"}]))
+
+
 def test_behavior_metadata_requires_evidence_and_distinguishes_inference(tmp_path):
     """Old reports remain valid; new observations require explicit provenance."""
     evidence = tmp_path / "raw/trial/agent/trajectory.json"

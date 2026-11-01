@@ -29,7 +29,7 @@ async def list_issues(
 ) -> list[ImprovementIssueRead]:
     """The issues of one benchmark or dataset the caller may read."""
     # Review note (Codex, PR 1360): the whole list, since no cap goes in without a
-    # measured reason, and production held 81 suggestions in all on 2026-11-01.
+    # measured reason. The largest scope held 476 of 846 issues on 2026-11-01.
     if (custom_benchmark_id is None) == (dataset_id is None):
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,

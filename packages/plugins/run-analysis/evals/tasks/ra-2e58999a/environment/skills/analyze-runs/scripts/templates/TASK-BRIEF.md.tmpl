@@ -112,8 +112,9 @@ Rules for the blocks, which a script checks:
   observed. {{suggestion_scope}} It may be empty, and empty is the right answer when no general
   change would help.
 - `verdicts` judges the earlier suggestions listed for the entry, one entry per id, and is
-  empty when none are listed. `verdict` is `improved`, `no_change`, `worse` or `cant_tell`:
-  compare this run with what the suggestion expected, and say in `evidence` what shows it.
+  empty when none are listed. A known issue needs no entry: add one only when this run shows it
+  still there or gone. `verdict` is `improved`, `no_change`, `worse` or `cant_tell`: compare
+  this run with what the suggestion expected, and say in `evidence` what shows it.
 - Never write `reward`, `outcome`, `passed`, `round` or `task_status` in a block. Scripts
   own those facts and the file is rejected if it restates them.
 

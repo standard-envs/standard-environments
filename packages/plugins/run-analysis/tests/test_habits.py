@@ -224,6 +224,28 @@ def test_the_master_judges_each_earlier_run_suggestion_and_the_task_analysts_do_
     assert [(v["id"], v["task"], v["verdict"]) for v in verdicts] == [("run:1", ra_common.WHOLE_RUN, "improved")]
 
 
+@pytest.mark.parametrize(
+    "given",
+    [[], [{"id": "issue:1", "verdict": "no_change", "evidence": "Both tasks skipped the blank input again."}]],
+    ids=["silent", "verdict"],
+)
+def test_the_master_reads_a_known_issue_as_memory_and_owes_it_no_verdict(analyzed, out, tmp_path, capsys, given):
+    """A run-level known issue reaches the master brief, the report finishes without a verdict on
+    it, and a verdict the master does give is kept."""
+    names = [analyzed["tasks"][t]["name"] for t in (TASK_NEVER_PASSED, TASK_PASSED_ONCE)]
+    issue = {"id": "issue:1", "state": "open", "task": ", ".join(names), "tasks": names, **AGENT_CHANGE}
+    source = tmp_path / "known.json"
+    source.write_text(json.dumps({"schema": 1, "suggestions": [], "verdicts": [], "known_issues": [issue]}))
+    assert ra_previous.main(["--file", str(source), "--out", str(out), "--json"]) == 0
+
+    brief = _reports(out, capsys, {"suggestions": [], "verdicts": given})
+    assert f"- `issue:1` (open, agent_setup; tasks {', '.join(names)}): {HABIT}" in brief
+    code, problems = _finish(out, capsys)
+    assert code == 0, problems
+    verdicts = json.loads((out / "recommendations.json").read_text())["verdicts"]
+    assert [(v["id"], v["verdict"]) for v in verdicts] == [(v["id"], v["verdict"]) for v in given]
+
+
 def test_a_habit_on_a_miss_whose_cause_carries_none_is_not_offered_to_the_master(analyzed, out, capsys):
     """An unreachable miss is a task fix: its text never reaches the habits table the master merges."""
     block = block_for(analyzed, TASK_PASSED_ONCE)

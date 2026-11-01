@@ -715,7 +715,7 @@ async def stage_plugin_run(
             )
         staged["source_analysis_id"] = str(target.previous_analysis_id)
     findings = found.manifest.findings
-    # A private overlay's run is a trial of that overlay, so it judges no shared issue.
+    # A private overlay's run is a trial of that overlay, so no shared issue reaches it.
     if findings and findings.suggestions and target.skill_overlay_id is None:
         async with sessionmaker() as reading:
             staged = await issue_context(
