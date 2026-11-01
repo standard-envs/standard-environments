@@ -75,7 +75,7 @@ group, or in groups on several benchmarks, keep their attempts and misses and ra
 the issue it names, and lists any it could not read. Production held 94 analyses on 2026-11-01, 13
 of them with these files.
 
-The analyst keeps issues alive. A launch of a round, run group or jobs target stages the scope's
+Each analysis judges its scope's issues. A launch of a round, run group or jobs target stages them
 issues into `previous-recommendations.json`, in the shape `ra_previous.py` already reads and with
 ids `issue:<uuid>`, so `ra_check` demands a verdict on each as on any earlier suggestion. A
 suggestion from an explicit previous analysis that became an issue is judged once, as the issue.

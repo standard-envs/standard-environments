@@ -86,7 +86,7 @@ function IssueRow({ issue }: { issue: ImprovementIssue }) {
   </li>;
 }
 
-/** What analyses found on this benchmark across runs, kept alive by each new analysis.
+/** What analyses found on this benchmark across runs, judged again by each new analysis.
  *  *reports* moves when an analysis is filed, so its issues appear without a reload. */
 export function AnalyzeIssues({ source, reports }: { source: BenchmarkSource; reports: string }) {
   const { identity } = useIdentity();
