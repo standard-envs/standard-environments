@@ -1,0 +1,19 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/model-groups-design"
+  at: "2026-11-01T14:36:01Z"
+  kind: reread
+  status: pass
+  method: "Re-read the new Manage model groups paragraph against ModelGroupManager (open rule, editorOpen lock, count pill), ModelGroupsLeaderboard (alerts outside the panel) and writable, and checked it in Chrome on 3098: closed with groups and locked while editing on a custom benchmark, closed then disabled for a read-only contributor on a dataset's Public setup, no overflow at 386px. Other sections were not re-read."
+  details: "Model-group setup moved behind one Manage model groups control; the editor and grouping toggle are restyled with existing tokens."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/model-groups-design"
+  at: "2026-11-01T14:36:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because custom-benchmarks.md changed. Searched both for Manage model groups, Model group rules, Create model group, Edit shared tasks and the grouping toggle: no statement describes the model-group setup UI. Not re-read in full."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/model-groups-design"
+  at: "2026-11-01T14:36:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because custom-benchmarks.md changed. Searched both for Manage model groups, Model group rules, Create model group, Edit shared tasks and the grouping toggle: no statement describes the model-group setup UI. Not re-read in full."

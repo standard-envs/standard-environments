@@ -6,7 +6,7 @@ import { type BenchmarkLeaderboardPage } from "@/data/custom-benchmark-leaderboa
 import { type GroupOwnerKind } from "@/data/leaderboard-group-owners";
 import { previewModelGroups, saveModelGroupSettings, type ModelGroup, type ModelGroupAudience, type ModelGroupSettings, type ModelGroupWrite } from "@/data/leaderboard-model-groups";
 
-const BUTTON = "inline-flex min-h-8 items-center justify-center rounded-[var(--radius)] border px-3 py-1 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-45";
+const BUTTON = "inline-flex min-h-8 items-center justify-center whitespace-nowrap rounded-[var(--radius)] border px-3 py-1 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-45";
 export const PRIMARY = `${BUTTON} border-accent bg-accent text-accent-fg enabled:hover:brightness-110`;
 export const SECONDARY = `${BUTTON} border-border bg-panel text-text enabled:hover:border-accent`;
 const GHOST = `${BUTTON} border-transparent text-muted enabled:hover:text-text`;
