@@ -130,10 +130,10 @@ async def test_a_run_group_analysis_is_its_owners_alone(
     assert len((await session.scalars(sa.select(Analysis))).all()) == 1
 
 
-async def test_an_uploaded_report_keeps_its_findings_as_a_filed_run_does(
+async def test_an_uploaded_report_stays_a_report(
     client, api_app, session, users, tmp_path: Path, monkeypatch
 ) -> None:
-    """Parity with a plugin run: an upload's attempts land when it is published."""
+    """Anyone who reads a target may post to it, so an upload keeps no rows."""
     monkeypatch.setattr(
         api_app.state, "sessionmaker", worker_sessions(session), raising=False
     )
@@ -146,7 +146,7 @@ async def test_an_uploaded_report_keeps_its_findings_as_a_filed_run_does(
 
     assert published.status_code == 201, published.text
     names = await session.scalars(sa.select(AnalysisAttempt.task_name))
-    assert names.all() == [None]
+    assert names.all() == []
 
 
 async def test_a_jobs_analysis_names_its_jobs_and_is_found_from_any_of_them(

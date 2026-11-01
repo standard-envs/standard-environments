@@ -84,7 +84,8 @@ row in the results table and a `pass_rule` column in `results.csv`.
                          with the habits they merge and those habits' tasks), and verdicts on the previous analysis's;
                          an app run also lists `held_back` run suggestions by id and reason
   findings.json   one row per miss of a valid page, with its task, configuration, cause and habit,
-                  which the app keeps as rows with the attempts in results.csv
+                  which the app keeps as rows, with the attempts in results.csv, after an
+                  in-app run; an uploaded report stays a report
   metrics.json    each execution's measures; a multi-step trial's come from every step under
                   `steps/<name>/`, with one record per step in `steps`
   previous/       the earlier recommendations.json ra_previous.py fetched, when one was given; in

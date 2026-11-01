@@ -14,7 +14,6 @@ from pydantic import BaseModel
 
 from ge_api.analysis_targets import ANALYZE_PLUGIN, AnalysisStatus
 from ge_api.comparison_limits import comparison_admission_slots
-from ge_api.db.session import get_sessionmaker
 from ge_api.db.tables import Analysis, AnalysisTarget, CompletedRound, RunGroup, User
 from ge_api.deps import (
     Admin,
@@ -58,7 +57,6 @@ from ge_api.services.analyses import (
     target_spec,
 )
 from ge_api.services.analysis_deletion import delete_analysis, preview_analysis_deletion
-from ge_api.services.analysis_findings import keep_findings
 from ge_api.services.bundle_stream import UploadRefused
 from ge_api.services.dataset_leaderboard import contributor_label
 from ge_api.services.plugin_runs import (
@@ -263,11 +261,6 @@ async def publish(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)
         ) from exc
     await session.commit()
-    await keep_findings(
-        getattr(request.app.state, "sessionmaker", None) or get_sessionmaker(),
-        storage,
-        row.analysis_id,
-    )
     facts = await analysis_facts(session, [row], principal)
     return analysis_read(row, await _author(session, row), facts)
 

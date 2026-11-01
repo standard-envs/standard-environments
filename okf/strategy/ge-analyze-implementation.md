@@ -63,7 +63,10 @@ from the blocks it already parses) and `suggestions` (`recommendations.json`).
 | `improvement_issues` | Suggestion, kept on its benchmark or dataset | The Analyze panel, Task QA, the next analysis |
 | `issue_verdicts` | Analyst verdict on an issue from one analysis | The panel's trail, Task QA |
 
-`keep_findings` runs after a run is filed (`plugin_run_finish`) and after an upload (`publish`).
+`keep_findings` runs after a run is filed (`plugin_run_finish`). An uploaded report has no execution
+and stays a report: anyone who reads a target may post one, so it raises no issue and moves no
+verdict. Every report production held on 2026-11-01 came from a run. A suggestion whose `where`,
+`change`, `expect` or `configuration` is not text raises no issue, since the list shows them as text.
 Attempts stream into rows a batch at a time, each batch in its own transaction, so no transaction
 holds across a storage read, and a retry skips what is written. Misses, issues, verdicts and
 `analyses.findings_at` then land in one transaction, so whoever sets the mark writes them once. A

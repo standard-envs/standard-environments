@@ -30,7 +30,7 @@ class AnalysisAttempt(Base):
     )
     #: The attempt's line in the results file, so a retried projection writes it once.
     position: Mapped[int] = mapped_column(sa.Integer, primary_key=True)
-    #: NULL when the attempt has no trial, or its trial has since been deleted.
+    #: NULL when the report names no trial held here; deleting a trial deletes this row.
     trial_id: Mapped[UUID | None] = mapped_column(
         sa.Uuid, sa.ForeignKey("trials.trial_id", ondelete="CASCADE")
     )

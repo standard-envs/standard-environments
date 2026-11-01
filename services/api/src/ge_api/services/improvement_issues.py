@@ -4,7 +4,7 @@ analysis is handed, and how a reader sets one aside."""
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
@@ -86,25 +86,13 @@ async def scope_of(
 
 
 @dataclass(frozen=True)
-class VerdictView:
-    """One verdict in an issue's trail."""
-
-    analysis_id: UUID
-    group_id: UUID | None
-    verdict: str
-    evidence: str
-    configuration: str | None
-    at: datetime | None
-
-
-@dataclass(frozen=True)
 class IssueView:
     """An issue with the verdicts this reader may read, oldest first."""
 
     issue: ImprovementIssue
     group_id: UUID | None
     may_dismiss: bool
-    verdicts: tuple[VerdictView, ...]
+    verdicts: tuple[IssueVerdictRead, ...]
 
 
 def issue_read(view: IssueView) -> ImprovementIssueRead:
@@ -126,7 +114,7 @@ def issue_read(view: IssueView) -> ImprovementIssueRead:
         dismissed_reason=issue.dismissed_reason,
         dismissed_at=issue.dismissed_at,
         may_dismiss=view.may_dismiss,
-        verdicts=[IssueVerdictRead(**asdict(found)) for found in view.verdicts],
+        verdicts=list(view.verdicts),
     )
 
 
@@ -139,6 +127,13 @@ async def _analyses(session: AsyncSession, ids: Iterable[UUID]) -> dict[UUID, An
         sa.select(Analysis).where(Analysis.analysis_id.in_(wanted))
     )
     return {row.analysis_id: row for row in rows}
+
+
+async def _readable(
+    session: AsyncSession, principal: Principal, analyses: Iterable[Analysis]
+) -> set[UUID]:
+    """The ids among *analyses* that *principal* reads."""
+    return (await analysis_facts(session, list(analyses), principal)).readable
 
 
 async def _views(
@@ -159,9 +154,7 @@ async def _views(
         session,
         [row.origin_analysis_id for row in issues] + [row.analysis_id for row in found],
     )
-    readable = (
-        await analysis_facts(session, list(analyses.values()), principal)
-    ).readable
+    readable = await _readable(session, principal, analyses.values())
     trail: dict[UUID, list[IssueVerdict]] = {}
     for row in found:
         if row.analysis_id in readable:
@@ -172,17 +165,17 @@ async def _views(
         if origin.analysis_id not in readable:
             continue
         verdicts = [
-            VerdictView(
-                row.analysis_id,
-                analyses[row.analysis_id].group_id,
-                row.verdict,
-                row.evidence,
-                row.configuration,
-                analyses[row.analysis_id].ended_at,
+            IssueVerdictRead(
+                analysis_id=row.analysis_id,
+                group_id=analyses[row.analysis_id].group_id,
+                verdict=row.verdict,
+                evidence=row.evidence,
+                configuration=row.configuration,
+                at=analyses[row.analysis_id].ended_at,
             )
             for row in trail.get(issue.issue_id, [])
         ]
-        verdicts.sort(key=lambda view: (view.at is None, view.at))
+        verdicts.sort(key=lambda found: found.at or datetime.max.replace(tzinfo=UTC))
         views.append(
             IssueView(
                 issue, origin.group_id, may_cancel(origin, principal), tuple(verdicts)
@@ -226,9 +219,7 @@ async def readable_issue_ids(
         )
     ).all()
     analyses = await _analyses(session, [origin for _, origin in pairs])
-    readable = (
-        await analysis_facts(session, list(analyses.values()), principal)
-    ).readable
+    readable = await _readable(session, principal, analyses.values())
     return {issue_id for issue_id, origin in pairs if origin in readable}
 
 
@@ -311,7 +302,7 @@ async def issue_context(
     # The new report can reach readers the old one did not, so what an admin may read
     # only as an admin stays out, and so does anything kept from every other reader.
     reader = principal.model_copy(update={"role": Role.CONTRIBUTOR})
-    readable = (await analysis_facts(session, list(origins.values()), reader)).readable
+    readable = await _readable(session, reader, origins.values())
     kept = [
         row
         for row in rows

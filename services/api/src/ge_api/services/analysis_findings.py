@@ -51,6 +51,16 @@ logger = logging.getLogger(__name__)
 _BATCH = 500
 #: A verdict saying the problem is still there; `cant_tell` moves nothing.
 _STILL_THERE = {"no_change", "worse"}
+#: The text an issue shows; `ra_check` holds a run's to this, and so must the rows.
+_ISSUE_TEXT = ("where", "change", "expect", "configuration")
+#: Filed reports not kept yet. An upload has no execution and stays a report: anyone who
+#: reads a target may post one, so it raises no issue and moves no verdict.
+_UNKEPT = sa.and_(
+    Analysis.status == AnalysisStatus.READY,
+    Analysis.findings_at.is_(None),
+    Analysis.target_kind.in_(JUDGING_TARGETS),
+    Analysis.execution.is_not(None),
+)
 
 
 class FindingsUnreadable(ValueError):
@@ -221,6 +231,11 @@ async def _raise_issues(
     suggestions: list[dict[str, Any]],
 ) -> None:
     """Each suggestion becomes an open issue, seen when its analysis ended."""
+    shown = (
+        item
+        for item in suggestions
+        if all(isinstance(item.get(name), str | None) for name in _ISSUE_TEXT)
+    )
     rows = [
         {
             "issue_id": uuid4(),
@@ -234,7 +249,7 @@ async def _raise_issues(
             "first_seen_at": report.seen,
             "last_seen_at": report.seen,
         }
-        for item in suggestions
+        for item in shown
         if (suggestion_id := _text(item.get("id")))
     ]
     if rows:
@@ -251,6 +266,9 @@ async def _judged_issues(
 ) -> dict[str, ImprovementIssue]:
     """The issues the verdicts name, by the id each verdict used: a staged issue's own,
     or an earlier report's suggestion id when this analysis followed that report."""
+    # Review note (Claude, PR 2): a follow-up projected before the report it followed
+    # finds no issue here and loses that verdict. That takes a failed projection first,
+    # and the next analysis judges the open issue again, so nothing orders them.
     ids = {str(item.get("id")) for item in verdicts}
     own = {
         parsed
@@ -331,13 +349,10 @@ async def project_findings(
     """Make rows of one filed report, once. A retry changes nothing; a report whose
     declared files cannot be read raises `FindingsUnreadable` and stays unprojected."""
     async with sessions() as session, session.begin():
-        analysis = await session.get(Analysis, analysis_id)
-        if (
-            analysis is None
-            or analysis.status != AnalysisStatus.READY
-            or analysis.findings_at is not None
-            or analysis.target_kind not in JUDGING_TARGETS
-        ):
+        analysis = await session.scalar(
+            sa.select(Analysis).where(Analysis.analysis_id == analysis_id, _UNKEPT)
+        )
+        if analysis is None:
             return
         spec = _declared(analysis.producer)
         if spec is None:
@@ -423,11 +438,7 @@ async def backfill_findings(
         ids = list(
             await session.scalars(
                 sa.select(Analysis.analysis_id)
-                .where(
-                    Analysis.status == AnalysisStatus.READY,
-                    Analysis.findings_at.is_(None),
-                    Analysis.target_kind.in_(JUDGING_TARGETS),
-                )
+                .where(_UNKEPT)
                 .order_by(sa.func.coalesce(Analysis.ended_at, Analysis.created_at))
             )
         )

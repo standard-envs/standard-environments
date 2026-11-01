@@ -129,6 +129,7 @@ async def _filed(
         submitted_by=OWNER,
         status=AnalysisStatus.QUEUED,
         agent="codex",
+        execution="projects/p/locations/l/jobs/run-analysis/executions/e",
     )
     session.add(analysis)
     await session.flush()
@@ -548,6 +549,41 @@ async def test_the_backfill_carries_on_past_a_lost_object(
     assert read == 2
     assert [line.split(":")[0] for line in failures] == [str(lost.analysis_id)]
     assert "run:1" in await _issues(session, kept)
+
+
+async def test_the_backfill_leaves_an_uploaded_report_alone(
+    session, api_app, tmp_path: Path
+) -> None:
+    """An upload has no execution, and stays a report whichever path reaches it."""
+    group = await _custom_run_group(session, OWNER)
+    uploaded = await _filed(
+        session, api_app, tmp_path, _report(suggestions=[SUGGESTION]), group=group
+    )
+    uploaded.execution = None
+    await session.commit()
+
+    read, failures = await backfill_findings(
+        worker_sessions(session), api_app.state.services.storage
+    )
+
+    assert (read, failures) == (0, [])
+    await session.refresh(uploaded)
+    assert uploaded.findings_at is None
+
+
+async def test_a_suggestion_whose_text_is_not_text_raises_no_issue(
+    session, api_app, tmp_path: Path
+) -> None:
+    """Issues show as text, so one malformed row must not break every reader's list."""
+    group = await _custom_run_group(session, OWNER)
+    bad = {**SUGGESTION, "id": "run:2", "where": 3}
+    analysis = await _filed(
+        session, api_app, tmp_path, _report(suggestions=[SUGGESTION, bad]), group=group
+    )
+
+    await _project(session, api_app, analysis)
+
+    assert list(await _issues(session, analysis)) == [SUGGESTION["id"]]
 
 
 async def test_the_backfill_reads_oldest_first_and_names_what_it_could_not_read(
