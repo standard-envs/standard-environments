@@ -109,9 +109,11 @@ from ge_core.gcp_batch.shape import (
     DeclaredTask,
     declared_task,
     run_seconds,
+    sized_for,
     sized_like,
     sizes,
     trial_waves,
+    trials_at_once,
     type_memory_mib,
 )
 from ge_core.gcp_batch.shape import (
@@ -2826,15 +2828,19 @@ class GcpBatchRunner:
                     ),
                     builds_verifier=declared.builds_verifier or task.builds_verifier,
                 )
-        # Sized for one trial, not all at once: 195 Batch jobs ran 4-5 trials of 4-CPU,
-        # 8 GiB tasks on 4-vCPU, 50 GB VMs; none of their 855 trials failed on memory or
-        # disk (checked 2026-10-29).
         machine = None
-        # A run group's shared type is the family to size from, never shrunk below.
+        # A run group's shared type, else the configured one, names the family.
         base = _cpu_machine_type(kwargs) or s.machine_type
         named = _job_named_machine_type(kwargs)
         if not named and (declared.cpus or declared.memory_mib):
-            sized = sized_like(base, declared.cpus, declared.memory_mib)
+            sized = sized_for(
+                base,
+                declared.cpus,
+                declared.memory_mib,
+                at_once=trials_at_once(
+                    spec.harbor_job_config, self._n_concurrent_trials
+                ),
+            )
             # A family with no sizing row keeps the configured default.
             if sized is None and sizes(base):
                 raise GcpBatchRefused(
@@ -3727,14 +3733,11 @@ def _from_settled(
 
 
 def _fit_to(shape: str, derived: str) -> str | None:
-    """*shape*, or the smallest type of its family holding the *derived* type."""
-    # Fallbacks compare vCPUs only: at equal vCPUs only a highmem derived type holds
-    # more memory, and no task derives one (1 of the 258 run-group tasks asks over
-    # 4 GiB per vCPU, and the default holds it; checked 2026-10-29).
-    held = machine_vcpus(derived)
-    if machine_vcpus(shape) >= held:
-        return shape
-    return sized_like(shape, held, type_memory_mib(derived))
+    """The smallest type of *shape*'s family holding the *derived* type, up or down;
+    a family with no sizing row keeps *shape* when it has the vCPUs."""
+    if sizes(shape):
+        return sized_like(shape, machine_vcpus(derived), type_memory_mib(derived))
+    return shape if machine_vcpus(shape) >= machine_vcpus(derived) else None
 
 
 class _SizedSiblingObserver:

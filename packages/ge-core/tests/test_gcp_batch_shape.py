@@ -298,7 +298,7 @@ async def test_a_gpu_sibling_follows_a_cpu_group_only_to_its_place() -> None:
 
 
 async def test_a_run_groups_shared_machine_type_is_never_shrunk(tmp_path, monkeypatch):
-    """A 2-CPU sibling keeps the group's n2-standard-4: sizing only ever goes up."""
+    """A 2-CPU sibling running two trials at once keeps the group's n2-standard-4."""
     small = REMOTION.replace(b"cpus = 8", b"cpus = 2")
     h, _ = await _launched(
         tmp_path,
@@ -667,3 +667,129 @@ def test_a_prebuilt_verifier_keeps_twice_its_image_bytes():
     )
     assert not task.builds_verifier
     assert boot_disk_gb(task, 13 * GIB, default=50, cap=500) == 56
+
+
+#: A 2-CPU, 4 GiB task: most Batch trials declare 2 CPUs (1,792 of 4,120, 2026-11-01).
+SMALL = b"""
+[agent]
+timeout_sec = 1800.0
+[environment]
+cpus = 2
+memory_mb = 4096
+"""
+
+
+def test_one_trial_sizes_down_to_its_declaration_plus_the_host_reserve():
+    """The configured type names the family: one trial gets the cheapest step that
+    holds its declaration and the VM's own processes, highmem included."""
+    from ge_core.gcp_batch.shape import sized_for
+
+    assert sized_for("n2-standard-4", 2, 4096, at_once=1) == "n2-standard-2"
+    assert sized_for("n2-standard-4", 2, 8192, at_once=1) == "n2-highmem-2"
+    assert sized_for("n2-standard-4", 1, 2048, at_once=1) == "n2-standard-2"
+    assert sized_for("n2-standard-4", 4, 8192, at_once=1) == "n2-standard-4"
+    assert sized_for("n2-standard-4", 8, 16384, at_once=1) == "n2-standard-8"
+    assert sized_for("e2-standard-4", 2, 4096, at_once=1) == "e2-standard-2"
+
+
+def test_several_trials_at_once_never_go_below_the_configured_type():
+    """Four 2-CPU, 8 GiB trials at once share the VM: they keep n2-standard-4."""
+    from ge_core.gcp_batch.shape import sized_for
+
+    assert sized_for("n2-standard-4", 2, 8192, at_once=4) == "n2-standard-4"
+    assert sized_for("n2-standard-4", 8, 16384, at_once=4) == "n2-standard-8"
+
+
+def test_a_need_only_the_reserve_overflows_keeps_the_declaration():
+    """128 GiB fills e2's largest highmem type: it runs there, as today, not refused."""
+    from ge_core.gcp_batch.shape import sized_for
+
+    assert sized_for("e2-standard-4", 16, 128 * 1024, at_once=1) == "e2-highmem-16"
+
+
+def test_trials_at_once_reads_what_trial_waves_reads():
+    """Tasks x agents x attempts, capped by the job's stamp, else the runner's."""
+    from ge_core.gcp_batch.shape import trials_at_once
+
+    one = {"tasks": [{"path": "t"}], "agents": [{"name": "a"}], "n_attempts": 1}
+    assert trials_at_once(one, 4) == 1
+    assert trials_at_once({**one, "n_attempts": 5}, 4) == 4
+    assert trials_at_once({**one, "n_attempts": 5, "n_concurrent_trials": 1}, 4) == 1
+    assert trials_at_once({**one, "n_attempts": 0}, 4) == 1
+
+
+def test_a_smaller_derived_type_resizes_its_fallbacks_down_too():
+    """A derived e2-standard-2 falling back to N2 asks n2-standard-2, not -4."""
+    candidate = PlacementCandidate(
+        region="us-east1", machine_types=["e2-standard-4", "n2-standard-4"]
+    )
+    tried = GcpBatchRunner._try_list(
+        None,
+        candidate,
+        "e2-standard-2",
+        derived=True,  # type: ignore[arg-type]
+    )
+    assert tried == ["e2-standard-2", "n2-standard-2"]
+
+
+async def _one_trial(tmp_path, monkeypatch, toml: bytes, observer=None, **kwargs):
+    """Submit a one-trial job (one task, agent and attempt) with *toml* as task.toml."""
+    from ge_core.gcp_batch.testing import Harness
+
+    async def fake_read(_storage, _digest, _patterns):
+        """*toml* as the task.toml of every digest."""
+        return {"task.toml": toml}
+
+    monkeypatch.setattr(
+        "ge_core.adapters.gcp_batch_runner.read_bundle_files", fake_read
+    )
+    h = Harness(tmp_path)
+    spec = h.spec(**kwargs)
+    spec = spec.model_copy(
+        update={"harbor_job_config": {**spec.harbor_job_config, "n_attempts": 1}}
+    )
+    await h.launch(spec, observer)
+    return h
+
+
+async def test_a_one_trial_job_runs_on_the_smallest_type_holding_its_task(
+    tmp_path, monkeypatch
+):
+    """A 2-CPU, 4 GiB task alone on its VM gets e2-standard-2, not the e2-standard-4."""
+    h = await _one_trial(tmp_path, monkeypatch, SMALL)
+    assert [r.machine_type for r in h.batch.requests] == ["e2-standard-2"]
+
+
+async def test_a_one_trial_job_declaring_nothing_keeps_the_configured_type(
+    tmp_path, monkeypatch
+):
+    """No declared size, nothing to size from: the configured type stands."""
+    h = await _one_trial(tmp_path, monkeypatch, b"[agent]\ntimeout_sec = 60.0\n")
+    assert [r.machine_type for r in h.batch.requests] == ["e2-standard-4"]
+
+
+async def test_a_one_trial_sibling_sizes_down_inside_its_groups_family(
+    tmp_path, monkeypatch
+):
+    """A 2-CPU, 4 GiB sibling of a group on n2-standard-4 asks n2-standard-2 there,
+    and the group's answer is fitted to that size instead of pulling it back up."""
+    h = await _one_trial(
+        tmp_path,
+        monkeypatch,
+        SMALL,
+        _GroupAt("n2-standard-4"),
+        machine_type="n2-standard-4",
+        placement_machine_type="n2-standard-4",
+        placement_candidate_index=0,
+    )
+    assert [r.machine_type for r in h.batch.requests] == ["n2-standard-2"]
+
+
+async def test_a_group_move_to_another_family_gives_its_smallest_holding_type():
+    """The group moves to c2d-standard-8; an n2-standard-2 sibling follows as c2d-2."""
+    from ge_core.adapters.gcp_batch_runner import _SizedSiblingObserver
+
+    sibling = _SizedSiblingObserver(_GroupAt("c2d-standard-8"), "n2-standard-2")
+    assert await sibling.current_placement() == SettledPlacement(
+        0, "c2d-standard-2", None
+    )

@@ -202,13 +202,17 @@ def phase_seconds(
     return math.ceil(build + body + PHASE_OVERHEAD_SECONDS)
 
 
+#: Memory a one-trial VM keeps beside the task for Docker, the runner, the egress
+#: sidecar and image builds: an assumption until measured host use replaces it.
+HOST_RESERVE_MIB = 2048
+
 #: Trials Harbor runs at once when a job sets no `n_concurrent_trials` (`JobConfig`).
 HARBOR_CONCURRENT_TRIALS = 4
 
 
-def trial_waves(job_config: Mapping[str, Any], concurrency: int | None = None) -> int:
-    """How many rounds of trials one phase runs in turn: tasks x agents x attempts over
-    the trials run at once: the job's stamp as Harbor reads it, else *concurrency*."""
+def _trials(job_config: Mapping[str, Any], concurrency: int | None) -> tuple[int, int]:
+    """(tasks x agents x attempts, trials Harbor runs at once): the job's stamp as
+    Harbor reads it, else *concurrency*, else Harbor's default."""
 
     def count(key: str) -> int:
         """How many entries the config's *key* list holds, at least one."""
@@ -231,7 +235,22 @@ def trial_waves(job_config: Mapping[str, Any], concurrency: int | None = None) -
         or concurrency
         or HARBOR_CONCURRENT_TRIALS
     )
+    return trials, at_once
+
+
+def trial_waves(job_config: Mapping[str, Any], concurrency: int | None = None) -> int:
+    """How many rounds of trials one phase runs in turn: all its trials over the
+    trials run at once."""
+    trials, at_once = _trials(job_config, concurrency)
     return max(1, math.ceil(trials / at_once))
+
+
+def trials_at_once(
+    job_config: Mapping[str, Any], concurrency: int | None = None
+) -> int:
+    """How many trials share one phase's VM at a time."""
+    trials, at_once = _trials(job_config, concurrency)
+    return max(1, min(trials, at_once))
 
 
 def run_seconds(
@@ -305,13 +324,12 @@ def sized_like(machine_type: str, cpus: int, memory_mib: int) -> str | None:
     if match is None or row is None:
         return None
     steps, highmem_max = row
-    held = int(match["vcpus"])
     fits = [
         (vcpus, kind)
         for kind in ("standard", "highmem")
         if not (kind == "standard" and match["kind"] == "highmem")
         for vcpus in steps
-        if vcpus >= max(cpus, held)
+        if vcpus >= cpus
         and vcpus * MEMORY_MIB_PER_VCPU[(match["family"], kind)] >= memory_mib
         and (kind == "standard" or vcpus <= highmem_max)
     ]
@@ -319,6 +337,23 @@ def sized_like(machine_type: str, cpus: int, memory_mib: int) -> str | None:
         vcpus, kind = min(fits, key=lambda f: (f[0], f[1] != "standard"))
         return f"{match['family']}-{kind}-{vcpus}"
     return None
+
+
+def sized_for(
+    machine_type: str, cpus: int, memory_mib: int, *, at_once: int
+) -> str | None:
+    """The type in *machine_type*'s family one phase runs on: alone, the cheapest step
+    holding its need and the host reserve; sharing, never below *machine_type*."""
+    if at_once > 1:
+        # Several trials at once stay as sized before 2026-11-01 until their summed
+        # peaks are measured: 195 such jobs ran on 4-vCPU VMs without a memory failure.
+        match = _TYPE.match(machine_type)
+        held = int(match["vcpus"]) if match else 0
+        return sized_like(machine_type, max(cpus, held), memory_mib)
+    # A declaration the family holds only without the reserve runs as it did before.
+    return sized_like(machine_type, cpus, memory_mib + HOST_RESERVE_MIB) or sized_like(
+        machine_type, cpus, memory_mib
+    )
 
 
 def sizes(machine_type: str) -> bool:
