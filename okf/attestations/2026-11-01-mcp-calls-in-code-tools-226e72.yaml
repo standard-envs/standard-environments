@@ -12,3 +12,17 @@
   status: pass
   method: "Re-read the MCP paragraph after the unpacked-calls change against trace_tool_metrics.CODE_MODE_MCP and reports_mcp_servers and metric_registry._invoked; the rest of the runbook was not re-read."
   details: "Codex MCP servers are known only for a trace that ran exec (CODE_MODE_MCP); Codex mcp_calls stays unknown because script counts are call sites."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/mcp-calls-in-code-tools"
+  at: "2026-11-01T18:56:14Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 'Rules that hide or relabel results' section against metric_registry._invoked (mcp_servers known only via reports_mcp_servers; mcp_calls unknown for a CODE_MODE_MCP harness) and trace_tool_metrics.CODE_MODE_MCP; the rest of the note was not re-read."
+  details: "Adds the rule that a Codex run reports MCP servers used but no MCP call count, and neither without exec."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/mcp-calls-in-code-tools"
+  at: "2026-11-01T18:56:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because it lists analyze-board.md as a resource; searched it for MCP, mcp_ and analyze-board references and found only that resource line. The note was not re-read."
+  details: "No change: the Analyze note gained a Codex MCP rule the campaigns note does not restate."
