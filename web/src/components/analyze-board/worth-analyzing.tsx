@@ -65,6 +65,9 @@ function WorthLine({ m, row }: { m: Model; row: WorthRow }) {
 
 /** The launch, then a link to what it started, because the server's repeat guard ends
  *  when the report files; each new read remounts this, so a failed run can be retried. */
+// Review (PR 1373), kept: a remount shows its cached read until the refetch lands, so a click in
+// those milliseconds after a report filed launches again. A read inside the 30-second stale window
+// cannot hide a filing (71 filed analyses, the shortest 194 seconds), and the click asks for it.
 function LaunchNew({ jobIds, trialIds }: { jobIds: readonly string[]; trialIds: readonly string[] }) {
   const [launched, setLaunched] = useState<string | null>(null);
   if (launched) return <Link href={`/benchmarks/analyses/${launched}`} className="font-mono text-[11px] text-accent underline">Launched analysis</Link>;
