@@ -81,6 +81,18 @@ it("never calls a trial the verifier did not judge partly measured", () => {
   expect(screen.getByText("No agent output was available to judge.")).toBeInTheDocument();
 });
 
+it("shows a no-answer after agent output as a counted 0", () => {
+  // The API marks it: the agent produced output tokens but wrote no answer.
+  renderPanel({
+    trialId: "worked-no-answer", reward: { reward: 0 }, rewardDetails: null,
+    exceptionType: null, scoreReason: "no_answer", noAnswerCounts: true,
+  }, null);
+  expect(screen.getByLabelText("trial reward")).toHaveTextContent("0.00");
+  expect(screen.getByText("Scored 0 · no answer")).toBeInTheDocument();
+  expect(screen.getByText("The agent worked but wrote no final answer, so it scores 0.")).toBeInTheDocument();
+  expect(screen.queryByText("Not graded")).toBeNull();
+});
+
 it("reports no score when nothing was scored", () => {
   renderPanel({
     trialId: "ungraded", reward: null, rewardDetails: null, exceptionType: null,

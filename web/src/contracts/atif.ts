@@ -255,6 +255,8 @@ export interface VerifierArtifacts {
   readonly exceptionType: string | null;
   /** `no_answer`: the verifier scored 0 without judging because the agent gave no output (166). */
   readonly scoreReason?: "no_answer" | null;
+  /** True when that no-answer still counts as a 0 because the agent produced output. */
+  readonly noAnswerCounts?: boolean;
   /** 166: the platform failed the attempt before scoring (phase, code, detail). */
   readonly attemptFailure?: {
     readonly phase: "agent" | "verifier" | null;
