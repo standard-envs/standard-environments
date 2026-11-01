@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { focusManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { fetchBoardNewTrials, type Board } from "@/data/analyze-board";
@@ -13,6 +13,9 @@ const GROUP = "00000000-0000-0000-0000-000000000000";
 const BOARD = { kind: "custom", id: BENCHMARK, groupId: GROUP, partitionId: "" } as const;
 const NEW_TRIALS = apiUrl(`/custom-benchmarks/${BENCHMARK}/analyze/new-trials?group_id=${GROUP}`);
 const OPTIONS = { plugin: "run-analysis", version: "0.14.0", targets: ["jobs"], refusal: null };
+const LAUNCHED = "9dda597c-061c-47e5-8280-c8e062e111c1";
+/** The launch reply, as `AnalysisRead` writes a queued run. */
+const QUEUED = { analysis_id: LAUNCHED, target_kind: "jobs", status: "queued", producer: "run-analysis@0.14.0", model: null, author: "owner", created_at: "2026-11-01T00:00:00+00:00" };
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
@@ -34,7 +37,8 @@ function mount(m: Model, serve: (url: string) => unknown) {
   const fetchMock = vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>(async (input) =>
     new Response(JSON.stringify(serve(String(input))), { status: 200, headers: { "content-type": "application/json" } }));
   vi.stubGlobal("fetch", fetchMock);
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  // As `providers.tsx`: a query reads on focus only when it asks to.
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } } });
   render(<QueryClientProvider client={client}>
     <WorthAnalyzing model={m} board={BOARD} source={customBenchmarkSource(BENCHMARK)} computedAt="2026-11-01T00:00:00+00:00" userId="owner" />
   </QueryClientProvider>);
@@ -116,6 +120,29 @@ it("launches a jobs analysis of exactly those trials, with no list read naming t
   const [, launch] = fetchMock.mock.calls.find(([, init]) => init?.method === "POST")!;
   expect(JSON.parse(String(launch?.body))).toEqual({ job_ids: ["job-1"], trial_ids: ["trial-0a"] });
   expect(fetchMock.mock.calls.some(([input]) => String(input).includes("job_ids="))).toBe(false);
+});
+
+it("swaps the launch for a link to it, so a report that files later is not launched again", async () => {
+  mount(model(), (url) => url.includes("new-trials")
+    ? { trial_ids: ["trial-0a"], launch_job_ids: ["job-1"], launch_trial_ids: ["trial-0a"] }
+    : url.includes("launch-options") ? OPTIONS : url.endsWith("/launch") ? QUEUED : []);
+  fireEvent.click(await screen.findByRole("button", { name: "Analyze what is new (1 trial)" }));
+  const link = await screen.findByRole("link", { name: "Analyzing…" });
+  expect(link.getAttribute("href")).toBe(`/benchmarks/analyses/${LAUNCHED}`);
+  expect(screen.queryByRole("button", { name: "Analyze what is new (1 trial)" })).toBeNull();
+});
+
+it("reads the count again when the reader comes back, since a filed report marks no board", async () => {
+  const fetchMock = mount(model(), (url) => url.includes("new-trials")
+    ? { trial_ids: ["trial-0a"], launch_job_ids: [], launch_trial_ids: [] }
+    : url.includes("launch-options") ? OPTIONS : []);
+  await screen.findByRole("region", { name: "Worth analyzing" });
+  const reads = () => fetchMock.mock.calls.filter(([input]) => String(input).includes("new-trials")).length;
+  expect(reads()).toBe(1);
+  focusManager.setFocused(false);
+  focusManager.setFocused(true);
+  await vi.waitFor(() => expect(reads()).toBe(2));
+  focusManager.setFocused(undefined);
 });
 
 it("reads a public dataset group's new trials from the dataset's own route", async () => {

@@ -1,6 +1,8 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
+import Link from "next/link";
+import { useState } from "react";
 
 import { AnalyzeButton } from "@/components/analyze-control";
 import { analyzeBoardKey, fetchBoardNewTrials, type BoardSource } from "@/data/analyze-board";
@@ -61,6 +63,17 @@ function WorthLine({ m, row }: { m: Model; row: WorthRow }) {
   </li>;
 }
 
+/** The launch, then a link to what it started, because the server's repeat guard ends
+ *  when the report files; a new board remounts this and offers its new trials. */
+function LaunchNew({ jobIds, trialIds }: { jobIds: readonly string[]; trialIds: readonly string[] }) {
+  const [launched, setLaunched] = useState<string | null>(null);
+  if (launched) return <Link href={`/benchmarks/analyses/${launched}`} className="font-mono text-[11px] text-accent underline">Analyzing…</Link>;
+  return <AnalyzeButton
+    target={{ kind: "jobs", jobIds: [...jobIds], trialIds: [...trialIds] }}
+    onLaunched={(analysis) => setLaunched(analysis.analysisId)}
+    label={`Analyze what is new (${trialIds.length} trial${trialIds.length === 1 ? "" : "s"})`} />;
+}
+
 /** The card saying what no report has read yet, where to look first, and a launch of the
  *  trials this reader may send; it shows nothing once everything has been analyzed. */
 export function WorthAnalyzing({ model, board, source, computedAt, userId }: {
@@ -69,6 +82,8 @@ export function WorthAnalyzing({ model, board, source, computedAt, userId }: {
   const read = useQuery({
     queryKey: [...analyzeBoardKey(userId, board.id), board.groupId, board.partitionId, "new-trials", computedAt],
     queryFn: ({ signal }) => fetchBoardNewTrials(board, signal),
+    // A filed report marks no board, so a reader who comes back reads the count again.
+    refetchOnWindowFocus: true,
   });
   const trials = read.data?.trial_ids ?? [];
   // A stored board reaches people a private report does not, so issues come from the reader's own read.
@@ -76,14 +91,13 @@ export function WorthAnalyzing({ model, board, source, computedAt, userId }: {
   if (!read.data || !trials.length) return null;
   const covered = new Set(model.ids.flatMap((id) => model.cfg[id].trial_ids ?? []));
   const rows = worthRows(model, new Set(trials), issues.data ?? []);
-  const sendable = read.data.launch_trial_ids.length;
   return <section aria-label="Worth analyzing" className="space-y-2 rounded border border-border-soft bg-panel p-3">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <p className="text-sm"><span className="font-medium">Worth analyzing</span>
         <span className="text-muted"> · {trials.length} of {covered.size} trials have no analysis yet</span></p>
-      {sendable ? <AnalyzeButton
-        target={{ kind: "jobs", jobIds: read.data.launch_job_ids, trialIds: read.data.launch_trial_ids }}
-        label={`Analyze what is new (${sendable} trial${sendable === 1 ? "" : "s"})`} /> : null}
+      {read.data.launch_trial_ids.length
+        ? <LaunchNew key={computedAt} jobIds={read.data.launch_job_ids} trialIds={read.data.launch_trial_ids} />
+        : null}
     </div>
     {rows.length ? <details className="text-sm">
       <summary>Where to look ({rows.length} run group{rows.length === 1 ? "" : "s"})</summary>
