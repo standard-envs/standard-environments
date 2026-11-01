@@ -43,7 +43,9 @@ async def test_inventory_preserves_named_entities_and_retry_settlement():
         )
     )
 
-    [row] = await _inventory_rows(session, _Scope(None, "owner", "prod"), [task_id])
+    [row] = await _inventory_rows(
+        session, _Scope(None, "owner", "prod", "owner:owner:deployment:prod"), [task_id]
+    )
 
     assert row.group is group
     assert row.task is task

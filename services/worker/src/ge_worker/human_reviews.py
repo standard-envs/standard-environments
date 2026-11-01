@@ -200,6 +200,9 @@ async def _prepare_scope(
                 queue = [row for row in others if row[1] not in tried]
                 widened = True
         except Exception as exc:  # noqa: BLE001 -- a display failure cannot fail the run
+            # A multi-attempt group never reaches here: launch refuses repeated attempts
+            # once a task declares a review (`run_groups.py`), and production holds no
+            # such group (0, 2026-11-01), so one conflict does not strand its scope.
             logger.warning(
                 "human review preparation failed group=%s task=%s (%s)",
                 group_id,

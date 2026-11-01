@@ -156,21 +156,12 @@ class _Scope:
     benchmark_id: UUID | None
     owner_id: str | None
     deployment: str
-
-    @property
-    def key(self) -> str:
-        """Name the scope; `scope_key` computes the same string in SQL."""
-        parts = []
-        if self.benchmark_id is not None:
-            parts.append(f"benchmark:{self.benchmark_id}")
-        if self.owner_id is not None:
-            parts.append(f"owner:{self.owner_id}")
-        parts.append(f"deployment:{self.deployment}")
-        return ":".join(parts)
+    # Read from `scope_key`, so rounds and the worker's sweep spell it one way.
+    key: str
 
 
 def scope_key(group: Any = RunGroup) -> sa.ColumnElement[str]:
-    """Compute a group's review scope key in SQL, matching `_Scope.key`."""
+    """Compute a group's review scope key in SQL, the one place its layout is set."""
     benchmark = sa.literal("benchmark:") + sa.cast(group.custom_benchmark_id, sa.Text)
     owner = sa.literal("owner:") + group.submitted_by
     deployment = sa.literal(":deployment:") + launch_deployment(group)
@@ -186,19 +177,20 @@ def scope_key(group: Any = RunGroup) -> sa.ColumnElement[str]:
 
 async def _scope(session: AsyncSession, group: RunGroup) -> _Scope:
     """Shared groups compare across the benchmark; private ones with the owner's."""
-    private, deployment = (
+    private, deployment, key = (
         await session.execute(
-            sa.select(private_group(), launch_deployment()).where(
+            sa.select(private_group(), launch_deployment(), scope_key()).where(
                 RunGroup.group_id == group.group_id
             )
         )
     ).one()
     if group.custom_benchmark_id is None:
-        return _Scope(None, group.submitted_by, deployment)
+        return _Scope(None, group.submitted_by, deployment, key)
     return _Scope(
         group.custom_benchmark_id,
         group.submitted_by if private else None,
         deployment,
+        key,
     )
 
 
@@ -459,6 +451,9 @@ async def _inventory(
     if group.n_attempts != 1:
         raise HumanReviewConflict("human review requires one attempt per model")
     scope = await _scope(session, group)
+    # Preparation then checks each eligible run's visibility in its own indexed read;
+    # production's largest review covers 4 runs of a task (2026-11-01), a handful of
+    # reads beside rendering their documents, so it stays unbatched until measured.
     rows = await _inventory_rows(session, scope, [task_id])
     final = [row for row in rows if _final(row)]
     trials = (
