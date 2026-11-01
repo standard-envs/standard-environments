@@ -281,11 +281,16 @@ async def recount_campaigns(
             sa.func.count().filter(CampaignTask.state == "running").label("running"),
             sa.func.count().filter(CampaignTask.state == "claimed").label("claimed"),
             sa.func.count()
-            .filter(CampaignTask.state == "claimed", CampaignTask.group_id.is_not(None))
-            .label("bound"),
+            .filter(
+                CampaignTask.state == "claimed",
+                JobSubmission.status.in_((RunStatus.PENDING, RunStatus.RUNNING)),
+                JobSubmission.cancel_requested_at.is_(None),
+            )
+            .label("live"),
             sa.func.count(CampaignTask.contributor_ref.distinct()).label("team"),
             sa.func.avg(CampaignTask.reward).filter(finished).label("score"),
         )
+        .outerjoin(JobSubmission, JobSubmission.job_id == CampaignTask.job_id)
         .where(CampaignTask.campaign_id == sa.any_(ids))
         .group_by(CampaignTask.campaign_id)
         .subquery()
@@ -302,8 +307,9 @@ async def recount_campaigns(
     # reopens a cell. The approved plan keeps it that way, and publishing only adds the
     # model to a group that reads live trials, so the lost score still shows there.
     done = sa.and_(Campaign.status == "open", tally.c.finished >= Campaign.task_total)
-    # A claim counts once its launch binds it; until then the launch can be refused.
-    held = tally.c.finished + tally.c.running + tally.c.bound
+    # A claim counts while its bound job is live: not yet launched, given back or
+    # failed, its cell can still reopen before the worker moves it.
+    held = tally.c.finished + tally.c.running + tally.c.live
     fire = sa.and_(Campaign.status == "filling", held >= Campaign.task_total)
     now = datetime.now(UTC)
     fired = await session.scalars(

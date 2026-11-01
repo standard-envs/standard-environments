@@ -1445,6 +1445,33 @@ async def test_claims_whose_launch_has_not_bound_do_not_fire_the_campaign(
     assert campaign.claimed_count == campaign.task_total == 6
 
 
+async def test_a_pledge_given_back_while_filling_does_not_fire_the_campaign(
+    client, session, users, fake_catalogs
+) -> None:
+    """A given-back group's cells stay claimed until the worker cancels its jobs; the
+    join that covers the rest must not fire a campaign with that hole in it."""
+    dataset_id, run = await _bench(client, session, fake_catalogs)
+    started = await _start(client, dataset_id, run)
+    other = await _other_run(client, session, run)
+    url = f"/campaigns/{started['campaign_id']}/joins"
+    middle = await client.post(
+        url, json=_range(other, 2, 3, "middle"), headers=as_user(OTHER)
+    )
+    assert middle.status_code == 202, middle.text
+
+    back = await client.post(
+        f"/run-groups/{started['group_id']}/cancel", headers=as_user(USER)
+    )
+    assert back.status_code == 202, back.text
+    last = await client.post(
+        url, json=_range(other, 4, 5, "last"), headers=as_user(OTHER)
+    )
+
+    assert last.status_code == 202, last.text
+    campaign = await _campaign_row(session, started)
+    assert (campaign.status, campaign.fired_at) == ("filling", None)
+
+
 async def test_a_start_that_takes_every_task_fires_at_once(
     client, session, users, fake_catalogs
 ) -> None:
