@@ -1,5 +1,7 @@
 """A task's review compares its runs across every run group on the benchmark."""
 
+from uuid import UUID
+
 import sqlalchemy as sa
 from human_review_artifact_fixtures import prepare_as_worker
 from test_human_reviews import OWNER, _benchmark, _finish, _launch, _stub_preparation
@@ -10,6 +12,7 @@ from ge_api.db.tables.human_reviews import (
     HumanReviewPresentation,
 )
 from ge_api.db.tables.run_groups import RunGroupReviewEvent
+from ge_api.services import human_review_reads as reads
 from ge_api.testing import as_user
 
 
@@ -189,3 +192,50 @@ async def test_a_private_group_stays_out_of_the_shared_comparison(
         "insufficient_eligible_outputs",
         1,
     )
+
+
+async def test_an_export_keeps_the_round_its_reveal_check_read(
+    client, session, users, monkeypatch, bundle_storage, api_app
+):
+    """A round committed after the reveal check never leaks into the export."""
+    _, task, body, groups = await _groups(
+        client, session, monkeypatch, bundle_storage, api_app, "nop", "oracle"
+    )
+    task_id = task.task_id
+    late, late_rows = await _launch(client, session, body, ["nop"], finish=False)
+    await prepare_as_worker(client, groups[0], task_id, OWNER)
+    path = f"/run-groups/{groups[0]}/human-review/{task_id}"
+    opened = (await client.post(path + "/open", headers=as_user(OWNER))).json()
+    saved = await client.put(
+        path + "/decision",
+        json=dict(
+            presentation_id=opened["presentation_id"],
+            expected_revision=0,
+            idempotency_key="round-one",
+            outcome="favorite",
+            selected_candidate_ids=[opened["candidates"][0]["candidate_id"]],
+        ),
+        headers=as_user(OWNER),
+    )
+    assert saved.status_code == 200, saved.text
+    await _finish(session, late_rows)
+    assert (await prepare_as_worker(client, late, task_id, OWNER))["round_number"] == 2
+    real = reads.read_human_review
+
+    async def read_before_round_two(*args, **kwargs):
+        """What the reveal check saw just before the worker committed round 2."""
+        current = await real(*args, **kwargs)
+        return current.model_copy(
+            update={
+                "collection_id": UUID(opened["collection_id"]),
+                "presentation_id": UUID(opened["presentation_id"]),
+                "revealed": True,
+            }
+        )
+
+    monkeypatch.setattr(reads, "read_human_review", read_before_round_two)
+    exported = await client.get(path + "/export", headers=as_user(OWNER))
+
+    assert exported.status_code == 200, exported.text
+    assert exported.json()["collection_id"] == opened["collection_id"]
+    assert len(exported.json()["machine_measures"]) == 2

@@ -204,8 +204,8 @@ async def export_human_review(
     current = await read_human_review(session, principal, group_id, task_id)
     if not current.revealed:
         raise HumanReviewConflict("record a decision before revealing identities")
-    group, _ = await _authorize(session, principal, group_id, task_id)
-    collection = await _collection(session, await _scope(session, group), task_id)
+    # The round the reveal check read; a round committed since stays undisclosed.
+    collection = await session.get(HumanReviewCollection, current.collection_id)
     assert collection is not None
     samples = await _samples(session, collection.collection_id)
     trial_ids = [sample.trial_id for sample in samples]
