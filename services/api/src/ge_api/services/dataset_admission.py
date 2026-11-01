@@ -1756,7 +1756,7 @@ def _task_directory_map(task_identities: set[str]) -> dict[str, str] | None:
     mapping: dict[str, str] = {}
     directories: set[str] = set()
     for identity in task_identities:
-        parts = PurePosixPath(identity).parts
+        parts = identity.split("/")
         if len(parts) != 2 or any(part in {"", ".", ".."} for part in parts):
             return None
         directory = parts[1]
