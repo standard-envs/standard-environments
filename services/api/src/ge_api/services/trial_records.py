@@ -1,0 +1,576 @@
+"""A finished trial's trajectories, logs and grading output as rows, copied from what a
+reader of each file is served. Raw agent output and retained outputs stay files."""
+
+from __future__ import annotations
+
+import hashlib
+import logging
+import math
+import re
+from collections import Counter
+from collections.abc import Generator, Iterator, Sequence
+from contextlib import closing
+from typing import Any
+from uuid import UUID, uuid4
+
+import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import aggregate_order_by
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.orm import aliased
+
+from ge_api.db.tables import (
+    JobSubmission,
+    Trial,
+    TrialRecord,
+    TrialRecordFile,
+    TrialRecordText,
+    TrialStep,
+)
+from ge_api.db.tables.leaderboard_groups import LeaderboardGroup
+from ge_api.services.run_outputs import LaneOutputStorage
+from ge_api.services.trace_metrics import (
+    REFRESH_CONCURRENCY,
+    authorized_trial,
+    finished_trial,
+    outline_row,
+    refresh_metrics,
+    revision_of,
+    source_revision,
+    trajectory_harness,
+    trial_scope,
+)
+from ge_api.services.transcript_projection import run_in_projection_slot
+from ge_api.services.trial_artifacts import (
+    ResolvedTrialArtifacts,
+    TrialFileRead,
+    list_run_files,
+    locate_trial_artifacts,
+    open_run_file_download,
+    trajectory_parts,
+)
+from ge_core.ports.identity import Principal
+from ge_core.ports.storage import ObjectStorage
+
+logger = logging.getLogger(__name__)
+
+RECORD_VERSION = 1
+#: What a run file holds, by where it sits past its trial and step folders. The next
+#: kind of file is a row here; the shapes come from 800 production trials on 2026-11-01.
+RECORDED_PATHS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("trajectory", re.compile(r"agent/trajectory\.json")),
+    ("log", re.compile(r"[^/]+\.log|exception\.txt|image-build-[^/]+")),
+    ("grading", re.compile(r"result\.json|verifier/.+")),
+)
+#: Directories a recorded file can sit in, read one at a time: a whole-folder listing
+#: stops at `MAX_RUN_FILES`, so thousands of retained outputs could hide a log.
+_WALKED = re.compile(r"|steps|agent|verifier(?:/.+)?")
+_STEP = re.compile(r"steps/([^/]+)(?:/(.*))?")
+#: A trajectory's members kept beside its steps, as Task QA cites them.
+TRAJECTORY_DETAILS = ("agent", "session_id", "final_metrics")
+#: Characters of a log or grading file per row; a write unit, never a limit on a file.
+TEXT_CHUNK_CHARS = 64 * 1024
+#: Characters written per commit, so no copy holds a transaction or a file open whole.
+BATCH_CHARS = 1024 * 1024
+#: What one text read returns, and how much before a search hit it starts.
+TEXT_WINDOW_CHARS = 24_000
+SEARCH_LEAD_CHARS = 1_000
+
+_Row = tuple[type, dict[str, Any]]
+
+
+def locate(path: str, trial_name: str) -> tuple[str | None, str]:
+    """A run path's step, if any, and where it sits inside that step or the trial."""
+    inner = "" if path == trial_name else path.removeprefix(f"{trial_name}/")
+    step = _STEP.fullmatch(inner)
+    return (step[1], step[2] or "") if step else (None, inner)
+
+
+def record_kind(path: str, trial_name: str) -> str | None:
+    """What a run file records as, or None for a file that stays in storage alone."""
+    inner = locate(path, trial_name)[1]
+    return next(
+        (kind for kind, shape in RECORDED_PATHS if shape.fullmatch(inner)), None
+    )
+
+
+def walks(directory: str, trial_name: str) -> bool:
+    """Whether a run directory can hold a recorded file."""
+    return _WALKED.fullmatch(locate(directory, trial_name)[1]) is not None
+
+
+def storable(value: Any) -> Any:
+    """*value* with what Postgres refuses replaced in place: NUL, which no text or JSONB
+    holds, an unpaired surrogate, which is not UTF-8, and NaN, which is not JSON."""
+    if isinstance(value, str):
+        return value.replace("\x00", "�").encode("utf-8", "replace").decode()
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if isinstance(value, list):
+        return [storable(item) for item in value]
+    if isinstance(value, dict):
+        return {storable(key): storable(item) for key, item in value.items()}
+    return value
+
+
+def recorded_paths(resolved: ResolvedTrialArtifacts) -> list[TrialFileRead]:
+    """The run folder's files that record as rows, previewable ones only: anything
+    else is binary. Blocking."""
+    name = resolved.trial_dir.name
+    found: list[TrialFileRead] = []
+    pending = [""]
+    while pending:
+        listing = list_run_files(resolved, pending.pop())
+        found += [
+            row
+            for row in listing.files
+            if row.previewable and record_kind(row.path, name)
+        ]
+        pending += [path for path in listing.directories if walks(path, name)]
+    return found
+
+
+def _step_columns(
+    position: int, step: dict[str, Any], details: dict[str, Any]
+) -> dict[str, Any]:
+    """A step's row: the outline Task QA reads, then the step itself."""
+    columns = storable(outline_row(position, step, trajectory_harness(details)))
+    columns["position"] = columns.pop("index")
+    if type(columns["step_id"]) is not int:
+        columns["step_id"] = None
+    if not isinstance(columns["source"], str):
+        columns["source"] = None
+    return {**columns, "body": storable(step)}
+
+
+def file_rows(
+    resolved: ResolvedTrialArtifacts, row: TrialFileRead, record_id: UUID
+) -> Generator[_Row, None, None]:
+    """A file's rows, ending with its own, read from what its readers are served: a
+    trajectory step by step, anything else as chunks. Blocking."""
+    download = open_run_file_download(resolved, row.path)
+    if download is None:
+        return
+    name = resolved.trial_dir.name
+    kind = record_kind(row.path, name)
+    digest = hashlib.sha256()
+    size = 0
+    key = {"record_id": record_id, "path": row.path}
+
+    def served() -> Iterator[str]:
+        """The file's scrubbed text, counted and hashed as it passes."""
+        nonlocal size
+        for chunk in download.chunks:
+            if not isinstance(chunk, str):
+                raise ValueError("not a text file")
+            data = chunk.encode()
+            digest.update(data)
+            size += len(data)
+            yield chunk
+
+    position = 0
+    details: dict[str, Any] = {}
+    try:
+        if kind == "trajectory":
+            for member, value in trajectory_parts(served()):
+                if member == "step":
+                    yield TrialStep, {**key, **_step_columns(position, value, details)}
+                    position += 1
+                elif member in TRAJECTORY_DETAILS:
+                    details[member] = storable(value)
+        else:
+            pending = ""
+            for chunk in served():
+                pending += chunk
+                while len(pending) >= TEXT_CHUNK_CHARS:
+                    text = storable(pending[:TEXT_CHUNK_CHARS])
+                    pending = pending[TEXT_CHUNK_CHARS:]
+                    yield TrialRecordText, {**key, "position": position, "text": text}
+                    position += 1
+            if pending:
+                text = storable(pending)
+                yield TrialRecordText, {**key, "position": position, "text": text}
+    finally:
+        getattr(download.chunks, "close", lambda: None)()
+    yield (
+        TrialRecordFile,
+        {
+            **key,
+            "kind": kind,
+            "phase": locate(row.path, name)[0],
+            "media_type": row.media_type,
+            "size_bytes": size,
+            "digest": f"sha256:{digest.hexdigest()}",
+            "step_count": position if kind == "trajectory" else None,
+            "details": details if kind == "trajectory" else None,
+        },
+    )
+
+
+def next_batch(rows: Iterator[_Row]) -> list[_Row]:
+    """The next rows, up to about `BATCH_CHARS`. Blocking."""
+    batch: list[_Row] = []
+    size = 0
+    for row in rows:
+        batch.append(row)
+        size += row[1].get("size_chars", 0) + len(row[1].get("text", ""))
+        if size >= BATCH_CHARS:
+            break
+    return batch
+
+
+async def write_batch(session: AsyncSession, trial_id: UUID, batch: list[_Row]) -> bool:
+    """Insert one batch under the job's shared lock, so a purge can never land between
+    its check and its rows; False once the run is purged."""
+    if await finished_trial(session, trial_id, lock=True) is None:
+        await session.rollback()
+        return False
+    for table in (TrialStep, TrialRecordText, TrialRecordFile):
+        values = [row for kind, row in batch if kind is table]
+        if values:
+            await session.execute(sa.insert(table), values)
+    await session.commit()
+    await session.close()
+    return True
+
+
+async def _copy_file(
+    session: AsyncSession,
+    trial_id: UUID,
+    record_id: UUID,
+    resolved: ResolvedTrialArtifacts,
+    row: TrialFileRead,
+) -> int | None:
+    """Write one file's rows; 1 when it recorded, 0 when it cannot, and None once the
+    run is purged. A file that will not parse keeps no rows, so readers use the file."""
+    recorded = 0
+    with closing(file_rows(resolved, row, record_id)) as rows:
+        while True:
+            try:
+                batch = await run_in_projection_slot(lambda: next_batch(rows))
+            except (ValueError, RecursionError) as error:
+                logger.warning(
+                    "trial %s %s not recorded: %s", trial_id, row.path, error
+                )
+                await session.execute(
+                    sa.delete(TrialStep).where(
+                        TrialStep.record_id == record_id, TrialStep.path == row.path
+                    )
+                )
+                await session.commit()
+                await session.close()
+                return 0
+            if not batch:
+                return recorded
+            if not await write_batch(session, trial_id, batch):
+                return None
+            if any(table is TrialRecordFile for table, _ in batch):
+                recorded = 1
+
+
+async def _drop(session: AsyncSession, record_id: UUID) -> None:
+    """Remove a copy that will not become current."""
+    await session.execute(
+        sa.delete(TrialRecord).where(TrialRecord.record_id == record_id)
+    )
+    await session.commit()
+
+
+async def _seal(
+    session: AsyncSession, trial_id: UUID, record_id: UUID, revision: str, files: int
+) -> dict[str, Any] | None:
+    """Make the finished copy the one readers use, unless the run moved under it."""
+    current = await finished_trial(session, trial_id, lock=True)
+    if current is None:
+        await _drop(session, record_id)
+        return None
+    if source_revision(*current) != revision:
+        await _drop(session, record_id)
+        return {"state": "pending"}
+    await session.execute(
+        sa.delete(TrialRecord).where(
+            TrialRecord.trial_id == trial_id, TrialRecord.record_id != record_id
+        )
+    )
+    await session.execute(
+        sa.update(TrialRecord)
+        .where(TrialRecord.record_id == record_id)
+        .values(complete=True)
+    )
+    await session.commit()
+    return {"state": "available", "files": files}
+
+
+async def save_trial_records(
+    session: AsyncSession,
+    trial_id: UUID,
+    *,
+    storage: ObjectStorage | None = None,
+    original_storage: ObjectStorage | None = None,
+    lane_output_storage: LaneOutputStorage | None = None,
+) -> dict[str, Any] | None:
+    """Copy a finished trial's recorded files into a new record, batch by batch, and
+    make it current once whole; None when the trial is gone or purged. The unfinished
+    record is committed first, so a copy that fails is a mark the reconcile retries."""
+    loaded = await finished_trial(session, trial_id)
+    if loaded is None:
+        return None
+    revision = source_revision(*loaded)
+    if await _record_at(session, trial_id, revision) is not None:
+        return {"state": "current"}
+    await session.execute(
+        sa.delete(TrialRecord).where(
+            TrialRecord.trial_id == trial_id, TrialRecord.complete.is_(False)
+        )
+    )
+    record_id = uuid4()
+    session.add(
+        TrialRecord(
+            record_id=record_id,
+            trial_id=trial_id,
+            source_revision=revision,
+            extractor_version=RECORD_VERSION,
+        )
+    )
+    await session.commit()
+    loaded = await finished_trial(session, trial_id)
+    if loaded is None:
+        await _drop(session, record_id)
+        return None
+    resolved = await locate_trial_artifacts(
+        session,
+        loaded[0],
+        storage=storage,
+        original_storage=original_storage,
+        lane_output_storage=lane_output_storage,
+    )
+    await session.close()
+    if resolved is None:
+        return {"state": "unavailable"}
+    files = 0
+    try:
+        for row in await run_in_projection_slot(lambda: recorded_paths(resolved)):
+            copied = await _copy_file(session, trial_id, record_id, resolved, row)
+            if copied is None:
+                await _drop(session, record_id)
+                return None
+            files += copied
+    finally:
+        await resolved.aclose()
+    return await _seal(session, trial_id, record_id, revision, files)
+
+
+async def _record_at(
+    session: AsyncSession, trial_id: UUID, revision: str
+) -> UUID | None:
+    """The trial's complete record for *revision* from this version of the copy."""
+    return await session.scalar(
+        sa.select(TrialRecord.record_id).where(
+            TrialRecord.trial_id == trial_id,
+            TrialRecord.complete,
+            TrialRecord.source_revision == revision,
+            TrialRecord.extractor_version == RECORD_VERSION,
+        )
+    )
+
+
+async def recorded_file(
+    session: AsyncSession, principal: Principal, trial_id: UUID, path: str
+) -> TrialRecordFile | None:
+    """One file's row, for a viewer who can read the trial's files; None sends the
+    reader to the file, as for a trial with no record or one a regrade moved past."""
+    loaded = await authorized_trial(session, principal, trial_id)
+    if loaded is None:
+        return None
+    record_id = await _record_at(session, trial_id, source_revision(*loaded))
+    if record_id is None:
+        return None
+    return await session.get(TrialRecordFile, (record_id, path))
+
+
+async def recorded_steps(
+    session: AsyncSession, file: TrialRecordFile, offset: int, limit: int
+) -> list[TrialStep]:
+    """A page of a recorded trajectory's steps, in file order."""
+    rows = await session.scalars(
+        sa.select(TrialStep)
+        .where(TrialStep.record_id == file.record_id, TrialStep.path == file.path)
+        .order_by(TrialStep.position)
+        .offset(offset)
+        .limit(limit)
+    )
+    return list(rows)
+
+
+async def recorded_outline(
+    session: AsyncSession, file: TrialRecordFile, offset: int, limit: int
+) -> list[dict[str, Any]]:
+    """A page of `step_outline` rows, read without touching any step's body."""
+    rows = await session.execute(
+        sa.select(
+            TrialStep.position.label("index"),
+            TrialStep.step_id,
+            TrialStep.source,
+            TrialStep.tool_names,
+            TrialStep.prompt_tokens,
+            TrialStep.completion_tokens,
+            TrialStep.cached_tokens,
+            TrialStep.size_chars,
+            TrialStep.tool_errors,
+        )
+        .where(TrialStep.record_id == file.record_id, TrialStep.path == file.path)
+        .order_by(TrialStep.position)
+        .offset(offset)
+        .limit(limit)
+    )
+    return [dict(row) for row in rows.mappings()]
+
+
+async def recorded_window(
+    session: AsyncSession, file: TrialRecordFile, args: dict[str, Any]
+) -> dict[str, Any]:
+    """A window of a log or grading file, as a text window reads one; Postgres joins
+    the chunks, so the app holds the window and never the file."""
+    whole = (
+        sa.select(
+            sa.func.string_agg(
+                TrialRecordText.text,
+                aggregate_order_by(sa.literal_column("''"), TrialRecordText.position),
+                type_=sa.Text,
+            ).label("text")
+        )
+        .where(
+            TrialRecordText.record_id == file.record_id,
+            TrialRecordText.path == file.path,
+        )
+        .subquery()
+    )
+    offset = max(0, int(args.get("offset", 0)))
+    query = args.get("search")
+    if query:
+        found = await session.scalar(
+            sa.select(
+                sa.func.strpos(
+                    sa.func.lower(sa.func.substr(whole.c.text, offset + 1)),
+                    str(query).lower(),
+                )
+            )
+        )
+        if not found:
+            return {"matches": [], "content": ""}
+        offset = max(0, offset + found - 1 - SEARCH_LEAD_CHARS)
+    content, length = (
+        await session.execute(
+            sa.select(
+                sa.func.substr(whole.c.text, offset + 1, TEXT_WINDOW_CHARS),
+                sa.func.length(whole.c.text),
+            )
+        )
+    ).one()
+    end = offset + TEXT_WINDOW_CHARS
+    return {
+        "content": content or "",
+        "offset": offset,
+        "next_offset": end if end < (length or 0) else None,
+    }
+
+
+async def saved_group_tasks(
+    session: AsyncSession, group_ids: Sequence[UUID]
+) -> list[UUID]:
+    """The tasks saved groups name, which choose a backfill's trials."""
+    definitions = await session.scalars(
+        sa.select(LeaderboardGroup.definition).where(
+            LeaderboardGroup.group_id.in_(group_ids)
+        )
+    )
+    return [UUID(task) for item in definitions for task in item.get("task_ids", [])]
+
+
+async def trials_missing_records(
+    session: AsyncSession,
+    *,
+    task_ids: Sequence[UUID] | None = None,
+    limit: int | None = None,
+    stored_only: bool = False,
+) -> list[UUID]:
+    """Finished harbor-run trials with no current record, newest first, of *task_ids*
+    when given; with `stored_only`, only trials some copy has already started."""
+    from ge_api.services.run_visibility import HARBOR_RUN_KIND
+
+    started = aliased(TrialRecord)
+    query = (
+        sa.select(
+            Trial.trial_id,
+            Trial.artifacts_digest,
+            JobSubmission.output_dir,
+            Trial.finished_at,
+            Trial.harbor_payload,
+            TrialRecord.source_revision,
+            TrialRecord.extractor_version,
+        )
+        .join(JobSubmission, Trial.job_id == JobSubmission.job_id)
+        .outerjoin(
+            TrialRecord,
+            sa.and_(TrialRecord.trial_id == Trial.trial_id, TrialRecord.complete),
+        )
+        .where(
+            JobSubmission.kind == HARBOR_RUN_KIND,
+            JobSubmission.purged_at.is_(None),
+            Trial.finished_at.is_not(None),
+            *([Trial.task_id.in_(task_ids)] if task_ids is not None else []),
+            *(
+                [sa.exists().where(started.trial_id == Trial.trial_id)]
+                if stored_only
+                else []
+            ),
+        )
+        .order_by(Trial.finished_at.desc())
+        .execution_options(yield_per=500)
+    )
+    missing: list[UUID] = []
+    async for row in await session.stream(query):
+        if row.extractor_version != RECORD_VERSION or row.source_revision != (
+            revision_of(
+                row.artifacts_digest,
+                row.output_dir,
+                row.finished_at,
+                row.harbor_payload,
+            )
+        ):
+            missing.append(row.trial_id)
+            if limit is not None and len(missing) >= limit:
+                break
+    return missing
+
+
+async def refresh_stale_records(
+    sessions: async_sessionmaker[AsyncSession],
+    *,
+    storage: ObjectStorage | None,
+    lane_output_storage: LaneOutputStorage | None,
+    original_storage: ObjectStorage | None = None,
+) -> Counter[str]:
+    """The worker's start-up pass: finish what a copy left unfinished and re-copy what
+    a regrade or a new version moved past; an uncopied trial waits for the backfill."""
+    try:
+        async with sessions() as session:
+            trial_ids = await trials_missing_records(session, stored_only=True)
+    except Exception as exc:  # noqa: BLE001 -- the next worker start retries it
+        logger.warning("trial records refresh unavailable type=%s", type(exc).__name__)
+        return Counter()
+    outcomes = await refresh_metrics(
+        trial_scope(sessions),
+        trial_ids,
+        storage=storage,
+        lane_output_storage=lane_output_storage,
+        original_storage=original_storage,
+        concurrency=REFRESH_CONCURRENCY,
+        report=lambda trial_id, exc: logger.warning(
+            "trial records refresh failed trial=%s type=%s",
+            trial_id,
+            type(exc).__name__,
+        ),
+        saver=save_trial_records,
+    )
+    logger.info("trial records refresh %s", dict(outcomes))
+    return outcomes

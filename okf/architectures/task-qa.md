@@ -516,8 +516,13 @@ large steps. `trial_outline` reads the same authorized file and lists 100 steps 
 with no step text: each row has the index `trial_file`'s `step_index` reads, plus the
 step's tool names, token counts, size and failed tool calls. That count comes from
 `RESULT_ERROR_FIELDS`, so it is null, not zero, unless a result in the step recorded
-success or failure. There is no 20-report selection cap. The model receives selected IDs,
-then retrieves evidence through the broker rather than receiving all stored run data.
+success or failure. When a trial has a current copy in `trial_records`, `trial_outline`
+and `trial_file` read its rows with no storage read and cite the same digest and size; the
+turn's selection and the viewer's access to the trial's files apply to rows the same way, and
+Postgres joins a log's chunks, so a window never loads the file and the 32 MiB bound does not
+apply. A file with no current copy, after a regrade for example, is read from storage. There is
+no 20-report selection cap. The model receives selected IDs, then retrieves evidence through
+the broker rather than receiving all stored run data.
 
 ## Conversational plugins (2026-10-30)
 

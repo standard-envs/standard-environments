@@ -246,6 +246,11 @@ from ge_api.services.trial_artifacts import (
     ResolvedTrialArtifacts,
     resolve_trial_artifacts,
 )
+from ge_api.services.trial_records import (
+    save_trial_records,
+    saved_group_tasks,
+    trials_missing_records,
+)
 from ge_api.services.user_roles import RoleChangeRefused, set_role
 from ge_api.services.verifier_details_backfill import backfill_verifier_details
 from ge_api.settings import ApiSettings, get_api_settings, resolved_catalog_keys
@@ -591,6 +596,26 @@ def build_parser() -> argparse.ArgumentParser:
     )
     metrics_backfill.add_argument(
         "--dry-run", action="store_true", help="Count trials without saving."
+    )
+    records_backfill = sub.add_parser(
+        "trial-records-backfill",
+        help="Copy finished trials' trajectories, logs and grading output into rows.",
+    )
+    records_backfill.add_argument(
+        "--saved-group",
+        type=UUID,
+        action="append",
+        default=None,
+        help="Only this saved group's tasks; repeat for more. Omit for every trial.",
+    )
+    records_backfill.add_argument(
+        "--limit", type=int, default=None, help="Copy at most this many trials."
+    )
+    records_backfill.add_argument(
+        "--concurrency", type=int, default=8, help="Trials copied at once."
+    )
+    records_backfill.add_argument(
+        "--dry-run", action="store_true", help="Count trials without copying."
     )
     display_backfill = sub.add_parser(
         "display-backfill",
@@ -3977,6 +4002,40 @@ async def _run_trace_metrics_backfill(args: argparse.Namespace) -> int:
     return 1 if outcomes["failed"] else 0
 
 
+async def _run_trial_records_backfill(args: argparse.Namespace) -> int:
+    """Copy finished trials with no current record, of the named saved groups if any."""
+    if (args.limit is not None and args.limit <= 0) or args.concurrency <= 0:
+        print("error: --limit and --concurrency must be positive", file=sys.stderr)
+        return 2
+    async with session_scope() as session:
+        task_ids = (
+            await saved_group_tasks(session, args.saved_group)
+            if args.saved_group
+            else None
+        )
+        trial_ids = await trials_missing_records(
+            session, task_ids=task_ids, limit=args.limit
+        )
+    print(f"{'missing':20s} {len(trial_ids)}")
+    if args.dry_run:
+        return 0
+    storage = build_object_storage(get_settings())
+    outcomes = await refresh_metrics(
+        session_scope,
+        trial_ids,
+        storage=storage,
+        lane_output_storage=lane_output_storage_for(get_settings(), storage),
+        concurrency=args.concurrency,
+        report=lambda trial_id, exc: print(
+            f"failed {trial_id}: {type(exc).__name__}: {exc}", file=sys.stderr
+        ),
+        saver=save_trial_records,
+    )
+    for state, count in sorted(outcomes.items()):
+        print(f"{state:20s} {count}")
+    return 1 if outcomes["failed"] else 0
+
+
 async def _run_pricing_backfill(args: argparse.Namespace) -> int:
     """Run the Harbor pricing backfill for one agent and print its report."""
     if args.limit is not None and args.limit <= 0:
@@ -5198,6 +5257,8 @@ async def _main(argv: list[str] | None = None) -> int:
             return await _run_display_backfill(args)
         if args.command == "trace-metrics-backfill":
             return await _run_trace_metrics_backfill(args)
+        if args.command == "trial-records-backfill":
+            return await _run_trial_records_backfill(args)
         if args.command == "score-projection-check":
             return await _run_score_projection_check(args)
         if args.command == "pricing-backfill":

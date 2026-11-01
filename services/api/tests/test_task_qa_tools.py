@@ -10,6 +10,7 @@ import pytest
 
 from ge_api.services import task_qa_tools
 from ge_api.services.task_qa_tools import PAGE_SIZE, QaTools
+from ge_api.services.trial_records import save_trial_records
 
 #: Trajectories Harbor wrote for real runs, one per way a harness records tool failures.
 CAPTURED = Path(__file__).resolve().parents[3] / "packages" / "ge-core" / "tests"
@@ -27,7 +28,12 @@ def evidence(monkeypatch):
         """Isolate pagination; retained_tools exercises real artifact authorization."""
         return object()
 
+    async def not_recorded(args):
+        """Read the controlled artifact; row reads have their own tests below."""
+        return None
+
     monkeypatch.setattr(tools, "_trial", resolve)
+    monkeypatch.setattr(tools, "_recorded", not_recorded)
     return tools
 
 
@@ -390,6 +396,115 @@ async def test_selected_private_trial_still_requires_principal_access(
         )
     assert raised.value.status_code == 404
     assert "retained artifacts are unavailable" in raised.value.detail
+    assert tools.turn.evidence == []
+
+
+async def _recorded_trial(tools, trial, session):
+    """Copy the retained trial into rows, as the worker does at its last step."""
+    from datetime import UTC, datetime
+
+    trial.finished_at = datetime(2026, 11, 1, tzinfo=UTC)
+    await session.commit()
+    saved = await save_trial_records(
+        session,
+        trial.trial_id,
+        storage=tools.reads.artifact_storage,
+        original_storage=tools.reads.original_storage,
+        lane_output_storage=tools.reads.lane_outputs,
+    )
+    assert saved is not None and saved["state"] == "available"
+
+
+async def test_a_recorded_trial_reads_the_same_with_no_storage(
+    client, session, users, tmp_path, api_app, monkeypatch
+):
+    """Rows answer as the file does, with the same citation, and touch no storage."""
+    from test_plugin_inputs import _reads
+    from test_trial_artifacts_api import RUNNER, _run, _task
+
+    from ge_api.db.tables import JobSubmission
+    from ge_core.models.task import TaskVisibility
+    from ge_core.ports.identity import Principal, Role
+
+    task = await _task(session, name="records", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task, submitted_by=RUNNER)
+    job = await session.get(JobSubmission, trial.job_id)
+    root = Path(job.output_dir) / trial.trial_name
+    agent = root / "steps" / "review" / "agent"
+    agent.mkdir(parents=True)
+    (agent / "trajectory.json").write_bytes(CODEX_TRACE.read_bytes())
+    (root / "trial.log").write_text("started\nfinished\n")
+    tools = QaTools(
+        session,
+        Principal(user_id=RUNNER, role=Role.CONTRIBUTOR),
+        None,
+        SimpleNamespace(context={"job_ids": [str(job.job_id)]}, evidence=[]),
+        _reads(api_app, None),
+    )
+    trial_id = str(trial.trial_id)
+    trace = {
+        "trial_id": trial_id,
+        "path": f"{trial.trial_name}/steps/review/agent/trajectory.json",
+    }
+    log = {"trial_id": trial_id, "path": f"{trial.trial_name}/trial.log"}
+    reads = [
+        (tools.trial_outline, trace),
+        (tools.trial_file, trace),
+        (tools.trial_file, log),
+        (tools.trial_file, {**log, "search": "FINISHED"}),
+        (tools.trial_file, {**log, "search": "never there"}),
+    ]
+    from_files = [await read(dict(args)) for read, args in reads]
+    one_step = await tools.trial_file({**trace, "step_index": 1})
+    await _recorded_trial(tools, trial, session)
+
+    async def no_storage(*args, **kwargs):
+        """A recorded read has no reason to resolve the run folder."""
+        raise AssertionError("a recorded read reached storage")
+
+    monkeypatch.setattr(task_qa_tools, "resolve_trial_artifacts", no_storage)
+    tools.turn.evidence = []
+
+    assert [await read(dict(args)) for read, args in reads] == from_files
+    stored_step = await tools.trial_file({**trace, "step_index": 1})
+    assert stored_step["source"] == one_step["source"]
+    # JSONB keeps its own key order: a stored step is the same value, not the same text.
+    assert json.loads(stored_step["content"]) == json.loads(one_step["content"])
+
+
+async def test_an_outline_of_a_recorded_log_says_it_is_no_trajectory(
+    retained_tools, session
+):
+    """A log's rows hold no steps, so an outline of one answers as the file does."""
+    tools, trial = retained_tools
+    await _recorded_trial(tools, trial, session)
+    result = await tools.trial_outline(
+        {"trial_id": str(trial.trial_id), "path": "harbor.log"}
+    )
+    assert "unavailable" in result
+    assert "steps" not in result
+
+
+async def test_a_recorded_private_trial_still_requires_principal_access(
+    retained_tools, session
+):
+    """Rows answer to the viewer, not only to the turn's selection."""
+    from fastapi import HTTPException
+    from test_trial_artifacts_api import STRANGER
+
+    from ge_core.ports.identity import Principal, Role
+
+    tools, trial = retained_tools
+    await _recorded_trial(tools, trial, session)
+    tools.principal = Principal(user_id=STRANGER, role=Role.CONTRIBUTOR)
+    with pytest.raises(HTTPException) as raised:
+        await tools.trial_outline(
+            {
+                "trial_id": str(trial.trial_id),
+                "path": f"{trial.trial_name}/agent/trajectory.json",
+            }
+        )
+    assert raised.value.status_code == 404
     assert tools.turn.evidence == []
 
 

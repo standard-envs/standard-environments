@@ -23,6 +23,7 @@ from ge_api.db.tables import (
     Trial,
     TrialCriterionResult,
     TrialMetricProjection,
+    TrialRecord,
     TrialReward,
 )
 from ge_api.services import run_group_lanes
@@ -373,6 +374,14 @@ async def test_a_purge_frees_each_lanes_own_record_then_stamps(
             document={"tools": {"exec": 1}},
         )
     )
+    session.add(
+        TrialRecord(
+            trial_id=trial_id,
+            source_revision="source",
+            extractor_version=1,
+            complete=True,
+        )
+    )
     await session.flush()
     bucket_root = tmp_path / "lane-bucket"
     store = LocalNamedObjectStore(bucket_root)
@@ -407,6 +416,13 @@ async def test_a_purge_frees_each_lanes_own_record_then_stamps(
     await session.refresh(job)
     assert job.purged_at is not None
     assert await session.get(TrialMetricProjection, trial_id) is None
+    # A purge takes the rows copied from the files it removed.
+    assert (
+        await session.scalar(
+            sa.select(TrialRecord.record_id).where(TrialRecord.trial_id == trial_id)
+        )
+        is None
+    )
 
 
 async def test_a_blob_shared_with_another_job_survives(

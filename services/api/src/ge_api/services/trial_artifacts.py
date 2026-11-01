@@ -1743,6 +1743,47 @@ def _sealed_metadata(events: Iterator[_JsonEvent]) -> dict[str, Any] | None:
     return kept if single_agent_step else None
 
 
+def trajectory_parts(chunks: Iterable[str]) -> Iterator[tuple[str, Any]]:
+    """A trajectory's top-level members in file order as (key, value), with `steps`
+    yielded one ("step", step) at a time so no reader holds the whole document.
+    Blocking; anything but an object with a `steps` array raises ValueError."""
+    events = _json_events(_JsonTokens(chunks))
+    first = next(events, None)
+    if first is None or first[1] != "{":
+        raise ValueError("a trajectory is a JSON object")
+    has_steps = False
+    for role, _token, key in events:
+        if role == "close":
+            break
+        if role != "key":
+            continue
+        next(events)  # the member's ":"
+        start = next(events)
+        if key != "steps":
+            yield key, _value(_value_events(events, start))
+            continue
+        if start[1] != "[":
+            raise ValueError("a trajectory's steps are an array")
+        has_steps = True
+        for event in events:
+            if event[0] == "close":
+                break
+            if event[0] == ",":
+                continue
+            step = _value(_value_events(events, event))
+            if not isinstance(step, dict):
+                raise ValueError("a trajectory step is an object")
+            yield "step", step
+    _skip(events)  # `_json_events` checks the rest of the document is empty
+    if not has_steps:
+        raise ValueError("a trajectory has a steps array")
+
+
+def _value(events: Iterator[_JsonEvent]) -> Any:
+    """The JSON value *events* spell."""
+    return json.loads("".join(token for _role, token, _ in events))
+
+
 def _value_events(
     events: Iterator[_JsonEvent], first: _JsonEvent
 ) -> Iterator[_JsonEvent]:

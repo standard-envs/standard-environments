@@ -1,0 +1,617 @@
+"""A finished trial's files as rows: what is kept, what stays a file, who reads it."""
+
+import hashlib
+import json
+from datetime import UTC, datetime
+from pathlib import Path
+from uuid import UUID, uuid4
+
+import pytest
+import sqlalchemy as sa
+from test_plugin_inputs import _batch_trial
+from test_trial_artifacts_api import AGENT, LEAKED, RUNNER, STRANGER, _run, _task
+
+from ge_api.db.tables import (
+    JobSubmission,
+    Trial,
+    TrialRecord,
+    TrialRecordFile,
+    TrialRecordText,
+    TrialStep,
+)
+from ge_api.services import trial_records
+from ge_api.services.run_outputs import LaneOutputStorage
+from ge_api.services.trace_metrics import outline_row, trajectory_harness
+from ge_api.services.trial_artifacts import (
+    open_run_file_download,
+    resolve_trial_artifacts,
+)
+from ge_api.services.trial_records import (
+    RECORD_VERSION,
+    TEXT_CHUNK_CHARS,
+    record_kind,
+    recorded_file,
+    recorded_steps,
+    recorded_window,
+    save_trial_records,
+    storable,
+    trials_missing_records,
+    walks,
+)
+from ge_core.models.task import TaskVisibility
+from ge_core.ports.identity import Principal, Role
+
+#: Trajectories Harbor wrote for real runs: one Claude run and one Codex run.
+CAPTURED = Path(__file__).resolve().parents[3] / "packages" / "ge-core" / "tests"
+CLAUDE_CODE_TRACE = CAPTURED / "fixtures" / "claude-code-2.1.190-trajectory.json"
+CODEX_TRACE = CAPTURED / "data" / "codex_live" / "trajectory.json"
+#: The trial folder the shared test helpers write.
+TRIAL = "widget__abc1234"
+
+
+async def _local_trial(session, tmp_path, *, steps: dict[str, Path] | None = None):
+    """A finished trial on this host, with real trajectories in a V9-shaped folder."""
+    task = await _task(session, name="records", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task, submitted_by=RUNNER)
+    trial.finished_at = datetime(2026, 11, 1, tzinfo=UTC)
+    job = await session.get(JobSubmission, trial.job_id)
+    assert job is not None and job.output_dir is not None
+    root = Path(job.output_dir) / TRIAL
+    (root / "trial.log").write_text("trial started\ntrial finished\n")
+    (root / "result.json").write_text(json.dumps({"verifier_result": {"reward": 0.5}}))
+    (root / "exception.txt").write_text(f"token {LEAKED} leaked\n")
+    (root / "config.json").write_text("{}")
+    for name, trace in (steps or {}).items():
+        agent = root / "steps" / name / "agent"
+        verifier = root / "steps" / name / "verifier"
+        agent.mkdir(parents=True)
+        verifier.mkdir(parents=True)
+        (agent / "trajectory.json").write_bytes(trace.read_bytes())
+        (agent / f"{AGENT}.txt").write_text("raw agent output\n")
+        (verifier / "reward.json").write_text('{"reward": 0.5}')
+        (verifier / "reward-details.json").write_text('{"criteria": []}')
+        (verifier / "test-stdout.txt").write_text("1 passed\n")
+    await session.commit()
+    return trial, job
+
+
+async def _stored_trial(session, tmp_path):
+    """A finished trial whose only copy is the phase tree a lane shipped."""
+    trial, job, lane_outputs = await _batch_trial(
+        session, tmp_path, submitted_by=RUNNER
+    )
+    trial.finished_at = datetime(2026, 11, 1, tzinfo=UTC)
+    await session.commit()
+    return trial, job, lane_outputs
+
+
+async def _served(
+    session, trial, storage, lane_outputs: LaneOutputStorage | None, path
+) -> bytes:
+    """The exact bytes a reader of the file is served."""
+    principal = Principal(user_id=RUNNER, role=Role.CONTRIBUTOR)
+    resolved = await resolve_trial_artifacts(
+        session,
+        principal,
+        trial.trial_id,
+        storage=storage,
+        original_storage=storage,
+        lane_output_storage=lane_outputs,
+    )
+    assert resolved is not None
+    download = open_run_file_download(resolved, path)
+    assert download is not None
+    return "".join(download.chunks).encode()
+
+
+async def _current(session, trial_id: UUID) -> TrialRecord:
+    """The one complete record of a trial."""
+    record = await session.scalar(
+        sa.select(TrialRecord).where(
+            TrialRecord.trial_id == trial_id, TrialRecord.complete
+        )
+    )
+    assert record is not None
+    return record
+
+
+async def _files(session, record: TrialRecord) -> dict[str, TrialRecordFile]:
+    """A record's files by the path after the trial folder."""
+    rows = await session.scalars(
+        sa.select(TrialRecordFile).where(TrialRecordFile.record_id == record.record_id)
+    )
+    return {row.path.removeprefix(f"{TRIAL}/"): row for row in rows}
+
+
+@pytest.mark.parametrize(
+    ("path", "kind"),
+    [
+        (f"{TRIAL}/steps/security/agent/trajectory.json", "trajectory"),
+        (f"{TRIAL}/agent/trajectory.json", "trajectory"),
+        ("harbor.log", "log"),
+        ("job.log", "log"),
+        (f"{TRIAL}/trial.log", "log"),
+        (f"{TRIAL}/exception.txt", "log"),
+        (f"{TRIAL}/image-build-environment.jsonl", "log"),
+        ("result.json", "grading"),
+        (f"{TRIAL}/result.json", "grading"),
+        (f"{TRIAL}/verifier/ctrf.json", "grading"),
+        (f"{TRIAL}/verifier/artifacts/report.txt", "grading"),
+        (f"{TRIAL}/steps/validator/verifier/reward-details.json", "grading"),
+        (f"{TRIAL}/steps/tests/verifier/test-stdout.txt", "grading"),
+        # Raw agent output, retained outputs and run settings stay files.
+        (f"{TRIAL}/steps/security/agent/codex.txt", None),
+        (f"{TRIAL}/agent/claude-code.txt", None),
+        (f"{TRIAL}/agent/grok-build-cli.log", None),
+        (f"{TRIAL}/agent/mini-swe-agent.trajectory.json", None),
+        (f"{TRIAL}/steps/x/agent/sessions/2026/10/22/rollout-1.jsonl", None),
+        (f"{TRIAL}/steps/x/state/files/workspace/review/findings.json", None),
+        (f"{TRIAL}/steps/x/artifacts/manifest.json", None),
+        (f"{TRIAL}/artifacts/output.tar.gz", None),
+        (f"{TRIAL}/config.json", None),
+        (f"{TRIAL}/lock.json", None),
+        (f"{TRIAL}/result.json.pre-regrade", None),
+    ],
+)
+def test_a_path_says_what_it_records(path, kind):
+    """The shapes come from 800 sampled production trials on Nov 1."""
+    assert record_kind(path, TRIAL) == kind
+
+
+def test_listing_walks_only_where_records_live():
+    """A run with thousands of retained outputs cannot push a log out of the listing."""
+    for directory in (
+        "",
+        TRIAL,
+        f"{TRIAL}/agent",
+        f"{TRIAL}/steps",
+        f"{TRIAL}/steps/security",
+        f"{TRIAL}/steps/security/agent",
+        f"{TRIAL}/steps/security/verifier/artifacts",
+    ):
+        assert walks(directory, TRIAL), directory
+    for directory in (
+        f"{TRIAL}/artifacts",
+        f"{TRIAL}/agent/sessions",
+        f"{TRIAL}/steps/security/state",
+        f"{TRIAL}/steps/security/agent/sessions",
+    ):
+        assert not walks(directory, TRIAL), directory
+
+
+def test_a_value_postgres_refuses_keeps_its_place():
+    """No NUL, unpaired surrogate or NaN reaches a text or JSONB column."""
+    value = {
+        "a\x00": ["x\x00y", {"b": "\ud83d"}],
+        "n": 1,
+        "cost": 0.5,
+        "lost": float("nan"),
+        "over": float("inf"),
+        "pair": "\U0001f600",
+    }
+    assert storable(value) == {
+        "a�": ["x�y", {"b": "?"}],
+        "n": 1,
+        "cost": 0.5,
+        "lost": None,
+        "over": None,
+        "pair": "\U0001f600",
+    }
+
+
+async def test_a_finished_trial_keeps_its_trajectories_logs_and_grading(
+    session, users, tmp_path, api_app
+):
+    """Each recorded file carries the digest and size of what its readers are served."""
+    trial, _job = await _local_trial(
+        session, tmp_path, steps={"security": CODEX_TRACE, "tests": CLAUDE_CODE_TRACE}
+    )
+    storage = api_app.state.services.storage
+
+    result = await save_trial_records(session, trial.trial_id, storage=storage)
+
+    record = await _current(session, trial.trial_id)
+    assert record.extractor_version == RECORD_VERSION
+    files = await _files(session, record)
+    assert result == {"state": "available", "files": len(files)}
+    assert {
+        "exception.txt",
+        "harbor.log",
+        "result.json",
+        "steps/security/agent/trajectory.json",
+        "steps/security/verifier/reward-details.json",
+        "steps/security/verifier/reward.json",
+        "steps/security/verifier/test-stdout.txt",
+        "steps/tests/agent/trajectory.json",
+        "steps/tests/verifier/test-stdout.txt",
+        "trial.log",
+    } <= set(files)
+    security = files["steps/security/agent/trajectory.json"]
+    assert (security.kind, security.phase) == ("trajectory", "security")
+    raw = await _served(session, trial, storage, None, security.path)
+    assert security.digest == "sha256:" + hashlib.sha256(raw).hexdigest()
+    assert security.size_bytes == len(raw)
+    assert (files["trial.log"].kind, files["trial.log"].phase) == ("log", None)
+    assert files["steps/tests/verifier/reward.json"].kind == "grading"
+    assert files["steps/tests/verifier/reward.json"].phase == "tests"
+
+
+@pytest.mark.parametrize("trace", [CODEX_TRACE, CLAUDE_CODE_TRACE])
+async def test_rows_read_as_the_file_does(session, users, tmp_path, api_app, trace):
+    """Real ATIF comes back step for step, with the outline Task QA builds."""
+    trial, _job = await _local_trial(session, tmp_path, steps={"review": trace})
+    storage = api_app.state.services.storage
+    await save_trial_records(session, trial.trial_id, storage=storage)
+    record = await _current(session, trial.trial_id)
+    file = (await _files(session, record))["steps/review/agent/trajectory.json"]
+    document = json.loads(await _served(session, trial, storage, None, file.path))
+
+    steps = await recorded_steps(session, file, 0, len(document["steps"]) + 1)
+
+    assert file.step_count == len(document["steps"]) == len(steps)
+    assert file.details == {
+        key: document[key] for key in ("agent", "session_id", "final_metrics")
+    }
+    harness = trajectory_harness(document)
+    for index, (row, step) in enumerate(zip(steps, document["steps"], strict=True)):
+        assert row.body == step
+        expected = outline_row(index, step, harness)
+        expected.pop("index")
+        assert {key: getattr(row, key) for key in expected} == expected
+
+
+async def test_a_single_step_trajectory_is_a_row_too(session, users, tmp_path, api_app):
+    """A one-step trial and an empty one record as they read."""
+    one = tmp_path / "one.json"
+    one.write_text(
+        json.dumps(
+            {
+                "schema_version": "ATIF-v1.6",
+                "session_id": "s",
+                "agent": {"name": "codex", "version": "1"},
+                "steps": [{"step_id": 1, "source": "agent", "message": "done"}],
+                "final_metrics": {"total_steps": 1},
+            }
+        )
+    )
+    empty = tmp_path / "empty.json"
+    empty.write_text(json.dumps({"session_id": "s", "steps": []}))
+    trial, _job = await _local_trial(
+        session, tmp_path, steps={"one": one, "none": empty}
+    )
+    await save_trial_records(
+        session, trial.trial_id, storage=api_app.state.services.storage
+    )
+    files = await _files(session, await _current(session, trial.trial_id))
+    assert files["steps/one/agent/trajectory.json"].step_count == 1
+    assert files["steps/none/agent/trajectory.json"].step_count == 0
+
+
+async def test_raw_agent_output_and_binary_files_stay_files(
+    session, users, tmp_path, api_app
+):
+    """Nothing the plan leaves in storage is copied, even when it reads as text."""
+    trial, job = await _local_trial(session, tmp_path, steps={"review": CODEX_TRACE})
+    root = Path(job.output_dir) / TRIAL
+    (root / "steps" / "review" / "verifier" / "world.db").write_bytes(
+        b"SQLite format 3\x00" + bytes(64)
+    )
+    await session.commit()
+    await save_trial_records(
+        session, trial.trial_id, storage=api_app.state.services.storage
+    )
+    files = await _files(session, await _current(session, trial.trial_id))
+    assert f"steps/review/agent/{AGENT}.txt" not in files
+    assert f"agent/{AGENT}.txt" not in files
+    assert "steps/review/verifier/world.db" not in files
+    assert "config.json" not in files
+
+
+async def test_a_shipped_tree_records_like_a_local_one(
+    session, users, tmp_path, api_app
+):
+    """Every lane reads through one listing, so a bucket's trial is no special case."""
+    trial, _job, lane_outputs = await _stored_trial(session, tmp_path)
+    storage = api_app.state.services.storage
+
+    result = await save_trial_records(
+        session, trial.trial_id, storage=storage, lane_output_storage=lane_outputs
+    )
+
+    assert result is not None and result["state"] == "available"
+    files = await _files(session, await _current(session, trial.trial_id))
+    assert "harbor.log" in files
+    assert files["agent/trajectory.json"].step_count is not None
+    assert files["agent/trajectory.json"].size_bytes > 0
+
+
+async def test_a_secret_in_a_recorded_file_is_scrubbed(
+    session, users, tmp_path, api_app
+):
+    """Rows hold what a reader is served, never the file's raw bytes."""
+    trial, _job = await _local_trial(session, tmp_path)
+    await save_trial_records(
+        session, trial.trial_id, storage=api_app.state.services.storage
+    )
+    record = await _current(session, trial.trial_id)
+    text = await session.scalar(
+        sa.select(TrialRecordText.text).where(
+            TrialRecordText.record_id == record.record_id,
+            TrialRecordText.path == f"{TRIAL}/exception.txt",
+        )
+    )
+    assert text is not None and "leaked" in text
+    assert LEAKED not in text
+
+
+async def test_a_nul_in_a_real_run_cannot_lose_the_record(
+    session, users, tmp_path, api_app
+):
+    """Tool output can hold bytes Postgres refuses; the rest of the step survives."""
+    trace = tmp_path / "nul.json"
+    trace.write_text(
+        json.dumps(
+            {
+                "session_id": "s",
+                "steps": [
+                    {"step_id": 1, "source": "agent", "message": "a\x00b \ud83d end"}
+                ],
+            }
+        )
+    )
+    trial, job = await _local_trial(session, tmp_path, steps={"review": trace})
+    (Path(job.output_dir) / TRIAL / "trial.log").write_bytes(b"before\x00after\n")
+    await session.commit()
+    await save_trial_records(
+        session, trial.trial_id, storage=api_app.state.services.storage
+    )
+    record = await _current(session, trial.trial_id)
+    body = await session.scalar(
+        sa.select(TrialStep.body).where(TrialStep.record_id == record.record_id)
+    )
+    assert body["message"] == "a�b ? end"
+
+
+async def test_a_long_file_spans_chunks_and_reads_back_whole(
+    session, users, tmp_path, api_app
+):
+    """A window and a search cross chunk boundaries with no file held in the app."""
+    trial, job = await _local_trial(session, tmp_path)
+    log = "".join(f"line {number}\n" for number in range(40_000))
+    assert len(log) > TEXT_CHUNK_CHARS * 2
+    (Path(job.output_dir) / TRIAL / "trial.log").write_text(log)
+    await session.commit()
+    await save_trial_records(
+        session, trial.trial_id, storage=api_app.state.services.storage
+    )
+    record = await _current(session, trial.trial_id)
+    chunks = list(
+        await session.scalars(
+            sa.select(TrialRecordText.text)
+            .where(
+                TrialRecordText.record_id == record.record_id,
+                TrialRecordText.path == f"{TRIAL}/trial.log",
+            )
+            .order_by(TrialRecordText.position)
+        )
+    )
+    assert len(chunks) > 2
+    assert "".join(chunks) == log
+    file = (await _files(session, record))["trial.log"]
+
+    first = await recorded_window(session, file, {"offset": 10})
+    assert first["content"] == log[10:24010]
+    assert first["offset"] == 10
+    assert first["next_offset"] == 24010
+
+    needle = "line 39000\n"
+    found = await recorded_window(session, file, {"search": "LINE 39000\n"})
+    start = log.index(needle) - 1000
+    assert found["offset"] == start
+    assert found["content"] == log[start : start + 24000]
+
+    assert await recorded_window(session, file, {"search": "never there"}) == {
+        "matches": [],
+        "content": "",
+    }
+
+
+async def test_a_retry_changes_nothing_and_a_regrade_replaces_the_rows(
+    session, users, tmp_path, api_app
+):
+    """The record follows the same revision key as the metrics saved beside it."""
+    trial, _job = await _local_trial(session, tmp_path, steps={"review": CODEX_TRACE})
+    storage = api_app.state.services.storage
+    await save_trial_records(session, trial.trial_id, storage=storage)
+    first_id = (await _current(session, trial.trial_id)).record_id
+
+    assert await save_trial_records(session, trial.trial_id, storage=storage) == {
+        "state": "current"
+    }
+    assert (await _current(session, trial.trial_id)).record_id == first_id
+
+    current = await session.get(Trial, trial.trial_id, populate_existing=True)
+    assert current is not None
+    current.harbor_payload = {"verifier_result": {"reward": 1.0}}
+    await session.commit()
+    assert await trials_missing_records(session, stored_only=True) == [trial.trial_id]
+
+    await save_trial_records(session, trial.trial_id, storage=storage)
+
+    assert (await _current(session, trial.trial_id)).record_id != first_id
+    assert await session.get(TrialRecord, first_id) is None
+    left = await session.scalar(
+        sa.select(sa.func.count())
+        .select_from(TrialStep)
+        .where(TrialStep.record_id == first_id)
+    )
+    assert left == 0
+    assert await trials_missing_records(session, stored_only=True) == []
+
+
+async def test_rows_from_an_older_revision_are_not_read(
+    session, users, tmp_path, api_app
+):
+    """A regrade waits for the reconcile with the reader on the file, never old rows."""
+    trial, _job = await _local_trial(session, tmp_path, steps={"review": CODEX_TRACE})
+    await save_trial_records(
+        session, trial.trial_id, storage=api_app.state.services.storage
+    )
+    path = f"{TRIAL}/steps/review/agent/trajectory.json"
+    reader = Principal(user_id=RUNNER, role=Role.CONTRIBUTOR)
+    assert await recorded_file(session, reader, trial.trial_id, path) is not None
+
+    current = await session.get(Trial, trial.trial_id, populate_existing=True)
+    assert current is not None
+    current.harbor_payload = {"regraded": True}
+    await session.commit()
+
+    assert await recorded_file(session, reader, trial.trial_id, path) is None
+
+
+async def test_a_copy_that_stopped_part_way_is_never_read_and_is_retried(
+    session, users, tmp_path, api_app, monkeypatch
+):
+    """A failure leaves no readable rows and a mark the reconcile picks up."""
+    trial, _job = await _local_trial(session, tmp_path, steps={"review": CODEX_TRACE})
+    storage = api_app.state.services.storage
+    real = trial_records.open_run_file_download
+    opened: list[str] = []
+
+    def fails_on_the_second_file(resolved, path):
+        """Serve one file, then fail as a storage outage would."""
+        opened.append(path)
+        if len(opened) > 1:
+            raise OSError("bucket unavailable")
+        return real(resolved, path)
+
+    monkeypatch.setattr(
+        trial_records, "open_run_file_download", fails_on_the_second_file
+    )
+    with pytest.raises(OSError, match="bucket unavailable"):
+        await save_trial_records(session, trial.trial_id, storage=storage)
+
+    await session.rollback()
+    reader = Principal(user_id=RUNNER, role=Role.CONTRIBUTOR)
+    path = f"{TRIAL}/steps/review/agent/trajectory.json"
+    assert await recorded_file(session, reader, trial.trial_id, path) is None
+    assert await trials_missing_records(session, stored_only=True) == [trial.trial_id]
+
+    monkeypatch.setattr(trial_records, "open_run_file_download", real)
+    saved = await save_trial_records(session, trial.trial_id, storage=storage)
+    assert saved is not None and saved["state"] == "available"
+    assert await recorded_file(session, reader, trial.trial_id, path) is not None
+    rows = list(
+        await session.scalars(
+            sa.select(TrialRecord).where(TrialRecord.trial_id == trial.trial_id)
+        )
+    )
+    assert [row.complete for row in rows] == [True]
+
+
+async def test_a_malformed_trajectory_stays_a_file(session, users, tmp_path, api_app):
+    """A half-written trajectory leaves no partial steps, and the reader falls back."""
+    broken = tmp_path / "broken.json"
+    broken.write_text(
+        '{"session_id": "s", "steps": [{"step_id": 1, "source": "agent"}, {"step_id": 2'
+    )
+    trial, _job = await _local_trial(session, tmp_path, steps={"review": broken})
+    saved = await save_trial_records(
+        session, trial.trial_id, storage=api_app.state.services.storage
+    )
+    assert saved is not None and saved["state"] == "available"
+    record = await _current(session, trial.trial_id)
+    files = await _files(session, record)
+    assert "steps/review/agent/trajectory.json" not in files
+    assert "steps/review/verifier/reward.json" in files
+    steps = await session.scalar(
+        sa.select(sa.func.count())
+        .select_from(TrialStep)
+        .where(TrialStep.record_id == record.record_id)
+    )
+    assert steps == 0
+
+
+async def test_a_purge_mid_copy_ends_the_copy_and_keeps_no_rows(
+    session, users, tmp_path, api_app, monkeypatch
+):
+    """A purge that lands while a copy runs wins: the copy leaves nothing behind."""
+    trial, job = await _local_trial(session, tmp_path, steps={"review": CODEX_TRACE})
+    real_write = trial_records.write_batch
+    writes: list[bool] = []
+
+    async def purge_before_the_second_write(*args, **kwargs):
+        """Commit a purge between the copy's first and second batch."""
+        if writes:
+            await session.execute(
+                sa.update(JobSubmission)
+                .where(JobSubmission.job_id == job.job_id)
+                .values(purged_at=datetime.now(UTC))
+            )
+            await session.commit()
+        writes.append(True)
+        return await real_write(*args, **kwargs)
+
+    monkeypatch.setattr(trial_records, "write_batch", purge_before_the_second_write)
+
+    saved = await save_trial_records(
+        session, trial.trial_id, storage=api_app.state.services.storage
+    )
+
+    assert saved is None
+    left = await session.scalar(
+        sa.select(sa.func.count())
+        .select_from(TrialRecord)
+        .where(TrialRecord.trial_id == trial.trial_id)
+    )
+    assert left == 0
+
+
+async def test_a_stranger_reads_no_rows(session, users, tmp_path, api_app):
+    """Rows answer to the same rule as the files they came from."""
+    trial, _job = await _local_trial(session, tmp_path, steps={"review": CODEX_TRACE})
+    await save_trial_records(
+        session, trial.trial_id, storage=api_app.state.services.storage
+    )
+    path = f"{TRIAL}/steps/review/agent/trajectory.json"
+    owner = Principal(user_id=RUNNER, role=Role.CONTRIBUTOR)
+    stranger = Principal(user_id=STRANGER, role=Role.CONTRIBUTOR)
+    assert await recorded_file(session, owner, trial.trial_id, path) is not None
+    assert await recorded_file(session, stranger, trial.trial_id, path) is None
+
+
+async def test_deleting_a_trial_removes_its_records(session, users, tmp_path, api_app):
+    """The rows hang off the trial, so its delete takes every copy."""
+    trial, _job = await _local_trial(session, tmp_path, steps={"review": CODEX_TRACE})
+    await save_trial_records(
+        session, trial.trial_id, storage=api_app.state.services.storage
+    )
+    record_id = (await _current(session, trial.trial_id)).record_id
+    await session.execute(sa.delete(Trial).where(Trial.trial_id == trial.trial_id))
+    await session.commit()
+    for table in (TrialRecordFile, TrialStep, TrialRecordText):
+        left = await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(table)
+            .where(table.record_id == record_id)
+        )
+        assert left == 0
+
+
+async def test_the_backfill_chooses_by_task_and_skips_what_is_current(
+    session, users, tmp_path, api_app
+):
+    """A saved group's tasks choose the trials; a done trial is not listed again."""
+    trial, _job = await _local_trial(session, tmp_path)
+    assert trial.task_id is not None
+
+    assert await trials_missing_records(session, task_ids=[trial.task_id]) == [
+        trial.trial_id
+    ]
+    assert await trials_missing_records(session, task_ids=[uuid4()]) == []
+    assert await trials_missing_records(session, stored_only=True) == []
+
+    await save_trial_records(
+        session, trial.trial_id, storage=api_app.state.services.storage
+    )
+    assert await trials_missing_records(session, task_ids=[trial.task_id]) == []

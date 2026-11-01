@@ -41,6 +41,63 @@ async def test_a_failed_save_rolls_back_and_the_backfill_continues(monkeypatch, 
     assert str(ids[0]) in out.err
 
 
+async def test_the_records_backfill_copies_a_saved_groups_missing_trials(
+    monkeypatch, capsys
+):
+    """A saved group chooses the trials, and a failed copy is counted, not fatal."""
+    ids = [uuid4(), uuid4()]
+    task_ids = [uuid4()]
+    group = uuid4()
+
+    @asynccontextmanager
+    async def scope():
+        """A mocked session per trial, as session_scope opens one."""
+        yield AsyncMock()
+
+    tasks = AsyncMock(return_value=task_ids)
+    missing = AsyncMock(return_value=ids)
+    save = AsyncMock(side_effect=[RuntimeError("storage down"), {"state": "available"}])
+    monkeypatch.setattr(cli, "session_scope", scope)
+    monkeypatch.setattr(cli, "saved_group_tasks", tasks)
+    monkeypatch.setattr(cli, "trials_missing_records", missing)
+    monkeypatch.setattr(cli, "save_trial_records", save)
+    monkeypatch.setattr(cli, "build_object_storage", lambda settings: object())
+    monkeypatch.setattr(cli, "lane_output_storage_for", lambda settings, storage: None)
+    args = argparse.Namespace(
+        saved_group=[group], limit=None, concurrency=1, dry_run=False
+    )
+
+    assert await cli._run_trial_records_backfill(args) == 1
+
+    assert tasks.await_args.args[1] == [group]
+    assert missing.await_args.kwargs == {"task_ids": task_ids, "limit": None}
+    assert save.await_count == 2
+    out = capsys.readouterr()
+    assert "available            1" in out.out and "failed               1" in out.out
+
+
+async def test_the_records_backfill_dry_run_copies_nothing(monkeypatch, capsys):
+    """A dry run reports the count and opens no storage."""
+
+    @asynccontextmanager
+    async def scope():
+        """A mocked session."""
+        yield AsyncMock()
+
+    save = AsyncMock()
+    monkeypatch.setattr(cli, "session_scope", scope)
+    monkeypatch.setattr(
+        cli, "trials_missing_records", AsyncMock(return_value=[uuid4()])
+    )
+    monkeypatch.setattr(cli, "save_trial_records", save)
+    args = argparse.Namespace(saved_group=None, limit=5, concurrency=2, dry_run=True)
+
+    assert await cli._run_trial_records_backfill(args) == 0
+
+    save.assert_not_awaited()
+    assert "missing              1" in capsys.readouterr().out
+
+
 async def test_the_worker_refresh_re_reads_every_stale_trace_and_logs_failures(
     monkeypatch, caplog
 ):

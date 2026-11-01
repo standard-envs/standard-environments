@@ -226,10 +226,10 @@ def step_outline(
     """One row per step of a page, with no transcript text; `index` is its position."""
     harness = trajectory_harness(document)
     steps = document["steps"][offset : offset + limit]
-    return [_outline_row(i, step, harness) for i, step in enumerate(steps, offset)]
+    return [outline_row(i, step, harness) for i, step in enumerate(steps, offset)]
 
 
-def _outline_row(
+def outline_row(
     index: int, step: dict[str, Any], harness: str | None
 ) -> dict[str, Any]:
     """A step's tools, tokens and size; errors stay None if no result recorded them."""
@@ -688,9 +688,11 @@ async def refresh_metrics(
     original_storage: ObjectStorage | None = None,
     concurrency: int,
     report: Callable[[UUID, Exception], None],
+    saver: Callable[..., Awaitable[dict[str, Any] | None]] | None = None,
 ) -> Counter[str]:
-    """Save each trial's metrics in its own session, `concurrency` workers at a time;
-    a failure is rolled back, reported and counted, and the rest still save."""
+    """Save each trial with *saver* (its metrics by default) in its own session,
+    `concurrency` workers at a time; a failure is rolled back, reported and counted,
+    and the rest still save."""
     pending = iter(trial_ids)
     outcomes: Counter[str] = Counter()
 
@@ -700,7 +702,7 @@ async def refresh_metrics(
         try:
             async with scope() as session:
                 try:
-                    result = await save_trial_metrics(
+                    result = await (saver or save_trial_metrics)(
                         session,
                         trial_id,
                         storage=storage,
@@ -724,6 +726,22 @@ async def refresh_metrics(
     return outcomes
 
 
+def trial_scope(
+    sessions: async_sessionmaker[AsyncSession],
+) -> Callable[[], AbstractAsyncContextManager[AsyncSession]]:
+    """One session per trial that commits on success, as `session_scope` does; the
+    saver closes and commits it itself, so no `begin()` block wraps it."""
+
+    @asynccontextmanager
+    async def scope() -> AsyncIterator[AsyncSession]:
+        """Open the trial's session and commit what the saver left."""
+        async with sessions() as session:
+            yield session
+            await session.commit()
+
+    return scope
+
+
 async def refresh_stale_metrics(
     sessions: async_sessionmaker[AsyncSession],
     *,
@@ -739,17 +757,8 @@ async def refresh_stale_metrics(
     except Exception as exc:  # noqa: BLE001 -- the next worker start retries it
         logger.warning("trace metrics refresh unavailable type=%s", type(exc).__name__)
         return Counter()
-
-    @asynccontextmanager
-    async def scope() -> AsyncIterator[AsyncSession]:
-        """One session per trial that commits on success, as `session_scope` does;
-        the saver closes and commits it itself, so no `begin()` block wraps it."""
-        async with sessions() as session:
-            yield session
-            await session.commit()
-
     outcomes = await refresh_metrics(
-        scope,
+        trial_scope(sessions),
         trial_ids,
         storage=storage,
         lane_output_storage=lane_output_storage,

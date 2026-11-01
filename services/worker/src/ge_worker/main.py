@@ -239,6 +239,7 @@ async def serve(settings: WorkerSettings) -> None:
     from ge_api.services.display_preparation import run_display_preparation
     from ge_api.services.score_projection import project_queued
     from ge_api.services.trace_metrics import refresh_stale_metrics
+    from ge_api.services.trial_records import refresh_stale_records
 
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
@@ -316,6 +317,18 @@ async def serve(settings: WorkerSettings) -> None:
                 if "control" in queues
                 else None
             )
+            records_refresh = (
+                asyncio.create_task(
+                    refresh_stale_records(
+                        sessionmaker,
+                        storage=services.storage,
+                        lane_output_storage=service._lane_output_storage,
+                        original_storage=evidence,
+                    )
+                )
+                if "control" in queues
+                else None
+            )
 
             stopped = asyncio.create_task(stop.wait())
             failed = asyncio.create_task(fail_fast.wait())
@@ -345,6 +358,7 @@ async def serve(settings: WorkerSettings) -> None:
                 for label, pass_task in (
                     ("score projection of queued changes", score_leftovers),
                     ("trace metrics refresh", trace_refresh),
+                    ("trial records refresh", records_refresh),
                     ("runner image preparation", runner_images),
                     ("provider events", provider_events),
                 ):
