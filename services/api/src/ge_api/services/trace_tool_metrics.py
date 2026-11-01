@@ -2,6 +2,7 @@
 
 import re
 from collections import Counter
+from collections.abc import Mapping
 from typing import Any
 
 from ge_core.claude_code_projection import MISSING_RESULT_KEY
@@ -356,6 +357,9 @@ MCP_TOOL_NAMES: dict[str, re.Pattern[str]] = {
     "cline-cli": re.compile(r"(.+?)__"),
     "hermes": re.compile(r"mcp__(.+?)(?:__|$)"),
 }
+#: Per harness, the code-mode tool whose scripts alone name its MCP servers: a trace
+#: that never ran it names none, and its counts are call sites, not runs.
+CODE_MODE_MCP = {"codex": "exec"}
 #: A skill loaded by reading its file through the shell, as Codex does.
 SKILL_FILE = re.compile(r"(?<![\w.-])skills/(?:\.system/)?([\w.:@-]+)/SKILL\.md")
 #: Standard output sent to /dev/null (`>`, `1>`, `&>`), so nothing reaches the agent.
@@ -409,8 +413,11 @@ def reads_skill_file(line: str) -> bool:
     )
 
 
-def reports_mcp_servers(harness: str | None) -> bool:
-    """Whether this harness's MCP calls can be told apart from its own tools."""
+def reports_mcp_servers(harness: str | None, tools: Mapping[str, Any]) -> bool:
+    """Whether a trace that called these top-level *tools* tells this harness's MCP
+    calls apart from its own; for a code-mode harness, only a trace that ran it does."""
+    if (mode := CODE_MODE_MCP.get(harness or "")) is not None:
+        return mode in tools
     return (harness or "") in MCP_TOOL_NAMES or any(
         h == harness and kind == "mcp_servers"
         for (h, _), (kind, _) in IDENTITY_ARGUMENTS.items()

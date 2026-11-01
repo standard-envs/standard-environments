@@ -666,9 +666,10 @@ def test_mcp_servers_come_from_each_harnesss_tool_names_and_dispatcher():
     assert "a@example.com" not in str(agy)
     goose = _steps_trace("goose", _call("sheets_server__sheets", {}))
     assert goose["mcp_servers"] == {"sheets_server": 1}
-    # Codex names MCP tools `mcp__server__tool`, so a trace calling none counts zero.
+    # Codex names an MCP server only in its `exec` scripts, so a trace that never ran
+    # `exec` leaves its MCP measures unknown.
     codex = _steps_trace("codex", _call("exec_command", {"cmd": "ls"}))
-    assert _values(agent_name="codex", trace=codex)["mcp_calls"] == (0.0, True)
+    assert "mcp_servers_used" not in _values(agent_name="codex", trace=codex)
 
 
 def test_codex_mcp_calls_inside_code_mode_name_their_servers():
@@ -724,11 +725,44 @@ def test_codex_mcp_calls_inside_code_mode_name_their_servers():
         "codex_apps": 1,
     }
     values = _values(agent_name="codex", trace=codex)
-    assert values["mcp_calls"] == (6.0, True)
     assert values["mcp_servers_used"] == (4.0, True)
-    # Outside code mode Codex calls the same name top-level.
-    direct = _steps_trace("codex", _call("mcp__sheets_server__read", {}))
-    assert direct["mcp_servers"] == {"sheets_server": 1}
+    # Each count is a call site, and one inside `.map` runs once per item, so the call
+    # count stays unknown.
+    assert "mcp_calls" not in values
+
+
+def test_codex_mcp_measures_stay_unknown_outside_code_mode():
+    """An older Codex trace calls MCP tools top-level under bare names, as a 2026-10
+    trial's `clock__curr_time` did, so it names no server the registry can attribute."""
+    bare = _steps_trace(
+        "codex",
+        _call("list_mcp_resources", {}),
+        _call("clock__curr_time", {}),
+        _call("exec_command", {"cmd": "date"}),
+    )
+    values = _values(agent_name="codex", trace=bare)
+    assert "mcp_servers_used" not in values and "mcp_calls" not in values
+
+
+def test_codex_code_mode_mcp_calls_in_a_loop_leave_calls_unknown():
+    """A script that maps one MCP call over its files runs it once per file, so the one
+    call site it names is not a call count; the server it names is still known."""
+    looped = _steps_trace(
+        "codex",
+        _call(
+            "exec",
+            {
+                "input": "const files = ['/app/a.pdf', '/app/b.pdf', '/app/c.pdf'];"
+                " const r = await Promise.all(files.map((f) => tools."
+                'mcp__pdf_server__pdf({request:{action:"read_pages",file_path:f}})));'
+                " text(JSON.stringify(r));"
+            },
+        ),
+    )
+    assert looped["mcp_servers"] == {"pdf_server": 1}
+    values = _values(agent_name="codex", trace=looped)
+    assert values["mcp_servers_used"] == (1.0, True)
+    assert "mcp_calls" not in values
 
 
 def test_tool_errors_come_from_each_harnesss_result_flag():

@@ -1313,8 +1313,13 @@ to drop. Each one's source is a data row, so the next harness is a row:
 MCP tool names are matched on the same unpacked calls as tool mix (`_entries`), so the
 `tools.mcp__server__tool(...)` calls Codex makes inside an `exec` script count. Before
 `EXTRACTOR_VERSION` 7 (2026-11-01) only top-level names were read, so every Codex trial
-stored no MCP calls (trial 43437e1f made 6 calls across 4 servers and stored none).
-No other argument text is kept. OpenCode MCP calls stay unattributed: OpenCode joins
+stored no MCP servers (trial 43437e1f called 4 servers from its scripts and stored none).
+Codex has a `CODE_MODE_MCP` row: its MCP servers are known only for a trace that ran
+`exec`, since an older Codex trace calls MCP tools top-level under bare names (a sampled
+2026-10 trial's `clock__curr_time`) that name no server. Its `mcp_calls` stays unknown
+even then: a script's counts are call sites, and 74 of 200 sampled scripts that call an
+MCP tool also loop (`files.map(...)` runs one call site once per file). Its
+`mcp_servers_used` is reported. No other argument text is kept. OpenCode MCP calls stay unattributed: OpenCode joins
 server and tool with a single `_`.
 In a sample of 8 prod traces per harness, Codex recorded no tool failure (all 4,899
 calls had status `completed`), Grok Build had no per-turn tokens or timestamps, and no
