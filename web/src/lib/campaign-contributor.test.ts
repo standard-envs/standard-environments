@@ -19,4 +19,10 @@ describe("a contributor's mark", () => {
     expect(contributorInitials("  ")).toBe("?");
     expect(contributorInitials(null)).toBe("?");
   });
+
+  it("takes whole characters from a name that starts outside the basic plane", () => {
+    expect(contributorInitials("😀 Sam")).toBe("😀S");
+    expect(contributorInitials("𠮷田 太郎")).toBe("𠮷太");
+    expect(contributorInitials("😀😎")).toBe("😀😎");
+  });
 });
