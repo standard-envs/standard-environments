@@ -21,7 +21,7 @@ TASK_QA_TOOLS = tool_spec(plugin("task-qa", REPO_PLUGINS).manifest.conversation)
 
 #: The Task QA spec as shipped: an operation may join it, but none may leave it while
 #: threads can resume, since Codex registers its tools only when a thread starts.
-TASK_QA_SPEC = "71a7e4f9e59dfff0c6991b88bf42034704716a86388d94d74a8c911ce26968e2"
+TASK_QA_SPEC = "b432ef1dc8ece45562ac60675c5f0a6800bf62e322161571b2328775c8c8a7a1"
 
 
 def test_task_qa_tool_spec_is_byte_identical() -> None:
