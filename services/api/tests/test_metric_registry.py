@@ -666,9 +666,69 @@ def test_mcp_servers_come_from_each_harnesss_tool_names_and_dispatcher():
     assert "a@example.com" not in str(agy)
     goose = _steps_trace("goose", _call("sheets_server__sheets", {}))
     assert goose["mcp_servers"] == {"sheets_server": 1}
-    # Codex names no MCP server in its tool names, so its MCP calls stay unknown.
+    # Codex names MCP tools `mcp__server__tool`, so a trace calling none counts zero.
     codex = _steps_trace("codex", _call("exec_command", {"cmd": "ls"}))
-    assert "mcp_calls" not in _values(agent_name="codex", trace=codex)
+    assert _values(agent_name="codex", trace=codex)["mcp_calls"] == (0.0, True)
+
+
+def test_codex_mcp_calls_inside_code_mode_name_their_servers():
+    """Codex calls MCP tools from `exec` scripts as `tools.mcp__server__tool(...)`;
+    trial 43437e1f (2026-11-01) made 6 such calls across 4 servers, none top-level."""
+    codex = _steps_trace(
+        "codex",
+        _call(
+            "exec",
+            {
+                "input": "const a = await Promise.all([tools.mcp__pdf_server__pdf("
+                '{request:{action:"read_pages",file_path:p,pages:[1,2]}}),'
+                "tools.mcp__code_execution_server__code_exec({request:{code:"
+                "\"python -c 'print(1)'\"}})]);"
+                " for (const x of a) text(JSON.stringify(x));"
+            },
+        ),
+        _call(
+            "exec",
+            {
+                "input": "const r=await tools.mcp__code_execution_server__code_exec("
+                "{request:{code:\"python - <<'PY'\\nprint(2)\\nPY\"}}); text(r);"
+            },
+        ),
+        _call(
+            "exec",
+            {
+                "input": "const t = await tools."
+                "mcp__filesystem_server__get_directory_tree("
+                '{request:{path:"/app"}}); text(JSON.stringify(t));'
+            },
+        ),
+        _call(
+            "exec",
+            {
+                "input": "const d = await tools.mcp__codex_apps__remote_desktop_"
+                'commander_list_directory({path:"/app"}); text(JSON.stringify(d));'
+            },
+        ),
+        _call(
+            "exec",
+            {
+                "input": "const p = await tools.mcp__pdf_server__pdf({request:"
+                '{action:"read_pages",file_path:"/app/a.pdf",pages:[3]}}); text(p);'
+            },
+        ),
+        _call("exec", {"input": 'await tools.apply_patch("*** Begin Patch");'}),
+    )
+    assert codex["mcp_servers"] == {
+        "pdf_server": 2,
+        "code_execution_server": 2,
+        "filesystem_server": 1,
+        "codex_apps": 1,
+    }
+    values = _values(agent_name="codex", trace=codex)
+    assert values["mcp_calls"] == (6.0, True)
+    assert values["mcp_servers_used"] == (4.0, True)
+    # Outside code mode Codex calls the same name top-level.
+    direct = _steps_trace("codex", _call("mcp__sheets_server__read", {}))
+    assert direct["mcp_servers"] == {"sheets_server": 1}
 
 
 def test_tool_errors_come_from_each_harnesss_result_flag():

@@ -1,0 +1,7 @@
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/mcp-calls-in-code-tools"
+  at: "2026-11-01T18:09:45Z"
+  kind: reread
+  status: pass
+  method: "Re-read the trace projection section (skills and mcp_servers, the unattributed-MCP paragraph) against trace_tool_metrics.invocations, _entries and MCP_TOOL_NAMES and trace_metrics.EXTRACTOR_VERSION; the rest of the runbook was not re-read."
+  details: "Codex joins MCP_TOOL_NAMES; MCP names are matched on unpacked code-mode calls; EXTRACTOR_VERSION 7 re-projects stored traces."

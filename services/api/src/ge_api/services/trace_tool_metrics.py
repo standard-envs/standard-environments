@@ -346,9 +346,11 @@ IDENTITY_ARGUMENTS: dict[tuple[str, str], tuple[str, str]] = {
     ("grok-build", "use_tool"): ("mcp_servers", "tool_name"),
     ("hermes", "tool_call"): ("mcp_servers", "name"),
 }
-#: Per harness, how a direct MCP tool's name carries its server.
+#: Per harness, how an MCP tool's name carries its server, called top-level or from
+#: a code-mode script (Codex's `tools.mcp__server__tool(...)` inside `exec`).
 MCP_TOOL_NAMES: dict[str, re.Pattern[str]] = {
     "claude-code": re.compile(r"mcp__(.+?)(?:__|$)"),
+    "codex": re.compile(r"mcp__(.+?)(?:__|$)"),
     "goose": re.compile(r"(.+?)__"),
     "grok-build": re.compile(r"(.+?)__"),
     "cline-cli": re.compile(r"(.+?)__"),
@@ -426,20 +428,25 @@ def invocations(
         raw_args = call.get("arguments")
         args = raw_args if isinstance(raw_args, dict) else {}
         row = IDENTITY_ARGUMENTS.get((harness or "", name))
-        if row is not None:
-            value = args.get(row[1])
-            if not isinstance(value, str) or not value:
+        if row is None:
+            continue
+        value = args.get(row[1])
+        if not isinstance(value, str) or not value:
+            continue
+        # A dispatched tool name (Grok's use_tool) carries its server as a
+        # direct MCP name would; one that does not is the harness's own tool.
+        if row[0] == "mcp_servers" and pattern is not None:
+            if not (named := pattern.match(value)):
                 continue
-            # A dispatched tool name (Grok's use_tool) carries its server as a
-            # direct MCP name would; one that does not is the harness's own tool.
-            if row[0] == "mcp_servers" and pattern is not None:
-                if not (named := pattern.match(value)):
-                    continue
-                value = named[1]
-            count_key(found[row[0]], label_key(value))
-        elif pattern is not None and (match := pattern.match(name)):
+            value = named[1]
+        count_key(found[row[0]], label_key(value))
+    for tool, line in _entries(calls):
+        if (
+            pattern is not None
+            and (harness or "", tool) not in IDENTITY_ARGUMENTS
+            and (match := pattern.match(tool))
+        ):
             count_key(found["mcp_servers"], label_key(match[1]))
-    for _tool, line in _entries(calls):
         if line is None or not reads_skill_file(line):
             continue
         seen: set[str] = set()
