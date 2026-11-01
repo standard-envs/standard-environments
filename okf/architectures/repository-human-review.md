@@ -201,7 +201,9 @@ Only the worker prepares, so the API process never reads a run's retained output
 review. Job finish triggers preparation after its execution transaction, and one
 housekeeping sweep repairs pending work every minute in bounded batches ordered by each
 pair's last attempt. The sweep takes only tasks with a job that finished after their
-`review_prepared_at`, or whose newest round has `artifacts_pending`; a running job is
+`review_prepared_at`, a slot whose automatic retry decision the retry sweep settled
+after it (`automatic_retry_evaluated_at`, with no new finish), or a newest round with
+`artifacts_pending`; a running job is
 never polled, and a worker takes only its own deployment's runs. One scope's task is
 prepared once per pass, as the first selected submitter who still has Edit access, with
 that submitter's own role; when every selected submitter is refused, the scope's other

@@ -193,3 +193,10 @@
   status: pass
   method: "Review round 8 (2026-11-01): read the presentations-and-decisions paragraph against human_review_reads.export_human_review and read_human_review (optional collection_id passed to human_review_access._collection, which keeps the _rounds_in(scope) and task filters), routers/human_reviews.reveal_review (collection_id query parameter) and web human-review-reader.tsx (export passes review.collectionId). Rest of the note not re-read."
   details: "Export names the round the reader holds, so an earlier round's decision still exports."
+- note: "okf/architectures/repository-human-review.md"
+  by: "claude/fix-review-across-run-groups"
+  at: "2026-11-01T20:30:58Z"
+  kind: reread
+  status: pass
+  method: "Review round 9 (2026-11-01): read the readiness paragraph's sweep sentence against ge_worker.human_reviews.prepare_reviews (sweep mode now also selects a task whose RunGroupAttemptExecution.automatic_retry_evaluated_at is after review_prepared_at, for this deployment's jobs). Rest of the note not re-read."
+  details: "The sweep also takes a task whose retry decision the retry sweep settled."

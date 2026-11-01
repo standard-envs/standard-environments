@@ -10,7 +10,12 @@ from uuid import UUID
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from ge_api.db.tables import JobSubmission, RunGroup, RunGroupTask
+from ge_api.db.tables import (
+    JobSubmission,
+    RunGroup,
+    RunGroupAttemptExecution,
+    RunGroupTask,
+)
 from ge_api.db.tables.custom_benchmarks import CustomBenchmark
 from ge_api.db.tables.human_reviews import HumanReviewCollection
 from ge_api.human_review_schemas import HumanReviewRead
@@ -54,16 +59,23 @@ async def prepare_reviews(
         JobSubmission.job_id == membership.c.job_id,
         JobSubmission.deployment == deployment,
     )
-    finished = deployed
+    finished: sa.ColumnElement[bool] = deployed
     if job_id is None:
-        # Repair only tasks a job finished on since their last committed preparation;
-        # running jobs wait for their own finish event.
-        finished = deployed.where(
-            JobSubmission.finished_at
-            > sa.func.coalesce(
-                RunGroupTask.review_prepared_at,
-                sa.literal_column("'-infinity'::timestamptz"),
-            )
+        # Repair only tasks a job finished on, or whose retry decision the retry sweep
+        # settled, since their last committed preparation; running jobs wait.
+        since = sa.func.coalesce(
+            RunGroupTask.review_prepared_at,
+            sa.literal_column("'-infinity'::timestamptz"),
+        )
+        finished = sa.or_(
+            deployed.where(JobSubmission.finished_at > since),
+            sa.exists().where(
+                RunGroupAttemptExecution.group_id == RunGroupTask.group_id,
+                RunGroupAttemptExecution.task_id == RunGroupTask.task_id,
+                RunGroupAttemptExecution.automatic_retry_evaluated_at > since,
+                JobSubmission.job_id == RunGroupAttemptExecution.job_id,
+                JobSubmission.deployment == deployment,
+            ),
         )
     publishing = sa.and_(
         deployed,

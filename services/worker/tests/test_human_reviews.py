@@ -432,6 +432,54 @@ async def test_repair_rotates_past_a_full_batch_of_revoked_edit_grants(
     )
 
 
+async def test_a_retry_decision_the_sweep_settles_is_prepared_again(
+    session, users, monkeypatch
+):
+    """A failed run's slot settles when the retry sweep decides against a replacement,
+    with no new finish; the repair takes that task again."""
+    group, task, original = await _group(
+        session, age=10, states=[(POLICY, "insufficient_eligible_outputs")]
+    )
+    session.add_all(
+        [
+            RunGroupTarget(group_id=group.group_id, ordinal=0, harness="nop"),
+            RunGroupSampleOrdinal(
+                group_id=group.group_id, sample_ordinal=0, n_attempts=1
+            ),
+        ]
+    )
+    await session.flush()
+    slot = RunGroupAttemptSlot(
+        slot_id=uuid4(),
+        group_id=group.group_id,
+        task_id=task.task_id,
+        target_ordinal=0,
+        sample_ordinal=0,
+    )
+    session.add(slot)
+    await session.flush()
+    session.add(
+        RunGroupAttemptExecution(
+            slot_id=slot.slot_id,
+            attempt_number=0,
+            group_id=group.group_id,
+            task_id=task.task_id,
+            job_id=original.job_id,
+            automatic_retry_decision="retry_count_exhausted",
+            automatic_retry_evaluated_at=datetime.now(UTC),
+        )
+    )
+    await session.commit()
+    prepare = AsyncMock(return_value=SimpleNamespace(state="ready"))
+    monkeypatch.setattr(human_reviews, "prepare_human_review", prepare)
+    await human_reviews.prepare_reviews(
+        _sessions(session), object(), object(), deployment="reviews"
+    )
+    assert [call.args[2:4] for call in prepare.await_args_list] == [
+        (group.group_id, task.task_id)
+    ]
+
+
 async def test_finish_survives_review_selection_failure(monkeypatch, caplog):
     """Unavailable optional review queries cannot turn a finished run into failure."""
     job_id = uuid4()
