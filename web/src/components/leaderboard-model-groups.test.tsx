@@ -160,6 +160,19 @@ it("reopens a collapsed panel when a refresh reports the saved tasks unavailable
   expect(screen.getByRole("button", { name: /Manage model groups/ })).toHaveAttribute("aria-expanded", "true");
 });
 
+it("reopens a collapsed panel with no group when its saved tasks become unavailable", /** Treat newly lost tasks as a new reason to show the panel even when it already defaulted open. */ async () => {
+  modelUrl(); let unavailable = false;
+  const { client } = mount(/** Report a saved task selection with no group, then its tasks unavailable. */ (url) => url.includes("/settings") ? settings(unavailable ? { version: "v2", groups: [], unavailable: true } : { groups: [] }) : page({ items: [], total: 0 }));
+  const toggle = await screen.findByRole("button", { name: /Manage model groups/ });
+  expect(toggle).toHaveAttribute("aria-expanded", "true");
+  fireEvent.click(toggle);
+  expect(toggle).toHaveAttribute("aria-expanded", "false");
+  unavailable = true;
+  await act(/** Deliver the owner-scoped settings refresh. */ async () => { await client.invalidateQueries({ queryKey: modelGroupKey("custom", "owner", ID, "custom") }); });
+  expect(await screen.findByText(/includes unavailable tasks/)).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: /Manage model groups/ })).toHaveAttribute("aria-expanded", "true");
+});
+
 it("starts each dataset audience's panel from its own default", /** Keep a panel choice made on one audience from hiding another audience's setup. */ async () => {
   modelUrl();
   mount(/** Return an empty personal setup and a public setup with one group. */ (url) => url.includes("/settings") ? (url.includes("kind=public") ? settings() : settings({ groups: [], task_ids: [] })) : page(), "dataset");

@@ -18,13 +18,14 @@ function harnessSummary(group: ModelGroup): string {
  *  only while no group exists or the saved tasks are unavailable and need replacing. */
 export function ModelGroupManager({ settings, writable, editorOpen, children, onCreate, onEditTasks, onEditGroup, onDuplicate }: Props) {
   const panelId = useId();
-  const needsSetup = settings.groups.length === 0 || settings.unavailable;
-  // A click overrides only the default it was made against; a new default (tasks lost, first group saved) wins.
-  const [chosen, setChosen] = useState<{ open: boolean; over: boolean }>();
-  const open = editorOpen || (chosen?.over === needsSetup ? chosen.open : needsSetup);
+  const empty = settings.groups.length === 0;
+  // A click holds only while both reasons for the default are unchanged; a first group saved or tasks lost resets it.
+  const reason = `${empty}:${settings.unavailable}`;
+  const [chosen, setChosen] = useState<{ open: boolean; over: string }>();
+  const open = editorOpen || (chosen?.over === reason ? chosen.open : empty || settings.unavailable);
   const taskCount = isNewModelGroupSettings(settings) ? settings.tasks.length : settings.task_ids.length;
   return <div className="space-y-3">
-    <button type="button" aria-expanded={open} aria-controls={panelId} disabled={editorOpen} onClick={/** Show or hide the management panel. */ () => setChosen({ open: !open, over: needsSetup })} className={`${SECONDARY} gap-2`}>
+    <button type="button" aria-expanded={open} aria-controls={panelId} disabled={editorOpen} onClick={/** Show or hide the management panel. */ () => setChosen({ open: !open, over: reason })} className={`${SECONDARY} gap-2`}>
       <span aria-hidden className={`inline-block text-[10px] transition-transform ${open ? "rotate-90" : ""}`}>▶</span>
       Manage model groups
       <span className="rounded-full bg-accent-dim px-1.5 font-mono text-[11px] text-accent">{settings.groups.length}</span>
