@@ -50,6 +50,7 @@ const campaignWireSchema = z.object({
   publish_error: z.string().nullable(),
   created_at: timeSchema,
   updated_at: timeSchema,
+  fired_at: timeSchema.nullable().optional().default(null),
   completed_at: timeSchema.nullable(),
   ended_at: timeSchema.nullable(),
   published_at: timeSchema.nullable(),
@@ -146,6 +147,8 @@ export interface Campaign {
   readonly publishError: string | null;
   readonly createdAt: number;
   readonly updatedAt: number;
+  /** When the last pledge filled it; null while it fills, and for one ended before it did. */
+  readonly firedAt: number | null;
   readonly completedAt: number | null;
   readonly endedAt: number | null;
   readonly publishedAt: number | null;
@@ -256,6 +259,7 @@ function campaignFromWire(wire: z.infer<typeof campaignWireSchema>): Campaign {
     publishError: wire.publish_error,
     createdAt: wire.created_at,
     updatedAt: wire.updated_at,
+    firedAt: wire.fired_at,
     completedAt: wire.completed_at,
     endedAt: wire.ended_at,
     publishedAt: wire.published_at,

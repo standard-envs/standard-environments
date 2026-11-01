@@ -8,6 +8,7 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
+import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 from test_job_submission import FakeRunner, make_service
@@ -34,6 +35,7 @@ from ge_core.models.task import TaskProvenance, TaskVisibility
 from ge_core.ports.runner import RunStatus
 from ge_worker.run_group_concurrency import run_group_concurrency_for_tick
 from ge_worker.settings import WorkerSettings
+from ge_worker.store import claim_readiness_conditions
 from ge_worker.studio_admission import StudioTickAdmission
 from ge_worker.testing import (
     drive,
@@ -261,13 +263,15 @@ async def test_a_running_trial_blocks_a_pending_one_at_the_cap(session, users) -
     assert admission.reservations == {}
 
 
-async def _share_campaign(session: AsyncSession, *group_ids: UUID) -> None:
+async def _share_campaign(
+    session: AsyncSession, *group_ids: UUID, status: str = "open"
+) -> UUID:
     """Put run groups in one campaign, as the pieces of a long range are."""
     first = await session.get(RunGroup, group_ids[0])
     campaign = Campaign(
         dataset_id=first.dataset_id,
         started_by=first.submitted_by,
-        status="open",
+        status=status,
         setup={},
         harness="nop",
         harness_version="1.0.0",
@@ -281,6 +285,43 @@ async def _share_campaign(session: AsyncSession, *group_ids: UUID) -> None:
         group = await session.get(RunGroup, group_id)
         group.campaign_id = campaign.campaign_id
     await session.flush()
+    return campaign.campaign_id
+
+
+async def _ready_job_ids(session: AsyncSession) -> set[UUID]:
+    """The rows admission may claim now, read through the one shared readiness rule."""
+    return set(
+        await session.scalars(
+            sa.select(JobSubmission.job_id).where(
+                *claim_readiness_conditions(datetime.now(UTC))
+            )
+        )
+    )
+
+
+@pytest.mark.parametrize("max_concurrency", [None, 1])
+async def test_a_filling_campaign_holds_its_pledged_jobs(
+    session, users, max_concurrency
+) -> None:
+    """A pledge waits at admission, capped or not, until its campaign fires."""
+    group_id, (job,) = await _seed_capped_group(
+        session,
+        submitted_by=users["contributor"],
+        max_concurrency=max_concurrency,
+        count=1,
+    )
+    campaign_id = await _share_campaign(session, group_id, status="filling")
+
+    assert job.job_id not in await _ready_job_ids(session)
+    assert (await run_group_concurrency_for_tick(session)).reservations == {}
+
+    await session.execute(
+        sa.update(Campaign)
+        .where(Campaign.campaign_id == campaign_id)
+        .values(status="open")
+    )
+
+    assert job.job_id in await _ready_job_ids(session)
 
 
 async def test_one_persons_campaign_pieces_share_one_cap(session, users) -> None:

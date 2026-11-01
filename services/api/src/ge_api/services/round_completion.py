@@ -713,7 +713,7 @@ async def _tasks_in_campaigns(
     dataset_id: UUID,
     configuration: DatasetLeaderboardProgressConfigurationRead,
 ) -> set[UUID]:
-    """Tasks a starting or open campaign of this round holds, so nobody pays for one
+    """Tasks a starting or live campaign of this round holds, so nobody pays for one
     twice: by its digest once a task scored, and by its setup before that."""
     rows = await session.execute(
         sa.select(
@@ -728,7 +728,7 @@ async def _tasks_in_campaigns(
         .join(Campaign, Campaign.campaign_id == CampaignTask.campaign_id)
         .where(
             Campaign.dataset_id == dataset_id,
-            Campaign.status.in_(("starting", "open")),
+            Campaign.status.in_(("starting", "filling", "open")),
             CampaignTask.state.in_(("claimed", "running")),
         )
     )

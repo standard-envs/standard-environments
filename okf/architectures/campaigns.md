@@ -1,7 +1,7 @@
 ---
 type: architecture
 title: "Campaigns: a public benchmark run by a team"
-description: "How signed-in users split one public benchmark across their own credentials, how the board follows the runs with no polling, and how a finished campaign reaches the leaderboard."
+description: "How signed-in users pledge one public benchmark across their own credentials, how a full campaign fires every pledge at once, how the board follows the runs with no polling, and how a finished campaign reaches the leaderboard."
 resource: "services/api/src/ge_api/services/campaigns.py"
 status: draft
 tags: [architecture, campaigns, benchmarks, leaderboard, zero]
@@ -19,9 +19,11 @@ covers:
   - "services/api/src/ge_api/routers/campaigns.py"
   - "services/api/src/ge_api/db/tables/campaigns.py"
   - "services/api/migrations/versions/20261101_campaigns.py"
+  - "services/api/migrations/versions/20261101_campaign_filling.py"
   - "web/src/data/campaigns-client.ts"
   - "web/src/data/campaigns-hooks.ts"
   - "web/src/lib/campaign-copy.ts"
+  - "web/src/lib/campaign-contributor.ts"
   - "web/src/lib/campaign-range.ts"
   - "web/src/lib/campaign-standing.ts"
   - "web/src/lib/campaign-target.ts"
@@ -32,24 +34,28 @@ covers:
   - "web/src/components/campaign-board/task-grid.tsx"
   - "web/src/components/campaign-board/standings.tsx"
   - "web/src/components/campaign-board/team-panel.tsx"
+  - "web/src/components/campaign-board/campaign-setup.tsx"
+  - "web/src/components/campaign-board/running-now.tsx"
+  - "web/src/components/campaign-board/scoreboard.tsx"
 ---
 
 # Campaigns: a public benchmark run by a team
 
-A campaign lets several signed-in users finish one public benchmark on one setup, each running a range of its tasks on their own API key or sign-in. It exists to share the cost and finish quickly, in the open: anyone signed in can watch every task. A finished campaign becomes a row on the benchmark's leaderboard and Analyze board.
+A campaign lets several signed-in users finish one public benchmark on one setup, each pledging a range of its tasks on their own API key or sign-in. Nothing runs until every task is pledged; then every pledge launches at once. It exists to share the cost and finish quickly, in the open: anyone signed in can watch every task. A finished campaign becomes a row on the benchmark's leaderboard and Analyze board.
 
 ## Rules
 
 Each rule holds on every lane.
 
-- **Who.** Any signed-in user can start a campaign on a public benchmark, or join an open one with a range of any size. Custom and private benchmarks cannot have one.
-- **One at a time.** A benchmark has one open campaign per harness version and model. A duplicate start lands on the open campaign and says which picked fields differ, reasoning effort included.
+- **Who.** Any signed-in user can start a campaign on a public benchmark, or join a live one with a range of any size. Custom and private benchmarks cannot have one. Every campaign is visible to every signed-in user, and to no one signed out.
+- **Filling first.** A campaign starts `filling`. A start or join is a pledge: its run group launches as any join does, credential checks and the setup lock included, but its jobs wait at admission and nothing runs. The commit that pledges the last open task sets `open` and `fired_at`, and every pledge then starts at once on its owner's credential, spend limit and concurrency. A start over every task fires as it starts. A filling campaign has no deadline. A fired campaign never fills again: a task that comes back reopens, and a join on it launches straight away.
+- **One at a time.** A benchmark has one live (filling or open) campaign per harness version and model. A duplicate start lands on the open campaign and says which picked fields differ, reasoning effort included.
 - **Locked at start.** The model, harness, harness version, task versions, reasoning effort, attempts, harness options, judge and lane are what the first launch resolved. A continuation set on a start made through the API is locked too, and a join sends it back. While a campaign can still publish, a counted regrade of a trial its task still rests on keeps the judge and lane, read from what would run, so an inherited one counts too. A returned task rests on no trial, so nothing locks that regrade. A counted regrade grades the latest task version like any other, so a task's score can rest on a version newer than the one it ran on. A grade added beside it replaces nothing, so it stays open, and an ended campaign has no result to hold, so its trials regrade freely. Only the credential, spend limit, concurrency and automatic retries differ per person, and retries stay out of the round digest.
 - **Own credential.** A campaign runs on an API key or a sign-in. Platform funding, self-hosted models, a private skill overlay and a task draft are refused, as is a harness with no versioned release.
 - **A named judge.** A self-hosted judge and a CLI judge with no named model are refused, because their trials carry no evaluation record and no task of them could finish. Every judge picker asks for a model, on every lane, so the launch form never offers a CLI's default.
 - **Claims.** A start and a join both open on the next 10 open tasks, and the person can pick any range. A range claims every open task inside it, in benchmark order, and skips taken ones. A join sends the range it was given and the count its form showed, and claims at most that many, so tasks given back just before the click cannot raise how many it takes. The cap is a count, not a spend limit, so which tasks it takes, and what they cost, can shift with the board. A retry keeps that count, because it replays its claimed pieces. A range over 500 tasks launches in pieces, and a claim that loses rows to an overlapping join claims the next open ones, so a short piece means the range has nothing left. The worker adds up one person's capped run groups in a campaign and checks each group's own cap against that total (`run_group_concurrency.py`), so a cap holds across a long range. A later join with a different cap uses the cap chosen for it, and an uncapped join stays outside the total. A claim has no time limit: a task stays with its contributor until it scores, ends with no score and no retry left, or is given back. It is then open again, with its return count and failure kind on the board. A scored zero is finished.
 - **Team, not rivals.** Contributors are never ranked against each other. The team is ranked against the benchmark's other run groups.
-- **Ending.** An admin can end any campaign. The starter can end it while they are its only contributor. An ended campaign never publishes, and its scored trials stay public.
+- **Ending.** An admin can end any campaign. While it fills, the starter can cancel it whoever has pledged, since nothing has run. After it fires, the starter can end it only while they are its only contributor. An ended campaign never publishes, and its scored trials stay public; one cancelled while it filled has no `fired_at` and ran nothing.
 
 ## What a campaign shows that other pages hide
 
@@ -57,23 +63,27 @@ These are stated here under OKF rule 3.
 
 - **Names.** The board shows each contributor's display name beside their tasks, to every signed-in user, and never an email. A trial page and a trial read still hide `submitted_by`. Start and join forms state this before a launch.
 - **Running jobs.** A job a readable board links to (`campaign_job`, a `campaign_tasks.job_id`) opens to every signed-in user on `GET /jobs/{id}` and on its live trial stream, so a teammate can watch a running task. Its `/jobs/{id}/logs` stay with the owner, and an `owner_only` job stays private.
-- **Provisional numbers.** The score and position are marked provisional until the campaign completes. The position counts only run groups that cover every task the team has finished. Any other run group with at least two shared tasks shows a difference and a shared-task count, with no position. A run group sharing one task is left out.
+- **Provisional numbers.** The headline is the benchmark score: the mean reward over the campaign's finished tasks. It and the position are marked provisional until the campaign completes. The position counts only run groups that cover every task the team has finished. Any other run group with at least two shared tasks shows a difference and a shared-task count, with no position. A run group sharing one task is left out.
 
 ## Model
 
 A contribution is an ordinary run group, launched through the same `submit_group` as any other, with `run_groups.campaign_id` set by the server. Credential checks, spend limits, retries and cancel apply to it unchanged.
 
-`campaigns` holds the locked `setup` and the counts a card shows. `campaign_tasks` holds one row per task someone has claimed, which is both the claim and the board's tile; a task nobody has claimed has no row and is open. `contributor_ref` hashes the campaign and the user, so a board tells contributors apart without carrying a user id.
+`campaigns` holds the locked `setup`, the counts a card shows and `fired_at`. The migration that added `filling` set `fired_at` to `created_at` for every earlier campaign, since each launched its first range as it started. `campaign_tasks` holds one row per task someone has claimed, which is both the claim and the board's tile; a task nobody has claimed has no row and is open. `contributor_ref` hashes the campaign and the user, so a board tells contributors apart without carrying a user id.
 
 A start or join claims its range and commits, launches, then binds the tasks to the new group and recounts in one commit (`_claim_launch_bind`). Losing a claim costs no launch, and a launch that fails gives its claims back. One launch takes 500 tasks at most, so the browser sends a longer range in pieces, each with its own idempotency key, and reports how far it got if one is refused.
 
 ## Event chain
 
-No new topic or per-task timer exists. `score_projection.drain` already wakes on every landed trial; after its loop `follow_queued_jobs` moves the affected tiles and `recount_campaigns` updates the counts, in savepoints, so a job outside any campaign pays one query.
+No new topic or per-task timer exists. While a campaign fills, `claim_readiness_conditions` (worker `store.py`) leaves its jobs unclaimed, so no admission pass reserves anything for them. Their image preparation still runs, so they start warm. `recount_campaigns` fires a filling campaign whose tasks are all held and marks that commit for a dispatcher wake (`wake_dispatcher_on_commit`), since no job row changes in it. `score_projection.drain` already wakes on every landed trial; after its loop `follow_queued_jobs` moves the affected tiles and `recount_campaigns` updates the counts, in savepoints, so a job outside any campaign pays one query.
 
-`reconcile_campaigns` runs as the `campaign-reconcile` sweep every five minutes, across all campaigns. It repairs tiles a drain missed, frees claims a crashed launch left unbound after 15 minutes, and publishes completed campaigns. Publishing adds the campaign's harness and model to the benchmark's system-maintained Community group (`publish_campaign_group`), then marks its boards for rebuild; a failure is stored in `publish_error` and shown on the board.
+`reconcile_campaigns` runs as the `campaign-reconcile` sweep every five minutes, across all campaigns. It recounts filling and open campaigns, so a full campaign that a crash left filling fires there. It also repairs tiles a drain missed, frees claims a crashed launch left unbound after 15 minutes, and publishes completed campaigns. Publishing adds the campaign's harness and model to the benchmark's system-maintained Community group (`publish_campaign_group`), then marks its boards for rebuild; a failure is stored in `publish_error` and shown on the board.
 
 ## Reads
+
+- **List.** The Campaigns tab is the landing page: tiles in Filling, Running and History (complete and ended, newest finish first), each naming its model, harness and reasoning. A filling tile shows how many tasks are pledged and how many remain.
+- **What is tested.** A board opens on a band naming the benchmark, model, harness and reasoning, which reads "default" when none was locked. While it fills, the board shows pledge progress in place of the score.
+- **Who is up.** Running now groups the running tiles by contributor, each linking to its live run. Each contributor has one colour, derived from `contributor_ref` so no user id reaches the browser. That colour outlines their pledged tiles, fills their running ones, and marks their finished ones beside the score colour.
 
 `campaign_readable()` in `services/visibility.py` is the one read rule for REST, Zero, a join and the running-job grant: a campaign past `starting` whose benchmark's members are all still public.
 
@@ -84,6 +94,6 @@ No new topic or per-task timer exists. `score_projection.drain` already wakes on
 
 ## Joining
 
-The launcher takes a `campaign` prop. On a join it seeds its card from `setup`, hides what the setup owns, and leaves the credential, spend limit and concurrency. A snapshot stores option values as `str(value)`, so `lockedTarget` gives each back the kind its launch option declares. The server compares what the launch resolved and refuses a mismatch, so the form is a convenience, not the lock.
+The launcher takes a `campaign` prop; while the campaign fills its action reads "Pledge tasks" and its notice says nothing runs until every task is pledged. On a join it seeds its card from `setup`, hides what the setup owns, and leaves the credential, spend limit and concurrency. A snapshot stores option values as `str(value)`, so `lockedTarget` gives each back the kind its launch option declares. The server compares what the launch resolved and refuses a mismatch, so the form is a convenience, not the lock.
 
 "Give back" cancels the viewer's groups: started tasks finish and count, and the rest return to open.

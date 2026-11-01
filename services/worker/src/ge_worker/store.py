@@ -28,10 +28,12 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
+    Campaign,
     GcpZoneStockout,
     JobCredential,
     JobEnv,
     JobSubmission,
+    RunGroup,
     RunGroupAttemptCurrentExecution,
     RunGroupAttemptExecution,
     RunGroupAttemptSlot,
@@ -61,6 +63,16 @@ def runner_policy_selector() -> Any:
     )
 
 
+def _pledged_to_a_filling_campaign() -> sa.Exists:
+    """Whether a row's run group pledged it to a campaign that has not filled yet."""
+    return sa.exists().where(
+        RunGroupAttemptExecution.job_id == JobSubmission.job_id,
+        RunGroup.group_id == RunGroupAttemptExecution.group_id,
+        Campaign.campaign_id == RunGroup.campaign_id,
+        Campaign.status == "filling",
+    )
+
+
 def claim_readiness_conditions(
     now: datetime,
     deployment: str | None = None,
@@ -77,6 +89,8 @@ def claim_readiness_conditions(
         # Only a row whose workflow is waiting for capacity may be admitted.
         JobSubmission.workflow_run_id.is_not(None),
         JobSubmission.wait_reason.in_(ADMISSIBLE_WAIT_REASONS),
+        # A pledge waits here, prepared, until its campaign's last task is pledged.
+        ~_pledged_to_a_filling_campaign(),
         sa.or_(
             JobSubmission.environment.not_in(RUNNER_IMAGE_LANES),
             sa.and_(

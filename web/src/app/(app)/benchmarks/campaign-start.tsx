@@ -12,7 +12,7 @@ import { campaignKeys } from "@/data/campaigns-hooks";
 import type { DatasetSummary } from "@/data/dataset-client";
 import { datasetSource, type SubmitRunGroupInput } from "@/data/run-groups-client";
 import { prettyBenchmarkName } from "@/lib/benchmark-name";
-import { PUBLIC_NAME_NOTE } from "@/lib/campaign-copy";
+import { PLEDGE_NOTE, PUBLIC_NAME_NOTE } from "@/lib/campaign-copy";
 import { FIRST_RANGE, nextOpenRange, type CampaignRange } from "@/lib/campaign-range";
 
 import { BenchmarkRunLauncher } from "../runs/benchmark-run-launcher";
@@ -131,7 +131,8 @@ export function CampaignStart({
               setup: null,
               action: "Start campaign",
               intent: `start:${datasetId}:${range.first}-${range.last}`,
-              notice: PUBLIC_NAME_NOTE,
+              notice:
+                range.first === 1 && range.last === taskTotal ? PUBLIC_NAME_NOTE : `${PLEDGE_NOTE} ${PUBLIC_NAME_NOTE}`,
               submit,
             }}
           />

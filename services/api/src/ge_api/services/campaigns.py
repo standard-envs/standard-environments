@@ -67,6 +67,9 @@ from ge_core.ports.identity import Principal
 #: Starts one run group for a campaign; the router binds the launch's dependencies.
 Launch = Callable[[RunGroupSubmitRequest, UUID], Awaitable[RunGroupRead]]
 
+#: A campaign still taking tasks: pledges held while it fills, launches once it runs.
+LIVE_STATUSES = ("filling", "open")
+
 #: Every judge selector a launch can carry, read from the accepted selector shapes.
 _JUDGE_SELECTORS = frozenset(
     name
@@ -316,7 +319,7 @@ async def _hold_open(session: AsyncSession, join: _Join) -> None:
         .where(Campaign.campaign_id == join.campaign_id)
         .with_for_update(read=True, key_share=True)
     )
-    if status not in ("starting", "open"):
+    if status not in ("starting", *LIVE_STATUSES):
         raise CampaignRefused(f"this campaign is {status}")
 
 
@@ -561,7 +564,7 @@ async def _reserve(
                     Campaign.harness_version == version,
                     Campaign.provider == provider,
                     Campaign.model == model,
-                    Campaign.status.in_(("starting", "open")),
+                    Campaign.status.in_(("starting", *LIVE_STATUSES)),
                 )
             )
         ).one_or_none()
@@ -583,7 +586,7 @@ async def start_campaign(
     harness_versions_enabled: bool,
     launch: Launch,
 ) -> CampaignJoinRead:
-    """Create the campaign and launch the starter's range as one action: the setup is
+    """Create the campaign and pledge the starter's range as one action: the setup is
     locked from what resolved, and a refused launch leaves no campaign behind."""
     harness, target = _launch_target(body.run)
     await _refuse_unsupported(session, principal, body.run, target)
@@ -630,12 +633,13 @@ async def start_campaign(
             sa.update(Campaign)
             .where(Campaign.campaign_id == campaign_id)
             .values(
-                status="open",
+                status="filling",
                 setup=setup,
                 reasoning_effort=setup["reasoning_effort"],
                 updated_at=datetime.now(UTC),
             )
         )
+        await recount_campaigns(session, {campaign_id})
         await session.commit()
     except Exception:
         await session.rollback()
@@ -655,8 +659,8 @@ async def join_campaign(
     *,
     launch: Launch,
 ) -> CampaignJoinRead:
-    """Claim what is open in a range and launch it on the caller's credential, refusing
-    anything that would not fill the same round."""
+    """Claim what is open in a range and launch it on the caller's credential, held
+    while the campaign fills; anything that would not fill the same round is refused."""
     campaign = await session.scalar(
         sa.select(Campaign).where(
             Campaign.campaign_id == campaign_id, campaign_readable()
@@ -680,7 +684,7 @@ async def join_campaign(
     )
     if (replayed := await _replay(session, join, principal)) is not None:
         return replayed
-    if campaign.status != "open":
+    if campaign.status not in LIVE_STATUSES:
         raise CampaignRefused(f"this campaign is {campaign.status}")
     harness, target = _launch_target(body.run)
     await _refuse_unsupported(session, principal, body.run, target)
@@ -702,19 +706,19 @@ async def join_campaign(
 async def end_campaign(
     session: AsyncSession, principal: Principal, campaign_id: UUID
 ) -> None:
-    """End an open campaign for an admin, or its starter while nobody else has joined;
-    waiting tasks stop through group cancel and running ones finish as public trials."""
+    """End a live campaign for an admin, or the starter while filling or alone in it;
+    waiting tasks stop by group cancel; running ones finish as public trials."""
     campaign = await session.scalar(
         sa.select(Campaign).where(Campaign.campaign_id == campaign_id).with_for_update()
     )
     if campaign is None:
         raise CampaignNotFound(f"no campaign {campaign_id}")
-    if not principal.is_admin and not await _alone_in(session, campaign, principal):
+    if not await _may_end(session, campaign, principal):
         raise RunGroupForbidden(
-            "only an admin, or the starter while they are its only contributor, "
-            "can end a campaign"
+            "only an admin, or the starter while it fills or while they are its only "
+            "contributor, can end a campaign"
         )
-    if campaign.status != "open":
+    if campaign.status not in LIVE_STATUSES:
         raise CampaignRefused(f"this campaign is {campaign.status}")
     now = datetime.now(UTC)
     campaign.status = "ended"
@@ -728,6 +732,17 @@ async def end_campaign(
     )
     for group in groups:
         await request_group_cancel(session, group)
+
+
+async def _may_end(
+    session: AsyncSession, campaign: Campaign, principal: Principal
+) -> bool:
+    """An admin always; the starter while nothing has run, or while nobody joined."""
+    if principal.is_admin:
+        return True
+    if campaign.status == "filling":
+        return campaign.started_by == principal.user_id
+    return await _alone_in(session, campaign, principal)
 
 
 async def _alone_in(
@@ -777,7 +792,7 @@ def _read(
 async def list_campaigns(
     session: AsyncSession, *, limit: int, offset: int
 ) -> Page[CampaignRead]:
-    """Live campaigns, then finished ones, newest first in each."""
+    """Filling campaigns, then running ones, then history, newest first in each."""
     listed = campaign_readable()
     total = await session.scalar(
         sa.select(sa.func.count()).select_from(Campaign).where(listed)
@@ -787,8 +802,14 @@ async def list_campaigns(
         .join(Dataset, Dataset.dataset_id == Campaign.dataset_id)
         .where(listed)
         .order_by(
-            sa.case((Campaign.status == "open", 0), else_=1),
-            Campaign.created_at.desc(),
+            sa.case(
+                (Campaign.status == "filling", 0),
+                (Campaign.status == "open", 1),
+                else_=2,
+            ),
+            sa.func.coalesce(
+                Campaign.completed_at, Campaign.ended_at, Campaign.created_at
+            ).desc(),
             Campaign.campaign_id,
         )
         .limit(limit)
@@ -823,12 +844,11 @@ async def read_campaign(
             RunGroup.submitted_by == principal.user_id,
         )
     )
-    alone = campaign.status == "open" and await _alone_in(session, campaign, principal)
+    live = campaign.status in LIVE_STATUSES
     return _read(campaign, benchmark, org, viewer=principal).model_copy(
         update={
             "viewer_group_ids": list(groups),
-            "viewer_can_end": campaign.status == "open"
-            and (principal.is_admin or alone),
+            "viewer_can_end": live and await _may_end(session, campaign, principal),
         }
     )
 

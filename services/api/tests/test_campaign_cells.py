@@ -59,11 +59,21 @@ async def _cells(session, campaign_id) -> list[CampaignTask]:
 
 
 async def _campaign(client, session, fake_catalogs, *, tasks=2, attempts=1, total=6):
-    """A started campaign, and its group's jobs in benchmark order."""
+    """A running campaign, and its group's jobs in benchmark order; one with tasks
+    left to pledge is fired as if its other tasks had since come back."""
     dataset_id, run = await _bench(client, session, fake_catalogs, count=total)
     started = await _start(
         client, dataset_id, {**run, "n_attempts": attempts}, last=tasks - 1
     )
+    await session.execute(
+        sa.update(Campaign)
+        .where(
+            Campaign.campaign_id == UUID(started["campaign_id"]),
+            Campaign.status == "filling",
+        )
+        .values(status="open", fired_at=sa.func.now())
+    )
+    await session.commit()
     cells = await _cells(session, started["campaign_id"])
     jobs = [await session.get(JobSubmission, cell.job_id) for cell in cells]
     return started, jobs

@@ -151,7 +151,7 @@ async def _cells(session, campaign_id) -> list[CampaignTask]:
 async def test_start_launches_the_range_and_locks_what_resolved(
     client, session, users, fake_catalogs
 ) -> None:
-    """The campaign opens with the frozen version, and each claim points at its job."""
+    """The campaign fills with the frozen version, and each claim points at its job."""
     dataset_id, run = await _bench(client, session, fake_catalogs)
 
     started = await _start(client, dataset_id, run)
@@ -160,7 +160,7 @@ async def test_start_launches_the_range_and_locks_what_resolved(
     campaign_id = UUID(started["campaign_id"])
     group_id = UUID(started["group_id"])
     campaign = await session.get(Campaign, campaign_id)
-    assert campaign.status == "open"
+    assert (campaign.status, campaign.fired_at) == ("filling", None)
     assert campaign.task_total == 6
     assert (campaign.harness, campaign.provider, campaign.model) == (
         "codex",
@@ -1125,13 +1125,13 @@ async def test_the_sole_starter_can_end_a_campaign(
 async def test_nobody_but_an_admin_ends_a_campaign_someone_else_joined(
     client, session, users, fake_catalogs
 ) -> None:
-    """AE6: the starter, the joiner and any other user are refused; an admin is not."""
+    """AE6: once it runs, the starter, the joiner and any other user are refused."""
     dataset_id, run = await _bench(client, session, fake_catalogs)
     started = await _start(client, dataset_id, run)
     other = await _other_run(client, session, run)
     url = f"/campaigns/{started['campaign_id']}"
     joined = await client.post(
-        f"{url}/joins", json=_range(other, 2, 3, "join"), headers=as_user(OTHER)
+        f"{url}/joins", json=_range(other, 2, 5, "join"), headers=as_user(OTHER)
     )
     assert joined.status_code == 202, joined.text
 
@@ -1153,7 +1153,7 @@ async def test_a_join_that_finished_still_blocks_the_starter(
     other = await _other_run(client, session, run)
     url = f"/campaigns/{started['campaign_id']}"
     joined = await client.post(
-        f"{url}/joins", json=_range(other, 2, 3, "join"), headers=as_user(OTHER)
+        f"{url}/joins", json=_range(other, 2, 5, "join"), headers=as_user(OTHER)
     )
     assert joined.status_code == 202, joined.text
     await session.execute(
@@ -1360,3 +1360,165 @@ async def test_a_job_outside_a_campaign_stays_with_its_owner(
 
     assert read.status_code == 404
     assert not (await _may_read_job_stream(session, stranger, plain, None, "t"))[0]
+
+
+async def _campaign_row(session, started: dict) -> Campaign:
+    """The stored campaign, read fresh."""
+    session.expire_all()
+    return await session.get(Campaign, UUID(started["campaign_id"]))
+
+
+async def test_the_pledge_that_fills_the_benchmark_fires_the_campaign(
+    client, session, users, fake_catalogs
+) -> None:
+    """Pledges wait while the campaign fills; the one taking the last task fires it."""
+    dataset_id, run = await _bench(client, session, fake_catalogs)
+    started = await _start(client, dataset_id, run)
+    other = await _other_run(client, session, run)
+    url = f"/campaigns/{started['campaign_id']}/joins"
+
+    partial = await client.post(
+        url, json=_range(other, 2, 3, "part"), headers=as_user(OTHER)
+    )
+
+    assert partial.status_code == 202, partial.text
+    campaign = await _campaign_row(session, started)
+    assert (campaign.status, campaign.fired_at) == ("filling", None)
+
+    last = await client.post(
+        url, json=_range(other, 4, 5, "last"), headers=as_user(OTHER)
+    )
+
+    assert last.status_code == 202, last.text
+    campaign = await _campaign_row(session, started)
+    assert campaign.status == "open"
+    assert campaign.fired_at is not None
+    assert campaign.claimed_count == campaign.task_total == 6
+
+
+async def test_a_start_that_takes_every_task_fires_at_once(
+    client, session, users, fake_catalogs
+) -> None:
+    """Nothing is left to pledge, so the starter's range runs as it starts."""
+    dataset_id, run = await _bench(client, session, fake_catalogs, count=2)
+
+    started = await _start(client, dataset_id, run, first=0, last=1)
+
+    campaign = await _campaign_row(session, started)
+    assert campaign.status == "open"
+    assert campaign.fired_at is not None
+
+
+async def test_a_fired_campaign_never_goes_back_to_filling(
+    client, session, users, fake_catalogs
+) -> None:
+    """A task that comes back after the fire is joined and launched at once."""
+    dataset_id, run = await _bench(client, session, fake_catalogs, count=2)
+    started = await _start(client, dataset_id, run, first=0, last=1)
+    fired_at = (await _campaign_row(session, started)).fired_at
+    await session.execute(
+        sa.update(CampaignTask)
+        .where(
+            CampaignTask.campaign_id == UUID(started["campaign_id"]),
+            CampaignTask.ordinal == 1,
+        )
+        .values(
+            state="open",
+            contributor_user_id=None,
+            contributor_ref=None,
+            contributor_label=None,
+            group_id=None,
+            job_id=None,
+        )
+    )
+    await session.commit()
+
+    joined = await client.post(
+        f"/campaigns/{started['campaign_id']}/joins",
+        json=_range(await _other_run(client, session, run), 1, 1, "back"),
+        headers=as_user(OTHER),
+    )
+
+    assert joined.status_code == 202, joined.text
+    campaign = await _campaign_row(session, started)
+    assert (campaign.status, campaign.fired_at) == ("open", fired_at)
+
+
+async def test_the_starter_cancels_a_filling_campaign_others_pledged_to(
+    client, session, users, fake_catalogs
+) -> None:
+    """Nothing has run while it fills, so the starter may call it off for everyone."""
+    dataset_id, run = await _bench(client, session, fake_catalogs)
+    started = await _start(client, dataset_id, run)
+    url = f"/campaigns/{started['campaign_id']}"
+    joined = await client.post(
+        f"{url}/joins",
+        json=_range(await _other_run(client, session, run), 2, 3, "join"),
+        headers=as_user(OTHER),
+    )
+    assert joined.status_code == 202, joined.text
+    read = await client.get(url, headers=as_user(USER))
+    assert read.json()["viewer_can_end"] is True
+    by_joiner = await client.post(f"{url}/end", headers=as_user(OTHER))
+    assert by_joiner.status_code == 403, by_joiner.text
+
+    ended = await client.post(f"{url}/end", headers=as_user(USER))
+
+    assert ended.status_code == 204, ended.text
+    campaign = await _campaign_row(session, started)
+    assert (campaign.status, campaign.fired_at) == ("ended", None)
+    groups = await session.scalars(
+        sa.select(RunGroup.cancel_requested_at).where(
+            RunGroup.campaign_id == campaign.campaign_id
+        )
+    )
+    assert all(at is not None for at in groups)
+
+
+async def test_the_list_shows_filling_then_running_then_history(
+    client, session, users, fake_catalogs
+) -> None:
+    """The landing list puts what still needs pledges first, and history last."""
+    dataset_id, run = await _bench(client, session, fake_catalogs)
+    running = await _start(client, dataset_id, run)
+    filling = await client.post(
+        "/campaigns",
+        json=_range(
+            {**run, "harness_versions": {"codex": "0.155.0"}},
+            2,
+            3,
+            "second",
+            dataset_id=dataset_id,
+        ),
+        headers=as_user(USER),
+    )
+    assert filling.status_code == 202, filling.text
+    await session.execute(
+        sa.update(Campaign)
+        .where(Campaign.campaign_id == UUID(running["campaign_id"]))
+        .values(status="open", fired_at=sa.func.now())
+    )
+    finished = Campaign(
+        dataset_id=dataset_id,
+        started_by=USER,
+        status="complete",
+        setup={},
+        harness="codex",
+        harness_version="0.154.0",
+        provider="openai",
+        model="gpt-5.4-mini",
+        task_total=6,
+        fired_at=sa.func.now(),
+        completed_at=sa.func.now(),
+    )
+    session.add(finished)
+    await session.commit()
+
+    listed = await client.get("/campaigns", headers=as_user(OTHER))
+
+    assert listed.status_code == 200, listed.text
+    assert [row["campaign_id"] for row in listed.json()["items"]] == [
+        filling.json()["campaign_id"],
+        running["campaign_id"],
+        str(finished.campaign_id),
+    ]

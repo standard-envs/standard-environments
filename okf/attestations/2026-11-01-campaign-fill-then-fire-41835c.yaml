@@ -1,0 +1,35 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/campaign-fill-then-fire"
+  at: "2026-11-01T16:23:36Z"
+  kind: reread
+  status: pass
+  method: "Read the Rules, Model, Event chain, Reads and Joining sections of campaigns.md, the Campaign contributions section of run-submission.md and the run-group concurrency paragraph of worker-loop.md against services/campaigns.py (start writes filling, LIVE_STATUSES, _may_end, list order), campaign_cells.recount_campaigns (fire and wake), campaign_reconcile, round_completion._tasks_in_campaigns, worker store.claim_readiness_conditions and the 20261101_campaign_filling migration; test_campaigns_api, test_campaign_cells, test_campaign_reconcile, test_campaign_tables and the worker admission suites pass. The rest of each note was not re-read."
+  details: "Campaign filling (2026-11-01): a campaign starts filling, pledged jobs wait at admission until the last pledge fires it, the starter may cancel a filling campaign, the list orders filling, running, history, and the board names benchmark, model, harness and reasoning, shows who is running what, and calls its headline the benchmark score."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/campaign-fill-then-fire"
+  at: "2026-11-01T16:23:36Z"
+  kind: reread
+  status: pass
+  method: "Read the Rules, Model, Event chain, Reads and Joining sections of campaigns.md, the Campaign contributions section of run-submission.md and the run-group concurrency paragraph of worker-loop.md against services/campaigns.py (start writes filling, LIVE_STATUSES, _may_end, list order), campaign_cells.recount_campaigns (fire and wake), campaign_reconcile, round_completion._tasks_in_campaigns, worker store.claim_readiness_conditions and the 20261101_campaign_filling migration; test_campaigns_api, test_campaign_cells, test_campaign_reconcile, test_campaign_tables and the worker admission suites pass. The rest of each note was not re-read."
+  details: "Campaign filling (2026-11-01): a campaign starts filling, pledged jobs wait at admission until the last pledge fires it, the starter may cancel a filling campaign, the list orders filling, running, history, and the board names benchmark, model, harness and reasoning, shows who is running what, and calls its headline the benchmark score."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/campaign-fill-then-fire"
+  at: "2026-11-01T16:23:36Z"
+  kind: reread
+  status: pass
+  method: "Read the Rules, Model, Event chain, Reads and Joining sections of campaigns.md, the Campaign contributions section of run-submission.md and the run-group concurrency paragraph of worker-loop.md against services/campaigns.py (start writes filling, LIVE_STATUSES, _may_end, list order), campaign_cells.recount_campaigns (fire and wake), campaign_reconcile, round_completion._tasks_in_campaigns, worker store.claim_readiness_conditions and the 20261101_campaign_filling migration; test_campaigns_api, test_campaign_cells, test_campaign_reconcile, test_campaign_tables and the worker admission suites pass. The rest of each note was not re-read."
+  details: "Campaign filling (2026-11-01): a campaign starts filling, pledged jobs wait at admission until the last pledge fires it, the starter may cancel a filling campaign, the list orders filling, running, history, and the board names benchmark, model, harness and reasoning, shows who is running what, and calls its headline the benchmark score."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/campaign-fill-then-fire"
+  at: "2026-11-01T16:23:37Z"
+  kind: reread
+  status: pass
+  method: "Read the campaign paragraphs of both notes against services/zero/src/schema.ts, the regenerated services/zero/publication.json and the ZeroCampaign type in web/src/lib/zero-reads.tsx; test_zero_publication passes. The rest of each note was not re-read."
+  details: "Campaign filling (2026-11-01): the campaigns table also publishes fired_at, and the Zero campaign row carries firedAt."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/campaign-fill-then-fire"
+  at: "2026-11-01T16:23:37Z"
+  kind: reread
+  status: pass
+  method: "Read the campaign paragraphs of both notes against services/zero/src/schema.ts, the regenerated services/zero/publication.json and the ZeroCampaign type in web/src/lib/zero-reads.tsx; test_zero_publication passes. The rest of each note was not re-read."
+  details: "Campaign filling (2026-11-01): the campaigns table also publishes fired_at, and the Zero campaign row carries firedAt."

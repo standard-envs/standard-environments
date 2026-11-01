@@ -52,6 +52,11 @@ def set_dispatcher_waker(waker: Callable[[], Awaitable[None]] | None) -> None:
     _waker = waker
 
 
+def wake_dispatcher_on_commit(session: Session) -> None:
+    """Ask for a dispatcher pass after this commit, for a change no job row shows."""
+    session.info[_WAKE_KEY] = True
+
+
 @event.listens_for(Session, "after_flush")
 def _note_job_changes(session: Session, _context: Any) -> None:
     from ge_api.db.tables import JobSubmission

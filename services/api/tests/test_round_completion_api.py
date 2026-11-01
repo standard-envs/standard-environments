@@ -1862,7 +1862,7 @@ async def test_a_task_a_matching_campaign_holds_is_not_planned(
     assert "campaign" in preview.json()["detail"]
 
 
-@pytest.mark.parametrize("status", ["open", "starting"])
+@pytest.mark.parametrize("status", ["open", "filling", "starting"])
 async def test_a_campaign_with_no_score_yet_matches_on_its_setup(
     client, session, users, fake_catalogs, status
 ) -> None:

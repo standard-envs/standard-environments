@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
@@ -21,6 +22,7 @@ from test_campaign_cells import (
 from test_campaigns_api import _bench, _start
 from test_round_completion_api import ROUND_DIGEST
 
+from ge_api.db import session as db_session
 from ge_api.db.tables import (
     Campaign,
     CampaignTask,
@@ -259,6 +261,35 @@ async def test_an_abandoned_start_is_deleted_and_a_recent_one_left(
         sa.select(Campaign.model).where(Campaign.status == "starting")
     )
     assert list(left) == ["alive"]
+
+
+async def test_a_full_campaign_the_join_missed_fires_and_wakes_dispatch(
+    client, session, users, fake_catalogs, monkeypatch
+) -> None:
+    """A crash between the last pledge and its fire costs one sweep's wait."""
+    dataset_id, run = await _bench(client, session, fake_catalogs, count=2)
+    started = await _start(client, dataset_id, run, first=0, last=1)
+    await session.execute(
+        sa.update(Campaign)
+        .where(Campaign.campaign_id == UUID(started["campaign_id"]))
+        .values(status="filling", fired_at=None)
+    )
+    await session.commit()
+    wakes: list[bool] = []
+
+    async def wake() -> None:
+        """Record the dispatcher pass the commit asks for."""
+        wakes.append(True)
+
+    monkeypatch.setattr(db_session, "_waker", wake)
+
+    await reconcile_campaigns(session)
+    await asyncio.sleep(0)
+
+    campaign = await _fresh_campaign(session, started)
+    assert campaign.status == "open"
+    assert campaign.fired_at is not None
+    assert wakes == [True]
 
 
 async def test_a_missed_completion_is_caught(

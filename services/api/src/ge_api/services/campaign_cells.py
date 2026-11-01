@@ -14,6 +14,7 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.base import uuid_array
+from ge_api.db.session import wake_dispatcher_on_commit
 from ge_api.db.tables import (
     Campaign,
     CampaignTask,
@@ -269,8 +270,8 @@ async def follow_jobs(session: AsyncSession, job_ids: Collection[UUID]) -> set[U
 async def recount_campaigns(
     session: AsyncSession, campaign_ids: Collection[UUID]
 ) -> None:
-    """Recount *campaign_ids* in one statement, record the first scored digest and
-    complete a campaign with no task left; a racing miss is the sweep's to repair."""
+    """Recount *campaign_ids*: keep the first scored digest, fire a full filling
+    campaign, complete one with no task left; a racing miss is the sweep's to repair."""
     ids = uuid_array(campaign_ids)
     finished = CampaignTask.state == "finished"
     tally = (
@@ -298,13 +299,16 @@ async def recount_campaigns(
     # reopens a cell. The approved plan keeps it that way, and publishing only adds the
     # model to a group that reads live trials, so the lost score still shows there.
     done = sa.and_(Campaign.status == "open", tally.c.finished >= Campaign.task_total)
+    held = tally.c.finished + tally.c.running + tally.c.claimed
+    fire = sa.and_(Campaign.status == "filling", held >= Campaign.task_total)
     now = datetime.now(UTC)
-    await session.execute(
+    fired = await session.scalars(
         sa.update(Campaign)
         .where(
             Campaign.campaign_id == tally.c.campaign_id,
             sa.or_(
                 done,
+                fire,
                 Campaign.finished_count != tally.c.finished,
                 Campaign.running_count != tally.c.running,
                 Campaign.claimed_count != tally.c.claimed,
@@ -320,12 +324,17 @@ async def recount_campaigns(
             contributor_count=tally.c.team,
             score_so_far=tally.c.score,
             config_digest=sa.func.coalesce(Campaign.config_digest, first_digest),
-            status=sa.case((done, "complete"), else_=Campaign.status),
+            status=sa.case((done, "complete"), (fire, "open"), else_=Campaign.status),
             completed_at=sa.case((done, now), else_=Campaign.completed_at),
+            fired_at=sa.case((fire, now), else_=Campaign.fired_at),
             updated_at=now,
         )
+        .returning(Campaign.fired_at == now)
         .execution_options(synchronize_session=False)
     )
+    # The held jobs wait on admission, so the commit that fires asks for a pass.
+    if any(fired):
+        wake_dispatcher_on_commit(session.sync_session)
 
 
 async def follow_queued_jobs(session: AsyncSession, job_ids: Collection[UUID]) -> None:
