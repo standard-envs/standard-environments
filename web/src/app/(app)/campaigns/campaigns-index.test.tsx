@@ -139,6 +139,7 @@ describe("Campaigns tab", () => {
 
     const history = await screen.findByRole("region", { name: "History" });
     expect(within(history).getByText("Cancelled before it filled; nothing ran.")).toBeInTheDocument();
+    expect(within(history).queryByText(/Benchmark score/)).not.toBeInTheDocument();
   });
 
   it("moves a card when its replica row changes, with no second read", async () => {

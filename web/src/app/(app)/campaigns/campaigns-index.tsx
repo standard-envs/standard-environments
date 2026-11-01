@@ -51,6 +51,8 @@ function CampaignTile({ campaign }: { campaign: Campaign }) {
   const name = prettyBenchmarkName({ name: campaign.benchmark, org: campaign.benchmarkOrg });
   const pledged = finishedCount + runningCount + claimedCount;
   const filling = status === "filling";
+  // One cancelled while it filled ran nothing, so it has no progress or score to show.
+  const neverRan = status === "ended" && campaign.firedAt === null;
   const open = Math.max(0, taskTotal - pledged);
   const score = scoreSoFar === null ? "—" : scoreSoFar.toFixed(2);
   return (
@@ -64,44 +66,48 @@ function CampaignTile({ campaign }: { campaign: Campaign }) {
       <div className="mt-3">
         <CampaignSetupFields campaign={campaign} compact />
       </div>
-      <div
-        role="img"
-        aria-label={filling ? `${pledged} of ${taskTotal} pledged` : `${finishedCount} finished, ${runningCount} running, ${claimedCount} waiting, ${open} open`}
-        className="mt-4 flex h-2 overflow-hidden rounded-full bg-elev"
-      >
-        {filling ? (
-          <Segment count={pledged} total={taskTotal} className="bg-warn" />
-        ) : (
-          <>
-            <Segment count={finishedCount} total={taskTotal} className="bg-ok" />
-            <Segment count={runningCount} total={taskTotal} className="bg-accent" />
-            <Segment count={claimedCount} total={taskTotal} className="bg-border" />
-          </>
-        )}
-      </div>
-      <dl className="mt-3 flex flex-wrap gap-x-5 gap-y-1 font-mono text-[11px] text-muted">
-        {filling ? (
-          <>
-            <Figure label="Pledged" value={`${pledged} of ${taskTotal}`} />
-            <Figure label="Remaining" value={String(open)} />
-          </>
-        ) : (
-          <>
-            <Figure label="Finished" value={`${finishedCount} of ${taskTotal}`} />
-            <Figure
-              label={
-                status === "open" || runningCount > 0
-                  ? "Benchmark score so far"
-                  : status === "ended"
-                    ? "Benchmark score when ended"
-                    : "Benchmark score"
-              }
-              value={score}
-            />
-          </>
-        )}
-        <Figure label="Contributors" value={String(campaign.contributorCount)} />
-      </dl>
+      {neverRan ? null : (
+        <>
+          <div
+            role="img"
+            aria-label={filling ? `${pledged} of ${taskTotal} pledged` : `${finishedCount} finished, ${runningCount} running, ${claimedCount} waiting, ${open} open`}
+            className="mt-4 flex h-2 overflow-hidden rounded-full bg-elev"
+          >
+            {filling ? (
+              <Segment count={pledged} total={taskTotal} className="bg-warn" />
+            ) : (
+              <>
+                <Segment count={finishedCount} total={taskTotal} className="bg-ok" />
+                <Segment count={runningCount} total={taskTotal} className="bg-accent" />
+                <Segment count={claimedCount} total={taskTotal} className="bg-border" />
+              </>
+            )}
+          </div>
+          <dl className="mt-3 flex flex-wrap gap-x-5 gap-y-1 font-mono text-[11px] text-muted">
+            {filling ? (
+              <>
+                <Figure label="Pledged" value={`${pledged} of ${taskTotal}`} />
+                <Figure label="Remaining" value={String(open)} />
+              </>
+            ) : (
+              <>
+                <Figure label="Finished" value={`${finishedCount} of ${taskTotal}`} />
+                <Figure
+                  label={
+                    status === "open" || runningCount > 0
+                      ? "Benchmark score so far"
+                      : status === "ended"
+                        ? "Benchmark score when ended"
+                        : "Benchmark score"
+                  }
+                  value={score}
+                />
+              </>
+            )}
+            <Figure label="Contributors" value={String(campaign.contributorCount)} />
+          </dl>
+        </>
+      )}
       {filling ? <p className="mt-3 font-mono text-[11px] text-muted">Fires when every task is pledged.</p> : <HistoryLine campaign={campaign} />}
     </article>
   );
