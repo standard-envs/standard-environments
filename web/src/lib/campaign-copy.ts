@@ -9,3 +9,20 @@ export function campaignSetupLine(campaign: Pick<Campaign, "harness" | "harnessV
   const effort = campaign.reasoningEffort ? ` · ${campaign.reasoningEffort}` : "";
   return `${campaign.provider}/${campaign.model} · ${campaign.harness} ${campaign.harnessVersion}${effort}`;
 }
+
+/** What a filling campaign's forms say, true whether or not this pledge fills it. */
+export const PLEDGE_NOTE =
+  "Pledged tasks wait, ready on this credential, until every task is pledged. The pledge that takes the last open task starts every pledge at once.";
+
+/** How a campaign's status reads on its tile and its board. */
+export const CAMPAIGN_STATUS: Readonly<Record<string, { label: string; tone: "warn" | "accent" | "ok" | "neutral" }>> = {
+  filling: { label: "Filling", tone: "warn" },
+  open: { label: "Running", tone: "accent" },
+  complete: { label: "Complete", tone: "ok" },
+  ended: { label: "Ended", tone: "neutral" },
+};
+
+/** The reasoning effort a setup runs at; none locked means the harness's own default. */
+export function reasoningLabel(effort: string | null): string {
+  return effort ?? "default";
+}

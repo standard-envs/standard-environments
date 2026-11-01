@@ -3,78 +3,124 @@
 import Link from "next/link";
 import { useMemo, useState } from "react";
 
+import { CampaignSetupFields, CampaignStatusChip } from "@/components/campaign-board/campaign-setup";
 import { LivePaused } from "@/components/campaign-board/live-paused";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { WorkspaceHeader } from "@/components/workspace-header";
 import { CAMPAIGN_PAGE_SIZE, type Campaign } from "@/data/campaigns-client";
 import { useCampaigns } from "@/data/campaigns-hooks";
 import { prettyBenchmarkName } from "@/lib/benchmark-name";
-import { campaignSetupLine } from "@/lib/campaign-copy";
 import { useIdentity } from "@/lib/identity";
 import { useZeroCampaignCards, useZeroReadClient } from "@/lib/zero-reads";
 
 const START_HREF = "/benchmarks?campaign=start";
 
-/** One segment of the card's bar, as a share of the benchmark. */
+/** One segment of the tile's bar, as a share of the benchmark. */
 function Segment({ count, total, className }: { count: number; total: number; className: string }) {
   return count > 0 ? <span className={className} style={{ width: `${(count / total) * 100}%` }} /> : null;
 }
 
-/** A campaign's card: live ones show how far along it is, finished ones the result. */
-function CampaignCard({ campaign }: { campaign: Campaign }) {
-  const { campaignId, datasetId, taskTotal, finishedCount, runningCount, claimedCount, scoreSoFar } = campaign;
-  const name = prettyBenchmarkName({ name: campaign.benchmark, org: campaign.benchmarkOrg });
-  const open = Math.max(0, taskTotal - finishedCount - runningCount - claimedCount);
-  const live = campaign.status === "open";
+/** One figure on a tile: a label and its value. */
+function Figure({ label, value }: { label: string; value: string }) {
   return (
-    <article className="rounded-lg border border-border-soft bg-panel p-4" aria-label={name}>
-      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-        <Link href={`/campaigns/${campaignId}`} className="text-[14px] font-semibold text-text hover:underline">
+    <div className="flex gap-1.5">
+      <dt>{label}</dt>
+      <dd className="text-text">{value}</dd>
+    </div>
+  );
+}
+
+/** What a finished campaign's tile says beneath its figures. */
+function HistoryLine({ campaign }: { campaign: Campaign }) {
+  const { status, datasetId, firedAt, publishedAt } = campaign;
+  if (status === "ended") {
+    return <p className="mt-3 font-mono text-[11px] text-muted">{firedAt === null ? "Cancelled before it filled; nothing ran." : "Ended without publishing."}</p>;
+  }
+  if (publishedAt === null) return null;
+  return (
+    <p className="relative z-10 mt-3 flex flex-wrap gap-4 font-mono text-[11px]">
+      <Link href={`/benchmarks/${datasetId}`} className="text-accent hover:underline">Leaderboard</Link>
+      <Link href={`/benchmarks/${datasetId}?view=analyze`} className="text-accent hover:underline">Analyze</Link>
+    </p>
+  );
+}
+
+/** A campaign's tile: a filling one shows what is left to pledge, a running one how far it has come. */
+function CampaignTile({ campaign }: { campaign: Campaign }) {
+  const { campaignId, status, taskTotal, finishedCount, runningCount, claimedCount, scoreSoFar } = campaign;
+  const name = prettyBenchmarkName({ name: campaign.benchmark, org: campaign.benchmarkOrg });
+  const pledged = finishedCount + runningCount + claimedCount;
+  const filling = status === "filling";
+  // One cancelled while it filled ran nothing, so it has no progress or score to show.
+  const neverRan = status === "ended" && campaign.firedAt === null;
+  const open = Math.max(0, taskTotal - pledged);
+  const score = scoreSoFar === null ? "—" : scoreSoFar.toFixed(2);
+  return (
+    <article className="relative flex flex-col rounded-lg border border-border-soft bg-panel p-4 hover:border-border" aria-label={name}>
+      <div className="flex items-start justify-between gap-3">
+        <Link href={`/campaigns/${campaignId}`} className="min-w-0 text-[14px] font-semibold text-text after:absolute after:inset-0 hover:underline">
           {name}
         </Link>
-        <span className="font-mono text-[11px] text-muted">{campaignSetupLine(campaign)}</span>
+        <CampaignStatusChip status={status} />
       </div>
-      <div
-        role="img"
-        aria-label={`${finishedCount} finished, ${runningCount} running, ${claimedCount} claimed, ${open} open`}
-        className="mt-3 flex h-2 overflow-hidden rounded-full bg-elev"
-      >
-        <Segment count={finishedCount} total={taskTotal} className="bg-ok" />
-        <Segment count={runningCount} total={taskTotal} className="bg-accent" />
-        <Segment count={claimedCount} total={taskTotal} className="bg-border" />
+      <div className="mt-3">
+        <CampaignSetupFields campaign={campaign} compact />
       </div>
-      <dl className="mt-3 flex flex-wrap gap-x-6 gap-y-1 font-mono text-[11px] text-muted">
-        <div className="flex gap-1.5">
-          <dt>Finished</dt>
-          <dd className="text-text">{finishedCount} of {taskTotal}</dd>
-        </div>
-        <div className="flex gap-1.5">
-          <dt>Team</dt>
-          <dd className="text-text">{campaign.contributorCount}</dd>
-        </div>
-        <div className="flex gap-1.5">
-          <dt>{live || runningCount > 0 ? "Score so far" : campaign.status === "ended" ? "Score when ended" : "Final score"}</dt>
-          <dd className="text-text">{scoreSoFar === null ? "—" : scoreSoFar.toFixed(2)}</dd>
-        </div>
-      </dl>
-      {campaign.publishedAt === null ? null : (
-        <p className="mt-3 flex flex-wrap gap-4 font-mono text-[11px]">
-          <Link href={`/benchmarks/${datasetId}`} className="text-accent hover:underline">Leaderboard</Link>
-          <Link href={`/benchmarks/${datasetId}?view=analyze`} className="text-accent hover:underline">Analyze</Link>
-        </p>
+      {neverRan ? null : (
+        <>
+          <div
+            role="img"
+            aria-label={filling ? `${pledged} of ${taskTotal} pledged` : `${finishedCount} finished, ${runningCount} running, ${claimedCount} waiting, ${open} open`}
+            className="mt-4 flex h-2 overflow-hidden rounded-full bg-elev"
+          >
+            {filling ? (
+              <Segment count={pledged} total={taskTotal} className="bg-warn" />
+            ) : (
+              <>
+                <Segment count={finishedCount} total={taskTotal} className="bg-ok" />
+                <Segment count={runningCount} total={taskTotal} className="bg-accent" />
+                <Segment count={claimedCount} total={taskTotal} className="bg-border" />
+              </>
+            )}
+          </div>
+          <dl className="mt-3 flex flex-wrap gap-x-5 gap-y-1 font-mono text-[11px] text-muted">
+            {filling ? (
+              <>
+                <Figure label="Pledged" value={`${pledged} of ${taskTotal}`} />
+                <Figure label="Remaining" value={String(open)} />
+              </>
+            ) : (
+              <>
+                <Figure label="Finished" value={`${finishedCount} of ${taskTotal}`} />
+                <Figure
+                  label={
+                    status === "open" || runningCount > 0
+                      ? "Benchmark score so far"
+                      : status === "ended"
+                        ? "Benchmark score when ended"
+                        : "Benchmark score"
+                  }
+                  value={score}
+                />
+              </>
+            )}
+            <Figure label="Contributors" value={String(campaign.contributorCount)} />
+          </dl>
+        </>
       )}
+      {filling ? <p className="mt-3 font-mono text-[11px] text-muted">Fires when every task is pledged.</p> : <HistoryLine campaign={campaign} />}
     </article>
   );
 }
 
-/** One labelled group of cards, left out when empty. */
+/** One labelled group of tiles, left out when empty. */
 function CampaignSection({ title, campaigns }: { title: string; campaigns: readonly Campaign[] }) {
   if (campaigns.length === 0) return null;
   return (
     <section aria-label={title} className="mt-6">
       <h2 className="section-label mb-3">{title}</h2>
-      <div className="flex flex-col gap-3">
-        {campaigns.map((campaign) => <CampaignCard key={campaign.campaignId} campaign={campaign} />)}
+      <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+        {campaigns.map((campaign) => <CampaignTile key={campaign.campaignId} campaign={campaign} />)}
       </div>
     </section>
   );
@@ -95,7 +141,9 @@ export function CampaignsIndex() {
   // full page of campaigns; production holds none yet.
   const shown = useMemo(() => {
     const live = new Map(Array.isArray(liveRows) ? liveRows.map((row) => [row.campaignId, row]) : []);
-    return rows?.map((row) => ({ ...row, ...live.get(row.campaignId) }));
+    // Newest first by the time the list read sorts on, so a card that changes section lands in place.
+    const listedAt = (row: Campaign) => row.completedAt ?? row.endedAt ?? row.createdAt;
+    return rows?.map((row) => ({ ...row, ...live.get(row.campaignId) })).sort((a, b) => listedAt(b) - listedAt(a));
   }, [rows, liveRows]);
   const total = campaigns.data?.total ?? 0;
   const paused = ids.length > 0 && (!replica || (liveRows !== undefined && !Array.isArray(liveRows)));
@@ -104,10 +152,10 @@ export function CampaignsIndex() {
     <div className="h-full overflow-y-auto">
       <WorkspaceHeader
         title="Campaigns"
-        description="Public benchmarks people are running together, each on their own credential."
+        description="Public benchmarks people run together, each on their own credential. A campaign fills first, then every pledge launches at once."
         actions={<Link href={START_HREF} className={buttonVariants({ variant: "primary" })}>Start A Campaign</Link>}
       />
-      <div className="mx-auto max-w-5xl p-5">
+      <div className="mx-auto max-w-6xl p-5">
         {paused ? <LivePaused onRefresh={() => void campaigns.refetch()} refreshing={campaigns.isFetching} /> : null}
         {campaigns.error ? (
           <p role="alert" className="mt-5 font-mono text-[11.5px] text-err">{campaigns.error.message}</p>
@@ -119,8 +167,9 @@ export function CampaignsIndex() {
           </p>
         ) : (
           <>
-            <CampaignSection title="Live" campaigns={shown.filter((row) => row.status === "open")} />
-            <CampaignSection title="Finished" campaigns={shown.filter((row) => row.status !== "open")} />
+            <CampaignSection title="Filling" campaigns={shown.filter((row) => row.status === "filling")} />
+            <CampaignSection title="Running" campaigns={shown.filter((row) => row.status === "open")} />
+            <CampaignSection title="History" campaigns={shown.filter((row) => row.status !== "filling" && row.status !== "open")} />
           </>
         )}
         {offset > 0 || total > CAMPAIGN_PAGE_SIZE ? (
