@@ -18,7 +18,7 @@ const IDS = ["3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10", "4990fc52-2a51-4a02-9a8a-0b
 /** Provide three frozen candidates whose labels are assigned by the server. */
 function review(overrides: Partial<HumanReview> = {}): HumanReview {
   return { groupId: GROUP, taskId: TASK, state: "ready", intendedCount: 3, eligibleCount: 3,
-    unavailableCount: 0, coverage: [], collectionId: GROUP, presentationId: GROUP, revision: 0, revealed: false, canReview: true,
+    unavailableCount: 0, coverage: [], collectionId: GROUP, roundNumber: 1, presentationId: GROUP, revision: 0, revealed: false, canReview: true,
     candidates: IDS.map((candidateId, index) => ({ candidateId, label: ["C", "A", "B"][index], notices: [],
       identity: { trial_id: candidateId, job_id: GROUP, slot_id: candidateId, attempt_number: 1,
         configuration: { harness: "codex", harness_version: "0.147.0", model_name: "secret-model", model_provider: "openai",
@@ -136,7 +136,7 @@ it("keeps exported review JSON alive through the browser download handoff", asyn
     version: 1, reviewer_id: "reviewer", collection_id: GROUP, renderer_policy_version: "policy", task_digest: "digest",
     contract_snapshot: {}, contract_digest: "contract", membership_digest: "membership", coverage: [],
     presentation: { group_id: GROUP, task_id: TASK, state: "ready", intended_count: 3, eligible_count: 3,
-      unavailable_count: 0, coverage: [], collection_id: GROUP, presentation_id: GROUP, revision: 1, revealed: true, can_review: true,
+      unavailable_count: 0, coverage: [], collection_id: GROUP, round_number: 1, presentation_id: GROUP, revision: 1, revealed: true, can_review: true,
       candidates: IDS.map((candidateId, index) => ({ candidate_id: candidateId, label: ["C", "A", "B"][index], notices: [], identity: null })),
       decision: { revision: 1, outcome: "skip", selected_candidate_ids: [], notes: "", created_at: "2026-10-30T12:00:00Z" } },
     revisions: [], machine_measures: [],

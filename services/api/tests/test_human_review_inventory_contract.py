@@ -5,20 +5,23 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
-from ge_api.db.tables import JobSubmission, RunGroup, RunGroupTarget
+from ge_api.db.tables import JobSubmission, RunGroup, RunGroupTarget, RunGroupTask
 from ge_api.db.tables.run_groups import (
     RunGroupAttemptCurrentExecution,
     RunGroupAttemptExecution,
     RunGroupAttemptSlot,
 )
-from ge_api.services.human_review_access import _inventory_rows, _settled
+from ge_api.services.human_review_access import _final, _inventory_rows, _scope
 from ge_core.ports.runner import RunStatus
 
 
 async def test_inventory_preserves_named_entities_and_retry_settlement():
-    """Current-job status and execution retry state remain distinct after projection."""
+    """Each row keeps its group and task, and settles on its own job and retry state."""
     group_id, task_id, slot_id, job_id = (uuid4() for _ in range(4))
-    group = RunGroup(group_id=group_id, target_count=1, retry_max_retries=1)
+    group = RunGroup(
+        group_id=group_id, target_count=1, retry_max_retries=1, submitted_by="owner"
+    )
+    task = RunGroupTask(group_id=group_id, task_id=task_id, review_snapshot={})
     slot = RunGroupAttemptSlot(
         slot_id=slot_id, group_id=group_id, task_id=task_id, target_ordinal=0
     )
@@ -35,31 +38,32 @@ async def test_inventory_preserves_named_entities_and_retry_settlement():
     session = SimpleNamespace(
         execute=AsyncMock(
             return_value=SimpleNamespace(
-                all=lambda: [(slot, current, execution, job, target)]
+                all=lambda: [(group, task, slot, current, execution, job, target)]
             )
         )
     )
 
-    [row] = await _inventory_rows(session, group, task_id)
+    [row] = await _inventory_rows(session, _scope(group), [task_id])
 
+    assert row.group is group
+    assert row.task is task
     assert row.slot is slot
     assert row.current_execution is current
     assert row.execution is execution
     assert row.job is job
     assert row.target is target
-    assert not _settled(group, [row])
+    assert not _final(row)
     execution.automatic_retry_decision = "exhausted"
-    assert _settled(group, [row])
+    assert _final(row)
     # A replacement keeps this time after it runs; its job says whether it is pending.
     execution.next_attempt_at = datetime.now(UTC)
-    assert _settled(group, [row])
+    assert _final(row)
     job.status = RunStatus.PENDING
-    assert not _settled(group, [row])
+    assert not _final(row)
     job.status = RunStatus.SUCCEEDED
-    assert _settled(group, [row])
+    assert _final(row)
     execution.next_attempt_at = None
     job.status = RunStatus.RUNNING
-    assert not _settled(group, [row])
+    assert not _final(row)
     job.status = RunStatus.SUCCEEDED
-    assert _settled(group, [row])
-    assert not _settled(group, [])
+    assert _final(row)

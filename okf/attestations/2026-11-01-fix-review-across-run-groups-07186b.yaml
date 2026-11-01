@@ -1,0 +1,14 @@
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/fix-review-across-run-groups"
+  at: "2026-11-01T17:17:51Z"
+  kind: reread
+  status: pass
+  method: "Re-read both notes in full against human_review_access.py, human_review_preparation.py, human_review_reads.py, human_review_decisions.py, the worker sweep and the new migration; repository-human-review.md was rewritten for benchmark scope, rounds, the advisory lock and the sweep selection; human-review-artifacts.md describes artifact reads, hashing, scrubbing, rendering and serving, none of which changed."
+  details: "Reviews key by benchmark (or owner), task and round; inventory spans every in-scope run group; the sweep takes only newly finished or still-publishing tasks; opens serialize on a scope advisory lock."
+- note: "okf/architectures/repository-human-review.md"
+  by: "claude/fix-review-across-run-groups"
+  at: "2026-11-01T17:17:51Z"
+  kind: reread
+  status: pass
+  method: "Re-read both notes in full against human_review_access.py, human_review_preparation.py, human_review_reads.py, human_review_decisions.py, the worker sweep and the new migration; repository-human-review.md was rewritten for benchmark scope, rounds, the advisory lock and the sweep selection; human-review-artifacts.md describes artifact reads, hashing, scrubbing, rendering and serving, none of which changed."
+  details: "Reviews key by benchmark (or owner), task and round; inventory spans every in-scope run group; the sweep takes only newly finished or still-publishing tasks; opens serialize on a scope advisory lock."

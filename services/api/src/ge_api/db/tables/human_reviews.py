@@ -14,19 +14,34 @@ from ge_api.db.base import Base, created_at, digest_check
 
 
 class HumanReviewCollection(Base):
-    """One immutable task comparison inside its original run group."""
+    """One round of a task's comparison across every run group in its scope."""
 
     __tablename__ = "human_review_collections"
     __table_args__ = (
-        sa.UniqueConstraint("group_id", "task_id"),
-        sa.ForeignKeyConstraint(
-            ["group_id", "task_id"],
-            ["run_group_tasks.group_id", "run_group_tasks.task_id"],
-            ondelete="CASCADE",
+        sa.Index(
+            "uq_human_review_collections_benchmark_task_round",
+            "custom_benchmark_id",
+            "task_id",
+            "round_number",
+            unique=True,
+            postgresql_where=sa.text("custom_benchmark_id IS NOT NULL"),
         ),
+        sa.Index(
+            "uq_human_review_collections_owner_task_round",
+            "owner_id",
+            "task_id",
+            "round_number",
+            unique=True,
+            postgresql_where=sa.text("owner_id IS NOT NULL"),
+        ),
+        sa.CheckConstraint(
+            "(custom_benchmark_id IS NULL) <> (owner_id IS NULL)", name="one_scope"
+        ),
+        sa.CheckConstraint("round_number >= 1", name="round_positive"),
         digest_check("task_digest"),
         digest_check("contract_digest"),
         digest_check("membership_digest"),
+        digest_check("inventory_digest"),
         sa.CheckConstraint("intended_count >= 1", name="intended_positive"),
         sa.CheckConstraint(
             "state IN ('collecting_runs', 'waiting_for_artifacts', "
@@ -36,12 +51,23 @@ class HumanReviewCollection(Base):
     )
 
     collection_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
-    group_id: Mapped[UUID] = mapped_column(
+    custom_benchmark_id: Mapped[UUID | None] = mapped_column(
         sa.Uuid,
-        sa.ForeignKey("run_groups.group_id", ondelete="CASCADE"),
-        nullable=False,
+        sa.ForeignKey("custom_benchmarks.benchmark_id", ondelete="CASCADE"),
     )
-    task_id: Mapped[UUID] = mapped_column(sa.Uuid, nullable=False)
+    owner_id: Mapped[str | None] = mapped_column(
+        sa.Text, sa.ForeignKey("users.user_id", ondelete="CASCADE")
+    )
+    task_id: Mapped[UUID] = mapped_column(
+        sa.Uuid, sa.ForeignKey("tasks.task_id", ondelete="CASCADE"), nullable=False
+    )
+    round_number: Mapped[int] = mapped_column(
+        sa.Integer, nullable=False, server_default="1"
+    )
+    inventory_digest: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    artifacts_pending: Mapped[bool] = mapped_column(
+        sa.Boolean, nullable=False, server_default=sa.false()
+    )
     task_digest: Mapped[str] = mapped_column(sa.Text, nullable=False)
     contract_digest: Mapped[str] = mapped_column(sa.Text, nullable=False)
     contract_snapshot: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)

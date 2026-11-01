@@ -8,7 +8,6 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
-import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from ge_api.db.tables import (
@@ -57,7 +56,7 @@ METADATA = {
 }
 
 
-async def _group(session, *, age=0, deployment="reviews", declared=True, states=()):
+async def _group(session, *, age=1, deployment="reviews", declared=True, states=()):
     """Write inert group membership without launching a runner or fabricating output."""
     key = uuid4().hex
     task = Task(
@@ -103,6 +102,8 @@ async def _group(session, *, age=0, deployment="reviews", declared=True, states=
         status=RunStatus.SUCCEEDED,
         deployment=deployment,
         harbor_job_config={},
+        # Finished before the test's transaction began, as a finish precedes a sweep.
+        finished_at=created + timedelta(seconds=30),
     )
     session.add_all([group, job])
     await session.flush()
@@ -114,6 +115,8 @@ async def _group(session, *, age=0, deployment="reviews", declared=True, states=
             task_digest=task.digest,
             archive_digest=DIGEST,
             review_snapshot=snapshot if declared else None,
+            # A prepared task was last attempted after its job finished.
+            review_last_attempted_at=created + timedelta(minutes=1) if states else None,
         )
     )
     await session.flush()
@@ -122,23 +125,31 @@ async def _group(session, *, age=0, deployment="reviews", declared=True, states=
     )
     for policy, state in states:
         session.add(
-            HumanReviewCollection(
-                collection_id=uuid4(),
-                group_id=group.group_id,
-                task_id=task.task_id,
-                task_digest=task.digest,
-                contract_digest=snapshot["digest"],
-                contract_snapshot=snapshot["contract"],
-                membership_digest=DIGEST,
-                renderer_policy_version=policy,
-                state=state,
-                intended_count=2,
-                coverage=[],
-                updated_at=created,
-            )
+            _round(benchmark, task, snapshot, state, policy=policy, updated_at=created)
         )
     await session.commit()
     return group, task, job
+
+
+def _round(benchmark, task, snapshot, state, *, policy=POLICY, updated_at=None):
+    """A benchmark-scoped round as preparation writes it."""
+    return HumanReviewCollection(
+        collection_id=uuid4(),
+        custom_benchmark_id=benchmark.benchmark_id,
+        task_id=task.task_id,
+        round_number=1,
+        task_digest=task.digest,
+        contract_digest=snapshot["digest"],
+        contract_snapshot=snapshot["contract"],
+        membership_digest=DIGEST,
+        inventory_digest=DIGEST,
+        artifacts_pending=state == "waiting_for_artifacts",
+        renderer_policy_version=policy,
+        state=state,
+        intended_count=2,
+        coverage=[],
+        updated_at=updated_at or datetime.now(UTC),
+    )
 
 
 def _sessions(session):
@@ -248,7 +259,7 @@ async def test_finish_event_prepares_only_the_finished_jobs_declared_group(
 async def test_retry_event_recovers_only_its_insufficient_task(
     session, users, monkeypatch
 ):
-    """Only a replacement execution event revisits a terminal insufficient cohort."""
+    """A replacement's finish event revisits its task; the sweep does not."""
     group, task, original = await _group(
         session, states=[(POLICY, "insufficient_eligible_outputs")]
     )
@@ -265,21 +276,8 @@ async def test_retry_event_recovers_only_its_insufficient_task(
         )
     )
     await session.flush()
-    session.add(
-        HumanReviewCollection(
-            collection_id=uuid4(),
-            group_id=group.group_id,
-            task_id=sibling.task_id,
-            task_digest=sibling.digest,
-            contract_digest=snapshot["digest"],
-            contract_snapshot=snapshot["contract"],
-            membership_digest=DIGEST,
-            renderer_policy_version=POLICY,
-            state="insufficient_eligible_outputs",
-            intended_count=2,
-            coverage=[],
-        )
-    )
+    benchmark = await session.get(CustomBenchmark, group.custom_benchmark_id)
+    session.add(_round(benchmark, sibling, snapshot, "insufficient_eligible_outputs"))
     session.add_all(
         [
             RunGroupTarget(group_id=group.group_id, ordinal=0, harness="nop"),
@@ -353,7 +351,7 @@ async def test_retry_event_recovers_only_its_insufficient_task(
 
 
 async def test_repair_rotates_past_a_full_batch_of_revoked_edit_grants(
-    session, users, caplog
+    session, users, caplog, monkeypatch
 ):
     """Permanent authorization failures cannot starve a later authorized pair."""
     blocked = [await _group(session, age=100) for _ in range(25)]
@@ -370,6 +368,15 @@ async def test_repair_rotates_past_a_full_batch_of_revoked_edit_grants(
         )
     healthy, task, _ = await _group(session, age=10)
     await session.commit()
+    real = human_reviews.prepare_human_review
+    calls = []
+
+    async def recording(*args, **kwargs):
+        """Record each prepared pair, then prepare it for real."""
+        calls.append(args[2:4])
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(human_reviews, "prepare_human_review", recording)
     sessions = _sessions(session)
     with caplog.at_level(logging.WARNING):
         assert (
@@ -378,23 +385,15 @@ async def test_repair_rotates_past_a_full_batch_of_revoked_edit_grants(
             )
             == 0
         )
-        assert (
-            await session.scalar(
-                sa.select(sa.func.count()).select_from(HumanReviewCollection)
-            )
-            == 0
-        )
         assert caplog.text.count("HumanReviewReadOnly") == 25
+        calls.clear()
         assert (
             await human_reviews.prepare_reviews(
                 sessions, object(), object(), deployment="reviews"
             )
             == 0
         )
-    collections = list(await session.scalars(sa.select(HumanReviewCollection)))
-    assert [(row.group_id, row.task_id, row.state) for row in collections] == [
-        (healthy.group_id, task.task_id, "collecting_runs")
-    ]
+    assert calls == [(healthy.group_id, task.task_id)]
 
 
 async def test_finish_survives_review_selection_failure(monkeypatch, caplog):
@@ -444,24 +443,27 @@ def test_one_batched_repair_schedule():
     assert rows[0].every == timedelta(minutes=1)
 
 
-async def test_ready_collection_skips_repair_and_finish_events(
-    session, users, monkeypatch
-):
-    """A frozen comparison is never prepared again by either trigger."""
+async def test_prepared_task_waits_for_a_finish_event(session, users, monkeypatch):
+    """The sweep leaves a prepared task alone; its next finish event hands it over."""
     _, _, job = await _group(session, age=10, states=[(POLICY, "ready")])
     prepare = AsyncMock(return_value=SimpleNamespace(state="ready"))
     monkeypatch.setattr(human_reviews, "prepare_human_review", prepare)
-    for options in ({}, {"job_id": job.job_id}):
-        count = await human_reviews.prepare_reviews(
-            _sessions(session), object(), object(), deployment="reviews", **options
-        )
-        assert count == 0
-    prepare.assert_not_awaited()
+    swept = await human_reviews.prepare_reviews(
+        _sessions(session), object(), object(), deployment="reviews"
+    )
+    assert (swept, prepare.await_count) == (0, 0)
+    finished = await human_reviews.prepare_reviews(
+        _sessions(session), object(), object(), deployment="reviews", job_id=job.job_id
+    )
+    assert (finished, prepare.await_count) == (1, 1)
 
 
-async def test_repair_is_bounded_oldest_first(session, users, monkeypatch):
-    """Ready and foreign rows stay out, and one failure does not stop the batch."""
-    oldest = await _group(session, age=50, states=[(POLICY, "collecting_runs")])
+async def test_repair_takes_new_finishes_and_publishing_outputs_oldest_first(
+    session, users, monkeypatch
+):
+    """A task whose runs are still going is not polled; one failure does not stop the
+    batch, and an output still publishing is retried on the next pass."""
+    collecting = await _group(session, age=50, states=[(POLICY, "collecting_runs")])
     waiting = await _group(session, age=40, states=[(POLICY, "waiting_for_artifacts")])
     later = await _group(session, age=10)
     await _group(session, age=100, declared=False)
@@ -478,13 +480,15 @@ async def test_repair_is_bounded_oldest_first(session, users, monkeypatch):
         == 1
     )
     assert [call.args[2] for call in prepare.await_args_list] == [
-        oldest[0].group_id,
         waiting[0].group_id,
+        later[0].group_id,
     ]
-    assert later[0].group_id not in [call.args[2] for call in prepare.await_args_list]
     prepare.reset_mock(side_effect=True)
-    prepare.return_value = SimpleNamespace(state="collecting_runs")
+    prepare.return_value = SimpleNamespace(state="waiting_for_artifacts")
     await human_reviews.prepare_reviews(
         _sessions(session), object(), object(), deployment="reviews", limit=2
     )
-    assert prepare.await_args_list[0].args[2] == later[0].group_id
+    assert [call.args[2] for call in prepare.await_args_list] == [waiting[0].group_id]
+    assert collecting[0].group_id not in [
+        call.args[2] for call in prepare.await_args_list
+    ]

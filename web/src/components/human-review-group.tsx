@@ -18,7 +18,7 @@ const STATE_LABELS: Record<string, string> = {
   failed_preparation: "Preparation failed", unavailable: "Evidence unavailable", absent: "No review contract",
 };
 
-/** Keep each task review nested beneath the iteration group that froze its inputs and outputs. */
+/** List the group's tasks; each opens the comparison of that task across its benchmark's groups. */
 export function HumanReviewGroup({ devUserId, groupId, taskNames }: {
   devUserId: string; groupId: string; taskNames: ReadonlyMap<string, string | null | undefined>;
 }) {
@@ -40,12 +40,12 @@ export function HumanReviewGroup({ devUserId, groupId, taskNames }: {
   if (!tasks.length) return null;
   return <section aria-label="Group human review" className="mt-2 rounded border border-border p-2">
     <details><summary className="cursor-pointer text-accent">Review outputs · {reviewed} reviewed / {tasks.length} tasks</summary>
-      <p className="my-2 text-xs text-muted">This group is one refinement iteration: each selected model runs once per task. After judging, edit the prompt, skill, source or settings, refresh and reimport changed task data, then create a new group. Earlier groups keep their evidence and decisions.</p>
+      <p className="my-2 text-xs text-muted">Each task compares every finished run of that task version across this benchmark&apos;s run groups. A run that finishes later starts a new round; earlier rounds keep their decisions.</p>
       <p className="text-xs text-muted">{tasks.length - reviewed} remaining · {tasks.reduce((sum, task) => sum + task.eligibleCount, 0)} eligible / {tasks.reduce((sum, task) => sum + task.intendedCount, 0)} intended outputs · {tasks.reduce((sum, task) => sum + task.unavailableCount, 0)} unavailable</p>
       {!readiness.data?.canReview ? <p className="mt-2 text-xs text-muted">View access is read-only. Inspect retained documents in the trial Outputs view; Edit access is required to open a personal review.</p> : null}
       <ul className="mt-2 grid gap-2">{tasks.map((task) => <li key={task.taskId} className="border-t border-border pt-2">
         <Link href={`/tasks/${task.taskId}`} className="block break-words text-xs hover:underline">{taskNames.get(task.taskId) ?? `Task ${task.taskId.slice(0, 8)}`}</Link>
-        <span className="block text-xs text-muted">{STATE_LABELS[task.state] ?? task.state.replaceAll("_", " ")} · {task.eligibleCount}/{task.intendedCount} eligible · {task.unavailableCount} unavailable{task.reviewed ? " · Decision saved" : ""}</span>
+        <span className="block text-xs text-muted">{STATE_LABELS[task.state] ?? task.state.replaceAll("_", " ")}{task.roundNumber ? ` · round ${task.roundNumber}` : ""} · {task.eligibleCount}/{task.intendedCount} eligible · {task.unavailableCount} unavailable{task.reviewed ? " · Decision saved" : ""}</span>
         {task.coverage.filter((item) => item.reason).map((item, index) => <p key={index} className="text-xs text-warn">{item.count} {item.state}: {item.reason}</p>)}
         <button type="button" className="mt-1 rounded border border-border px-2 py-1 text-accent disabled:opacity-40"
           disabled={open.isPending || !readiness.data?.canReview || task.state !== "ready"} onClick={() => open.mutate(task.taskId)}>
@@ -77,7 +77,7 @@ function HumanReviewDialog({ review, devUserId, taskName, onClose, onSaved }: {
         if (event.key === "Escape") { event.stopPropagation(); onClose(); } trapTab(event, ref.current);
       }}>
       <h2 className="break-words font-medium">{taskName}</h2>
-      <p className="text-xs text-muted">Run group {review.groupId.slice(0, 8)} · frozen task {review.taskId.slice(0, 8)}</p>
+      <p className="text-xs text-muted">Round {review.roundNumber ?? 1} · runs across this benchmark&apos;s run groups · task {review.taskId.slice(0, 8)}</p>
       <HumanReviewReader initialReview={review} devUserId={devUserId} onClose={onClose} onSaved={onSaved} />
     </section>
   </div>;

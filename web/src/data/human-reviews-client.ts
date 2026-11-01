@@ -11,7 +11,7 @@ export const humanReviewWireSchema = z.object({
   group_id: z.string().uuid(), task_id: z.string().uuid(), state: z.string(),
   intended_count: z.number().int().nonnegative(), eligible_count: z.number().int().nonnegative(),
   unavailable_count: z.number().int().nonnegative(), coverage: z.array(z.record(z.string(), z.unknown())),
-  collection_id: z.string().uuid().nullable(),
+  collection_id: z.string().uuid().nullable(), round_number: z.number().int().positive().nullable(),
   presentation_id: z.string().uuid().nullable(), revision: z.number().int().nonnegative(),
   revealed: z.boolean(), can_review: z.boolean(),
   candidates: z.array(z.object({ candidate_id: z.string().uuid(), label: z.string(),
@@ -21,6 +21,7 @@ export const humanReviewWireSchema = z.object({
 const groupWireSchema = z.object({
   group_id: z.string().uuid(), can_review: z.boolean(), tasks: z.array(z.object({
     task_id: z.string().uuid(), supported: z.boolean(), state: z.string(), reviewed: z.boolean(),
+    round_number: z.number().int().positive().nullable(),
     intended_count: z.number().int().nonnegative(), eligible_count: z.number().int().nonnegative(),
     unavailable_count: z.number().int().nonnegative(),
     coverage: z.array(z.object({ state: z.string(), reason: z.string().nullable(), count: z.number().int().nonnegative() })),
@@ -40,7 +41,7 @@ export function humanReviewFromWire(wire: z.infer<typeof humanReviewWireSchema>)
     groupId: wire.group_id, taskId: wire.task_id, state: wire.state,
     intendedCount: wire.intended_count, eligibleCount: wire.eligible_count,
     unavailableCount: wire.unavailable_count, coverage: wire.coverage,
-    collectionId: wire.collection_id,
+    collectionId: wire.collection_id, roundNumber: wire.round_number,
     presentationId: wire.presentation_id, revision: wire.revision, revealed: wire.revealed,
     canReview: wire.can_review,
     candidates: wire.candidates.map((candidate) => ({ candidateId: candidate.candidate_id,
@@ -88,7 +89,8 @@ function taskPath(groupId: string, taskId: string): string {
 export async function fetchGroupHumanReviews(groupId: string, signal?: AbortSignal) {
   const wire = groupWireSchema.parse(await request(`/run-groups/${encodeURIComponent(groupId)}/human-review`, { signal }));
   return { groupId: wire.group_id, canReview: wire.can_review, tasks: wire.tasks.map((task) => ({
-    taskId: task.task_id, supported: task.supported, state: task.state, reviewed: task.reviewed, intendedCount: task.intended_count,
+    taskId: task.task_id, supported: task.supported, state: task.state, reviewed: task.reviewed,
+    roundNumber: task.round_number, intendedCount: task.intended_count,
     eligibleCount: task.eligible_count, unavailableCount: task.unavailable_count, coverage: task.coverage,
   })) };
 }

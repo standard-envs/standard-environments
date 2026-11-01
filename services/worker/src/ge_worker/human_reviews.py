@@ -31,43 +31,53 @@ async def prepare_reviews(
     job_id: UUID | None = None,
     limit: int = 25,
 ) -> int:
-    """Prepare only declared pending groups; failures never change an agent outcome."""
+    """Prepare what a finished job touched, or what the sweep finds behind; failures
+    never change an agent outcome."""
     membership = group_job_membership(job_ids=[job_id] if job_id else None)
-    jobs = (
-        sa.select(membership.c.group_id, membership.c.task_id)
-        .join(JobSubmission, JobSubmission.job_id == membership.c.job_id)
-        .where(JobSubmission.deployment == deployment)
+    finished = sa.exists().where(
+        membership.c.group_id == RunGroupTask.group_id,
+        membership.c.task_id == RunGroupTask.task_id,
+        JobSubmission.job_id == membership.c.job_id,
+        JobSubmission.deployment == deployment,
+    )
+    if job_id is None:
+        # Repair only tasks a job finished on since their last attempt; running jobs
+        # wait for their own finish event.
+        finished = finished.where(
+            JobSubmission.finished_at
+            > sa.func.coalesce(
+                RunGroupTask.review_last_attempted_at,
+                sa.literal_column("'-infinity'::timestamptz"),
+            )
+        )
+    publishing = sa.exists().where(
+        HumanReviewCollection.task_id == RunGroupTask.task_id,
+        HumanReviewCollection.artifacts_pending,
+        sa.or_(
+            HumanReviewCollection.custom_benchmark_id == RunGroup.custom_benchmark_id,
+            sa.and_(
+                RunGroup.custom_benchmark_id.is_(None),
+                HumanReviewCollection.owner_id == RunGroup.submitted_by,
+            ),
+        ),
     )
     async with sessions() as session:
-        pending = list(
+        selected = list(
             await session.execute(
                 sa.select(
-                    RunGroup.group_id, RunGroupTask.task_id, RunGroup.submitted_by
+                    RunGroup.group_id,
+                    RunGroupTask.task_id,
+                    RunGroup.submitted_by,
+                    RunGroup.custom_benchmark_id,
                 )
                 .join(RunGroupTask, RunGroupTask.group_id == RunGroup.group_id)
-                .outerjoin(
-                    HumanReviewCollection,
-                    sa.and_(
-                        HumanReviewCollection.group_id == RunGroup.group_id,
-                        HumanReviewCollection.task_id == RunGroupTask.task_id,
-                    ),
-                )
                 .where(
-                    sa.tuple_(RunGroup.group_id, RunGroupTask.task_id).in_(jobs),
                     RunGroupTask.review_snapshot.is_not(None),
-                    sa.or_(
-                        HumanReviewCollection.collection_id.is_(None),
-                        HumanReviewCollection.state.in_(
-                            ["collecting_runs", "waiting_for_artifacts"]
-                            + (["insufficient_eligible_outputs"] if job_id else [])
-                        ),
-                    ),
+                    finished if job_id else sa.or_(finished, publishing),
                 )
                 .order_by(
                     sa.func.coalesce(
-                        RunGroupTask.review_last_attempted_at,
-                        HumanReviewCollection.updated_at,
-                        RunGroup.created_at,
+                        RunGroupTask.review_last_attempted_at, RunGroup.created_at
                     ),
                     RunGroup.group_id,
                     RunGroupTask.ordinal,
@@ -76,19 +86,24 @@ async def prepare_reviews(
                 .with_for_update(of=RunGroupTask, skip_locked=True)
             )
         )
-        if pending:
+        if selected:
             await session.execute(
                 sa.update(RunGroupTask)
                 .where(
                     sa.tuple_(RunGroupTask.group_id, RunGroupTask.task_id).in_(
-                        [(group_id, task_id) for group_id, task_id, _ in pending]
+                        [(group_id, task_id) for group_id, task_id, _, _ in selected]
                     )
                 )
                 .values(review_last_attempted_at=sa.func.now())
             )
             await session.commit()
+    # Groups on one benchmark share each task's comparison, so prepare it once.
+    pending: dict[tuple[object, UUID], tuple[UUID, UUID, str]] = {}
+    for group_id, task_id, owner, benchmark_id in selected:
+        scope = benchmark_id if benchmark_id is not None else owner
+        pending.setdefault((scope, task_id), (group_id, task_id, owner))
     prepared = 0
-    for group_id, task_id, owner in pending:
+    for group_id, task_id, owner in pending.values():
         try:
             async with sessions() as session:
                 result = await prepare_human_review(

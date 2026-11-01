@@ -20,9 +20,9 @@ const SECOND = "4990fc52-2a51-4a02-9a8a-0b4f4f3e2c10";
 /** Provide the API's batched readiness projection, including a failed intended slot. */
 function ready(canReview = true) {
   return { groupId: GROUP, canReview, tasks: [
-    { taskId: TASK, supported: true, state: "ready", reviewed: true, intendedCount: 3,
+    { taskId: TASK, supported: true, state: "ready", reviewed: true, roundNumber: 1, intendedCount: 3,
       eligibleCount: 2, unavailableCount: 1, coverage: [{ state: "unavailable", reason: "Run failed", count: 1 }] },
-    { taskId: SECOND, supported: true, state: "collecting_runs", reviewed: false, intendedCount: 3,
+    { taskId: SECOND, supported: true, state: "collecting_runs", reviewed: false, roundNumber: null, intendedCount: 3,
       eligibleCount: 0, unavailableCount: 0, coverage: [] },
   ] };
 }
@@ -39,12 +39,13 @@ beforeEach(() => {
   vi.mocked(fetchGroupHumanReviews).mockResolvedValue(ready());
 });
 
-it("shows review coverage beneath its group with one batched read and a new-group refinement instruction", async () => {
+it("shows review coverage beneath its group with one batched read and explains cross-group rounds", async () => {
   show();
   await screen.findByText("Review outputs · 1 reviewed / 2 tasks");
   fireEvent.click(screen.getByText("Review outputs · 1 reviewed / 2 tasks"));
   expect(screen.getByText(/1 remaining · 2 eligible \/ 6 intended outputs · 1 unavailable/)).toBeInTheDocument();
-  expect(screen.getByText(/create a new group/)).toBeInTheDocument();
+  expect(screen.getByText(/across this benchmark.s run groups/)).toBeInTheDocument();
+  expect(screen.getByText(/round 1/)).toBeInTheDocument();
   expect(screen.getByText("1 unavailable: Run failed")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Review task outputs" })).toBeDisabled();
   expect(fetchGroupHumanReviews).toHaveBeenCalledOnce();
@@ -53,7 +54,7 @@ it("shows review coverage beneath its group with one batched read and a new-grou
 
 it("waits for the worker to prepare a settled task instead of offering to open it", async () => {
   vi.mocked(fetchGroupHumanReviews).mockResolvedValue({ groupId: GROUP, canReview: true, tasks: [
-    { taskId: TASK, supported: true, state: "awaiting_preparation", reviewed: false, intendedCount: 3,
+    { taskId: TASK, supported: true, state: "awaiting_preparation", reviewed: false, roundNumber: null, intendedCount: 3,
       eligibleCount: 0, unavailableCount: 0, coverage: [] },
   ] });
   show(); fireEvent.click(await screen.findByText("Review outputs · 0 reviewed / 1 tasks"));

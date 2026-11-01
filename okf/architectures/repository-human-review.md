@@ -1,7 +1,7 @@
 ---
 type: architecture
 title: "Repository-declared human preference"
-description: "Import and launch bindings, group reviews, personal decisions and event-driven readiness."
+description: "Import and launch bindings, benchmark-wide task reviews in rounds, personal decisions and event-driven readiness."
 status: draft
 sources:
   - resource: "packages/ge-core/src/ge_core/human_review.py"
@@ -19,6 +19,7 @@ covers:
   - "services/api/src/ge_api/db/tables/human_reviews.py"
   - "services/api/src/ge_api/routers/human_reviews.py"
   - "services/api/migrations/versions/20261101_human_reviews.py"
+  - "services/api/migrations/versions/20261101_review_across_groups.py"
   - "services/worker/src/ge_worker/human_reviews.py"
   - "web/src/components/human-review*"
   - "web/src/data/human-reviews*"
@@ -68,43 +69,54 @@ The declared `machine_result_role` is captured on `RunGroupTask` and in the revi
 contract. No score, board or campaign reads it: machine values show as ordinary
 numeric rewards, and an export carries them unchanged beside the human decision.
 
-## One group is one iteration
+## One review per task version across run groups
 
-One refinement iteration is one group, with one execution per target and task. A
-preference group refuses repeated attempts; other benchmarks keep repeat sampling. A
-revision or source refresh is authored, committed and imported before the next group,
-and no current-head lookup changes an earlier group's contract. Version 1 compares
-only what one launch captured: it cannot attach older executions, combine launches or
-inherit a saved comparison into a fork.
+A review covers one task version and every review-declared run group that ran it on
+the same benchmark (outside a benchmark, the launching user's own groups). The run
+group is one model's unit, so comparison happens across groups, and any group's panel
+opens the same review. A preference group still refuses repeated attempts; a group
+with more than one attempt is left out. A revision or source refresh is authored,
+committed and imported, which makes a new task version and so a new review.
 
-## Freezing a comparison
+## Rounds
 
-A collection waits for intended slots to settle, resolves current executions and
-requires compatible task, contract and Original bytes. Target matching reuses native
-configuration mapping, including resolved model aliases and retry ordinals.
+Collections are keyed by benchmark (or owner), task and `round_number`. Inventory
+reads every in-scope group's current slots for the task in one query. A slot is final
+once its job is terminal and no automatic retry decision is pending; running slots do
+not hold the review. `inventory_digest` hashes the final slots and their trials. A
+pass in which nothing new finished writes nothing and bumps no event. The exception is
+a newest round with `artifacts_pending` set: its files can land without any row
+changing, so it is prepared again.
+
+Before a task's first ready round there is one working row whose state, coverage and
+digests move in place. Once a round is ready, a different set of eligible runs becomes
+the next round. When only coverage or pending outputs change, the newest round updates
+its coverage, `inventory_digest`, `artifacts_pending` and `intended_count`, and its
+samples stay frozen. The guard trigger allows exactly those columns to change on a
+ready row.
+Readers and opens use the newest round, and earlier rounds keep their presentations
+and decisions.
 
 Failed or cancelled current jobs are never candidates, even with valid artifacts, in
 every lane. A successful verifier-only regrade can use its retained original output,
 and regrades add no model candidates. A terminal event can arrive before its files, so
 a trial with no sealed `result.json` stays pending. Each job folder ships as one tree, so
 once that result is readable a declared output still absent is unavailable coverage with reason
-`missing_output`, like any other invalid final evidence, and the other candidates carry
-on. Two compatible outputs make a ready collection. Any conflict between candidates
-freezes no subset: different Originals, duplicate configurations or ambiguous evidence
-record the task as `insufficient_eligible_outputs` with that reason on every slot, so
-the panel says why and the sweep stops repeating it until a job event replaces a slot.
+`missing_output`. A problem with one run's own evidence leaves only that run out:
+`ambiguous_execution`, `not_visible`, or `contract_changed` when its captured settings
+differ from the newest launch's. Different Originals across candidates freeze nothing and record
+`original_mismatch` on every slot. The same model from two groups is two candidates.
 
-There is one collection per group and task, and a ready one is immutable, enforced by
-guard triggers on the review tables. A later renderer change affects new collections
-only, so a frozen comparison always keeps its documents. Preparation runs its artifact
-work outside any lock, then takes the group lock and freezes only if execution
-membership has not moved. Two concurrent preparers both finish and settle on the first
-committed collection.
+Each ready round is immutable, enforced by guard triggers on the review tables. A
+later renderer change affects new rounds only. Preparation runs its artifact work
+outside any lock, then takes a transaction-scoped advisory lock on the scope and task
+and records only if the inventory has not moved. Two concurrent preparers both finish
+and settle on the first committed row.
 
 ## Presentations and decisions
 
-Each reviewer gets one presentation with randomized opaque labels, created under the
-group lock so competing opens reuse one mapping. Host controls save favorite, tied
+Each reviewer gets one presentation per round with randomized opaque labels, created
+under the scope's advisory lock so competing opens from any group reuse one mapping. Host controls save favorite, tied
 subset, none or skip with authenticated identity, expected revision and idempotency
 key. A lone Unicode surrogate in notes is refused at request validation. Candidate
 membership and outcome shape have database constraints and triggers, and revisions
@@ -128,19 +140,20 @@ decision, through the same `benchmark_access` predicate launches use. A group wi
 benchmark is reviewed by its submitter alone. View is read-only. Archived benchmarks and benchmarks being deleted report read-only
 in group and task reads, including for owners and Edit recipients.
 
-Every read intersects group, task and every sample of the collection through
+Every read intersects the entry group, task and every sample of the round through
 `trial_visible_to`, the same predicate as the trial lists. That is narrower than the
 download route's `trial_readable_to`, so losing access to one contributing trial
 closes the review for that reader. That predicate lets an operator read a purged run, so
 reviews also refuse any sample whose job is purged, and a purged run closes the review
-for everyone. Review
-documents stay in the CAS after that, and after a group delete too, because the
+for everyone. The group panel marks only that task `unavailable`. Nothing prepares the
+task again until another run on it finishes. Review documents stay in the CAS after that, and after a group delete too, because the
 content-store sweep reclaims only purged runs and deleted analyses. An open reader is not
 pushed closed when access is revoked; its next request refuses.
 
-A group delete cascades its review history. Removing one task from a group cascades
-only that task's collection and decisions, and unlinking a source leaves copied
-history intact.
+Deleting the benchmark or the task version cascades its review history. Deleting one
+run group leaves rounds that include its runs closed to reads, because their samples
+are no longer visible, until another run on the task finishes. Unlinking a source
+leaves copied history intact.
 
 ## Reading documents
 
@@ -152,32 +165,32 @@ vault, decodes a whole JSON payload or holds a transaction across storage I/O. S
 
 ## Readiness
 
-Before a collection exists, group and task reads share the current-slot inventory and
-settlement rule. Missing slots, nonterminal jobs and pending automatic replacements
-report `collecting_runs`, and settled slots report `awaiting_preparation`. A scheduled
-replacement is already the slot's current execution, and it keeps `next_attempt_at` after
-it runs, so settling reads its job status and never that time. The group
-read marks a task with no captured contract `unsupported` and the page leaves it out;
-a direct task read of one answers 409. A ready collection counts its samples and a
-non-ready one counts eligible coverage entries.
+Before a task has a round, group and task reads share the inventory: fewer than two
+finished successful runs while others still run report `collecting_runs`, and two
+finished successes (or every slot final) report `awaiting_preparation`.
+`intended_count` sums the in-scope groups' targets. The group read marks a task with no
+captured contract `unsupported` and the page leaves it out; a direct task read of one
+answers 409. A ready round counts its samples and a non-ready one counts eligible
+coverage entries.
 
 Only the worker prepares, so the API process never reads a run's retained outputs for a
 review. Job finish triggers preparation after its execution transaction, and one
 housekeeping sweep repairs pending work every minute in bounded batches ordered by each
-pair's last attempt. The group reader waits: it shows "Preparing documents" and opens a
-task once it is ready. Preparation runs as the group's submitter with their own role, so
-an operator's launch of someone else's benchmark prepares, and a group whose submitter
-has lost Edit access stops preparing. Selection locks task rows with `SKIP LOCKED` and
-commits `review_last_attempted_at` first, so a revoked grant or a transient failure
-cannot monopolize the window. A completed replacement can revisit its own insufficient
-collection; repair otherwise skips insufficient and ready collections. A preparation
-failure never changes a run's outcome.
+pair's last attempt. The sweep takes only tasks with a job that finished after their
+`review_last_attempted_at`, or whose newest round has `artifacts_pending`; a running job
+is never polled, and one task's groups are prepared once per pass. Preparation runs as
+the selected group's submitter with their own role, so an operator's launch of someone
+else's benchmark prepares, and a group whose submitter has lost Edit access stops
+preparing. Selection locks task rows with `SKIP LOCKED` and commits
+`review_last_attempted_at` first, so a revoked grant or a transient failure cannot
+monopolize the window. A preparation failure never changes a run's outcome.
 
 ## Events
 
 `run_group_review_events` is one counter per group, published to Zero as only the group
-ID and revision. Recording a preparation, creating a presentation and saving a
-decision bump it from application code; the first bump creates the row. There are no
+ID and revision. Recording a change to a round, creating a presentation and saving a
+decision bump it, in one statement, for every in-scope group that has the task; the
+first bump creates each row. There are no
 triggers on core tables, so writes to tasks, trials and jobs do not depend on this
 feature. The `runGroups.reviewEvents` query uses the existing group grant, and the web
 invalidates one batched readiness query when the revision changes, with no per-item
