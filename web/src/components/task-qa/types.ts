@@ -13,4 +13,7 @@ export type TaskQaProps = {
   availableTasksError?: string;
   onRetryAvailableTasks?: () => void;
   onOpen?: () => void;
+  /** An issue to start a refinement from; the workspace reports when it is done with it. */
+  issueId?: string;
+  onIssueLeft?: () => void;
 };

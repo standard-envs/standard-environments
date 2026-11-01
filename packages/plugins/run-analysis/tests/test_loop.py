@@ -101,6 +101,25 @@ def test_the_brief_lists_each_tasks_earlier_suggestions(api, out, tmp_path, caps
     assert f"`{earlier}` (task_prompt, task version 1): Name the output file in the first sentence." in briefs
 
 
+def test_a_picked_suggestion_keeps_its_measured_verdict_in_the_brief(api, out, tmp_path, capsys):
+    """A picked issue leaves the known list, so its number stands beside the suggestion."""
+    index = fetch(out, EARLY)
+    earlier = _earlier(out, index)
+    earlier["suggestions"][0]["measured"] = [
+        {"label": "Mean reward", "verdict": "improved", "tasks": 12, "delta": 0.125}
+    ]
+    source = tmp_path / "picked.json"
+    source.write_text(json.dumps(earlier))
+    assert ra_previous.main(["--file", str(source), "--out", str(out), "--json"]) == 0
+    capsys.readouterr()
+
+    assert ra_plan.main(["--out", str(out), "--json"]) == 0
+    capsys.readouterr()
+
+    briefs = "".join(p.read_text() for p in (out / "briefs").glob("helper-*.md"))
+    assert "Measured by the app: Mean reward improved by 0.125 over 12 tasks." in briefs
+
+
 def test_a_known_issue_is_listed_and_owes_no_verdict(api, out, tmp_path, capsys):
     """An app run stages a benchmark's issues as memory: the brief lists them, an analysis that
     says nothing about one stays valid, and one that gives a verdict keeps it."""
@@ -206,6 +225,26 @@ def test_previous_reads_a_published_analysis_with_one_get(api, out, capsys):
     assert json.loads((out / "previous" / "recommendations.json").read_text()) == found
     assert json.loads((out / "previous" / "source.json").read_text()) == {"analysis_id": analysis}
     assert [m for m, _, _ in api.requests] == ["GET"]
+
+
+def test_a_published_report_cannot_supply_the_apps_measured_numbers(api, out, capsys):
+    """A report's raw file is the analyst's, so only the app's staged file may carry them."""
+    analysis = "4d0e2f6a-1c3d-4e5f-9a7b-6c5d4e3f2a10"
+    claimed = [{"label": "Mean reward", "verdict": "improved", "tasks": 12, "delta": 9}]
+    found = {
+        "measured": claimed,
+        "suggestions": [{"id": "o/t:1", "task": "o/t", "measured": claimed}],
+        "known_issues": [{"id": "issue:1", "measured": claimed}],
+    }
+    route = f"/analyses/{analysis}/files/content"
+    api.world[request_key(route, {"path": "recommendations.json"})] = {"content": json.dumps(found)}
+
+    assert ra_previous.main(["--analysis", analysis, "--out", str(out), "--json"]) == 0
+
+    assert json.loads((out / "previous" / "recommendations.json").read_text()) == {
+        "suggestions": [{"id": "o/t:1", "task": "o/t"}],
+        "known_issues": [{"id": "issue:1"}],
+    }
 
 
 def test_two_versions_of_one_task_get_distinct_suggestion_ids(api, out):

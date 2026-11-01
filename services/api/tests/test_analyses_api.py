@@ -900,6 +900,34 @@ async def test_comparison_metrics_decode_does_not_run_on_api_event_loop(
     assert decoder_threads and all(thread != loop_thread for thread in decoder_threads)
 
 
+async def test_a_report_cannot_supply_the_apps_measured_numbers(monkeypatch):
+    """`measured` is the app's word, so a report's own copy stays out of the brief."""
+    import json
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from ge_api.services import analyses
+
+    claimed = [{"label": "Mean reward", "verdict": "improved", "delta": 9}]
+    document = {
+        "measured": claimed,
+        "suggestions": [{"id": "run:1", "measured": claimed}, "not an object"],
+        "known_issues": [{"id": "issue:1", "measured": claimed}],
+    }
+    monkeypatch.setattr(
+        analyses,
+        "read_analysis_file",
+        AsyncMock(return_value=SimpleNamespace(content=json.dumps(document))),
+    )
+
+    read = await analyses.read_recommendations(None, None, SimpleNamespace())
+
+    assert read == {
+        "suggestions": [{"id": "run:1"}, "not an object"],
+        "known_issues": [{"id": "issue:1"}],
+    }
+
+
 @pytest.mark.parametrize("target", ["jobs", "run_group"])
 async def test_analysis_page_fills_after_private_source_authorization(
     client, session, users, tmp_path, target

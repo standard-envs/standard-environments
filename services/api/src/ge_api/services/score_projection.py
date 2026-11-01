@@ -693,6 +693,7 @@ async def drain(session: AsyncSession, queued: Sequence[Any]) -> int:
     from ge_api.services.analyze_rebuild import request_rebuilds
     from ge_api.services.analyze_stats import mark_family_boards
     from ge_api.services.campaign_cells import follow_queued_jobs
+    from ge_api.services.comparison_verdicts import follow_comparisons
 
     failed = 0
     projected: set[UUID] = set()
@@ -745,6 +746,7 @@ async def drain(session: AsyncSession, queued: Sequence[Any]) -> int:
                 )
             )
     await follow_queued_jobs(session, projected)
+    await follow_comparisons(session, projected)
     return failed
 
 
@@ -771,6 +773,11 @@ async def project_queued(sessions: async_sessionmaker[AsyncSession]) -> int:
     backfilled = await backfill_stored_pages(sessions)
     untimed = await mark_untimed_pages(sessions)
     logger.info("backfilled stored pages pages=%d untimed=%d", backfilled, untimed)
+    # Boards stored before a section the build now writes are rebuilt with it, once.
+    from ge_api.services.analyze_stats import backfill_board_sections
+
+    sections = await backfill_board_sections(sessions)
+    logger.info("backfilled board sections boards=%d", sections)
     return done
 
 

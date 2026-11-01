@@ -187,12 +187,12 @@ async def can_see_run_group(
 ) -> bool:
     """Whether *principal* may read *group*: its submitter, an admin or a benchmark
     share, the same rule `read_run_group` applies."""
-    return group.group_id in await _evidence_readable_group_ids(
+    return group.group_id in await evidence_readable_group_ids(
         session, [group], principal
     )
 
 
-async def _evidence_readable_group_ids(
+async def evidence_readable_group_ids(
     session: AsyncSession, groups: Collection[RunGroup], principal: Principal
 ) -> set[UUID]:
     """Combine owner/operator access with one fresh lookup of benchmark grants."""
@@ -1349,7 +1349,7 @@ async def read_run_group_attempt_slots(
 ) -> tuple[AttemptSlotRead, ...]:
     """Read logical slots for an owner, operator or authorized benchmark recipient."""
     group = await session.get(RunGroup, group_id)
-    if group is None or group_id not in await _evidence_readable_group_ids(
+    if group is None or group_id not in await evidence_readable_group_ids(
         session, (group,), principal
     ):
         raise RunGroupNotFound(f"no run group {group_id}")
@@ -1400,7 +1400,7 @@ async def read_run_group(
 ) -> RunGroupRead:
     """Read a group for its owner, an operator or an authorized benchmark recipient."""
     group = await session.get(RunGroup, group_id)
-    if group is None or group_id not in await _evidence_readable_group_ids(
+    if group is None or group_id not in await evidence_readable_group_ids(
         session, (group,), principal
     ):
         raise RunGroupNotFound(f"no run group {group_id}")
@@ -1430,7 +1430,7 @@ async def read_run_groups(
             sa.select(RunGroup).where(RunGroup.group_id.in_(group_ids))
         )
     }
-    readable = await _evidence_readable_group_ids(session, found.values(), principal)
+    readable = await evidence_readable_group_ids(session, found.values(), principal)
     groups = []
     for group_id in group_ids:
         group = found.get(group_id)
@@ -1462,7 +1462,7 @@ async def read_run_group_cohort(
 ) -> RunGroupCohortRead:
     """Page fully graded comparisons that respect private run ownership."""
     anchor = await session.get(RunGroup, group_id)
-    if anchor is None or group_id not in await _evidence_readable_group_ids(
+    if anchor is None or group_id not in await evidence_readable_group_ids(
         session, (anchor,), principal
     ):
         raise RunGroupNotFound(f"no run group {group_id}")

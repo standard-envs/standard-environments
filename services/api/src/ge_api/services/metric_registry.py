@@ -13,6 +13,7 @@ from typing import Any, Literal, NamedTuple
 
 from ge_api.services.results import GATEWAY_USAGE_KEY
 from ge_api.services.trace_tool_metrics import (
+    CODE_MODE_MCP,
     TOOL_CLASS_NAMES,
     has_tool_classes,
     reports_mcp_servers,
@@ -129,6 +130,8 @@ class MetricRow:
     needs: Needs = "stored"
     #: Set by the counted grade, so a regrade's own value; others are the run's.
     graded: bool = False
+    #: A comparison's measured verdict reports this metric beside mean reward.
+    verdict: bool = False
 
 
 def _mapping(value: Any) -> Mapping[str, Any]:
@@ -297,8 +300,17 @@ def _invoked(field: str, *, distinct: bool = False):
     def extract(source: TrialMetricInput) -> Measured | None:
         """Unknown when the harness's skill loads or MCP calls do not show apart."""
         counts = _available_map(source, field)
-        reports = reports_mcp_servers if field == "mcp_servers" else reports_skills
-        if counts is None or not reports(_harness(source)):
+        harness = _harness(source)
+        if field == "mcp_servers":
+            tools = _mapping(_mapping(source.trace).get("tools"))
+            # A code-mode script's counts are call sites, and one in a loop runs more
+            # than once, so only the servers it names are known.
+            known = reports_mcp_servers(harness, tools) and (
+                distinct or (harness or "") not in CODE_MODE_MCP
+            )
+        else:
+            known = reports_skills(harness)
+        if counts is None or not known:
             return None
         calls = [n for n in counts.values() if isinstance(n, int)]
         return Measured(float(len(calls) if distinct else sum(calls)))
@@ -399,6 +411,7 @@ def _row(
     extract: Callable[[TrialMetricInput], Measured | None],
     config_aggregate: Literal["mean", "median"] = "mean",
     graded: bool = False,
+    verdict: bool = False,
 ) -> MetricRow:
     """One registry row, in the order the columns read; every Quality and Rubric row is
     graded."""
@@ -412,6 +425,7 @@ def _row(
         extract,
         config_aggregate=config_aggregate,
         graded=graded or group in (_QUALITY, _RUBRIC),
+        verdict=verdict,
     )
 
 
@@ -583,6 +597,7 @@ STORED_METRICS: tuple[MetricRow, ...] = (
         _EFFICIENCY,
         "Cost of the trial in US dollars, as recorded with its measurement source.",
         _column("cost_usd"),
+        verdict=True,
     ),
     _row(
         "wall_seconds",
@@ -745,6 +760,33 @@ STORED_METRICS: tuple[MetricRow, ...] = (
     ),
 )
 _BY_KEY = {row.key: row for row in STORED_METRICS}
+
+
+@dataclass(frozen=True)
+class VerdictMeasure:
+    """One line of a comparison's measured verdict and which way is better."""
+
+    key: str
+    label: str
+    direction: Direction
+
+
+#: A task's reward at or above this passes, on the verdict's pass@k line.
+VERDICT_PASS_LINE = 0.5
+REWARD_MEASURE = VerdictMeasure("reward", "Mean reward", "higher")
+PASS_MEASURE = VerdictMeasure(
+    f"pass@{VERDICT_PASS_LINE}", f"Pass at {VERDICT_PASS_LINE}", "higher"
+)
+#: Mean reward first and pass@k its own line; a metric row joins with `verdict=True`.
+VERDICT_MEASURES: tuple[VerdictMeasure, ...] = (
+    REWARD_MEASURE,
+    PASS_MEASURE,
+    *(
+        VerdictMeasure(row.key, row.label, row.direction)
+        for row in STORED_METRICS
+        if row.verdict
+    ),
+)
 
 
 def _reward_row(dimension: str) -> MetricRow:

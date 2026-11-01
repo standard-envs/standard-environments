@@ -11,6 +11,8 @@ from ge_core.conversation_tools import DEFAULT_PLUGIN
 
 MAX_SELECTED_RUNS = 100
 MAX_SELECTED_EXECUTION_IDENTITIES = 500
+#: The conversation title column's limit.
+QA_TITLE_CHARS = 160
 
 
 class QaModel(BaseModel):
@@ -100,6 +102,8 @@ class QaContext(QaModel):
     trial_ids: list[UUID] | None = None
     evidence_filter: QaEvidenceFilter | None = None
     analyze_selection: QaAnalyzeSelection | None = None
+    #: The issue this conversation sets out to fix; its refinements carry it onward.
+    issue_id: UUID | None = None
 
     @model_validator(mode="after")
     def unique(self) -> QaContext:
@@ -111,12 +115,20 @@ class QaContext(QaModel):
         return self
 
 
+class QaIssueStart(QaModel):
+    """A conversation's start from one issue: its evidence and what to ask for."""
+
+    context: QaContext
+    title: str
+    objective: str
+
+
 class QaCreate(QaModel):
     """Start a private conversation in a benchmark or selected My Tasks."""
 
     plugin: str = Field(default=DEFAULT_PLUGIN, pattern=r"^[a-z0-9][a-z0-9-]{0,62}$")
     benchmark_id: UUID | None = None
-    title: str | None = Field(default=None, min_length=1, max_length=160)
+    title: str | None = Field(default=None, min_length=1, max_length=QA_TITLE_CHARS)
     context: QaContext = Field(default_factory=QaContext)
 
 

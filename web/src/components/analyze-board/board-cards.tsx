@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import type { Board, BoardJudge } from "@/data/analyze-board";
 import {
   curveLine, curves, frontierScatter, headToHead, judgeCases, judgeDumbbell, lengthBias, linesByTask, logUnit, metricRows, outcomes,
-  pairName, rankChart, ranked, rerun, scopeIds, spread, stacked, taskCorr, taskDifficulty, taskGrid, taskQuality, type Built, type View,
+  pairName, rankChart, ranked, REBUILDING, rerun, roundTotals, scopeIds, spread, stacked, taskCorr, taskDifficulty, taskGrid, taskQuality, type Built, type View,
 } from "./board-charts";
 import { DIRECTION, fmt, fp, meta, pIs, signed, whatWhy } from "./board-model";
 
@@ -57,6 +57,12 @@ const RELIAB: string[] = [...PER_LINE, ...PER_CONFIG];
 
 /** The measures of a list that have a stored value for some run group. */
 const avail = (v: View, keys: (v: View) => string[]) => keys(v).filter(v.m.has);
+/** The usage measures the board totals per round and per pair, in reading order. */
+const USAGE = ["cost_usd", "total_tokens", "input_tokens", "cached_tokens", "output_tokens", "reasoning_tokens"];
+/** The usage measures this board has totals for; one stored before them lists cost alone, so its cards say it is rebuilding. */
+// Review finding (PR 1371, keep the cards when no usage measure has a value) does not hold: the board
+// hides every list card with no measured key (`cards` in analyze-board.tsx), Ranked and By task cost too.
+const usageKeys = (v: View) => (v.m.d.usage ? USAGE.filter((k) => v.m.d.usage!.rounds.some((r) => r.key === k)) : ["cost_usd"]);
 /** Whether the lineup holds a single run group. */
 const one = (v: View) => v.lineup.length === 1;
 /** The stored pairs of graders, each as `a vs b`. */
@@ -74,11 +80,11 @@ function relValue(v: View, id: string, field: string, tau: string): number | nul
 
 /** The board's sectors in reading order. */
 export const SECTORS = [
+  { id: "cost", name: "Cost and tokens", blurb: "What each point of reward costs, and where the tokens go." },
+  { id: "time", name: "Time and speed", blurb: "How long a trial takes, which phase the time goes to, and how fast the agent writes." },
   { id: "outcome", name: "Outcome and quality", blurb: "How well each run group did the work, how evenly across tasks, and how sure we can be." },
   { id: "reliability", name: "Consistency and reruns", blurb: "Whether a run group does the same thing twice, and how its trials end. The rerun measures need reruns of the same task and show only run groups that reran one." },
   { id: "significance", name: "Head to head and significance", blurb: "Which differences are real: one omnibus test, then Holm-adjusted paired comparisons, rank intervals and the smallest gap these tasks can detect." },
-  { id: "cost", name: "Cost and tokens", blurb: "What each point of reward costs, and where the tokens go." },
-  { id: "time", name: "Time and speed", blurb: "How long a trial takes, which phase the time goes to, and how fast the agent writes." },
   { id: "behaviour", name: "Behaviour", blurb: "How each run group works: turns, tools, and the mix of reading, editing and running." },
   { id: "judge", name: "Grader agreement", blurb: "Whether two graders of the same cases agree, paired across this benchmark's groups by each task's case." },
   { id: "tasks", name: "Tasks", blurb: "Which tasks separate run groups, which are saturated, and which duplicate each other." },
@@ -167,6 +173,14 @@ export const CARDS: Card[] = [
     sub: () => "Point: rank on the full task set. Bar: 95% interval of the rank over 4,000 resamples of tasks. Tier: not significantly worse than the tier's leader (Holm).",
     why: ["Range bars on a rank axis.", "Shows which leaderboard places are earned and which are a coin toss."], build: (v) => rankChart(v) },
 
+  { sector: "cost", id: "c-round", scope: true, list: usageKeys, title: "Per round",
+    sub: (v, k) => `${whatWhy(v.m, k).label} for one round: each task's mean summed over the tasks the run group covered. Log scale; hover for how many tasks it summed.`,
+    why: ["Ranked dots on a log scale.", "What one pass over the benchmark costs each run group, in money and in tokens."],
+    build: (v, c) => roundTotals(v, c.metric, c.scope) },
+  { sector: "cost", id: "c-shared", list: usageKeys, title: "Shared-task totals",
+    sub: (v, k) => `${whatWhy(v.m, k).label} summed over only the tasks both run groups ran, so a run group that covered more tasks is not charged for them.`,
+    why: ["Table.", "The net difference in cost and tokens between two run groups, on the same work."],
+    table: (v, c) => <SharedTotals v={v} metric={c.metric} /> },
   { sector: "cost", id: "c-frontier", wide: true, scope: true, info: "cost_usd", title: "Reward against cost",
     sub: () => "Mean reward against mean cost per trial, log scale. Dashed step: the frontier, where no cheaper run group scores higher. Whiskers: 95% intervals.",
     why: ["Scatter with a frontier.", "Names the run groups worth considering at each budget."],
@@ -338,6 +352,35 @@ function JudgeStats({ judge }: { judge: BoardJudge }) {
         p.case_level ? level(name, "cases", p.case_level) : few("cases", p.cases.length, 5)];
     })}</tbody>
   </table></div>;
+}
+
+/** Each lineup pair's totals of one usage measure over the tasks both ran, their difference and their ratio;
+    a lineup of one is paired with every other run group. */
+function SharedTotals({ v, metric }: { v: View; metric: string }) {
+  const usage = v.m.d.usage;
+  if (!usage) return <p className="text-sm text-muted">{REBUILDING}</p>;
+  const pairs = one(v) ? v.m.ids.filter((id) => id !== v.lineup[0]).map((id) => [v.lineup[0], id])
+    : v.lineup.flatMap((a, i) => v.lineup.slice(i + 1).map((b) => [a, b]));
+  // Review finding (PR 1371, the lone-lineup scan is cubic) stands as built: production's largest board
+  // has 14 run groups (2026-11-01), so a render scans at most 13 pairs against 546 stored rows.
+  const rows = pairs.flatMap(([a, b]) => {
+    const r = usage.shared.find((x) => x.key === metric && ((x.a === a && x.b === b) || (x.a === b && x.b === a)));
+    return r ? [{ a, b, tasks: r.tasks, x: r.a === a ? r.a_total : r.b_total, y: r.a === a ? r.b_total : r.a_total }] : [];
+  });
+  // A pair the stored sums hold no row for has no task both ran with a value, so the card names it.
+  const unmatched = pairs.filter(([a, b]) => !rows.some((r) => r.a === a && r.b === b)).map(([a, b]) => `${v.m.label[a]} vs ${v.m.label[b]}`);
+  const none = unmatched.length ? <p className="mt-2 text-sm text-muted">{`No task both ran has a value for: ${unmatched.join("; ")}.`}</p> : null;
+  if (!rows.length) return none ?? <p className="text-sm text-muted">Add two run groups to compare their totals.</p>;
+  const unit = metric === "cost_usd" ? "usd" : "tokens";
+  return <div className="overflow-x-auto"><table className="w-full text-sm">
+    <thead><tr className="border-b border-border-soft">{["Pair (first against second)", "Tasks both measured", "First", "Second", "Difference", "Ratio"].map((h) => <th key={h} className={TH}>{h}</th>)}</tr></thead>
+    <tbody>{rows.map((r) => <tr key={`${r.a}|${r.b}`} className="border-b border-border-soft">
+      <td className="px-2 py-1.5">{v.m.label[r.a]} vs {v.m.label[r.b]}</td><td className={TD}>{r.tasks}</td>
+      <td className={TD}>{fmt(unit, r.x)}</td><td className={TD}>{fmt(unit, r.y)}</td>
+      <td className={TD}>{`${r.x >= r.y ? "+" : "−"}${fmt(unit, Math.abs(r.x - r.y))}`}</td>
+      <td className={TD}>{r.y ? `${(r.x / r.y).toFixed(2)}×` : "not computable"}</td>
+    </tr>)}</tbody>
+  </table>{none}</div>;
 }
 
 /** Judge checks this board cannot run yet, with what each needs. */

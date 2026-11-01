@@ -15,7 +15,9 @@ from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import DraftRevision, RepoBenchmark
+from ge_api.db.tables.skill_refinements import SkillRefinement
 from ge_api.db.tables.task_qa import TaskQaProposal, TaskQaSession, TaskQaTurn
+from ge_api.schemas import ComparisonOriginRequest
 from ge_api.services import prompt_workspaces as workspace
 from ge_api.services.authoring import (
     MAX_FILE_BYTES,
@@ -663,7 +665,8 @@ async def validate_experiment(
             "Keep model, judge, effort, sampling and lane fixed between prompt arms",
         )
     approved = spec.get("approved_request")
-    request = body.model_dump(mode="json")
+    # The origin comes from the proposal; requests approved earlier never held one.
+    request = body.model_dump(mode="json", exclude={"origin"})
     if rerun and approved:
         request["idempotency_key"] = approved["idempotency_key"]
     if approved and approved != request:
@@ -672,6 +675,21 @@ async def validate_experiment(
         )
     proposal.experiment = {**spec, "approved_request": request}
     return proposal
+
+
+async def experiment_origin(
+    db: AsyncSession, proposal: TaskQaProposal
+) -> ComparisonOriginRequest | None:
+    """The issue a refinement's evaluation tests; other experiments name none."""
+    refinement_id = (proposal.result or {}).get("refinement_id")
+    if refinement_id is None:
+        return None
+    issue_id = await db.scalar(
+        sa.select(SkillRefinement.issue_id).where(
+            SkillRefinement.refinement_id == UUID(refinement_id)
+        )
+    )
+    return ComparisonOriginRequest(issue_id=issue_id) if issue_id else None
 
 
 async def record_experiment_result(

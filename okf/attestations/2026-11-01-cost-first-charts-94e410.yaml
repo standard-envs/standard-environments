@@ -1,0 +1,42 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/cost-first-charts"
+  at: "2026-11-01T19:09:58Z"
+  kind: reread
+  status: pass
+  method: "Re-read 'What is stored' (usage paragraph) against analyze_stats.usage_totals, _document, BOARD_SECTIONS and backfill_board_sections and score_projection.project_queued; re-read the page-layout section against board-cards SECTORS and the c-round/c-shared cards, board-charts roundTotals, ranked, groupNames and linesByTask, and board-model distinguish and labelFor. Other sections were not re-read."
+  details: "Adds the usage section and its start-up backfill, the new sector order, the Per round and Shared-task totals cards, the label rule that skips shared parts, the 180 px name cut and the missing-row note."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/cost-first-charts"
+  at: "2026-11-01T19:09:58Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because it lists analyze-board.md as a resource; searched it for sector, usage, label and analyze-board references and found only that resource line. The note was not re-read."
+  details: "No change: campaigns does not restate the Analyze board's layout or stored sections."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/cost-first-charts"
+  at: "2026-11-01T19:22:51Z"
+  kind: reread
+  status: pass
+  method: "Re-read the page-layout paragraph after review round 1 against board-model labelFor and distinguish and board-charts ranked, spread, stacked, frontierScatter, curves and linesByTask; other sections were not re-read."
+  details: "Run groups are named by model and effort (no stored name is read yet); the missing-row note now covers spread, stacked, frontier and curve cards too."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/cost-first-charts"
+  at: "2026-11-01T19:35:51Z"
+  kind: reread
+  status: pass
+  method: "Re-read the usage paragraph in 'What is stored' against analyze_stats.backfill_board_sections after the judge-board fix; other sections were not re-read."
+  details: "The start-up pass reads only group and dataset boards; a judge board is never marked for usage."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/cost-first-charts"
+  at: "2026-11-01T19:40:51Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Shared-task totals sentences against board-cards SharedTotals after the unmatched-pair change; other sections were not re-read."
+  details: "A compared pair with no task both ran that has a value is named under the table."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/cost-first-charts"
+  at: "2026-11-01T20:08:33Z"
+  kind: reread
+  status: pass
+  method: "Re-read the usage paragraph in 'What is stored' against analyze_queries.RETRIED, analyze_stats.usage_totals and _document after review round 4, and the page-layout paragraph against board-charts ranked, frontierScatter, curves and judgeDumbbell and board-cards SharedTotals; other sections were not re-read."
+  details: "Round totals now carry each run's earlier, retried attempts' spend from its stored receipts (the per-trial cells stay each trial's own); the dumbbell axis cuts names; a card that draws no lineup run group names them; the shared count column reads Tasks both measured."

@@ -23,11 +23,19 @@ from ge_api.db.tables import (
     RunGroupJob,
     Trial,
 )
-from ge_api.schemas import ImprovementIssueRead, IssueVerdictRead
+from ge_api.schemas import (
+    ComparisonVerdictRead,
+    ImprovementIssueRead,
+    IssueVerdictRead,
+)
 from ge_api.services.analyses import (
     AnalysisTargetSpec,
     analysis_facts,
     may_cancel,
+)
+from ge_api.services.comparison_verdict_reads import (
+    measured_by_issue,
+    measured_for_analysis,
 )
 from ge_core.ports.identity import Principal, Role
 
@@ -108,6 +116,7 @@ class IssueView:
     group_id: UUID | None
     may_dismiss: bool
     verdicts: tuple[IssueVerdictRead, ...]
+    measured: tuple[ComparisonVerdictRead, ...] = ()
 
 
 def issue_read(view: IssueView) -> ImprovementIssueRead:
@@ -130,6 +139,7 @@ def issue_read(view: IssueView) -> ImprovementIssueRead:
         dismissed_at=issue.dismissed_at,
         may_dismiss=view.may_dismiss,
         verdicts=list(view.verdicts),
+        measured=list(view.measured),
     )
 
 
@@ -148,7 +158,7 @@ async def _readable(
     session: AsyncSession, principal: Principal, analyses: Iterable[Analysis]
 ) -> set[UUID]:
     """The ids among *analyses* that *principal* reads."""
-    return (await analysis_facts(session, list(analyses), principal)).readable
+    return set((await analysis_facts(session, list(analyses), principal)).readable)
 
 
 async def _views(
@@ -174,6 +184,9 @@ async def _views(
     for row in found:
         if row.analysis_id in readable:
             trail.setdefault(row.issue_id, []).append(row)
+    measured = await measured_by_issue(
+        session, principal, [row.issue_id for row in issues]
+    )
     views = []
     for issue in issues:
         origin = analyses[issue.origin_analysis_id]
@@ -193,7 +206,11 @@ async def _views(
         verdicts.sort(key=lambda found: found.at or datetime.max.replace(tzinfo=UTC))
         views.append(
             IssueView(
-                issue, origin.group_id, may_cancel(origin, principal), tuple(verdicts)
+                issue,
+                origin.group_id,
+                may_cancel(origin, principal),
+                tuple(verdicts),
+                tuple(measured.get(issue.issue_id, ())),
             )
         )
     return views
@@ -238,6 +255,25 @@ async def readable_issue_ids(
     return {issue_id for issue_id, origin in pairs if origin in readable}
 
 
+async def readable_issue_on(
+    session: AsyncSession,
+    principal: Principal,
+    issue_id: UUID,
+    *,
+    custom_benchmark_id: UUID | None,
+    dataset_id: UUID | None = None,
+) -> bool:
+    """Whether this reader reads the issue and it sits on exactly this benchmark or
+    dataset, the test for naming an issue from a conversation or a launch."""
+    issue = await session.get(ImprovementIssue, issue_id)
+    if issue is None or (issue.custom_benchmark_id, issue.dataset_id) != (
+        custom_benchmark_id,
+        dataset_id,
+    ):
+        return False
+    return issue_id in await readable_issue_ids(session, principal, [issue_id])
+
+
 async def dismiss_issue(
     session: AsyncSession, principal: Principal, issue_id: UUID, reason: str
 ) -> IssueView:
@@ -255,12 +291,35 @@ async def dismiss_issue(
     return view
 
 
-def _known(row: ImprovementIssue) -> dict[str, Any]:
+def _staged(rows: Iterable[ComparisonVerdictRead]) -> list[dict[str, Any]]:
+    """Measured verdicts as the analyst is handed them: the numbers to explain."""
+    return [
+        row.model_dump(
+            mode="json",
+            include={
+                "group_id",
+                "label",
+                "verdict",
+                "tasks",
+                "delta",
+                "ci_low",
+                "ci_high",
+                "mde",
+            },
+        )
+        for row in rows
+    ]
+
+
+def _known(
+    row: ImprovementIssue, measured: Iterable[ComparisonVerdictRead]
+) -> dict[str, Any]:
     """An issue as the analyst sees it in the known list, to add to or skip."""
     return {
         **row.suggestion,
         "id": f"{ISSUE_PREFIX}{row.issue_id}",
         "state": str(row.state),
+        **({"measured": rows} if (rows := _staged(measured)) else {}),
     }
 
 
@@ -279,6 +338,7 @@ async def _target_jobs(session: AsyncSession, spec: AnalysisTargetSpec) -> set[U
     """The jobs *spec* reads now, whichever way it names them."""
     if spec.kind is AnalysisTarget.JOBS:
         return set(spec.job_ids)
+    found: sa.Select[Any]
     if spec.kind is AnalysisTarget.RUN_GROUP:
         found = sa.select(RunGroupJob.job_id).where(
             RunGroupJob.group_id == spec.group_id
@@ -350,28 +410,40 @@ async def issue_context(
         and not origins[row.origin_analysis_id].owner_only
     ]
     same_runs = await _read_same_runs(session, spec, list(origins))
+    measured = await measured_by_issue(session, reader, [row.issue_id for row in kept])
     known: list[dict[str, Any]] = []
     held: list[dict[str, Any]] = []
     withheld: set[str] = set()
+    picks: dict[str, list[dict[str, Any]]] = {}
     for row in kept:
         picked = row.origin_analysis_id == previous_analysis_id
+        if picked and row.issue_id in measured:
+            picks[row.suggestion_id] = _staged(measured[row.issue_id])
         if row.state == IssueState.DISMISSED or row.origin_analysis_id in same_runs:
             dismissed = row.state == IssueState.DISMISSED
             held.append(_listed(row, row.dismissed_reason if dismissed else SAME_RUNS))
             if picked:
                 withheld.add(row.suggestion_id)
         elif not picked:
-            known.append(_known(row))
-    if not known and not held:
+            known.append(_known(row, measured.get(row.issue_id, ())))
+    launched = (
+        _staged(await measured_for_analysis(session, reader, previous_analysis_id))
+        if previous_analysis_id
+        else []
+    )
+    if not known and not held and not picks and not launched:
         return recommendations
     earlier = recommendations or {"schema": 1, "suggestions": []}
     return {
         **earlier,
         "suggestions": [
-            item
+            {**item, "measured": picks[item["id"]]}
+            if isinstance(item, dict) and item.get("id") in picks
+            else item
             for item in earlier["suggestions"]
             if not (isinstance(item, dict) and item.get("id") in withheld)
         ],
         "known_issues": known,
         "do_not_raise": held,
+        **({"measured": launched} if launched else {}),
     }

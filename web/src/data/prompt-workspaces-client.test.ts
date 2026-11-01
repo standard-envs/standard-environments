@@ -164,10 +164,11 @@ it("sends a bulk edit and maps each outcome", async () => {
 });
 
 it("builds both overlays and refuses with the server's message", async () => {
-  respond({ committed_overlay_id: DRAFT, edited_overlay_id: REVISION });
+  respond({ committed_overlay_id: DRAFT, edited_overlay_id: REVISION, origin_issue_id: DRAFT });
   expect(await buildPromptOverlays(BENCHMARK)).toEqual({
     committedOverlayId: DRAFT,
     editedOverlayId: REVISION,
+    originIssueId: DRAFT,
   });
 
   respond({ detail: "the owner no longer has access to it on GitHub" }, { status: 409 });

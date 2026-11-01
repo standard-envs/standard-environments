@@ -4,7 +4,7 @@ import { expect, it } from "vitest";
 import { boardSchema } from "@/data/analyze-board";
 import { buildModel, graderName, meta, pIs, whatWhy } from "./board-model";
 import { CARDS, SECTORS } from "./board-cards";
-import { curveLine, frontierScatter, spread, headToHead, judgeCases, judgeDumbbell, linesByTask, metricRows, outcomes, ranked, taskCorr, taskGrid, taskQuality, type Option, type View } from "./board-charts";
+import { curveLine, curves, frontierScatter, spread, stacked, headToHead, judgeCases, judgeDumbbell, linesByTask, metricRows, outcomes, ranked, taskCorr, taskGrid, taskQuality, type Option, type View } from "./board-charts";
 import { PALETTE } from "./board-theme";
 import stored from "./fixtures/stored-board.json";
 
@@ -461,4 +461,144 @@ it("draws a lineup member's task-spread box heavier than the rest, which keep th
   const style = (id: string) => box.data.find((d) => d.cfg === id)!.itemStyle;
   expect(style("c1").borderWidth).toBeGreaterThan(style("c0").borderWidth);
   expect(style("c0").borderColor).toBe(PALETTE[0]);
+});
+
+it("opens on cost and tokens, then time and speed, then outcome and quality", () => {
+  expect(SECTORS.map((s) => s.name)).toEqual(["Cost and tokens", "Time and speed", "Outcome and quality", "Consistency and reruns",
+    "Head to head and significance", "Behaviour", "Grader agreement", "Tasks"]);
+});
+
+it("tells same-named run groups apart only by the parts that differ among them", () => {
+  const [a, b] = stored.configurations;
+  const other = { ...a, id: "sha256:other", key: "c2", harness: "claude-code" };
+  const { m } = patched({ configurations: [a, { ...b, model: a.model }, other] });
+  expect(["c0", "c1", "c2"].map((key) => m.label[key])).toEqual(["Model a high · codex · c0", "Model a high · codex · c1", "Model a high · claude-code"]);
+});
+
+/** The run-group axis of a built chart: the first category axis of its y axes. */
+const groupAxis = (opt: Option) => ([] as Option[]).concat(opt.yAxis as Option)[0] as { axisLabel: Option };
+
+it("caps a run group's axis name so a long label leaves the plot its room, and keeps coverage for the tooltip", () => {
+  const long = "Terra 6.1 xhigh · codex · openai · 0.165.0 · gpt-6.1-terra · c0347cd33";
+  const v = patched({ configurations: stored.configurations.map((c) => ({ ...c, complete: false, harness_version: long })) });
+  const opt = ranked(v, v.m.ids.map((config) => ({ config, value: 0.5 })), "reward").opt;
+  const label = groupAxis(opt).axisLabel;
+  expect(label.overflow).toBe("truncate");
+  expect(label.width).toBeLessThanOrEqual(180);
+  const id = v.m.ids[0], cfg = v.m.cfg[id];
+  expect((label.formatter as (n: string) => string)(v.m.label[id])).not.toContain("tasks)");
+  expect(tooltipHtml(opt)).toContain(`(${cfg.tasks}/${cfg.task_count} tasks)`);
+});
+
+it("keeps the by-task plot its height: task names lie flat and are cut, never rotated", () => {
+  const v = patched({});
+  const axis = (linesByTask(v, "reward").opt.xAxis as { axisLabel: Option }).axisLabel;
+  expect(axis.rotate).toBe(0);
+  expect(axis.overflow).toBe("truncate");
+  expect(axis.hideOverlap).toBe(true);
+});
+
+it("names a lineup run group the spread, stacked, frontier and curve cards have no value for", () => {
+  const [, absent] = patched({}).m.ids;
+  /** The stored board with *absent*'s stored rows for *keys* removed. */
+  const without = (keys: string[]) => patched({ configs: stored.configs.filter((c) => !(c.config === absent && keys.includes(c.key))) });
+  expect(spread(without(["reward"]), "reward", "all").missing).toEqual([absent]);
+  const parts = [{ key: "uncached_input_tokens", label: "Uncached input", color: "#3fa7d6" }, { key: "cached_tokens", label: "Cached input", color: "#a9d8ee" }];
+  expect(stacked(without(["uncached_input_tokens", "cached_tokens"]), parts, { scope: "all", unit: "tokens" }).missing).toEqual([absent]);
+  const front = patched({ frontier: stored.frontier.filter((r) => r.config !== absent) });
+  expect(frontierScatter(front, "cost", "cost_frontier", { scope: "all", unit: "usd", xName: "Cost" }).missing).toEqual([absent]);
+  /** One-point curve series for run group *id*, and none for *absent*. */
+  const line = (id: string) => (id === absent ? null : [{ type: "line", id, data: [[1, 0.5]] }]);
+  const curve = curves(patched({}), line, { xName: "k", yName: "pass@k", xFmt: String, infoKey: "reward", emptyText: "none" });
+  expect(curve.missing).toEqual([absent]);
+});
+
+it("names the lineup run groups a ranking, frontier or curve card draws nothing for", () => {
+  const v = patched({}), [zero, ...rest] = v.lineup;
+  const built = ranked(v, [{ config: zero, value: 0 }], "cost_usd", { log: true });
+  expect(built.skipped?.map((s) => s.config)).toEqual([zero]);
+  expect(built.missing).toEqual(rest);
+  const front = patched({ frontier: stored.frontier.filter((r) => r.config === zero).map((r) => ({ ...r, cost: 0 })) });
+  expect(frontierScatter(front, "cost", "cost_frontier", { scope: "all", unit: "usd", xName: "Cost" }).missing).toEqual(rest);
+  const curve = curves(v, () => null, { xName: "k", yName: "pass@k", xFmt: String, infoKey: "reward", emptyText: "none" });
+  expect(curve.missing).toEqual(v.lineup);
+});
+
+it("names the lineup run groups a spread, stacked or by-task card draws nothing for", () => {
+  const keys = ["uncached_input_tokens", "cached_tokens", "cost_usd", "reward"];
+  const v = patched({ configs: stored.configs.filter((c) => !keys.includes(c.key)), cells: stored.cells.filter((c) => !keys.includes(c.key)),
+    task_field: stored.task_field.filter((r) => !keys.includes(r.key)) });
+  expect(spread(v, "reward", "all").missing).toEqual(v.lineup);
+  const parts = [{ key: "uncached_input_tokens", label: "Uncached input", color: "#3fa7d6" }, { key: "cached_tokens", label: "Cached input", color: "#a9d8ee" }];
+  expect(stacked(v, parts, { scope: "all", unit: "tokens" }).missing).toEqual(v.lineup);
+  expect(linesByTask(v, "cost_usd").missing).toEqual(v.lineup);
+});
+
+it("cuts a run group's name on the grader dumbbell's axis, and names it in full on hover", () => {
+  const v = patched({}), [x] = v.m.ids;
+  const opt = judgeDumbbell(v, pairing([{ config: v.m.cfg[x].id, a: 0.6, b: 0.5 }]), "recall vs review").opt;
+  const axis = groupAxis(opt) as { axisLabel: Option; tooltip?: { formatter: (p: { value: string }) => string } };
+  expect(axis.axisLabel.overflow).toBe("truncate");
+  expect(axis.axisLabel.width).toBeLessThanOrEqual(180);
+  expect(axis.tooltip?.formatter({ value: v.m.label[x] })).toContain(v.m.label[x]);
+});
+
+it("names a lineup run group the ranking has no value for, and draws the rest", () => {
+  const v = patched({}), [drawn, absent] = v.m.ids;
+  const built = ranked(v, [{ config: drawn, value: 0.5 }], "reward");
+  expect(built.missing).toEqual([absent]);
+  expect((built.opt.series as { data: unknown[] }[])[0].data).toHaveLength(1);
+});
+
+it("names a lineup run group with no values by task, and says so instead of an empty plot when it is the only one", () => {
+  const base = patched({}), [absent, drawn] = base.m.ids;
+  const v = patched({ cells: stored.cells.filter((c) => !(c.config === absent && c.key === "cost_usd")) });
+  expect(linesByTask(v, "cost_usd").missing).toEqual([absent]);
+  const alone = linesByTask({ ...v, lineup: [absent] }, "cost_usd");
+  expect(alone.empty).toContain(v.m.label[absent]);
+  expect(linesByTask({ ...v, lineup: [drawn] }, "cost_usd").missing ?? []).toEqual([]);
+});
+
+/** A stored usage section: c0 and c1's one-round totals, and their sums over the tasks both ran. */
+const usage = (b: number) => ({
+  rounds: [{ config: "c0", key: "cost_usd", total: 3, tasks: 3 }, { config: "c1", key: "cost_usd", total: 1.5, tasks: 2 }],
+  shared: [{ a: "c0", b: "c1", key: "cost_usd", tasks: 2, a_total: 2, b_total: b }],
+});
+/** A card's table rendered to the page, for the view *v*. */
+const table = (id: string, v: View) => render(createElement(Fragment, null, CARDS.find((c) => c.id === id)!.table!(v, { scope: "all", metric: "cost_usd", tau: "0.5" }, null)));
+
+it("ranks each run group's one-round cost from the stored usage, with the tasks it summed", () => {
+  const v = patched({ usage: usage(1) });
+  const built = CARDS.find((c) => c.id === "c-round")!.build!(v, { scope: "all", metric: "cost_usd", tau: "0.5" }, null);
+  const points = (built.opt.series as { data: { value: number[]; cfg: string }[] }[]).at(-1)!.data;
+  expect(points.map((p) => [p.cfg, p.value[0]])).toEqual([["c1", 1.5], ["c0", 3]]);
+  expect(tooltipHtml(built.opt)).toContain("2 of");
+  const printed = (built.opt.yAxis as { data: string[] }[])[1].data;
+  expect(printed).toEqual(["$1.50 · 2 of 3 tasks", "$3.00"]);
+});
+
+it("compares a lineup pair's totals on the tasks both ran, and calls a ratio over zero not computable", () => {
+  table("c-shared", patched({ usage: usage(1) }));
+  expect(screen.getByText("2.00×")).toBeTruthy();
+  table("c-shared", patched({ usage: usage(0) }));
+  expect(screen.getByText("not computable")).toBeTruthy();
+  expect(screen.getAllByText("Tasks both measured")).toHaveLength(2);
+});
+
+it("pairs a lone lineup run group with every other, and names a pair with no task both measured", () => {
+  const [a, b] = stored.configurations;
+  const third = { ...b, id: "sha256:third", key: "c2", model: "model-c" };
+  const all = patched({ configurations: [a, b, third], usage: usage(1) });
+  const v = { ...all, lineup: ["c1"] };
+  table("c-shared", v);
+  // c0 and c1 are stored as c0 against c1; c1 leads here, so its total comes first.
+  expect(screen.getByText("0.50×")).toBeTruthy();
+  expect(screen.getByText(`No task both ran has a value for: ${v.m.label.c1} vs ${v.m.label.c2}.`)).toBeTruthy();
+});
+
+it("says a board stored before usage totals is being rebuilt with them", () => {
+  const v = patched({});
+  expect(CARDS.find((c) => c.id === "c-round")!.build!(v, { scope: "all", metric: "cost_usd", tau: "0.5" }, null).empty).toMatch(/rebuilt/);
+  table("c-shared", v);
+  expect(screen.getByText(/rebuilt/)).toBeTruthy();
 });

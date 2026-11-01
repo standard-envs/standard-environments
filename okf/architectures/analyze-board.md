@@ -98,7 +98,9 @@ reader (see "Marks and the lazy rebuild"). The writers:
   marks its boards (`mark_family_boards`) unless the change cannot reach one. After its loop
   it moves campaign tiles (`follow_queued_jobs`) in savepoints of their own, so a campaign
   failure leaves the scores and marks written and the sweep repairs the tile; a job in no
-  campaign pays one read. A board reads
+  campaign pays one read. `follow_comparisons` runs next and writes a settled comparison's
+  [measured verdicts](../strategy/ge-analyze-implementation.md), on the same terms: a
+  failed one is repaired by the sweep, and a job in no comparison pays one read. A board reads
   only trials, so a queue row marks when it is family-wide (a task's visibility or state),
   its job is gone or purged, or its job holds a trial (`_holds_a_trial`); a launch, an
   agent retry or a cancel before any trial landed holds none and marks nothing. No stored
@@ -269,6 +271,24 @@ reads `group_summary`, and Zero publishes the row's page columns (`zero-display-
 all use the viewer check below. The document keeps no list of the group's other partitions: their runs
 and counts are the owner's view, and the page takes partitions from the live
 leaderboard. `group.default` marks the partition the leaderboard shows first.
+The document's `usage` section is built from its own cells (`usage_totals`). `rounds` holds
+each run group's one-round total of cost and of input, cached, output, reasoning and total
+tokens: each task's mean summed over the tasks it covered, with that task count. `shared`
+holds, for every two run groups and measure, both totals over only the tasks both ran.
+Total tokens is input plus output, on the tasks that record both. A task's mean here also
+carries what its runs' earlier, retried attempts spent (`RETRIED`): each receipt the
+projector stores on a run's outcome (`trial_outcomes.usage`), counted once per run group
+and task, at its own `trial_metric_values` row, as the leaderboard's usage charges a run
+its retries. The per-trial cells stay each trial's own. On RandomBench (read-only,
+2026-11-01) that adds 81 earlier attempts and $64.02, the leaderboard's $589.22 against
+the cells' $525.19; the query takes 85 to 334 ms on its 773 trials. A board stored before
+`usage` has none until it is rebuilt. The worker's start-up pass (`project_queued`) marks
+every stored board whose `board` part lacks a section `BOARD_SECTIONS` names and asks its
+owner's rebuild, in one commit (`backfill_board_sections`). It reads only group and dataset
+boards (`analyze_group_stats`, `analyze_dataset_stats`), whose build writes the sections; a
+judge board's document never carries `usage`. Until then the cost cards say the board is
+being rebuilt. On production (read-only, 2026-11-01) the scan finds 15 boards (14 group, 1
+dataset; the one judge board is left alone) among 1,854 parts, in about 11 ms warm.
 `analyze_judge_stats` holds one row per benchmark, rewritten under a per-benchmark
 advisory lock so two groups' commits take turns. Under that lock the refresh reads the
 benchmark's saved groups again and deletes the rows of any group no longer saved, so a
@@ -491,6 +511,25 @@ A custom board's lineup is the URL's `compare` field, which the Task QA handoff 
 public board's lineup is its own `lineup` field, since GE Analyze there picks runs and
 rounds in `compare`, so the two tabs keep separate selections. An old public Metrics link
 that names runs in `compare` opens the board with no lineup.
+The sectors run Cost and tokens, Time and speed, Outcome and quality, Consistency and
+reruns, Head to head and significance, Behaviour, Grader agreement, then Tasks. Cost and
+tokens opens with two cards read from `usage`. Per round ranks each run group's one-round
+total on a log axis, and a total summed over fewer tasks than the benchmark holds prints
+its count beside it ("$50.50 · 2 of 255 tasks"). Shared-task totals is a table of the lineup's
+pairs, or a lone lineup run group against every other. Each row gives the tasks both
+measured, both totals, their difference and their ratio; a ratio over a zero is "not computable".
+A pair with no task both ran that has a value is named under the table ("No task both ran
+has a value for: …"); on RandomBench, 18 of the 28 pairs of its 8 run groups have no cost
+row (computed read-only from its stored cells, 2026-11-01).
+A run group is named by its model and effort. Where two share that name, each gains the
+next part that tells them apart: harness, provider, harness version, full model name,
+then its key. A part every same-named run group shares is skipped, so
+RandomBench's four Terra run groups read "Terra 6.1 xhigh · c0347cd33" and the like. A
+chart cuts a name at 180 px and shows it whole on hover, the grader dumbbell's axis
+included, and "By task" task names lie flat, cut at 88 px. A card that draws some lineup
+run groups but not others names the missing ones under it ("No value here for: …"), and
+so does a card that draws none of them. The shared table's count column reads "Tasks
+both measured": the tasks where both run groups have a value for the measure.
 Every run group keeps one colour on every card, set by its place on the board, so joining
 or leaving the lineup never repaints it. The lineup adds weight instead: its members are
 drawn heavier and labelled, and stacked bars dim the rest.
@@ -597,6 +636,13 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   cache-write tokens), tool error rate, thinking share, truncated turns, models used,
   criterion pass fraction, summed agent time and output speed (output tokens over that
   agent time), in every lane.
+- **A Codex run shows the MCP servers it used, never its MCP call count.** Codex calls MCP
+  tools inside the scripts its `exec` tool runs. A call written once inside a loop runs once
+  per item, so the calls a script names are not the calls it made. The registry
+  (`CODE_MODE_MCP` in `trace_tool_metrics.py`) therefore reports `mcp_servers_used` from the
+  server names in those scripts and leaves `mcp_calls` unknown. A server named
+  only in a branch the script did not take still counts as used. A Codex trace that never ran
+  `exec` reports neither measure. This holds in every lane.
 - **A configuration whose cost or time is missing on any task with a reward is on no
   frontier for that measure**, and does not knock a fully measured one off it: an average
   over fewer tasks is not comparable. Its cost and time still show.

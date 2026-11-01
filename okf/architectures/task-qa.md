@@ -919,6 +919,39 @@ The Prompts review form, apply/reject actions, applied receipt and cache refresh
 in `PromptsDraftReview`; candidate evidence and diffs remain shared with plugin revisions.
 Evaluation setup remains in the refinement card.
 
+### Refining from an issue (2026-11-01)
+
+The Analyze panel offers Refine on an issue whose `where` is `agent_setup`, to an admin of a custom
+benchmark, unless the issue is dismissed. Other kinds and public datasets show no button: the loop
+tunes the agent's setup, and a refinement target is a benchmark's Prompts. Production held 525
+`agent_setup` issues of 846 on 2026-11-01.
+
+Refine opens Task QA at `?view=qa&issue=<id>`, and `GET /task-qa/benchmarks/{id}/issues/{issue_id}/start`
+(`task_qa_issues.issue_start`) turns the issue into a context: its report, run groups, jobs and
+trials, read through the admin's own rights, with `issue_id` on the context. The largest
+`agent_setup` issue names 60 jobs and trials and the median 2, against a limit of 500, so a start has
+no narrowing step. A jobs report's attempts usually name no run group (14 of 15 such reports on
+2026-11-01), so their jobs find their groups through `group_job_membership`; a trial whose job no run
+group holds stays out, since Task QA selects evidence by run group. The report that read such a job
+stays out too, since Task QA opens a jobs report only with every job selected, and its held trials
+still start the conversation (2 of the 14 ready jobs reports on 2026-11-01). `IssueStart` shows that
+evidence.
+Start refinement creates the conversation, chooses Refine skills, opens the selectors and places the
+issue's change and expected result in the composer once, and only while the conversation has no turn,
+so a later open of that conversation keeps what the composer held. The panel hides at that moment
+rather than when the URL drops the issue, so a second click cannot open a second conversation.
+
+The issue stays on `QaContext.issue_id`, so it survives a reload and reopening from history, and
+`PUT /sessions/{id}/context` keeps the stored one whatever an evidence edit sends. A context issue
+that is gone or unreadable loses the link without refusing the conversation. `create_refinement`
+copies it to `SkillRefinement.issue_id`, Apply to Prompts copies it to
+`prompt_workspaces.origin_issue_id`, and the overlays read hands it to the launch's arms. Applying a
+refinement with no issue clears it. So does the first skill edit saved onto a workspace with none,
+however the last one went (Discard, saving its committed bytes, or an Apply that restored them), since
+those arms no longer test that change; a template edit left behind holds nothing, because templates
+never enter the arms. The run then lands on the issue as [GE Analyze's measured
+verdicts](../strategy/ge-analyze-implementation.md) describe.
+
 Draft application validates the full frozen bundle and selected file boundaries
 inside one transaction, checking repository ownership, import, enabled skill roots,
 exact source mappings and draft edit revisions against preparation. Changed user

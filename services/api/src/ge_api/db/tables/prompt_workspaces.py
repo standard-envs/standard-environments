@@ -55,6 +55,11 @@ class PromptWorkspace(Base):
     content_revision: Mapped[int] = mapped_column(
         sa.BigInteger, nullable=False, server_default=sa.text("0")
     )
+    #: The issue the last refinement applied here set out to fix; a launch of these
+    #: drafts names it as its origin.
+    origin_issue_id: Mapped[UUID | None] = mapped_column(
+        sa.Uuid, sa.ForeignKey("improvement_issues.issue_id", ondelete="SET NULL")
+    )
     created_at: Mapped[datetime] = created_at()
 
 

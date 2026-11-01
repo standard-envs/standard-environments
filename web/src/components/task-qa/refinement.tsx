@@ -14,6 +14,7 @@ import {
 } from "@/data/task-qa-client";
 import { fetchPluginSettings } from "@/data/plugin-settings-client";
 import { FourRowScroll } from "@/components/four-row-scroll";
+import { ComparisonVerdicts } from "@/components/measured-verdicts";
 import { Experiment } from "./experiment";
 import { PromptsDraftReview } from "./prompts-draft-review";
 import type { RevisionAnchor } from "./timeline";
@@ -868,6 +869,7 @@ function RevisionCard({
           Review {index === 0 ? "baseline" : "candidate"} evaluation
         </a>
       ))}
+      {revision.evaluation?.group_ids?.length ? <ComparisonVerdicts groupIds={revision.evaluation.group_ids.slice(0, 1)} /> : null}
       {(!isPrompts || !ready) && (ready || revision.status === "active") ? (
         <>
           <label className="block">

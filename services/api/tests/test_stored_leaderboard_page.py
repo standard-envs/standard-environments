@@ -182,6 +182,42 @@ async def test_start_up_pass_stores_pages_for_boards_stored_before_pages(
     assert response.json()["computed_at"] is not None
 
 
+async def test_start_up_pass_rebuilds_boards_stored_before_a_section(
+    client, session, users
+):
+    """A board stored before the usage section is marked and rebuilt with it, once."""
+    from ge_api.db.tables import AnalyzeBoardPart
+    from ge_api.services.analyze_parts import BOARD_PART
+
+    await _saved(client, session)
+    built = AnalyzeBoardPart.part == BOARD_PART
+    stored = await session.scalar(sa.select(sa.func.count()).where(built))
+    # A board stored before the section: its content lacks it, and its digest is that
+    # content's, so the rebuild's part differs and is rewritten.
+    await session.execute(
+        sa.update(AnalyzeBoardPart)
+        .where(built)
+        .values(
+            content=AnalyzeBoardPart.content.op("-")("usage"), digest="before-usage"
+        )
+    )
+    backfill = analyze_stats.backfill_board_sections
+    assert stored and await backfill(_sessions(session)) == stored
+    await rebuild_all_marked(worker_sessions(session))
+    assert await backfill(_sessions(session)) == 0
+
+
+async def test_start_up_pass_leaves_judge_boards_alone(client, session, users):
+    """A judge board's document never carries usage, so the pass never marks it."""
+    from ge_api.db.tables import AnalyzeJudgeStats
+
+    benchmark, _group, _runs = await _saved(client, session)
+    judge = AnalyzeJudgeStats(benchmark_id=benchmark.benchmark_id)
+    await analyze_stats._store_board(session, judge, [], [], {"pairs": []})
+    await session.commit()
+    assert await analyze_stats.backfill_board_sections(_sessions(session)) == 0
+
+
 async def test_slow_live_leaderboard_read_is_not_503(
     client, session, users, monkeypatch
 ):

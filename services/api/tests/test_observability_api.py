@@ -702,7 +702,9 @@ async def test_stored_only_selects_an_older_extractor_but_not_a_trial_without_a_
     await session.execute(
         sa.update(TrialMetricProjection)
         .where(TrialMetricProjection.trial_id == saved.trial_id)
-        .values(extractor_version=4)
+        # Version 6 counted no MCP calls inside Codex code mode, so its rows must be
+        # re-read.
+        .values(extractor_version=6)
     )
     stale = await trials_missing_metrics(session, stored_only=True)
     assert saved.trial_id in stale and never.trial_id not in stale

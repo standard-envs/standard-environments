@@ -32,6 +32,15 @@ export interface QaContext {
   editable_paths: string[];
   /** Ticked files Task QA cannot edit, each with the reason; server-computed. */
   unavailable_prompts?: { path: string; reason: string }[];
+  /** The issue this conversation sets out to fix; its refinements carry it onward. */
+  issue_id?: string | null;
+}
+
+/** A conversation's start from one issue: its evidence and what to ask for. */
+export interface QaIssueStart {
+  context: QaContext;
+  title: string;
+  objective: string;
 }
 
 /** Send explicit request fields; server-owned snapshots never return as client provenance. */
@@ -42,6 +51,7 @@ export function qaContextRequest(context: QaContext): QaContext {
     selected_jobs: context.selected_jobs, trial_ids: context.trial_ids,
     evidence_filter: context.evidence_filter,
     ...(context.analyze_selection === undefined ? {} : { analyze_selection: context.analyze_selection }),
+    ...(context.issue_id ? { issue_id: context.issue_id } : {}),
   };
 }
 export interface QaTurn {
