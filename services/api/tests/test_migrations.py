@@ -3127,6 +3127,11 @@ async def test_category_b_tables_have_no_jsonb(session) -> None:
         # A saved group's validated definition is replaced whole by its owner's save;
         # SQL reads the relational owner, kind and position, never this JSON.
         ("leaderboard_groups", "definition"),
+        # Model-group definitions and cached pages are read whole; SQL never queries
+        # into them.
+        ("leaderboard_model_groups", "definition"),
+        ("leaderboard_model_settings", "aggregate_page"),
+        ("leaderboard_model_settings", "definition"),
         ("plugin_settings", "agent_options"),
         ("repo_import_tasks", "review_snapshot"),
         ("repo_import_trees", "manifest"),
