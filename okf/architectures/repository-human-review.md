@@ -72,9 +72,9 @@ numeric rewards, and an export carries them unchanged beside the human decision.
 ## One review per task version across run groups
 
 A review covers one task version and every review-declared run group that ran it on
-the same benchmark (outside a benchmark, the launching user's own groups). The run
-group is one model's unit, so comparison happens across groups, and any group's panel
-opens the same review. A group the benchmark's shares hide (`private_group`: private
+the same benchmark (outside a benchmark, the launching user's own groups). A group is
+one launch of one or more models, and models launched separately are compared across
+their groups, so any group's panel opens the same review. A group the benchmark's shares hide (`private_group`: private
 credentials or a draft task revision) stays out of the shared comparison, which its
 collaborators read. It is compared only with the same owner's private groups on that
 benchmark. Groups compare only within one deployment (the `deployment` of their jobs),

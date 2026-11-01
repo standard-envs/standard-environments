@@ -343,8 +343,8 @@ async def _inventory_rows(
     session: AsyncSession, scope: _Scope, task_ids: Collection[UUID]
 ) -> list[_InventoryRow]:
     """Read every review-declared group's current slots for *task_ids* in one query."""
-    # Uncapped on purpose (PR 1369 review): a limit needs a measured reason, and the
-    # largest production scope held 4 slots per task on 2026-11-01.
+    # Uncapped on purpose: this repo adds a limit only for a measured problem, and a
+    # scope's slots have none.
     statement = (
         sa.select(
             RunGroup,
@@ -433,9 +433,8 @@ def _waiting_state(rows: list[_InventoryRow]) -> str:
     """Name an unprepared task's state from its slots, without reading any output."""
     final = [row for row in rows if _final(row)]
     succeeded = sum(row.job.status == RunStatus.SUCCEEDED for row in final)
-    # Rows are every slot (PR 1369 review): launch writes each slot with its current
-    # execution in one transaction and nothing deletes one; production had 0 slots
-    # without one on 2026-11-01.
+    # Rows are every slot: launch writes each slot with its current execution in one
+    # transaction, and nothing deletes one.
     done = bool(rows) and len(final) == len(rows)
     return "awaiting_preparation" if succeeded >= 2 or done else "collecting_runs"
 

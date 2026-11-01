@@ -130,3 +130,10 @@
   status: pass
   method: "Review round 3 (2026-11-01): re-read the changed paragraphs against the code. Scope key and _groups_in now carry the group's deployment (human_review_access._Scope, _deployment, scope_key). contract_changed covers the draft revision a launch ran (_executed_digest in _prepare_cohort and the identity). A failed preparation clears review_prepared_at (worker _mark_due). The group panel uses DISTINCT ON. Paragraphs this round did not touch were not re-read."
   details: "Added the deployment split, draft-revision exclusion, failed-preparation un-mark and DISTINCT ON newest-round read."
+- note: "okf/architectures/repository-human-review.md"
+  by: "claude/fix-review-across-run-groups"
+  at: "2026-11-01T19:00:31Z"
+  kind: reread
+  status: pass
+  method: "Review round 4 (2026-11-01): re-read the 'One review per task version' paragraph against run_groups launch (a group holds every target of one launch). Not otherwise re-read."
+  details: "A group is one launch of one or more models, not one model's unit."

@@ -331,8 +331,8 @@ async def read_group_human_reviews(
                 0,
             )
         else:
-            # A closed round keeps its counts (PR 1369 review): they count launched
-            # slots the run group pages already list, and carry no run's evidence.
+            # A closed round keeps its counts: they carry no run's output, identity or
+            # evidence, and this reader's reads of the round itself refuse.
             state = (
                 "unavailable"
                 if collection.collection_id in closed
