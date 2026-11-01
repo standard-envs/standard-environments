@@ -360,6 +360,8 @@ async def update_context(
     requested = retain_analyze_snapshot(
         body.context.model_dump(mode="json"), row.context
     )
+    # A conversation's issue is set when it starts; an evidence edit never moves it.
+    requested["issue_id"] = row.context.get("issue_id")
     requested = await freeze_analyze_context(db, principal, row.benchmark_id, requested)
     requested = await authorize_context(db, principal, row.benchmark_id, requested)
     discovery = await prepare_prompt_discovery(

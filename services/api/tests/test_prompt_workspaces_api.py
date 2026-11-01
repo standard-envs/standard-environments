@@ -579,7 +579,11 @@ async def test_a_repository_that_declares_no_skills_has_no_overlays(
     benchmark_id, _ = await _linked(client, repo, manifest=None)
     built = await _overlays(client, benchmark_id)
     assert built.status_code == 200, built.text
-    assert built.json() == {"committed_overlay_id": None, "edited_overlay_id": None}
+    assert built.json() == {
+        "committed_overlay_id": None,
+        "edited_overlay_id": None,
+        "origin_issue_id": None,
+    }
 
 
 async def test_a_folder_without_a_skill_file_is_not_a_skill_and_blocks_nothing(

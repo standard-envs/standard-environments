@@ -198,6 +198,8 @@ async def apply_prompt_draft(
                 current.repo,
                 {frozen["paths"][path]: data for path, data in contents.items()},
             )
+            # One workspace row: its arms test this edit, so the newest Apply names it.
+            current.workspace.origin_issue_id = row.issue_id
             await db.flush()
             record.update(
                 refinement_id=str(row.refinement_id),

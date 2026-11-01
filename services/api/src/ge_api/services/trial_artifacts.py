@@ -1746,6 +1746,8 @@ def _sealed_metadata(events: Iterator[_JsonEvent]) -> dict[str, Any] | None:
 def trajectory_parts(chunks: Iterable[str]) -> Iterator[tuple[str, Any]]:
     """A trajectory's top-level members in file order, its steps one ("step", step) at a
     time so no reader holds it whole. Blocking; a non-trajectory raises ValueError."""
+    # Review note (PR 1363): a repeated `steps` key is not handled, since Harbor writes
+    # one Trajectory model and a file never holds two; all 429 V9 trajectories have one.
     events = _json_events(_JsonTokens(chunks))
     first = next(events, None)
     if first is None or first[1] != "{":

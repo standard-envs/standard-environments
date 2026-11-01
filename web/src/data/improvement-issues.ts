@@ -3,6 +3,7 @@ import { queryOptions } from "@tanstack/react-query";
 import { z } from "zod";
 
 import { API_BASE_URL } from "@/lib/api-base";
+import { comparisonVerdictWireSchema, verdictFromWire, type ComparisonVerdict } from "./comparison-verdicts";
 import { datasetJson } from "./dataset-client";
 import { sourceField, sourceKey, type BenchmarkSource } from "./run-groups-client";
 
@@ -35,6 +36,7 @@ const issueWireSchema = z.object({
   dismissed_at: z.string().nullable(),
   may_dismiss: z.boolean(),
   verdicts: z.array(verdictWireSchema),
+  measured: z.array(comparisonVerdictWireSchema).default([]),
 });
 
 /** One verdict in an issue's trail. */
@@ -64,6 +66,8 @@ export interface ImprovementIssue {
   readonly dismissedReason: string | null;
   readonly mayDismiss: boolean;
   readonly verdicts: readonly IssueVerdict[];
+  /** What comparisons launched to fix it measured, oldest first. */
+  readonly measured: readonly ComparisonVerdict[];
 }
 
 /** One issue off the wire. */
@@ -90,6 +94,7 @@ function issueFromWire(wire: z.infer<typeof issueWireSchema>): ImprovementIssue 
       configuration: found.configuration,
       at: found.at,
     })),
+    measured: wire.measured.map(verdictFromWire),
   };
 }
 

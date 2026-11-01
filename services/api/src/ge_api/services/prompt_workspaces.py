@@ -169,6 +169,11 @@ class RepoPrompts:
             found.update({e.path: e for e in files})
         return found
 
+    def skill_paths(self) -> set[str]:
+        """Every skill file by path; only these enter a comparison's arms."""
+        folders = skill_files(self.tree, self.prompts.skills)
+        return {e.path for files in folders.values() for e in files}
+
 
 async def open_repo(
     session: AsyncSession,
@@ -860,13 +865,16 @@ async def save_prompt_files(
     repo: RepoPrompts,
     contents: Mapping[str, bytes],
 ) -> list[PromptEditRead]:
-    """Batch declared file edits using an authorized repository and locked workspace."""
+    """Batch declared file edits using an authorized repository and locked workspace.
+    A save onto no skill edit ends the issue link, however the last edit went."""
     for data in contents.values():
         _check_file_size(data)
     files = repo.files()
     if undeclared := contents.keys() - files.keys():
         path = next(iter(undeclared))
         raise WorkspaceInvalid(f"{path} is not a prompt file this repository declares")
+    if not repo.skill_paths() & (await _edited_files(session, workspace)).keys():
+        workspace.origin_issue_id = None
     unchanged = {
         path for path, data in contents.items() if _blob_sha(data) == files[path].sha
     }
@@ -1225,7 +1233,7 @@ async def build_overlays(
             session, storage, principal, base, create=True
         )
     assert workspace is not None
-    in_skills = {e.path for files in folders.values() for e in files}
+    in_skills = repo.skill_paths()
     edits = {
         path: edit
         for path, edit in (await _edited_files(session, workspace)).items()
@@ -1239,6 +1247,7 @@ async def build_overlays(
         [entry.sha for files in folders.values() for entry in files],
     )
     workspace_id, committed_id = workspace.workspace_id, None
+    origin_issue_id = workspace.origin_issue_id if edits else None
     if workspace.committed_commit == commit:
         committed_id = workspace.committed_overlay_id
     if committed_id is None:
@@ -1273,7 +1282,9 @@ async def build_overlays(
         )
         edited_id = row.overlay_id
     return PromptOverlaysRead(
-        committed_overlay_id=committed_id, edited_overlay_id=edited_id
+        committed_overlay_id=committed_id,
+        edited_overlay_id=edited_id,
+        origin_issue_id=origin_issue_id,
     )
 
 

@@ -18,7 +18,7 @@ const syncedState = vi.hoisted(() => ({ zero: undefined as unknown, invalidate: 
   publishBoard(id: string, parts: unknown) { this.boards.set(id, parts); for (const listener of this.listeners) listener(); } }));
 vi.mock("@/lib/zero-reads", async () => {
   const { useSyncExternalStore } = await import("react");
-  return { useInvalidateZeroReadClient: () => syncedState.invalidate, useZeroReadClient: () => syncedState.zero, zeroReadQueries: { leaderboards: { page: (args: unknown) => args } },
+  return { useInvalidateZeroReadClient: () => syncedState.invalidate, useZeroImprovementIssues: () => [], useZeroReadClient: () => syncedState.zero, zeroReadQueries: { leaderboards: { page: (args: unknown) => args } },
     useZeroBoardParts: (id: string | undefined) => useSyncExternalStore((listener) => { syncedState.listeners.add(listener); return () => { syncedState.listeners.delete(listener); }; },
       () => (id && syncedState.zero ? syncedState.boards.get(id) : undefined)) };
 });
@@ -86,6 +86,11 @@ vi.mock("@/data/analyze-board", async (importOriginal) => ({ ...await importOrig
 // Charts draw on canvas, which jsdom lacks; what the page reads and selects is what these tests check.
 vi.mock("@/components/analyze-board/echart", () => ({ EChart: ({ label }: { label: string }) => <div role="img" aria-label={label} /> }));
 vi.mock("@/data/dataset-client", async (importOriginal) => ({ ...await importOriginal<typeof import("@/data/dataset-client")>(), fetchAllDatasetLeaderboard: vi.fn(async () => ({ items: [] })) }));
+// The issue panel has its own tests; stubbed at the query since it calls fetchIssues inside its module.
+vi.mock("@/data/improvement-issues", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/data/improvement-issues")>();
+  return { ...actual, issuesQuery: (...args: Parameters<typeof actual.issuesQuery>) => ({ ...actual.issuesQuery(...args), queryFn: async () => [] }) };
+});
 vi.mock("@/data/analyses-client", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/data/analyses-client")>(),
   fetchAnalyses: vi.fn(async (target) => [{ analysisId: target.groupId, status: "ready", agent: "codex", producer: "run-analysis@0.4.0", createdAt: "2026-10-12T12:00:00Z" }]),

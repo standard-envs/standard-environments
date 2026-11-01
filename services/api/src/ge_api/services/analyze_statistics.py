@@ -274,7 +274,7 @@ def _config_record(
     return rec
 
 
-def _pair(
+def pair(
     a: str, b: str, means: Mapping[str, Mapping[str, float]]
 ) -> dict[str, Any] | None:
     """Paired tests of a over b on their shared tasks; None below two shared tasks."""
@@ -293,6 +293,7 @@ def _pair(
         num(stats.wilcoxon(d).pvalue) if n >= 5 and np.any(d != 0) else None
     )
     wins, losses = int((d > 0).sum()), int((d < 0).sum())
+    row["wins"], row["losses"] = wins, losses
     row["p_sign"] = (
         num(stats.binomtest(wins, wins + losses, 0.5).pvalue) if wins + losses else 1.0
     )
@@ -538,7 +539,7 @@ def group_statistics(
         row
         for a in ids
         for b in ids
-        if a != b and means[a] and means[b] and (row := _pair(a, b, means))
+        if a != b and means[a] and means[b] and (row := pair(a, b, means))
     ]
     finished = [c for c in ids if c in complete and c in per_config]
     lookup = {(r["a"], r["b"]): r for r in pairs}

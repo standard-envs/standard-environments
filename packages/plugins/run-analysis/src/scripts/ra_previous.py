@@ -8,9 +8,16 @@ import argparse
 import json
 import sys
 from pathlib import Path
+from typing import Any
 
 from ra_common import EXIT_OK, PREVIOUS_DIR, RECOMMENDATIONS_NAME, Fatal, cli, emit, write_json
 from ra_fetch import Api, NotFound, uid
+
+
+def _without_measured(entry: Any) -> Any:
+    """*entry* with no `measured` key: a published file is the analyst's, and only the app's
+    staged file, read with `--file`, may carry those numbers."""
+    return {key: value for key, value in entry.items() if key != "measured"} if isinstance(entry, dict) else entry
 
 
 @cli
@@ -37,6 +44,11 @@ def main(argv: list[str] | None = None) -> int:
         raise Fatal(f"{RECOMMENDATIONS_NAME} is not valid JSON: {exc.msg}") from None
     if not isinstance(found, dict) or not isinstance(found.get("suggestions"), list):
         raise Fatal(f"{RECOMMENDATIONS_NAME} holds no suggestions list")
+    if args.analysis:
+        found = _without_measured(found)
+        for name in ("suggestions", "known_issues"):
+            if isinstance(found.get(name), list):
+                found[name] = [_without_measured(entry) for entry in found[name]]
     write_json(args.out / PREVIOUS_DIR / RECOMMENDATIONS_NAME, found)
     write_json(
         args.out / PREVIOUS_DIR / "source.json", {"analysis_id": args.analysis or found.get("source_analysis_id")}

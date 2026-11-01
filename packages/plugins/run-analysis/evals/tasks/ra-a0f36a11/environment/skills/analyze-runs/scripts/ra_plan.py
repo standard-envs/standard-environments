@@ -325,7 +325,7 @@ def unit_section(run: ra_report.Run, unit_id: str) -> str:
                 f"  - `{ra_common.one_line(item['id'])}` ({ra_common.one_line(item.get('where'))},"
                 f" task version {version}):"
                 f" {ra_common.one_line(item.get('change'))}"
-                f" Expected: {ra_common.one_line(item.get('expect'))}"
+                f" Expected: {ra_common.one_line(item.get('expect'))}{ra_common.measured_note(item)}"
             )
     known = ra_common.prior_suggestions(run.out, ra_common.KNOWN_ISSUES)
     known_here = ra_common.prior_for_page(known, run.index, unit)
@@ -340,7 +340,7 @@ def unit_section(run: ra_report.Run, unit_id: str) -> str:
                 f"  - `{ra_common.one_line(item['id'])}` ({ra_common.one_line(item.get('state'))},"
                 f" {ra_common.one_line(item.get('where'))},"
                 f" task version {ra_common.one_line(item.get('task_version') or '?')}):"
-                f" {ra_common.one_line(item.get('change'))}"
+                f" {ra_common.one_line(item.get('change'))}{ra_common.measured_note(item)}"
             )
     settled = ra_common.do_not_raise(run.out, [run.index["tasks"][t]["name"] for t in unit["task_ids"]])
     if settled:

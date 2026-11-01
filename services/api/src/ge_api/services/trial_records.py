@@ -175,7 +175,7 @@ def file_rows(
                     yield TrialStep, {**key, **_step_columns(position, value, details)}
                     position += 1
                 elif member == "agent" and position:
-                    # An outline needs the agent, which Harbor writes first: stay a file.
+                    # An outline needs the agent, which Harbor writes first: stay a file
                     raise ValueError("agent follows the steps")
                 elif member in TRAJECTORY_DETAILS:
                     details[member] = storable(value)
@@ -454,6 +454,8 @@ async def _first_match(
 ) -> int | None:
     """Where *query* first sits at or past *offset*, casefolded as `text_window` finds
     it, read a chunk at a time and keeping enough of the last to span the two."""
+    # Review note (PR 1363): casefolding can shift a position, and the window's lead of
+    # SEARCH_LEAD_CHARS keeps the hit in view; `QaTools.text_window` drifts more.
     needle = query.casefold()
     first = offset // TEXT_CHUNK_CHARS
     rows = await session.stream(

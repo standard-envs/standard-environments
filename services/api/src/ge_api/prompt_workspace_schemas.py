@@ -182,6 +182,8 @@ class PromptOverlaysRead(BaseModel):
 
     committed_overlay_id: UUID | None = None
     edited_overlay_id: UUID | None = None
+    #: The issue the skill edits came from, sent back with the comparison's launch.
+    origin_issue_id: UUID | None = None
 
 
 class PromptTreeEntry(BaseModel):

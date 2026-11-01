@@ -7,6 +7,7 @@ from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
+from prompt_workspace_helpers import TEMPLATE, issue_on
 from test_plugin_runs_api import ADMIN
 from test_prompt_workspaces_api import (
     ORCHESTRATOR,
@@ -87,6 +88,183 @@ async def contents(client, benchmark, path):
     )
     assert response.status_code == 200, response.text
     return response.content
+
+
+async def _with_issue(session, row):
+    """Name an issue on *row*'s benchmark as the refinement's own, as a conversation
+    opened from it would have."""
+    issue = await issue_on(session, UUID(row.target["benchmark_id"]), ADMIN)
+    row.issue_id = issue.issue_id
+    await session.commit()
+    return issue
+
+
+async def _overlays(client, benchmark):
+    """Build the arms a Prompts comparison would run."""
+    built = await client.post(
+        f"/custom-benchmarks/{benchmark}/prompts/overlays", headers=as_user(ADMIN)
+    )
+    assert built.status_code == 200, built.text
+    return built.json()
+
+
+async def test_a_refinement_carries_the_issue_its_conversation_names(
+    client, session, prompt_refinement
+):
+    """Opened from an issue, a conversation hands it to each refinement it prepares."""
+    benchmark, base, body = prompt_refinement
+    issue = await issue_on(session, UUID(benchmark), ADMIN)
+    await session.commit()
+    current = (await client.get(base, headers=as_user(ADMIN))).json()
+    opened = await client.post(
+        "/task-qa/sessions",
+        headers=as_user(ADMIN),
+        json={
+            "benchmark_id": benchmark,
+            "context": {
+                "task_ids": current["context"]["task_ids"],
+                "job_ids": current["context"]["job_ids"],
+                "issue_id": str(issue.issue_id),
+            },
+        },
+    )
+    assert opened.status_code == 201, opened.text
+    conversation = opened.json()
+
+    prepared = await client.post(
+        f"/task-qa/sessions/{conversation['session_id']}/refinements",
+        headers=as_user(ADMIN),
+        json={**body, "expected_context_revision": conversation["context_revision"]},
+    )
+
+    assert prepared.status_code == 200, prepared.text
+    row = await session.get(SkillRefinement, UUID(prepared.json()["refinement_id"]))
+    assert row.issue_id == issue.issue_id
+
+
+async def test_apply_hands_its_issue_to_the_prompts_arms(client, session, candidate):
+    """The workspace's arms send the issue, so the verdict lands on it."""
+    benchmark, base, _, row = candidate
+    issue = await _with_issue(session, row)
+    assert (await apply(client, base, row)).status_code == 200
+
+    assert (await _overlays(client, benchmark))["origin_issue_id"] == str(
+        issue.issue_id
+    )
+
+
+async def test_applying_a_refinement_without_an_issue_replaces_the_earlier_one(
+    client, session, candidate
+):
+    """One workspace, one origin: the newest Apply decides what its arms test."""
+    benchmark, base, _, row = candidate
+    await _with_issue(session, row)
+    row.issue_id = None
+    await session.commit()
+    assert (await apply(client, base, row)).status_code == 200
+
+    assert (await _overlays(client, benchmark))["origin_issue_id"] is None
+
+
+async def test_discarding_the_last_skill_edit_forgets_the_issue(
+    client, session, candidate
+):
+    """Edits typed after the applied ones are gone test something else."""
+    benchmark, base, _, row = candidate
+    await _with_issue(session, row)
+    assert (await apply(client, base, row)).status_code == 200
+
+    for path in (ORCHESTRATOR, REFERENCE, SECURITY):
+        discarded = await client.delete(
+            f"/custom-benchmarks/{benchmark}/prompts/files/{path}",
+            headers=as_user(ADMIN),
+        )
+        assert discarded.status_code in (200, 204), discarded.text
+    assert (
+        await _put(client, benchmark, ORCHESTRATOR, b"Typed later\n")
+    ).status_code == 200
+
+    assert (await _overlays(client, benchmark))["origin_issue_id"] is None
+
+
+async def test_saving_the_last_skill_back_to_committed_bytes_forgets_the_issue(
+    client, session, candidate
+):
+    """A revert typed in the editor ends the applied edit just as Discard does."""
+    benchmark, base, _, row = candidate
+    await _with_issue(session, row)
+    assert (await apply(client, base, row)).status_code == 200
+
+    for path in (ORCHESTRATOR, REFERENCE, SECURITY):
+        saved = await _put(client, benchmark, path, PLUGIN_FILES[path])
+        assert saved.status_code == 200, saved.text
+    assert (
+        await _put(client, benchmark, ORCHESTRATOR, b"Typed later\n")
+    ).status_code == 200
+
+    assert (await _overlays(client, benchmark))["origin_issue_id"] is None
+
+
+async def test_a_template_edit_left_behind_does_not_keep_the_issue(
+    client, session, candidate
+):
+    """Templates never enter the arms, so only the skill edits hold the issue."""
+    benchmark, base, _, row = candidate
+    await _with_issue(session, row)
+    assert (await apply(client, base, row)).status_code == 200
+    assert (
+        await _put(client, benchmark, TEMPLATE, b"Template kept\n")
+    ).status_code == 200
+
+    for path in (ORCHESTRATOR, REFERENCE, SECURITY):
+        saved = await _put(client, benchmark, path, PLUGIN_FILES[path])
+        assert saved.status_code == 200, saved.text
+    assert (
+        await _put(client, benchmark, ORCHESTRATOR, b"Typed later\n")
+    ).status_code == 200
+
+    assert (await _overlays(client, benchmark))["origin_issue_id"] is None
+
+
+async def test_an_apply_that_restores_committed_bytes_leaves_no_issue_for_later_edits(
+    client, session, bundle_storage, prompt_refinement
+):
+    """A candidate equal to the commit removes the last edit, ending the issue link."""
+    benchmark, base, body = prompt_refinement
+    draft = await _put(client, benchmark, ORCHESTRATOR, b"Existing user draft\n")
+    assert draft.status_code == 200, draft.text
+    prepared = await client.post(
+        base + "/refinements", headers=as_user(ADMIN), json=body
+    )
+    assert prepared.status_code == 200, prepared.text
+    row = await session.get(SkillRefinement, UUID(prepared.json()["refinement_id"]))
+    await _with_issue(session, row)
+    baseline = await session.get(service.SkillOverlay, row.base_overlay_id)
+    committed = PLUGIN_FILES[ORCHESTRATOR]
+    blob = await bundle_storage.put_bytes(committed)
+    overlay = await service.overlay_from_entries(
+        session,
+        bundle_storage,
+        ADMIN,
+        [
+            replace(entry, digest=blob.digest, size=len(committed))
+            if entry.path == "review-orchestrator/SKILL.md"
+            else entry
+            for entry in await read_manifest(bundle_storage, baseline.manifest_digest)
+        ],
+        "Committed candidate",
+    )
+    row.candidate_overlay_id, row.status = overlay.overlay_id, "proposed"
+    row.candidate = {"rationale": "Metadata is not the source of candidate bytes"}
+    await session.commit()
+
+    applied = await apply(client, base, row)
+    assert applied.status_code == 200, applied.text
+    assert (
+        await _put(client, benchmark, ORCHESTRATOR, b"Typed later\n")
+    ).status_code == 200
+
+    assert (await _overlays(client, benchmark))["origin_issue_id"] is None
 
 
 async def test_apply_saves_immutable_drafts_idempotently_and_reuses_them_next_loop(

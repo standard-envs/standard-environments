@@ -9,7 +9,9 @@ import { customBenchmarkSource } from "@/data/run-groups-client";
 import { AnalyzeIssues } from "./analyze-issues";
 
 const zero = vi.hoisted(() => ({ rows: undefined as unknown, asked: [] as string[][] }));
-vi.mock("@/lib/identity", () => ({ useIdentity: () => ({ identity: { userId: "me" } }) }));
+const navigation = vi.hoisted(() => ({ replace: vi.fn(), isAdmin: true }));
+vi.mock("@/lib/identity", () => ({ useIdentity: () => ({ identity: { userId: "me" }, capabilities: { isAdmin: navigation.isAdmin } }) }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: navigation.replace }) }));
 vi.mock("@/lib/zero-reads", () => ({
   useZeroImprovementIssues: (ids: string[]) => { zero.asked.push(ids); return zero.rows; },
 }));
@@ -52,14 +54,72 @@ function serve(...issues: unknown[]) {
   return posted;
 }
 
-/** The panel inside a fresh query client. */
-function panel(): ReactNode {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+/** The panel inside a query client, fresh unless a rerender passes the same one. */
+function panel(client = new QueryClient({ defaultOptions: { queries: { retry: false } } })): ReactNode {
   return <QueryClientProvider client={client}><AnalyzeIssues source={customBenchmarkSource(BENCHMARK)} reports="a1:ready" /></QueryClientProvider>;
 }
 
-beforeEach(() => { zero.rows = undefined; zero.asked = []; });
+beforeEach(() => { zero.rows = undefined; zero.asked = []; navigation.isAdmin = true; navigation.replace.mockClear(); });
 afterEach(() => { vi.unstubAllGlobals(); });
+
+it("shows what was measured on an issue", async () => {
+  serve(wire({ measured: [{
+    comparison_id: "c1", group_id: "g2", baseline_group_id: "g1", measure: "reward", label: "Mean reward", verdict: "improved",
+    tasks: 12, delta: 0.125, ci_low: 0.03, ci_high: 0.21, mde: 0.06, wins: 9, losses: 2,
+  }] }));
+  render(panel());
+  expect(await screen.findByText("Mean reward: Improved")).toBeInTheDocument();
+  expect(screen.getByText(/\+0\.125 \(\+0\.030 to \+0\.210\) · 12 tasks · 9 up, 2 down/)).toBeInTheDocument();
+});
+
+it("reads the list again when a verdict moves an issue, so its numbers arrive with the state", async () => {
+  serve(wire());
+  zero.rows = [{ issueId: "i1", state: "open", dismissedReason: null }];
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const view = render(panel(client));
+  await screen.findByText(/1 open/);
+  const reads = vi.mocked(fetch).mock.calls.length;
+
+  zero.rows = [{ issueId: "i1", state: "resolved", dismissedReason: null }];
+  view.rerender(panel(client));
+
+  await waitFor(() => expect(vi.mocked(fetch).mock.calls.length).toBe(reads + 1));
+});
+
+it("reads the list again when Zero's first rows are already ahead of it", async () => {
+  serve(wire());
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const view = render(panel(client));
+  await screen.findByText(/1 open/);
+  const reads = vi.mocked(fetch).mock.calls.length;
+
+  zero.rows = [{ issueId: "i1", state: "resolved", dismissedReason: null }];
+  view.rerender(panel(client));
+
+  await waitFor(() => expect(vi.mocked(fetch).mock.calls.length).toBe(reads + 1));
+});
+
+it("opens Task QA on an agent setup issue", async () => {
+  serve(wire());
+  render(panel());
+  await userEvent.click(await screen.findByRole("button", { name: "Refine in Task QA" }));
+  const target = new URL(navigation.replace.mock.calls[0]![0] as string, "http://localhost");
+  expect(target.searchParams.get("issue")).toBe("i1");
+  expect(target.searchParams.get("view")).toBe("qa");
+});
+
+it("offers no refinement of a task's own files, or to a reader without Task QA", async () => {
+  serve(wire({ where: "grader" }));
+  const { unmount } = render(panel());
+  await screen.findByText("Test the failing edge before reporting");
+  expect(screen.queryByRole("button", { name: "Refine in Task QA" })).toBeNull();
+  unmount();
+  navigation.isAdmin = false;
+  serve(wire());
+  render(panel());
+  await screen.findByText("Test the failing edge before reporting");
+  expect(screen.queryByRole("button", { name: "Refine in Task QA" })).toBeNull();
+});
 
 it("shows nothing on a benchmark with no issues", async () => {
   serve();

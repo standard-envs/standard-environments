@@ -30,7 +30,7 @@ from ge_api.db.tables import (
     IssueVerdict,
     Trial,
 )
-from ge_api.services.analyses import index_analysis_files
+from ge_api.services.analyses import index_analysis_files, without_measured
 from ge_api.services.improvement_issues import (
     ISSUE_PREFIX,
     JUDGING_TARGETS,
@@ -246,7 +246,7 @@ async def _raise_issues(
             "dataset_id": scope.dataset_id,
             "origin_analysis_id": report.analysis_id,
             "suggestion_id": suggestion_id,
-            "suggestion": item,
+            "suggestion": without_measured(item),
             "tasks": _tasks(item),
             "state": IssueState.OPEN,
             "first_seen_at": report.seen,

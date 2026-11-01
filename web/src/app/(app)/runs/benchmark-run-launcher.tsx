@@ -43,6 +43,7 @@ import {
   submitComparison,
   submitRunGroup,
   type BenchmarkSource,
+  type ComparisonOrigin,
   type RunGroup,
   type SubmitRunGroupInput,
 } from "@/data/run-groups-client";
@@ -121,6 +122,8 @@ function writePendingLaunch(slot: string, pending: PendingLaunch | null): void {
 /** The two prompt arms a benchmark's Prompts workspace launches side by side. */
 export interface PromptArms {
   readonly qaProposalId?: string;
+  /** What the edits came from, so the comparison's verdict lands on it. */
+  readonly origin?: ComparisonOrigin;
   /** Overlay of the repository's committed skills: the "Committed prompts" arm; null
    *  when the repository declares no skills. */
   readonly committedOverlayId: string | null;
@@ -674,6 +677,8 @@ function BenchmarkRunLauncherIntent({
       : comparesPrompts
         ? [launches[0]!, overlaid(launches[0]!)]
         : launches.map(overlaid);
+    // Review note (PR 1368): `origin` stays out on purpose. A retry after a lost response must
+    // replay the runs it may have started, which did test that change; a new key pays twice.
     const fingerprint = JSON.stringify({ selection, requests, campaign: campaign?.intent });
     // One slot per exact request, so another launch or tab never touches this one.
     const pendingSlot = `ge.pending-launch:${devUserId}:${sourceKey(source)}:${fingerprintHash(fingerprint)}`;
@@ -729,6 +734,8 @@ function BenchmarkRunLauncherIntent({
                 idempotencyKey: key,
                 runs: requests,
                 qaProposalId: promptArms?.qaProposalId,
+                // Verdicts read every run against the first, so only one pair tests the origin.
+                origin: requests.length === 2 ? promptArms?.origin : undefined,
               })
             ).groups
           : [

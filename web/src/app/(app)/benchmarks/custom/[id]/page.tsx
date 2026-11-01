@@ -6,7 +6,7 @@ export default async function CustomBenchmarkPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ view?: string; group?: string }>;
+  searchParams: Promise<{ view?: string; group?: string; issue?: string }>;
 }) {
   const [{ id }, search] = await Promise.all([params, searchParams]);
   return (
@@ -18,6 +18,7 @@ export default async function CustomBenchmarkPage({
           : "tasks"
       }
       initialGroupId={search.group}
+      issueId={search.issue}
     />
   );
 }

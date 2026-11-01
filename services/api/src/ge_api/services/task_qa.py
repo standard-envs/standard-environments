@@ -393,6 +393,25 @@ async def validate_execution_capacity(
     _check_execution_count(len(jobs) + len(set(trials)))
 
 
+async def _readable_issue(
+    db: AsyncSession,
+    principal: Principal,
+    benchmark_id: UUID | None,
+    context: dict[str, Any],
+) -> str | None:
+    """The context's issue while this reader reads it on this benchmark; one that is
+    gone only loses the link, as the conversation's evidence stands without it."""
+    named = context.get("issue_id")
+    if named is None:
+        return None
+    from ge_api.services.improvement_issues import readable_issue_on
+
+    readable = await readable_issue_on(
+        db, principal, UUID(named), custom_benchmark_id=benchmark_id
+    )
+    return named if readable else None
+
+
 async def authorize_context(
     db: AsyncSession,
     principal: Principal,
@@ -532,6 +551,7 @@ async def authorize_context(
         manifests[str(analysis_id)] = analysis.manifest_digest
     return {
         **context,
+        "issue_id": await _readable_issue(db, principal, benchmark_id, context),
         "analysis_manifests": manifests,
         "jobs_by_group": jobs_by_group,
         "group_snapshots": group_snapshots,
