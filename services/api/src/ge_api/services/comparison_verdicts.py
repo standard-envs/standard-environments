@@ -373,6 +373,8 @@ async def measure_comparison(session: AsyncSession, comparison_id: UUID) -> bool
     """Write a settled comparison's verdicts, moving its issue if the result changed;
     False while a job is still going. A regrade or retry recomputes in place."""
     groups = await _siblings(session, comparison_id)
+    # Review note (PR 1368): settled means ingested. `unsettled` reads public status,
+    # final only after `ingest_job_result` commits; `terminal_status` lands earlier.
     if len(groups) < 2 or await unsettled(session, groups):
         return False
     means = _means(await _trial_values(session, groups))

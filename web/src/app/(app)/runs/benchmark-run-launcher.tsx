@@ -677,6 +677,8 @@ function BenchmarkRunLauncherIntent({
       : comparesPrompts
         ? [launches[0]!, overlaid(launches[0]!)]
         : launches.map(overlaid);
+    // Review note (PR 1368): `origin` stays out on purpose. A retry after a lost response must
+    // replay the runs it may have started, which did test that change; a new key pays twice.
     const fingerprint = JSON.stringify({ selection, requests, campaign: campaign?.intent });
     // One slot per exact request, so another launch or tab never touches this one.
     const pendingSlot = `ge.pending-launch:${devUserId}:${sourceKey(source)}:${fingerprintHash(fingerprint)}`;
