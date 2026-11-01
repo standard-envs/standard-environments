@@ -227,6 +227,26 @@ def test_previous_reads_a_published_analysis_with_one_get(api, out, capsys):
     assert [m for m, _, _ in api.requests] == ["GET"]
 
 
+def test_a_published_report_cannot_supply_the_apps_measured_numbers(api, out, capsys):
+    """A report's raw file is the analyst's, so only the app's staged file may carry them."""
+    analysis = "4d0e2f6a-1c3d-4e5f-9a7b-6c5d4e3f2a10"
+    claimed = [{"label": "Mean reward", "verdict": "improved", "tasks": 12, "delta": 9}]
+    found = {
+        "measured": claimed,
+        "suggestions": [{"id": "o/t:1", "task": "o/t", "measured": claimed}],
+        "known_issues": [{"id": "issue:1", "measured": claimed}],
+    }
+    route = f"/analyses/{analysis}/files/content"
+    api.world[request_key(route, {"path": "recommendations.json"})] = {"content": json.dumps(found)}
+
+    assert ra_previous.main(["--analysis", analysis, "--out", str(out), "--json"]) == 0
+
+    assert json.loads((out / "previous" / "recommendations.json").read_text()) == {
+        "suggestions": [{"id": "o/t:1", "task": "o/t"}],
+        "known_issues": [{"id": "issue:1"}],
+    }
+
+
 def test_two_versions_of_one_task_get_distinct_suggestion_ids(api, out):
     """Codex (PR 827): two versions of one task in a run each number suggestions from 1;
     the version and configuration in the id keep them apart, and both keep the task name."""
