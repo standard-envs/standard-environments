@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
@@ -59,6 +59,11 @@ async def _launched(client, session, fake_catalogs, *, tasks=3, arms=2):
         headers=as_user(USER),
     )
     assert created.status_code == 202, created.text
+    return UUID(created.json()["comparison_id"]), await _arms(session, created)
+
+
+async def _arms(session, created) -> list[list[JobSubmission]]:
+    """Each arm's jobs by task, baseline first, from a comparison launch's answer."""
     jobs = []
     for group in created.json()["groups"]:
         rows = await session.scalars(
@@ -68,7 +73,7 @@ async def _launched(client, session, fake_catalogs, *, tasks=3, arms=2):
             .order_by(JobSubmission.task_id)
         )
         jobs.append(list(rows))
-    return UUID(created.json()["comparison_id"]), jobs
+    return jobs
 
 
 async def _verdicts(
@@ -335,6 +340,50 @@ async def test_a_regression_reopens_a_resolved_issue(
 
     await session.refresh(issue)
     assert issue.state == IssueState.OPEN
+
+
+async def test_a_regrade_of_an_older_comparison_leaves_the_newer_result_standing(
+    client, session, users, fake_catalogs
+) -> None:
+    """The comparison launched last has the last word on an issue both of them test."""
+    request = await _versioned_codex_launch(
+        client, session, fake_catalogs, enabled=True, count=3
+    )
+    runs = [{"harness_versions": {"codex": version}} for version in VERSIONS[:2]]
+    older, newer = [
+        await client.post(
+            "/run-groups/comparisons",
+            json=_comparison(request, key, *runs),
+            headers=as_user(USER),
+        )
+        for key in ("older", "newer")
+    ]
+    old_base, old_edit = await _arms(session, older)
+    new_base, new_edit = await _arms(session, newer)
+    issue = await _issue(session, UUID(older.json()["comparison_id"]), old_base[0])
+    later = await _group_of(session, new_base[0])
+    # The suite's requests share one transaction; each launch has its own in production.
+    later.created_at += timedelta(hours=1)
+    session.add(
+        ComparisonOrigin(
+            comparison_id=UUID(newer.json()["comparison_id"]),
+            baseline_group_id=later.group_id,
+            issue_id=issue.issue_id,
+        )
+    )
+    await session.commit()
+
+    await _land_arm(session, old_base, [0.7, 0.8, 0.75])
+    trials = await _land_arm(session, old_edit, [0.2, 0.3, 0.1])
+    await _land_arm(session, new_base, [0.2, 0.3, 0.1])
+    await _land_arm(session, new_edit, [0.7, 0.8, 0.75])
+    await session.refresh(issue)
+    assert issue.state == IssueState.RESOLVED
+
+    await _land(session, await _grading(session, old_edit[0], trials[0]), reward=0.15)
+
+    await session.refresh(issue)
+    assert issue.state == IssueState.RESOLVED
 
 
 async def test_too_few_tasks_leaves_the_issue_where_it_stood(

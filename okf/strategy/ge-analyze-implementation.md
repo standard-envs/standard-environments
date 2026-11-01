@@ -165,7 +165,8 @@ experiment, a launch from the benchmark page and any comparison from before this
 An issue origin moves that issue on mean reward alone. A dismissed issue keeps its state, and a
 comparison with only an analysis behind it moves nothing. A sibling that shares fewer tasks than the
 baseline scored says nothing about the issue, as `too_few` does, because the tasks it failed may hide
-a loss; its row still shows its numbers.
+a loss; its row still shows its numbers. When a later comparison tests the same issue, a regrade or
+retry of an older one recomputes its rows and leaves the issue's state to the later comparison.
 
 | Siblings on mean reward, counting only those that say something | Issue state |
 | --- | --- |

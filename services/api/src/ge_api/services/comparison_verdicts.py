@@ -6,6 +6,7 @@ from __future__ import annotations
 import logging
 from collections import defaultdict
 from collections.abc import Collection, Mapping, Sequence
+from datetime import datetime
 from typing import Any
 from uuid import UUID
 
@@ -287,6 +288,25 @@ async def record_origin(
     await session.flush()
 
 
+async def _superseded(
+    session: AsyncSession, comparison_id: UUID, issue_id: UUID, launched: datetime
+) -> bool:
+    """Whether a later comparison tests this issue, so a regrade of this one, which
+    recomputes old scores, leaves the issue's state to the later result."""
+    return bool(
+        await session.scalar(
+            sa.select(
+                sa.exists().where(
+                    ComparisonOrigin.issue_id == issue_id,
+                    ComparisonOrigin.comparison_id != comparison_id,
+                    ComparisonOrigin.baseline_group_id == RunGroup.group_id,
+                    RunGroup.created_at > launched,
+                )
+            )
+        )
+    )
+
+
 async def _move_issue(
     session: AsyncSession,
     comparison_id: UUID,
@@ -295,11 +315,13 @@ async def _move_issue(
 ) -> None:
     """Resolve the issue on mean reward if every counted sibling gained, else open it. A
     sibling short of the baseline's scored tasks is not counted; it may hide a loss."""
-    issue_id = await session.scalar(
-        sa.select(ComparisonOrigin.issue_id).where(
-            ComparisonOrigin.comparison_id == comparison_id
+    origin = (
+        await session.execute(
+            sa.select(ComparisonOrigin.issue_id, RunGroup.created_at)
+            .join(RunGroup, RunGroup.group_id == ComparisonOrigin.baseline_group_id)
+            .where(ComparisonOrigin.comparison_id == comparison_id)
         )
-    )
+    ).one_or_none()
     said = {
         row["verdict"]
         for row in rows
@@ -307,9 +329,11 @@ async def _move_issue(
         and row["verdict"] is not MeasuredVerdict.TOO_FEW
         and row["tasks"] >= scored
     }
-    if issue_id is None or not said:
+    if origin is None or origin.issue_id is None or not said:
         return
-    issue = await session.get(ImprovementIssue, issue_id, with_for_update=True)
+    if await _superseded(session, comparison_id, origin.issue_id, origin.created_at):
+        return
+    issue = await session.get(ImprovementIssue, origin.issue_id, with_for_update=True)
     if issue is None or issue.state == IssueState.DISMISSED:
         return
     gained = said == {MeasuredVerdict.IMPROVED}
