@@ -181,8 +181,8 @@ evaluation cards read this route. An issue carries its own rows as `measured` on
 /improvement-issues`, so the Analyze panel shows them under the issue. Issue state is live through Zero;
 `measured` arrives with the next read of the list, because a verdict files no report.
 
-Each analysis reads them too, staged by the same rule as a contributor reads them, as `issue_context`
-already does. A known issue carries `measured`, a picked issue carries it on its `suggestions` entry,
+Each analysis reads them too. `issue_context` stages what a contributor may read, the rule it already
+applies to issues. A known issue carries `measured`, a picked issue carries it on its `suggestions` entry,
 and comparisons launched from `previous_analysis` with no issue land in a top-level `measured`.
 Run-analysis 0.14.0 prints "Measured by the app: ..." beside each one and in `run_prior`, and its master
 brief tells the analyst to explain the number and never recompute it. Each staged row names its

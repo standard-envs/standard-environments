@@ -43,7 +43,7 @@ from ge_core.ports.identity import Principal
 
 logger = logging.getLogger(__name__)
 
-#: The share of a wrong call the verdict accepts, the paired interval's own 95%.
+#: The false-positive rate a verdict accepts, matching the paired 95% interval.
 ALPHA = 0.05
 #: A task's trial values, by measure, then group, then task family.
 TrialValues = dict[str, dict[UUID, dict[str, list[float]]]]
@@ -293,9 +293,8 @@ async def _move_issue(
     rows: Sequence[Mapping[str, Any]],
     scored: int,
 ) -> None:
-    """Move the issue the comparison set out to fix on its mean reward: any sibling
-    that did not gain keeps it open, as the analyst's "still there" does. A sibling
-    short of the baseline's *scored* tasks says nothing: those may hide a loss."""
+    """Resolve the issue on mean reward if every counted sibling gained, else open it. A
+    sibling short of the baseline's scored tasks is not counted; it may hide a loss."""
     issue_id = await session.scalar(
         sa.select(ComparisonOrigin.issue_id).where(
             ComparisonOrigin.comparison_id == comparison_id
