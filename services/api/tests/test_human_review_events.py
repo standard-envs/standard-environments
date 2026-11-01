@@ -1,6 +1,7 @@
 """Review writes tell open pages the group moved, from application code alone."""
 
 import sqlalchemy as sa
+from human_review_artifact_fixtures import prepare_as_worker
 from test_human_reviews import OWNER, _cohort
 
 from ge_api.db.tables import RunGroupReviewEvent
@@ -26,8 +27,7 @@ async def test_preparing_opening_and_saving_bump_the_group_event(
     path = f"/run-groups/{group_id}/human-review/{task_id}"
     headers = as_user(OWNER)
     assert await _revision(session, group_id) is None
-    prepared = await client.post(path + "/prepare", headers=headers)
-    assert prepared.status_code == 200, prepared.text
+    await prepare_as_worker(client, group_id, task_id, OWNER)
     assert await _revision(session, group_id) == 1
     opened = await client.post(path + "/open", headers=headers)
     assert opened.status_code == 200, opened.text

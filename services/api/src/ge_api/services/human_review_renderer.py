@@ -6,6 +6,7 @@ import base64
 import binascii
 import html
 import re
+from collections import Counter
 from difflib import unified_diff
 from html.parser import HTMLParser
 from pathlib import PurePosixPath
@@ -302,6 +303,8 @@ class _PassiveHTML(HTMLParser):
         self.output: list[str] = []
         self.text: list[str] = []
         self.stack: list[str] = []
+        #: Counts of `stack`, so a tag lookup never walks crafted nesting.
+        self.open_tags: Counter[str] = Counter()
         self.dropped: list[str] = []
         self.style: list[str] | None = None
         self.html_title: list[str] = []
@@ -324,7 +327,7 @@ class _PassiveHTML(HTMLParser):
             return
         if self.in_html_title:
             return
-        if tag == "title" and not (self.svg_only or "svg" in self.stack):
+        if tag == "title" and not (self.svg_only or self.open_tags["svg"]):
             self.in_html_title = True
             return
         if tag in _DROP_CONTENT:
@@ -375,7 +378,7 @@ class _PassiveHTML(HTMLParser):
             return
         allowed = (
             _SVG_TAGS
-            if self.svg_only or "svg" in self.stack or tag == "svg"
+            if self.svg_only or self.open_tags["svg"] or tag == "svg"
             else _HTML_TAGS
         )
         if tag not in allowed:
@@ -436,6 +439,7 @@ class _PassiveHTML(HTMLParser):
         self._emit(">")
         if tag not in _VOID:
             self.stack.append(tag)
+            self.open_tags[tag] += 1
 
     def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         """Normalize self-closing syntax through the same allowlist."""
@@ -462,9 +466,10 @@ class _PassiveHTML(HTMLParser):
             self._emit("</style>")
             self.style = None
             return
-        if tag in self.stack:
+        if self.open_tags[tag]:
             while self.stack:
                 closing = self.stack.pop()
+                self.open_tags[closing] -= 1
                 self._emit(f"</{closing}>")
                 if closing == tag:
                     break

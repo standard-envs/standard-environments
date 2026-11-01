@@ -43380,60 +43380,6 @@
         ]
       }
     },
-    "/run-groups/{group_id}/human-review/{task_id}/prepare": {
-      "post": {
-        "description": "Idempotently freeze one complete task comparison from retained evidence.",
-        "operationId": "prepareReview",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "group_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Group Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "path",
-            "name": "task_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Task Id",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HumanReviewRead"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Prepare Review",
-        "tags": [
-          "human-review"
-        ]
-      }
-    },
     "/run-groups/{group_id}/human-review/{task_id}/reveal": {
       "get": {
         "description": "Reveal/export the caller's decisions with frozen execution identities.",

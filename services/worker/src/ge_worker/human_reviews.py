@@ -26,6 +26,7 @@ async def prepare_reviews(
     lane_outputs: LaneOutputStorage,
     *,
     secrets: SecretStore | None = None,
+    original_storage: ObjectStorage | None = None,
     deployment: str,
     job_id: UUID | None = None,
     limit: int = 25,
@@ -96,6 +97,7 @@ async def prepare_reviews(
                     group_id,
                     task_id,
                     storage,
+                    original_storage=original_storage,
                     lane_output_storage=lane_outputs,
                     secrets=secrets,
                 )

@@ -16,7 +16,6 @@ from test_human_review_credential_security import (
 from ge_api.db.tables import CanonicalDatasetTask, RunGroup
 from ge_api.db.tables.human_reviews import HumanReviewCandidate, HumanReviewPresentation
 from ge_api.services.human_reviews import open_human_review
-from ge_api.testing import as_user
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal, Role
 
@@ -51,13 +50,13 @@ async def test_concurrent_opens_reuse_one_mapping(
     group = await session.get(RunGroup, group_id)
     assert group.custom_benchmark_id is None and group.dataset_id is not None
     await session.commit()
-    prepared = await client.post(
-        f"/run-groups/{group_id}/human-review/{task_id}/prepare",
-        headers=as_user(cohorts.OWNER),
+    from human_review_artifact_fixtures import (
+        prepare_as_worker,
+        review_session_factory,
     )
-    assert prepared.status_code == 200, prepared.text
-    assert prepared.json()["state"] == "ready"
-    from human_review_artifact_fixtures import review_session_factory
+
+    prepared = await prepare_as_worker(client, group_id, task_id, cohorts.OWNER)
+    assert prepared["state"] == "ready"
 
     factory = review_session_factory(session.bind)
     principal = Principal(user_id=cohorts.OWNER, role=Role.CONTRIBUTOR)

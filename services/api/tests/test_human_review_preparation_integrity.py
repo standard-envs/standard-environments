@@ -7,6 +7,7 @@ from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
+from human_review_artifact_fixtures import prepare_as_worker
 from test_human_reviews import OWNER, _cohort, _prepared
 
 from ge_api.db.tables import Job, JobSubmission, RunGroup, RunGroupTarget, Trial
@@ -20,7 +21,6 @@ from ge_api.db.tables.run_groups import (
     RunGroupAttemptSlot,
 )
 from ge_api.services import human_review_artifacts as artifacts
-from ge_api.testing import as_user
 from ge_core.ports.runner import RunStatus
 
 
@@ -100,21 +100,17 @@ async def test_current_execution_status_precedes_retained_artifact_reads(
         return _prepared(str(trial_id))
 
     monkeypatch.setattr(artifacts, "prepare_trial_review_artifacts", prepare)
-    response = await client.post(
-        f"/run-groups/{group_id}/human-review/{task_id}/prepare",
-        headers=as_user(OWNER),
-    )
-    assert response.status_code == 200, response.text
+    prepared = await prepare_as_worker(client, group_id, task_id, OWNER)
     if status == RunStatus.SUCCEEDED:
-        assert response.json()["state"] == "ready"
+        assert prepared["state"] == "ready"
         assert set(calls) == retained_ids
         samples = list(await session.scalars(sa.select(HumanReviewSample)))
         assert {sample.trial_id for sample in samples} == retained_ids
         assert {sample.attempt_number for sample in samples} == {int(regrade)}
     else:
         assert calls == []
-        assert response.json()["state"] == "insufficient_eligible_outputs"
-        assert response.json()["coverage"] == [
+        assert prepared["state"] == "insufficient_eligible_outputs"
+        assert prepared["coverage"] == [
             {
                 "state": "unavailable",
                 "reason": "cancelled"

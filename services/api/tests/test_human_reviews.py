@@ -5,6 +5,7 @@ from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
+from human_review_artifact_fixtures import prepare_as_worker
 from pydantic import ValidationError
 from sqlalchemy.exc import DBAPIError
 from test_benchmark_sharing_custom_run_access import _custom
@@ -202,11 +203,35 @@ async def _cohort(
     return benchmark.benchmark_id, group_id, task.task_id, rows
 
 
-async def _open(client, group_id, task_id, user=OWNER):
-    """Prepare and open the caller's reusable private presentation."""
+async def test_opening_never_prepares_in_the_api(
+    client, session, users, monkeypatch, bundle_storage, api_app
+):
+    """Preparation reads whole files, so only the worker runs it; opening waits."""
+    _, group_id, task_id, _ = await _cohort(
+        client, session, users, monkeypatch, bundle_storage, api_app
+    )
     path = f"/run-groups/{group_id}/human-review/{task_id}"
-    prepared = await client.post(path + "/prepare", headers=as_user(user))
-    assert prepared.status_code == 200, prepared.text
+
+    async def refuse(*_args, **_kwargs):
+        """Fail if a request reaches retained outputs."""
+        raise AssertionError("the API process must not read retained outputs")
+
+    monkeypatch.setattr(
+        "ge_api.services.human_review_artifacts.prepare_trial_review_artifacts", refuse
+    )
+    prepare = await client.post(path + "/prepare", headers=as_user(OWNER))
+    assert prepare.status_code == 404
+    assert (
+        await client.post(path + "/open", headers=as_user(OWNER))
+    ).status_code == 409
+    read = await client.get(path, headers=as_user(OWNER))
+    assert read.json()["state"] == "awaiting_preparation"
+
+
+async def _open(client, group_id, task_id, user=OWNER):
+    """Prepare as the worker does, then open the caller's reusable presentation."""
+    path = f"/run-groups/{group_id}/human-review/{task_id}"
+    await prepare_as_worker(client, group_id, task_id, user)
     opened = await client.post(path + "/open", headers=as_user(user))
     assert opened.status_code == 200, opened.text
     return path, opened.json()
@@ -444,11 +469,8 @@ async def test_publication_wait_is_durable_and_ready_membership_freezes(
     monkeypatch.setattr(
         "ge_api.services.human_review_artifacts.prepare_trial_review_artifacts", waiting
     )
-    response = await client.post(path + "/prepare", headers=as_user(OWNER))
-    assert (
-        response.status_code == 200
-        and response.json()["state"] == "waiting_for_artifacts"
-    )
+    prepared = await prepare_as_worker(client, group_id, task_id, OWNER)
+    assert prepared["state"] == "waiting_for_artifacts"
     assert (await client.get(path, headers=as_user(OWNER))).json()[
         "state"
     ] == "waiting_for_artifacts"
@@ -487,8 +509,8 @@ async def test_publication_wait_is_durable_and_ready_membership_freezes(
                 .values(prepared_digest="sha256:" + "f" * 64)
             )
     assert rejected.value.orig.sqlstate == "23514"
-    again = await client.post(path + "/prepare", headers=as_user(OWNER))
-    assert again.json()["presentation_id"] == opened["presentation_id"]
+    again = await prepare_as_worker(client, group_id, task_id, OWNER)
+    assert again["presentation_id"] == opened["presentation_id"]
     assert await session.scalar(sa.select(sa.func.count()).select_from(RunGroup)) == 1
 
 
@@ -550,18 +572,16 @@ async def test_native_target_mapping_handles_aliases_and_refuses_ambiguity(
         }
     job.harbor_job_config = config
     await session.commit()
-    path = f"/run-groups/{group_id}/human-review/{task_id}"
-    response = await client.post(path + "/prepare", headers=as_user(OWNER))
-    assert response.status_code == 200, response.text
+    prepared = await prepare_as_worker(client, group_id, task_id, OWNER)
     if ambiguous:
-        assert response.json()["state"] == "insufficient_eligible_outputs"
-        assert response.json()["eligible_count"] == 0
-        assert response.json()["coverage"] == [
+        assert prepared["state"] == "insufficient_eligible_outputs"
+        assert prepared["eligible_count"] == 0
+        assert prepared["coverage"] == [
             {"state": "unavailable", "reason": "invalid_execution_mapping", "count": 2}
         ]
     else:
-        assert response.json()["state"] == "ready"
-        assert response.json()["eligible_count"] == 2
+        assert prepared["state"] == "ready"
+        assert prepared["eligible_count"] == 2
 
 
 async def test_integrity_machine_values_export_separately_from_categorical_choices(

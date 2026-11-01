@@ -37,8 +37,14 @@ def review_binding(
         if imported is not None and imported.review_settings is not None
         else None
     )
-    effective = resolve_human_review(metadata, settings)
-    role = resolve_machine_result_role(metadata, settings)
+    # Outside its import a task has no repository defaults, so it runs unreviewed.
+    unresolved = imported is None
+    effective = resolve_human_review(
+        metadata, settings, allow_unresolved_review_defaults=unresolved
+    )
+    role = resolve_machine_result_role(
+        metadata, settings, allow_unresolved_review_defaults=unresolved
+    )
     if effective is None:
         return ReviewBinding(None, role)
     snapshot: dict[str, Any] = {

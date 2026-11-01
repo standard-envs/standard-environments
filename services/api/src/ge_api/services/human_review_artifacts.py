@@ -473,6 +473,8 @@ async def prepare_trial_review_artifacts(
         return None
     try:
         await session.close()
+        # A cancel leaves this thread on a closed client: its reads fail, its result is
+        # dropped and nothing was stored, so the next repair sweep prepares it again.
         return await asyncio.to_thread(
             prepare_review_artifacts, resolved, descriptor, scrubber=scrubber
         )

@@ -2,6 +2,7 @@
 
 import json
 from copy import deepcopy
+from types import SimpleNamespace
 from uuid import UUID, uuid4
 
 import pytest
@@ -95,6 +96,23 @@ def test_standalone_bundle_rejects_descriptorless_enablement(tmp_path, enabled) 
         target.write(f"\n[metadata.ge]\nhuman_review_enabled = {enabled}\n")
     with pytest.raises(BundleError, match="invalid human review declaration"):
         parse_bundle(tmp_path)
+
+
+async def test_explicit_enablement_outside_its_import_launches_unreviewed(
+    tmp_path,
+) -> None:
+    """A task relying on repository defaults has none to inherit outside its import."""
+    write_bundle(tmp_path)
+    with (tmp_path / "task.toml").open("a") as target:
+        target.write("\n[metadata.ge]\nhuman_review_enabled = true\n")
+    metadata = parse_bundle(tmp_path, allow_unresolved_review_defaults=True)
+    task = SimpleNamespace(
+        task_id=uuid4(),
+        digest="sha256:" + "a" * 64,
+        review_metadata=metadata.review_metadata,
+    )
+    bindings = await launch_review_bindings(None, None, [task])
+    assert bindings[task.task_id].snapshot is None
 
 
 @pytest.mark.parametrize("enabled", ["true", '"true"', "1"])

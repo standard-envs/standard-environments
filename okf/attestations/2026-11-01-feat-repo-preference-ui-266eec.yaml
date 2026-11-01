@@ -152,3 +152,24 @@
   status: pass
   method: "Heading text only in this pass; section bodies were read against the code in the earlier stamp of this file."
   details: "Removed the date from each human-review section heading."
+- note: "okf/architectures/repository-human-review.md"
+  by: "claude/repo-preference-ui"
+  at: "2026-11-01T01:50:44Z"
+  kind: reread
+  status: pass
+  method: "Worker-only preparation (2026-10-31): read each note against the changed code in human_review_preparation.py, human_review_bindings.py, human_review_renderer.py, forks.py and the worker's prepare_reviews"
+  details: "Checked: POST prepare is gone; only job finish and the one-minute sweep prepare; a permanent cohort refusal records insufficient_eligible_outputs with its reason and no samples; a succeeded slot with no trial row is final missing_output; a task relying on repository defaults runs unreviewed outside its import and can be forked; the task read answers 409 for a task with no captured contract."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/repo-preference-ui"
+  at: "2026-11-01T01:50:44Z"
+  kind: reread
+  status: pass
+  method: "Worker-only preparation (2026-10-31): read each note against the changed code in human_review_preparation.py, human_review_bindings.py, human_review_renderer.py, forks.py and the worker's prepare_reviews"
+  details: "Checked: POST prepare is gone; only job finish and the one-minute sweep prepare; a permanent cohort refusal records insufficient_eligible_outputs with its reason and no samples; a succeeded slot with no trial row is final missing_output; a task relying on repository defaults runs unreviewed outside its import and can be forked; the task read answers 409 for a task with no captured contract."
+- note: "okf/runbooks/repository-human-review.md"
+  by: "claude/repo-preference-ui"
+  at: "2026-11-01T01:50:44Z"
+  kind: reread
+  status: pass
+  method: "Worker-only preparation (2026-10-31): read each note against the changed code in human_review_preparation.py, human_review_bindings.py, human_review_renderer.py, forks.py and the worker's prepare_reviews"
+  details: "Checked: POST prepare is gone; only job finish and the one-minute sweep prepare; a permanent cohort refusal records insufficient_eligible_outputs with its reason and no samples; a succeeded slot with no trial row is final missing_output; a task relying on repository defaults runs unreviewed outside its import and can be forked; the task read answers 409 for a task with no captured contract."

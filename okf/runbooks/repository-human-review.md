@@ -93,8 +93,9 @@ Each task has one review in its iteration group. Article and landing tasks stay
 separate. Each review needs at least two eligible configurations; failed or missing
 outputs appear as coverage, without a quality zero. Duplicate configurations and
 incompatible task or input versions cannot become separate candidates.
-Finish events and batched repair use the same preparation as opening a review, and a
-ready comparison is not prepared again. Every read checks current permissions first
+Only the worker prepares: a job's finish event first, then the one-minute repair sweep. A
+task the reader shows as "Preparing documents" is waiting on that sweep, and a ready
+comparison is not prepared again. Every read checks current permissions first
 and releases its database transaction before storage access.
 
 A displayed presentation freezes its member outputs, ordering, hashes and policy.

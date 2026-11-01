@@ -58,6 +58,25 @@ def test_rewrite_refuses_a_task_toml_with_no_name(tmp_path: Path) -> None:
         rewrite_task_name(task_toml, "acme/widget-fork")
 
 
+async def test_a_task_relying_on_repository_defaults_can_be_forked(
+    session, users, bundle_storage, tmp_path: Path, monkeypatch
+) -> None:
+    """A fork has no repository to inherit from, which refuses nothing here."""
+    root = write_bundle(tmp_path / "bundle")
+    with (root / "task.toml").open("a") as target:
+        target.write("\n[metadata.ge]\nhuman_review_enabled = true\n")
+    with monkeypatch.context() as imported:
+        imported.setattr(
+            "ge_api.services.bundles.validate_human_review_metadata",
+            lambda *_args, **_kwargs: None,
+        )
+        parent = await ingest_bundle(session, bundle_storage, CONTRIBUTOR, root)
+    forked = await fork_task(
+        session, bundle_storage, CONTRIBUTOR, parent.task, name="widget-fork"
+    )
+    assert forked.task.forked_from_digest == parent.task.digest
+
+
 async def test_a_fork_is_a_new_identity_pointing_at_its_parent(
     session, users, bundle_storage, tmp_path: Path
 ) -> None:

@@ -11,6 +11,7 @@ from human_review_artifact_fixtures import (
 )
 
 from ge_api.services import human_review_artifacts as artifacts
+from ge_api.services.human_review_renderer import _PassiveHTML
 
 
 @pytest.mark.parametrize(
@@ -74,3 +75,36 @@ def test_duplicate_attributes_preserve_accepted_order_and_notices(
         )
     )
     assert "missing.png" not in prepared.files
+
+
+class _UnscannableStack(list):
+    """Refuse the membership walk that made crafted nesting quadratic."""
+
+    def __contains__(self, item: object) -> bool:
+        """Fail the moment a tag lookup walks the open tags."""
+        raise AssertionError(f"walked the open tags looking for {item!r}")
+
+
+class _PlainEvidence:
+    """Carry parser notices and pass text through, for parser-only checks."""
+
+    def __init__(self) -> None:
+        """Start with no notices."""
+        self.notices: set[str] = set()
+
+    def scrub(self, value: str) -> str:
+        """Leave the text as written."""
+        return value
+
+
+def test_tag_lookups_never_walk_the_open_tags() -> None:
+    """Matched and unmatched closes keep their output in constant-time lookups."""
+    parser = _PassiveHTML(_PlainEvidence(), "revised.html")
+    parser.stack = _UnscannableStack()
+    parser.feed("<div><p></span>one</p><svg><title>two</title></svg></div></p>")
+    body, text = parser.finish()
+    assert body == (
+        '<div><p>one</p><svg xmlns="http://www.w3.org/2000/svg">'
+        "<title>two</title></svg></div>"
+    )
+    assert text == "one\ntwo"

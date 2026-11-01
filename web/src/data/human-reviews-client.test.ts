@@ -44,17 +44,15 @@ it("preserves persisted candidate labels and opaque identities across read and o
   expect(reopened.candidates).toEqual(first.candidates);
   expect(reopened.candidates.map((item) => item.label)).toEqual(["B", "A"]);
   expect(fetch.mock.calls.map(([url, init]) => [url, init.method ?? "GET"])).toEqual([
-    [PATH, "GET"], [`${PATH}/prepare`, "POST"], [`${PATH}/open`, "POST"],
+    [PATH, "GET"], [`${PATH}/open`, "POST"],
   ]);
 });
 
-it("keeps unfinished evidence in readiness without opening an incomplete comparison", async () => {
-  const fetch = vi.fn().mockResolvedValue(reply({ ...wire(), state: "waiting_for_artifacts", presentation_id: null,
-    candidates: [], eligible_count: 0 }));
-  vi.stubGlobal("fetch", fetch);
-  expect(await openHumanReview(GROUP, TASK)).toMatchObject({ state: "waiting_for_artifacts", presentationId: null });
+it("opens a prepared comparison without asking the API to prepare one", async () => {
+  const fetch = vi.fn().mockResolvedValue(reply(wire())); vi.stubGlobal("fetch", fetch);
+  await openHumanReview(GROUP, TASK);
   expect(fetch).toHaveBeenCalledOnce();
-  expect(fetch).toHaveBeenCalledWith(`${PATH}/prepare`, expect.objectContaining({ method: "POST" }));
+  expect(fetch).toHaveBeenCalledWith(`${PATH}/open`, expect.objectContaining({ method: "POST" }));
 });
 
 it.each([

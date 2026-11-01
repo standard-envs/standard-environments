@@ -37,6 +37,7 @@ from ge_api.services.human_review_access import (
     _collection,
     _digest,
     _inventory,
+    _InventoryRow,
     _json,
     _settled,
     _touch_review_events,
@@ -58,6 +59,15 @@ from ge_core.ports.runner import RunStatus
 from ge_core.ports.secrets import SecretStore
 from ge_core.ports.storage import ObjectStorage
 from ge_core.scrubber import scrub_structure
+
+
+class _CohortRefused(Exception):
+    """Candidates that can never form a review, recorded so the panel can say why."""
+
+    def __init__(self, reason: str) -> None:
+        """Keep the public coverage reason every slot records."""
+        super().__init__(reason)
+        self.reason = reason
 
 
 @dataclass(frozen=True)
@@ -108,15 +118,15 @@ async def _match_slot(
     if not matches:
         if receipt_count > 0 and len(job_trials) == receipt_count:
             return _UnavailableSlot("invalid_execution_mapping")
+        # Ingestion commits with the terminal status and skips an invalid trial on
+        # purpose, so a succeeded slot with no trial here never gets one.
         return _UnavailableSlot(
-            "waiting_for_artifacts"
+            "missing_output"
             if job.status == RunStatus.SUCCEEDED
             else "execution_failed"
         )
     if len(matches) != 1 or matches[0].task_digest != executed_digest:
-        raise HumanReviewConflict(
-            "slot evidence does not identify one exact executed task version"
-        )
+        raise _CohortRefused("ambiguous_execution")
     trial = matches[0]
     if not await _visible_trial_ids(session, principal, [trial.trial_id]):
         raise HumanReviewNotFound("review evidence is unavailable")
@@ -144,12 +154,10 @@ def _check_cohort_original(
 ) -> tuple[str, str]:
     """Require identical raw and rendered Originals across the cohort."""
     if baseline is not None and baseline != prepared.baseline_sha256:
-        raise HumanReviewConflict(
-            "candidate original documents do not have the same bytes"
-        )
+        raise _CohortRefused("original_mismatch")
     current_original = prepared.document_sha256["original"]
     if original_display is not None and original_display != current_original:
-        raise HumanReviewConflict("candidate rendered original documents do not match")
+        raise _CohortRefused("original_mismatch")
     return prepared.baseline_sha256, current_original
 
 
@@ -187,32 +195,24 @@ async def _store_prepared(
     )
 
 
-async def _prepare_human_review(
+async def _prepare_cohort(
     session: AsyncSession,
     principal: Principal,
-    group_id: UUID,
-    task_id: UUID,
+    task: RunGroupTask,
+    rows: list[_InventoryRow],
+    trials: list[Trial],
     storage: ObjectStorage,
     *,
-    original_storage: ObjectStorage | None = None,
-    lane_output_storage: LaneOutputStorage | None = None,
-    secrets: SecretStore | None = None,
-) -> HumanReviewRead:
-    """Prepare CAS displays outside locks, then freeze the complete compatible set."""
-    group, _ = await _authorize(session, principal, group_id, task_id, write=True)
-    existing = await _collection(session, group_id, task_id)
-    if existing is not None and existing.state == "ready":
-        return await read_human_review(session, principal, group_id, task_id)
-    task, rows, trials, identity = await _inventory(session, group, task_id)
-    if not _settled(group, rows):
-        return await _record_preparation(
-            session, principal, group, task, identity, "collecting_runs", [], []
-        )
+    original_storage: ObjectStorage | None,
+    lane_output_storage: LaneOutputStorage | None,
+    secrets: SecretStore | None,
+) -> tuple[str, list[dict[str, Any]], list[dict[str, Any]]]:
+    """Render every current slot, returning its state, samples and coverage."""
     snapshot = task.review_snapshot
     assert snapshot is not None
     contract = EffectiveHumanReview.model_validate(snapshot["contract"])
     if contract.digest() != snapshot["digest"]:
-        raise HumanReviewConflict("captured review contract digest does not match")
+        raise _CohortRefused("invalid_contract")
     executed_digest = snapshot.get("executed_task_digest", task.task_digest)
     eligible: list[dict[str, Any]] = []
     coverage: list[dict[str, Any]] = []
@@ -251,9 +251,7 @@ async def _prepare_human_review(
             waiting = waiting or candidate.reason in _WAITING_ARTIFACT_CODES
             continue
         if candidate.configuration_digest in configurations:
-            raise HumanReviewConflict(
-                "duplicate target configurations cannot form an N-way review"
-            )
+            raise _CohortRefused("duplicate_configuration")
         configurations.add(candidate.configuration_digest)
         try:
             prepared = await human_review_artifacts.prepare_trial_review_artifacts(
@@ -297,6 +295,52 @@ async def _prepare_human_review(
         if len(eligible) < 2
         else "ready"
     )
+    return state, eligible, coverage
+
+
+async def _prepare_human_review(
+    session: AsyncSession,
+    principal: Principal,
+    group_id: UUID,
+    task_id: UUID,
+    storage: ObjectStorage,
+    *,
+    original_storage: ObjectStorage | None = None,
+    lane_output_storage: LaneOutputStorage | None = None,
+    secrets: SecretStore | None = None,
+) -> HumanReviewRead:
+    """Prepare CAS displays outside locks, then freeze the complete compatible set."""
+    group, _ = await _authorize(session, principal, group_id, task_id, write=True)
+    existing = await _collection(session, group_id, task_id)
+    if existing is not None and existing.state == "ready":
+        return await read_human_review(session, principal, group_id, task_id)
+    task, rows, trials, identity = await _inventory(session, group, task_id)
+    if not _settled(group, rows):
+        return await _record_preparation(
+            session, principal, group, task, identity, "collecting_runs", [], []
+        )
+    try:
+        state, eligible, coverage = await _prepare_cohort(
+            session,
+            principal,
+            task,
+            rows,
+            trials,
+            storage,
+            original_storage=original_storage,
+            lane_output_storage=lane_output_storage,
+            secrets=secrets,
+        )
+    except _CohortRefused as refused:
+        state, eligible = "insufficient_eligible_outputs", []
+        coverage = [
+            {
+                "slot_id": str(row.slot.slot_id),
+                "state": "unavailable",
+                "reason": refused.reason,
+            }
+            for row in rows
+        ]
     return await _record_preparation(
         session, principal, group, task, identity, state, eligible, coverage
     )

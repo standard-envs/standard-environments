@@ -96,12 +96,9 @@ export async function fetchHumanReview(groupId: string, taskId: string, signal?:
   return humanReviewFromWire(humanReviewWireSchema.parse(await request(taskPath(groupId, taskId), { signal })));
 }
 
-/** Prepare retained evidence and reuse the reviewer's frozen randomized presentation. */
+/** Open a prepared comparison, reusing the reviewer's frozen randomized presentation. */
 export async function openHumanReview(groupId: string, taskId: string): Promise<HumanReview> {
-  const path = taskPath(groupId, taskId);
-  const prepared = humanReviewFromWire(humanReviewWireSchema.parse(await request(`${path}/prepare`, { method: "POST" })));
-  if (prepared.state !== "ready") return prepared;
-  return humanReviewFromWire(humanReviewWireSchema.parse(await request(`${path}/open`, { method: "POST" })));
+  return humanReviewFromWire(humanReviewWireSchema.parse(await request(`${taskPath(groupId, taskId)}/open`, { method: "POST" })));
 }
 
 /** Save an authenticated categorical decision against the displayed revision. */

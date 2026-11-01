@@ -51,6 +51,16 @@ it("shows review coverage beneath its group with one batched read and a new-grou
   expect(openHumanReview).not.toHaveBeenCalled();
 });
 
+it("waits for the worker to prepare a settled task instead of offering to open it", async () => {
+  vi.mocked(fetchGroupHumanReviews).mockResolvedValue({ groupId: GROUP, canReview: true, tasks: [
+    { taskId: TASK, supported: true, state: "awaiting_preparation", reviewed: false, intendedCount: 3,
+      eligibleCount: 0, unavailableCount: 0, coverage: [] },
+  ] });
+  show(); fireEvent.click(await screen.findByText("Review outputs · 0 reviewed / 1 tasks"));
+  expect(screen.getByText(/Preparing documents/)).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Review task outputs" })).toBeDisabled();
+});
+
 it("keeps read-only group viewers on retained Outputs rather than creating a presentation", async () => {
   vi.mocked(fetchGroupHumanReviews).mockResolvedValue(ready(false));
   show(); fireEvent.click(await screen.findByText("Review outputs · 1 reviewed / 2 tasks"));

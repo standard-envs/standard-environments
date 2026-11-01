@@ -12,6 +12,7 @@ import test_human_reviews as cohorts
 from human_review_artifact_fixtures import (
     bundle,
     descriptor,
+    prepare_as_worker,
     resolved,
     review_session_factory,
     use_review_request_sessions,
@@ -257,13 +258,9 @@ async def test_credential_member_names_are_refused_without_rewriting_evidence_id
         tmp_path,
         private_path=True,
     )
-    response = await client.post(
-        f"/run-groups/{group_id}/human-review/{task_id}/prepare",
-        headers=as_user(cohorts.OWNER),
-    )
-    assert response.status_code == 200
-    assert response.json()["state"] == "insufficient_eligible_outputs"
-    assert _OPAQUE not in response.text
+    prepared = await prepare_as_worker(client, group_id, task_id, cohorts.OWNER)
+    assert prepared["state"] == "insufficient_eligible_outputs"
+    assert _OPAQUE not in str(prepared)
 
 
 @pytest.mark.parametrize(

@@ -10,6 +10,7 @@ from uuid import uuid4
 import pytest
 import sqlalchemy as sa
 from human_review_artifact_fixtures import (
+    prepare_as_worker,
     review_session_factory,
     use_review_request_sessions,
 )
@@ -19,7 +20,6 @@ from ge_api.db.tables import Trial
 from ge_api.db.tables.human_reviews import HumanReviewSample
 from ge_api.services import human_review_artifacts as artifacts
 from ge_api.services.trial_artifacts import ResolvedTrialArtifacts
-from ge_api.testing import as_user
 from ge_core.human_review import ReviewDescriptor
 
 _NATIVE_PREPARE = artifacts.prepare_trial_review_artifacts
@@ -194,10 +194,11 @@ async def test_same_html_with_different_original_dependencies_cannot_form_cohort
         != prepared[1].document_sha256["original"]
     )
     await _bind_retained_preparation(session, task_id, monkeypatch, sources)
-    response = await client.post(
-        f"/run-groups/{group_id}/human-review/{task_id}/prepare", headers=as_user(OWNER)
-    )
-    assert response.status_code == 409, response.text
+    prepared = await prepare_as_worker(client, group_id, task_id, OWNER)
+    assert prepared["state"] == "insufficient_eligible_outputs"
+    assert prepared["coverage"] == [
+        {"state": "unavailable", "reason": "original_mismatch", "count": 2}
+    ]
     assert (
         await session.scalar(sa.select(sa.func.count()).select_from(HumanReviewSample))
         == 0
@@ -249,14 +250,11 @@ async def test_common_rendered_original_does_not_require_identical_revised_asset
         prepared[0].document_sha256["revised"] != prepared[1].document_sha256["revised"]
     )
     await _bind_retained_preparation(session, task_id, monkeypatch, sources)
-    response = await client.post(
-        f"/run-groups/{group_id}/human-review/{task_id}/prepare", headers=as_user(OWNER)
-    )
-    assert response.status_code == (409 if different_raw_original else 200), (
-        response.text
-    )
-    if not different_raw_original:
-        assert response.json()["state"] == "ready"
+    prepared = await prepare_as_worker(client, group_id, task_id, OWNER)
+    if different_raw_original:
+        assert prepared["state"] == "insufficient_eligible_outputs"
+    else:
+        assert prepared["state"] == "ready"
         assert (
             await session.scalar(
                 sa.select(sa.func.count()).select_from(HumanReviewSample)

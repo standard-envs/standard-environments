@@ -13,11 +13,8 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.deps import (
-    CoreServices,
     CurrentUser,
     DbSession,
-    LaneOutputs,
-    OriginalArtifactStorage,
     Storage,
 )
 from ge_api.human_review_schemas import HumanReviewRead, HumanReviewSave
@@ -27,7 +24,6 @@ from ge_api.services.human_reviews import (
     HumanReviewReadOnly,
     export_human_review,
     open_human_review,
-    prepare_human_review,
     read_group_human_reviews,
     read_human_review,
     review_object,
@@ -138,36 +134,6 @@ async def human_review(
     """Read this caller's frozen task presentation without preparing artifacts."""
     with _refusals():
         result = await read_human_review(session, principal, group_id, task_id)
-    _private(response, result)
-    return result
-
-
-@router.post(
-    "/{group_id}/human-review/{task_id}/prepare", response_model=HumanReviewRead
-)
-async def prepare_review(
-    group_id: UUID,
-    task_id: UUID,
-    principal: CurrentUser,
-    session: DbSession,
-    response: Response,
-    storage: Storage,
-    original_storage: OriginalArtifactStorage,
-    lane_output_storage: LaneOutputs,
-    services: CoreServices,
-) -> HumanReviewRead:
-    """Idempotently freeze one complete task comparison from retained evidence."""
-    with _refusals():
-        result = await prepare_human_review(
-            session,
-            principal,
-            group_id,
-            task_id,
-            storage,
-            original_storage=original_storage,
-            lane_output_storage=lane_output_storage,
-            secrets=services.secrets,
-        )
     _private(response, result)
     return result
 

@@ -13,7 +13,7 @@ import { HumanReviewReader } from "./human-review-reader";
 
 const STATE_LABELS: Record<string, string> = {
   collecting_runs: "Collecting runs", waiting_for_artifacts: "Waiting for retained artifacts",
-  awaiting_preparation: "Ready to prepare", preparing: "Preparing documents", ready: "Ready",
+  awaiting_preparation: "Preparing documents", preparing: "Preparing documents", ready: "Ready",
   insufficient_eligible_outputs: "Insufficient eligible outputs", invalid_evidence: "Invalid evidence",
   failed_preparation: "Preparation failed", unavailable: "Evidence unavailable", absent: "No review contract",
 };
@@ -48,10 +48,10 @@ export function HumanReviewGroup({ devUserId, groupId, taskNames }: {
         <span className="block text-xs text-muted">{STATE_LABELS[task.state] ?? task.state.replaceAll("_", " ")} · {task.eligibleCount}/{task.intendedCount} eligible · {task.unavailableCount} unavailable{task.reviewed ? " · Decision saved" : ""}</span>
         {task.coverage.filter((item) => item.reason).map((item, index) => <p key={index} className="text-xs text-warn">{item.count} {item.state}: {item.reason}</p>)}
         <button type="button" className="mt-1 rounded border border-border px-2 py-1 text-accent disabled:opacity-40"
-          disabled={open.isPending || !readiness.data?.canReview || !["ready", "awaiting_preparation"].includes(task.state)} onClick={() => open.mutate(task.taskId)}>
+          disabled={open.isPending || !readiness.data?.canReview || task.state !== "ready"} onClick={() => open.mutate(task.taskId)}>
           {open.isPending && open.variables === task.taskId ? "Opening…" : task.reviewed ? "Open saved review" : "Review task outputs"}
         </button>
-        {task.eligibleCount < 2 ? <p className="text-xs text-muted">At least two eligible outputs are required to vote. Inspect available documents in the trial Outputs view.</p> : null}
+        {task.state === "insufficient_eligible_outputs" ? <p className="text-xs text-muted">At least two eligible outputs are required to vote. Inspect available documents in the trial Outputs view.</p> : null}
       </li>)}</ul>
       {open.error ? <p role="alert" className="mt-2 text-err">{open.error.message}</p> : null}
     </details>

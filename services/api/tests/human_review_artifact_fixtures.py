@@ -4,16 +4,35 @@ import hashlib
 import json
 import struct
 import zlib
+from contextlib import aclosing
 from pathlib import PurePosixPath
 from uuid import uuid4
 
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from ge_api.deps import get_session
+from ge_api.deps import get_object_storage, get_session
+from ge_api.services.human_reviews import prepare_human_review
 from ge_api.services.run_outputs import JobOutputReference
 from ge_api.services.trial_artifacts import ResolvedTrialArtifacts
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.human_review import ReviewDescriptor
+from ge_core.ports.identity import Principal, Role
+
+
+async def prepare_as_worker(client, group_id, task_id, user):
+    """Prepare one task the way the worker does and return the wire read as JSON."""
+    app = client._transport.app
+    async with aclosing(app.dependency_overrides[get_session]()) as sessions:
+        async for session in sessions:
+            result = await prepare_human_review(
+                session,
+                Principal(user_id=user, role=Role.CONTRIBUTOR),
+                group_id,
+                task_id,
+                app.dependency_overrides[get_object_storage](),
+                secrets=app.state.services.secrets,
+            )
+            return result.model_dump(mode="json", by_alias=True)
 
 
 def review_session_factory(engine):

@@ -150,6 +150,24 @@ def _sessions(session):
     )
 
 
+async def test_review_helper_forwards_the_protected_evidence_store(
+    session, users, monkeypatch
+):
+    """Retained CLI originals stay readable now that only the worker prepares."""
+    await _group(session)
+    evidence = object()
+    prepare = AsyncMock(return_value=SimpleNamespace(state="ready"))
+    monkeypatch.setattr(human_reviews, "prepare_human_review", prepare)
+    await human_reviews.prepare_reviews(
+        _sessions(session),
+        object(),
+        object(),
+        original_storage=evidence,
+        deployment="reviews",
+    )
+    assert prepare.await_args.kwargs["original_storage"] is evidence
+
+
 async def _prepare_reviews_with_available_dependencies(session, secrets):
     """Supply the store only when the frozen/current helper accepts that dependency."""
     import inspect
@@ -165,11 +183,13 @@ async def _prepare_reviews_with_available_dependencies(session, secrets):
 async def test_review_service_forwards_its_existing_secret_store(monkeypatch):
     """Automatic preparation receives the same store already owned by the worker."""
     secrets = object()
+    evidence = object()
     job_id = uuid4()
     worker = SimpleNamespace(
         _sessionmaker=object(),
         _services=SimpleNamespace(storage=object(), secrets=secrets),
         _lane_output_storage=object(),
+        evidence_storage=evidence,
         deployment="reviews",
     )
     prepare = AsyncMock(return_value=1)
@@ -178,6 +198,7 @@ async def test_review_service_forwards_its_existing_secret_store(monkeypatch):
     prepare.assert_awaited_once()
     assert prepare.await_args.kwargs.get("secrets") is secrets
     assert prepare.await_args.kwargs["job_id"] == job_id
+    assert prepare.await_args.kwargs["original_storage"] is evidence
 
 
 async def test_review_helper_forwards_its_secret_store(session, users, monkeypatch):
@@ -386,6 +407,7 @@ async def test_finish_survives_review_selection_failure(monkeypatch, caplog):
         _sessionmaker=object(),
         _services=SimpleNamespace(storage=object(), secrets=object()),
         _lane_output_storage=object(),
+        evidence_storage=None,
         deployment="reviews",
     )
     worker.prepare_human_reviews = partial(JobService.prepare_human_reviews, worker)

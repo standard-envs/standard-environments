@@ -231,10 +231,17 @@ def _role(
 
 
 def resolve_human_review(
-    task_config: Mapping[str, object], review: ReviewSettings | None = None
+    task_config: Mapping[str, object],
+    review: ReviewSettings | None = None,
+    *,
+    allow_unresolved_review_defaults: bool = False,
 ) -> EffectiveHumanReview | None:
     """Resolve a whole task override or repository defaults without mutating either."""
-    descriptor, settings = _task_metadata(task_config, review)
+    descriptor, settings = _task_metadata(
+        task_config,
+        review,
+        allow_unresolved_review_defaults=allow_unresolved_review_defaults,
+    )
     if not settings.human_review_enabled:
         return None
     if descriptor is None and review is None:
@@ -256,8 +263,15 @@ def resolve_human_review(
 
 
 def resolve_machine_result_role(
-    task_config: Mapping[str, object], review: ReviewSettings | None = None
+    task_config: Mapping[str, object],
+    review: ReviewSettings | None = None,
+    *,
+    allow_unresolved_review_defaults: bool = False,
 ) -> MachineResultRole:
     """Resolve an explicit machine role without enabling or inferring human review."""
-    _, settings = _task_metadata(task_config, review)
+    _, settings = _task_metadata(
+        task_config,
+        review,
+        allow_unresolved_review_defaults=allow_unresolved_review_defaults,
+    )
     return _role(settings, review)[0]

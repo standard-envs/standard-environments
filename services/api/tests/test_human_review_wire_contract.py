@@ -7,27 +7,7 @@ import pytest
 from pydantic import ValidationError
 
 from ge_api.human_review_schemas import HumanReviewSave
-from ge_api.schemas import BenchmarkLeaderboardEvidence, RunGroupHarborAggregateRead
 from ge_api.services.human_review_access import _digest
-
-
-@pytest.fixture(params=[RunGroupHarborAggregateRead, BenchmarkLeaderboardEvidence])
-def machine_evidence(request):
-    """Supply complete wire values for both public machine-evidence projections."""
-    payload = {"task_id": str(uuid4()), "job_id": str(uuid4())}
-    if request.param is RunGroupHarborAggregateRead:
-        payload.update(eval_name="judge", metrics=[], pass_at_k={})
-    else:
-        payload.update(
-            task_name="article",
-            trial_id=str(uuid4()),
-            group_id=str(uuid4()),
-            round_number=1,
-            task_digest="sha256:" + "a" * 64,
-            score=1.0,
-            included=True,
-        )
-    return request.param, payload
 
 
 @pytest.mark.parametrize("field", ["notes", "idempotency_key"])

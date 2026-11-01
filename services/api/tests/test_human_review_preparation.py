@@ -4,9 +4,10 @@ from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
+from human_review_artifact_fixtures import prepare_as_worker
 from test_human_reviews import EDITOR, OWNER, _cohort, _open, _prepared
 
-from ge_api.db.tables import RunGroup, Task
+from ge_api.db.tables import RunGroup, Task, Trial
 from ge_api.db.tables.human_reviews import (
     HumanReviewCandidate,
     HumanReviewCollection,
@@ -116,6 +117,52 @@ async def test_review_membership_cascades_when_removing_one_task_version(
         assert await session.scalar(sa.select(sa.func.count()).select_from(model)) == 0
 
 
+async def test_a_cohort_refusal_reaches_the_group_read(
+    client, session, users, monkeypatch, bundle_storage, api_app
+):
+    """The worker has no caller to tell, so the panel must carry the reason."""
+    from ge_api.services import human_review_preparation as preparation
+
+    _, group_id, task_id, _ = await _cohort(
+        client, session, users, monkeypatch, bundle_storage, api_app
+    )
+    monkeypatch.setattr(
+        preparation,
+        "_check_cohort_original",
+        lambda *_args: (_ for _ in ()).throw(
+            preparation._CohortRefused("original_mismatch")
+        ),
+    )
+    await prepare_as_worker(client, group_id, task_id, OWNER)
+    read = await client.get(
+        f"/run-groups/{group_id}/human-review", headers=as_user(OWNER)
+    )
+    listed = read.json()["tasks"][0]
+    assert listed["state"] == "insufficient_eligible_outputs"
+    assert listed["coverage"] == [
+        {"state": "unavailable", "reason": "original_mismatch", "count": 2}
+    ]
+    collection = await session.scalar(sa.select(HumanReviewCollection))
+    assert collection.state == "insufficient_eligible_outputs"
+
+
+async def test_a_trial_ingestion_skipped_is_final_for_its_slot(
+    client, session, users, monkeypatch, bundle_storage, api_app
+):
+    """Ingestion commits with the terminal status, so a skipped trial never arrives."""
+    _, group_id, task_id, _ = await _cohort(
+        client, session, users, monkeypatch, bundle_storage, api_app
+    )
+    await session.execute(sa.delete(Trial).where(Trial.trial_name == "synthetic-0"))
+    await session.commit()
+    prepared = await prepare_as_worker(client, group_id, task_id, OWNER)
+    assert prepared["state"] == "insufficient_eligible_outputs"
+    assert prepared["eligible_count"] == 1
+    assert {"state": "unavailable", "reason": "missing_output", "count": 1} in (
+        prepared["coverage"]
+    )
+
+
 @pytest.mark.parametrize(
     "failure,state,reason",
     [
@@ -148,11 +195,9 @@ async def test_slot_preparation_aggregates_mixed_coverage_before_freezing(
     monkeypatch.setattr(
         "ge_api.services.human_review_artifacts.prepare_trial_review_artifacts", prepare
     )
-    path = f"/run-groups/{group_id}/human-review/{task_id}/prepare"
-    response = await client.post(path, headers=as_user(OWNER))
-    assert response.status_code == 200, response.text
-    assert response.json()["state"] == state
-    assert response.json()["eligible_count"] == 1
+    prepared = await prepare_as_worker(client, group_id, task_id, OWNER)
+    assert prepared["state"] == state
+    assert prepared["eligible_count"] == 1
     collection = await session.scalar(sa.select(HumanReviewCollection))
     ordered_rows = sorted(rows, key=lambda row: row[0].target_ordinal)
     assert collection.coverage == [
@@ -185,13 +230,14 @@ async def test_slot_preparation_rejects_incompatible_cohort_without_freezing(
     monkeypatch.setattr(
         "ge_api.services.human_review_artifacts.prepare_trial_review_artifacts", prepare
     )
-    response = await client.post(
-        f"/run-groups/{group_id}/human-review/{task_id}/prepare",
-        headers=as_user(OWNER),
-    )
-    assert response.status_code == 409, response.text
+    prepared = await prepare_as_worker(client, group_id, task_id, OWNER)
+    assert prepared["state"] == "insufficient_eligible_outputs"
+    assert prepared["coverage"] == [
+        {"state": "unavailable", "reason": "original_mismatch", "count": 2}
+    ]
     assert calls == 2
-    assert not list(await session.scalars(sa.select(HumanReviewCollection)))
+    collection = await session.scalar(sa.select(HumanReviewCollection))
+    assert collection.state == "insufficient_eligible_outputs"
     assert not list(await session.scalars(sa.select(HumanReviewSample)))
 
 
@@ -236,12 +282,11 @@ async def test_slot_configuration_deduplication_precedes_later_artifact_work(
     monkeypatch.setattr(
         "ge_api.services.human_review_artifacts.prepare_trial_review_artifacts", prepare
     )
-    response = await client.post(
-        f"/run-groups/{group_id}/human-review/{task_id}/prepare",
-        headers=as_user(OWNER),
-    )
-    assert response.status_code == 409, response.text
-    assert "duplicate target configurations" in response.text
+    prepared = await prepare_as_worker(client, group_id, task_id, OWNER)
+    assert prepared["state"] == "insufficient_eligible_outputs"
+    assert prepared["coverage"] == [
+        {"state": "unavailable", "reason": "duplicate_configuration", "count": 2}
+    ]
     assert calls == 1
     assert not list(await session.scalars(sa.select(HumanReviewSample)))
 
@@ -299,16 +344,15 @@ async def test_concurrent_preparation_settles_on_one_collection(
     monkeypatch.setattr(
         "ge_api.services.human_review_artifacts.prepare_trial_review_artifacts", blocked
     )
-    path = f"/run-groups/{group_id}/human-review/{task_id}/prepare"
     requests = [
-        asyncio.create_task(client.post(path, headers=as_user(OWNER))) for _ in range(2)
+        asyncio.create_task(prepare_as_worker(client, group_id, task_id, OWNER))
+        for _ in range(2)
     ]
     await asyncio.wait_for(both_started.wait(), timeout=5)
     release.set()
     responses = await asyncio.gather(*requests)
-    assert all(response.status_code == 200 for response in responses)
-    assert all(response.json()["state"] == "ready" for response in responses)
-    assert len({response.json()["collection_id"] for response in responses}) == 1
+    assert all(response["state"] == "ready" for response in responses)
+    assert len({response["collection_id"] for response in responses}) == 1
     async with factory() as observer:
         collections = sa.select(sa.func.count()).select_from(HumanReviewCollection)
         assert await observer.scalar(collections) == 1

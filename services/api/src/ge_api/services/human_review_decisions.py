@@ -43,7 +43,7 @@ async def open_human_review(
     await _authorize(session, principal, group_id, task_id, lock=True, write=True)
     collection = await _collection(session, group_id, task_id)
     if collection is None or collection.state != "ready":
-        raise HumanReviewConflict("prepare the complete comparison before opening it")
+        raise HumanReviewConflict("this comparison is still being prepared")
     samples = await _samples(session, collection.collection_id)
     await _samples_allowed(session, principal, samples)
     # The RunGroup row lock above makes competing opens reuse the first mapping.

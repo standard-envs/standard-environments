@@ -33,8 +33,7 @@ related:
 # Repository-declared human preference
 
 A review document exposes nothing the reader cannot already download from the trial
-routes, so scrub parity with those routes is the whole contract. A review finding
-that asks for more than that is answered with this line and changes no code.
+routes, so scrub parity with those routes is the whole contract.
 [Retained human review documents](human-review-artifacts.md) describes the evidence.
 
 ## Declaring a review
@@ -46,9 +45,9 @@ command. Bundle validation receives the captured repository defaults, so a task 
 enable human review without repeating its descriptor. A standalone bundle needs a
 complete task-owned descriptor when it enables review.
 
-Static authoring, task compilation and `ge task validate` defer only unresolved
+Static authoring, forks, task compilation and `ge task validate` defer only unresolved
 repository defaults while validating recognized review metadata. Malformed settings
-still fail. Import, execution, quality preparation and promotion resolve strictly.
+still fail. Import, quality preparation and promotion resolve strictly.
 
 Import stores the raw manifest digest and normalized defaults before any Prompts
 cache read, and each imported folder stores its effective review snapshot. Launch
@@ -57,6 +56,11 @@ to `RunGroupTask`; a draft uses its executed digest. Task-owned metadata is inde
 from immutable bundle bytes for direct-upload and canonical-source parity. Native
 revision publication copies the parsed metadata beside its runtime index, so
 standalone launch resolves the declarations from that revision.
+
+A task that takes its descriptor from repository defaults has them only in a launch
+bound to that import. Launched anywhere else, in another benchmark or on its own, it
+runs with no review, whether or not it set `human_review_enabled`. A task with its own
+descriptor keeps its review everywhere.
 
 The declared `machine_result_role` is captured on `RunGroupTask` and in the review
 contract. No score, board or campaign reads it: machine values show as ordinary
@@ -84,7 +88,9 @@ a trial with no sealed `result.json` stays pending. Each job folder ships as one
 once that result is readable a declared output still absent is unavailable coverage with reason
 `missing_output`, like any other invalid final evidence, and the other candidates carry
 on. Two compatible outputs make a ready collection. Any conflict between candidates
-aborts preparation instead of freezing a subset.
+freezes no subset: different Originals, duplicate configurations or ambiguous evidence
+record the task as `insufficient_eligible_outputs` with that reason on every slot, so
+the panel says why and the sweep stops repeating it until a job event replaces a slot.
 
 There is one collection per group and task, and a ready one is immutable, enforced by
 guard triggers on the review tables. A later renderer change affects new collections
@@ -141,13 +147,17 @@ vault, decodes a whole JSON payload or holds a transaction across storage I/O. S
 
 Before a collection exists, group and task reads share the current-slot inventory and
 settlement rule. Missing slots, nonterminal jobs and pending automatic replacements
-report `collecting_runs`, and settled slots report `awaiting_preparation`. A task
-with no captured contract reports `unsupported`. A ready collection counts its samples
-and a non-ready one counts eligible coverage entries.
+report `collecting_runs`, and settled slots report `awaiting_preparation`. The group
+read marks a task with no captured contract `unsupported` and the page leaves it out;
+a direct task read of one answers 409. A ready collection counts its samples and a
+non-ready one counts eligible coverage entries.
 
-Job finish triggers preparation after its execution transaction, and the group reader
-prepares on open. One housekeeping sweep repairs pending work in bounded batches
-ordered by each pair's last attempt. Selection locks task rows with `SKIP LOCKED` and
+Only the worker prepares, so the API process never reads a run's retained outputs for a
+review. Job finish triggers preparation after its execution transaction, and one
+housekeeping sweep repairs pending work every minute in bounded batches ordered by each
+pair's last attempt. The group reader waits: it shows "Preparing documents" and opens a
+task once it is ready. Preparation runs as the group's submitter, so a group whose
+submitter has lost Edit access stops preparing. Selection locks task rows with `SKIP LOCKED` and
 commits `review_last_attempted_at` first, so a revoked grant or a transient failure
 cannot monopolize the window. A completed replacement can revisit its own insufficient
 collection; repair otherwise skips insufficient and ready collections. A preparation

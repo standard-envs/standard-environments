@@ -30,9 +30,8 @@ async def test_inactive_benchmark_reports_read_only_review_capability(
     )
     assert group.status_code == 200, group.text
     assert group.json()["can_review"] is False
-    for command in ("prepare", "open"):
-        response = await client.post(path + "/" + command, headers=as_user(actor))
-        assert response.status_code == 403, response.text
+    response = await client.post(path + "/open", headers=as_user(actor))
+    assert response.status_code == 403, response.text
     saved = await client.put(
         path + "/decision",
         json=dict(
