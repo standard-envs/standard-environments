@@ -1,7 +1,7 @@
 """Independent model-group settings, previews and ranked leaderboard pages."""
 
 import asyncio
-from typing import Annotated, Literal
+from typing import Annotated
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -238,7 +238,7 @@ async def dataset_settings(
     owner_id: UUID,
     principal: CurrentUser,
     session: DbSession,
-    kind: Literal["custom", "public"] = "custom",
+    kind: ModelGroupAudience = "custom",
 ):
     """Read the dataset's public setup or this user's own setup."""
     return await _operation(
@@ -255,7 +255,7 @@ async def save_dataset_settings(
     body: LeaderboardModelSettingsWrite,
     principal: CurrentUser,
     session: DbSession,
-    kind: Literal["custom", "public"] = "custom",
+    kind: ModelGroupAudience = "custom",
 ):
     """Save a private setup, or an admin's public setup."""
     return await _operation(
@@ -271,7 +271,7 @@ async def dataset_page(
     principal: CurrentUser,
     session: DbSession,
     config: ApiConfig,
-    kind: Literal["custom", "public"] = "custom",
+    kind: ModelGroupAudience = "custom",
     limit: Annotated[int, Query(ge=1)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
     sort: Annotated[str | None, Query()] = None,
@@ -298,7 +298,7 @@ async def preview_dataset(
     body: LeaderboardModelSettingsWrite,
     principal: CurrentUser,
     session: DbSession,
-    kind: Literal["custom", "public"] = "custom",
+    kind: ModelGroupAudience = "custom",
 ):
     """Preview the chosen dataset audience without changing its saved setup."""
     return await _operation(
