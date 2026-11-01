@@ -26,6 +26,7 @@ function model(sections: Partial<Pick<Board, "cells" | "task_field" | "outcomes"
   });
 }
 
+/** An issue on *tasks* in the fields the card reads. */
 const issue = (tasks: string[], state = "open") => ({ issueId: tasks.join(), tasks, state }) as never;
 
 /** Mount the card over *serve*, a reply per route. */
@@ -81,6 +82,7 @@ it("leaves out a task at or over the median", () => {
 it("counts each run group's failed trials by who failed", () => {
   const m = model();
   const id = m.ids[0];
+  /** One stored outcome row of this run group. */
   const outcome = (fclass: string | null, trials: number, outcome_class = "failed") =>
     ({ config: id, outcome_class, fclass, no_answer: false, trials, tasks: 1 });
   const shaped = model({ outcomes: [outcome("agent", 2), outcome(null, 1), outcome("system", 4), outcome(null, 9, "scored")] });

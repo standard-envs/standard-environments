@@ -36,6 +36,7 @@ async def _report(
     group_id: UUID | None = None,
     round_id: UUID | None = None,
     status: AnalysisStatus = AnalysisStatus.READY,
+    public_inputs: bool = True,
 ) -> Analysis:
     """A report by *by* that read these (trial, job) pairs, as its results record."""
     ready = status is AnalysisStatus.READY
@@ -48,6 +49,7 @@ async def _report(
         producer="run-analysis@0.14.0",
         submitted_by=by,
         status=status,
+        public_inputs=public_inputs,
         manifest_digest=DIGEST if ready else None,
         file_count=1 if ready else None,
         unpacked_bytes=1 if ready else None,
@@ -154,10 +156,12 @@ async def test_a_jobs_report_reads_its_trials(client, session, users) -> None:
     }
 
 
+@pytest.mark.parametrize(("public_inputs", "left"), [(True, 1), (False, 2)])
 async def test_a_round_report_reads_a_public_boards_trials(
-    client, session, users
+    client, session, users, public_inputs, left
 ) -> None:
-    """A public round's report is read by every reader of the round."""
+    """A public round's report counts for every reader of the round, and one that read
+    a private run only for admins and its launcher."""
     dataset, group, trials = await _public_board(session)
     completed = CompletedRound(
         dataset_id=dataset,
@@ -176,12 +180,13 @@ async def test_a_round_report_reads_a_public_boards_trials(
         by=ADMIN,
         kind=AnalysisTarget.ROUND,
         round_id=completed.round_id,
+        public_inputs=public_inputs,
     )
 
-    read = await _public(client, dataset, group, user=ADMIN)
+    read = await _public(client, dataset, group, user=STRANGER)
 
     assert read.status_code == 200, read.text
-    assert read.json()["trial_ids"] == [str(trials[1][0])]
+    assert len(read.json()["trial_ids"]) == left
 
 
 @pytest.mark.parametrize(
