@@ -3160,7 +3160,7 @@ whose status changes sets `look_at` on every comparison listing it, so the compa
 settles or the deadline passes, with no timer of its own; expiry fails the comparison with an instruction to retry
 once its source finishes.
 
-A public round report keeps `SUMMARY.md`, `recommendations.json`, existing
+A public round report keeps `SUMMARY.md`, `recommendations.json`, `findings.json`, existing
 `results.csv`/`ledger.tsv` and Markdown under `sections/` readable to signed-in viewers. Enriched execution artifacts (`run.json`, `metrics.json`
 and raw/facts files) are listed and served only to its launcher and admins, including on legacy
 `/round-analyses` routes. Comparison launch, staging and saved-report reads
