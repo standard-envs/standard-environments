@@ -46,20 +46,21 @@ function subscribe(listener: () => void) {
 }
 
 /** The sort as the URL holds it. */
-function read() { return new URLSearchParams(window.location.search).get(PARAM) ?? ""; }
+function read(param = PARAM) { return new URLSearchParams(window.location.search).get(param) ?? ""; }
 
 /** Render unsorted until hydration reads the URL. */
 function serverSnapshot() { return ""; }
 
 /** The leaderboard's sort, kept in the URL so reloads, history and shared links keep it. */
-export function useLeaderboardSort() {
-  const text = useSyncExternalStore(subscribe, read, serverSnapshot);
+export function useLeaderboardSort(param = PARAM) {
+  const snapshot = useCallback(/** Read only this mode's URL order. */ () => read(param), [param]);
+  const text = useSyncExternalStore(subscribe, snapshot, serverSnapshot);
   const sort = useMemo(/** Parse once per URL value. */ () => parseLeaderboardSort(text), [text]);
   const setSort = useCallback(/** Push the new order as a history entry. */ (next: readonly string[]) => {
     const url = new URL(window.location.href);
-    if (next.length) url.searchParams.set(PARAM, next.join(",")); else url.searchParams.delete(PARAM);
+    if (next.length) url.searchParams.set(param, next.join(",")); else url.searchParams.delete(param);
     window.history.pushState(window.history.state, "", url);
     window.dispatchEvent(new Event(EVENT));
-  }, []);
+  }, [param]);
   return { sort, setSort };
 }

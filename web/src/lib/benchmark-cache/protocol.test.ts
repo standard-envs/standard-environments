@@ -12,6 +12,9 @@ it.each([
 });
 
 it.each([
+  ["custom-benchmarks", "owner", "benchmark", "leaderboard", "model-groups", "custom"],
+  ["custom-benchmarks", "owner", "benchmark", "leaderboard", "model-groups", "custom", "page"],
+  ["dataset-groups", "owner", "dataset", "model-groups", "public", "page"],
   ["custom-benchmarks", "owner", "benchmark", "leaderboard", "groups"],
   ["custom-benchmarks", "owner", "benchmark", "leaderboard", "settings"],
   ["custom-benchmarks", "owner", "benchmark", "members"],

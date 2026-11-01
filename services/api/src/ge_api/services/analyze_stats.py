@@ -85,6 +85,11 @@ from ge_api.services.leaderboard_groups import (
     selected_families,
     visible_run_scope,
 )
+from ge_api.services.leaderboard_model_refresh import (
+    mark_model_group_settings,
+    marked_model_group_owners,
+    rebuild_model_group_settings,
+)
 from ge_api.services.leaderboard_scoring import (
     BenchmarkRevisionNotFound,
 )
@@ -958,6 +963,7 @@ async def mark_dataset_boards(
     """A group save or a publish changed what a dataset's groups compare: mark their
     boards stale by definition and ask for the rebuild once the save commits."""
     await _lock_dataset(session, dataset_id)
+    await mark_model_group_settings(session, "dataset", dataset_id)
     publication = await session.get(CanonicalDatasetPublication, dataset_id)
     groups = [] if publication is None else await _dataset_groups(session, dataset_id)
     await _drop_unsaved_dataset_boards(session, dataset_id, groups, publication is None)
@@ -1095,6 +1101,8 @@ async def mark_member_boards(
 ) -> None:
     """Mark the legacy group and each saved group naming a `changed` (added or dropped)
     member version or comparing its family, as the leaderboard resolves it."""
+    if await mark_model_group_settings(session, "benchmark", benchmark.benchmark_id):
+        request_rebuilds(session, [("benchmark", benchmark.benchmark_id)])
     changed = changed or {}
     families = set(changed.values())
     groups: set[UUID] = set()
@@ -1229,7 +1237,7 @@ async def rebuild_benchmark(
         if current is not None:
             await _refresh_judge(session, current)
 
-    return await _rebuild_marked(
+    remarked = await _rebuild_marked(
         sessions,
         ("benchmark", benchmark_id),
         (
@@ -1244,6 +1252,10 @@ async def rebuild_benchmark(
         refresh_group,
         refresh_judge,
     )
+    model_remarked = await rebuild_model_group_settings(
+        sessions, "benchmark", benchmark_id
+    )
+    return remarked or model_remarked
 
 
 async def rebuild_dataset(
@@ -1283,7 +1295,7 @@ async def rebuild_dataset(
 
     async with sessions() as session:
         unpublished = await session.get(CanonicalDatasetPublication, dataset_id) is None
-    return await _rebuild_marked(
+    remarked = await _rebuild_marked(
         sessions,
         ("dataset", dataset_id),
         (
@@ -1299,6 +1311,8 @@ async def rebuild_dataset(
         refresh_judge,
         judge_always=unpublished,
     )
+    model_remarked = await rebuild_model_group_settings(sessions, "dataset", dataset_id)
+    return remarked or model_remarked
 
 
 @dataclass(frozen=True, slots=True)
@@ -1451,6 +1465,8 @@ async def marked_owners(
                 )
             )
             owners |= {(kind.kind, owner) for owner in found}
+    if board_ids is None:
+        owners |= await marked_model_group_owners(session)
     return owners
 
 
@@ -1488,8 +1504,10 @@ async def mark_family_boards(
     for kind in BOARD_OWNERS:
         for owner_id in await kind.holdings(session, changed, None):
             boards = await kind.affected(session, owner_id, changed)
+            models = await mark_model_group_settings(session, kind.kind, owner_id)
             if boards:
                 await mark_boards(session, boards, why)
+            if boards or models:
                 owners.append((kind.kind, owner_id))
     return owners
 

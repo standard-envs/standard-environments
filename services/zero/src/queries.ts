@@ -36,6 +36,10 @@ export const queries = defineQueries({
     parts: defineQuery(z.object({boardId: z.uuid()}), ({args, ctx}) => zql.analyzeBoardParts.where('boardId', args.boardId)
       .where('boardId', 'IN', ctx.allowedBoards ?? [args.boardId])),
   },
+  modelGroupSettings: {
+    get: defineQuery(z.object({settingsId: z.uuid()}), /** Restrict freshness metadata to the live settings grants. */ ({args, ctx}) => zql.modelGroupSettings.where('id', args.settingsId)
+      .where('id', 'IN', ctx.allowedModelGroupSettings ?? [args.settingsId]).one()),
+  },
   campaigns: {
     get: defineQuery(z.object({campaignId: z.uuid()}), ({args, ctx}) => zql.campaigns.where('campaignId', args.campaignId)
       .where('campaignId', 'IN', ctx.allowedCampaigns ?? [args.campaignId]).one()),

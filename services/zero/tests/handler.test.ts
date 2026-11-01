@@ -257,12 +257,12 @@ test('no exported query reads a grant or epoch table, and each kind takes its li
   const {schema} = await import('../src/schema.ts');
   assert.doesNotMatch(JSON.stringify(schema.tables), /sync_read_grants|sync_authorization_epoch|comparison_reads/);
   for (const row of READ_KINDS.filter(candidate => candidate.prefix)) {
-    const single = ({analyses: ['analyses.files', 'analysisId'], analyzeBoards: ['analyzeBoards.parts', 'boardId']} as Record<string, [string, string] | undefined>)[row.prefix!];
+    const single = ({analyses: ['analyses.files', 'analysisId'], analyzeBoards: ['analyzeBoards.parts', 'boardId'], modelGroupSettings: ['modelGroupSettings.get', 'settingsId']} as Record<string, [string, string] | undefined>)[row.prefix!];
     const name = single ? single[0] : row.prefix === 'tasks' ? 'tasks.viewport' : `${row.prefix}.viewport`;
     const args = single ? {[single[1]]: taskId} : {[row.ids!.at(-1)!]: [taskId, deniedId]};
     const result = await handleQueryRequest({schema, userID: 'u', query: new URLSearchParams(), body: ['transform', [{id: 'q', name, args: [args]}]],
       handler: (queryName, queryArgs) => mustGetQuery(queries, queryName).fn({args: queryArgs, ctx: {userId: 'u', [row.context]: [deniedId]}})});
-    requireScalar((result as unknown as {queries: {ast: QueryAST}[]}).queries[0].ast, ({analysis: 'analysis_id', analyze_board: 'board_id', run_group: 'group_id'} as Record<string, string | undefined>)[row.kind] ?? `${row.kind}_id`, 'IN', [deniedId]);
+    requireScalar((result as unknown as {queries: {ast: QueryAST}[]}).queries[0].ast, ({analysis: 'analysis_id', analyze_board: 'board_id', run_group: 'group_id', model_group_settings: 'id'} as Record<string, string | undefined>)[row.kind] ?? `${row.kind}_id`, 'IN', [deniedId]);
   }
 });
 
@@ -351,4 +351,17 @@ test('board parts take the endpoint\'s analyze_board list, and a denied board se
   requireAuthorization(ast, 'board_id', 'analyze_board');
   const denied = await handleRequest(request('analyzeBoards.parts', {boardId: deniedId}), 'https://api.example.test', authorize([]));
   requireScalar((await denied.json()).queries[0].ast, 'board_id', 'IN', []);
+});
+
+test('model-group freshness metadata requires its live settings grant', /** Enforce both granted and denied metadata reads. */ async () => {
+  const response = await handleRequest(request('modelGroupSettings.get', {settingsId: taskId}),
+    'https://api.example.test', authorize([{kind: 'model_group_settings', id: taskId}]));
+  assert.equal(response.status, 200);
+  const ast: QueryAST = (await response.json()).queries[0].ast;
+  assert.equal(ast.table, 'leaderboard_model_settings');
+  requireScalar(ast, 'id', '=', taskId);
+  requireAuthorization(ast, 'id', 'model_group_settings');
+  const denied = await handleRequest(request('modelGroupSettings.get', {settingsId: taskId}),
+    'https://api.example.test', authorize([]));
+  requireScalar((await denied.json()).queries[0].ast, 'id', 'IN', []);
 });

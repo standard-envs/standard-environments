@@ -94,6 +94,15 @@
       ]
     },
     {
+      "table": "leaderboard_model_settings",
+      "columns": [
+        "computed_at",
+        "dirty",
+        "id",
+        "updated_at"
+      ]
+    },
+    {
       "table": "run_group_review_events",
       "columns": [
         "group_id",

@@ -21,6 +21,8 @@ covers:
   - "services/api/migrations/versions/20261028_analyze_board_parts.py"
   - "services/api/src/ge_api/services/analyze_parts.py"
   - "services/api/src/ge_api/services/analyze_rebuild.py"
+  - "services/api/src/ge_api/services/leaderboard_model_groups.py"
+  - "services/api/src/ge_api/services/leaderboard_model_refresh.py"
   - "services/api/src/ge_api/services/score_projection.py"
   - "services/api/migrations/versions/20261030_stored_flag_follows_mark.py"
   - "services/worker/src/ge_worker/workflows/analyze_rebuild.py"
@@ -49,6 +51,42 @@ parts and rewrites only the parts that changed. The page reads the parts through
 when the viewer is served there, and the assembled document over REST otherwise. The
 browser calculates nothing and runs nothing in a container. GE Analyze (the agent
 report) is separate and unchanged.
+
+## Model-group leaderboard refresh
+
+The optional Model groups leaderboard stores its own aggregate page on
+`leaderboard_model_settings`; it does not add groups or boards to Standard or Analyze.
+The page follows the owner events Standard already uses: `mark_family_boards` (each
+score-family change the native score triggers project), `mark_member_boards` and
+`mark_dataset_boards` mark the owner's setups through
+`leaderboard_model_refresh.mark_model_group_settings`. No trigger watches sources for
+this feature; its one trigger deletes a personal setup with its creator.
+
+Marks follow Standard's lazy rule. A score change only marks. A removal, a definition
+save, a dirty REST read or a permission pass asks for the owner workflow, which prepares
+shared pages beside its boards, even when no Standard group exists.
+
+Only shared pages are prepared. A benchmark page is prepared as the benchmark's current
+owner, never the account that saved the setup, and a public page from community evidence
+with no account. A personal dataset setup keeps no page: each read scores live under
+request admission, and a mark only moves its `updated_at` so an open page refetches.
+
+REST checks a saved page against the reader's own current eligible evidence and visible
+task families before reusing it. PostgreSQL hashes the ordered evidence into one
+64-character SHA-256 digest; Python combines it with the task families and definitions.
+A reader with a different digest scores live, as Standard does for a viewer whose scope
+differs, so a share, privacy or membership change is right on the next read whether or
+not anything marked the page. A reader in the page's own scope (the benchmark owner, or
+anyone on a public page) who finds it stale marks it for rebuild, which covers a change
+no event marked. Reading a dirty shared setup serves the live result and requests the rebuild;
+previews do not.
+
+Zero exposes only the setup id, dirty flag and update/computation times
+to an authorized viewer, so a mounted Model groups view can invalidate its REST page.
+A mark reaches an open tab that way. A share or privacy change marks nothing, so that tab
+updates on its next fetch.
+The metadata contains no model definitions or trial evidence. Without a connected
+replica, one shared reconcile timer refreshes all waiting owners' displayed pages.
 
 ## When a board is marked and when it is calculated
 

@@ -1,0 +1,84 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/leaderboard-model-groups"
+  at: "2026-11-01T00:55:08Z"
+  kind: reread
+  status: pass
+  method: "Reread the model-group sections of these notes in full against the final leaderboard_model_groups, leaderboard_model_refresh, analyze_stats, sync_reads and migration code, after the invalidation layer and limits came out. Checked the mark, rebuild, prepare and fingerprint statements against the code and the read-after-change tests. Did not reread the rest of each note."
+  details: "Model groups: the score path only marks, removals, saves and dirty reads request the rebuild, one trigger remains, personal setups keep no page, benchmark pages prepare as the current owner, and a stale page read in its own scope is marked. The per-request limits are gone."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/leaderboard-model-groups"
+  at: "2026-11-01T00:55:08Z"
+  kind: reread
+  status: pass
+  method: "Reread the model-group sections of these notes in full against the final leaderboard_model_groups, leaderboard_model_refresh, analyze_stats, sync_reads and migration code, after the invalidation layer and limits came out. Checked the mark, rebuild, prepare and fingerprint statements against the code and the read-after-change tests. Did not reread the rest of each note."
+  details: "Model groups: the score path only marks, removals, saves and dirty reads request the rebuild, one trigger remains, personal setups keep no page, benchmark pages prepare as the current owner, and a stale page read in its own scope is marked. The per-request limits are gone."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/leaderboard-model-groups"
+  at: "2026-11-01T00:55:08Z"
+  kind: reread
+  status: pass
+  method: "Reread the model-group sections of these notes in full against the final leaderboard_model_groups, leaderboard_model_refresh, analyze_stats, sync_reads and migration code, after the invalidation layer and limits came out. Checked the mark, rebuild, prepare and fingerprint statements against the code and the read-after-change tests. Did not reread the rest of each note."
+  details: "Model groups: the score path only marks, removals, saves and dirty reads request the rebuild, one trigger remains, personal setups keep no page, benchmark pages prepare as the current owner, and a stale page read in its own scope is marked. The per-request limits are gone."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/leaderboard-model-groups"
+  at: "2026-11-01T00:55:08Z"
+  kind: reread
+  status: pass
+  method: "Reread the model-group sections of these notes in full against the final leaderboard_model_groups, leaderboard_model_refresh, analyze_stats, sync_reads and migration code, after the invalidation layer and limits came out. Checked the mark, rebuild, prepare and fingerprint statements against the code and the read-after-change tests. Did not reread the rest of each note."
+  details: "Model groups: the score path only marks, removals, saves and dirty reads request the rebuild, one trigger remains, personal setups keep no page, benchmark pages prepare as the current owner, and a stale page read in its own scope is marked. The per-request limits are gone."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/leaderboard-model-groups"
+  at: "2026-11-01T00:55:08Z"
+  kind: reread
+  status: pass
+  method: "Reread the model-group sections of these notes in full against the final leaderboard_model_groups, leaderboard_model_refresh, analyze_stats, sync_reads and migration code, after the invalidation layer and limits came out. Checked the mark, rebuild, prepare and fingerprint statements against the code and the read-after-change tests. Did not reread the rest of each note."
+  details: "Model groups: the score path only marks, removals, saves and dirty reads request the rebuild, one trigger remains, personal setups keep no page, benchmark pages prepare as the current owner, and a stale page read in its own scope is marked. The per-request limits are gone."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/leaderboard-model-groups"
+  at: "2026-11-01T00:55:10Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note for model group, leaderboard_model, ALEMBIC_HEAD, schema_revision, include_router and main.py; no passage describes model-group storage, the new router or a specific schema head. Did not reread the rest of the note."
+  details: "Named only through its dependencies: this PR moves ALEMBIC_HEAD to f34c1d9e7a62, exports two tables, mounts one router, and edits the model-group paragraphs in analyze-board.md and zero-display-sync.md."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/leaderboard-model-groups"
+  at: "2026-11-01T00:55:10Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note for model group, leaderboard_model, ALEMBIC_HEAD, schema_revision, include_router and main.py; no passage describes model-group storage, the new router or a specific schema head. Did not reread the rest of the note."
+  details: "Named only through its dependencies: this PR moves ALEMBIC_HEAD to f34c1d9e7a62, exports two tables, mounts one router, and edits the model-group paragraphs in analyze-board.md and zero-display-sync.md."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/leaderboard-model-groups"
+  at: "2026-11-01T00:55:10Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note for model group, leaderboard_model, ALEMBIC_HEAD, schema_revision, include_router and main.py; no passage describes model-group storage, the new router or a specific schema head. Did not reread the rest of the note."
+  details: "Named only through its dependencies: this PR moves ALEMBIC_HEAD to f34c1d9e7a62, exports two tables, mounts one router, and edits the model-group paragraphs in analyze-board.md and zero-display-sync.md."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/leaderboard-model-groups"
+  at: "2026-11-01T00:55:10Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note for model group, leaderboard_model, ALEMBIC_HEAD, schema_revision, include_router and main.py; no passage describes model-group storage, the new router or a specific schema head. Did not reread the rest of the note."
+  details: "Named only through its dependencies: this PR moves ALEMBIC_HEAD to f34c1d9e7a62, exports two tables, mounts one router, and edits the model-group paragraphs in analyze-board.md and zero-display-sync.md."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/leaderboard-model-groups"
+  at: "2026-11-01T00:55:10Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note for model group, leaderboard_model, ALEMBIC_HEAD, schema_revision, include_router and main.py; no passage describes model-group storage, the new router or a specific schema head. Did not reread the rest of the note."
+  details: "Named only through its dependencies: this PR moves ALEMBIC_HEAD to f34c1d9e7a62, exports two tables, mounts one router, and edits the model-group paragraphs in analyze-board.md and zero-display-sync.md."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "claude/leaderboard-model-groups"
+  at: "2026-11-01T00:55:10Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note for model group, leaderboard_model, ALEMBIC_HEAD, schema_revision, include_router and main.py; no passage describes model-group storage, the new router or a specific schema head. Did not reread the rest of the note."
+  details: "Named only through its dependencies: this PR moves ALEMBIC_HEAD to f34c1d9e7a62, exports two tables, mounts one router, and edits the model-group paragraphs in analyze-board.md and zero-display-sync.md."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/leaderboard-model-groups"
+  at: "2026-11-01T01:28:42Z"
+  kind: reread
+  status: pass
+  method: "Reread the model-group paragraphs in custom-benchmarks.md against the placeholder row in leaderboard_model_groups, mixed_label in leaderboard_groups and duplicateGroupName in the web data module. Did not reread the rest of the note."
+  details: "An empty group's row names its whole allowed harness and version set, and Duplicate group opens on an unused name."

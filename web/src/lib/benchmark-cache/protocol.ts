@@ -11,6 +11,8 @@ export type CacheReply = { id: number; value?: unknown; error?: string };
 
 /** Only read models for benchmark browsing may enter persistent storage. */
 export function cacheableKey(key: readonly unknown[]): boolean {
+  // Model-group reads stay in memory so their owner signals do not clear Standard browsing snapshots.
+  if (key.includes("model-groups")) return false;
   if (key[0] === "datasets") return true;
   if (key[0] !== "custom-benchmarks") return false;
   return key[2] === "list" || key.length === 3 ||

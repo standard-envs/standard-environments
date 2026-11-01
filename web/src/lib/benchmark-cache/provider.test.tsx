@@ -358,3 +358,22 @@ it("refreshes private QA inventory after another tab edits the active group with
   expect(onChange).not.toHaveBeenCalled();
   expect([...fake.entries.keys()].some((entry) => entry.includes("task-qa-evidence-choices"))).toBe(false);
 });
+
+it("refreshes only model-group owner reads without clearing or refetching Standard snapshots", /** Preserve Standard cache entries during model-group refreshes. */ async () => {
+  const modelKey = ["custom-benchmarks", "owner", "benchmark", "leaderboard", "model-groups", "custom"];
+  const readModels = vi.fn().mockResolvedValue("Model scores");
+  /** Read the dedicated aggregate inside the same browser cache provider as Standard. */
+  function ModelResult() {
+    const result = useBenchmarkQuery({ queryKey: [...modelKey, "page"], queryFn: readModels });
+    return <p>{result.data ?? "No model scores"}</p>;
+  }
+  const { client } = mount(<ModelResult />);
+  await screen.findByText("Model scores"); await screen.findByText("New scores");
+  await waitFor(/** Wait for the Standard snapshot to persist. */ () => expect(fake.entries.has(hashKey(key))).toBe(true));
+  readModels.mockResolvedValue("Updated model scores");
+  await act(/** Deliver invalidation to the mounted model-group query. */ async () => { await client.invalidateQueries({ queryKey: modelKey }); });
+  expect(await screen.findByText("Updated model scores")).toBeInTheDocument();
+  expect(readModels).toHaveBeenCalledTimes(2); expect(query).toHaveBeenCalledOnce();
+  expect(fake.clear).not.toHaveBeenCalled(); expect(fake.entries.get(hashKey(key))?.value).toBe("New scores");
+  expect(fake.entries.has(hashKey([...modelKey, "page"]))).toBe(false);
+});

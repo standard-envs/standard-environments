@@ -18,6 +18,10 @@ sources:
   - "services/api/src/ge_api/services/application_taxonomy_rollout.py"
   - "services/api/src/ge_api/services/dataset_filters.py"
   - "services/api/src/ge_api/services/dataset_reads.py"
+  - "services/api/src/ge_api/services/leaderboard_model_groups.py"
+  - "services/api/src/ge_api/routers/leaderboard_model_groups.py"
+  - "web/src/components/leaderboard-model-groups.tsx"
+  - "web/src/app/(app)/benchmarks/benchmarks-index.tsx"
   - "packages/ge-core/src/ge_core/task_taxonomy.py"
   - "packages/ge-core/src/ge_core/adapters/openrouter_taxonomy.py"
   - "packages/ge-core/src/ge_core/adapters/subscription_taxonomy.py"
@@ -676,6 +680,31 @@ remain unchanged.
 - **An update names the version it read**; a stale one is a 409. A group comparing a task its viewer cannot see is unavailable, and saving it back as read keeps its stored definition.
 
 `GET` lists the public groups, then the viewer's own, with the member families, the harness versions seen in the viewer's pool and the `[provider, model]` pairs run on each version (`harness_models`) as editor choices. A group's per-version model lists, refusals and "Model not allowed" exclusion follow the custom benchmark rule (`okf/datasets/custom-benchmarks.md`), on public and custom groups alike. `POST` creates one (`kind` public or custom), `PUT /{group_id}` replaces one, `DELETE /{group_id}` removes one, `POST /preview` scores an unsaved group without saving it, and `GET /{group_id}/leaderboard` is a saved group's ranked page with one partition. A save or delete recalculates that group's board before it commits.
+
+The public benchmark leaderboard also has the optional `Grouping: Model groups` view.
+Its `/datasets/{id}/leaderboard/model-groups` page, `/settings` reads and writes, and
+`/preview` use the same shared task selection, exact model/reasoning identities,
+version boundaries and complete-round scoring as custom benchmarks. `kind=custom`
+selects the viewer's own setup and community-plus-own evidence; `kind=public` selects
+the public setup and community evidence. Lab users can edit their own custom setup;
+every signed-in user reads the public setup, and only admins change it.
+Public task and version choices include benchmark tasks and listed accepted tasks,
+using the community scorer's visibility rule. Standard's groups and Community remain separate.
+Both preview and save reject unknown fields. Empty setups and future identity and
+version allowlists remain valid.
+Public setups survive preparer deletion and rebuild from community evidence without
+that account; personal setups and their model groups are removed with their creator.
+A score change marks the dataset's setups. The owner workflow prepares only the public
+setup. A personal setup keeps no page and scores live on each read under request
+admission, so a mark only tells an open page to refetch. A public page is reused only
+after its fingerprint check, and reading a dirty public page serves the live result and
+requests the rebuild.
+A late save from a closed audience editor cannot close a newer draft; its completed
+write still refreshes the original audience's data.
+Successful evidence refreshes clear retained or pending previews in both audiences,
+including evidence outside the saved filters, while preserving the unsaved rules.
+Pooled dataset evidence links to its Trial page; its pool id is not a run-group id,
+so the view omits the Run link. Unavailable saved task scopes return 409.
 
 Outside `local`, only the owner starts a dataset pipeline: classification spends the owner's taxonomy OpenRouter key. `POST /dataset-pipelines/{id}/runs` answers 403 for anyone else, and the orchestrator's activity context refuses a queued run whose requester is not the owner (`dataset_requester_not_owner`).
 

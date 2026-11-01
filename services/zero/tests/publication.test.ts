@@ -20,3 +20,8 @@ test('upstream names win over client keys, and columns sort', () => {
 test('the login that is granted the columns is named once, beside the list', () => {
   assert.match(committed.zero_server_db_login, /^ge-dev-zero@.+\.iam$/);
 });
+
+test('model-group replication exposes freshness metadata without definitions or evidence', /** Keep replicated settings limited to freshness columns. */ () => {
+  const metadata = committed.tables.find(/** Locate the settings table in the publication. */ (entry: {table: string}) => entry.table === 'leaderboard_model_settings');
+  assert.deepEqual(metadata.columns, ['computed_at', 'dirty', 'id', 'updated_at']);
+});

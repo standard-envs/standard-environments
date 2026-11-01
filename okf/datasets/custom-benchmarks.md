@@ -23,6 +23,18 @@ sources:
   - "services/api/src/ge_api/services/leaderboard_sources.py"
   - "services/api/src/ge_api/services/leaderboard_settings.py"
   - "services/api/src/ge_api/services/leaderboard_groups.py"
+  - "services/api/src/ge_api/services/leaderboard_model_groups.py"
+  - "services/api/src/ge_api/services/leaderboard_model_refresh.py"
+  - "services/api/src/ge_api/leaderboard_model_schemas.py"
+  - "services/api/src/ge_api/routers/leaderboard_model_groups.py"
+  - "services/api/src/ge_api/db/tables/leaderboard_model_groups.py"
+  - "services/api/migrations/versions/20261031_leaderboard_model_groups.py"
+  - "web/src/components/leaderboard-model-groups.tsx"
+  - "web/src/components/leaderboard-model-group-editor.tsx"
+  - "web/src/components/leaderboard-table.tsx"
+  - "web/src/data/leaderboard-model-groups.ts"
+  - "web/src/lib/leaderboard-grouping.ts"
+  - "web/src/lib/leaderboard-model-group-freshness.ts"
   - "services/api/src/ge_api/services/leaderboard_scoring.py"
   - "services/api/src/ge_api/services/leaderboard_usage.py"
   - "services/api/src/ge_api/services/leaderboard_sort.py"
@@ -871,6 +883,68 @@ rows through `group_owners.GroupOwner`. The `PUT` still replaces the whole list 
 benchmark lock: it updates kept rows, adds new ones and deletes the rest. SQL never queries
 a definition's fields, an explicit category-B JSONB exception alongside the existing
 validated configuration documents.
+
+The Leaderboard tab has `Grouping: Standard | Model groups`; Standard remains the
+default when `leaderboard_grouping=models` is absent. Standard's comparison groups,
+URLs, ranks, sorts and evidence keep their existing behavior.
+
+Model groups saves a separate shared task-family list and ordered named groups.
+Each group names one exact provider/model/reasoning identity, an inclusive task-version
+range and allowed harness versions. Matching runs contribute across days and allowed
+versions; new versions outside the saved boundaries remain excluded. Each group appears
+once, including groups with no eligible attempts, whose row names the whole allowed
+harness and version set, marked `Mixed (...)` when it holds more than one. Only complete
+balanced rounds receive a rank, mean score and pass@k; partial coverage remains unranked. Details retains each
+attempt's executed version, original configuration and retry/regrade evidence.
+Model-group task-version bounds range from 1 through 2,147,483,647, matching the
+database version type; larger bounds return 422 before scoring or persistence.
+The dedicated response decoder requires each group's UUID and name in both ranked
+and incomplete rows; Standard's row schema carries no model-group identity fields.
+Saved model-group, settings and task ids also validate as UUIDs when settings load
+or save; the first unsaved setup may have a null settings id.
+Empty groups carry no judge history; the Model groups decoder accepts that empty
+history while Standard and community score rows keep their required-judge validation.
+
+`GET /custom-benchmarks/{id}/leaderboard/model-groups` returns the groups in one globally
+ranked and sorted page. `GET` and `PUT` below `/settings` read and replace their shared
+setup with an optimistic save token; `POST /preview` scores an unsaved setup. The separate
+`leaderboard_model_settings` and `leaderboard_model_groups` tables keep these writes out
+of Standard's group catalog. Existing benchmark edit permissions and archive rules apply.
+Settings and ordered group definitions are read in one statement, so concurrent
+replacements cannot combine two saved revisions.
+First saves serialize on the database owner/audience lock; a request whose initial
+definition token became outdated after the winner committed returns 409.
+A revoked reader's next REST request returns 404. Reading a dirty saved page requests its
+owner rebuild, so a failed preparation recovers through the REST fallback. Each reader's
+scores use their own visibility rules: a prepared page is reused only when it holds that
+reader's exact evidence (`okf/architectures/analyze-board.md`), so a share or run-privacy
+change is right on the next read.
+Preview and save requests reject unknown fields in the setup and each group, and group
+names must be unique within a setup, compared trimmed and case-insensitively. Duplicate
+group opens its draft on an unused name within the 200-character limit.
+An empty group list and future identity and version allowlists remain valid.
+Settings version lookups and model comparisons reuse one bound task-family relation.
+The editor accepts exact future identities and harness versions before any runs exist.
+Missing-reasoning identities remain unranked under the existing nonempty-string
+trial admission contract; this mode does not broaden Standard's admission rules.
+Shared setups and ordered groups survive deletion of their preparer. Only personal
+dataset setups follow their creator's lifetime; deleting a parent still removes its setup.
+Public preparation uses community evidence without an account; benchmark preparation
+always uses the benchmark's current owner, whoever saved the setup.
+Migration `f34c1d9e7a62` follows the repository-import migration `e41c7d2a9b03`, keeping one head.
+Model-group navigation, sorting and caches are separate from Standard and Analyze.
+An unavailable saved model-group task scope returns 409 while its benchmark still
+exists; the editor can select visible tasks without purging Standard's cached results.
+Saved-scope unavailability or a model-page 409 clears dedicated page snapshots and
+old preview generations, including cached sort/history views; a newly authorized
+repair preview remains available.
+Finishing a save from a closed editor refreshes its saved owner's data without closing
+a newer draft, on custom benchmarks and either dataset audience.
+A successful saved-page evidence refresh clears displayed previews and rejects older
+in-flight preview responses even when task choices and settings are unchanged. Unsaved
+rules remain editable; ordinary failed refreshes retain the last known preview.
+Standard and Model groups use the shared named evidence, task-visibility and
+configuration-projection APIs in `leaderboard_groups` without separate scoring rules.
 
 Saved comparison groups are named, owner-scoped settings on the benchmark, selected
 from a dropdown and carried in `leaderboard_group` and `leaderboard_partition` URL

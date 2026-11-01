@@ -12,6 +12,7 @@ import type { JudgeSourceCatalog } from "@/data/client";
 import * as customBenchmarksApi from "@/data/custom-benchmarks-client";
 import { TEST_TAXONOMY, customBenchmark } from "@/data/custom-benchmarks.test-support";
 import * as datasetApi from "@/data/dataset-client";
+import * as modelGroupsApi from "@/data/leaderboard-model-groups";
 import * as runGroupsApi from "@/data/run-groups-client";
 import * as runsApi from "@/data/runs-client";
 import * as spendLimitApi from "@/data/spend-limit-client";
@@ -193,6 +194,43 @@ describe("BenchmarksPage", () => {
 
     expect(await screen.findByText("7 scored runs")).toBeInTheDocument();
     expect(screen.getByText("0 scored runs")).toBeInTheDocument();
+  });
+
+  it("lets lab viewers save their own dataset model groups while public setup stays read-only", /** Verify the dataset audience contract through the real library card. */ async () => {
+    const user = userEvent.setup();
+    identityStore.setIdentity(identityStore.PRESETS.lab);
+    window.history.replaceState(null, "", "/benchmarks?leaderboard_grouping=models");
+    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(APEX_AGENTS));
+    const settings: modelGroupsApi.ModelGroupSettings = {
+      version: "v1", groups: [], task_ids: [], archived: false, editable: true, unavailable: false,
+      tasks: [{ task_id: AGENCY_BENCH.id, task_name: "Visible task", org: "ge", versions: [1] }],
+      task_versions: [1], harness_versions: { codex: ["1"] },
+      models: [{ model_provider: "openai", model_name: "gpt-test", reasoning_effort: null }],
+    };
+    const readSettings = vi.spyOn(modelGroupsApi, "fetchModelGroupSettings").mockResolvedValue(settings);
+    vi.spyOn(modelGroupsApi, "fetchModelGroupPage").mockResolvedValue({
+      items: [], total: 0, limit: 50, offset: 0, revision: "tasks", revisions: [], incomplete: [], unresolved_group_ids: [],
+      partitions: [], exclusions: {}, source_unavailable: false, ignore_task_versions: false,
+    });
+    const save = vi.spyOn(modelGroupsApi, "saveModelGroupSettings").mockResolvedValue(settings);
+
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Show leaderboard" }));
+    const create = await screen.findByRole("button", { name: "Create model group" });
+    expect(create).toBeEnabled();
+    await user.click(create);
+    await user.type(screen.getByLabelText("Group name"), " personal");
+    await user.click(screen.getByRole("button", { name: "Save model groups" }));
+    await waitFor(/** Await the personal setup write with its original optimistic token. */ () => expect(save).toHaveBeenCalledWith("dataset", APEX_AGENTS.id, "custom", {
+      version: "v1", task_ids: [AGENCY_BENCH.id],
+      groups: [expect.objectContaining({ name: "Model group 1 personal", model_provider: "openai", model_name: "gpt-test" })],
+    }));
+    await waitFor(/** Wait until the saved draft closes before switching audiences. */ () => expect(screen.queryByRole("region", { name: "Model group editor" })).not.toBeInTheDocument());
+    await user.selectOptions(screen.getByLabelText("Model group audience"), "public");
+    await waitFor(/** Wait for the public-audience settings request. */ () => expect(readSettings).toHaveBeenCalledWith("dataset", APEX_AGENTS.id, "public", expect.any(AbortSignal)));
+    expect(screen.getByRole("button", { name: "Create model group" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Edit shared tasks" })).toBeDisabled();
+    expect(save).toHaveBeenCalledTimes(1);
   });
 
   it("shows only the aggregate leaderboard on a benchmark card", async () => {

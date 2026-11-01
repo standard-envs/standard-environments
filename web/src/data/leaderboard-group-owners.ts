@@ -14,6 +14,8 @@ type PageOptions = { revision: string | null; offset: number; signal?: AbortSign
 
 /** How the group bar and editor read and save one kind of owner's groups. */
 export type GroupOwnerClient = {
+  /** The independent model-group setup and aggregate endpoint for this owner. */
+  modelGroupsPath: (ownerId: string) => string;
   /** The query key prefix of the owner's groups and pages, for reads and their invalidation. */
   key: (devUserId: string, ownerId: string) => readonly unknown[];
   /** Whether Zero serves this owner's comparison pages; otherwise every read is REST. */
@@ -37,6 +39,7 @@ const datasetGroups = (datasetId: string) => `/datasets/${encodeURIComponent(dat
 /** Every kind of group owner; a new kind is one row here, not a branch in the bar or editor. */
 export const GROUP_OWNERS: Record<GroupOwnerKind, GroupOwnerClient> = {
   custom: {
+    modelGroupsPath: /** A custom benchmark's model-group route. */ (id) => `/custom-benchmarks/${encodeURIComponent(id)}/leaderboard/model-groups`,
     key: customBenchmarkKeys.leaderboard,
     live: true,
     groupRequired: false,
@@ -52,6 +55,7 @@ export const GROUP_OWNERS: Record<GroupOwnerKind, GroupOwnerClient> = {
     preview: (id, group) => previewLeaderboardGroup(id, group),
   },
   dataset: {
+    modelGroupsPath: /** A dataset's model-group route. */ (id) => `/datasets/${encodeURIComponent(id)}/leaderboard/model-groups`,
     key: (devUserId, datasetId) => ["dataset-groups", devUserId, datasetId] as const,
     live: false,
     groupRequired: true,
