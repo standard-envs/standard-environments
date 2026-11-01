@@ -86,6 +86,19 @@ it("reads the list again when a verdict moves an issue, so its numbers arrive wi
   await waitFor(() => expect(vi.mocked(fetch).mock.calls.length).toBe(reads + 1));
 });
 
+it("reads the list again when Zero's first rows are already ahead of it", async () => {
+  serve(wire());
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const view = render(panel(client));
+  await screen.findByText(/1 open/);
+  const reads = vi.mocked(fetch).mock.calls.length;
+
+  zero.rows = [{ issueId: "i1", state: "resolved", dismissedReason: null }];
+  view.rerender(panel(client));
+
+  await waitFor(() => expect(vi.mocked(fetch).mock.calls.length).toBe(reads + 1));
+});
+
 it("opens Task QA on an agent setup issue", async () => {
   serve(wire());
   render(panel());

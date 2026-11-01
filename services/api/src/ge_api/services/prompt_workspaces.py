@@ -169,6 +169,11 @@ class RepoPrompts:
             found.update({e.path: e for e in files})
         return found
 
+    def skill_paths(self) -> set[str]:
+        """Every skill file by path; only these enter a comparison's arms."""
+        folders = skill_files(self.tree, self.prompts.skills)
+        return {e.path for files in folders.values() for e in files}
+
 
 async def open_repo(
     session: AsyncSession,
@@ -860,13 +865,16 @@ async def save_prompt_files(
     repo: RepoPrompts,
     contents: Mapping[str, bytes],
 ) -> list[PromptEditRead]:
-    """Batch declared file edits using an authorized repository and locked workspace."""
+    """Batch declared file edits using an authorized repository and locked workspace.
+    A save onto no skill edit ends the issue link, however the last edit went."""
     for data in contents.values():
         _check_file_size(data)
     files = repo.files()
     if undeclared := contents.keys() - files.keys():
         path = next(iter(undeclared))
         raise WorkspaceInvalid(f"{path} is not a prompt file this repository declares")
+    if not repo.skill_paths() & (await _edited_files(session, workspace)).keys():
+        workspace.origin_issue_id = None
     unchanged = {
         path for path, data in contents.items() if _blob_sha(data) == files[path].sha
     }
@@ -919,8 +927,7 @@ async def save_prompt_files(
 async def _forget_file(
     session: AsyncSession, workspace: PromptWorkspace | None, path: str
 ) -> None:
-    """Drop the workspace's edit of a skill or template file, if it has one; the last
-    edit's going ends the issue its arms tested; a later edit tests something else."""
+    """Drop the workspace's edit of a skill or template file, if it has one."""
     if workspace is not None:
         removed = await session.scalar(
             sa.delete(PromptWorkspaceFile)
@@ -932,8 +939,6 @@ async def _forget_file(
         )
         if removed is not None:
             workspace.content_revision += 1
-            if not await _edited_files(session, workspace):
-                workspace.origin_issue_id = None
 
 
 async def discard_prompt_file(
@@ -1228,7 +1233,7 @@ async def build_overlays(
             session, storage, principal, base, create=True
         )
     assert workspace is not None
-    in_skills = {e.path for files in folders.values() for e in files}
+    in_skills = repo.skill_paths()
     edits = {
         path: edit
         for path, edit in (await _edited_files(session, workspace)).items()

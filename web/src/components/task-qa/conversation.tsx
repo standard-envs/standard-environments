@@ -471,6 +471,9 @@ export function Conversation({
       await action("/interrupt");
     },
   });
+  // Review note (PR 1368): a guard per mount is enough. The composer lives in this
+  // mount's runtime and `key` remounts it per conversation, so switching away already
+  // dropped any typed text, and an untouched conversation shows its objective again.
   const objectivePlaced = useRef(false);
   const untouched = row !== undefined && turns.length === 0;
   useEffect(() => {

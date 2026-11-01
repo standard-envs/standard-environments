@@ -7,7 +7,7 @@ from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
-from prompt_workspace_helpers import issue_on
+from prompt_workspace_helpers import TEMPLATE, issue_on
 from test_plugin_runs_api import ADMIN
 from test_prompt_workspaces_api import (
     ORCHESTRATOR,
@@ -198,6 +198,68 @@ async def test_saving_the_last_skill_back_to_committed_bytes_forgets_the_issue(
     for path in (ORCHESTRATOR, REFERENCE, SECURITY):
         saved = await _put(client, benchmark, path, PLUGIN_FILES[path])
         assert saved.status_code == 200, saved.text
+    assert (
+        await _put(client, benchmark, ORCHESTRATOR, b"Typed later\n")
+    ).status_code == 200
+
+    assert (await _overlays(client, benchmark))["origin_issue_id"] is None
+
+
+async def test_a_template_edit_left_behind_does_not_keep_the_issue(
+    client, session, candidate
+):
+    """Templates never enter the arms, so only the skill edits hold the issue."""
+    benchmark, base, _, row = candidate
+    await _with_issue(session, row)
+    assert (await apply(client, base, row)).status_code == 200
+    assert (
+        await _put(client, benchmark, TEMPLATE, b"Template kept\n")
+    ).status_code == 200
+
+    for path in (ORCHESTRATOR, REFERENCE, SECURITY):
+        saved = await _put(client, benchmark, path, PLUGIN_FILES[path])
+        assert saved.status_code == 200, saved.text
+    assert (
+        await _put(client, benchmark, ORCHESTRATOR, b"Typed later\n")
+    ).status_code == 200
+
+    assert (await _overlays(client, benchmark))["origin_issue_id"] is None
+
+
+async def test_an_apply_that_restores_committed_bytes_leaves_no_issue_for_later_edits(
+    client, session, bundle_storage, prompt_refinement
+):
+    """A candidate equal to the commit removes the last edit, ending the issue link."""
+    benchmark, base, body = prompt_refinement
+    draft = await _put(client, benchmark, ORCHESTRATOR, b"Existing user draft\n")
+    assert draft.status_code == 200, draft.text
+    prepared = await client.post(
+        base + "/refinements", headers=as_user(ADMIN), json=body
+    )
+    assert prepared.status_code == 200, prepared.text
+    row = await session.get(SkillRefinement, UUID(prepared.json()["refinement_id"]))
+    await _with_issue(session, row)
+    baseline = await session.get(service.SkillOverlay, row.base_overlay_id)
+    committed = PLUGIN_FILES[ORCHESTRATOR]
+    blob = await bundle_storage.put_bytes(committed)
+    overlay = await service.overlay_from_entries(
+        session,
+        bundle_storage,
+        ADMIN,
+        [
+            replace(entry, digest=blob.digest, size=len(committed))
+            if entry.path == "review-orchestrator/SKILL.md"
+            else entry
+            for entry in await read_manifest(bundle_storage, baseline.manifest_digest)
+        ],
+        "Committed candidate",
+    )
+    row.candidate_overlay_id, row.status = overlay.overlay_id, "proposed"
+    row.candidate = {"rationale": "Metadata is not the source of candidate bytes"}
+    await session.commit()
+
+    applied = await apply(client, base, row)
+    assert applied.status_code == 200, applied.text
     assert (
         await _put(client, benchmark, ORCHESTRATOR, b"Typed later\n")
     ).status_code == 200

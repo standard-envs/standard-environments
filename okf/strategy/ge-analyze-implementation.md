@@ -181,7 +181,8 @@ run groups (`evidence_readable_group_ids`, benchmark shares included), so a read
 no number that used the other. The runs table, Analyze's saved comparison, and Task QA's proposal and
 evaluation cards read this route. An issue carries its own rows as `measured` on `GET
 /improvement-issues`, so the Analyze panel shows them under the issue. Issue state is live through Zero,
-and the panel reads the list again when a live state changes, which brings `measured` with it. A verdict
+and the panel reads the list again whenever a live state differs from the listed one, Zero's first
+rows included, which brings `measured` with it. A verdict
 that moves no state files no report and sends the page nothing, so its rows wait for the next read.
 
 Each analysis reads them too. `issue_context` stages what a contributor may read, the rule it already

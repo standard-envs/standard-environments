@@ -943,8 +943,10 @@ The issue stays on `QaContext.issue_id`, so it survives a reload and reopening f
 that is gone or unreadable loses the link without refusing the conversation. `create_refinement`
 copies it to `SkillRefinement.issue_id`, Apply to Prompts copies it to
 `prompt_workspaces.origin_issue_id`, and the overlays read hands it to the launch's arms. Applying a
-refinement with no issue clears it, as does removing the last edited skill file, by Discard or by
-saving its committed bytes, since those arms no longer test that change. The run then lands on the issue as [GE Analyze's measured
+refinement with no issue clears it. So does the first skill edit saved onto a workspace with none,
+however the last one went (Discard, saving its committed bytes, or an Apply that restored them), since
+those arms no longer test that change; a template edit left behind holds nothing, because templates
+never enter the arms. The run then lands on the issue as [GE Analyze's measured
 verdicts](../strategy/ge-analyze-implementation.md) describe.
 
 Draft application validates the full frozen bundle and selected file boundaries

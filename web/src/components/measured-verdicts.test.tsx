@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
 import type { ComparisonVerdict } from "@/data/comparison-verdicts";
@@ -76,7 +76,10 @@ it("asks once for the sibling rows of one comparison", async () => {
 
 it("keeps only the asked run's rows", async () => {
   vi.stubGlobal("fetch", vi.fn(async () => Response.json([wire()])));
-  const { container } = render(withClient(<ComparisonVerdicts groupIds={["g1"]} only="g1" />));
-  await waitFor(() => expect(vi.mocked(fetch)).toHaveBeenCalled());
-  expect(container).toBeEmptyDOMElement();
+  render(withClient(<>
+    <div data-testid="asked"><ComparisonVerdicts groupIds={["g2"]} comparisonId="c1" only="g2" /></div>
+    <div data-testid="other"><ComparisonVerdicts groupIds={["g1"]} comparisonId="c1" only="g1" /></div>
+  </>));
+  expect(await within(screen.getByTestId("asked")).findByText("Mean reward: Improved")).toBeInTheDocument();
+  expect(screen.getByTestId("other")).toBeEmptyDOMElement();
 });

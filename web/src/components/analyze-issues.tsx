@@ -2,7 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { MeasuredRows } from "@/components/measured-verdicts";
 import { Button } from "@/components/ui/button";
@@ -108,14 +108,12 @@ export function AnalyzeIssues({ source, reports }: { source: BenchmarkSource; re
   const ids = useMemo(() => (listed.data ?? []).slice(0, LIVE_ROWS).map((issue) => issue.issueId), [listed.data]);
   const live = useZeroImprovementIssues(ids, ids.length > 0);
   const issues = useMemo(() => withLiveState(listed.data ?? [], Array.isArray(live) ? live : []), [listed.data, live]);
-  const states = Array.isArray(live) ? live.map((row) => `${row.issueId}:${row.state}`).join() : "";
+  const ahead = issues.filter((issue, index) => issue.state !== listed.data?.[index]?.state).map((issue) => `${issue.issueId}:${issue.state}`).join();
   const { refetch } = listed;
-  const seenStates = useRef(states);
   useEffect(() => {
     // Zero carries the state alone; a verdict's numbers come with the list.
-    if (seenStates.current && states !== seenStates.current) void refetch();
-    seenStates.current = states;
-  }, [states, refetch]);
+    if (ahead) void refetch();
+  }, [ahead, refetch]);
   if (listed.error) return <p role="alert">{listed.error.message}</p>;
   if (!issues.length) return null;
   const current = issues.filter((issue) => issue.state !== "dismissed");

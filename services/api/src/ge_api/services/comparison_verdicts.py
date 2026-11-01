@@ -331,6 +331,9 @@ async def _move_issue(
             .where(ComparisonOrigin.comparison_id == comparison_id)
         )
     ).one_or_none()
+    # Review note (Codex, PR 1368): only a sibling is held to the baseline's scored
+    # tasks. A baseline failure says nothing about the change, the verdict pairs shared
+    # tasks alone, and holding the baseline too would be a new rule on moving an issue.
     said = {
         row["verdict"]
         for row in rows
