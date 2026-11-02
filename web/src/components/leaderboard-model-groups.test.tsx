@@ -481,6 +481,13 @@ it("preserves saved group order when editing an earlier group", /** Replace an e
   expect(body.groups[0].name).toBe("Renamed model");
 });
 
+it("reads the saved setup once when Model groups opens", /** The page's first answer is the page arriving, not a change to it, as Standard's group bar treats it. */ async () => {
+  modelUrl(); const { fetch } = mount();
+  await screen.findAllByText("0.4200");
+  await act(/** Let any effect the first answer starts make its read. */ async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+  expect(setupReads(fetch).filter(/** Count settings reads, not writes. */ ([url, init]) => String(url).includes("/settings") && init?.method !== "PUT")).toHaveLength(1);
+});
+
 it("reads the saved setup again when the shown page changes after another editor's save", /** Follow Standard, which re-reads its groups summary whenever the shown page changes. */ async () => {
   modelUrl(); let name = saved.name;
   const { client } = mount(/** Return settings and evidence for this scenario. */ (url) => url.includes("/settings") ? settings({ groups: [{ ...saved, name }] }) : page({ items: [row({ model_group_name: name })] }));

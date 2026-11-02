@@ -114,7 +114,11 @@ export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "cu
   );
   const query = pageReadResult(restQuery, live.page, live.freshAfter, live.updatedAt);
   // Another editor's save reaches the panel as Standard's group bar re-reads its summary: on each change of the shown page.
-  const changedAt = groupChangedAt(live.updatedAt, restQuery.dataUpdatedAt), refetchSettings = settingsQuery.refetch;
+  // A first answer for this owner is the page itself arriving, not a change to it (leaderboard-group-bar.tsx).
+  const shownAt = groupChangedAt(live.updatedAt, restQuery.dataUpdatedAt), shownOwner = JSON.stringify(ownerKey);
+  const [shown, setShown] = useState({ owner: "", seen: 0, changedAt: 0 });
+  if (shownAt && (shown.owner !== shownOwner || shownAt !== shown.seen)) setShown({ owner: shownOwner, seen: shownAt, changedAt: shown.owner === shownOwner && shown.seen ? shownAt : 0 });
+  const changedAt = shown.owner === shownOwner ? shown.changedAt : 0, refetchSettings = settingsQuery.refetch;
   useEffect(/** Read the saved setup again when the shown page changes. */ () => { if (changedAt) void refetchSettings(); }, [changedAt, refetchSettings]);
   const settings = settingsQuery.isError && accessFailure(settingsQuery.error) ? undefined : settingsQuery.data;
   const scopeUnavailable = !!settings?.unavailable || modelGroupAccessFailure(settingsQuery.error ?? settingsQuery.failureReason) || modelGroupAccessFailure(query.error ?? query.failureReason);

@@ -91,3 +91,10 @@
   status: pass
   method: "Re-read the Model groups paragraph against leaderboard-model-groups.tsx and leaderboard-group-bar.tsx groupChangedAt effects"
   details: "Model groups re-reads the saved setup on each change of the shown page, as Standard re-reads its groups summary"
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/feat/model-groups-stored"
+  at: "2026-11-02T04:23:33Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Model groups paragraph against the shown-page guard in leaderboard-model-groups.tsx and leaderboard-group-bar.tsx's rest.seen guard"
+  details: "The first shown-page answer per owner reads nothing; later ones re-read the saved setup"
