@@ -233,8 +233,10 @@ delays a run instead of failing it on the third cut; a refusal (`PluginRunUnavai
 run on its first attempt with its own message. No schedule-to-close deadline bounds the whole
 activity. Every capped policy on this worker lives in `ge_worker.workflows.retry`, and each
 activity on one is named in `RESTART_EXEMPT` with why a lost attempt is safe;
-`test_workflow_restart_policy.py` fails a cap written anywhere else. The orchestrator's workflows
-on beast keep their own caps (open question in the plan for this change).
+`test_workflow_restart_policy.py` fails a cap written anywhere else. The dataset orchestrator on
+beast (`ge-dataset-orchestrator`) also restarts each release and keeps its own caps (dataset 5,
+image and runner image 3): its build failures are not typed yet, so an uncapped policy would
+retry a real build failure forever.
 Job and plugin activities share the independent `activity_heartbeat` helper; plugin
 imports do not initialize the job service stack.
 Already scheduled activities retain the timeouts recorded in their history. Launch
