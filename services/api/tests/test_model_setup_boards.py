@@ -13,6 +13,7 @@ from test_leaderboard_model_lifetime import _setup
 from ge_api.db.tables import (
     AnalyzeDatasetModelStats,
     AnalyzeModelStats,
+    CustomBenchmarkTask,
     RunGroupTask,
     ScoreRefreshQueue,
     Task,
@@ -25,7 +26,11 @@ from ge_api.leaderboard_model_schemas import (
 from ge_api.services import analyze_parts
 from ge_api.services import leaderboard_model_groups as groups
 from ge_api.services.analyze_stats import zero_readable_boards
-from ge_api.services.leaderboard_model_groups import reads_stored_setup
+from ge_api.services.custom_benchmarks import set_member_order
+from ge_api.services.leaderboard_model_groups import (
+    allowed_setup_page_ids,
+    reads_stored_setup,
+)
 from ge_api.services.leaderboard_model_refresh import backfill_model_setups
 from ge_api.testing import drain_score_queue, stored_setup, worker_sessions
 from ge_core.harbor.attempt_outcome import ATTEMPT_OUTCOME_KEY
@@ -198,6 +203,26 @@ async def test_saving_no_groups_stops_the_old_page_before_its_rebuild(session, u
     )
     assert await analyze_parts.marks_of(session, [stored.board_id])
     assert (await groups.model_group_page(session, context)).total == 0
+
+
+async def test_dropping_a_compared_member_stops_zero_serving_the_old_page(
+    session, users
+):
+    """A member change marks a benchmark's setups by definition, as it marks Standard's
+    saved groups, so Zero stops granting the old page while the REST read refuses it."""
+    _, context = await _setup(session, "benchmark", evidence=True)
+    owner = Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
+    settings_id = context.row.id
+    assert await allowed_setup_page_ids(session, owner, settings_id, "benchmark")
+    members = list(
+        await session.scalars(
+            sa.select(CustomBenchmarkTask.task_id)
+            .where(CustomBenchmarkTask.benchmark_id == context.owner.owner_id)
+            .order_by(CustomBenchmarkTask.ordinal)
+        )
+    )
+    await set_member_order(session, owner, context.owner.owner_id, members[1:], members)
+    assert await allowed_setup_page_ids(session, owner, settings_id, "benchmark") == []
 
 
 async def test_backfill_marks_each_unstored_setup_once(session, users):

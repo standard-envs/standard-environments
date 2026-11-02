@@ -70,3 +70,10 @@
   status: pass
   method: "Re-read only the Model groups paragraph of the web cache section against cacheableKey (benchmark-cache/protocol.ts), the Model groups save's invalidateQueries(ownerKey) and useZeroLeaderboardPage, after the deleted freshness hook stopped sending owner metadata invalidations. The rest of the note was not re-read."
   details: "Model groups keeps its settings and page in memory; a save invalidates the owner's queries and the stored page arrives through Zero."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat/model-groups-stored"
+  at: "2026-11-02T04:08:48Z"
+  kind: reread
+  status: pass
+  method: "Re-read only the 'The owner events Standard uses mark every setup' sentence of the Model-group leaderboard refresh section against mark_member_boards (now DEFINITION) and mark_saved_groups, after the Codex review found member changes marked setups by DATA. The rest of the note was not re-read."
+  details: "A member or settings change marks a benchmark's model setups by definition, as it marks Standard's saved groups."

@@ -67,8 +67,8 @@ its dataset deletes the row, and the row's trigger deletes its parts. The setup'
 `aggregate_page` and `aggregate_fingerprint` columns are gone.
 
 The owner events Standard uses mark every setup of the owner, personal ones too:
-`mark_family_boards` (each score-family change), `mark_member_boards`, and
-`mark_dataset_boards` (a publish, by definition) call
+`mark_family_boards` (each score-family change), `mark_member_boards` (a member or
+settings change, by definition) and `mark_dataset_boards` (a publish, by definition) call
 `leaderboard_model_refresh.mark_model_group_settings`. A save marks its own setup by
 definition. A mark sets `dirty`, inserts a row holding only the board for a setup not
 built yet, and marks the board. The owner workflow (`rebuild_model_group_settings`)

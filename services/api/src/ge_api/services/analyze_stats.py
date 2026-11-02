@@ -1373,9 +1373,11 @@ async def mark_member_boards(
     benchmark: CustomBenchmark,
     changed: Mapping[UUID, Family] | None = None,
 ) -> None:
-    """Mark the legacy group and each saved group naming a `changed` (added or dropped)
-    member version or comparing its family, as the leaderboard resolves it."""
-    if await mark_model_group_settings(session, "benchmark", benchmark.benchmark_id):
+    """Mark the legacy group, each saved group naming a `changed` (added or dropped)
+    member version or comparing its family, and every model setup, by definition."""
+    if await mark_model_group_settings(
+        session, "benchmark", benchmark.benchmark_id, DEFINITION
+    ):
         request_rebuilds(session, [("benchmark", benchmark.benchmark_id)])
     changed = changed or {}
     families = set(changed.values())
