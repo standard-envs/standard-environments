@@ -2,7 +2,7 @@ import { z } from "zod";
 import { retainedMetricsSchema } from "@/lib/retained-metrics";
 import { formatDuration } from "@/lib/utils";
 
-/** One complete round's share of the scored sample's usage. */
+/** One complete round's share of the scored sample's usage; with none complete, each covered task's mean summed. */
 export const leaderboardRoundUsageSchema = z.object({
   input_tokens: z.number().nullable(), output_tokens: z.number().nullable(),
   cached_input_tokens: z.number().nullable(), total_tokens: z.number().nullable(),
@@ -41,19 +41,37 @@ export function leaderboardDurationLabel(seconds: number | null | undefined, cov
   return seconds == null ? "Not recorded" : `${formatDuration(seconds * 1000)}${covered < expected ? " · partial" : ""}`;
 }
 
-/** Label the per-round tokens, completion time and cost cells; a row with no complete round has no mean, so its title counts the uncovered tasks. */
+/** Label the per-round tokens, completion time and cost cells; with no complete round they sum each covered task's mean, labelled with that coverage. */
 export function leaderboardRoundUsageCells(
   row: { completed_rounds: number; covered_tasks: number; task_count: number },
   usage?: LeaderboardUsage | null,
 ) {
-  const missing = row.task_count - row.covered_tasks;
-  if (!row.completed_rounds) return { title: `No complete round: ${missing} of ${row.task_count} ${row.task_count === 1 ? "task" : "tasks"} ${missing === 1 ? "has" : "have"} no counted attempt. Tokens, completion time and cost are means per complete round.`, tokens: "—", duration: "—", cost: "—" };
+  const missing = row.task_count - row.covered_tasks, tasks = `${row.task_count} ${row.task_count === 1 ? "task" : "tasks"}`;
+  if (!row.completed_rounds && usage?.per_round) {
+    /** *label* with the coverage it was summed over, unless nothing was recorded. */
+    const over = (value: number | null | undefined, label: string) => (value == null ? label : `${label} · over ${row.covered_tasks} of ${tasks}`);
+    const round = usage.per_round;
+    return {
+      title: `No complete round: tokens, completion time and cost sum the means of the ${row.covered_tasks} covered ${row.covered_tasks === 1 ? "task" : "tasks"}; ${missing} of ${tasks} ${missing === 1 ? "has" : "have"} no counted attempt.`,
+      tokens: over(round.total_tokens, leaderboardTokenLabel(round.total_tokens, usage.total_tokens_covered_attempts, usage.scored_attempts)),
+      duration: over(round.completion_seconds, leaderboardDurationLabel(round.completion_seconds, usage.completion_duration_covered_attempts, usage.scored_attempts)),
+      cost: over(round.cost_usd, leaderboardCostLabel(usage)),
+    };
+  }
+  if (!row.completed_rounds) return { title: `No complete round: ${missing} of ${tasks} ${missing === 1 ? "has" : "have"} no counted attempt. Tokens, completion time and cost are means per complete round.`, tokens: "—", duration: "—", cost: "—" };
   return {
     title: leaderboardUsageTitle(usage),
     tokens: usage ? leaderboardTokenLabel(usage.per_round?.total_tokens, usage.total_tokens_covered_attempts, usage.scored_attempts) : "Not recorded",
     duration: usage ? leaderboardDurationLabel(usage.per_round?.completion_seconds, usage.completion_duration_covered_attempts, usage.scored_attempts) : "Not recorded",
     cost: leaderboardCostLabel(usage),
   };
+}
+
+/** One line of usage for a row with no complete round, over the tasks it covered; null when nothing was summed. */
+export function leaderboardCoveredUsageLine(row: { completed_rounds: number; covered_tasks: number; task_count: number }, usage?: LeaderboardUsage | null): string | null {
+  const round = usage?.per_round;
+  if (row.completed_rounds || !usage || !round) return null;
+  return `tokens ${leaderboardTokenLabel(round.total_tokens, usage.total_tokens_covered_attempts, usage.scored_attempts)} · completion ${leaderboardDurationLabel(round.completion_seconds, usage.completion_duration_covered_attempts, usage.scored_attempts)} · cost ${leaderboardCostLabel(usage)}, over ${row.covered_tasks} of ${row.task_count} ${row.task_count === 1 ? "task" : "tasks"}`;
 }
 
 /** Explain denominators, cache inclusion, retry accounting and pricing provenance. */
