@@ -99,3 +99,29 @@ async def test_a_stop_drains_every_worker_at_once() -> None:
 
     # One after another, the first drain would wait for the others forever.
     await asyncio.wait_for(drain([Draining(), Draining(), Draining()]), timeout=5)
+
+
+async def test_a_stop_drains_while_a_preparation_still_runs() -> None:
+    """A display preparation still running at stop does not hold the drain back: the
+    Workers drain while it finishes, inside the one stop grace."""
+    from ge_worker.main import wind_down
+
+    draining = asyncio.Event()
+
+    class Draining:
+        """A Worker whose drain marks that draining has begun."""
+
+        async def shutdown(self) -> None:
+            """Mark the drain begun."""
+            draining.set()
+
+    async def preparing() -> str:
+        """A preparation that finishes only once the drain has begun."""
+        await draining.wait()
+        return "prepared"
+
+    # Waiting out the preparation before draining would wait forever.
+    outcomes = await asyncio.wait_for(
+        wind_down([asyncio.create_task(preparing())], [Draining()]), timeout=5
+    )
+    assert outcomes == ["prepared"]
