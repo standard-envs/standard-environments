@@ -26,3 +26,13 @@ class SiteCounts(Base):
     updated_at: Mapped[datetime] = mapped_column(
         Timestamp, nullable=False, server_default=sa.func.now()
     )
+
+
+class SiteCountsPending(Base):
+    """A catalog write's transaction, marked once so a deferred trigger recounts it."""
+
+    __tablename__ = "site_counts_pending"
+
+    txid: Mapped[int] = mapped_column(
+        sa.BigInteger, primary_key=True, autoincrement=False
+    )

@@ -92,7 +92,7 @@ def upgrade() -> None:
     )
     op.create_table(
         "site_counts_pending",
-        sa.Column("txid", sa.BigInteger(), primary_key=True),
+        sa.Column("txid", sa.BigInteger(), primary_key=True, autoincrement=False),
     )
     for statement in (_REFRESH, _MARK, _RECOUNT, *_TRIGGERS):
         op.execute(statement)
