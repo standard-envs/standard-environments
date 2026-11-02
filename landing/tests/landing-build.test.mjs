@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { before, test } from "node:test";
+import { fillCounts } from "../worker/counts.ts";
 import { buildSite, readAssets, readBuilt } from "./build-fixture.mjs";
 
 let site;
@@ -18,11 +19,28 @@ test("the landing page keeps its hero, the problem, how it works, early access a
   assert.match(html, /id="problem"/);
   assert.match(html, /id="how"/);
   assert.match(html, /id="access"/);
-  assert.match(html, /Counts from the deployment on 27 Oct 2026\./, "the counts carry no date");
   assert.match(html, /<input type="hidden" name="type" value="access"/, "the early-access form does not fix its request type");
   assert.doesNotMatch(html, /Coming soon/);
   assert.match(html, /href="https:\/\/dev\.general-environments\.ai\/auth\/sign-in"/);
   assert.match(html, /<meta property="og:image" content="https:\/\/general-environments\.ai\/assets\/og-image\.png"/);
+});
+
+test("the built page carries no count: the strip ships hidden with empty slots", () => {
+  const html = readBuilt(site.out, "index.html");
+  assert.doesNotMatch(html, /Counts from the deployment/);
+  const strip = html.match(/<div[^>]*\bdata-counts\b[^>]*>[\s\S]*?(?=<section id="problem")/)?.[0] ?? "";
+  assert.match(strip, /^<div[^>]*\shidden[\s>]/, "the strip is not hidden until the Worker fills it");
+  assert.doesNotMatch(strip, /\d/, "the built strip holds a number");
+  assert.equal(html.match(/data-count="(?:benchmarks|tasks|harnesses)"><\/(?:strong|span)>/g)?.length, 4, "a slot is missing or not empty");
+});
+
+test("the Worker fills every slot in the built page and shows the strip", () => {
+  const filled = fillCounts(readBuilt(site.out, "index.html"), { benchmarks: 271, tasks: 140046, harnesses: 57 });
+  assert.doesNotMatch(filled, /<div[^>]*\bdata-counts\b[^>]*\shidden[\s>]/, "the strip stays hidden");
+  assert.equal(filled.match(/data-count="benchmarks">271</g)?.length, 2, "the strip and the Create step do not both show 271");
+  assert.match(filled, /data-count="tasks">140,046</);
+  assert.match(filled, /data-count="harnesses">57</);
+  assert.match(filled, /fork tasks from <span data-count="benchmarks">271<\/span> open benchmarks/);
 });
 
 test("the early-access form stays folded behind its heading until asked for", () => {

@@ -457,6 +457,8 @@ __all__ = [
     "RepoImportTree",
     "RepoImportTask",
     "RepoSource",
+    "SiteCounts",
+    "SiteCountsPending",
     "Skill2EnvGeneration",
     "Skill2EnvShareRequest",
     "Skill2EnvSource",
@@ -519,6 +521,7 @@ from ge_api.db.tables.score_projection import (
     TrialMetricValue,
     TrialOutcome,
 )
+from ge_api.db.tables.site_counts import SiteCounts, SiteCountsPending
 from ge_api.db.tables.skill2env import (
     Skill2EnvGeneration,
     Skill2EnvShareRequest,

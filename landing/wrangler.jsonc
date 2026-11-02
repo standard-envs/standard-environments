@@ -1,13 +1,13 @@
 {
   "name": "ge-coming-soon",
   "compatibility_date": "2026-09-01",
-  // /api/* and /blog/drafts reach the Worker script; every other path is served straight from dist/.
+  // /, /api/* and /blog/drafts reach the Worker script; every other path is served straight from dist/.
   "main": "worker/index.ts",
   "assets": {
     "directory": "./dist",
     "binding": "ASSETS",
     "not_found_handling": "404-page",
-    "run_worker_first": ["/api/*", "/blog/drafts", "/blog/drafts/*"]
+    "run_worker_first": ["/", "/api/*", "/blog/drafts", "/blog/drafts/*"]
   },
   "vars": {
     // Turnstile's public site key; the page reads it at build time. TURNSTILE_SECRET is a Worker secret.
