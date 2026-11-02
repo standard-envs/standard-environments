@@ -10,13 +10,13 @@ the Worker script itself answers `POST /api/contact` and `/api/blog-comments`, g
 ## Counts
 
 The landing's three counts (open benchmarks, tasks you can fork, harnesses) are never in the
-build. `index.astro` ships the strip hidden with empty `data-count` slots; on every request
-for `/` the Worker reads the app's `GET /api/blog/site-counts` and writes the numbers in
-(`worker/counts.ts`). That route returns one database row (`site_counts`) which Postgres
-triggers recount at commit whenever a publication, a membership or a task's `benchmark`
-visibility changes, and which each API start updates with Harbor's harness roster size. When
-the read fails or a count is missing, the page is served as built: no strip, and the Create
-step's sentence has no figure.
+build. `index.astro` ships the strip hidden with empty `data-count` slots. On every request
+for `/`, the Worker reads the app's `GET /api/blog/site-counts` and writes the numbers in
+(`worker/counts.ts`). That route returns one database row, `site_counts`. Postgres triggers
+recount it at commit whenever a publication, a membership or a task's `benchmark` visibility
+changes, and each API start writes Harbor's harness roster size into it. When the read fails
+or a count is missing, the Worker serves the page as built, with no strip and no figure in the
+Create step's sentence.
 
 ## Preview
 

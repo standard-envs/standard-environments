@@ -418,10 +418,10 @@ The public landing shows the same benchmark total from one stored row,
 number of current publications (what `GET /datasets` returns as `total` to anyone)
 and its `tasks` the distinct member tasks of current publications whose visibility
 is `benchmark` (the signed-out rule, `visible_to(None)`). The migration
-`20261102_site_counts` restates those two predicates in SQL: statement triggers on
-`canonical_dataset_publications` and `canonical_dataset_tasks`, and a row trigger
-on a task's `visibility` moving in or out of `benchmark`, mark the transaction, and
-one deferred trigger recounts at commit under an advisory lock, so concurrent
+`20261102_site_counts` restates those two predicates in SQL. Statement triggers on
+`canonical_dataset_publications` and `canonical_dataset_tasks` mark the transaction,
+as does a row trigger when a task's `visibility` moves into or out of `benchmark`.
+One deferred trigger then recounts at commit under an advisory lock, so concurrent
 commits cannot store a stale count. `tests/test_site_counts.py` checks the row
 against `list_publications` and `matching_members` after each kind of write.
 
