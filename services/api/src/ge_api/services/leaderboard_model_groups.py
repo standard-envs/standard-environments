@@ -517,9 +517,10 @@ async def reads_stored_setup(
         return await viewer_may_read_stored_page(
             session, principal, benchmark, coverage
         )
-    # Review finding (PR 1382, an admin keeps a public page after a task turns private)
-    # is no exposure: an admin may read that task, as on Standard's dataset boards
-    # (`zero_readable_boards`), and the task change's mark rebuilds the page.
+    # Review findings (PR 1382: a page kept after a task turns private, or one missing
+    # a task made public) do not hold. A task's visibility or state change queues its
+    # family, and the score drain marks and rebuilds each setup holding it. An admin may
+    # read a private task meanwhile, as on Standard's boards (`zero_readable_boards`).
     return await trial_set_readable(
         session, principal, frozenset(coverage.page_trial_ids or coverage.trial_ids)
     ) and await viewer_sees_every_task(session, principal, coverage.task_ids)
