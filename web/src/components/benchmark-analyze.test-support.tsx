@@ -62,6 +62,8 @@ const datasetPage = (datasetId: string) => ({ ...groupPage, benchmark_id: datase
 /** The mocked API by path: a custom benchmark's group summary, a dataset's group list, or a group page. */
 export function groupsResponse(path: string, datasetGroups: unknown = DATASET_GROUPS) {
   if (path.endsWith("/leaderboard/groups/summary")) return groupsSummary;
+  // The opening-view answer for an owner with no saved model group, as `/model-groups/default` gives it.
+  if (path.endsWith("/leaderboard/model-groups/default")) return { audience: null };
   if (/^\/datasets\/[^/]+\/leaderboard\/groups$/.test(path)) return datasetGroups;
   const dataset = /^\/datasets\/([^/]+)\/leaderboard\/groups\/[^/]+\/leaderboard/.exec(path);
   return dataset ? datasetPage(decodeURIComponent(dataset[1])) : groupPage;

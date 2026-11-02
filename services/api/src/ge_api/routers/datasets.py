@@ -36,6 +36,7 @@ from ge_api.db.tables import (
 )
 from ge_api.deps import ApiConfig, CoreServices, CurrentUser, DbSession, OptionalUser
 from ge_api.schemas import (
+    AnalyzeBoardQuery,
     AnalyzeBoardRead,
     AnalyzeBoardStatus,
     AnalyzeNewTrials,
@@ -530,16 +531,20 @@ async def read_dataset_analyze_board(
     dataset_id: UUID,
     principal: CurrentUser,
     session: DbSession,
-    group_id: UUID,
-    partition_id: str | None = None,
+    board: Annotated[AnalyzeBoardQuery, Query()],
 ) -> Response:
-    """One saved group's stored Analyze board on a public dataset and the public groups'
-    judge pairing, recalculated when anything the group counts changes."""
+    """A saved group's or a model setup's stored Analyze board on a public dataset,
+    with the public groups' judge pairing for a group (none for a setup)."""
     if await session.get(CanonicalDatasetPublication, dataset_id) is None:
         raise HTTPException(404, detail="dataset not found")
     try:
         result = await read_dataset_stats(
-            session, principal, dataset_id, group_id, partition_id
+            session,
+            principal,
+            dataset_id,
+            board.group_id,
+            board.partition_id,
+            board.settings_id,
         )
     except AnalyzeStatsUnavailable as exc:
         # As the custom read: the page shows the reason, "no statistics stored".
@@ -561,16 +566,20 @@ async def read_dataset_analyze_status(
     dataset_id: UUID,
     principal: CurrentUser,
     session: DbSession,
-    group_id: UUID,
-    partition_id: str | None = None,
+    board: Annotated[AnalyzeBoardQuery, Query()],
 ) -> AnalyzeBoardStatus:
-    """A dataset group's board ids, score flags and this viewer's regrade counts, under
-    the board read's rule, for a page that has the board from elsewhere."""
+    """A dataset group's or model setup's board ids, score flags and regrade counts,
+    under the board read's rule, for a page that has the board from elsewhere."""
     if await session.get(CanonicalDatasetPublication, dataset_id) is None:
         raise HTTPException(404, detail="dataset not found")
     try:
         result = await read_dataset_status(
-            session, principal, dataset_id, group_id, partition_id
+            session,
+            principal,
+            dataset_id,
+            board.group_id,
+            board.partition_id,
+            board.settings_id,
         )
     except AnalyzeStatsUnavailable as exc:
         raise HTTPException(404, detail=str(exc)) from exc
@@ -588,16 +597,20 @@ async def read_dataset_analyze_new_trials(
     dataset_id: UUID,
     principal: CurrentUser,
     session: DbSession,
-    group_id: UUID,
-    partition_id: str | None = None,
+    board: Annotated[AnalyzeBoardQuery, Query()],
 ) -> AnalyzeNewTrials:
-    """A dataset group's trials no report this viewer reads has read, under the board
-    read's rule, and which of them a launch of theirs may name."""
+    """A dataset group's or model setup's trials no report this viewer reads has read,
+    under the board read's rule, and which of them a launch of theirs may name."""
     if await session.get(CanonicalDatasetPublication, dataset_id) is None:
         raise HTTPException(404, detail="dataset not found")
     try:
         result = await read_dataset_new_trials(
-            session, principal, dataset_id, group_id, partition_id
+            session,
+            principal,
+            dataset_id,
+            board.group_id,
+            board.partition_id,
+            board.settings_id,
         )
     except AnalyzeStatsUnavailable as exc:
         raise HTTPException(404, detail=str(exc)) from exc

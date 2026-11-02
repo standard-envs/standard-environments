@@ -254,6 +254,15 @@ def _selection(
     keys = _config_keys([_row_id(row) for row, _ in rows])
     for row, finished in rows:
         key, cfg = keys[_row_id(row)], row.configuration
+        # `compared_set` takes a model board's groups with attempts as its complete set,
+        # and a Standard board's complete rows.
+        # Review finding (PR 1383, a group with only failed attempts drops out of the
+        # failure field): main's `_selection` also takes digests and runs from evidence,
+        # so a row with none adds no failures on either board kind, as on Standard.
+        # Review finding (PR 1383, an all-failed group empties the shared set) does not
+        # hold: a failed attempt is no leaderboard sample, and each evidence item is a
+        # scored one (`leaderboard_scoring.py`), so a compared group has rewards.
+        compared = finished or (_row_group(row) is not None and bool(row.evidence))
         meta.append(
             {
                 "key": key,
@@ -268,13 +277,17 @@ def _selection(
                 "harness": cfg.harness,
                 "harness_version": cfg.harness_version,
                 "effort": cfg.reasoning_effort,
+                # Review finding (PR 1383, a partly covered model group stored complete)
+                # does not hold: `mean_score` averages only completed rounds, which need
+                # every task (`leaderboard_scoring.py`), so a ranked model row has all.
                 "complete": finished,
+                "compared": compared,
                 "rank": row.rank,
                 "tasks": row.covered_tasks,
                 "task_count": row.task_count,
             }
         )
-        if finished:
+        if compared:
             complete.append(key)
         compares[key] = _row_group(row)
         for evidence in row.evidence:
@@ -2072,16 +2085,19 @@ async def read_group_stats(
     session: AsyncSession,
     principal: Principal,
     benchmark: CustomBenchmark,
-    group_id: UUID,
+    group_id: UUID | None,
     partition_id: str | None,
+    settings_id: UUID | None = None,
 ) -> dict[str, Any]:
-    """The stored board document and judge pairing for one group partition; a viewer
-    who cannot read every trial or run either covers is refused, and a covered task the
-    viewer cannot see is named by an alias only."""
+    """The stored board document and judge pairing for one group partition or model
+    setup; a viewer who cannot read every trial or run either covers is refused, and a
+    covered task the viewer cannot see is named by an alias only."""
     return await _served(
         session,
         principal,
-        *await _checked_group(session, principal, benchmark, group_id, partition_id),
+        *await _checked_benchmark_board(
+            session, principal, benchmark, group_id, partition_id, settings_id
+        ),
     )
 
 
@@ -2089,19 +2105,20 @@ async def read_group_status(
     session: AsyncSession,
     principal: Principal,
     benchmark: CustomBenchmark,
-    group_id: UUID,
+    group_id: UUID | None,
     partition_id: str | None,
+    settings_id: UUID | None = None,
 ) -> dict[str, Any]:
-    """One group partition's board status under the board read's rule: ids, the score
-    flags and this viewer's regrade counts, without the document."""
+    """One group partition's or model setup's board status under the board read's rule:
+    ids, the score flags and this viewer's regrade counts, without the document."""
     return await _replication(
         session,
         principal,
         await _status(
             session,
             principal,
-            *await _checked_group(
-                session, principal, benchmark, group_id, partition_id
+            *await _checked_benchmark_board(
+                session, principal, benchmark, group_id, partition_id, settings_id
             ),
         ),
     )
@@ -2111,14 +2128,85 @@ async def read_group_new_trials(
     session: AsyncSession,
     principal: Principal,
     benchmark: CustomBenchmark,
-    group_id: UUID,
+    group_id: UUID | None,
     partition_id: str | None,
+    settings_id: UUID | None = None,
 ) -> dict[str, list[UUID]]:
-    """One group partition's new trials under the board read's rule."""
-    stored, _, _, pending = await _checked_group(
-        session, principal, benchmark, group_id, partition_id
+    """One group partition's or model setup's new trials under the board read's rule."""
+    stored, _, _, pending = await _checked_benchmark_board(
+        session, principal, benchmark, group_id, partition_id, settings_id
     )
     return await _built_new_trials(session, principal, stored, pending)
+
+
+async def _checked_benchmark_board(
+    session: AsyncSession,
+    principal: Principal,
+    benchmark: CustomBenchmark,
+    group_id: UUID | None,
+    partition_id: str | None,
+    settings_id: UUID | None,
+) -> Checked:
+    """The benchmark board a read names, a model setup's or a group partition's, once
+    the viewer passes its read rule."""
+    if settings_id is not None:
+        return await _checked_setup(
+            session,
+            principal,
+            "benchmark",
+            benchmark.benchmark_id,
+            settings_id,
+            benchmark,
+        )
+    assert group_id is not None
+    return await _checked_group(session, principal, benchmark, group_id, partition_id)
+
+
+async def _checked_setup(
+    session: AsyncSession,
+    principal: Principal,
+    kind: str,
+    owner_id: UUID,
+    settings_id: UUID,
+    benchmark: CustomBenchmark | None,
+) -> Checked:
+    """A saved model setup's board, without a judge pairing, once the viewer passes the
+    setup's read rule: a benchmark reader's, or a public or own dataset setup."""
+    settings = await session.get(LeaderboardModelSettings, settings_id)
+    if (
+        settings is None
+        or setup_kind(settings) != kind
+        or (settings.custom_benchmark_id or settings.dataset_id) != owner_id
+        or (
+            kind == "dataset"
+            and settings.kind != "public"
+            and settings.created_by != principal.user_id
+        )
+    ):
+        raise AnalyzeStatsUnavailable("no such model setup")
+    table = SETUP_KINDS[kind].table
+    stored: AnalyzeModelStats | AnalyzeDatasetModelStats | None = await session.get(
+        table, settings_id
+    )
+    if stored is None:
+        raise AnalyzeStatsUnavailable("no statistics stored for this setup yet")
+    # No judge pairing: it is built per configuration over all its runs, and groups of
+    # one model share a configuration, so it would land on one group arbitrarily.
+    covered = set(stored.trial_ids)
+    if benchmark is not None:
+        # Review finding (PR 1383, a reader's own extra run is missing from the owner's
+        # board) is Standard's Analyze rule too (`viewer_reads_all` in its board read):
+        # the reader sees less, never more, and refusing them would be a new rule.
+        runs = set(stored.run_group_ids)
+        if not await viewer_reads_all(session, principal, benchmark, covered, runs):
+            raise AnalyzeStatsUnavailable("Trials unavailable")
+    else:
+        await authorize_trial_set(session, principal, frozenset(covered))
+    # The flags cover every task the setup compares, as its stored page records them.
+    compared = sa.select(Task.task_id).where(
+        Task.task_id == sa.any_(uuid_array(list(stored.task_ids or ())))
+    )
+    return stored, None, compared, False
 
 
 async def _partition_rows(
@@ -2202,15 +2290,19 @@ async def read_dataset_stats(
     session: AsyncSession,
     principal: Principal,
     dataset_id: UUID,
-    group_id: UUID,
+    group_id: UUID | None,
     partition_id: str | None,
+    settings_id: UUID | None = None,
 ) -> dict[str, Any]:
-    """One dataset group's stored board and the public judge pairing, refused for a
-    group or covered trial the viewer cannot read; a hidden covered task is aliased."""
+    """One dataset group's or model setup's stored board and the public judge pairing,
+    refused for a source or covered trial the viewer cannot read; a hidden task is
+    aliased."""
     return await _served(
         session,
         principal,
-        *await _checked_dataset(session, principal, dataset_id, group_id, partition_id),
+        *await _checked_dataset_board(
+            session, principal, dataset_id, group_id, partition_id, settings_id
+        ),
     )
 
 
@@ -2218,19 +2310,20 @@ async def read_dataset_status(
     session: AsyncSession,
     principal: Principal,
     dataset_id: UUID,
-    group_id: UUID,
+    group_id: UUID | None,
     partition_id: str | None,
+    settings_id: UUID | None = None,
 ) -> dict[str, Any]:
-    """One dataset group's board status under the board read's rule, as the custom
-    status read gives it."""
+    """One dataset group's or model setup's board status under the board read's rule,
+    as the custom status read gives it."""
     return await _replication(
         session,
         principal,
         await _status(
             session,
             principal,
-            *await _checked_dataset(
-                session, principal, dataset_id, group_id, partition_id
+            *await _checked_dataset_board(
+                session, principal, dataset_id, group_id, partition_id, settings_id
             ),
         ),
     )
@@ -2240,14 +2333,35 @@ async def read_dataset_new_trials(
     session: AsyncSession,
     principal: Principal,
     dataset_id: UUID,
-    group_id: UUID,
+    group_id: UUID | None,
     partition_id: str | None,
+    settings_id: UUID | None = None,
 ) -> dict[str, list[UUID]]:
-    """One dataset group's new trials under the board read's rule."""
-    stored, _, _, pending = await _checked_dataset(
-        session, principal, dataset_id, group_id, partition_id
+    """One dataset group's or model setup's new trials under the board read's rule."""
+    stored, _, _, pending = await _checked_dataset_board(
+        session, principal, dataset_id, group_id, partition_id, settings_id
     )
     return await _built_new_trials(session, principal, stored, pending)
+
+
+async def _checked_dataset_board(
+    session: AsyncSession,
+    principal: Principal,
+    dataset_id: UUID,
+    group_id: UUID | None,
+    partition_id: str | None,
+    settings_id: UUID | None,
+) -> Checked:
+    """The dataset board a read names, a model setup's or a group's, once the viewer
+    passes its read rule."""
+    if settings_id is not None:
+        return await _checked_setup(
+            session, principal, "dataset", dataset_id, settings_id, None
+        )
+    assert group_id is not None
+    return await _checked_dataset(
+        session, principal, dataset_id, group_id, partition_id
+    )
 
 
 async def _replication(

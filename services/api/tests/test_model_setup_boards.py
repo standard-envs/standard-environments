@@ -6,7 +6,7 @@ from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
-from test_analyze_board import _scored
+from test_analyze_board import THREE, _scored
 from test_analyze_board_public import _dataset, _round
 from test_custom_benchmark_rounds_api import FINISHED, OWNER, STRANGER, _trial
 from test_dataset_reads_api import _digest, _run, _score
@@ -22,20 +22,25 @@ from ge_api.db.tables import (
     Task,
     User,
 )
+from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
 from ge_api.leaderboard_model_schemas import (
     LeaderboardModelGroupDefinition,
     LeaderboardModelSettingsWrite,
 )
 from ge_api.services import analyze_parts
 from ge_api.services import leaderboard_model_groups as groups
-from ge_api.services.analyze_stats import mark_dataset_boards, zero_readable_boards
+from ge_api.services.analyze_stats import (
+    mark_dataset_boards,
+    read_dataset_stats,
+    zero_readable_boards,
+)
 from ge_api.services.custom_benchmarks import set_member_order
 from ge_api.services.leaderboard_model_groups import (
     allowed_setup_page_ids,
     reads_stored_setup,
 )
 from ge_api.services.leaderboard_model_refresh import backfill_model_setups
-from ge_api.testing import drain_score_queue, stored_setup, worker_sessions
+from ge_api.testing import as_user, drain_score_queue, stored_setup, worker_sessions
 from ge_core.harbor.attempt_outcome import ATTEMPT_OUTCOME_KEY
 from ge_core.models.task import TaskVisibility
 from ge_core.models.trial import RewardStatus
@@ -264,6 +269,63 @@ async def test_a_dataset_groups_errors_stay_inside_its_version_window(session, u
     [config] = board["configurations"]
     assert str(errored.trial_id) not in config["trial_ids"]
     assert {r["outcome_class"] for r in board["outcomes"]} == {"scored"}
+
+
+async def test_a_model_board_keeps_a_task_one_group_only_failed_in_its_failure_field(
+    session, users
+):
+    """A task one group only failed stays out of the reward field, which needs every
+    group's reward, and in the failure field, which every attempt records."""
+    rewards = {**THREE, "model-c": (0.9, 0.1, None)}
+    benchmark, tasks, run = await _scored(session, rewards)
+    _, agent = await _trial(
+        session,
+        run,
+        tasks[2],
+        model="model-c",
+        reward=None,
+        finished_at=FINISHED + timedelta(minutes=5),
+    )
+    agent.harbor_payload = {**agent.harbor_payload, ATTEMPT_OUTCOME_KEY: "failed"}
+    await session.flush()
+    await drain_score_queue(session)
+    owner = groups.ModelGroupOwner(
+        benchmark.benchmark_id,
+        Principal(user_id=OWNER, role=Role.CONTRIBUTOR),
+        benchmark,
+    )
+    context = await groups.model_group_context(session, owner)
+    current = await groups.read_model_settings(session, context)
+    context = await groups.write_model_settings(
+        session,
+        context,
+        LeaderboardModelSettingsWrite(
+            version=current.version,
+            task_ids=[t.task_id for t in tasks],
+            groups=[
+                LeaderboardModelGroupDefinition(
+                    group_id=uuid4(),
+                    name=name,
+                    model_name=name,
+                    model_provider="openai",
+                    reasoning_effort="high",
+                    task_version_from=1,
+                    task_version_to=1,
+                    harness_versions={"codex": ["1.0.0"]},
+                )
+                for name in ("model-a", "model-b", "model-c")
+            ],
+        ),
+    )
+    await drain_score_queue(session)
+    stored = await stored_setup(session, context.row)
+    board = await analyze_parts.read_document(session, stored.board_id)
+    failed_only = f"{tasks[2].org}/{tasks[2].name}"
+    by_key = {}
+    for r in board["task_field"]:
+        by_key.setdefault(r["key"], {})[r["task"]] = r["n"]
+    assert failed_only not in by_key["reward"] and len(by_key["reward"]) == 2
+    assert by_key["agent_failure"][failed_only] == 3
 
 
 async def _granted(session, contexts, principal):
@@ -501,3 +563,140 @@ async def test_stored_model_flags_follow_the_queue_and_the_mark(
     await session.flush()
     stored = await stored_setup(session, context.row)
     assert (stored.scores_updating, stored.scores_stale) == (True, False)
+
+
+async def _board_reads(client, path, settings_id, user):
+    """The board and status reads a model setup's Analyze page makes, as `user`."""
+    params = {"settings_id": str(settings_id)}
+    return [
+        await client.get(f"{path}{suffix}", params=params, headers=as_user(user))
+        for suffix in ("/analyze", "/analyze/status")
+    ]
+
+
+async def test_a_benchmark_setup_board_reads_under_its_leaderboard_rule(
+    client, session, users
+):
+    """The benchmark's readers read the setup's stored board and status; a stranger and
+    a setup another owner saved are refused as a missing board is."""
+    _, context = await _setup(session, "benchmark", evidence=True)
+    _, public = await _setup(session, "public")
+    benchmark_id = context.row.custom_benchmark_id
+    session.add(
+        CustomBenchmarkShare(
+            benchmark_id=benchmark_id,
+            user_id="dev-lab",
+            can_edit=False,
+            granted_by=OWNER,
+        )
+    )
+    await session.flush()
+    stored = await stored_setup(session, context.row)
+    path = f"/custom-benchmarks/{benchmark_id}"
+    for user in (OWNER, "dev-lab"):
+        board, status = await _board_reads(client, path, context.row.id, user)
+        assert board.status_code == status.status_code == 200, board.text
+        assert board.json()["board_id"] == status.json()["board_id"]
+        assert status.json()["board_id"] == str(stored.board_id)
+    for user, settings_id in ((STRANGER, context.row.id), (OWNER, public.row.id)):
+        reads = await _board_reads(client, path, settings_id, user)
+        assert [r.status_code for r in reads] == [404, 404]
+
+
+async def test_a_public_dataset_setup_board_reads_for_anyone(client, session, users):
+    """A public dataset setup's board reads for any signed-in reader, as its
+    leaderboard does, and carries no judge pairing."""
+    _, public = await _setup(session, "public")
+    stored = await stored_setup(session, public.row)
+    board, status = await _board_reads(
+        client, f"/datasets/{public.row.dataset_id}", public.row.id, STRANGER
+    )
+    assert board.status_code == status.status_code == 200, board.text
+    assert status.json()["board_id"] == str(stored.board_id)
+    assert status.json()["judge_board_id"] is None
+
+
+async def test_a_personal_dataset_setup_board_reads_for_its_creator_alone(
+    client, session, users
+):
+    """A personal dataset setup's board reads only for the reader who saved it."""
+    creator, personal = await _setup(session, "custom")
+    reads = await _board_reads(
+        client, f"/datasets/{personal.row.dataset_id}", personal.row.id, OWNER
+    )
+    assert [r.status_code for r in reads] == [404, 404]
+    mine = await read_dataset_stats(
+        session,
+        Principal(user_id=creator.user_id, role=creator.role),
+        personal.row.dataset_id,
+        None,
+        None,
+        personal.row.id,
+    )
+    stored = await stored_setup(session, personal.row)
+    assert mine["board_id"] == str(stored.board_id)
+
+
+async def test_an_analyze_read_names_exactly_one_board_source(client, session, users):
+    """A read names a group or a model setup, never both and never neither."""
+    _, context = await _setup(session, "benchmark")
+    path = f"/custom-benchmarks/{context.row.custom_benchmark_id}/analyze"
+    both = {"group_id": str(uuid4()), "settings_id": str(context.row.id)}
+    for params in (both, {}):
+        response = await client.get(path, params=params, headers=as_user(OWNER))
+        assert response.status_code == 422, response.text
+
+
+async def test_a_model_board_compares_every_group_with_attempts_on_shared_tasks(
+    session, users
+):
+    """Model groups that each miss tasks still get the omnibus test and the task and
+    metric fields, over the tasks every group with attempts ran; one without is out."""
+    rewards = {**THREE, "model-c": (0.9, 0.1, None)}
+    benchmark, tasks, _ = await _scored(session, rewards)
+    owner = groups.ModelGroupOwner(
+        benchmark.benchmark_id,
+        Principal(user_id=OWNER, role=Role.CONTRIBUTOR),
+        benchmark,
+    )
+    context = await groups.model_group_context(session, owner)
+    current = await groups.read_model_settings(session, context)
+    window = {
+        "model_provider": "openai",
+        "reasoning_effort": "high",
+        "task_version_from": 1,
+        "task_version_to": 1,
+        "harness_versions": {"codex": ["1.0.0"]},
+    }
+    context = await groups.write_model_settings(
+        session,
+        context,
+        LeaderboardModelSettingsWrite(
+            version=current.version,
+            task_ids=[t.task_id for t in tasks],
+            groups=[
+                LeaderboardModelGroupDefinition(
+                    group_id=uuid4(), name=name, model_name=name, **window
+                )
+                for name in ("model-a", "model-b", "model-c", "model-z")
+            ],
+        ),
+    )
+    await drain_score_queue(session)
+    stored = await stored_setup(session, context.row)
+    board = await analyze_parts.read_document(session, stored.board_id)
+    compared = {c["name"]: c["compared"] for c in board["configurations"]}
+    assert compared == {
+        "model-a": True,
+        "model-b": True,
+        "model-c": True,
+        "model-z": False,
+    }
+    omnibus = board["stats"]["omnibus"]
+    assert omnibus is not None
+    assert (omnibus["configs"], omnibus["tasks"]) == (3, 2)
+    reward_tasks = {r["task"] for r in board["task_field"] if r["key"] == "reward"}
+    assert len(reward_tasks) == 2
+    assert all(r["n"] == 3 for r in board["task_field"] if r["key"] == "reward")
+    [field] = [r for r in board["metric_field"] if r["key"] == "reward"]
+    assert field["n"] == 3

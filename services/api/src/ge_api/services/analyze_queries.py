@@ -137,10 +137,19 @@ SELECT config, outcome_class, coalesce(fclass, '') AS fclass, no_answer,
 """
 )
 
-#: Task × metric across the compared configurations on their shared tasks: quartiles
-#: and range.
+#: Each measure's tasks every compared configuration recorded it on, which its field
+#: reads beside the shared tasks, so a task some of them only failed keeps the failures.
+RECORDED = """
+, recorded AS (
+  SELECT task, key FROM cells WHERE config = ANY(CAST(:compared AS text[]))
+   GROUP BY task, key
+  HAVING count(DISTINCT config) = cardinality(CAST(:compared AS text[])))"""
+
+#: Task × metric across the compared configurations on their shared tasks and on each
+#: measure's `RECORDED` tasks: quartiles and range.
 TASK_FIELD = (
     BASE
+    + RECORDED
     + """
 SELECT task, key, count(*) AS n, avg(mean) AS mean, stddev_samp(mean) AS sd,
        min(mean) AS lo,
@@ -148,7 +157,7 @@ SELECT task, key, count(*) AS n, avg(mean) AS mean, stddev_samp(mean) AS sd,
        percentile_cont(0.5) WITHIN GROUP (ORDER BY mean) AS median,
        percentile_cont(0.75) WITHIN GROUP (ORDER BY mean) AS q3, max(mean) AS hi
   FROM cells WHERE config = ANY(CAST(:compared AS text[]))
-   AND task = ANY(CAST(:shared AS text[]))
+   AND (task = ANY(CAST(:shared AS text[])) OR (task, key) IN (SELECT * FROM recorded))
  GROUP BY task, key ORDER BY key, task
 """
 )
@@ -198,10 +207,11 @@ SELECT p.*, p.cost / nullif(p.reward / 0.1, 0) AS cost_per_tenth,
 """
 )
 
-#: Metric across the compared configurations' values on their shared tasks: quartiles
-#: and range.
+#: Metric across the compared configurations' values on their shared tasks and each
+#: measure's `RECORDED` tasks: quartiles and range.
 METRIC_FIELD = (
     BASE
+    + RECORDED
     + """
 , cm AS (
   SELECT config, key,
@@ -209,7 +219,9 @@ METRIC_FIELD = (
               THEN percentile_cont(0.5) WITHIN GROUP (ORDER BY mean)
               ELSE avg(mean) END AS mean FROM cells
    WHERE config = ANY(CAST(:compared AS text[]))
-     AND task = ANY(CAST(:shared AS text[])) GROUP BY config, key)
+     AND (task = ANY(CAST(:shared AS text[]))
+          OR (task, key) IN (SELECT * FROM recorded))
+   GROUP BY config, key)
 SELECT key, count(*) AS n, min(mean) AS lo,
        percentile_cont(0.25) WITHIN GROUP (ORDER BY mean) AS q1,
        percentile_cont(0.5) WITHIN GROUP (ORDER BY mean) AS median,

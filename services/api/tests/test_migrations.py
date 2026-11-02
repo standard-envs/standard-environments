@@ -6150,3 +6150,136 @@ def test_review_version_rekey_keeps_saved_rounds_numbered_per_task(
                 ).all()
             ) == sorted([(ids["second"], 1), (ids["first"], 2)])
         engine.dispose()
+
+
+def test_standard_boards_comparing_an_incomplete_run_group_are_marked(
+    database_url: str,
+) -> None:
+    """A Standard board whose compared set holds an incomplete run group gets a data
+    mark, as `RECORDED` changes its fields; one comparing complete ones does not."""
+    with temporary_migrated_database(database_url, purpose="recorded-marks") as url:
+        config = _alembic_config(url)
+        command.downgrade(config, "b8c2d4e6f1a3")
+        engine = sa.create_engine(url.replace("+asyncpg", "+psycopg"))
+        benchmark, boards = uuid4(), {}
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text("INSERT INTO users (user_id, role) VALUES ('o', 'contributor')")
+            )
+            connection.execute(
+                sa.text(
+                    "INSERT INTO custom_benchmarks (benchmark_id, owner_id, name, "
+                    "domain_keys, capability_keys, taxonomy_version) VALUES (:b, "
+                    "'o', 'bench', '{software_computing}', "
+                    "'{coding_software_maintenance}', 'v1')"
+                ),
+                {"b": benchmark},
+            )
+            for name, partial in (("sampled", True), ("complete", False)):
+                boards[name] = connection.execute(
+                    sa.text(
+                        "INSERT INTO analyze_group_stats (benchmark_id, group_id, "
+                        "partition_id, trial_ids, run_group_ids) VALUES (:b, :g, '', "
+                        "'{}', '{}') RETURNING board_id"
+                    ),
+                    {"b": benchmark, "g": uuid4()},
+                ).scalar()
+                document = {
+                    "configurations": [
+                        {"key": key, "complete": not (partial and key == "a")}
+                        for key in ("a", "b", "c")
+                    ],
+                    "compared": {"configs": ["a", "b", "c"], "tasks": 3},
+                }
+                connection.execute(
+                    sa.text(
+                        "INSERT INTO analyze_board_parts (board_id, part, digest, "
+                        "value) VALUES (:board, '[\"board\"]', 'd', "
+                        "CAST(:doc AS jsonb))"
+                    ),
+                    {"board": boards[name], "doc": json.dumps(document)},
+                )
+        engine.dispose()
+        command.upgrade(config, "head")
+        engine = sa.create_engine(url.replace("+asyncpg", "+psycopg"))
+        with engine.connect() as connection:
+            marks = dict(
+                connection.execute(
+                    sa.text(
+                        "SELECT board_id, value ->> 'why' FROM analyze_board_parts "
+                        "WHERE part = '[\"stale\"]'"
+                    )
+                ).all()
+            )
+        engine.dispose()
+        assert marks == {boards["sampled"]: "data"}
+
+
+def test_model_setup_boards_stored_before_the_compared_cohort_are_marked(
+    database_url: str,
+) -> None:
+    """A built model setup stored before boards compared every group with attempts is
+    dirtied and its board marked, so it rebuilds; a definition mark stays one."""
+    with temporary_migrated_database(database_url, purpose="model-cohort") as url:
+        config = _alembic_config(url)
+        command.downgrade(config, "b8c2d4e6f1a3")
+        engine = sa.create_engine(url.replace("+asyncpg", "+psycopg"))
+        boards = {}
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text("INSERT INTO users (user_id, role) VALUES ('o', 'contributor')")
+            )
+            for name in ("plain", "redefined"):
+                benchmark = uuid4()
+                connection.execute(
+                    sa.text(
+                        "INSERT INTO custom_benchmarks (benchmark_id, owner_id, name, "
+                        "domain_keys, capability_keys, taxonomy_version) VALUES (:b, "
+                        "'o', :name, '{software_computing}', "
+                        "'{coding_software_maintenance}', 'v1')"
+                    ),
+                    {"b": benchmark, "name": name},
+                )
+                settings = connection.execute(
+                    sa.text(
+                        "INSERT INTO leaderboard_model_settings (custom_benchmark_id, "
+                        "kind, definition, dirty) VALUES (:b, 'benchmark', '{}', "
+                        "false) RETURNING id"
+                    ),
+                    {"b": benchmark},
+                ).scalar()
+                boards[name] = connection.execute(
+                    sa.text(
+                        "INSERT INTO analyze_model_stats (settings_id, benchmark_id, "
+                        "trial_ids, run_group_ids) VALUES (:s, :b, '{}', '{}') "
+                        "RETURNING board_id"
+                    ),
+                    {"s": settings, "b": benchmark},
+                ).scalar()
+            connection.execute(
+                sa.text(
+                    "INSERT INTO analyze_board_parts (board_id, part, digest, value) "
+                    "VALUES (:board, '[\"stale\"]', 'then', "
+                    '\'{"why": "definition"}\')'
+                ),
+                {"board": boards["redefined"]},
+            )
+        engine.dispose()
+        command.upgrade(config, "head")
+        engine = sa.create_engine(url.replace("+asyncpg", "+psycopg"))
+        with engine.connect() as connection:
+            marks = dict(
+                connection.execute(
+                    sa.text(
+                        "SELECT board_id, value ->> 'why' FROM analyze_board_parts "
+                        "WHERE part = '[\"stale\"]'"
+                    )
+                ).all()
+            )
+            # The owner rebuild stores only dirty setups, as `mark_setups` leaves them.
+            dirty = connection.execute(
+                sa.text("SELECT bool_and(dirty) FROM leaderboard_model_settings")
+            ).scalar()
+        engine.dispose()
+        assert marks == {boards["plain"]: "data", boards["redefined"]: "definition"}
+        assert dirty is True

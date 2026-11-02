@@ -4,7 +4,7 @@ import {
   curveLine, curves, frontierScatter, headToHead, judgeCases, judgeDumbbell, lengthBias, linesByTask, logScale, metricRows, outcomes,
   pairName, rankChart, ranked, REBUILDING, rerun, roundTotals, scopeIds, spread, stacked, taskCorr, taskDifficulty, taskGrid, taskQuality, type Built, type View,
 } from "./board-charts";
-import { bad, DIRECTION, fmt, fp, meta, pIs, signed, whatWhy } from "./board-model";
+import { bad, DIRECTION, fmt, fp, meta, pIs, setName, signed, whatWhy } from "./board-model";
 
 /** A card's own settings: rows shown, chosen metric, and the board's pass line. */
 export interface CardState { scope: string; metric: string; tau: string }
@@ -35,9 +35,10 @@ const partial = (v: View, k: string, ids: readonly string[]) => v.m.tasks.some((
 /** Where a frontier is judged, when the compared set is not every task: the drawn points are each run group's own means. */
 const frontierBasis = (v: View) => (v.m.compared.length >= 3 && !v.m.compared.every((id) => v.m.cfg[id].complete)
   ? `, judged on the ${v.m.shared ?? "shared"} tasks the compared run groups share; each point is its run group's mean over every task it ran` : "");
-/** The set the field statistics compare, as a caption opens it; nothing below three run groups. */
-const overSet = (v: View) => (v.m.compared.length < 3 ? "" : `Over ${v.m.compared.length} run groups on ${v.m.shared ?? "their"} shared tasks${
-  v.m.compared.every((id) => v.m.cfg[id].complete) ? "" : ", those covering the most tasks, as fewer than three ran every task"}. `);
+/** The set the field statistics compare, as a caption opens it; nothing below three run groups. A model
+    board compares every group with attempts, so it never adds Standard's "those covering the most tasks". */
+const overSet = (v: View) => (v.m.compared.length < 3 ? "" : `Over ${v.m.compared.length} ${setName(v.m, "run groups")} on ${v.m.shared ?? "their"} shared tasks${
+  v.m.d.group.kind === "model" || v.m.compared.every((id) => v.m.cfg[id].complete) ? "" : ", those covering the most tasks, as fewer than three ran every task"}. `);
 /** A ranking's note for a measure with no better direction: its order is by size alone. */
 const bySize = (v: View, k: string) => (meta(v.m, k).direction === "neutral" ? " Neither direction is better, so the order is by size alone." : "");
 
@@ -277,7 +278,7 @@ export const CARDS: Card[] = [
   { sector: "tasks", id: "k-diff", info: "difficulty", title: "Difficulty against discrimination",
     sub: (v) => `${overSet(v)}Each task's discrimination across the compared run groups against its Rasch difficulty, fit on every run group.`, why: ["Scatter.", "Good tasks sit in the upper middle; the corners need fixing."], build: (v) => taskDifficulty(v) },
   { sector: "tasks", id: "k-corr", wide: true, info: "task_corr", title: "Task correlation",
-    sub: (v) => `${overSet(v)}Correlation of task scores across these run groups. Pairs at 0.9 or above behave like duplicates.`,
+    sub: (v) => `${overSet(v)}Correlation of task scores across these ${setName(v.m, "run groups")}. Pairs at 0.9 or above behave like duplicates.`,
     why: ["Correlation heatmap.", "Duplicate tasks count the same signal twice."], build: (v) => taskCorr(v) },
 ];
 
@@ -323,7 +324,7 @@ function verdict(v: View, o: NonNullable<View["m"]["d"]["stats"]["omnibus"]>) {
 /** The omnibus tests across the compared run groups, or why they cannot run. */
 function Omnibus({ v }: { v: View }) {
   const o = v.m.d.stats.omnibus;
-  if (!o) return <p className="text-sm text-muted">Needs three or more run groups sharing two or more tasks.</p>;
+  if (!o) return <p className="text-sm text-muted">Needs three or more {setName(v.m, "run groups")} sharing two or more tasks.</p>;
   return <div className="space-y-3">
     <p className="text-sm">{verdict(v, o)}</p>
     <div className="grid gap-2 sm:grid-cols-2">
