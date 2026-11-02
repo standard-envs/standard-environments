@@ -16,18 +16,23 @@ const STYLE = `ins.${MARK}{background:#aceebb!important;color:#1f2328!important;
 /** A revised document with its changes marked, and how many words each side changed. */
 export type MarkedRedline = { html: string; added: number; removed: number };
 
-/** One block element's visible text: its text nodes and its words, each word with its node. */
-type Block = { element: Element; nodes: Text[]; words: { word: string; node: Text }[] };
+/** One block element's visible text: its text nodes, its words (each with its node), and
+ * whether it is the first text of its element, which other blocks may interrupt. */
+type Block = { element: Element; leading: boolean; nodes: Text[]; words: { word: string; node: Text }[] };
 
 /** Group the text a reader sees as page copy by block element, in document order. */
 function textBlocks(page: Document): Block[] {
   const walker = page.createTreeWalker(page.body, NodeFilter.SHOW_TEXT);
   const blocks: Block[] = [];
+  const seen = new Set<Element>();
   for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
     const parent = node.parentElement;
     if (!node.nodeValue?.trim() || !parent || HIDDEN.has(parent.tagName) || parent.closest("svg")) continue;
     const element = parent.closest(BLOCKS) ?? page.body;
-    if (blocks.at(-1)?.element !== element) blocks.push({ element, nodes: [], words: [] });
+    if (blocks.at(-1)?.element !== element) {
+      blocks.push({ element, leading: !seen.has(element), nodes: [], words: [] });
+      seen.add(element);
+    }
     const block = blocks.at(-1)!;
     block.nodes.push(node);
     for (const word of tokens(node.nodeValue)) if (word.trim()) block.words.push({ word, node });
@@ -124,9 +129,15 @@ export function markRedline(original: string, revised: string): MarkedRedline | 
   function placeRemoved(block: Block, anchor: Block | undefined) {
     counts.removed += block.words.length;
     const removed = mark("del", said(block), true);
-    if (!anchor) after.body.append(removed);
-    else if (anchor.element === after.body || CONTAINED.has(anchor.element.tagName)) anchor.nodes[0].before(removed);
-    else anchor.element.before(removed);
+    if (!anchor) { after.body.append(removed); return; }
+    if (anchor.leading && anchor.element !== after.body && !CONTAINED.has(anchor.element.tagName)) {
+      anchor.element.before(removed);
+      return;
+    }
+    // Text later in its container: stand before that text's own child of it, not the whole container.
+    let top: Node = anchor.nodes[0];
+    while (top.parentNode && top.parentNode !== anchor.element) top = top.parentNode;
+    (top as ChildNode).before(removed);
   }
 
   let deleted: Block[] = [], inserted: Block[] = [];

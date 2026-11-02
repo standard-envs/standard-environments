@@ -92,6 +92,16 @@ it("places a removed heading on its own line before the next block, not inside i
   expect(removed.nextElementSibling!.tagName).toBe("P");
 });
 
+it("places a removed block where it stood when the next text sits directly in a container", () => {
+  const result = markRedline(frozen("<div>Lead<p>Keep</p><p>Old</p>Tail</div>"), frozen("<div>Lead<p>Keep</p>Tail</div>"))!;
+  const removed = parsed(result.html).querySelector("del.ge-redline-block")!;
+
+  expect(removed.textContent).toBe("Old");
+  expect(removed.parentElement!.tagName).toBe("DIV");
+  expect(removed.previousElementSibling!.textContent).toBe("Keep");
+  expect(removed.nextSibling!.textContent).toBe("Tail");
+});
+
 it("returns null when a document has no page text to mark", () => {
   expect(markRedline(frozen('<img alt="" src="data:image/png;base64,AA==">'), frozen("<p>Text</p>"))).toBeNull();
 });
