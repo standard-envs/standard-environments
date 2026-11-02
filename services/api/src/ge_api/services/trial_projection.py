@@ -70,6 +70,7 @@ from ge_api.services.regrade import (
 from ge_api.services.reward_rules import display_reward, reward_rows, row_of
 from ge_api.services.task_storage import TaskStorageUnreachable
 from ge_api.services.trial_policy import (
+    agent_worked,
     authoritative_trial,
     complete_grade,
     no_answer_counts,
@@ -185,7 +186,9 @@ async def load_trial_detail(
     # Detail and list summaries use the same reward selection policy.
     rule = row_of(await reward_rows(session, [trial.task_id]), trial.task_id)
     detail.reward_dimension, detail.reward = display_reward(
-        ((reward.dimension, reward.value) for reward in detail.rewards), rule
+        ((reward.dimension, reward.value) for reward in detail.rewards),
+        rule,
+        worked=agent_worked(trial.harbor_payload, trial.n_output_tokens),
     )
     detail.solved = await session.scalar(
         sa.select(TrialOutcome.solved).where(TrialOutcome.trial_id == trial.trial_id)

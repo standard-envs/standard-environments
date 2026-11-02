@@ -21,7 +21,11 @@ from ge_api.schemas import JudgeSelectorsRead
 from ge_api.services.jobs import judge_selectors_for_jobs, regrade_root_trial
 from ge_api.services.reward_rules import display_reward, reward_rows, row_of
 from ge_api.services.run_visibility import job_visible_to
-from ge_api.services.trial_policy import authoritative_trial, complete_grade
+from ge_api.services.trial_policy import (
+    agent_worked,
+    authoritative_trial,
+    complete_grade,
+)
 from ge_api.services.visibility import trial_visible_to
 from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
@@ -124,6 +128,7 @@ async def trial_gradings(
         dimension, value = display_reward(
             ((reward.dimension, reward.value) for reward in rewards[graded.trial_id]),
             row_of(rules, graded.task_id),
+            worked=agent_worked(graded.harbor_payload, graded.n_output_tokens),
         )
         gradings.append(
             TrialGrading(
