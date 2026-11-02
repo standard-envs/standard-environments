@@ -6,7 +6,9 @@ from dataclasses import dataclass
 from datetime import timedelta
 
 from temporalio import workflow
-from temporalio.common import RetryPolicy
+
+with workflow.unsafe.imports_passed_through():
+    from ge_worker.workflows.retry import ONE_ATTEMPT
 
 
 @dataclass(frozen=True)
@@ -25,7 +27,7 @@ class HousekeepingWorkflow:
             request.method,
             start_to_close_timeout=timedelta(minutes=30),
             heartbeat_timeout=timedelta(seconds=request.heartbeat_seconds),
-            retry_policy=RetryPolicy(maximum_attempts=1),
+            retry_policy=ONE_ATTEMPT,
         )
 
 

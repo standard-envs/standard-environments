@@ -1,0 +1,76 @@
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/analyze-survives-deploy"
+  at: "2026-11-02T18:32:18Z"
+  kind: reread
+  status: pass
+  method: "Re-read the PluginRunWorkflow staging paragraph against workflows/plugin_run.py (RESTART_SAFE on plugin_run_stage, ONE_ATTEMPT on launch), workflows/retry.py (RESTART_EXEMPT), plugin_runs.PluginRunActivities.stage (_refusal) and test_workflow_restart_policy.py; the orchestrator's caps against services/orchestrator dataset_workflow.py, image_workflow.py and runner_image_workflow.py. The rest of the note was not re-read."
+  details: "Staging has no attempt cap; refusals fail on the first attempt; capped policies live in retry.py with reasons; the orchestrator keeps its own caps."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/analyze-survives-deploy"
+  at: "2026-11-02T18:32:19Z"
+  kind: reread
+  status: pass
+  method: "Re-read the added staging sentence in 'In-app plugin runs' against workflows/plugin_run.py and plugin_runs.stage; the rest of the section was not re-read."
+  details: "Staging retries through restarts with no attempt cap; a refusal fails at once."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/analyze-survives-deploy"
+  at: "2026-11-02T18:32:20Z"
+  kind: reread
+  status: pass
+  method: "Re-read the new release paragraph against infra/main-vm/compose.yaml (stop_grace_period on worker, score-worker, finish-worker), services/worker settings.activity_heartbeat_seconds (120) and main.py graceful_shutdown_timeout; test_the_temporal_workers_get_the_grace_they_ask_for failed before and passes after. The rest of the runbook was not re-read."
+  details: "Release paragraph: the three Temporal worker containers get a 150 s stop grace."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/analyze-survives-deploy"
+  at: "2026-11-02T18:32:21Z"
+  kind: reread
+  status: pass
+  method: "Re-read the SIGTERM sentence against compose.yaml and main.py's grace; the rest of the runbook was not re-read."
+  details: "The SIGTERM sentence names the main VM's 150 s stop grace."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/analyze-survives-deploy"
+  at: "2026-11-02T18:32:22Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check through temporal-orchestration.md. Searched it for PluginRun, plugin_run, restart, retry and attempt: its only retry mention is Batch job retry gaps, which this change does not touch. Not re-read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/analyze-survives-deploy"
+  at: "2026-11-02T20:04:01Z"
+  kind: reread
+  status: pass
+  method: "Read the plugin-run staging paragraph against retry.RESTART_SAFE and the stage activity options in workflows/plugin_run.py, plugin_runs.stage's refusal typing, and run_file_pages/_stored_listing in trial_artifacts.py with its caller _whole_listing in plugin_inputs.py. Did not re-read the rest of the note."
+  details: "The staging paragraph no longer says three attempts: a cut stage retries with no attempt cap and a refusal fails at once; a stored tree's listing reads its manifest once per resolve (timings from bench_scaling.out)."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/analyze-survives-deploy"
+  at: "2026-11-02T20:04:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because plugin_inputs.py or trial_artifacts.py changed (a stored tree's directory listings now share one manifest read, run_file_pages). Searched the note for list_run_files, _manifest_run_rows, _whole_listing, run_file_pages, MAX_RUN_FILES, listing and directory page: no passage describes how a listing walk reads a stored manifest. Did not read the note in full."
+  details: "No change: the note states nothing about the listing walk."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/analyze-survives-deploy"
+  at: "2026-11-02T20:04:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because plugin_inputs.py or trial_artifacts.py changed (a stored tree's directory listings now share one manifest read, run_file_pages). Searched the note for list_run_files, _manifest_run_rows, _whole_listing, run_file_pages, MAX_RUN_FILES, listing and directory page: no passage describes how a listing walk reads a stored manifest. Did not read the note in full."
+  details: "No change: the note states nothing about the listing walk."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/analyze-survives-deploy"
+  at: "2026-11-02T20:04:03Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because plugin_inputs.py or trial_artifacts.py changed (a stored tree's directory listings now share one manifest read, run_file_pages). Searched the note for list_run_files, _manifest_run_rows, _whole_listing, run_file_pages, MAX_RUN_FILES, listing and directory page: no passage describes how a listing walk reads a stored manifest. Did not read the note in full."
+  details: "No change: the note states nothing about the listing walk."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/analyze-survives-deploy"
+  at: "2026-11-02T20:04:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because plugin_inputs.py or trial_artifacts.py changed (a stored tree's directory listings now share one manifest read, run_file_pages). Searched the note for list_run_files, _manifest_run_rows, _whole_listing, run_file_pages, MAX_RUN_FILES, listing and directory page: no passage describes how a listing walk reads a stored manifest. Did not read the note in full."
+  details: "No change: the note states nothing about the listing walk."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/analyze-survives-deploy"
+  at: "2026-11-02T20:17:21Z"
+  kind: reread
+  status: pass
+  method: "Read the SIGTERM paragraph against main.drain and its call in the worker's stop path, temporalio Worker.shutdown (safe to repeat), and the stop_grace_period lines in infra/main-vm/compose.yaml. Did not re-read the rest of the note."
+  details: "Review fix: a process serving several queues drains them together (main.drain), so each drain fits the one 150 s stop grace."

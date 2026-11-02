@@ -10,12 +10,14 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
-from uuid import UUID
+from unittest.mock import AsyncMock, MagicMock
+from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
+from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import async_sessionmaker
+from temporalio.exceptions import ApplicationError
 from test_cli_model_listing import SALT, _access_expiry, _codex_auth
 
 from ge_api.analysis_targets import AnalysisStatus, AnalysisTarget, PluginLaunch
@@ -51,10 +53,12 @@ from ge_core.plugin_exec import (
 )
 from ge_core.ports.runner import RunStatus
 from ge_core.run_plugins import plugin
+from ge_core.storage_stream import CorruptObject
 from ge_worker.plugin_runs import (
     Launched,
     PluginRunActivities,
     PluginRunDeps,
+    PluginRunUnavailable,
     Seen,
 )
 
@@ -1045,8 +1049,12 @@ async def test_staging_obeys_the_launch_rules_before_it_reads_the_target(
         _deps(sessions, store, tmp_path, FakeJobs(), FakeSecrets())
     )
 
-    with pytest.raises(PluginRunUnavailable):
+    with pytest.raises(ApplicationError) as refused:
         await activities.stage(str(analysis_id))
+    assert (refused.value.type, refused.value.non_retryable) == (
+        PluginRunUnavailable.__name__,
+        True,
+    )
 
 
 async def test_staging_holds_no_transaction_while_it_reads_and_uploads(
@@ -1435,7 +1443,7 @@ async def test_comparison_stage_checks_actual_source_states(
         _deps(sessions, store, tmp_path, FakeJobs(), FakeSecrets())
     )
     if source_status in ("failed", "cancelled"):
-        with pytest.raises(plugin_runs.PluginRunUnavailable, match="retry that source"):
+        with pytest.raises(ApplicationError, match="retry that source"):
             await activities.stage(str(analysis_id))
     else:
         assert await activities.stage(str(analysis_id)) == (
@@ -1576,6 +1584,50 @@ async def test_round_staging_keeps_private_previous_recommendations_private(
     deps = _deps(lambda: session, store, tmp_path, FakeJobs(), FakeSecrets())
     assert await PluginRunActivities(deps).stage(str(uuid4())) == "cas:skill"
     assert row.public_inputs is False
+
+
+@pytest.mark.parametrize(
+    ("error", "refused"),
+    [
+        (lambda: PluginRunUnavailable("the plugin's credential is not usable"), True),
+        (
+            lambda: ValueError("comparison inputs exceed 32 MiB; select fewer reports"),
+            True,
+        ),
+        (lambda: HTTPException(status_code=403, detail="trial is not readable"), True),
+        (lambda: HTTPException(status_code=503, detail="storage unavailable"), False),
+        (lambda: ConnectionError("connection reset by peer"), False),
+        (lambda: CorruptObject("object ended early for sha256:ab"), False),
+    ],
+    ids=[
+        "refusal",
+        "bad-input",
+        "client-error",
+        "server-error",
+        "connection",
+        "short-read",
+    ],
+)
+async def test_a_stage_refusal_is_not_retried_and_a_fault_is(
+    monkeypatch, store, tmp_path, error, refused
+) -> None:
+    """A refusal fails the run on its first attempt with its own message; a database,
+    storage or 5xx fault stays retryable, so a restart or an outage never ends it."""
+    raised = error()
+    monkeypatch.setattr(
+        PluginRunActivities, "_stage", AsyncMock(side_effect=raised), raising=True
+    )
+    deps = _deps(lambda: MagicMock(), store, tmp_path, FakeJobs(), FakeSecrets())
+
+    with pytest.raises(ApplicationError if refused else type(raised)) as caught:
+        await PluginRunActivities(deps).stage(str(uuid4()))
+
+    if refused:
+        assert caught.value.message == str(raised)
+        assert caught.value.type == type(raised).__name__
+        assert caught.value.non_retryable
+    else:
+        assert caught.value is raised
 
 
 async def test_claude_subscription_launch_skips_unsupported_refresh(

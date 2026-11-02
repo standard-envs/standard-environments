@@ -526,7 +526,10 @@ stages, `acquiring_capacity` and `booting`, replacing the old single
 
 - A dead worker's step moves to another process after its heartbeat timeout
   (`GE_WORKER_ACTIVITY_HEARTBEAT_SECONDS`, default 120). SIGTERM stops polling
-  and gives a step in flight one heartbeat timeout to finish; Harbor children and
+  and gives a step in flight one heartbeat timeout to finish (on the main VM, the three
+  Temporal worker containers get `stop_grace_period: 150s` so Docker waits that long, and a
+  process serving several queues drains them together, `main.drain`, while a display
+  preparation still running finishes, `main.wind_down`); Harbor children and
   Batch VMs keep running, and the next worker's workflow
   adopts them. A launch interrupted before its handle is recorded goes through
   `job_recover_launch`: it adopts the runner's recorded handle (for a remote
@@ -1103,8 +1106,11 @@ and replacement still prevent publishing. This requires the launch result
 (secret version/source reference); the retained record stores no secret metadata. A slow staging (a whole round's
 files) shows as a long `plugin_run_stage` activity, not a lane stall. Input reads
 and uploads, including the surrounding database transactions, heartbeat with a
-one-minute timeout. Each attempt has a one-hour deadline; three attempts plus retry
-delays can exceed one hour overall. Previously scheduled activities keep their old timeout.
+one-minute timeout. Each attempt has a one-hour deadline; an attempt cut by a restart or a
+fault retries with no attempt cap (`RESTART_SAFE`, 2026-11-02), and a refusal fails the run at
+once. A stored tree's listing reads its manifest once per resolve (`run_file_pages`), not once
+per directory: run group 7036925a's 42,000-file trees list in about 4 s instead of over 30
+minutes. Previously scheduled activities keep their old timeout.
 Without
 `GE_WORKER_PLUGIN_RUN_PROJECT` and `GE_WORKER_PLUGIN_RUN_SERVICE_ACCOUNT`, each run fails at
 launch saying the deployment has no plugin run job; on the main VM both come from Terraform

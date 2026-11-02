@@ -56,9 +56,9 @@ from ge_api.services.job_logs import lane_output_storage_for, live_relay_store_f
 from ge_api.services.run_outputs import LaneOutputStorage, LiveRelayStore
 from ge_api.services.trial_artifacts import (
     ResolvedTrialArtifacts,
-    list_run_files,
     open_run_file_download,
     resolve_trial_artifacts,
+    run_file_pages,
     stored_run_file,
 )
 from ge_api.services.trial_projection import load_trial_detail
@@ -426,7 +426,8 @@ async def _stage_trial(
 def _whole_listing(resolved: ResolvedTrialArtifacts) -> dict[str, Any]:
     """The run folder's every file in one listing, walked by directory when the
     one-call listing is cut, as `ra_fetch.list_files` would walk it. Blocking."""
-    whole = list_run_files(resolved)
+    listing = run_file_pages(resolved)
+    whole = listing(None)
     if not whole.truncated:
         return {"files": whole.files, "truncated": False, "directories": []}
     files: list[Any] = []
@@ -434,7 +435,7 @@ def _whole_listing(resolved: ResolvedTrialArtifacts) -> dict[str, Any]:
     queue = [""]
     while queue:
         # "" is the root directory, as the route reads `directory=`; None, the cut list.
-        page = list_run_files(resolved, queue.pop())
+        page = listing(queue.pop())
         files += page.files
         queue += page.directories
         cut = cut or page.truncated

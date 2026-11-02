@@ -403,6 +403,40 @@ async def test_a_cut_listing_is_walked_by_directory_into_every_file(
     assert {e.path for e in walked} == {e.path for e in whole}
 
 
+async def test_a_walked_stored_listing_reads_its_manifest_once(
+    session, users, tmp_path: Path, api_app, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Walking a cut listing reads the stored manifest once, not once per directory:
+    each read scrubs every path in the tree, so a walk of D directories cost D reads."""
+    from test_trial_artifacts_api import RUNNER
+
+    from ge_api.services import trial_artifacts
+
+    _trial, job, lane_outputs = await _batch_trial(
+        session, tmp_path, submitted_by=RUNNER
+    )
+    monkeypatch.setattr(trial_artifacts, "MAX_RUN_FILES", 2)
+    reads: list[object] = []
+    manifest_rows = trial_artifacts._manifest_run_rows
+
+    def counted(resolved):
+        """`_manifest_run_rows`, counting each read."""
+        reads.append(resolved)
+        return manifest_rows(resolved)
+
+    monkeypatch.setattr(trial_artifacts, "_manifest_run_rows", counted)
+
+    await record_inputs(
+        session,
+        _reads(api_app, lane_outputs),
+        Principal(user_id=RUNNER, role=Role.CONTRIBUTOR),
+        _jobs(job.job_id),
+        RUN_ANALYSIS,
+    )
+
+    assert len(reads) == 1
+
+
 def test_a_round_analysis_takes_the_revision_its_inputs_recorded() -> None:
     """The worker records the round as it stands when the job starts; the analysis is
     relabeled to that revision and membership, not the one seen at the click."""
@@ -450,8 +484,8 @@ def test_a_directory_page_still_cut_leaves_the_listing_marked_cut(monkeypatch) -
     }
     monkeypatch.setattr(
         plugin_inputs,
-        "list_run_files",
-        lambda resolved, directory=None: pages[directory],
+        "run_file_pages",
+        lambda resolved: pages.__getitem__,
     )
 
     listing = plugin_inputs._whole_listing(None)  # type: ignore[arg-type]

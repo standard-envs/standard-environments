@@ -11,6 +11,7 @@ from temporalio.exceptions import ActivityError
 
 with workflow.unsafe.imports_passed_through():
     from ge_worker.workflows.payloads import JobInput, JobLook, JobState, JobStep, Phase
+    from ge_worker.workflows.retry import ONE_ATTEMPT
 
 #: Idempotent steps retry through worker faults; the row decides what they do.
 _STEP_RETRY = RetryPolicy(
@@ -18,8 +19,6 @@ _STEP_RETRY = RetryPolicy(
     backoff_coefficient=2.0,
     maximum_interval=timedelta(minutes=1),
 )
-#: A launch is never retried blind: a failed attempt goes through recovery.
-_LAUNCH_RETRY = RetryPolicy(maximum_attempts=1)
 _SHORT = timedelta(minutes=10)
 #: Polls, image waits, in-process builds and a run's copies outlive any one step; every
 #: step's heartbeat, not its timeout, is what notices a dead worker.
@@ -167,7 +166,7 @@ class JobWorkflow:
                 # Only a reservation this run just saw admitted is launched;
                 # anything else is recovered, never relaunched blind.
                 try:
-                    await self._step("job_launch", step, long=True, retry=_LAUNCH_RETRY)
+                    await self._step("job_launch", step, long=True, retry=ONE_ATTEMPT)
                 except ActivityError:
                     workflow.logger.warning("launch failed; recovering %s", step.job_id)
             elif phase is Phase.LAUNCH:

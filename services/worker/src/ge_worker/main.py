@@ -16,7 +16,7 @@ import os
 import signal
 import sys
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import timedelta
 from functools import partial
 from pathlib import Path
@@ -374,12 +374,10 @@ async def serve(settings: WorkerSettings) -> None:
                         logger.warning(
                             "%s failed type=%s", label, type(finished[0]).__name__
                         )
-                outcomes = await asyncio.gather(
-                    *consumers.values(), return_exceptions=True
-                )
                 stopped.cancel()
                 failed.cancel()
                 await asyncio.gather(stopped, failed, return_exceptions=True)
+                outcomes = await wind_down(consumers.values(), workers)
             for outcome in outcomes:
                 if isinstance(outcome, Exception):
                     raise outcome
@@ -451,6 +449,23 @@ def host_queue_for(
     if "host" not in settings.serves:
         return None
     return host_task_queue(temporal, work_dir)
+
+
+async def drain(workers: Sequence[Worker]) -> None:
+    """Shut every Worker down at once, so their drains overlap inside the container's
+    one stop grace; the exit stack's later shutdown of each is then a no-op."""
+    await asyncio.gather(*(worker.shutdown() for worker in workers))
+
+
+async def wind_down(
+    consumers: Iterable[asyncio.Task[Any]], workers: Sequence[Worker]
+) -> list[Any]:
+    """Wait out the preparation consumers while every Worker drains, so a preparation
+    still running at stop cannot spend the stop grace before the drain begins."""
+    outcomes, _ = await asyncio.gather(
+        asyncio.gather(*consumers, return_exceptions=True), drain(workers)
+    )
+    return outcomes
 
 
 def served_queues(

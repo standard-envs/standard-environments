@@ -325,3 +325,25 @@ def test_worker_settings_are_in_environment_files_mounted_by_worker() -> None:
             section = match.group(1)
         if line.startswith("GE_WORKER_"):
             assert section in mounted, f"{line.split('=')[0]} is in {section}"
+
+
+def test_the_temporal_workers_get_the_grace_they_ask_for() -> None:
+    """A release's stop gives each Temporal worker the drain `main.py` asks for (its
+    heartbeat seconds) plus 30 s of shutdown; the other services keep Docker's 10 s."""
+    from ge_worker.settings import WorkerSettings
+
+    # Review (a raised GE_WORKER_ACTIVITY_HEARTBEAT_SECONDS outgrows 150 s, PR 1409): no
+    # deploy config sets it (infra/, .github/, .env), so the default is what runs.
+    asked = WorkerSettings.model_fields["activity_heartbeat_seconds"].default
+    services = _services()
+    workers = {
+        name
+        for name, service in services.items()
+        if service.get("command") == ["python", "-m", "ge_worker.main"]
+    }
+    assert workers == {"worker", "score-worker", "finish-worker"}
+    for name in workers:
+        grace = re.fullmatch(r"(\d+)s", str(services[name].get("stop_grace_period")))
+        assert grace and int(grace.group(1)) >= asked + 30, name
+    for name in set(CONTROL_PLANE_SERVICES) - workers:
+        assert "stop_grace_period" not in services[name], name
