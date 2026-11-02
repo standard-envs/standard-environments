@@ -528,8 +528,8 @@ zero: its bar shares out the parts it has, its hover reads "not recorded", and a
 chart names it (on RandomBench, environment setup for three run groups). A part measured on fewer
 tasks than the run group's other parts is a different sample, and the note names it with both
 counts (seven stored run groups time environment setup on 2 to 7 tasks and the rest on 23 to 256). A fraction under 0.01 keeps
-a third decimal and one under 0.0005 a significant digit, so a stored edit share of 0.0002 does not
-print as 0.000.
+a third decimal and one under 0.001 a significant digit, so a stored edit share of 0.0002 does not
+print as 0.000, nor one of 0.0005 as 0.001.
 A run group is named by its model and effort. Where two share that name, each gains the
 next part that tells them apart: harness, provider, harness version, full model name,
 then its key. A part every same-named run group shares is skipped, so

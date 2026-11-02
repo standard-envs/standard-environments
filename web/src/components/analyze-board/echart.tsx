@@ -55,7 +55,7 @@ export function EChart({ built, hub, configOf, labelOf, onPick, label }: {
     instance.on("click", (p) => { const key = keyOf(p as EventParams); if (key) pick.current(key); });
     // A legend click fires no click event: a run group's name picks it and keeps its line; a part's toggles as ECharts does.
     // Review finding (PR 1376, a run group labelled like a part) does not hold: labels are model and effort names, and
-    // no stored run group's model is a share part's label (production, 2026-11-01).
+    // no stored run group's model is a share or Tool mix part's label (13 models, production, 2026-11-02).
     instance.on("legendselectchanged", (p) => {
       const { name } = p as { name: string };
       const key = resolve.current(name, undefined, undefined);
