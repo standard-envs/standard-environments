@@ -36908,7 +36908,7 @@
     },
     "/custom-benchmarks/{benchmark_id}/prompts/overlays": {
       "post": {
-        "description": "Whole skill folders for both arms of a comparison, each overlay the benchmark\nowner's; the edited arm is the committed overlay when no skill file is edited.",
+        "description": "Whole skill folders for both arms of a comparison, each overlay the caller's;\nthe edited arm is the committed overlay when no skill file is edited.",
         "operationId": "postOverlays",
         "parameters": [
           {
