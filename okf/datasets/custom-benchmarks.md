@@ -871,6 +871,9 @@ A viewer the stored entries cannot answer queues for the live read with no bench
 so the same user's save, which holds the admission slot and waits on the row, can finish.
 `GET` and `PUT /custom-benchmarks/{id}/leaderboard/groups` read and replace saved
 groups; `POST /custom-benchmarks/{id}/leaderboard/groups/preview` previews filters.
+`GET` and `PUT .../leaderboard/groups/{group_id}/watch` read and turn on or off the analysis of a
+saved group's new trials when its runs finish (`okf/architectures/analyze-board.md`, "Watched
+groups"); anyone who may edit the benchmark may change it.
 A validated legacy group preview uses the same legacy scorer as an ordinary
 leaderboard read, preserving its source, task selection and version matching.
 Both preview modes retain the shared admission; they compute live.

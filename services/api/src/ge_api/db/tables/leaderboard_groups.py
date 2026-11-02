@@ -56,3 +56,20 @@ class LeaderboardGroup(Base):
     #: Names a group the platform keeps, so an admin's rename never makes a second one.
     system_key: Mapped[str | None] = mapped_column(sa.Text)
     created_at: Mapped[datetime] = created_at()
+
+
+class WatchedGroup(Base):
+    """A saved group whose new trials are analyzed when its runs finish; off without a
+    row, gone with the group, and apart from it so a toggle marks no board."""
+
+    __tablename__ = "watched_groups"
+    group_row_id: Mapped[UUID] = mapped_column(
+        sa.ForeignKey("leaderboard_groups.id", ondelete="CASCADE"), primary_key=True
+    )
+    #: Whoever turned watching on: each launch runs as them, under the launch rules.
+    watched_by: Mapped[str] = mapped_column(
+        sa.ForeignKey("users.user_id", ondelete="CASCADE")
+    )
+    #: The last set of trials launched, so a set does not launch twice in a row.
+    launched_digest: Mapped[str | None] = mapped_column(sa.Text)
+    created_at: Mapped[datetime] = created_at()

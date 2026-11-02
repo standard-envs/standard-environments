@@ -16,6 +16,7 @@ export const INFO: Record<string, [label: string | null, what: string | null, wh
   truncated_turns: [null, null, "Turns cut by an output or context limit lose work and often derail the run."],
   gateway_failed_requests: [null, null, "Provider-side failures that slow or break a run; separates flaky providers from weak agents."],
   cost_usd: [null, null, "What a run costs; read against reward to get cost per point of quality."],
+  cost_per_tenth: ["Cost per 0.1 reward", "A run group's mean cost per trial divided by its mean reward in tenths, from the stored frontier row.", "What a tenth of a point of quality costs, the figure to compare at a fixed budget."],
   input_tokens: [null, null, "Context the agent reads each turn; the main driver of price for long agentic runs."],
   uncached_input_tokens: [null, null, "Uncached input is billed at full price; it explains most cost gaps between run groups with similar totals."],
   cached_tokens: [null, null, "Cached input is billed at a fraction of the price; more caching means cheaper long runs."],
@@ -57,9 +58,9 @@ export const INFO: Record<string, [label: string | null, what: string | null, wh
   icc: ["Intraclass correlation", "Share of reward variance explained by which task it is rather than by run-to-run noise (one-way random effects).", "High ICC means scores are driven by tasks, so more tasks beat more reruns."],
   effective_attempts: ["Effective attempts per task", "k / (1 + (k − 1)·ICC): how many independent attempts the reruns are worth.", "Tells you whether another rerun adds information or just repeats it."],
   ability: ["Rasch ability", "Ability θ from a fractional-response Rasch model: P(score) = sigmoid(θ − difficulty), fitted over every run group and task, ±1.96 standard errors.", "Puts run groups on one scale that accounts for which tasks each one ran, so partial coverage compares fairly."],
-  omnibus: ["Omnibus tests", "Friedman rank test and repeated-measures ANOVA across all complete run groups on their shared tasks; Kendall's W is the effect size.", "One test of whether any run group differs, before any pairwise claim; it controls false positives across many models."],
+  omnibus: ["Omnibus tests", "Friedman rank test and repeated-measures ANOVA across the compared run groups on the tasks they all share: the complete ones, or with fewer than three, the leading ones by tasks covered. Kendall's W is the effect size.", "One test of whether any run group differs, before any pairwise claim; it controls false positives across many models."],
   gap: ["Paired gap on shared tasks", "Mean per-task difference between two run groups, 95% paired t interval, Holm-adjusted paired t p-value, and the smallest gap a paired t test detects at 80% power (Miller 2024).", "Pairing removes task difficulty; the adjusted p and the detectable gap say whether a difference is real or noise."],
-  tests: ["Significance tests", "Paired t, Wilcoxon signed-rank, sign test, McNemar on passing the 0.5 line, paired t interval, Holm adjustment over all pairs of complete run groups, minimum detectable effect, normalized gain.", "Different tests make different assumptions; agreement across them is what makes a claim safe to publish."],
+  tests: ["Significance tests", "Paired t, Wilcoxon signed-rank, sign test, McNemar on passing the 0.5 line, paired t interval, Holm adjustment over all pairs of compared run groups, minimum detectable effect, normalized gain.", "Different tests make different assumptions; agreement across them is what makes a claim safe to publish."],
   ranks: ["Rank intervals and tiers", "Each run group's rank in 4,000 bootstrap resamples of tasks (2.5th to 97.5th percentile), and tiers of run groups not significantly different from the tier leader after Holm adjustment.", "Ranks look precise but are not; the interval shows which places in a leaderboard are actually earned."],
   judge_dumbbell: ["Two graders, side by side", "Per run group: its mean reward from each of two graders, on the cases both graded, paired across this benchmark's groups by each task's case.", "Where two graders agree, either can stand in for the other; a long line marks a run group they score differently."],
   judge_stats: ["Grader agreement", "Pearson, Spearman and Kendall correlations between two graders' rewards, across run groups and across individual cases, and their mean absolute gap.", "Rank agreement says whether the two graders would order run groups the same way."],
@@ -67,7 +68,7 @@ export const INFO: Record<string, [label: string | null, what: string | null, wh
   length_bias: ["Length bias", "Spearman correlation between a trial's output tokens and its reward, in this group.", "A grader that rewards volume more than quality is grading length."],
   discrimination: ["Task discrimination", "Item-rest correlation: how well a task's scores across run groups agree with their scores on all other tasks. Saturated tasks have a field mean ≥ 0.9 or ≤ 0.1, or almost no spread.", "Low-discrimination and saturated tasks add noise or nothing to a ranking."],
   difficulty: ["Task difficulty and discrimination", "Rasch difficulty of each task against its discrimination.", "The best tasks are moderately hard and discriminating; the corners show tasks to fix or drop."],
-  task_corr: ["Task correlation", "Pearson correlation of task scores across complete run groups. Pairs at 0.9 or above behave like duplicates.", "Near-duplicate tasks count the same signal twice and overstate certainty."],
+  task_corr: ["Task correlation", "Pearson correlation of task scores across the compared run groups. Pairs at 0.9 or above behave like duplicates.", "Near-duplicate tasks count the same signal twice and overstate certainty."],
   snr: ["Signal-to-noise per task", "Spread of task means across run groups divided by the mean spread across reruns of that task.", "Below 1, reruns of one run group vary more than run groups differ: the task cannot rank them."],
 };
 
@@ -108,10 +109,20 @@ export function distinguish<T>(items: readonly T[], base: (item: T) => string, p
   return name;
 }
 
+/** The effort a run group stores when it left the choice to the provider (`PROVIDER_DEFAULT` in evaluation_config.py). */
+const PROVIDER_DEFAULT = "provider_default";
+
 /** Model and effort, the name a run group goes by on the board. */
 export function labelFor(c: { model: string; effort: string | null }): string {
-  const effort = c.effort && EFFORTS.includes(c.effort) ? c.effort : c.effort ? `thinking ${c.effort}` : "";
-  return [modelShort(c.model), effort].filter(Boolean).join(" ");
+  return [modelShort(c.model), effortLabel(c.effort)].filter(Boolean).join(" ");
+}
+
+/** An effort as the board names it: a known level as is, the provider's default by that name, any other as thinking. */
+function effortLabel(effort: string | null): string {
+  if (!effort) return "";
+  if (EFFORTS.includes(effort)) return effort;
+  if (effort === PROVIDER_DEFAULT) return "default effort";
+  return `thinking ${effort.replaceAll("_", " ")}`;
 }
 
 /** Who an outcome row's failure falls to, or null when the row did not fail. */
@@ -126,6 +137,10 @@ export interface Model {
   ids: string[];
   cfg: Record<string, BoardConfiguration>;
   complete: string[];
+  /** The run groups the field statistics compare (`compared_set`): the complete ones on a board stored before it. */
+  compared: string[];
+  /** How many tasks the compared run groups all share, when the board stores it. */
+  shared: number | null;
   tasks: string[];
   label: Record<string, string>;
   byLabel: Record<string, string>;
@@ -139,6 +154,9 @@ export interface Model {
   peak: (key: string) => number;
   /** The lowest value any run group's cell holds for a metric, complete or not. */
   floor: (key: string) => number;
+  /** Whether a metric has two or more cells and every one holds one value, so it says nothing a run group or task
+      differs on; a model group's lone row counts too. */
+  flat: (key: string) => boolean;
   pair: (key: string, a: string, b: string) => Board["pairs"][number] | undefined;
   frontier: (id: string) => Board["frontier"][number] | undefined;
   repeat: (key: string, id: string) => Board["repeats"][number] | undefined;
@@ -154,9 +172,11 @@ export function buildModel(d: Board): Model {
   const cfg = Object.fromEntries(d.configurations.map((c) => [c.key, c]));
   const ids = d.configurations.map((c) => c.key);
   const cellIdx = new Map<string, Map<string, Cell>>(), peaks = new Map<string, number>(), floors = new Map<string, number>();
+  const counts = new Map<string, number>();
   for (const c of d.cells) {
     peaks.set(c.key, Math.max(peaks.get(c.key) ?? -Infinity, c.hi ?? c.mean));
     floors.set(c.key, Math.min(floors.get(c.key) ?? Infinity, c.lo ?? c.mean));
+    counts.set(c.key, (counts.get(c.key) ?? 0) + 1);
     const k = `${c.key}|${c.config}`;
     if (!cellIdx.has(k)) cellIdx.set(k, new Map());
     cellIdx.get(k)!.set(c.task, c);
@@ -188,6 +208,8 @@ export function buildModel(d: Board): Model {
   return {
     d, ids, cfg, tasks, label,
     complete: ids.filter((id) => cfg[id].complete),
+    compared: d.compared?.configs ?? ids.filter((id) => cfg[id].complete),
+    shared: d.compared?.tasks ?? null,
     byLabel: Object.fromEntries(ids.map((id) => [label[id], id])),
     reg: Object.fromEntries(d.metrics.map((m) => [m.key, m])),
     cell: (key, id, task) => cellIdx.get(`${key}|${id}`)?.get(task),
@@ -197,6 +219,9 @@ export function buildModel(d: Board): Model {
     metricField: (key) => mfIdx.get(key),
     peak: (key) => peaks.get(key) ?? 0,
     floor: (key) => floors.get(key) ?? 0,
+    // Review finding (PR 1376, equal task means whose trials vary stay offered) does not hold: of 825
+    // stored measures (production, 2026-11-01), none has one mean with varying trials, so trial range suffices.
+    flat: (key) => (counts.get(key) ?? 0) >= 2 && peaks.get(key) === floors.get(key),
     pair: (key, a, b) => pairIdx.get(`${key}|${a}|${b}`),
     frontier: (id) => frontierIdx.get(id),
     repeat: (key, id) => repIdx.get(`${key}|${id}`),
@@ -218,7 +243,7 @@ export function graderName(key: string): string | null {
 export function meta(m: Model, key: string): { label: string; unit: string; direction: "higher" | "lower" | "neutral" } {
   const r = m.reg[key], i = INFO[key], own = graderName(key);
   if (r) return { label: r.label, unit: r.unit, direction: r.direction };
-  // The field holds complete run groups only, so the cells speak for a group with none.
+  // The field holds the compared run groups only, so the cells speak for a group with none.
   if (own) return Math.max(m.metricField(key)?.hi ?? 0, m.peak(key)) > 1 ? { label: own, unit: "count", direction: "neutral" } : { label: own, unit: "fraction", direction: "higher" };
   return { label: i?.[0] ?? key, unit: "fraction", direction: DIRECTION[key] ?? "higher" };
 }
@@ -238,7 +263,12 @@ export function whatWhy(m: Model, key: string): { label: string; what: string; w
 /** A value in its unit: money, durations, token counts, fractions and p-values. */
 export function fmt(unit: string, v: number | null | undefined): string {
   if (v === null || v === undefined || Number.isNaN(v)) return "–";
-  if (unit === "fraction") return Math.abs(v) < 10 ? v.toFixed(2) : v.toFixed(0);
+  // A rate under 0.01 (an agent failure rate of 0.005) keeps a third decimal, and one under 0.001 (an edit
+  // share of 0.0006) a significant digit, so none prints as zero or rounds up to 0.001.
+  if (unit === "fraction") {
+    if (v !== 0 && Math.abs(v) < 0.001) return v.toPrecision(1);
+    return v !== 0 && Math.abs(v) < 0.01 ? v.toFixed(3) : Math.abs(v) < 10 ? v.toFixed(2) : v.toFixed(0);
+  }
   if (unit === "usd") return v === 0 ? "$0" : v < 0.1 ? `$${v.toFixed(3)}` : v < 100 ? `$${v.toFixed(2)}` : `$${v.toFixed(0)}`;
   if (unit === "seconds") return v < 90 ? `${v.toFixed(0)} s` : v < 5400 ? `${(v / 60).toFixed(1)} min` : `${(v / 3600).toFixed(1)} h`;
   if (unit === "tokens") return v >= 1e6 ? `${(v / 1e6).toFixed(1)}M` : v >= 1e3 ? `${(v / 1e3).toFixed(0)}k` : v.toFixed(0);

@@ -697,6 +697,7 @@ async def drain(session: AsyncSession, queued: Sequence[Any]) -> int:
     from ge_api.services.analyze_stats import mark_family_boards
     from ge_api.services.campaign_cells import follow_queued_jobs
     from ge_api.services.comparison_verdicts import follow_comparisons
+    from ge_api.services.watched_groups import finished_watched_owners
 
     failed = 0
     projected: set[UUID] = set()
@@ -713,10 +714,26 @@ async def drain(session: AsyncSession, queued: Sequence[Any]) -> int:
                         session, [(org, name, row.job_id) for row in rows]
                     )
                     removes = await _removes(session, rows)
-                    if removes or await _holds_a_trial(session, rows):
-                        owners = await mark_family_boards(session, {(org, name)})
-                        if removes:
-                            request_rebuilds(session, owners)
+                    owners = (
+                        await mark_family_boards(session, {(org, name)})
+                        if removes or await _holds_a_trial(session, rows)
+                        else []
+                    )
+                    asked = (
+                        owners
+                        if removes
+                        else await finished_watched_owners(
+                            session,
+                            {(org, name)},
+                            {row.job_id for row in rows if row.job_id},
+                        )
+                    )
+                    # Review (PR 1381), kept: a start that fails after this commit
+                    # loses the ask until the next event. Production logged none in
+                    # the 30 days to 2026-11-01, and holding the row until Temporal
+                    # answers needs a second commit.
+                    if asked:
+                        request_rebuilds(session, asked)
                     await _dequeue(session, ids)
                 error = None
                 projected |= {row.job_id for row in rows if row.job_id is not None}

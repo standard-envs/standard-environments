@@ -634,7 +634,7 @@ async def test_a_new_kind_of_board_is_one_registry_row(session, monkeypatch):
         (
             *analyze_stats.BOARD_OWNERS,
             analyze_stats.BoardOwner(
-                "third", holdings, affected, rebuild, (), "owner_id"
+                "third", holdings, affected, rebuild, (), "owner_id", "owner_id"
             ),
         ),
     )

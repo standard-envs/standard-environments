@@ -304,13 +304,13 @@ def test_agent_total_is_the_helpers_plus_the_master(api, out, capsys):
     helpers = printed["helper_agents"]
     assert len(printed["briefs"]) == len(list((out / "briefs").glob("helper-*.md"))) == helpers
     assert 1 <= helpers <= ra_plan.MAX_HELPERS
-    assert (printed["master_agents"], printed["total_agents"]) == (1, helpers + 1)
+    assert (printed["master_agents"], printed["total_agents"]) == (1, helpers + 2)
     assert "task_agents" not in printed
     assert json.loads((out / "briefs" / "plan.json").read_text()) == printed
 
 
-def test_single_job_needs_only_its_task_agent(api, out, capsys):
-    """Single job needs only its task agent."""
+def test_single_job_needs_its_task_agent_and_the_check(api, out, capsys):
+    """Single job needs its task agent and the suggestion check, and no master."""
     assert ra_fetch.main(["--job", job_key("36b2c522").split("/")[2], "--out", str(out), "--json"]) == 0
     printed = plan(out, capsys)
     assert (
@@ -318,7 +318,7 @@ def test_single_job_needs_only_its_task_agent(api, out, capsys):
         printed["helper_agents"],
         printed["master_agents"],
         printed["total_agents"],
-    ) == (1, 1, 0, 1)
+    ) == (1, 1, 0, 2)
 
 
 def test_digest_of_an_execution_without_a_trial_says_there_are_no_files(api, out, capsys):

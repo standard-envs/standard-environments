@@ -112,7 +112,11 @@ PAIRS = (
               ELSE a.mean - b.mean END AS gain
     FROM cells a JOIN cells b
       ON a.key = b.key AND a.task = b.task AND a.config <> b.config
-   WHERE a.key IN ('reward', 'cost_usd', 'wall_seconds')),
+   WHERE a.key IN ('reward', 'cost_usd', 'wall_seconds')
+     -- A pair inside the compared set counts its shared tasks, as its tested gap does.
+     AND (a.task = ANY(CAST(:shared AS text[]))
+          OR NOT (a.config = ANY(CAST(:compared AS text[]))
+                  AND b.config = ANY(CAST(:compared AS text[]))))),
 agg AS (
   SELECT key, a, b, count(*) AS shared, avg(diff) AS delta, stddev_samp(diff) AS sd,
          count(*) FILTER (WHERE gain > 0) AS a_wins,
@@ -133,7 +137,8 @@ SELECT config, outcome_class, coalesce(fclass, '') AS fclass, no_answer,
 """
 )
 
-#: Task × metric across the complete configurations: quartiles and range.
+#: Task × metric across the compared configurations on their shared tasks: quartiles
+#: and range.
 TASK_FIELD = (
     BASE
     + """
@@ -142,13 +147,14 @@ SELECT task, key, count(*) AS n, avg(mean) AS mean, stddev_samp(mean) AS sd,
        percentile_cont(0.25) WITHIN GROUP (ORDER BY mean) AS q1,
        percentile_cont(0.5) WITHIN GROUP (ORDER BY mean) AS median,
        percentile_cont(0.75) WITHIN GROUP (ORDER BY mean) AS q3, max(mean) AS hi
-  FROM cells WHERE config = ANY(CAST(:complete AS text[]))
+  FROM cells WHERE config = ANY(CAST(:compared AS text[]))
+   AND task = ANY(CAST(:shared AS text[]))
  GROUP BY task, key ORDER BY key, task
 """
 )
 
-#: Reward, cost and median time per configuration, and whether each is on the frontier;
-#: a cost or time missing on a task with a reward is not comparable, so it marks none.
+#: Reward, cost and median time per configuration; frontier marks compare the compared
+#: set's averages on its shared tasks, and a cost or time missing on one marks none.
 FRONTIER = (
     BASE
     + """
@@ -159,6 +165,14 @@ FRONTIER = (
          percentile_cont(0.5) WITHIN GROUP (ORDER BY mean)
            FILTER (WHERE key = 'wall_seconds') AS wall
     FROM cells GROUP BY config),
+s AS (
+  SELECT config,
+         avg(mean) FILTER (WHERE key = 'reward') AS reward,
+         avg(mean) FILTER (WHERE key = 'cost_usd') AS cost,
+         percentile_cont(0.5) WITHIN GROUP (ORDER BY mean)
+           FILTER (WHERE key = 'wall_seconds') AS wall
+    FROM cells WHERE config = ANY(CAST(:compared AS text[]))
+     AND task = ANY(CAST(:shared AS text[])) GROUP BY config),
 cov AS (
   SELECT r.config, bool_and(c.task IS NOT NULL) AS cost_full,
          bool_and(w.task IS NOT NULL) AS wall_full
@@ -166,17 +180,16 @@ cov AS (
     LEFT JOIN cells c ON c.config = r.config AND c.task = r.task AND c.key = 'cost_usd'
     LEFT JOIN cells w
       ON w.config = r.config AND w.task = r.task AND w.key = 'wall_seconds'
-   WHERE r.key = 'reward' GROUP BY r.config),
+   WHERE r.key = 'reward' AND r.task = ANY(CAST(:shared AS text[])) GROUP BY r.config),
 q AS (
-  SELECT p.*, cov.cost_full, cov.wall_full FROM p LEFT JOIN cov USING (config)
-   WHERE p.config = ANY(CAST(:complete AS text[])))
+  SELECT s.*, cov.cost_full, cov.wall_full FROM s LEFT JOIN cov USING (config))
 SELECT p.*, p.cost / nullif(p.reward / 0.1, 0) AS cost_per_tenth,
-       coalesce(q.cost_full AND p.cost IS NOT NULL AND p.reward IS NOT NULL
+       coalesce(q.cost_full AND q.cost IS NOT NULL AND q.reward IS NOT NULL
          AND NOT EXISTS (
          SELECT 1 FROM q o WHERE o.config <> q.config AND o.cost_full
             AND o.cost <= q.cost AND o.reward >= q.reward
             AND (o.cost < q.cost OR o.reward > q.reward)), false) AS cost_frontier,
-       coalesce(q.wall_full AND p.wall IS NOT NULL AND p.reward IS NOT NULL
+       coalesce(q.wall_full AND q.wall IS NOT NULL AND q.reward IS NOT NULL
          AND NOT EXISTS (
          SELECT 1 FROM q o WHERE o.config <> q.config AND o.wall_full
             AND o.wall <= q.wall AND o.reward >= q.reward
@@ -185,7 +198,8 @@ SELECT p.*, p.cost / nullif(p.reward / 0.1, 0) AS cost_per_tenth,
 """
 )
 
-#: Metric across the complete configurations' values: quartiles and range.
+#: Metric across the compared configurations' values on their shared tasks: quartiles
+#: and range.
 METRIC_FIELD = (
     BASE
     + """
@@ -194,7 +208,8 @@ METRIC_FIELD = (
          CASE WHEN key = ANY(CAST(:medians AS text[]))
               THEN percentile_cont(0.5) WITHIN GROUP (ORDER BY mean)
               ELSE avg(mean) END AS mean FROM cells
-   WHERE config = ANY(CAST(:complete AS text[])) GROUP BY config, key)
+   WHERE config = ANY(CAST(:compared AS text[]))
+     AND task = ANY(CAST(:shared AS text[])) GROUP BY config, key)
 SELECT key, count(*) AS n, min(mean) AS lo,
        percentile_cont(0.25) WITHIN GROUP (ORDER BY mean) AS q1,
        percentile_cont(0.5) WITHIN GROUP (ORDER BY mean) AS median,

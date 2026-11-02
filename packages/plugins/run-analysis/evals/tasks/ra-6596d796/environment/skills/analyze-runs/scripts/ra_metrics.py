@@ -350,6 +350,62 @@ def criterion_scores(details: Any) -> list[dict[str, Any]]:
     return [row for row in rows if (row["dimension"], row["criterion_id"]) not in ambiguous]
 
 
+def criteria_of(details: Any) -> list[dict[str, Any]]:
+    """Every criterion the details hold, scored or not, in a dimension or not: the grader
+    asked it either way, and `criterion_scores` keeps only what it can compare."""
+    found: list[dict[str, Any]] = []
+
+    def visit(value: Any, depth: int = 0) -> None:
+        """Walk any nesting a grader writes; only a `criteria` list names a criterion."""
+        if depth > 16:
+            return
+        if isinstance(value, dict):
+            found.extend(objects(value.get("criteria")))
+        for child in value.values() if isinstance(value, dict) else value if isinstance(value, list) else ():
+            visit(child, depth + 1)
+
+    visit(details)
+    return found
+
+
+def criterion_texts(details: Any) -> list[str]:
+    """Every criterion's own words the details hold, or its name or id where it has none."""
+    texts = (c.get("description") or c.get("name") or c.get("id") for c in criteria_of(details))
+    return [text for text in texts if isinstance(text, str) and text]
+
+
+def grade_detail_texts(details: Any) -> list[str]:
+    """Each verifier's rationale: `grade_details.json` holds no criterion wording, which stays
+    in the task's hidden `tests/grading_config.json`, and the judge's reasons are what it has."""
+    # Review (PR 1375), kept: a suggestion can repeat only what its analyst read, and analysts read these
+    # same staged files. No trial stages that config (0 of 6,755 records), so the rationale is all the
+    # hidden wording a report can carry, and the reader needs nothing more to check it.
+    rows = objects(mapping(details).get("verifier_results"))
+    texts = [mapping(row.get("verifier_result_values")).get("grade_rationale") for row in rows]
+    return [text for text in texts if isinstance(text, str) and text]
+
+
+def assertion_texts(details: Any) -> list[str]:
+    """Each check's type and what it was given, the words an `assertion_results.json` keeps."""
+    rows = objects(details)
+    return [" ".join(str(v) for v in (row.get("type"), *mapping(row.get("params")).values())) for row in rows]
+
+
+def score_map_texts(details: Any) -> list[str]:
+    """The named scores of a `grading_details.json`, whose keys are what the grader asked."""
+    return list(mapping(mapping(details).get("breakdown")))
+
+
+#: Where each grader detail file keeps its criteria's words; a new format is one row here,
+#: and `ge_core.harbor.verifier_details.VERIFIER_DETAIL_FORMATS` lists what the app reads.
+CRITERION_FILES = {
+    "reward-details.json": criterion_texts,
+    "grade_details.json": grade_detail_texts,
+    "assertion_results.json": assertion_texts,
+    "grading_details.json": score_map_texts,
+}
+
+
 def execution(out: Path, entry: dict[str, Any]) -> dict[str, Any]:
     """Read only this execution's primary artifacts, never duplicate nested traces."""
     folder = out / (entry["files"].get("dir") or "raw/missing")

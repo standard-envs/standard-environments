@@ -68,6 +68,7 @@ from ge_api.services.analyze_rebuild import request_rebuilds, start_rebuilds
 from ge_api.services.analyze_statistics import (
     TrialValue,
     clean,
+    compared_set,
     group_statistics,
     judge_agreement,
     mean_interval,
@@ -436,6 +437,17 @@ def usage_totals(
     return {"rounds": rounds, "shared": shared}
 
 
+def _compared(
+    cells: Sequence[dict[str, Any]], complete: Sequence[str]
+) -> tuple[list[str], list[str]]:
+    """The board's compared configurations and shared tasks, from its reward cells."""
+    coverage: dict[str, set[str]] = {}
+    for cell in cells:
+        if cell["key"] == "reward":
+            coverage.setdefault(cell["config"], set()).add(cell["task"])
+    return compared_set(coverage, complete)
+
+
 async def _document(
     session: AsyncSession,
     source: BoardSource,
@@ -472,7 +484,6 @@ async def _document(
         "configs": chosen["configs"],
         "trials": trials,
         "fclasses": [classes.get(t) for t in trials],
-        "complete": chosen["complete"],
         "medians": [m.key for m in STORED_METRICS if m.config_aggregate == "median"],
         "lower": [m.key for m in STORED_METRICS if m.direction == "lower"],
         "run_keys": [m.key for m in STORED_METRICS if not m.graded],
@@ -489,6 +500,11 @@ async def _document(
     for name, sql in q.DESCRIPTIVE:
         result = await session.execute(sa.text(sql), params)
         document[name] = [dict(row._mapping) for row in result]
+        # The field queries after `cells` read the set its reward cells give.
+        if name == "cells":
+            compared, shared = _compared(document["cells"], chosen["complete"])
+            params |= {"compared": compared, "shared": shared}
+            document["compared"] = {"configs": compared, "tasks": len(shared)}
     for row in document["configs"]:
         # A t interval is of a mean, so a median-aggregated metric's value has none.
         median = row["key"] in params["medians"]
@@ -540,7 +556,7 @@ async def _document(
     # Review finding (PR 1174, repeat pairs grow as R squared) stands without a cap:
     # none without a measured reason, and the largest stored cell holds 5 attempts.
     # Up to a second of numpy work per group: off the event loop, so requests move.
-    stats = await asyncio.to_thread(group_statistics, values, ids, chosen["complete"])
+    stats = await asyncio.to_thread(group_statistics, values, ids, params["compared"])
     document["stats"] = stats
     runs = chosen["runs"] if source.runs else []
     return [UUID(t) for t in trials], runs, clean(document)
@@ -1328,7 +1344,7 @@ async def mark_untimed_pages(sessions: async_sessionmaker[AsyncSession]) -> int:
 
 #: The sections the current build writes into every board document; a built board stored
 #: without one predates it, and `backfill_board_sections` has it rebuilt once.
-BOARD_SECTIONS = ("usage",)
+BOARD_SECTIONS = ("usage", "compared")
 
 
 async def backfill_board_sections(sessions: async_sessionmaker[AsyncSession]) -> int:
@@ -1646,6 +1662,8 @@ class BoardOwner:
     rebuild: Callable[[async_sessionmaker[AsyncSession], UUID], Awaitable[bool]]
     tables: tuple[Any, ...]
     owner_column: str
+    #: The owner's column on `LeaderboardGroup`, which a saved group's watch reads.
+    saved_column: str
 
 
 async def _benchmark_boards(
@@ -1751,6 +1769,7 @@ BOARD_OWNERS = (
         rebuild_benchmark,
         (AnalyzeGroupStats, AnalyzeJudgeStats, AnalyzeModelStats),
         "benchmark_id",
+        "custom_benchmark_id",
     ),
     BoardOwner(
         "dataset",
@@ -1758,6 +1777,7 @@ BOARD_OWNERS = (
         _dataset_boards,
         rebuild_dataset,
         (AnalyzeDatasetStats, AnalyzeDatasetJudgeStats, AnalyzeDatasetModelStats),
+        "dataset_id",
         "dataset_id",
     ),
 )
@@ -1810,6 +1830,18 @@ def owner_of(row: StoredBoard) -> tuple[str, UUID]:
         if isinstance(row, kind.tables):
             return kind.kind, getattr(row, kind.owner_column)
     raise TypeError(f"not a stored board: {type(row).__name__}")
+
+
+async def family_owners(
+    session: AsyncSession, families: Iterable[Family]
+) -> set[tuple[str, UUID]]:
+    """The (kind, owner) of every owner holding one of these families; marks nothing."""
+    changed = set(families)
+    return {
+        (kind.kind, owner_id)
+        for kind in BOARD_OWNERS
+        for owner_id in await kind.holdings(session, changed, None)
+    }
 
 
 async def mark_family_boards(
@@ -2227,7 +2259,7 @@ async def _built_new_trials(
     """The new trials of a built board, refused as the board read refuses otherwise."""
     if await _building(session, stored, pending):
         raise AnalyzeStatsUnavailable("this board is being built")
-    return await new_trials(session, principal, stored)
+    return await new_trials(session, principal, list(stored.trial_ids))
 
 
 async def _status(

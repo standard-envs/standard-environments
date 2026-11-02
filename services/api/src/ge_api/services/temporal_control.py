@@ -308,7 +308,7 @@ class TemporalDatasetWorkflowClient(RunnerPublicationClient):
 
     async def start_analyze_rebuild(self, kind: str, owner_id: UUID) -> None:
         """Start an owner's Analyze board rebuild on the control queue; asking while one
-        runs joins it, so any number of readers cost one rebuild."""
+        runs joins it and signals one more pass, so no ask is lost as it closes."""
         client = await self._client()
         await client.start_workflow(
             "AnalyzeBoardRebuildWorkflow",
@@ -316,6 +316,7 @@ class TemporalDatasetWorkflowClient(RunnerPublicationClient):
             id=f"analyze-rebuild-{kind}-{owner_id}",
             task_queue=self._settings.control_task_queue,
             id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
+            start_signal="ask",
         )
 
     async def start_score_drain(self) -> None:

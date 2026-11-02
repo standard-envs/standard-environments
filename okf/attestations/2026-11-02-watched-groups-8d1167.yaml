@@ -1,0 +1,189 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/watched-groups"
+  at: "2026-11-02T02:35:58Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Watched groups section, the rebuild paragraphs and both route lines against watched_groups.py, score_projection.drain, analyze_rebuild.py and the two routers."
+  details: "Adds watched groups: the table, the toggle routes, the drain's ask and the launch at the end of a rebuild pass."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/watched-groups"
+  at: "2026-11-02T02:35:58Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Watched groups section, the rebuild paragraphs and both route lines against watched_groups.py, score_projection.drain, analyze_rebuild.py and the two routers."
+  details: "Adds watched groups: the table, the toggle routes, the drain's ask and the launch at the end of a rebuild pass."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/watched-groups"
+  at: "2026-11-02T02:35:58Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Watched groups section, the rebuild paragraphs and both route lines against watched_groups.py, score_projection.drain, analyze_rebuild.py and the two routers."
+  details: "Adds watched groups: the table, the toggle routes, the drain's ask and the launch at the end of a rebuild pass."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/watched-groups"
+  at: "2026-11-02T02:35:58Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Watched groups section, the rebuild paragraphs and both route lines against watched_groups.py, score_projection.drain, analyze_rebuild.py and the two routers."
+  details: "Adds watched groups: the table, the toggle routes, the drain's ask and the launch at the end of a rebuild pass."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/watched-groups"
+  at: "2026-11-02T02:35:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named through db/schema_revision.py, db/tables/__init__.py, schemas.py, worker main.py and service.py, or the group bar. Searched each body for AnalyzeRebuildActivities, analyze_rebuild_pass, leaderboard/groups, leaderboard_groups, model_catalogs, ALEMBIC_HEAD and leaderboard-group-bar: only attestation history and resource lists match. The bodies were not re-read."
+  details: "ALEMBIC_HEAD moves to c5e81d7f2a64, WatchedGroup and GroupWatch are added, the worker's rebuild activity takes a launch callable, and the group bar gains a toggle read over REST; no note body states any of these."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/watched-groups"
+  at: "2026-11-02T02:35:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named through db/schema_revision.py, db/tables/__init__.py, schemas.py, worker main.py and service.py, or the group bar. Searched each body for AnalyzeRebuildActivities, analyze_rebuild_pass, leaderboard/groups, leaderboard_groups, model_catalogs, ALEMBIC_HEAD and leaderboard-group-bar: only attestation history and resource lists match. The bodies were not re-read."
+  details: "ALEMBIC_HEAD moves to c5e81d7f2a64, WatchedGroup and GroupWatch are added, the worker's rebuild activity takes a launch callable, and the group bar gains a toggle read over REST; no note body states any of these."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/watched-groups"
+  at: "2026-11-02T02:35:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named through db/schema_revision.py, db/tables/__init__.py, schemas.py, worker main.py and service.py, or the group bar. Searched each body for AnalyzeRebuildActivities, analyze_rebuild_pass, leaderboard/groups, leaderboard_groups, model_catalogs, ALEMBIC_HEAD and leaderboard-group-bar: only attestation history and resource lists match. The bodies were not re-read."
+  details: "ALEMBIC_HEAD moves to c5e81d7f2a64, WatchedGroup and GroupWatch are added, the worker's rebuild activity takes a launch callable, and the group bar gains a toggle read over REST; no note body states any of these."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/watched-groups"
+  at: "2026-11-02T02:35:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named through db/schema_revision.py, db/tables/__init__.py, schemas.py, worker main.py and service.py, or the group bar. Searched each body for AnalyzeRebuildActivities, analyze_rebuild_pass, leaderboard/groups, leaderboard_groups, model_catalogs, ALEMBIC_HEAD and leaderboard-group-bar: only attestation history and resource lists match. The bodies were not re-read."
+  details: "ALEMBIC_HEAD moves to c5e81d7f2a64, WatchedGroup and GroupWatch are added, the worker's rebuild activity takes a launch callable, and the group bar gains a toggle read over REST; no note body states any of these."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/watched-groups"
+  at: "2026-11-02T02:35:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named through db/schema_revision.py, db/tables/__init__.py, schemas.py, worker main.py and service.py, or the group bar. Searched each body for AnalyzeRebuildActivities, analyze_rebuild_pass, leaderboard/groups, leaderboard_groups, model_catalogs, ALEMBIC_HEAD and leaderboard-group-bar: only attestation history and resource lists match. The bodies were not re-read."
+  details: "ALEMBIC_HEAD moves to c5e81d7f2a64, WatchedGroup and GroupWatch are added, the worker's rebuild activity takes a launch callable, and the group bar gains a toggle read over REST; no note body states any of these."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "claude/watched-groups"
+  at: "2026-11-02T02:35:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named through db/schema_revision.py, db/tables/__init__.py, schemas.py, worker main.py and service.py, or the group bar. Searched each body for AnalyzeRebuildActivities, analyze_rebuild_pass, leaderboard/groups, leaderboard_groups, model_catalogs, ALEMBIC_HEAD and leaderboard-group-bar: only attestation history and resource lists match. The bodies were not re-read."
+  details: "ALEMBIC_HEAD moves to c5e81d7f2a64, WatchedGroup and GroupWatch are added, the worker's rebuild activity takes a launch callable, and the group bar gains a toggle read over REST; no note body states any of these."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/watched-groups"
+  at: "2026-11-02T02:35:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named through db/schema_revision.py, db/tables/__init__.py, schemas.py, worker main.py and service.py, or the group bar. Searched each body for AnalyzeRebuildActivities, analyze_rebuild_pass, leaderboard/groups, leaderboard_groups, model_catalogs, ALEMBIC_HEAD and leaderboard-group-bar: only attestation history and resource lists match. The bodies were not re-read."
+  details: "ALEMBIC_HEAD moves to c5e81d7f2a64, WatchedGroup and GroupWatch are added, the worker's rebuild activity takes a launch callable, and the group bar gains a toggle read over REST; no note body states any of these."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/watched-groups"
+  at: "2026-11-02T02:35:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named through db/schema_revision.py, db/tables/__init__.py, schemas.py, worker main.py and service.py, or the group bar. Searched each body for AnalyzeRebuildActivities, analyze_rebuild_pass, leaderboard/groups, leaderboard_groups, model_catalogs, ALEMBIC_HEAD and leaderboard-group-bar: only attestation history and resource lists match. The bodies were not re-read."
+  details: "ALEMBIC_HEAD moves to c5e81d7f2a64, WatchedGroup and GroupWatch are added, the worker's rebuild activity takes a launch callable, and the group bar gains a toggle read over REST; no note body states any of these."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/watched-groups"
+  at: "2026-11-02T02:35:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named through db/schema_revision.py, db/tables/__init__.py, schemas.py, worker main.py and service.py, or the group bar. Searched each body for AnalyzeRebuildActivities, analyze_rebuild_pass, leaderboard/groups, leaderboard_groups, model_catalogs, ALEMBIC_HEAD and leaderboard-group-bar: only attestation history and resource lists match. The bodies were not re-read."
+  details: "ALEMBIC_HEAD moves to c5e81d7f2a64, WatchedGroup and GroupWatch are added, the worker's rebuild activity takes a launch callable, and the group bar gains a toggle read over REST; no note body states any of these."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/watched-groups"
+  at: "2026-11-02T02:35:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named through db/schema_revision.py, db/tables/__init__.py, schemas.py, worker main.py and service.py, or the group bar. Searched each body for AnalyzeRebuildActivities, analyze_rebuild_pass, leaderboard/groups, leaderboard_groups, model_catalogs, ALEMBIC_HEAD and leaderboard-group-bar: only attestation history and resource lists match. The bodies were not re-read."
+  details: "ALEMBIC_HEAD moves to c5e81d7f2a64, WatchedGroup and GroupWatch are added, the worker's rebuild activity takes a launch callable, and the group bar gains a toggle read over REST; no note body states any of these."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/watched-groups"
+  at: "2026-11-02T02:35:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named through db/schema_revision.py, db/tables/__init__.py, schemas.py, worker main.py and service.py, or the group bar. Searched each body for AnalyzeRebuildActivities, analyze_rebuild_pass, leaderboard/groups, leaderboard_groups, model_catalogs, ALEMBIC_HEAD and leaderboard-group-bar: only attestation history and resource lists match. The bodies were not re-read."
+  details: "ALEMBIC_HEAD moves to c5e81d7f2a64, WatchedGroup and GroupWatch are added, the worker's rebuild activity takes a launch callable, and the group bar gains a toggle read over REST; no note body states any of these."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/watched-groups"
+  at: "2026-11-02T02:35:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named through db/schema_revision.py, db/tables/__init__.py, schemas.py, worker main.py and service.py, or the group bar. Searched each body for AnalyzeRebuildActivities, analyze_rebuild_pass, leaderboard/groups, leaderboard_groups, model_catalogs, ALEMBIC_HEAD and leaderboard-group-bar: only attestation history and resource lists match. The bodies were not re-read."
+  details: "ALEMBIC_HEAD moves to c5e81d7f2a64, WatchedGroup and GroupWatch are added, the worker's rebuild activity takes a launch callable, and the group bar gains a toggle read over REST; no note body states any of these."
+- note: "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md"
+  by: "claude/watched-groups"
+  at: "2026-11-02T02:35:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named through db/schema_revision.py, db/tables/__init__.py, schemas.py, worker main.py and service.py, or the group bar. Searched each body for AnalyzeRebuildActivities, analyze_rebuild_pass, leaderboard/groups, leaderboard_groups, model_catalogs, ALEMBIC_HEAD and leaderboard-group-bar: only attestation history and resource lists match. The bodies were not re-read."
+  details: "ALEMBIC_HEAD moves to c5e81d7f2a64, WatchedGroup and GroupWatch are added, the worker's rebuild activity takes a launch callable, and the group bar gains a toggle read over REST; no note body states any of these."
+- note: "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
+  by: "claude/watched-groups"
+  at: "2026-11-02T02:35:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named through db/schema_revision.py, db/tables/__init__.py, schemas.py, worker main.py and service.py, or the group bar. Searched each body for AnalyzeRebuildActivities, analyze_rebuild_pass, leaderboard/groups, leaderboard_groups, model_catalogs, ALEMBIC_HEAD and leaderboard-group-bar: only attestation history and resource lists match. The bodies were not re-read."
+  details: "ALEMBIC_HEAD moves to c5e81d7f2a64, WatchedGroup and GroupWatch are added, the worker's rebuild activity takes a launch callable, and the group bar gains a toggle read over REST; no note body states any of these."
+- note: "okf/architectures/auth-byok-run-security-spec.md"
+  by: "claude/watched-groups"
+  at: "2026-11-02T02:35:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named through db/schema_revision.py, db/tables/__init__.py, schemas.py, worker main.py and service.py, or the group bar. Searched each body for AnalyzeRebuildActivities, analyze_rebuild_pass, leaderboard/groups, leaderboard_groups, model_catalogs, ALEMBIC_HEAD and leaderboard-group-bar: only attestation history and resource lists match. The bodies were not re-read."
+  details: "ALEMBIC_HEAD moves to c5e81d7f2a64, WatchedGroup and GroupWatch are added, the worker's rebuild activity takes a launch callable, and the group bar gains a toggle read over REST; no note body states any of these."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/watched-groups"
+  at: "2026-11-02T02:35:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named through db/schema_revision.py, db/tables/__init__.py, schemas.py, worker main.py and service.py, or the group bar. Searched each body for AnalyzeRebuildActivities, analyze_rebuild_pass, leaderboard/groups, leaderboard_groups, model_catalogs, ALEMBIC_HEAD and leaderboard-group-bar: only attestation history and resource lists match. The bodies were not re-read."
+  details: "ALEMBIC_HEAD moves to c5e81d7f2a64, WatchedGroup and GroupWatch are added, the worker's rebuild activity takes a launch callable, and the group bar gains a toggle read over REST; no note body states any of these."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/watched-groups"
+  at: "2026-11-02T02:35:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named through db/schema_revision.py, db/tables/__init__.py, schemas.py, worker main.py and service.py, or the group bar. Searched each body for AnalyzeRebuildActivities, analyze_rebuild_pass, leaderboard/groups, leaderboard_groups, model_catalogs, ALEMBIC_HEAD and leaderboard-group-bar: only attestation history and resource lists match. The bodies were not re-read."
+  details: "ALEMBIC_HEAD moves to c5e81d7f2a64, WatchedGroup and GroupWatch are added, the worker's rebuild activity takes a launch callable, and the group bar gains a toggle read over REST; no note body states any of these."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/watched-groups"
+  at: "2026-11-02T03:12:50Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Watched groups paragraph against launch_watched_groups after adding its catch for a failed launch."
+  details: "A launch that breaks without a refusal is logged, stores no digest, and leaves the owner's other groups checked."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/watched-groups"
+  at: "2026-11-02T03:29:24Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Watched groups and rebuild paragraphs against watched_groups.py, workflows/analyze_rebuild.py and temporal_control.start_analyze_rebuild."
+  details: "An ask is now a signal, a dataset group's trials name its runs, and a launch re-asks what the route asked."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/watched-groups"
+  at: "2026-11-02T03:29:24Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Watched groups and rebuild paragraphs against watched_groups.py, workflows/analyze_rebuild.py and temporal_control.start_analyze_rebuild."
+  details: "An ask is now a signal, a dataset group's trials name its runs, and a launch re-asks what the route asked."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/watched-groups"
+  at: "2026-11-02T03:36:28Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Watched groups paragraph and the TM-30 row against _launch_group and new_trials after adding own_only."
+  details: "Unless the launch switch is at everyone, a watched group's automatic launch sends only the watcher's own runs."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/watched-groups"
+  at: "2026-11-02T03:36:28Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Watched groups paragraph and the TM-30 row against _launch_group and new_trials after adding own_only."
+  details: "Unless the launch switch is at everyone, a watched group's automatic launch sends only the watcher's own runs."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/watched-groups"
+  at: "2026-11-02T03:42:03Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Watched groups paragraphs against _job_finished after it stopped reading terminal_status."
+  details: "A run counts as still going until each current job's public status is final."

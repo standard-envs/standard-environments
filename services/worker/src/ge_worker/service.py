@@ -181,7 +181,10 @@ from ge_core.adapters.litellm_proxy import (
     validated_runtime_base_url,
 )
 from ge_core.adapters.local_runner import EvidenceCleanupIncomplete, LocalHarborRunner
-from ge_core.adapters.model_catalogs import build_model_catalog_service
+from ge_core.adapters.model_catalogs import (
+    ModelCatalogService,
+    build_model_catalog_service,
+)
 from ge_core.bundle import (
     SKILL_OVERLAY_CONFIG_KEY,
     admission_view,
@@ -5409,6 +5412,11 @@ class JobService:
                 session, job, error=error, failure_retryable=retryable
             )
             self._studio_wait_logged.pop(job_id, None)
+
+    @property
+    def model_catalogs(self) -> ModelCatalogService:
+        """The shared model catalogs, for a launch this worker makes."""
+        return self._model_catalogs
 
     @property
     def sessionmaker(self) -> async_sessionmaker[AsyncSession]:

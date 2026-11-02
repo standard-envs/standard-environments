@@ -341,11 +341,21 @@ it("draws a measure the registry adds to a group with no board list to edit", as
   const extra = { key: "brand_new_count", label: "Brand new count", unit: "count", direction: "neutral" as const, group: "Behaviour", method: "A measure only the registry names.", config_aggregate: "mean" as const };
   const like = stored.configs.find((r) => r.key === "cost_usd")!;
   serve({ board: { ...stored, metrics: [...stored.metrics, extra],
-    configs: [...stored.configs, ...stored.configurations.map((c) => ({ ...like, config: c.key, key: extra.key, value: 3, mean: 3 }))],
-    cells: [...stored.cells, ...stored.configurations.flatMap((c) => stored.tasks.map((t) => ({ config: c.key, task: t.name, key: extra.key, mean: 3, n: 1, lo: 3, hi: 3, sd: null })))] } });
+    // Run groups differ on it: a measure with one value everywhere compares nothing and is not offered.
+    configs: [...stored.configs, ...stored.configurations.map((c, i) => ({ ...like, config: c.key, key: extra.key, value: 3 + i, mean: 3 + i }))],
+    cells: [...stored.cells, ...stored.configurations.flatMap((c, i) => stored.tasks.map((t) => ({ config: c.key, task: t.name, key: extra.key, mean: 3 + i, n: 1, lo: 3 + i, hi: 3 + i, sd: null })))] } });
   mount([row(A)]);
   const behaviour = await screen.findByRole("region", { name: "Behaviour" });
   expect(within(behaviour).getAllByText(/Brand new count, per trial, mean over tasks/).length).toBeGreaterThan(0);
+});
+
+it("keeps a card whose every measure holds one value, naming them instead of dropping the card", async () => {
+  // The stored board's agent failure rate is 0 on every task for both run groups, and it is Failure signals' only measure.
+  serve();
+  mount(stored.configurations.map((c) => row(c)));
+  const section = await screen.findByRole("region", { name: "Consistency and reruns" });
+  expect(within(section).getByText("Failure signals")).toBeTruthy();
+  expect(within(section).getByText(/Not offered, the same value wherever measured: Agent failure rate \(0\.00\)/)).toBeTruthy();
 });
 
 it("explains a grader-pair card in its (i), since the pair it shows has no description of its own", async () => {

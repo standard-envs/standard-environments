@@ -59,6 +59,9 @@ BEGIN
 END $$;
 """
 _SAMPLES = "human_review_samples"
+# Review note (PR 1380): only the owner deletes a private version, and other reviewers
+# reach it only through a benchmark share the owner granted, so their decisions go with
+# the round (owner's call, 2026-11-02). A fork has its own org/name, so its own rounds.
 _ROUND_GONE = """
 CREATE FUNCTION ge_human_review_round_gone() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
