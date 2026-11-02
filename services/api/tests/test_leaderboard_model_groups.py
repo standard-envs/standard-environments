@@ -1,11 +1,13 @@
 """Independent model groups preserve eligible pooling, permissions and identities."""
 
+from copy import deepcopy
 from datetime import timedelta
 from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
 from leaderboard_groups_support import comparison_document, seed_comparison_evidence
+from sqlalchemy.orm import undefer
 from test_custom_benchmark_leaderboard import _launch, _read
 from test_custom_benchmark_rounds_api import (
     ADMIN,
@@ -19,9 +21,20 @@ from test_dataset_groups import _pool
 from test_leaderboard_groups import _preview as _group_preview
 from test_leaderboard_groups import _settings as _group_settings
 
-from ge_api.db.tables import LeaderboardModelSettings
+from ge_api.db.tables import AnalyzeGroupStats, LeaderboardModelSettings
 from ge_api.leaderboard_model_schemas import LeaderboardModelSettingsWrite
-from ge_api.testing import as_user, build_setup, setup_page
+from ge_api.services.analyze_parts import marks_of
+from ge_api.services.analyze_rebuild import rebuild_all_marked
+from ge_api.services.analyze_stats import mark_roundless_pages
+from ge_api.services.leaderboard_usage import aggregate_usage
+from ge_api.testing import (
+    as_user,
+    build_setup,
+    drain_score_queue,
+    setup_page,
+    stored_setup,
+    worker_sessions,
+)
 
 
 def _url(benchmark):
@@ -439,6 +452,26 @@ async def test_in_progress_attempt_reports_its_stored_completion_time(
     assert row["usage"]["total_completion_seconds"] == 40
 
 
+async def _page(client, benchmark, mode):
+    """The benchmark's leaderboard page as Standard (`revision`), a saved run group
+    (`group`) or a model setup preview (`model`) reads it."""
+    if mode == "revision":
+        response = await _read(client, benchmark)
+        assert response.status_code == 200, response.text
+        return response.json()
+    if mode == "group":
+        settings = await _group_settings(client, benchmark)
+        group = comparison_document(settings, harness_versions={"codex": ["1.0.0"]})
+        return await _group_preview(client, benchmark, group)
+    url = _url(benchmark)
+    settings = await _settings(client, url)
+    response = await client.post(
+        f"{url}/preview", headers=as_user(OWNER), json=_body(settings, [_group()])
+    )
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
 @pytest.mark.parametrize("mode", ["revision", "group", "model"])
 async def test_group_without_a_complete_round_reports_attempt_completion_times(
     client, session, users, mode
@@ -447,28 +480,164 @@ async def test_group_without_a_complete_round_reports_attempt_completion_times(
     benchmark, tasks = await _benchmark(session, 2)
     run = await _launch(session, benchmark, tasks, tasks)
     _, attempt = await _trial(session, run, tasks[0], seconds=75)
-    if mode == "revision":
-        response = await _read(client, benchmark)
-        assert response.status_code == 200, response.text
-        page = response.json()
-    elif mode == "group":
-        settings = await _group_settings(client, benchmark)
-        group = comparison_document(settings, harness_versions={"codex": ["1.0.0"]})
-        page = await _group_preview(client, benchmark, group)
-    else:
-        url = _url(benchmark)
-        settings = await _settings(client, url)
-        response = await client.post(
-            f"{url}/preview", headers=as_user(OWNER), json=_body(settings, [_group()])
-        )
-        assert response.status_code == 200, response.text
-        page = response.json()
-    row = page["incomplete"][0]
+    row = (await _page(client, benchmark, mode))["incomplete"][0]
     assert row["completed_rounds"] == 0
     assert [(e["trial_id"], e["completion_seconds"]) for e in row["evidence"]] == [
         (str(attempt.trial_id), 75)
     ]
-    assert row["usage"]["scored_attempts"] == 0 and row["usage"]["per_round"] is None
+
+
+@pytest.mark.parametrize("mode", ["revision", "group", "model"])
+async def test_a_row_with_no_complete_round_sums_its_covered_tasks_means(
+    client, session, users, mode
+):
+    """With no complete round, usage is each covered task's mean summed: two attempts
+    on the first of three tasks and one on the second give their means' sum."""
+    benchmark, tasks = await _benchmark(session, 3)
+    run = await _launch(session, benchmark, tasks, tasks)
+    await _trial(session, run, tasks[0], cost=0.1, tokens=(100, 20, 50), seconds=30)
+    await _trial(session, run, tasks[1], cost=0.4, tokens=(200, 40, 0), seconds=50)
+    later = await _launch(session, benchmark, tasks[:1], tasks)
+    await _trial(
+        session,
+        later,
+        tasks[0],
+        cost=0.3,
+        tokens=(300, 60, 150),
+        seconds=90,
+        finished_at=FINISHED + timedelta(days=1),
+    )
+    row = (await _page(client, benchmark, mode))["incomplete"][0]
+    assert (row["completed_rounds"], row["covered_tasks"], row["task_count"]) == (
+        0,
+        2,
+        3,
+    )
+    usage = row["usage"]
+    assert usage["scored_attempts"] == 3 and usage["rounds"] == 0
+    # Tokens are (input, cached, output); a total is input plus output. The first task's
+    # means: $0.1 and $0.3, 150 and 450 tokens, 30 and 90 s; the second has one attempt.
+    assert usage["per_round"]["cost_usd"] == pytest.approx(0.2 + 0.4)
+    assert usage["per_round"]["total_tokens"] == pytest.approx(300 + 200)
+    assert usage["per_round"]["completion_seconds"] == pytest.approx(60 + 50)
+
+
+async def test_a_row_with_no_complete_round_counts_one_mean_per_task_family(
+    client, session, users
+):
+    """Model groups combine a task's versions into one selected task, so two versions'
+    attempts there give that task one mean, as `covered_tasks` counts it once."""
+    from test_custom_benchmark_rounds_api import _digest
+
+    from ge_api.db.tables import Task
+
+    benchmark, tasks = await _benchmark(session, 2)
+    old = tasks[0]
+    new = Task(
+        org=old.org,
+        name=old.name,
+        version=2,
+        digest=_digest("covered-family-v2"),
+        archive_digest=_digest("covered-family-v2-archive"),
+        contributor_id=old.contributor_id,
+        title=old.title,
+    )
+    session.add(new)
+    await session.flush()
+    run = await _launch(session, benchmark, tasks, tasks)
+    await _trial(session, run, old, cost=0.1, tokens=(100, 20, 50), seconds=30)
+    later = await _launch(session, benchmark, [new], tasks)
+    await _trial(
+        session,
+        later,
+        new,
+        cost=0.3,
+        tokens=(300, 60, 150),
+        seconds=90,
+        finished_at=FINISHED + timedelta(days=1),
+    )
+    row = (await _page(client, benchmark, "model"))["incomplete"][0]
+    assert (row["completed_rounds"], row["covered_tasks"]) == (0, 1)
+    assert row["usage"]["scored_attempts"] == 2
+    assert row["usage"]["per_round"]["cost_usd"] == pytest.approx(0.2)
+    assert row["usage"]["per_round"]["total_tokens"] == pytest.approx(300)
+
+
+async def _stored(client, session, benchmark, kind):
+    """The row that stores the benchmark's page: its Standard board (`standard`) or its
+    model setup's stored row (`model`), freshly built and unmarked."""
+    if kind == "standard":
+        await drain_score_queue(session)
+        return await session.scalar(
+            sa.select(AnalyzeGroupStats)
+            .options(undefer(AnalyzeGroupStats.page))
+            .execution_options(populate_existing=True)
+            .where(AnalyzeGroupStats.benchmark_id == benchmark.benchmark_id)
+            .order_by(AnalyzeGroupStats.is_default.desc())
+        )
+    url = _url(benchmark)
+    settings = await _settings(client, url)
+    saved = await client.put(
+        f"{url}/settings", headers=as_user(OWNER), json=_body(settings, [_group()])
+    )
+    assert saved.status_code == 200, saved.text
+    setup = await _setup_row(session, benchmark)
+    await build_setup(session, setup)
+    return await stored_setup(session, setup)
+
+
+async def _setup_row(session, benchmark):
+    """The benchmark's saved model setup."""
+    return await session.scalar(
+        sa.select(LeaderboardModelSettings).where(
+            LeaderboardModelSettings.custom_benchmark_id == benchmark.benchmark_id
+        )
+    )
+
+
+@pytest.mark.parametrize("kind", ["standard", "model"])
+async def test_a_page_stored_before_covered_usage_is_rebuilt_with_it(
+    client, session, users, kind
+):
+    """The score worker's start marks only a stored page whose row with no complete
+    round has no usage, as the build wrote it before, and the rebuild sums it."""
+    benchmark, tasks = await _benchmark(session, 2)
+    run = await _launch(session, benchmark, tasks, tasks)
+    await _trial(session, run, tasks[0], cost=0.1, tokens=(100, 20, 50), seconds=30)
+    sessions = worker_sessions(session)
+    stored = await _stored(client, session, benchmark, kind)
+    setup = None if kind == "standard" else await _setup_row(session, benchmark)
+
+    async def marked():
+        """Whether the pass marked the page's board, and dirtied a model setup."""
+        marks = await marks_of(session, [stored.board_id])
+        board = stored.board_id in marks and marks[stored.board_id][1] == "data"
+        if setup is None:
+            return board
+        await session.refresh(setup)
+        return board and setup.dirty
+
+    [row] = stored.page["incomplete"]
+    assert row["completed_rounds"] == 0 and row["usage"]["scored_attempts"] == 1
+    await mark_roundless_pages(sessions)
+    assert not await marked()
+    old = deepcopy(stored.page)
+    old["incomplete"][0]["usage"] = aggregate_usage([], 0).model_dump(mode="json")
+    stored.page = old
+    await session.flush()
+    await mark_roundless_pages(sessions)
+    assert await marked()
+    if setup is None:
+        await rebuild_all_marked(sessions)
+        await session.refresh(stored)
+        page = stored.page
+    else:
+        await build_setup(session, setup)
+        page = await setup_page(session, setup)
+    [rebuilt] = page["incomplete"]
+    assert rebuilt["usage"]["per_round"]["cost_usd"] == pytest.approx(0.1)
+    await mark_roundless_pages(sessions)
+    assert not await marked()
 
 
 async def test_uneven_next_round_keeps_balanced_score_and_usage(client, session, users):

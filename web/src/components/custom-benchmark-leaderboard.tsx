@@ -4,6 +4,7 @@ import { accessFailure } from "@/lib/benchmark-cache/provider";
 import { BenchmarkFreshness } from "@/components/benchmark-freshness";
 import { LeaderboardTable, Evidence, modelLabel } from "@/components/leaderboard-table";
 import { LeaderboardGrouping } from "@/components/leaderboard-model-groups";
+import { leaderboardCoveredUsageLine, leaderboardRoundUsageCells } from "@/lib/leaderboard-usage";
 
 import Link from "next/link";
 
@@ -96,6 +97,7 @@ function StandardBenchmarkLeaderboard({ benchmarkId, devUserId, working = false,
                 {modelLabel(row.configuration)} · {row.configuration.harness} / {row.configuration.harnessVersion}
                 {" · "}{row.configuration.reasoningEffort} · {row.covered_tasks}/{row.task_count} tasks
               </p>
+              {leaderboardCoveredUsageLine(row, row.usage) ? <p title={leaderboardRoundUsageCells(row, row.usage).title}>{leaderboardCoveredUsageLine(row, row.usage)}</p> : null}
               <Evidence row={row} benchmarkId={benchmarkId} />
             </div>
           ))}

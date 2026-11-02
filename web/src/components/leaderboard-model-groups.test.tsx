@@ -206,6 +206,20 @@ it.each([["no included attempt on the page", null], ["a zero-round usage summary
   expect(cells.map(/** Read each usage cell's text. */ (cell) => cell.textContent)).toEqual(["—", "—", "—"]);
 });
 
+/** Usage of a row with no complete round, which sums each covered task's mean. */
+const COVERED_USAGE = { ...NO_ROUND_USAGE, scored_attempts: 3, per_round: { input_tokens: 400, output_tokens: 100, cached_input_tokens: 0, total_tokens: 500, cost_usd: 0.6, completion_seconds: 110 },
+  input_covered_attempts: 3, output_covered_attempts: 3, cached_input_covered_attempts: 3, total_tokens_covered_attempts: 3, cost_covered_attempts: 3, cost_complete_attempts: 3, completion_duration_covered_attempts: 3 };
+
+it("shows a partial group's usage over the tasks it covered, labelled with that coverage", /** A group with no complete round labels its summed means with the tasks they cover. */ async () => {
+  modelUrl();
+  const partial = row({ rank: null, mean_score: null, completed_rounds: 0, covered_tasks: 1, next_round_covered_tasks: 1, pass_at_k: {}, usage: COVERED_USAGE,
+    evidence: [{ ...row().evidence[0], included: false, completion_seconds: 42 }] });
+  mount(/** Return one partial group whose usage covers one of two tasks. */ (url) => url.includes("/settings") ? settings() : page({ items: [partial], incomplete: [partial] }));
+  const table = await screen.findByRole("table", { name: "Ranked configurations" });
+  const cells = within(table).getAllByTitle(/^No complete round: tokens, completion time and cost sum the means of the 1 covered task/);
+  expect(cells.map(/** Read each usage cell's text. */ (cell) => cell.textContent)).toEqual(["500 · over 1 of 2 tasks", "1:50 · over 1 of 2 tasks", "$0.60 · over 1 of 2 tasks"]);
+});
+
 it("keeps management behind one control that is closed with groups, open without, and held open by an editor", /** Show the panel only on request, unless a first-time user has no group yet. */ async () => {
   modelUrl(); mount();
   const toggle = await screen.findByRole("button", { name: /Manage model groups/ });

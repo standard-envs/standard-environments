@@ -2339,6 +2339,8 @@ class CustomBenchmarkRead(BaseModel):
     owner_id: str
     can_edit: bool = False
     can_share: bool = False
+    #: A repository keeps it and the caller, its owner or an admin, can open Prompts.
+    has_prompts: bool = False
     name: str
     description: str
     visibility: str
@@ -4036,6 +4038,9 @@ class BenchmarkLeaderboardEvidence(BaseModel):
     task_digest: str
     configuration_id: str | None = None
     task_version: int | None = None
+    #: The selected task this attempt counts for, one per family when versions are
+    #: combined; `covered_tasks` counts these. None on a page stored before it.
+    task_key: str | None = None
     score: float
     included: bool
     completion_seconds: float | None = None
@@ -4050,7 +4055,8 @@ class BenchmarkLeaderboardRevision(BaseModel):
 
 
 class LeaderboardRoundUsage(BaseModel):
-    """Sample usage divided by complete rounds, so multi-round rows compare evenly."""
+    """Sample usage divided by complete rounds, so multi-round rows compare evenly; with
+    none complete, the sum of each covered task's mean."""
 
     input_tokens: float | None = None
     output_tokens: float | None = None
