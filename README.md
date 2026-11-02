@@ -77,8 +77,10 @@ own accounts and model credentials; see [Contributing](CONTRIBUTING.md).
          │ one lane per run
       ┌──┴────────────┐
       ▼               ▼
-    Docker, gke     GCP Batch (two VMs:
-    (local only)    agent VM, grader VM)
+    Docker (local)  GCP Batch (two VMs:
+    gke (local      agent VM, grader VM)
+    driver, GKE
+    workloads)
 
  Batch and Cloud Run job state changes arrive on Pub/Sub; a worker wakes the one
  workflow each message names, and one batched reconcile catches anything missed.
@@ -113,7 +115,7 @@ Each lane is one `LaneSpec` row in `packages/ge-core/src/ge_core/lanes.py`
 | Lane | Where it runs | Notes |
 | --- | --- | --- |
 | `docker` | This machine | Harbor's Docker provider. The default for local work. |
-| `gke` | This machine | Harbor's GKE provider, driven from the worker's own host like `docker`, so it is for a laptop or a build box only. |
+| `gke` | A GKE cluster, driven from this machine | Harbor's GKE provider: the agent and verifier workloads run in the cluster, while Harbor, the run's handle file and its output stay on the worker's own host like `docker` (`QueueScope.HOST`), so the lane is for a laptop or a build box only. |
 | `gcpbatch` | GCP Batch | Two VMs per trial: the agent works on one, and a separate grader VM scores the declared artifacts ([architecture](okf/architectures/two-vm-gcp-batch.md), [ADR-0004](okf/adrs/adr-0004-two-vm-isolated-execution.md)). |
 
 Inside a trial, apps and their MCP servers live in the agent container, never as
@@ -257,7 +259,9 @@ the test record, and every push goes through it:
 - A branch's first push also needs a code-review receipt unless it changes only
   Markdown. A Claude Code session runs one headless
   `/compound-engineering:ce-code-review` on Sonnet 5.5, and a Codex session runs
-  `scripts/review_receipt.py codex`. Its findings are fixed before the push (see
+  `uv run python scripts/review_receipt.py codex --model gpt-6-luna --effort xhigh
+  --instructions "..."` (the full command, instructions included, is in `CLAUDE.md`
+  Git rule 6; the script refuses empty instructions). Its findings are fixed before the push (see
   `CLAUDE.md`, Git rules 6 to 8).
 - Repository-wide suites are off: the hook refuses `GE_PRE_PUSH_FULL` set to
   anything but `0`.

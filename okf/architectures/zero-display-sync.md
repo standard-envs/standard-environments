@@ -42,7 +42,7 @@ depends_on:
   - "okf/architectures/gcp-control-plane.md"
 implements: []
 supersedes: []
-stale_after: "2027-05-02T00:00:00Z"
+stale_after: "2026-11-17T00:00:00Z"
 ---
 
 # Zero Display Sync Pilot

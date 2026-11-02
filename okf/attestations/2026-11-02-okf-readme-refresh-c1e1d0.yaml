@@ -264,3 +264,31 @@
   status: pass
   method: "Completes the earlier re-read: infra/control-plane/scripts/print_database_env.sh accepts GE_DB_ENV_MODE all, migrator or runtime and, for runtime, prints GE_API_DATABASE_URL as a socket-style postgresql+asyncpg URL with host set to the socket directory, as the runbook says."
   details: "Re-read complete, no body change."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/okf-readme-refresh"
+  at: "2026-11-02T23:37:52Z"
+  kind: reread
+  status: warning
+  method: "Controller re-read the Main VM paragraph against infra/control-plane/dev/main_vm.tf:276-320 (cloud_sql_memory, cloud_sql_lock_waits), alerting.tf and zero.tf:193-225. The rest of the body was read only by the Haiku agent, not by the controller."
+  details: "The 300-connection alert sentence now names the memory (90%, 10 min) and lock-wait (10+ sessions, 10 min) alerts and Zero's disk and WAL alerts. The 2027-05-02 renewal is withdrawn: stale_after stays at main's 2026-11-03."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/okf-readme-refresh"
+  at: "2026-11-02T23:37:53Z"
+  kind: reread
+  status: warning
+  method: "Controller counted the tables in services/zero/publication.json (sixteen) and read the alert sentence against zero.tf:193-225. The rest of the body was read only by the Haiku agent, not by the controller."
+  details: "Table count corrected to sixteen. The 2027-05-02 renewal is withdrawn: stale_after stays at main's 2026-11-17."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "claude/okf-readme-refresh"
+  at: "2026-11-02T23:37:53Z"
+  kind: reread
+  status: warning
+  method: "Review round 4 showed the Haiku re-read skipped infra/control-plane/dev/github_migrations.tf (the OIDC trust condition and identity bindings), and the controller did not re-read either body in full."
+  details: "Renewal withdrawn: both notes are unchanged from main (approved-database-migrations stays expired at 2026-10-10, cloud-sql-database-cutover stays at 2026-11-03). The earlier pass records for these two notes are superseded by this one."
+- note: "okf/runbooks/cloud-sql-database-cutover.md"
+  by: "claude/okf-readme-refresh"
+  at: "2026-11-02T23:37:53Z"
+  kind: reread
+  status: warning
+  method: "Review round 4 showed the Haiku re-read skipped infra/control-plane/dev/github_migrations.tf (the OIDC trust condition and identity bindings), and the controller did not re-read either body in full."
+  details: "Renewal withdrawn: both notes are unchanged from main (approved-database-migrations stays expired at 2026-10-10, cloud-sql-database-cutover stays at 2026-11-03). The earlier pass records for these two notes are superseded by this one."
