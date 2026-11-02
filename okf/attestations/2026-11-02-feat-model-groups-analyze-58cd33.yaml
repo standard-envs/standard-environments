@@ -11,3 +11,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched the note for leaderboard-model-groups.tsx's Zero reads (useZeroLeaderboardPage, settings re-read); PR4 only moves the grouping choice into the exported useGroupingChoice and GroupingControl, which make no Zero read. The rest of the note was not re-read."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat/model-groups-analyze"
+  at: "2026-11-02T05:04:02Z"
+  kind: reread
+  status: pass
+  method: "Re-read the cohort paragraph against analyze_queries TASK_FIELD/METRIC_FIELD (balanced) and _document's params"
+  details: "The shared-task filter applies only on model builds (balanced); Standard field queries read every task as before"

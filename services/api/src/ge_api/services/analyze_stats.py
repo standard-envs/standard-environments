@@ -477,6 +477,8 @@ async def _document(
         "trials": trials,
         "fclasses": [classes.get(t) for t in trials],
         "complete": chosen["complete"],
+        # A model board's cohort may each miss tasks: its fields read the shared ones.
+        "balanced": group.get("kind") == "model",
         "medians": [m.key for m in STORED_METRICS if m.config_aggregate == "median"],
         "lower": [m.key for m in STORED_METRICS if m.direction == "lower"],
         "run_keys": [m.key for m in STORED_METRICS if not m.graded],

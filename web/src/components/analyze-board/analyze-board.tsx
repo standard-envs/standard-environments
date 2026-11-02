@@ -205,11 +205,13 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
   const familyNames = distinguish(families, (ids) => modelShort(m.cfg[ids[0]].model), [(ids) => m.cfg[ids[0]].harness, (ids) => m.cfg[ids[0]].provider, (ids) => m.cfg[ids[0]].harness_version, (ids) => m.cfg[ids[0]].model]);
   /** A family's preset name, adding the agent, provider, version or full model where names collide. */
   const familyName = (ids: string[]) => `${familyNames.get(ids)}, every effort`;
+  // A model board's groups may each miss tasks; its presets pick from the groups it compares.
+  const model = m.d.group.kind === "model", picked = new Set(model ? m.cohort : m.complete);
   const presets: [string, string[]][] = [
     [`Every run group${m.ids.length > limit ? ` (first ${limit})` : ` (${m.ids.length})`}`, m.order],
-    ["Top 3 by reward", m.order.filter((id) => m.cfg[id].complete).slice(0, 3)],
+    ["Top 3 by reward", m.order.filter((id) => picked.has(id)).slice(0, 3)],
     ...families.map((ids): [string, string[]] => [familyName(ids), [...ids].sort((a, b) => EFFORTS.indexOf(m.cfg[a].effort ?? "") - EFFORTS.indexOf(m.cfg[b].effort ?? ""))]),
-    [`All complete (${m.complete.length})`, m.order.filter((id) => m.cfg[id].complete)],
+    [`${model ? "All compared" : "All complete"} (${picked.size})`, m.order.filter((id) => picked.has(id))],
     ["Clear", []],
   ];
   const judge = read.data.judge;

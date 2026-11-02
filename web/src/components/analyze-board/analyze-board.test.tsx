@@ -388,3 +388,14 @@ it("names what a model board's statistics compare and the tasks they cover, and 
   expect(await screen.findByText("Needs three or more complete run groups on two or more shared tasks.")).toBeTruthy();
   expect(screen.queryByText(/every model group with attempts ran/)).toBeNull();
 });
+
+it("picks a model board's presets from the groups it compares, though none ran every task", async () => {
+  serve({ board: { ...stored, group: { ...stored.group, kind: "model" }, configurations: stored.configurations.map((c) => ({ ...c, complete: false, compared: true })) } });
+  const select = mount([]);
+  fireEvent.click(await screen.findByRole("button", { name: "+ Add run group" }));
+  const every = stored.configurations.map((c) => `group:${c.key}`);
+  fireEvent.click(screen.getByRole("button", { name: "Top 3 by reward" }));
+  expect(new Set(select.mock.lastCall![0])).toEqual(new Set(every));
+  fireEvent.click(screen.getByRole("button", { name: `All compared (${every.length})` }));
+  expect(new Set(select.mock.lastCall![0])).toEqual(new Set(every));
+});

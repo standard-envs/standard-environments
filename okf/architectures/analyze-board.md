@@ -341,12 +341,13 @@ names up to three pairs that hold after the Holm adjustment, or says none does),
 fit and length bias (Spearman of reward against the trial's output tokens, from five
 trials).
 The statistics that need a balanced set (the omnibus test, rank intervals and tiers, task
-quality, and the task and metric fields) compare a cohort over the tasks every member of it
-ran (`shared` in `_field`; the `shared` CTE in `TASK_FIELD` and `METRIC_FIELD`). On a
-Standard board the cohort is the complete configurations, which ran every task, so the
-restriction changes nothing there. On a model setup's board it is every model group with
-attempts, complete or not (2026-11-02), so three groups covering 253, 254 and 255 of 256
-tasks are compared over the tasks all three ran; a group with no attempts is left out.
+quality, and the task and metric fields) compare a cohort. On a Standard board the cohort is
+the complete configurations, and the field queries read every task, as before. On a model
+setup's board it is every model group with attempts, complete or not (2026-11-02), compared
+over the tasks all of them ran: `shared` in `_field`, and the `shared` CTE that
+`TASK_FIELD` and `METRIC_FIELD` apply when the build passes `balanced`. Three groups
+covering 253, 254 and 255 of 256 tasks are compared over the tasks all three ran; a group
+with no attempts is left out.
 Each configuration carries `compared`, which the web reads as the cohort; a board stored
 before 2026-11-02 has no `compared`, and the web reads `complete` instead. On a model board
 the omnibus and rank cards name the shared task count. The frontier's marking reads the same cohort, each member over its own tasks.
