@@ -232,5 +232,5 @@ class UsageSampler:
                         self._usage.oom_kills += 1
         except OSError:
             logger.warning("docker events unavailable; out-of-memory kills uncounted")
-        # Cancelled by `stop` never reaches here; any other end leaves kills unseen.
+        # `stop` cancels this task before here, so reaching it means the stream ended.
         self._usage.oom_watched = False

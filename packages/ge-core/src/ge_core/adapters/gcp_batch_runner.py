@@ -181,7 +181,7 @@ CAPACITY_UNAVAILABLE = "capacity_unavailable"
 #: A phase's Batch job ended FAILED (the VM task exited non-zero).
 BATCH_JOB_FAILED = "batch_job_failed"
 #: A grader under limits lowered to its measured peak that was OOM-killed, timed out
-#: or went unwatched: its grade is not kept and the regrade runs at the declaration.
+#: or went unwatched: its grade is not kept and its output regrades.
 GRADER_LOWERED_LIMIT_FAILURE = "grader_lowered_limit_failure"
 #: A capacity expiry while the group's own decision was globally paced (180):
 #: the worker's KTD11 blanket non-retryable rule carves out this one reason.
@@ -3495,7 +3495,7 @@ class GcpBatchRunner:
                 typed,
                 RunStatus.FAILED,
                 "grader under limits lowered to its measured peak was killed out of "
-                "memory, timed out or went unwatched; it regrades at its declaration",
+                "memory, timed out or went unwatched; its output regrades",
                 failure=(BatchPhase.GRADER.value, GRADER_LOWERED_LIMIT_FAILURE, True),
             )
         if done.status is not RunStatus.SUCCEEDED:

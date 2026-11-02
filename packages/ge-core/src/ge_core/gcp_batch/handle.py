@@ -121,7 +121,7 @@ class GcpBatchHandle(BaseModel):
     #: The grader's own type when it differs from `machine_type`, sized like it.
     # No schema bump: an older worker ignores it and grades on `machine_type`.
     grader_machine_type: str | None = None
-    #: The container limits the grader's manifest lowers below the declaration.
+    #: Limits below the declaration that the grader's Batch job env sets, or None.
     grader_limits: ContainerLimits | None = None
     boot_image: str | None = None
     #: Per-job boot disk (GB); None reads the settings default (pre-415 handles).

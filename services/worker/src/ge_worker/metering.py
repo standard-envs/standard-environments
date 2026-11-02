@@ -191,8 +191,8 @@ async def _record_measurement(
 async def measured_grader_peak(
     session: AsyncSession, config: Mapping[str, Any] | None
 ) -> dict[str, float | int] | None:
-    """The largest cores and memory the grader of this job's one task, agent and model
-    reached at its declared limits; None unmeasured or after a kill, timeout or gap."""
+    """The largest cores and memory graders of this job's task, agent and model used
+    at declared limits; None unmeasured, or after a kill, timeout or unwatched run."""
     task, agent, model = job_task_and_agent(config)
     if task is None:
         return None
