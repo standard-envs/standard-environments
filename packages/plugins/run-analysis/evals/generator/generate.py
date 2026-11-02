@@ -485,7 +485,10 @@ def step_instruction(b: dict, found: Plugin, case: dict, step: dict, *, last: bo
     elif step["kind"] == "check":
         lines = [f"Check a benchmark run's suggestions {where}. Its report is in `{out}`.", "",
                  f"1. If `{out}/briefs/suggestion-check.md` exists, read it and do exactly what it says.",
-                 f"2. Run `{finish}`, which writes the final report."]  # fmt: skip
+                 f"2. Run `{finish}`, which writes the final report. If any of its `problems` start with",
+                 "   `suggestion-check.json:`, rewrite that suggestion without the leak, run",
+                 f"   `python3 {s}/ra_report.py check --out {out} --json`, follow its brief as in step 1",
+                 "   and run the finish command again, once."]  # fmt: skip
     elif step["kind"] == "master":
         lines = [f"Write the master summary of a benchmark run {where}. Its capability groups are",
                  f"analyzed in `{out}`.", "",

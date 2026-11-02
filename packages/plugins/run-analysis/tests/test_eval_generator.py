@@ -513,6 +513,14 @@ def test_a_single_job_task_finishes_and_grades_at_the_check(tmp_path: Path) -> N
     assert (task / "steps/suggestion-check/tests/rubric/reward.toml").is_file()
 
 
+def test_the_check_step_rewrites_a_refused_suggestion_as_the_skill_does(tmp_path: Path) -> None:
+    """Skill step 8 rewrites what the check refused and checks it again, once; the eval does too."""
+    case = _case(tmp_path / "cases", plan=_plan(["unclassified"], master=False, mode="job"))
+    assert generate.main(["--cases", str(case.parent), "--out", str(tmp_path / "tasks")]) == 0
+    text = (tmp_path / "tasks/c/steps/suggestion-check/instruction.md").read_text()
+    assert "`suggestion-check.json:`" in text and "ra_report.py check --out" in text
+
+
 def test_a_report_an_older_skill_wrote_is_the_baseline_not_the_oracle(tmp_path: Path) -> None:
     """The check rejects an older version's freshness markers (0.7.0 put cost and time in the
     numbers they hash), so such a report gets no solution; the README says it is the baseline."""
