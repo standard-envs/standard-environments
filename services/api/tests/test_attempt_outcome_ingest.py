@@ -1560,7 +1560,16 @@ async def test_a_non_zero_agent_exit_keeps_its_earned_grade(
     result["exception_info"] = None if split_batch else exited
     evidence = _TrialEvidence(
         authority="batch_attested" if split_batch else "host_attested",
-        agent_record={"exception_info": exited} if split_batch else None,
+        # The agent VM's record carries its own execution and usage beside the error.
+        agent_record=(
+            {
+                "exception_info": exited,
+                "agent_execution": result["agent_execution"],
+                "agent_result": result["agent_result"],
+            }
+            if split_batch
+            else None
+        ),
     )
     await ingest_trial_result(
         session, result, submitted_by="dev-admin", _evidence=evidence

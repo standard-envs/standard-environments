@@ -738,8 +738,9 @@ def build_parser() -> argparse.ArgumentParser:
         "--include-graded-timeouts",
         action="store_true",
         help=(
-            "Clear historical agent timeout errors when persisted grading succeeded, "
-            "and score 0 a timeout whose verifier wrote no reward."
+            "Clear historical graded agent errors (a timeout or a non-zero exit) when "
+            "persisted grading succeeded, score 0 a timeout whose verifier wrote no "
+            "reward, and restore the grade of a split run failed on a non-zero exit."
         ),
     )
     outcome_backfill.add_argument("--limit", type=int, default=None)
@@ -4356,10 +4357,13 @@ async def _run_attempt_outcome_backfill(args: argparse.Namespace) -> int:
         f"{report.reclassified} rewards_errored={report.rewards_errored} "
         f"no_answer={report.score_reasons_backfilled} "
         f"graded_timeouts={len(report.graded_timeout_trial_ids)} "
+        f"rescored_agent_exits={len(report.rescored_agent_exit_trial_ids)} "
         f"repaired_jobs={len(report.repaired_job_ids)}"
     )
     for trial_id in report.graded_timeout_trial_ids[:50]:
         print(f"  graded_timeout: {trial_id}")
+    for trial_id in report.rescored_agent_exit_trial_ids[:50]:
+        print(f"  rescored_agent_exit: {trial_id}")
     for identifier in report.repaired_job_ids[:50]:
         print(f"  repaired_job: {identifier}")
     for trial_id in report.reclassified_trial_ids[:50]:

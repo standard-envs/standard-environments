@@ -36,6 +36,7 @@ from ge_core.harbor.attempt_outcome import (
     SCORE_REASON_KEY,
     TIMEOUT_ZERO_KEY,
     classify_agent_phase,
+    classify_grader_attestation,
     classify_score_reason,
     classify_step_failures,
     graded_agent_error,
@@ -466,11 +467,15 @@ async def _rescore_failed_graded_agent_errors(
                 for key, value in payload.items()
                 if key not in (ATTEMPT_OUTCOME_KEY, ATTEMPT_FAILURE_KEY)
             }
+            # As live ingestion: a grader that attested incomplete fails the attempt,
+            # so a rewardless split grade (always `batch_grader_incomplete`) stays.
             if (
                 record is None
                 or trial.finished_at is None
                 or not timeout_grade_evidence(payload.get("_ge_evidence_authority"))
-                or not scored_agent_error(view, agent_record=record)
+                or classify_grader_attestation(payload.get("_ge_evidence_reason"))
+                is not None
+                or not graded_agent_error(view, agent_record=record)
                 or classify_agent_phase(
                     record,
                     gateway_requests=_gateway_requests(payload),
@@ -482,39 +487,21 @@ async def _rescore_failed_graded_agent_errors(
                 continue
             verifier = view.get("verifier_result")
             rewards = verifier.get("rewards") if isinstance(verifier, dict) else None
-            rows = list(
-                await session.scalars(
-                    sa.select(TrialReward).where(TrialReward.trial_id == trial.trial_id)
+            # Review (PR review, reward errors): ingest rewrote every row of a failed
+            # attempt to `agent_failed` (668 of 668 such rows, none step-namespaced,
+            # 2026-11-02), so these rows are the grade's own dimensions to restore.
+            for row in await session.scalars(
+                sa.select(TrialReward).where(TrialReward.trial_id == trial.trial_id)
+            ):
+                value = (
+                    rewards.get(row.dimension) if isinstance(rewards, dict) else None
                 )
-            )
-            if ungraded_agent_error(view, agent_record=record):
-                # As ingestion now records it: a scored 0 when the grader left none.
-                for row in rows:
-                    await session.delete(row)
-                session.add(
-                    TrialReward(
-                        trial_id=trial.trial_id,
-                        dimension=PREFERRED_REWARD_DIMENSION,
-                        value=0.0,
-                        status=RewardStatus.SCORED,
-                    )
-                )
-                view[TIMEOUT_ZERO_KEY] = True
-            else:
-                for row in rows:
-                    value = (
-                        rewards.get(row.dimension)
-                        if isinstance(rewards, dict)
-                        else None
-                    )
-                    if row.kind != "agent_failed" or not isinstance(
-                        value, (int, float)
-                    ):
-                        continue
-                    row.value = float(value)
-                    row.status = RewardStatus.SCORED.value
-                    row.error = None
-                    row.kind = None
+                if row.kind != "agent_failed" or not isinstance(value, (int, float)):
+                    continue
+                row.value = float(value)
+                row.status = RewardStatus.SCORED.value
+                row.error = None
+                row.kind = None
             trial.harbor_payload = view
             rescored.append(trial.trial_id)
             if trial.job_id is not None:

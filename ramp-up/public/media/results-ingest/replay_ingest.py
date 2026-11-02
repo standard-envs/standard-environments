@@ -51,9 +51,9 @@ from ge_core.harbor.attempt_outcome import (  # noqa: E402
     classify_verifier_phase,
     collect_agent_model_call_evidence,
     collect_verifier_stdout,
-    graded_agent_timeout,
-    timeout_zero_view,
-    ungraded_agent_timeout,
+    graded_agent_error,
+    ungraded_agent_error,
+    zero_reward_view,
 )
 from ge_core.harbor.reward_details import (  # noqa: E402
     merge_reward_detail_document,
@@ -183,9 +183,9 @@ def classify(trial_dir: Path, trial: dict):
         merge_reward_detail_document(reward_details, details, None)
     reward_details = reward_details or None
 
-    timeout_zero = ungraded_agent_timeout(trial, agent_record=None, reward_errors=None)
-    scored_timeout = graded_agent_timeout(
-        timeout_zero_view(trial) if timeout_zero else trial,
+    timeout_zero = ungraded_agent_error(trial, agent_record=None, reward_errors=None)
+    scored_timeout = graded_agent_error(
+        zero_reward_view(trial) if timeout_zero else trial,
         agent_record=None,
         reward_errors=None,
     )
@@ -197,7 +197,7 @@ def classify(trial_dir: Path, trial: dict):
             final_message=None,
             gateway_requests=None,
             gateway_requests_scope="job",
-            graded_timeout=scored_timeout,
+            graded_error=scored_timeout,
             trajectory_model_calls=None,
         )  # untrusted off the Batch lane
         or classify_verifier_phase(trial, stdout)
@@ -221,7 +221,7 @@ def shape_rows(trial_id, trial, verdict):
     """Hand port of _ingest_rewards + _ingest_criterion_results (results.py:2554)."""
     failure = verdict["failure"]
     source = (
-        timeout_zero_view(trial)
+        zero_reward_view(trial)
         if verdict["timeout_zero"] and failure is None
         else trial
     )

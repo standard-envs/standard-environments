@@ -764,8 +764,62 @@ def test_a_non_zero_agent_exit_with_a_reward_is_graded():
     from ge_core.harbor.attempt_outcome import graded_agent_error
 
     assert graded_agent_error(_SPLIT_GRADE, agent_record=_NON_ZERO_AGENT)
-    one_machine = {**_SPLIT_GRADE, "exception_info": _NON_ZERO_AGENT["exception_info"]}
+    # A one-machine trial result carries the agent's own execution and usage.
+    one_machine = {**_SPLIT_GRADE, **_NON_ZERO_AGENT}
     assert graded_agent_error(one_machine)
+
+
+#: Agent records of non-zero exits Harbor raised before any model call: an install that
+#: failed in setup (job 5834e291) and a run whose binary was missing (job dabb9cd2).
+_SETUP_EXIT = {
+    "exception_info": {
+        "exception_type": "NonZeroAgentExitCodeError",
+        "exception_message": "Command failed (exit 100): apt-get update",
+    },
+    "agent_setup": {
+        "started_at": "2026-11-02T00:17:24.894644Z",
+        "finished_at": "2026-11-02T00:18:33.273279Z",
+    },
+    "agent_execution": None,
+    "agent_result": None,
+}
+_UNMETERED_EXIT = {
+    "exception_info": {
+        "exception_type": "NonZeroAgentExitCodeError",
+        "exception_message": "Command failed (exit 127): $HOME/.local/bin/agy",
+    },
+    "agent_execution": {
+        "started_at": "2026-10-31T08:58:49.145051Z",
+        "finished_at": "2026-10-31T09:05:53.096589Z",
+    },
+    "agent_result": {
+        "n_input_tokens": None,
+        "n_cache_tokens": None,
+        "n_output_tokens": None,
+        "cost_usd": None,
+    },
+}
+
+
+def test_a_non_zero_exit_raised_in_agent_setup_is_not_graded():
+    """Harbor grades only errors raised while the agent runs (`_run_agent`); an install
+    that exited non-zero in setup ended the trial before any verification."""
+    from ge_core.harbor.attempt_outcome import graded_agent_error, scored_agent_error
+
+    assert not graded_agent_error(_SPLIT_GRADE, agent_record=_SETUP_EXIT)
+    assert not scored_agent_error(
+        {**_SPLIT_GRADE, "verifier_result": None}, agent_record=_SETUP_EXIT
+    )
+
+
+def test_a_non_zero_exit_with_no_recorded_model_call_is_not_graded():
+    """A non-zero exit is graded only when its record shows model calls: a run that
+    exited before calling a model (a missing binary) left no work to grade."""
+    from ge_core.harbor.attempt_outcome import graded_agent_error
+
+    assert not graded_agent_error(_SPLIT_GRADE, agent_record=_UNMETERED_EXIT)
+    one_machine = {**_SPLIT_GRADE, **_UNMETERED_EXIT}
+    assert not graded_agent_error(one_machine)
 
 
 def test_a_step_that_exited_non_zero_is_not_a_graded_agent_error():

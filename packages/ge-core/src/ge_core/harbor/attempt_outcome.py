@@ -15,6 +15,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal, NamedTuple, cast
 
+from harbor.agents.installed.base import NonZeroAgentExitCodeError
 from harbor.trial.verification import GRADED_AGENT_ERRORS
 
 from ge_core.harbor.evidence import holds_rewards, strip_reserved_fields
@@ -207,6 +208,7 @@ _IMAGE_PULL_MARKS = (
 
 
 AGENT_TIMEOUT = "AgentTimeoutError"
+NON_ZERO_AGENT_EXIT = NonZeroAgentExitCodeError.__name__
 
 #: Agent errors Harbor records and still grades after; read from Harbor so its list
 #: is the one rule (principal, 2026-11-02: "we should certainly follow harbor").
@@ -250,8 +252,26 @@ def _finished_graded_agent_error(
             continue
         if not isinstance(info, Mapping) or info.get("exception_type") not in graded:
             return False
+        if info.get("exception_type") == NON_ZERO_AGENT_EXIT and not _left_work(record):
+            return False
         timeout = True
     return timeout
+
+
+def _left_work(record: Mapping[str, Any]) -> bool:
+    """A non-zero exit's record shows the agent ran (Harbor grades only errors raised in
+    `_run_agent`, not an install in setup) and recorded at least one model token."""
+    execution = record.get("agent_execution")
+    usage = record.get("agent_result")
+    return (
+        isinstance(execution, Mapping)
+        and execution.get("started_at") is not None
+        and isinstance(usage, Mapping)
+        and any(
+            isinstance(count := usage.get(field), int | float) and count > 0
+            for field in USAGE_FIELDS
+        )
+    )
 
 
 def graded_agent_error(

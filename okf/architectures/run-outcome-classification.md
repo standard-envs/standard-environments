@@ -237,7 +237,7 @@ file creates no execution, trial evidence, grading event, or outcome projection.
 | failed launch (task secret) | the task requires a registry variable such as `HF_TOKEN` and the submitter has no usable saved token (`task_secret_missing`, not retried by the platform; save the token in Settings and run it again); refused before any VM boots on the Docker and Batch lanes alike | job `failed`, `last_error` names the Settings entry |
 | failed attempt (verifier) | the judge could not grade (`verifier_not_scored`, retryable as-is; `judge_credential_unusable` and `judge_model_unsupported`, not retryable as submitted: the credential or the model must change) | same, phase `verifier` |
 | failed attempt (step) | a multi-step trial in which any step raised an exception other than an agent timeout or a cancellation (`classify_step_failures`, which reads a split Batch run's agent-phase record as well as its grader's result; the backfill has only the stored result): the step's own agent or grader failure is named, its message prefixed `step <name>:`; a step grader image that did not build (`steps/<name>/tests:`) is phase `verifier`, and so is a grading exception from `retry_policy` (`RETRYABLE_GRADING_EXCEPTIONS` retryable, `NONRETRYABLE_GRADING_EXCEPTIONS` not: `verifier_not_scored`, except Harbor's `RegradeError`, which is `source_evidence_invalid`); anything else is phase `agent`, non-retryable for `retry_policy`'s `NONRETRYABLE_AGENT_EXCEPTIONS`. With several failed steps the attempt is phase `agent` if any step's agent failed, retryable only if every failed step is, and its message counts them | same as the failed attempt it maps to |
-| graded agent error | Harbor recorded an agent error it still grades after, from its own `GRADED_AGENT_ERRORS` (`AgentTimeoutError`, and since 2026-11-02 `NonZeroAgentExitCodeError`; read as `GRADED_AGENT_ERROR_TYPES`), the trial finished, and grading produced finite rewards without reward errors; a step's error must be the timeout | earned rewards remain `scored`; effective `exception_type` is null; raw Harbor exception evidence is retained |
+| graded agent error | Harbor recorded an agent error it still grades after, from its own `GRADED_AGENT_ERRORS` (`AgentTimeoutError`, and since 2026-11-02 `NonZeroAgentExitCodeError`; read as `GRADED_AGENT_ERROR_TYPES`), the trial finished, and grading produced finite rewards without reward errors; a non-zero exit also needs its record to show the agent ran and made a model call, and a step's error must be the timeout | earned rewards remain `scored`; effective `exception_type` is null; raw Harbor exception evidence is retained |
 | ungraded agent error | a graded agent error whose trial finished, whose verifier started (`verifier.started_at`, root or a step), and no reward (root or step) and no reward error exists | ingestion scores `reward` 0 (`scored`) and sets `_ge_timeout_zero`; otherwise as a graded agent error |
 | void | Harbor raised an exception other than a successfully graded agent error, or a reward dimension is `errored`, and the attempt is not a failed attempt; decided by the trial-outcome query in `run_groups.py`, not by `attempt_outcome.py` | `exception_type` set or an `errored` reward row |
 
@@ -279,7 +279,12 @@ list, `GRADED_AGENT_ERRORS` in `harbor/trial/verification.py`: an agent timeout 
 2026-11-02, a non-zero agent exit (principal: "we should certainly follow harbor"). Before
 that a split Batch run whose agent exited non-zero after model calls was stored as a failed
 `agent_environment_error` although its grader had scored it (17 attempts in production,
-GameASG sortie among them); a one-machine run was already graded. A multi-step trial keeps
+GameASG sortie among them); a one-machine run was already graded. Harbor grades only an error
+raised while the agent ran (`SingleStepTrial._run_agent`), so a non-zero exit counts only when
+its record shows the agent's execution started and at least one model token
+(`_left_work`): an install that failed in agent setup (31 stored attempts) or a run that
+recorded no usage (122, mostly missing binaries and blocked downloads) stays a failed
+attempt. A multi-step trial keeps
 the 2026-10-14 rule: only a step's timeout is graded, and a step that exited non-zero fails
 the attempt, although Harbor's own multi-step trial grades after any agent exception.
 Proven zero-model-call attempts and incomplete grader evidence still fail. The agent's error
@@ -333,8 +338,10 @@ pass reads the exception type from the failure message ingestion wrote
 (`classify_agent_record` writes `<type>: <message>` and `bounded_message` keeps its head),
 the usage from the stored `agent_result`, and the grade from the retained
 `verifier_result`. It restores the rewards ingestion had set to `errored` /
-`agent_failed`, or writes the 0 when the grader left none, and requires the same finished
-timestamp, evidence and model-call proof as the timeout repair. It is not paged by
+`agent_failed`, and requires the same finished
+timestamp, evidence and model-call proof as the timeout repair, and leaves an attempt whose
+grader attested `batch_grader_incomplete`, which ingest fails as `verifier_not_scored`; a
+rewardless split grade always carries that reason, so this pass never writes a 0. It is not paged by
 `--limit`: the outcome cursor never visits failed attempts. A job flips to succeeded only
 when every trial counts and its `last_error` and `terminal_error` are empty or repeat a
 rescored attempt's own failure message; both passes lock submissions in job UUID order

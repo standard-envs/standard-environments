@@ -589,7 +589,12 @@ async def _failed_agent_exit_job(
 
 
 async def _failed_agent_exit_trial(
-    session, *, job_id: UUID, output_tokens: int = 1291, trial_id: UUID | None = None
+    session,
+    *,
+    job_id: UUID,
+    output_tokens: int = 1291,
+    trial_id: UUID | None = None,
+    stored: dict | None = None,
 ) -> UUID:
     """The grader trial of a split run (sortie, job 763014f3) that ingest failed on the
     agent's non-zero exit: no exception of its own, the grader's rewards retained."""
@@ -609,6 +614,7 @@ async def _failed_agent_exit_trial(
                 "phase": "agent",
                 "message": _EXIT_MESSAGE,
             },
+            **(stored or {}),
         },
     )
     trial.job_id = job_id
@@ -734,6 +740,110 @@ async def test_a_stored_one_machine_non_zero_exit_is_cleared_like_a_timeout(
     assert report.repaired_job_ids == []
     assert (await session.get(Trial, trial.trial_id)).exception_type is None
     assert (await session.get(JobSubmission, job_id)).status == RunStatus.FAILED
+
+
+#: Stored payload fields of failed non-zero exits Harbor would not grade (production,
+#: 2026-11-02): an install that failed in setup (31 trials), a run with no usage (122).
+_NOT_GRADED = {
+    "setup": {"agent_execution": None, "agent_result": None},
+    "unmetered": {
+        "agent_result": {
+            "n_input_tokens": None,
+            "n_cache_tokens": None,
+            "n_output_tokens": None,
+            "cost_usd": None,
+        }
+    },
+}
+
+
+@pytest.mark.parametrize("shape", sorted(_NOT_GRADED))
+async def test_a_stored_non_zero_exit_that_left_no_work_stays_failed(
+    session, users, shape
+):
+    """A non-zero exit raised in agent setup, or with no recorded model call, is not
+    graded, so its stored failure and its job stay as ingest left them."""
+    job_id = uuid4()
+    await _failed_agent_exit_job(session, job_id=job_id)
+    await _failed_agent_exit_trial(session, job_id=job_id, stored=_NOT_GRADED[shape])
+
+    report = await backfill_attempt_outcomes(
+        session, job_id=job_id, include_graded_timeouts=True
+    )
+
+    assert report.rescored_agent_exit_trial_ids == []
+    assert report.repaired_job_ids == []
+
+
+async def test_a_stored_failure_whose_grader_attested_incomplete_stays_failed(
+    session, users
+):
+    """A split grader that never scored (`batch_grader_incomplete`, 9 stored timeouts
+    with model calls, 2026-11-02) fails the attempt at ingest; the rescore leaves it."""
+    job_id = uuid4()
+    await _failed_agent_exit_job(session, job_id=job_id)
+    await _failed_agent_exit_trial(
+        session,
+        job_id=job_id,
+        stored={
+            "verifier_result": None,
+            "_ge_evidence_authority": "invalid",
+            "_ge_evidence_reason": "batch_grader_incomplete",
+            ATTEMPT_FAILURE_KEY: {
+                "code": "agent_environment_error",
+                "phase": "agent",
+                "message": "AgentTimeoutError: Agent execution timed out",
+            },
+        },
+    )
+
+    report = await backfill_attempt_outcomes(
+        session, job_id=job_id, include_graded_timeouts=True
+    )
+
+    assert report.rescored_agent_exit_trial_ids == []
+    assert report.repaired_job_ids == []
+
+
+async def test_the_outcome_backfill_command_names_rescored_trials(
+    monkeypatch, capsys
+) -> None:
+    """A rescored attempt whose job stays failed is still named, in the preview too."""
+    import contextlib
+    from argparse import Namespace
+
+    from ge_api import cli
+    from ge_api.services.attempt_outcome_backfill import (
+        AttemptOutcomeBackfillReport,
+    )
+
+    rescored = uuid4()
+
+    @contextlib.asynccontextmanager
+    async def session_scope():
+        """No database: the backfill below never reads it."""
+        yield object()
+
+    async def backfill(_session, **_kwargs):
+        """One rescored attempt in a job that stayed failed."""
+        return AttemptOutcomeBackfillReport(rescored_agent_exit_trial_ids=[rescored])
+
+    monkeypatch.setattr(cli, "session_scope", session_scope)
+    monkeypatch.setattr(cli, "backfill_attempt_outcomes", backfill)
+    args = Namespace(
+        limit=None,
+        job_id=None,
+        dry_run=True,
+        after=None,
+        include_score_reasons=False,
+        include_graded_timeouts=True,
+    )
+
+    assert await cli._run_attempt_outcome_backfill(args) == 0
+
+    out = capsys.readouterr().out
+    assert "rescored_agent_exits=1" in out
+    assert f"  rescored_agent_exit: {rescored}" in out
 
 
 async def test_a_rescored_agent_exit_leaves_a_job_whose_other_trial_failed(
