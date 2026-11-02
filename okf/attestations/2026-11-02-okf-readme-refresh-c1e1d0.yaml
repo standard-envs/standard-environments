@@ -32,7 +32,7 @@
   kind: reread
   status: warning
   method: "A Haiku 5.5 agent read the baseline table and ID-02/ID-04 against the code; the controller confirmed each symbol the status list cites exists (oidc_identity.py WorkOS JWKS, reresolve_for_retry, CredentialUnusable, judge_credential_id, retry_agent_job, funding_route, record_credential_use in plugin_runs.py and task_qa.py) and grepped for the planned fresh-auth window and replacement receipt (no match). Sections 5-14 are design text and were not checked against the code, hence warning."
-  details: "Adds a dated implementation-status list (implemented vs planned) before section 2; stale_after renewed."
+  details: "Adds a dated implementation-status list (implemented vs planned) before section 2; stale_after left at 2026-10-05 because sections 5-14 were not re-read."
 - note: "okf/architectures/harness-library.md"
   by: "claude-haiku/okf-readme-refresh"
   at: "2026-11-02T22:58:01Z"

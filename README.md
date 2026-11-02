@@ -263,8 +263,10 @@ the test record, and every push goes through it:
   anything but `0`.
 
 CI (`.github/workflows/ci.yml`) keeps the full planner and test matrix, which runs
-only when dispatched by hand. A push to `main` runs one marker job, and the release
-chain follows it: Build images (on beast), then Migrate database, then Deploy.
+only when dispatched by hand. A push to `main` runs one marker job. When the owner
+account made that push, the release chain follows it: Build images (on beast), then
+Migrate database, then Deploy. Build images' `pending` job checks `github.actor_id`,
+so another actor's push starts no release.
 
 ## Database migrations
 

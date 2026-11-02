@@ -74,7 +74,7 @@ supersedes: []
 
 Production is one e2-standard-2 VM, `ge-dev-main`, on the `ge-dev-app` VPC. It egresses
 from one reserved address (`terraform output main_vm_egress_ip`, 2026-10-02) and admits
-only IAP SSH; there is no Cloud NAT. Compose runs the API, web, one worker, `score-worker` and `finish-worker` (each serving one queue), the WorkOS identity sync
+only IAP SSH; there is no Cloud NAT. Compose runs the API, web, the main worker (the shared, control and imports queues), `score-worker` and `finish-worker` (one queue each), the WorkOS identity sync
 from the two images built on beast. The API, worker and identity sync each open Cloud SQL
 in-process with IAM login (`GE_API_CLOUD_SQL_INSTANCE` from `deploy.env`), so there is no proxy
 or socket; web talks only to the API. The worker
