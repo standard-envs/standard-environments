@@ -63,6 +63,7 @@ from ge_api.services.leaderboard_scoring import (
     score_samples,
 )
 from ge_api.services.leaderboard_sort import SortKey, order_page, sort_rows
+from ge_api.services.model_setup_tables import SETUP_TABLES, setup_kind
 from ge_api.services.observability import trial_set_readable
 from ge_api.services.run_groups import canonical_run_group_digest
 from ge_api.services.score_state import scores_state
@@ -70,6 +71,7 @@ from ge_api.services.stored_leaderboard import (
     COVERAGE_COLUMNS,
     coverage_of,
     viewer_may_read_stored_page,
+    viewer_sees_every_task,
 )
 from ge_api.services.visibility import public_task_clause, visible_to
 from ge_core.ports.identity import Principal
@@ -422,7 +424,7 @@ async def write_model_settings(
     await session.flush()
     from ge_api.services.analyze_parts import DEFINITION
     from ge_api.services.analyze_rebuild import request_rebuilds
-    from ge_api.services.leaderboard_model_refresh import mark_setups, setup_kind
+    from ge_api.services.leaderboard_model_refresh import mark_setups
 
     # A changed definition: the stored page is the old setup's until the rebuild.
     await mark_setups(session, setup_kind(row), [row.id], DEFINITION)
@@ -446,7 +448,6 @@ async def _stored_model_page(
     cannot see everything it covers)."""
     from ge_api.services.analyze_parts import marks_of, serves_stored_page
     from ge_api.services.analyze_rebuild import start_rebuilds
-    from ge_api.services.leaderboard_model_refresh import SETUP_TABLES, setup_kind
 
     if context.row is None:
         return None
@@ -503,7 +504,7 @@ async def reads_stored_setup(
     stored: Any,
 ) -> bool:
     """Whether this reader may have a setup's stored page: on a benchmark by Standard's
-    rule (exactly its runs and every trial and task), on a dataset every trial."""
+    rule (exactly its runs, every trial and task), on a dataset every trial and task."""
     coverage = coverage_of(stored)
     if coverage is None:
         return False
@@ -513,7 +514,7 @@ async def reads_stored_setup(
         )
     return await trial_set_readable(
         session, principal, frozenset(coverage.page_trial_ids or coverage.trial_ids)
-    )
+    ) and await viewer_sees_every_task(session, principal, coverage.task_ids)
 
 
 async def allowed_setup_page_ids(
@@ -523,7 +524,6 @@ async def allowed_setup_page_ids(
     read's rule, else none. Nothing is written."""
     from ge_api.services.analyze_parts import marks_of, serves_stored_page
     from ge_api.services.dataset_reads import publication_exists
-    from ge_api.services.leaderboard_model_refresh import SETUP_TABLES, setup_kind
 
     settings = await session.get(LeaderboardModelSettings, settings_id)
     if settings is None or setup_kind(settings) != owner:
@@ -656,23 +656,21 @@ async def model_group_page(
             return stored
         if context.row is not None and context.groups:
             from ge_api.services.analyze_rebuild import request_rebuilds
-            from ge_api.services.leaderboard_model_refresh import (
-                SETUP_TABLES,
-                mark_setups,
-                setup_kind,
-            )
+            from ge_api.services.leaderboard_model_refresh import mark_setups
 
             kind = setup_kind(context.row)
             table, _ = SETUP_TABLES[kind]
-            # A cold read marks a setup with no stored page, as Standard's read does.
+            # A cold read marks a setup never built, as Standard's read does; one whose
+            # build stored nothing (no owner or revision) reads live until marked.
             built = await session.scalar(
                 sa.select(table.page.is_not(None)).where(
                     table.settings_id == context.row.id
                 )
             )
-            if not built and not context.row.dirty:
+            unbuilt = not built and context.row.computed_at is None
+            if unbuilt and not context.row.dirty:
                 await mark_setups(session, kind, [context.row.id])
-            if context.row.dirty or not built:
+            if context.row.dirty or unbuilt:
                 request_rebuilds(session, [(kind, context.owner.owner_id)])
     evidence = context.evidence
     family_rows = sa.select(selected_family_rows(families)).cte("model_group_families")

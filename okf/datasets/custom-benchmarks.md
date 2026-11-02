@@ -932,9 +932,10 @@ First saves serialize on the database owner/audience lock; a request whose initi
 definition token became outdated after the winner committed returns 409.
 A revoked reader's next REST request returns 404. Reading a dirty saved page requests its
 owner rebuild, so a failed preparation recovers through the REST fallback. Each reader's
-scores use their own visibility rules: a prepared page is reused only when it holds that
-reader's exact evidence (`okf/architectures/analyze-board.md`), so a share or run-privacy
-change is right on the next read.
+scores use their own visibility rules: the setup's stored page is served only to a reader
+who may see every trial, run and task it covers, and anyone else is scored live
+(`okf/architectures/analyze-board.md`), so a share or run-privacy change is right on the
+next read.
 Preview and save requests reject unknown fields in the setup and each group, and group
 names must be unique within a setup, compared trimmed and case-insensitively. Duplicate
 group opens its draft on an unused name within the 200-character limit.

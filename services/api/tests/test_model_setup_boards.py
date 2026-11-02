@@ -1,21 +1,35 @@
 """A model setup's stored row is a board like Standard's: a row per model group, served
 by Zero only to its readers, and built once for setups saved before rows were stored."""
 
+from datetime import timedelta
+from uuid import uuid4
+
 import pytest
 import sqlalchemy as sa
-from test_custom_benchmark_rounds_api import OWNER, STRANGER
+from test_analyze_board import _scored
+from test_custom_benchmark_rounds_api import FINISHED, OWNER, STRANGER, _trial
 from test_leaderboard_model_lifetime import _setup
 
 from ge_api.db.tables import (
     AnalyzeDatasetModelStats,
     AnalyzeModelStats,
+    RunGroupTask,
     ScoreRefreshQueue,
     Task,
+    User,
+)
+from ge_api.leaderboard_model_schemas import (
+    LeaderboardModelGroupDefinition,
+    LeaderboardModelSettingsWrite,
 )
 from ge_api.services import analyze_parts
+from ge_api.services import leaderboard_model_groups as groups
 from ge_api.services.analyze_stats import zero_readable_boards
+from ge_api.services.leaderboard_model_groups import reads_stored_setup
 from ge_api.services.leaderboard_model_refresh import backfill_model_setups
-from ge_api.testing import stored_setup, worker_sessions
+from ge_api.testing import drain_score_queue, stored_setup, worker_sessions
+from ge_core.harbor.attempt_outcome import ATTEMPT_OUTCOME_KEY
+from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal, Role
 
 
@@ -28,6 +42,78 @@ async def test_two_groups_of_one_model_are_two_board_rows(session, users):
     assert [c["name"] for c in configurations] == ["First model", "Second model"]
     assert len({c["id"] for c in configurations}) == 1
     assert len({c["key"] for c in configurations}) == 2
+
+
+async def test_an_errored_attempt_counts_for_the_groups_whose_versions_ran(
+    session, users
+):
+    """Two groups of one model over different task versions share its configuration,
+    so an error on version 2 counts for the group whose samples ran version 2 alone."""
+    benchmark, tasks, run = await _scored(session)
+    later = Task(
+        org=tasks[0].org,
+        name=tasks[0].name,
+        version=2,
+        digest=f"sha256:{uuid4().hex}{uuid4().hex}",
+        archive_digest=f"sha256:{uuid4().hex}{uuid4().hex}",
+        contributor_id=OWNER,
+        title="Task 0, version 2",
+    )
+    session.add(later)
+    await session.flush()
+    session.add(
+        RunGroupTask(
+            group_id=run.group_id,
+            ordinal=len(tasks),
+            task_id=later.task_id,
+            task_digest=later.digest,
+            archive_digest=later.archive_digest,
+        )
+    )
+    after = FINISHED + timedelta(minutes=5)
+    await _trial(session, run, later, model="model-a", reward=1.0, finished_at=after)
+    _, agent = await _trial(
+        session, run, later, model="model-a", reward=None, finished_at=after
+    )
+    agent.harbor_payload = {**agent.harbor_payload, ATTEMPT_OUTCOME_KEY: "failed"}
+    await session.flush()
+    await drain_score_queue(session)
+    owner = groups.ModelGroupOwner(
+        benchmark.benchmark_id,
+        Principal(user_id=OWNER, role=Role.CONTRIBUTOR),
+        benchmark,
+    )
+    context = await groups.model_group_context(session, owner)
+    current = await groups.read_model_settings(session, context)
+    window = {
+        "model_provider": "openai",
+        "model_name": "model-a",
+        "reasoning_effort": "high",
+        "task_version_from": 1,
+        "harness_versions": {"codex": ["1.0.0"]},
+    }
+    context = await groups.write_model_settings(
+        session,
+        context,
+        LeaderboardModelSettingsWrite(
+            version=current.version,
+            task_ids=[t.task_id for t in tasks],
+            groups=[
+                LeaderboardModelGroupDefinition(
+                    group_id=uuid4(), name="v1", task_version_to=1, **window
+                ),
+                LeaderboardModelGroupDefinition(
+                    group_id=uuid4(), name="v2", task_version_to=2, **window
+                ),
+            ],
+        ),
+    )
+    await drain_score_queue(session)
+    stored = await stored_setup(session, context.row)
+    board = await analyze_parts.read_document(session, stored.board_id)
+    keys = {c["name"]: c["key"] for c in board["configurations"]}
+    failed = {r["config"] for r in board["outcomes"] if r["outcome_class"] == "failed"}
+    assert failed == {keys["v2"]}
 
 
 async def _granted(session, contexts, principal):
@@ -62,6 +148,56 @@ async def test_zero_serves_a_personal_model_board_to_its_creator_alone(session, 
     stranger = Principal(user_id=STRANGER, role=Role.CONTRIBUTOR)
     assert await _granted(session, contexts, owner) == {"personal"}
     assert await _granted(session, contexts, stranger) == set()
+
+
+async def test_dataset_model_page_is_not_served_over_a_task_the_reader_cannot_see(
+    session, users
+):
+    """A dataset setup's page names its compared tasks, so a reader who can no longer
+    see one reads it live, as on a benchmark and as Zero's board grant rules."""
+    _, public = await _setup(session, "public")
+    stored = await stored_setup(session, public.row)
+    stranger = Principal(user_id=STRANGER, role=Role.CONTRIBUTOR)
+    assert await reads_stored_setup(session, stranger, None, stored)
+    task = await session.get(Task, stored.task_ids[0])
+    task.visibility = TaskVisibility.PRIVATE
+    await session.flush()
+    assert not await reads_stored_setup(session, stranger, None, stored)
+
+
+async def test_a_setup_whose_build_stores_no_page_reads_live_and_stays_unmarked(
+    session, users
+):
+    """A rebuild that stores nothing (here the benchmark owner left) is not marked
+    again by the next read, so reads do not write a mark and rebuild it each time."""
+    _, context = await _setup(session, "benchmark")
+    (await session.get(User, OWNER)).is_active = False
+    await groups.refresh_model_group_settings(session, context.row)
+    await session.flush()
+    assert await stored_setup(session, context.row) is None
+    assert not context.row.dirty and context.row.computed_at is not None
+    assert (await groups.model_group_page(session, context)).total == 2
+    await session.flush()
+    await session.refresh(context.row)
+    assert not context.row.dirty
+    assert await stored_setup(session, context.row) is None
+
+
+async def test_saving_no_groups_stops_the_old_page_before_its_rebuild(session, users):
+    """A save that removes every group marks the stored board by definition, so the
+    old groups are not served while the rebuild that drops the row is pending."""
+    _, context = await _setup(session, "benchmark", evidence=True)
+    stored = await stored_setup(session, context.row)
+    current = await groups.read_model_settings(session, context)
+    context = await groups.write_model_settings(
+        session,
+        context,
+        groups.LeaderboardModelSettingsWrite(
+            version=current.version, task_ids=current.task_ids, groups=[]
+        ),
+    )
+    assert await analyze_parts.marks_of(session, [stored.board_id])
+    assert (await groups.model_group_page(session, context)).total == 0
 
 
 async def test_backfill_marks_each_unstored_setup_once(session, users):

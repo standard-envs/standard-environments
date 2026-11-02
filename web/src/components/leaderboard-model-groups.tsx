@@ -98,6 +98,8 @@ export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "cu
   const restQuery = useBenchmarkQuery({
     queryKey: [...ownerKey, "page", { offset, sort: sortKey, freshAfter }],
     enabled: !live.page && live.fallbackReady,
+    // REST is the only source for a reader Zero does not serve, so it refetches as
+    // Standard's group bar does (leaderboard-group-bar.tsx); a shown Zero page disables it.
     refetchInterval: 30_000,
     queryFn: /** Aggregate matching runs for every configured model group. */ ({ signal }) => fetchModelGroupPage(ownerKind, benchmarkId, audience, offset, sort, signal),
   });

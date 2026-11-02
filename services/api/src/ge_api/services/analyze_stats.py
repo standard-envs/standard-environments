@@ -105,6 +105,7 @@ from ge_api.services.metric_registry import (
     MetricRow,
     metric_row,
 )
+from ge_api.services.model_setup_tables import SETUP_TABLES, setup_kind
 from ge_api.services.observability import authorize_trial_set, trial_set_readable
 from ge_api.services.run_visibility import job_visible_to
 from ge_api.services.score_state import scores_state
@@ -223,6 +224,10 @@ def _selection(
     runs: set[UUID] = set()
     digests: dict[str, list[str]] = {}
     tasks: set[UUID] = set()
+    # The versions each comparison's samples ran: the page's for Standard rows, each
+    # model group's own, since one board compares groups over their own versions.
+    ran: dict[UUID | None, set[UUID]] = {}
+    compares: dict[str, UUID | None] = {}
     rows = [(row, True) for row in items] + [(row, False) for row in incomplete]
     keys = _config_keys([_row_id(row) for row, _ in rows])
     for row, finished in rows:
@@ -249,6 +254,7 @@ def _selection(
         )
         if finished:
             complete.append(key)
+        compares[key] = _row_group(row)
         for evidence in row.evidence:
             # Two model groups may admit one configuration: each counts its errors.
             owners = digests.setdefault(
@@ -257,6 +263,7 @@ def _selection(
             if key not in owners:
                 owners.append(key)
             tasks.add(evidence.task_id)
+            ran.setdefault(_row_group(row), set()).add(evidence.task_id)
             # Review finding (PR 1174, values from runs a viewer cannot see) does not
             # hold: a skipped attempt adds no value, and every attempt that adds one is
             # in `runs`, which the read checks against the viewer's own run scope.
@@ -275,6 +282,7 @@ def _selection(
         "meta": meta,
         "digests": digests,
         "tasks": tasks,
+        "versions": {key: ran.get(group, set()) for key, group in compares.items()},
     }
 
 
@@ -292,7 +300,11 @@ async def _failed_attempts(
     # Errors only: a failed job's scored sibling, which it also left out, is none.
     query = (
         sa.select(
-            failed.c.config_digest, failed.c.trial_id, failed.c.round_pool, Trial.job_id
+            failed.c.config_digest,
+            failed.c.task_id,
+            failed.c.trial_id,
+            failed.c.round_pool,
+            Trial.job_id,
         )
         .join(TrialOutcome, TrialOutcome.trial_id == failed.c.trial_id)
         .join(Trial, Trial.trial_id == failed.c.trial_id)
@@ -310,8 +322,9 @@ async def _failed_attempts(
     rows = await session.execute(query)
     return [
         (key, str(trial), [pool, str(job)])
-        for digest, trial, pool, job in rows
+        for digest, task, trial, pool, job in rows
         for key in chosen["digests"][digest]
+        if task in chosen["versions"][key]
     ]
 
 
@@ -1009,9 +1022,9 @@ async def store_model_setup(
     """Store a model setup's page over its *compared* tasks and the board over its
     groups, as *viewer* (the benchmark's owner, the creator, or None for a public setup)
     sees them; no page drops the row, whose delete trigger drops its parts."""
-    table: type[AnalyzeModelStats | AnalyzeDatasetModelStats] = (
-        AnalyzeModelStats if settings.custom_benchmark_id else AnalyzeDatasetModelStats
-    )
+    kind = setup_kind(settings)
+    table: type[AnalyzeModelStats | AnalyzeDatasetModelStats]
+    table, column = SETUP_TABLES[kind]
     owner_id = settings.custom_benchmark_id or settings.dataset_id
     assert owner_id is not None
     kept: AnalyzeModelStats | AnalyzeDatasetModelStats | None = await session.get(
@@ -1021,7 +1034,7 @@ async def store_model_setup(
         if kept is not None:
             await session.delete(kept)
         return
-    if settings.custom_benchmark_id is not None:
+    if kind == "benchmark":
         assert viewer is not None
         benchmark = await session.get(CustomBenchmark, owner_id)
         assert benchmark is not None
@@ -1056,9 +1069,7 @@ async def store_model_setup(
     named = sorted({e.group_id for row in rows for e in row.evidence})
     tasks = sorted({*await _trial_tasks(session, covered)} | set(compared))
     row = kept or table(settings_id=settings.id)
-    setattr(
-        row, "benchmark_id" if table is AnalyzeModelStats else "dataset_id", owner_id
-    )
+    setattr(row, column, owner_id)
     row.page = json.loads(page.model_dump_json())
     row.page_trial_ids = covered
     row.named_run_group_ids = named

@@ -2,7 +2,7 @@
 
 import logging
 from collections.abc import Iterable
-from typing import Any, cast
+from typing import cast
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -10,42 +10,29 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.tables import (
-    AnalyzeDatasetModelStats,
-    AnalyzeModelStats,
     LeaderboardModelGroup,
     LeaderboardModelSettings,
 )
 from ge_api.services.analyze_parts import DATA, clear_mark, mark_boards, marks_of
 from ge_api.services.leaderboard_model_groups import refresh_model_group_settings
+from ge_api.services.model_setup_tables import (
+    SETTINGS_OWNER_COLUMNS,
+    SETUP_TABLES,
+)
 
 logger = logging.getLogger(__name__)
-
-_SETTINGS_OWNER_COLUMNS = {
-    "benchmark": LeaderboardModelSettings.custom_benchmark_id,
-    "dataset": LeaderboardModelSettings.dataset_id,
-}
-#: Each owner kind's stored setup table and its owner column.
-SETUP_TABLES: dict[str, tuple[Any, str]] = {
-    "benchmark": (AnalyzeModelStats, "benchmark_id"),
-    "dataset": (AnalyzeDatasetModelStats, "dataset_id"),
-}
-
-
-def setup_kind(settings: LeaderboardModelSettings) -> str:
-    """The owner kind a setup is stored under."""
-    return "benchmark" if settings.custom_benchmark_id is not None else "dataset"
 
 
 async def setup_boards(
     session: AsyncSession, kind: str, settings_ids: Iterable[UUID]
 ) -> list[UUID]:
-    """The board of each of these setups holding a group; one not built yet gets a
-    placeholder (a row holding only its mark), so there is a board to mark and watch."""
+    """The board of each of these setups that keeps one; one holding a group but not
+    built yet gets a placeholder (a row holding only its mark) to mark and watch."""
     table, column = SETUP_TABLES[kind]
     ids = sorted(set(settings_ids))
     if not ids:
         return []
-    owner = _SETTINGS_OWNER_COLUMNS[kind]
+    owner = SETTINGS_OWNER_COLUMNS[kind]
     held = (
         await session.execute(
             sa.select(LeaderboardModelSettings.id, owner).where(
@@ -70,11 +57,10 @@ async def setup_boards(
                 for settings_id, owner_id in held
             ],
         )
+    # A setup whose groups were all removed keeps its row until the rebuild drops it.
     return list(
         await session.scalars(
-            sa.select(table.board_id).where(
-                table.settings_id.in_([settings_id for settings_id, _ in held])
-            )
+            sa.select(table.board_id).where(table.settings_id.in_(ids))
         )
     )
 
@@ -103,7 +89,7 @@ async def mark_model_group_settings(
 ) -> bool:
     """Mark every setup of an owner, personal ones too, for its rebuild (by definition
     when what they compare changed); True when one was marked."""
-    column = _SETTINGS_OWNER_COLUMNS.get(kind)
+    column = SETTINGS_OWNER_COLUMNS.get(kind)
     # A board kind with no settings owner column holds no model setups.
     if column is None:
         return False
@@ -122,8 +108,11 @@ async def rebuild_model_group_settings(
 ) -> bool:
     """Store an owner's marked setups, each in its own commit; True when a mark arrived
     during it."""
-    column = _SETTINGS_OWNER_COLUMNS[kind]
+    column = SETTINGS_OWNER_COLUMNS[kind]
     table, _ = SETUP_TABLES[kind]
+    # Review finding (each creator's personal setup rebuilds per change) holds no load
+    # today: personal setups are built as their creator by design, and production held
+    # one setup, none personal, on 2026-11-01.
     owned = column == owner_id
     async with sessions() as session:
         seen = {
@@ -177,7 +166,7 @@ async def rebuild_model_group_settings(
 async def marked_model_group_owners(session: AsyncSession) -> set[tuple[str, UUID]]:
     """Discover marked model setups even when their owner has no Standard board."""
     owners: set[tuple[str, UUID]] = set()
-    for kind, column in _SETTINGS_OWNER_COLUMNS.items():
+    for kind, column in SETTINGS_OWNER_COLUMNS.items():
         found = await session.scalars(
             sa.select(column).where(
                 column.is_not(None), LeaderboardModelSettings.dirty.is_(True)
@@ -195,7 +184,7 @@ async def backfill_model_setups(sessions: async_sessionmaker[AsyncSession]) -> i
     try:
         async with sessions() as session, session.begin():
             done = 0
-            for kind, column in _SETTINGS_OWNER_COLUMNS.items():
+            for kind, column in SETTINGS_OWNER_COLUMNS.items():
                 table, _ = SETUP_TABLES[kind]
                 unstored = (
                     await session.execute(

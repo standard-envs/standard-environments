@@ -56,3 +56,17 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named only through sync_reads.py, db/tables/__init__.py, test_migrations.py or a changed note's dependency. Searched each for model group, model setup, aggregate_page, model_group_settings and analyze_model_stats: no mention. Not otherwise read."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat/model-groups-stored"
+  at: "2026-11-02T03:25:11Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Model groups reader-visibility paragraph of custom-benchmarks.md (the 'Each reader's scores use their own visibility rules' sentence) against reads_stored_setup, viewer_may_read_stored_page and viewer_sees_every_task, after the pre-push review found it still described the removed exact-evidence reuse. The rest of the note was not re-read."
+  details: "The stored page is served only to a reader who may see every trial, run and task it covers; anyone else is scored live."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/feat/model-groups-stored"
+  at: "2026-11-02T03:25:12Z"
+  kind: reread
+  status: pass
+  method: "Re-read only the Model groups paragraph of the web cache section against cacheableKey (benchmark-cache/protocol.ts), the Model groups save's invalidateQueries(ownerKey) and useZeroLeaderboardPage, after the deleted freshness hook stopped sending owner metadata invalidations. The rest of the note was not re-read."
+  details: "Model groups keeps its settings and page in memory; a save invalidates the owner's queries and the stored page arrives through Zero."

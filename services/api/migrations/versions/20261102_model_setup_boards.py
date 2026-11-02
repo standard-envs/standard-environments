@@ -137,6 +137,9 @@ def upgrade() -> None:
         )
     for function in _flag_functions(_STORED_PAGES):
         op.execute(function)
+    # Review finding (old pods read these until the deploy swap) stands as the owner's
+    # call: a change ships its column drops in its own PR, and the page they held is
+    # derived, so a model-group read in that window fails until the new release serves.
     op.drop_column("leaderboard_model_settings", "aggregate_page")
     op.drop_column("leaderboard_model_settings", "aggregate_fingerprint")
 
