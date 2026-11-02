@@ -156,9 +156,13 @@ def test_a_step_that_builds_images_leaves_git_its_own_github_login() -> None:
     """beast's git gets GitHub logins from `gh`, which takes GH_TOKEN first, so a job
     token there fails the private harbor-patches clone; the lookup has its own name."""
     steps = [
-        (path.name, {**job.get("env", {}), **step.get("env", {})})
+        (
+            path.name,
+            {**flow.get("env", {}), **job.get("env", {}), **step.get("env", {})},
+        )
         for path in (WORKFLOWS / "build-images.yml", WORKFLOWS / "deploy.yml")
-        for job in _workflow(path)["jobs"].values()
+        for flow in [_workflow(path)]
+        for job in flow["jobs"].values()
         for step in job.get("steps", [])
         if "build_hosted_image.py" in step.get("run", "")
     ]
