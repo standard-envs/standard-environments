@@ -1041,6 +1041,43 @@ async def test_incomplete_round_missing_tasks_are_paginated(
     ]
 
 
+@pytest.mark.parametrize("section", ["all", "progress"])
+async def test_nearest_incomplete_round_reports_its_score_so_far(
+    client, session, two_publications, section
+) -> None:
+    """The closest incomplete round shows the mean of the tasks it covers so far."""
+    memberships = list(
+        await session.scalars(
+            sa.select(CanonicalDatasetTask)
+            .where(CanonicalDatasetTask.dataset_id == two_publications["alpha"])
+            .order_by(CanonicalDatasetTask.ordinal)
+        )
+    )
+    for index, value in enumerate((1.0, 0.5)):
+        task = await session.get(Task, memberships[index].task_id)
+        assert task is not None
+        job = await _run(session, task, status=RunStatus.SUCCEEDED)
+        await _score(
+            session,
+            job,
+            task,
+            seed=f"score-so-far-{index}",
+            value=value,
+            config_version="1.0.0",
+        )
+
+    response = await client.get(
+        f"/datasets/{two_publications['alpha']}/leaderboard",
+        params={"section": section},
+        headers=as_user(READER),
+    )
+
+    assert response.status_code == 200, response.text
+    progress = response.json()["nearest_incomplete_round"]
+    assert progress["covered_task_count"] == 2
+    assert progress["score_so_far"] == pytest.approx(0.75)
+
+
 async def test_incomplete_round_excludes_owner_visible_nonpublic_tasks(
     client, session, two_publications
 ) -> None:

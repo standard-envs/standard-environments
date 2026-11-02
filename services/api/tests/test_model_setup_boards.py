@@ -328,6 +328,57 @@ async def test_a_model_board_keeps_a_task_one_group_only_failed_in_its_failure_f
     assert by_key["agent_failure"][failed_only] == 3
 
 
+async def test_an_unfinished_model_group_keeps_every_attempt_on_its_board(
+    session, users
+):
+    """A model group with no complete round stays incomplete on its stored board and
+    counts every attempt, a task's later one included, as a Standard board does."""
+    benchmark, tasks, run = await _scored(session, {"model-a": (0.9, None)})
+    _, later = await _trial(
+        session,
+        run,
+        tasks[0],
+        model="model-a",
+        reward=0.2,
+        finished_at=FINISHED + timedelta(minutes=5),
+    )
+    await session.flush()
+    await drain_score_queue(session)
+    owner = groups.ModelGroupOwner(
+        benchmark.benchmark_id,
+        Principal(user_id=OWNER, role=Role.CONTRIBUTOR),
+        benchmark,
+    )
+    context = await groups.model_group_context(session, owner)
+    current = await groups.read_model_settings(session, context)
+    context = await groups.write_model_settings(
+        session,
+        context,
+        LeaderboardModelSettingsWrite(
+            version=current.version,
+            task_ids=[t.task_id for t in tasks],
+            groups=[
+                LeaderboardModelGroupDefinition(
+                    group_id=uuid4(),
+                    name="model-a",
+                    model_name="model-a",
+                    model_provider="openai",
+                    reasoning_effort="high",
+                    task_version_from=1,
+                    task_version_to=1,
+                    harness_versions={"codex": ["1.0.0"]},
+                )
+            ],
+        ),
+    )
+    await drain_score_queue(session)
+    stored = await stored_setup(session, context.row)
+    board = await analyze_parts.read_document(session, stored.board_id)
+    [row] = board["configurations"]
+    assert row["complete"] is False and row["tasks"] == 1
+    assert str(later.trial_id) in row["trial_ids"] and len(row["trial_ids"]) == 2
+
+
 async def _granted(session, contexts, principal):
     """The names of the setups whose stored board Zero would serve this reader."""
     boards = {

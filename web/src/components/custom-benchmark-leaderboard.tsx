@@ -62,7 +62,7 @@ function StandardBenchmarkLeaderboard({ benchmarkId, devUserId, working = false,
         Ranked by mean score across complete rounds. Each round includes every selected task under the group’s comparison rules.
         {" "}{selectedGroup && !selectedGroup.legacy ? "Runs aggregate into one row per model and reasoning setting." : "Model, reasoning and other frozen settings remain distinct."}
         {" "}Tokens, completion time and cost are means per complete round, so rows with more rounds compare evenly.
-        {" "}Pass@k estimates the chance of a solved run in k attempts (reward 1.0, or the dataset&apos;s own pass measure); fractional grades remain unchanged in the mean.
+        {" "}Pass@k estimates the chance of a solved run in k attempts from every attempt at each task (reward 1.0, or the dataset&apos;s own pass measure); fractional grades remain unchanged in the mean.
       </p>
       <ScoresStatus updating={data.scores_updating ?? false} stale={data.scores_stale ?? false} />
       {data.computed_at ? <p className="text-sm text-muted">Calculated {new Date(data.computed_at).toLocaleString()}</p> : null}
@@ -91,13 +91,15 @@ function StandardBenchmarkLeaderboard({ benchmarkId, devUserId, working = false,
       {data.incomplete.length > 0 ? (
         <div>
           <h3>In progress · unranked</h3>
-          {data.incomplete.map(/** Render an incomplete configuration and its coverage. */ (row) => (
+          {data.incomplete.map(/** Render an incomplete configuration, its coverage and its figures so far. */ (row) => (
             <div key={row.configuration_id} className="my-3 font-mono text-xs">
-              <p>
+              <p className={row.unfinished ? "text-muted" : undefined}>
                 {modelLabel(row.configuration)} · {row.configuration.harness} / {row.configuration.harnessVersion}
                 {" · "}{row.configuration.reasoningEffort} · {row.covered_tasks}/{row.task_count} tasks
+                {row.mean_score != null ? ` · mean ${row.mean_score.toFixed(4)}` : ""}
+                {row.pass_at_k["1"] != null ? ` · pass@1 ${(100 * row.pass_at_k["1"]).toFixed(2)}%` : ""}
               </p>
-              {leaderboardCoveredUsageLine(row, row.usage) ? <p title={leaderboardRoundUsageCells(row, row.usage).title}>{leaderboardCoveredUsageLine(row, row.usage)}</p> : null}
+              {leaderboardCoveredUsageLine(row, row.usage) ? <p className={row.unfinished ? "text-muted" : undefined} title={leaderboardRoundUsageCells(row, row.usage).title}>{leaderboardCoveredUsageLine(row, row.usage)}</p> : null}
               <Evidence row={row} benchmarkId={benchmarkId} />
             </div>
           ))}

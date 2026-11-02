@@ -263,10 +263,15 @@ read rebuilds it. A migration would let the older release take those marks betwe
 and Deploy; a rebuilt page no longer matches, so each is marked once. The same pass then runs
 `mark_roundless_pages` (2026-11-02): it marks every board whose stored page holds a row with
 attempts, no complete round and usage counting no attempt, as pages were stored before such a
-row summed each covered task's mean. Both run through one marking helper (`_mark_pages`), which
+row summed each covered task's mean. It then runs `mark_pages_missing_row_fields`: a page whose
+stored rows lack a field `analyze_stats.PAGE_ROW_FIELDS` names (now `unfinished`, 2026-11-02,
+written with the change that counts every attempt in pass@k) is marked once; the next field is
+one more entry in that tuple. All three run through one marking helper (`_mark_pages`), which
 reads every stored page: Standard boards (`analyze_group_stats`) and each model setup's stored
-row (every `SETUP_KINDS` table), whose setup it also dirties for its owner's rebuild. Since
-2026-10-28 the row also stores what Zero and the REST reader need without a computation:
+row (every `SETUP_KINDS` table), whose setup it also dirties for its owner's rebuild. Before the
+pages, `project_queued` also runs `score_projection.queue_unstarted_receipts`, queueing once each
+family whose stored usage still lists a receipt from an execution that never started its agent.
+Since 2026-10-28 the row also stores what Zero and the REST reader need without a computation:
 `page_orders` (the row order of every sortable column, both directions, built by
 `leaderboard_sort.sort_rows`), `named_run_group_ids` (the owner's runs the page names in
 any partition: counted, unresolved or selected; for an all-runs group, every run the owner
@@ -356,7 +361,10 @@ On a model setup's board (2026-11-02), `compared_set` receives every model group
 attempts, complete or not, as its complete set. Its field statistics therefore compare all of
 those groups over the tasks every one of them has a reward on, as a Standard board compares its
 complete run
-groups; a group with no attempts is left out. Three groups covering 253, 254 and 255 of 256
+groups; a group with no attempts is left out. `store_model_setup` stores a group as complete
+only when it has a completed round (`completed_rounds`); an unfinished group, whose mean so far
+counts each covered task's first attempt, keeps every attempt on the board, as Standard's
+incomplete rows do (2026-11-02). Three groups covering 253, 254 and 255 of 256
 tasks are compared over the tasks all three ran. Each configuration carries `compared`: true
 when it has attempts on a model board, or when it is complete on Standard. The web reads the
 board's `compared` set; on a board stored before that set existed it reads each configuration's
@@ -455,8 +463,8 @@ stored row's trials and runs; for a dataset setup, any signed-in viewer of a pub
 and only the creator of a personal one, over `authorize_trial_set`. A setup of another
 owner, one with no stored row yet ("no statistics stored for this setup yet") and a
 refused viewer are each a 404. Its flags cover every task the stored row compares.
-Analyze's Metrics tab follows the Leaderboard's grouping (`useGroupingChoice`: the
-`leaderboard_grouping` URL choice, else the saved setup's opening view, and a dataset's
+Analyze's Metrics tab follows the Leaderboard's grouping (`useGroupingChoice`: the viewer's
+remembered choice for that benchmark or dataset, else the saved setup's opening view, and a dataset's
 `leaderboard_models_audience`), reads the setup's settings under the Leaderboard's own
 query key, and under Model groups draws the setup's board with its own lineup
 (`model_lineup`) and no Standard group bar. A setup with no saved group, one whose saved

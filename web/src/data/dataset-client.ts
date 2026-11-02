@@ -217,6 +217,8 @@ export interface DatasetLeaderboardProgress {
   readonly olderVersionTaskCount: number;
   readonly taskCount: number;
   readonly latestCompletedAt: string;
+  /** Mean reward over the tasks covered so far. */
+  readonly scoreSoFar?: number | null;
   readonly missingTaskTotal: number;
   readonly missingTaskLimit: number;
   readonly missingTaskOffset: number;
@@ -369,6 +371,7 @@ const datasetLeaderboardWireSchema = z.object({
     older_version_task_count: z.number().int().nonnegative().default(0),
     task_count: z.number().int().positive(),
     latest_completed_at: z.string().datetime({ offset: true }),
+    score_so_far: z.number().nullable().default(null),
     missing_task_total: z.number().int().positive(),
     missing_task_limit: z.number().int().positive(),
     missing_task_offset: z.number().int().nonnegative(),
@@ -722,6 +725,7 @@ async function readDatasetLeaderboard(path: string, signal?: AbortSignal): Promi
       olderVersionTaskCount: page.nearest_incomplete_round.older_version_task_count,
       taskCount: page.nearest_incomplete_round.task_count,
       latestCompletedAt: page.nearest_incomplete_round.latest_completed_at,
+      scoreSoFar: page.nearest_incomplete_round.score_so_far,
       missingTaskTotal: page.nearest_incomplete_round.missing_task_total,
       missingTaskLimit: page.nearest_incomplete_round.missing_task_limit,
       missingTaskOffset: page.nearest_incomplete_round.missing_task_offset,

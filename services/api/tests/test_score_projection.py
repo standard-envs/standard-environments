@@ -769,6 +769,58 @@ async def test_a_group_replacement_projects_the_execution_it_superseded(session,
     }
 
 
+async def test_start_up_reprojects_usage_holding_an_unstarted_receipt(session, users):
+    """Usage stored before a never-started execution counted as no spend still lists
+    that execution's empty receipt; the score worker's start re-projects the family
+    once, and a second start finds nothing."""
+    from test_leaderboard_usage import _failed_execution_payload
+
+    from ge_api.services.score_projection import (
+        project_queued,
+        queue_unstarted_receipts,
+    )
+
+    _benchmark_row, task, group = await _family(session)
+    graded = await _replaced_slot(
+        session, group, task, errored=True, reward=0.6, tokens=(200, 160, 20), cost=2
+    )
+    predecessor = await session.scalar(
+        sa.select(Trial)
+        .join(RunGroupAttemptExecution, RunGroupAttemptExecution.job_id == Trial.job_id)
+        .where(RunGroupAttemptExecution.attempt_number == 0)
+    )
+    predecessor.harbor_payload = _failed_execution_payload(None)
+    await session.flush()
+    await _commit(session)
+    usage = (await _outcome(session, graded)).usage
+    root_receipts = usage["usage_receipts"]
+    assert [r["receipt_trial_id"] for r in root_receipts] == [str(graded.trial_id)]
+    # The old rule kept the never-started execution as an empty receipt.
+    empty = {
+        "receipt_trial_id": str(predecessor.trial_id),
+        "retained_metrics": predecessor.harbor_payload[RETAINED_METRICS_KEY],
+        "source_input_tokens": None,
+        "source_output_tokens": None,
+        "source_cached_input_tokens": None,
+        "source_cost_usd": None,
+    }
+    stale = {
+        **usage,
+        "usage_receipts": sorted(
+            [*root_receipts, empty], key=lambda r: r["receipt_trial_id"]
+        ),
+    }
+    await session.execute(
+        sa.update(TrialOutcome)
+        .where(TrialOutcome.trial_id == graded.trial_id)
+        .values(usage=stale)
+    )
+    await project_queued(_sessions(session))
+    repaired = (await _outcome(session, graded)).usage["usage_receipts"]
+    assert [r["receipt_trial_id"] for r in repaired] == [str(graded.trial_id)]
+    assert await queue_unstarted_receipts(_sessions(session)) == 0
+
+
 async def test_two_commits_to_one_family_both_land(isolated_engine):
     """Two transactions writing runs of one task at once both project, in turn."""
     factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
@@ -1057,11 +1109,22 @@ async def test_stored_usage_lists_receipts_in_a_stable_order(session, users):
     """A run's receipts are stored sorted by trial id, so an unchanged family projects
     the same usage whatever order the database returns them in."""
     _benchmark_row, task, group = await _family(session)
-    job, _first = await _trial(session, group, task, reward=None, failed=True)
+    job, failed = await _trial(session, group, task, reward=None, failed=True)
+    attempts = [failed]
     for _ in range(4):
-        job, _retry = await _trial(
+        job, failed = await _trial(
             session, group, task, reward=None, failed=True, retry_of=job, member=False
         )
+        attempts.append(failed)
+    # Each failed attempt ran its agent first, so it records an agent window.
+    for failed in attempts:
+        failed.harbor_payload = {
+            **failed.harbor_payload,
+            "agent_execution": {
+                "started_at": failed.started_at.isoformat(),
+                "finished_at": failed.finished_at.isoformat(),
+            },
+        }
     await _trial(session, group, task, reward=0.5, retry_of=job, member=False)
     await project_family(session, task.org, task.name)
     stored = await session.scalars(

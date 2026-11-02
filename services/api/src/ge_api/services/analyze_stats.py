@@ -278,8 +278,8 @@ def _selection(
                 "harness_version": cfg.harness_version,
                 "effort": cfg.reasoning_effort,
                 # Review finding (PR 1383, a partly covered model group stored complete)
-                # does not hold: `mean_score` averages only completed rounds, which need
-                # every task (`leaderboard_scoring.py`), so a ranked model row has all.
+                # does not hold: a complete row has a completed round, which needs every
+                # task (`leaderboard_scoring.py`); a mean so far is no completed round.
                 "complete": finished,
                 "compared": compared,
                 "rank": row.rank,
@@ -1105,7 +1105,7 @@ async def store_model_setup(
         )
         source = BoardSource(scope, runs=False)
     # Model groups lists an unranked group among its items too: it counts once.
-    ranked = [row for row in page.items if row.mean_score is not None]
+    ranked = [row for row in page.items if row.completed_rounds]
     windows = {
         saved.group_id: (
             saved.definition["task_version_from"],
@@ -1121,7 +1121,7 @@ async def store_model_setup(
         session,
         source,
         ranked,
-        [row for row in page.items if row.mean_score is None],
+        [row for row in page.items if not row.completed_rounds],
         {
             "id": str(settings.id),
             "name": "Model groups",
@@ -1401,6 +1401,32 @@ async def mark_roundless_pages(sessions: async_sessionmaker[AsyncSession]) -> in
     # A rebuilt row counts its attempts, so each page is marked once (9 of 14 Standard
     # pages, 0 of 1 model page, 26 ms warm on production, 2026-11-02).
     return await _mark_pages(sessions, _roundless, "roundless")
+
+
+#: The fields the current build writes into every stored leaderboard row; a page stored
+#: without one predates it, and `mark_pages_missing_row_fields` has it rebuilt once.
+PAGE_ROW_FIELDS = ("unfinished",)
+
+
+def _missing_row_fields(table: str, key: str, page: str) -> str:
+    """Rows of *table* whose *page* holds a leaderboard row without a field
+    `PAGE_ROW_FIELDS` names."""
+    absent = " || ".join(f"!(exists(@.{field}))" for field in PAGE_ROW_FIELDS)
+    found = " OR ".join(
+        f"jsonb_path_exists(s.{page}, '{path}[*] ? ({absent})')"
+        for path in ("$.items", "$.incomplete")
+    )
+    return f"SELECT s.{key} AS id FROM {table} s WHERE {found}"
+
+
+async def mark_pages_missing_row_fields(
+    sessions: async_sessionmaker[AsyncSession],
+) -> int:
+    """Mark each board, a model setup's too, whose stored rows lack a field
+    `PAGE_ROW_FIELDS` names; the score worker's start runs it. Returns how many."""
+    # Read-only on production (2026-11-02): 14 boards of 8 benchmarks and 1 model page,
+    # 0.06 s; a rebuilt page has every field, so each is marked once.
+    return await _mark_pages(sessions, _missing_row_fields, "row field")
 
 
 #: The sections the current build writes into every board document; a built board stored

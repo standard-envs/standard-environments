@@ -187,7 +187,8 @@ async def test_empty_group_names_every_allowed_harness_and_version(
 
 
 async def test_partial_groups_and_global_sort_before_page(client, session, users):
-    """An incomplete group stays present, and sorting never recomputes global rank."""
+    """An incomplete group stays present with its mean so far but no rank, and sorting
+    never recomputes global rank."""
     benchmark, tasks = await _benchmark(session, 2)
     run = await _launch(session, benchmark, tasks, tasks)
     await _trial(session, run, tasks[0], model="partial", reward=1)
@@ -215,7 +216,7 @@ async def test_partial_groups_and_global_sort_before_page(client, session, users
     assert row["model_group_name"] == "Low" and row["rank"] == 2
     partial = response.json()["incomplete"][0]
     assert partial["covered_tasks"] == 1 and partial["completed_rounds"] == 0
-    assert partial["mean_score"] is None
+    assert partial["mean_score"] == 1.0 and partial["rank"] is None
 
 
 @pytest.mark.parametrize("regrade", [False, True])
@@ -485,6 +486,45 @@ async def test_group_without_a_complete_round_reports_attempt_completion_times(
     assert [(e["trial_id"], e["completion_seconds"]) for e in row["evidence"]] == [
         (str(attempt.trial_id), 75)
     ]
+    assert row["usage"]["scored_attempts"] == 1
+    assert row["usage"]["per_round"]["completion_seconds"] == 75
+
+
+@pytest.mark.parametrize("mode", ["revision", "group", "model"])
+async def test_an_unfinished_row_reports_its_figures_so_far(
+    client, session, users, mode
+):
+    """A row with no complete round stays unranked but shows its first attempts' mean,
+    pass@1 over every attempt and each covered task's mean usage, on every lane."""
+    benchmark, tasks = await _benchmark(session, 2)
+    run = await _launch(session, benchmark, tasks, tasks)
+    await _trial(
+        session, run, tasks[0], reward=1.0, cost=0.4, tokens=(300, 100, 50), seconds=30
+    )
+    again = await _launch(session, benchmark, tasks[:1], tasks)
+    await _trial(
+        session,
+        again,
+        tasks[0],
+        reward=0,
+        cost=9,
+        tokens=(9000, 900, 900),
+        seconds=900,
+        finished_at=FINISHED + timedelta(days=1),
+    )
+    page = await _page(client, benchmark, mode)
+    row = page["incomplete"][0]
+    assert row["unfinished"] is True and row["rank"] is None
+    assert row["completed_rounds"] == 0 and row["covered_tasks"] == 1
+    assert row["mean_score"] == pytest.approx(1.0)
+    # A revision page shows k >= 2 only, as for a complete row.
+    assert row["pass_at_k"] == ({} if mode == "revision" else {"1": 0.5})
+    usage = row["usage"]
+    # Usage is the covered task's mean over both attempts (#1378): (350 + 9900) / 2.
+    assert usage["rounds"] == 0 and usage["scored_attempts"] == 2
+    assert usage["per_round"]["total_tokens"] == pytest.approx(5125)
+    assert usage["per_round"]["cost_usd"] == pytest.approx(4.7)
+    assert usage["per_round"]["completion_seconds"] == pytest.approx(465)
 
 
 @pytest.mark.parametrize("mode", ["revision", "group", "model"])
@@ -683,8 +723,50 @@ async def test_a_model_page_stored_without_in_progress_times_is_marked(
     assert not await marked()
 
 
+async def test_a_model_page_stored_without_unfinished_rows_is_rebuilt(
+    client, session, users
+):
+    """The score worker's start marks a model setup whose stored rows predate the
+    `unfinished` field, once, and its rebuild stores the field again."""
+    from ge_api.services.analyze_stats import mark_pages_missing_row_fields
+
+    benchmark, tasks = await _benchmark(session, 2)
+    run = await _launch(session, benchmark, tasks, tasks)
+    await _trial(session, run, tasks[0])
+    sessions = worker_sessions(session)
+    stored = await _stored(client, session, benchmark, "model")
+    setup = await _setup_row(session, benchmark)
+
+    async def marked():
+        """Whether the pass marked the page's board and dirtied the setup."""
+        marks = await marks_of(session, [stored.board_id])
+        await session.refresh(setup)
+        return stored.board_id in marks and setup.dirty
+
+    def rows(page):
+        """Every row the page stores; a model page lists a group in both sections."""
+        return page["items"] + page["incomplete"]
+
+    assert rows(stored.page) and all(r["unfinished"] for r in rows(stored.page))
+    await mark_pages_missing_row_fields(sessions)
+    assert not await marked()
+    old = deepcopy(stored.page)
+    for row in rows(old):
+        del row["unfinished"]
+    stored.page = old
+    await session.flush()
+    await mark_pages_missing_row_fields(sessions)
+    assert await marked()
+    await build_setup(session, setup)
+    page = await setup_page(session, setup)
+    assert rows(page) and all(r["unfinished"] for r in rows(page))
+    await mark_pages_missing_row_fields(sessions)
+    assert not await marked()
+
+
 async def test_uneven_next_round_keeps_balanced_score_and_usage(client, session, users):
-    """Only a complete balanced round contributes grades, passes and usage totals."""
+    """Only a complete balanced round contributes grades and usage totals; every
+    attempt, the extra one too, feeds pass@k."""
     benchmark, tasks = await _benchmark(session, 2)
     run = await _launch(session, benchmark, tasks, tasks)
     included = []
@@ -716,7 +798,7 @@ async def test_uneven_next_round_keeps_balanced_score_and_usage(client, session,
     row = response.json()["items"][0]
     assert row["completed_rounds"] == 1 and row["next_round_covered_tasks"] == 1
     assert row["mean_score"] == pytest.approx(0.75)
-    assert row["pass_at_k"] == {"1": 0.5}
+    assert row["pass_at_k"] == {"1": 0.25}
     assert {item["trial_id"] for item in row["evidence"] if item["included"]} == set(
         included
     )

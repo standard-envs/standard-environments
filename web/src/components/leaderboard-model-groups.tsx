@@ -55,9 +55,9 @@ function useOpeningAudience({ benchmarkId, devUserId, ownerKind = "custom" }: Pr
   return decided ? opening.audience : undefined;
 }
 
-/** The grouping a page opens on and its dataset audience: the URL's choice, else the saved setup's opening view. */
+/** The grouping a page opens on and its dataset audience: the viewer's remembered choice, else the saved setup's opening view. */
 export function useGroupingChoice(props: Props) {
-  const { grouping, chooseGrouping } = useLeaderboardGrouping();
+  const { grouping, chooseGrouping } = useLeaderboardGrouping(props.devUserId, props.ownerKind ?? "custom", props.benchmarkId);
   const urlAudience = useSyncExternalStore(subscribeAudience, readAudience, serverAudience);
   const opening = useOpeningAudience(props, !grouping || (grouping === "models" && props.ownerKind === "dataset" && !urlAudience));
   const models = grouping ? grouping === "models" : opening === undefined ? undefined : opening !== null;
@@ -65,7 +65,7 @@ export function useGroupingChoice(props: Props) {
   return { models, waiting, opening: opening ?? "custom", audience: urlAudience ?? opening ?? "custom", chooseGrouping };
 }
 
-/** The Standard and Model groups switch, shared by Leaderboard and Analyze through the URL. */
+/** The Standard and Model groups switch, shared by Leaderboard and Analyze through the viewer's remembered choice. */
 export function GroupingControl({ models, chooseGrouping }: Pick<ReturnType<typeof useGroupingChoice>, "models" | "chooseGrouping">) {
   return <div role="group" aria-label="Leaderboard grouping" className="flex items-center gap-3 px-4 pt-3 text-sm text-muted">
     <span>Grouping:</span>

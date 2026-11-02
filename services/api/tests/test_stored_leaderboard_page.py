@@ -760,6 +760,31 @@ async def test_a_page_stored_without_in_progress_times_is_rebuilt_with_them(
     assert all(e["completion_seconds"] is not None for e in _in_progress(rebuilt.page))
 
 
+async def test_a_board_stored_without_unfinished_rows_is_rebuilt_with_them(
+    client, session, users
+):
+    """The score worker's start marks only a stored board whose rows predate the
+    `unfinished` field, once, and the board's rebuild stores the field."""
+    from ge_api.services.analyze_stats import mark_pages_missing_row_fields
+
+    benchmark, _group_id, _runs = await _saved(client, session)
+    sessions = worker_sessions(session)
+    stored = next(r for r in await _rows(session, benchmark) if r.is_default)
+    assert all("unfinished" in row for row in stored.page["items"])
+    assert await mark_pages_missing_row_fields(sessions) == 0
+    old = deepcopy(stored.page)
+    for row in old["items"] + old["incomplete"]:
+        del row["unfinished"]
+    stored.page = old
+    await session.flush()
+    assert await mark_pages_missing_row_fields(sessions) == 1
+    assert (await marks_of(session, [stored.board_id]))[stored.board_id][1] == "data"
+    await rebuild_all_marked(sessions)
+    rebuilt = next(r for r in await _rows(session, benchmark) if r.is_default)
+    assert all("unfinished" in row for row in rebuilt.page["items"])
+    assert await mark_pages_missing_row_fields(sessions) == 0
+
+
 async def test_an_uncounted_sample_the_page_carries_is_covered(
     client, session, users, monkeypatch
 ):

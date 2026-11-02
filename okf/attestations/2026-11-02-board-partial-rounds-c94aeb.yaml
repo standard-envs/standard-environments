@@ -1,0 +1,48 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/board-partial-rounds"
+  at: "2026-11-02T16:33:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because its source okf/architectures/analyze-board.md changed (the start-up pass now also marks pages missing a row field and queues unstarted-receipt families). Searched campaigns.md for start-up, stored page, page_row, unfinished, pass@k and leaderboard row: no passage describes those; the rest of the note was not re-read."
+  details: "No change: campaigns.md describes no start-up repair or leaderboard row field."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/board-partial-rounds"
+  at: "2026-11-02T16:56:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze-board.md changed (project_queued now also runs queue_unstarted_receipts and mark_pages_missing_row_fields). Searched campaigns.md for project_queued, mark_pages, stored page, unfinished, pass@k, usage_receipt, queue_unstarted and row field: no matches, so it states nothing this change touches. Did not read the note in full."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/board-partial-rounds"
+  at: "2026-11-02T17:46:23Z"
+  kind: reread
+  status: pass
+  method: "Read the explicit-groups pass@1 paragraph, the pass@k ladder paragraph, the no-complete-round usage sentence and the pass@k-secondary paragraph against binary_pass_at_k and leaderboard_row in leaderboard_scoring.py, its three include_pass_at_1 callers (run_totals, leaderboard_groups, leaderboard_model_groups) and the Standard caller in custom_benchmark_leaderboard.py, and leaderboardRoundUsageCells in the web table. Did not re-read the rest of the note."
+  details: "Review fix (2026-11-02): pass@1 counts every kept attempt once a task has one, k includes the fewest attempts any task has, the Standard revision page shows k >= 2 only, and an unfinished row shows usage so far instead of a dash."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/board-partial-rounds"
+  at: "2026-11-02T19:50:04Z"
+  kind: reread
+  status: pass
+  method: "Read the saved-comparison usage paragraph and the no-complete-round paragraph against covered_usage and aggregate_usage in leaderboard_usage.py (the row.usage choice on completed_rounds). Did not re-read the rest of the note."
+  details: "Review fix (PR 1404, Codex): the usage paragraph no longer says an unfinished row counts its first attempts; a row with a complete round adds nothing for later attempts, a row with none sums each covered task's mean over all its attempts."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/board-partial-rounds"
+  at: "2026-11-02T20:10:24Z"
+  kind: reread
+  status: pass
+  method: "Read the no-complete-round paragraph against leaderboardRoundUsageCells and leaderboardUsageTitle in web/src/lib/leaderboard-usage.ts and its two tests. Did not re-read the rest of the note."
+  details: "Review fix (PR 1404, custom reviewer and Codex): a row with no complete round no longer has a hover saying completion time is divided by rounds."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/board-partial-rounds"
+  at: "2026-11-02T20:20:13Z"
+  kind: reread
+  status: pass
+  method: "Read the unfinished-row paragraph against include_pass_at_1 in leaderboard_row (leaderboard_scoring.py) and its callers: leaderboard_model_groups and leaderboard_groups pass it, custom_benchmark_leaderboard.py's Standard overall and revision path does not. Did not re-read the rest of the note."
+  details: "Review fix (PR 1404, Codex): the paragraph no longer says an unfinished row's pass@1 shows on Standard and Model groups alike; it shows where the row carries one."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/board-partial-rounds"
+  at: "2026-11-02T20:29:48Z"
+  kind: reread
+  status: pass
+  method: "Read the unfinished-row paragraph against the Standard In progress list in custom-benchmark-leaderboard.tsx (maps data.incomplete as the API orders it), incomplete_rows in custom_benchmark_leaderboard.py, and model_group_page's order_page over ranked + incomplete. Did not re-read the rest of the note."
+  details: "Review fix (PR 1404, custom reviewer): only the Model groups table places an unfinished row by a column sort; Standard's In progress list keeps coverage order."

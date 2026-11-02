@@ -903,6 +903,7 @@ function IncompleteRoundProgress({
         {progress.coveredTaskCount}/{progress.taskCount} tasks complete · {missingCount} remaining
         {progress.olderVersionTaskCount > 0 ? ` · ${progress.olderVersionTaskCount} counted from an older task version` : ""}
       </p>
+      {progress.scoreSoFar != null ? <p className="mt-1 text-muted">Mean so far {progress.scoreSoFar.toFixed(4)}</p> : null}
       <CompleteRoundAction
         key={`${configuration.digest}:${incompleteRoundOffset}`}
         datasetId={datasetId}

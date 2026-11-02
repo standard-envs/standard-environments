@@ -245,10 +245,11 @@ def aggregate_usage(
         if completion_durations
         else None
     )
-    if rounds:
+    # With no complete round yet, a row's attempts so far count as its one round.
+    if rows:
         result.per_round = LeaderboardRoundUsage(
             **{
-                field: value / rounds if value is not None else None
+                field: value / (rounds or 1) if value is not None else None
                 for field, value in (
                     ("input_tokens", result.input_tokens),
                     ("output_tokens", result.output_tokens),
@@ -284,8 +285,8 @@ def covered_usage(
         task = aggregate_usage(attempts, 1).per_round
         for field in ROUND_FIELDS:
             # A task divides its recorded sum by all its attempts, as a complete row
-            # divides by rounds: an unrecorded value adds nothing, and the cell's
-            # `· partial` (covered attempts below scored ones) names that gap.
+            # divides by rounds: an unrecorded value adds nothing, and the cell's title
+            # (covered attempts out of scored ones) names that gap.
             if task is not None and (value := getattr(task, field)) is not None:
                 means[field].append(value / len(attempts))
     result.per_round = LeaderboardRoundUsage(

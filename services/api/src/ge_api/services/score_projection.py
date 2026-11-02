@@ -10,6 +10,7 @@ from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession, async_session, async_sessionmaker
 from sqlalchemy.orm import Session
@@ -29,6 +30,7 @@ from ge_api.db.tables import (
     TrialOutcome,
     TrialReward,
 )
+from ge_api.services.agent_receipts import agent_spent_sql
 from ge_api.services.dataset_leaderboard import RoundScope, compute_round_trials
 from ge_api.services.leaderboard_usage import usage_by_root
 from ge_api.services.metric_registry import (
@@ -813,11 +815,47 @@ async def queue_stale_sentinels(sessions: async_sessionmaker[AsyncSession]) -> i
     return len(families)
 
 
+async def queue_unstarted_receipts(sessions: async_sessionmaker[AsyncSession]) -> int:
+    """Queue each family whose stored usage still lists an earlier execution that never
+    started its agent, as projected before 2026-11-02; returns how many."""
+    # Read-only on production (2026-11-02): 28 families, 59 receipts, 0.32-0.96 s; a
+    # re-projected family no longer matches, so each is queued once.
+    receipts = (
+        sa.func.jsonb_array_elements(TrialOutcome.usage["usage_receipts"])
+        .table_valued(sa.column("value", JSONB))
+        .lateral("stored_usage_receipt")
+    )
+    receipt = sa.orm.aliased(Trial, name="stored_receipt_trial")
+    stale = (
+        sa.select(TrialOutcome.task_org, TrialOutcome.task_name)
+        .select_from(TrialOutcome)
+        .join(receipts, sa.true())
+        .join(
+            receipt,
+            receipt.trial_id
+            == receipts.c.value["receipt_trial_id"].astext.cast(sa.Uuid),
+        )
+        .where(receipt.trial_id != TrialOutcome.trial_id, ~agent_spent_sql(receipt))
+        .distinct()
+    )
+    async with sessions() as session:
+        families = (await session.execute(stale)).all()
+    if families:
+        async with sessions() as session, session.begin():
+            session.add_all(
+                ScoreRefreshQueue(task_org=org, task_name=name)
+                for org, name in families
+            )
+    return len(families)
+
+
 async def project_queued(sessions: async_sessionmaker[AsyncSession]) -> int:
-    """Queue stale sentinel families, project every queue row, failed ones too, then
-    backfill stored pages once; runs at the score worker's start; families done."""
+    """Queue stale-sentinel and unstarted-receipt families, project every queue row
+    (failed too), backfill stored pages once; runs at worker start; families done."""
     sentinels = await queue_stale_sentinels(sessions)
     logger.info("queued stale sentinel families families=%d", sentinels)
+    unstarted = await queue_unstarted_receipts(sessions)
+    logger.info("queued unstarted receipt families families=%d", unstarted)
     done = await _project_families(sessions, retry_failed=True)
     # Boards stored before pages, pages stored before attempt times or roundless usage,
     # and setups saved before they were stored are each marked once, no score change.
@@ -839,6 +877,11 @@ async def project_queued(sessions: async_sessionmaker[AsyncSession]) -> int:
         roundless,
         setups,
     )
+    # Pages stored before a row field the build now writes are rebuilt with it, once.
+    from ge_api.services.analyze_stats import mark_pages_missing_row_fields
+
+    rows = await mark_pages_missing_row_fields(sessions)
+    logger.info("marked pages missing row fields pages=%d", rows)
     # Boards stored before a section the build now writes are rebuilt with it, once.
     from ge_api.services.analyze_stats import backfill_board_sections
 

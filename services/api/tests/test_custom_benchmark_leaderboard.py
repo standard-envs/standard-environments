@@ -97,7 +97,7 @@ async def test_a_slot_replacement_completes_the_round(client, session, users):
 
 
 async def test_balanced_samples_mean_and_standard_pass_at_k(client, session, users):
-    """Keep fractional means and exclude unfinished samples."""
+    """Keep fractional means over complete rounds; every attempt feeds pass@k."""
     benchmark, tasks = await _benchmark(session, 2)
     for round_index, grades in enumerate([(0.2, 1), (0.6, 0), (1, 0)]):
         group = await _launch(session, benchmark, tasks, tasks)
@@ -115,7 +115,8 @@ async def test_balanced_samples_mean_and_standard_pass_at_k(client, session, use
     )
     row = (await _read(client, benchmark)).json()["items"][0]
     assert row["mean_score"] == pytest.approx(2.8 / 6)
-    assert row["pass_at_k"] == {"2": pytest.approx(2 / 3), "3": pytest.approx(1)}
+    # The fourth attempt at task 0 counts: (5/6 + 2/3) / 2 for pass@2.
+    assert row["pass_at_k"] == {"2": pytest.approx(0.75), "3": pytest.approx(1)}
     assert row["completed_rounds"] == 3
     assert row["next_round_covered_tasks"] == 1
     assert sum(e["included"] for e in row["evidence"]) == 6

@@ -76,10 +76,10 @@ export function Evidence({ row, benchmarkId, ownerKind = "custom" }: { row: Benc
       </p>
       {row.original_configurations.length > 1 && <p className="my-2 whitespace-normal">Execution settings vary across contributing runs. Original configurations retain each variant.</p>}
       {row.original_configurations.length > 0 && <details><summary>Original configurations ({row.original_configurations.length})</summary><pre className="whitespace-pre-wrap">{JSON.stringify(row.original_configurations, null, 2)}</pre></details>}
-      {row.usage && row.usage.rounds > 0 && <div className="my-2 whitespace-normal" title={leaderboardUsageTitle(row.usage)}>
-        <p>Per round: input tokens {leaderboardTokenLabel(row.usage.per_round?.input_tokens, row.usage.input_covered_attempts, row.usage.scored_attempts)} · output tokens {leaderboardTokenLabel(row.usage.per_round?.output_tokens, row.usage.output_covered_attempts, row.usage.scored_attempts)} · cached input {leaderboardTokenLabel(row.usage.per_round?.cached_input_tokens, row.usage.cached_input_covered_attempts, row.usage.scored_attempts)} (included in input)</p>
-        <p>Average trial completion: {leaderboardDurationLabel(row.usage.average_completion_seconds, row.usage.completion_duration_covered_attempts, row.usage.scored_attempts)} · {row.usage.completion_duration_covered_attempts}/{row.usage.scored_attempts} attempts. Includes setup and grading; excludes queue time and earlier retries.</p>
-        <p>Means per complete round over {row.usage.rounds} {row.usage.rounds === 1 ? "round" : "rounds"}. Across all {row.usage.scored_attempts} scored attempts, including underlying agent retries: {leaderboardTokenLabel(row.usage.total_tokens, row.usage.total_tokens_covered_attempts, row.usage.scored_attempts)} tokens · {leaderboardCostLabel(row.usage, row.usage.cost_usd)}. Total tokens = input + output.</p>
+      {row.usage?.per_round && <div className="my-2 whitespace-normal" title={leaderboardUsageTitle(row.usage)}>
+        <p>{row.usage.rounds ? "Per round" : "So far"}: input tokens {leaderboardTokenLabel(row.usage.per_round.input_tokens)} · output tokens {leaderboardTokenLabel(row.usage.per_round.output_tokens)} · cached input {leaderboardTokenLabel(row.usage.per_round.cached_input_tokens)} (included in input)</p>
+        <p>Average trial completion: {leaderboardDurationLabel(row.usage.average_completion_seconds)} · {row.usage.completion_duration_covered_attempts}/{row.usage.scored_attempts} attempts. Includes setup and grading; excludes queue time and earlier retries.</p>
+        <p>{row.usage.rounds ? `Means per complete round over ${row.usage.rounds} ${row.usage.rounds === 1 ? "round" : "rounds"}.` : "No complete round yet."} Across all {row.usage.scored_attempts} scored attempts, including underlying agent retries: {leaderboardTokenLabel(row.usage.total_tokens)} tokens · {leaderboardCostLabel(row.usage, row.usage.cost_usd)}. Total tokens = input + output.</p>
         <p>{row.usage.retained_metrics?.pricing_basis}</p>
       </div>}
       <p className="my-2 break-all">Configuration: {row.configuration_id}</p>
@@ -91,9 +91,9 @@ export function Evidence({ row, benchmarkId, ownerKind = "custom" }: { row: Benc
           {row.evidence.map(/** Render the original task grade and its evidence links. */ (item) => (
             <tr key={item.trial_id}>
               <td><Link href={taskPageHref(item.task_id)}>{item.task_name}</Link>{item.task_version != null && <span> · v{item.task_version}</span>}{item.task_digest && <span className="block text-faint">{item.task_digest.slice(7, 19)}</span>}</td>
-              <td>{item.round_number}{!item.included ? " (in progress)" : ""}</td>
+              <td>{item.round_number}</td>
               <td>{item.score.toFixed(4)}</td>
-              <td>{leaderboardDurationLabel(item.completion_seconds, item.completion_seconds === null ? 0 : 1, 1)}</td>
+              <td>{leaderboardDurationLabel(item.completion_seconds)}</td>
               <td>
                 {ownerKind === "custom" && <><Link className="underline" href={`/benchmarks/custom/${benchmarkId}?view=runs&group=${item.group_id}`}>Run</Link>{" · "}</>}
                 <Link className="underline" href={`/trials/${item.trial_id}`}>Trial</Link>
@@ -115,6 +115,8 @@ export function LeaderboardTable({ rows, benchmarkId, ownerKind = "custom", mode
 }) {
   const displayedRanks = new Map<string, Set<number | null>>();
   for (const row of rows) {
+    // Only ranked rows can tie: an unfinished row's mean so far holds no rank to tell apart.
+    if (row.rank === null) continue;
     const label = row.mean_score?.toFixed(4) ?? "";
     const ranks = displayedRanks.get(label) ?? new Set<number | null>();
     ranks.add(row.rank);
@@ -131,9 +133,9 @@ export function LeaderboardTable({ rows, benchmarkId, ownerKind = "custom", mode
           <table aria-label="Ranked configurations" className="w-full text-left font-mono text-xs">
             <thead><tr>{columns.map(/** Render a sortable leaderboard column heading. */ (column) => <SortHeader key={column.label} column={column} sort={sort} onSort={/** Cycle this column in the URL's order. */ (id) => setSort(nextLeaderboardSort(sort, id))} />)}</tr></thead>
             <tbody>
-              {rows.map(/** Render one ranked configuration and its evidence. */ (row) => { const usage = leaderboardRoundUsageCells(row, row.usage); return (
-                <tr key={row.model_group_id ?? row.configuration_id} className="border-t border-border-soft align-top">
-                  <td className="p-2">{row.rank ?? "Unranked"}</td>
+              {rows.map(/** Render one configuration and its evidence; an unfinished one in the lighter font. */ (row) => { const usage = leaderboardRoundUsageCells(row, row.usage); return (
+                <tr key={row.model_group_id ?? row.configuration_id} className={`border-t border-border-soft align-top${row.unfinished ? " text-muted" : ""}`}>
+                  <td className="p-2">{row.rank ?? "—"}</td>
                   {modelGroups && <td className="p-2">{row.model_group_name}</td>}
                   <td className="p-2">{modelLabel(row.configuration)}</td>
                   <td className="p-2">{row.configuration.harness} / {row.configuration.harnessVersion}</td>
@@ -141,12 +143,7 @@ export function LeaderboardTable({ rows, benchmarkId, ownerKind = "custom", mode
                   <td className="p-2" title={row.mean_score?.toFixed(12)}>
                     {row.mean_score?.toFixed((displayedRanks.get(row.mean_score.toFixed(4))?.size ?? 0) > 1 ? 12 : 4)}
                   </td>
-                  <td className="p-2">
-                    {row.completed_rounds}
-                    {row.next_round_covered_tasks > 0 ? (
-                      <p className="text-faint">Next: {row.next_round_covered_tasks}/{row.task_count}</p>
-                    ) : null}
-                  </td>
+                  <td className="p-2">{row.completed_rounds}</td>
                   <td className="p-2">{row.covered_tasks}/{row.task_count}</td>
                   <td className="p-2" title={usage.title}>{usage.tokens}</td>
                   <td className="p-2" title={usage.title}>{usage.duration}</td>

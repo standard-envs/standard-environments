@@ -106,6 +106,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  localStorage.clear();
 });
 
 describe("BenchmarksPage", () => {
@@ -200,7 +201,7 @@ describe("BenchmarksPage", () => {
   it("lets lab viewers save their own dataset model groups while public setup stays read-only", /** Verify the dataset audience contract through the real library card. */ async () => {
     const user = userEvent.setup();
     identityStore.setIdentity(identityStore.PRESETS.lab);
-    window.history.replaceState(null, "", "/benchmarks?leaderboard_grouping=models");
+    localStorage.setItem(`ge.leaderboard-grouping:${identityStore.PRESETS.lab.userId}:dataset:${APEX_AGENTS.id}`, "models");
     vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(APEX_AGENTS));
     const settings: modelGroupsApi.ModelGroupSettings = {
       version: "v1", groups: [], task_ids: [], archived: false, editable: true, unavailable: false,
@@ -286,6 +287,7 @@ describe("BenchmarksPage", () => {
         olderVersionTaskCount: 3,
         taskCount: 480,
         latestCompletedAt: "2026-09-23T10:00:00Z",
+        scoreSoFar: 0.684,
         missingTaskTotal: 1,
         missingTaskLimit: 20,
         missingTaskOffset: 0,
@@ -379,6 +381,9 @@ describe("BenchmarksPage", () => {
     expect(screen.getByText("1:00:00 · 480/480")).toBeInTheDocument();
     expect(screen.getByRole("region", { name: "Incomplete benchmark round" })).toHaveTextContent(
       "479/480 tasks complete · 1 remaining · 3 counted from an older task version",
+    );
+    expect(screen.getByRole("region", { name: "Incomplete benchmark round" })).toHaveTextContent(
+      "Mean so far 0.6840",
     );
     expect(screen.getByRole("region", { name: "Incomplete benchmark round" })).toHaveTextContent(
       'Judge: claude-code/claude-haiku-4-5-20251001 · provider_default (479) · Options: reasoning_effort="xhigh"',

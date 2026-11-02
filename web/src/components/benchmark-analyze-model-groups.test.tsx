@@ -7,6 +7,7 @@ import { CustomBenchmarkRequestError, fetchCustomBenchmarkJson } from "@/data/cu
 import { fetchAnalyzeBoard, fetchAnalyzeBoardStatus } from "@/data/analyze-board";
 import { buildExport } from "@/data/analysis-export";
 import { configurationKey } from "@/data/observability";
+import { PRESETS } from "@/lib/identity-store";
 import groupsSummary from "@/data/__fixtures__/code-review-leaderboard-groups-summary.json";
 
 const SETUP = "22222222-2222-4222-8222-222222222222";
@@ -28,6 +29,12 @@ function withSetup(answer: { audience?: "custom" | "public" | null; settings?: o
 /** Every board source a status read named. */
 const statusSources = () => vi.mocked(fetchAnalyzeBoardStatus).mock.calls.map(([source]) => source);
 
+/** The contributor's remembered grouping key for the FIRST owner of *kind*. */
+const groupingKey = (kind: "custom" | "dataset") => `ge.leaderboard-grouping:${PRESETS.contributor.userId}:${kind}:${FIRST}`;
+
+/** Remember *mode* as a click on the switch would, so the page opens on it. */
+const remember = (kind: "custom" | "dataset", mode: "standard" | "models") => localStorage.setItem(groupingKey(kind), mode);
+
 it("opens Metrics on the setup's board once the benchmark has a saved model group", async () => {
   window.history.replaceState(null, "", "/?view=analyze");
   withSetup();
@@ -38,8 +45,9 @@ it("opens Metrics on the setup's board once the benchmark has a saved model grou
   expect(await screen.findByText(/when this setup's scores last changed/)).toBeInTheDocument();
 });
 
-it("opens Standard from an explicit Standard link without reading the model setup", async () => {
-  window.history.replaceState(null, "", "/?view=analyze&leaderboard_grouping=standard");
+it("opens Standard when the viewer chose Standard, without reading the model setup", /** A remembered Standard choice opens Standard and reads no model setup. */ async () => {
+  remember("custom", "standard");
+  window.history.replaceState(null, "", "/?view=analyze");
   withSetup();
   mount("custom");
   expect(await screen.findByLabelText("Leaderboard group")).toHaveValue(groupsSummary.groups[0].group_id);
@@ -63,8 +71,9 @@ it("shows Standard, saying why, when the setup has no stored board yet", async (
   await waitFor(() => expect(statusSources()).toContainEqual(expect.objectContaining({ groupId: groupsSummary.groups[0].group_id })));
 });
 
-it("shows Standard, saying why, when Model groups is chosen but no group is saved", async () => {
-  window.history.replaceState(null, "", "/?view=analyze&leaderboard_grouping=models");
+it("shows Standard, saying why, when Model groups is chosen but no group is saved", /** A remembered Model groups choice with no saved group falls back to Standard, saying why. */ async () => {
+  remember("custom", "models");
+  window.history.replaceState(null, "", "/?view=analyze");
   withSetup({ audience: null, settings: settings({ groups: [] }) });
   mount("custom");
   expect(await screen.findByText("No model groups are saved for this benchmark yet; showing Standard groups.")).toBeInTheDocument();
@@ -72,15 +81,17 @@ it("shows Standard, saying why, when Model groups is chosen but no group is save
   expect(statusSources().every((source) => !("settingsId" in source))).toBe(true);
 });
 
-it("names the dataset, not a benchmark, when Model groups is chosen but no group is saved", async () => {
-  window.history.replaceState(null, "", "/?view=analyze&leaderboard_grouping=models&leaderboard_models_audience=public");
+it("names the dataset, not a benchmark, when Model groups is chosen but no group is saved", /** The fallback note on a dataset names the dataset. */ async () => {
+  remember("dataset", "models");
+  window.history.replaceState(null, "", "/?view=analyze&leaderboard_models_audience=public");
   withSetup({ audience: "public", settings: settings({ groups: [] }) });
   mount("dataset");
   expect(await screen.findByText("No model groups are saved for this dataset yet; showing Standard groups.")).toBeInTheDocument();
 });
 
-it("follows the dataset audience the Leaderboard chose", async () => {
-  window.history.replaceState(null, "", "/?view=analyze&leaderboard_grouping=models&leaderboard_models_audience=public");
+it("follows the dataset audience the Leaderboard chose", /** Metrics reads the model setup of the audience the Leaderboard chose. */ async () => {
+  remember("dataset", "models");
+  window.history.replaceState(null, "", "/?view=analyze&leaderboard_models_audience=public");
   withSetup({ audience: "custom" });
   mount("dataset");
   await waitFor(() => expect(statusSources()).toContainEqual({ kind: "dataset", id: FIRST, settingsId: SETUP }));
@@ -89,17 +100,17 @@ it("follows the dataset audience the Leaderboard chose", async () => {
   expect(reads.every((path) => path.endsWith("?kind=public"))).toBe(true);
 });
 
-it("writes the grouping it switches to into the URL the Leaderboard reads", async () => {
+it("remembers the grouping it switches to, which the Leaderboard reads", /** A switch on Metrics is remembered for this viewer and owner, where the Leaderboard reads it. */ async () => {
   window.history.replaceState(null, "", "/?view=analyze");
   withSetup();
   const user = userEvent.setup();
   mount("custom");
   await waitFor(() => expect(statusSources()).toContainEqual({ kind: "custom", id: FIRST, settingsId: SETUP }));
   await user.click(screen.getByRole("button", { name: "Standard" }));
-  expect(new URLSearchParams(window.location.search).get("leaderboard_grouping")).toBe("standard");
+  expect(localStorage.getItem(groupingKey("custom"))).toBe("standard");
   expect(await screen.findByLabelText("Leaderboard group")).toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Model groups" }));
-  expect(new URLSearchParams(window.location.search).get("leaderboard_grouping")).toBe("models");
+  expect(localStorage.getItem(groupingKey("custom"))).toBe("models");
   await waitFor(() => expect(screen.queryByLabelText("Leaderboard group")).not.toBeInTheDocument());
 });
 
@@ -112,8 +123,9 @@ it("shows Standard, saying why, when the setup's saved tasks are unavailable", a
   expect(statusSources().every((source) => !("settingsId" in source))).toBe(true);
 });
 
-it("reads the model setup again on Refresh after showing Standard for want of a group", async () => {
-  window.history.replaceState(null, "", "/?view=analyze&leaderboard_grouping=models");
+it("reads the model setup again on Refresh after showing Standard for want of a group", /** Refresh reads the settings again, so a group saved since replaces the fallback note. */ async () => {
+  remember("custom", "models");
+  window.history.replaceState(null, "", "/?view=analyze");
   withSetup({ audience: null, settings: settings({ groups: [] }) });
   const user = userEvent.setup();
   mount("custom");
@@ -161,8 +173,9 @@ it("keeps the setup's board when a later settings read fails", async () => {
   expect(screen.queryByLabelText("Leaderboard group")).not.toBeInTheDocument();
 });
 
-it("waits for a dataset's saved audience before reading or drawing a model board", async () => {
-  window.history.replaceState(null, "", "/?view=analyze&leaderboard_grouping=models");
+it("waits for a dataset's saved audience before reading or drawing a model board", /** A dataset's model board waits for its saved audience before any read or drawing. */ async () => {
+  remember("dataset", "models");
+  window.history.replaceState(null, "", "/?view=analyze");
   // The opening view never answers here, so the page is still deciding which audience to read.
   vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path) => path.endsWith("/model-groups/default") ? new Promise(() => {})
     : path.includes("/model-groups/settings") ? settings() : groupsResponse(path));

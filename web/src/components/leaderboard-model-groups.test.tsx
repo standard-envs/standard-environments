@@ -52,8 +52,11 @@ function mount(handler: (url: string, init?: RequestInit) => object | Promise<ob
   return { fetch, client };
 }
 
-/** Select model mode through the exact explicit URL flag. */
-function modelUrl() { window.history.replaceState(null, "", `/?leaderboard_grouping=models`); }
+/** The browser storage key that remembers this viewer's grouping for one owner. */
+function groupingKey(ownerKind: "custom" | "dataset") { return `ge.leaderboard-grouping:owner:${ownerKind}:${ID}`; }
+
+/** Remember Model groups as this viewer's choice for either owner kind, as its button does. */
+function modelUrl() { for (const kind of ["custom", "dataset"] as const) localStorage.setItem(groupingKey(kind), "models"); }
 
 /** Navigate to an adjacent browser history entry and wait for its popstate event. */
 function navigateHistory(direction: "back" | "forward") {
@@ -104,8 +107,8 @@ it("decides the opening view again when a card remounts while its answer is stil
   expect(screen.getByRole("button", { name: "Standard", pressed: true })).toBeInTheDocument();
 });
 
-it("opens Standard from an explicit Standard link without reading model groups",/** An explicit choice in the URL wins over saved groups. */ () => {
-  window.history.replaceState(null, "", "/?leaderboard_grouping=standard");
+it("opens Standard from the viewer's remembered Standard choice without reading model groups",/** A remembered choice wins over saved groups. */ () => {
+  localStorage.setItem(groupingKey("custom"), "standard");
   const { fetch } = mount();
   expect(screen.getByText("Original Standard leaderboard")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Standard", pressed: true })).toBeInTheDocument();
@@ -127,8 +130,8 @@ it("keeps the opening Model groups view after its last group is deleted", /** De
   expect(screen.queryByText("Original Standard leaderboard")).not.toBeInTheDocument();
 });
 
-it.each(["/", "/?leaderboard_grouping=models"])("opens a dataset at %s on public groups when the viewer has none, and writes an explicit audience choice", /** Show the audience that holds groups unless the URL names one. */ async (start) => {
-  window.history.replaceState(null, "", start);
+it.each([false, true])("opens a dataset on public groups when the viewer has none (remembered Model groups %s), and writes an explicit audience choice", /** Show the audience that holds groups unless the URL names one. */ async (remembered) => {
+  if (remembered) modelUrl();
   opening = { audience: "public" };
   const { fetch } = mount(/** Return distinct public and personal pages. */ (url) => url.includes("/settings") ? settings() : page({ items: [row({ model_group_name: url.includes("kind=public") ? "Public model" : "Personal model" })] }), "dataset");
   expect(await screen.findByText("Public model")).toBeInTheDocument();
@@ -140,7 +143,8 @@ it.each(["/", "/?leaderboard_grouping=models"])("opens a dataset at %s on public
 });
 
 it("keeps model sort independent and preserves Standard sort and group URL state across toggles", /** Retain each mode's sort and group navigation across toggles. */ async () => {
-  window.history.replaceState(null, "", `/?leaderboard_grouping=standard&leaderboard_sort=mean_score%3Adesc&leaderboard_group=${GROUP}`);
+  localStorage.setItem(groupingKey("custom"), "standard");
+  window.history.replaceState(null, "", `/?leaderboard_sort=mean_score%3Adesc&leaderboard_group=${GROUP}`);
   const { fetch } = mount();
   fireEvent.click(screen.getByRole("button", { name: "Model groups" }));
   await screen.findByRole("table", { name: "Ranked configurations" });
@@ -150,30 +154,43 @@ it("keeps model sort independent and preserves Standard sort and group URL state
   fireEvent.click(screen.getByRole("button", { name: "Standard" }));
   const params = new URLSearchParams(window.location.search);
   expect(params.get("leaderboard_sort")).toBe("mean_score:desc"); expect(params.get("leaderboard_group")).toBe(GROUP);
-  expect(params.get("leaderboard_models_sort")).toBe("rounds:desc"); expect(params.get("leaderboard_grouping")).toBe("standard");
+  expect(params.get("leaderboard_models_sort")).toBe("rounds:desc"); expect(params.has("leaderboard_grouping")).toBe(false);
+  expect(localStorage.getItem(groupingKey("custom"))).toBe("standard");
   fireEvent.click(screen.getByRole("button", { name: "Model groups" }));
   expect(await screen.findByRole("button", { name: /Rounds, sorted descending/ })).toBeInTheDocument();
 });
 
-it("restores the active grouping when Back and Forward navigate browser history", /** Follow Standard and model grouping entries through browser history. */ async () => {
+it("reopens the viewer's last grouping choice after leaving, without writing it to the URL", /** Keep the choice per viewer and owner, so a return or reload never falls back to the saved setup's opening view. */ async () => {
   window.history.replaceState(null, "", "/?view=leaderboard");
-  opening = { audience: null };
-  mount();
-  expect(await screen.findByRole("button", { name: "Standard", pressed: true })).toBeInTheDocument();
-
+  vi.stubGlobal("fetch", vi.fn(/** Answer the opening read, settings and page. */ async (url: string) => new Response(JSON.stringify(String(url).endsWith("/default") ? opening : url.includes("/settings") ? settings() : page()))));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  /** One leaderboard card under the shared client. */
+  const card = () => <QueryClientProvider client={client}><LeaderboardGrouping benchmarkId={ID} devUserId="owner" standard={<p>Original Standard leaderboard</p>} /></QueryClientProvider>;
+  const first = render(card());
+  await screen.findByRole("table", { name: "Ranked configurations" });
+  fireEvent.click(screen.getByRole("button", { name: "Standard" }));
+  expect(await screen.findByText("Original Standard leaderboard")).toBeInTheDocument();
+  expect(window.location.search).toBe("?view=leaderboard");
+  first.unmount();
+  const second = render(card());
+  expect(await screen.findByText("Original Standard leaderboard")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Standard", pressed: true })).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Model groups" }));
   await screen.findByRole("table", { name: "Ranked configurations" });
-  expect(screen.getByRole("button", { name: "Model groups", pressed: true })).toBeInTheDocument();
-
-  await act(/** Apply the Back navigation to the mounted grouping control. */ async () => { await navigateHistory("back"); });
-  expect(new URLSearchParams(window.location.search).has("leaderboard_grouping")).toBe(false);
-  expect(screen.getByRole("button", { name: "Standard", pressed: true })).toBeInTheDocument();
-  expect(screen.getByText("Original Standard leaderboard")).toBeInTheDocument();
-
-  await act(/** Apply the Forward navigation to the mounted grouping control. */ async () => { await navigateHistory("forward"); });
-  expect(new URLSearchParams(window.location.search).get("leaderboard_grouping")).toBe("models");
-  expect(screen.getByRole("button", { name: "Model groups", pressed: true })).toBeInTheDocument();
+  second.unmount();
+  render(card());
   expect(await screen.findByRole("table", { name: "Ranked configurations" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Model groups", pressed: true })).toBeInTheDocument();
+  expect(new URLSearchParams(window.location.search).has("leaderboard_grouping")).toBe(false);
+});
+
+it("lets no old link's grouping parameter override the viewer's remembered choice", /** An old shared link names Standard; the remembered Model groups choice still opens. */ async () => {
+  modelUrl();
+  window.history.replaceState(null, "", "/?leaderboard_grouping=standard");
+  mount();
+  expect(await screen.findByRole("table", { name: "Ranked configurations" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Model groups", pressed: true })).toBeInTheDocument();
+  expect(screen.queryByText("Original Standard leaderboard")).not.toBeInTheDocument();
 });
 
 it("shows complete, incomplete and zero-attempt groups exactly once with the same full columns and evidence", /** Keep ranked and unranked evidence in one consistent table. */ async () => {
@@ -182,12 +199,40 @@ it("shows complete, incomplete and zero-attempt groups exactly once with the sam
   mount(/** Return settings and evidence for this scenario. */ (url) => url.includes("/settings") ? settings() : page({ items: [row(), incomplete], total: 2, incomplete: [incomplete] }));
   const table = await screen.findByRole("table", { name: "Ranked configurations" });
   expect(within(table).getAllByText("No attempts")).toHaveLength(1);
-  expect(within(table).getByText("Unranked")).toBeInTheDocument(); expect(within(table).getByText("0/2")).toBeInTheDocument();
+  expect(within(within(table).getByText("No attempts").closest("tr")!).getAllByRole("cell")[0]).toHaveTextContent("—"); expect(within(table).getByText("0/2")).toBeInTheDocument();
   expect(within(table).getByText("Reliable model")).toBeInTheDocument(); expect(within(table).getAllByText("0.4200")).toHaveLength(2);
   expect(within(table).getByText("60.00%")).toBeInTheDocument();
   fireEvent.click(within(table).getAllByText("Details", { selector: "summary" })[0]);
   expect(within(table).getByRole("link", { name: "Trial" })).toHaveAttribute("href", `/trials/${ID}`);
   expect(within(table).getAllByText("Configuration: sha256:projected")).toHaveLength(2);
+});
+
+it("shows an unfinished group's figures so far in the lighter font, with no rank", /** A group with attempts but no complete round fills its mean, pass@1 and usage, marked only by a muted row. */ async () => {
+  modelUrl();
+  const usage = { ...NO_ROUND_USAGE, scored_attempts: 1, rounds: 0, per_round: { input_tokens: 300, output_tokens: 50, cached_input_tokens: 100, total_tokens: 350, cost_usd: 0.4, completion_seconds: 30 },
+    total_tokens: 350, total_tokens_covered_attempts: 1, cost_usd: 0.4, cost_covered_attempts: 1, cost_complete_attempts: 1, total_completion_seconds: 30, average_completion_seconds: 30, completion_duration_covered_attempts: 1 };
+  const unfinished = row({ model_group_id: SECOND, model_group_name: "So far", rank: null, mean_score: 0.684, completed_rounds: 0, covered_tasks: 1, next_round_covered_tasks: 1, pass_at_k: { "1": 0.5238 }, unfinished: true, usage });
+  mount(/** Return one ranked and one unfinished group. */ (url) => url.includes("/settings") ? settings() : page({ items: [row(), unfinished], total: 2, incomplete: [unfinished] }));
+  const table = await screen.findByRole("table", { name: "Ranked configurations" });
+  const line = within(table).getByText("So far").closest("tr")!;
+  expect(line).toHaveClass("text-muted");
+  expect(within(table).getByText("Reliable model").closest("tr")).not.toHaveClass("text-muted");
+  expect(within(line).getAllByRole("cell")[0]).toHaveTextContent("—");
+  expect(within(line).getByText("0.6840")).toBeInTheDocument();
+  expect(within(line).getByText("52.38%")).toBeInTheDocument();
+  expect(within(line).getByText("350 · over 1 of 2 tasks")).toBeInTheDocument();
+  expect(within(line).getByText("$0.40 · over 1 of 2 tasks")).toBeInTheDocument();
+  expect(within(line).queryByText(/partial|Unfinished|Next/)).not.toBeInTheDocument();
+});
+
+it("keeps a ranked mean at four digits when an unranked group's mean so far matches it", /** Only ranks share a displayed mean; an unfinished row holds none. */ async () => {
+  modelUrl();
+  const unfinished = row({ model_group_id: SECOND, model_group_name: "So far", rank: null, completed_rounds: 0, covered_tasks: 1, pass_at_k: {}, unfinished: true });
+  mount(/** Return one ranked group and one unfinished group with the same mean. */ (url) => url.includes("/settings") ? settings() : page({ items: [row(), unfinished], total: 2, incomplete: [unfinished] }));
+  const table = await screen.findByRole("table", { name: "Ranked configurations" });
+  const mean = /** The Mean score cell of a group's row (after Rank, Group, Model, Harness, Reasoning). */ (name: string) => within(within(table).getByText(name).closest("tr")!).getAllByRole("cell")[5];
+  expect(mean("Reliable model")).toHaveTextContent(/^0\.4200$/);
+  expect(mean("So far")).toHaveTextContent(/^0\.4200$/);
 });
 
 const NO_ROUND_USAGE = { scored_attempts: 0, rounds: 0, per_round: null, retained_metrics: null, input_tokens: null, input_covered_attempts: 0,
@@ -416,7 +461,7 @@ it.each([
   ["dataset", "public", "write"], ["dataset", "public", "refresh"],
 ] as const)("preserves a newer %s/%s draft when an earlier save finishes its %s", /** Complete an unmounted editor's write or refresh without closing the replacement draft. */ async (ownerKind, audience, boundary) => {
   modelUrl();
-  if (audience === "public") window.history.replaceState(null, "", "/?leaderboard_grouping=models&leaderboard_models_audience=public");
+  if (audience === "public") window.history.replaceState(null, "", "/?leaderboard_models_audience=public");
   let release!: (value: object) => void;
   const pending = new Promise<object>(/** Hold one save completion until a newer editor is open. */ (resolve) => { release = resolve; });
   let saving = false; let held = false;
@@ -560,7 +605,7 @@ it("honors model settings editability for personal dataset audiences", /** Deny 
 
 it.each(["settings", "page"] as const)("hides cached scores and previews when %s first reports unavailable tasks", /** Remove evidence as soon as either owner read reports lost task access. */ async (first) => {
   modelUrl(); let unavailable = false; let recovered = false;
-  window.history.pushState(null, "", "/?leaderboard_grouping=models&leaderboard_models_sort=rounds%3Adesc");
+  window.history.pushState(null, "", "/?leaderboard_models_sort=rounds%3Adesc");
   let release!: () => void;
   const delayed = new Promise<void>(/** Hold the second owner read until the first has rendered. */ (resolve) => { release = resolve; });
   const { client, fetch } = mount(/** Return visible evidence, then race the scope warning against its aggregate conflict. */ async (url, init) => {

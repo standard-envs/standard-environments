@@ -2,35 +2,52 @@
 
 import { useCallback, useSyncExternalStore } from "react";
 
+import { type GroupOwnerKind } from "@/data/leaderboard-group-owners";
+
 const EVENT = "ge-leaderboard-grouping";
 
-export type LeaderboardGroupingMode = "standard" | "models";
+type LeaderboardGroupingMode = "standard" | "models";
 
-/** Observe explicit grouping navigation and browser history without a stored default. */
-function subscribe(listener: () => void) {
-  window.addEventListener("popstate", listener); window.addEventListener(EVENT, listener);
-  return /** Remove navigation observers. */ () => { window.removeEventListener("popstate", listener); window.removeEventListener(EVENT, listener); };
+/** One viewer's remembered grouping for one benchmark or dataset card, in this browser. */
+function leaderboardGroupingKey(userId: string, ownerKind: GroupOwnerKind, ownerId: string) {
+  return `ge.leaderboard-grouping:${userId}:${ownerKind}:${ownerId}`;
 }
 
-// Review (PR 1343, per-card grouping): this is page-wide URL state, like `leaderboard_sort`.
-// Two expanded dataset cards switch together and each shows correct data; a shared link
-// keeps the one `leaderboard_grouping` parameter the feature documents.
-/** The grouping the URL names, or null when the saved setup decides the opening view. */
-function read(): LeaderboardGroupingMode | null {
-  const value = new URLSearchParams(window.location.search).get("leaderboard_grouping");
+/** This tab's choices when browser storage refuses writes, so a click still switches. */
+const unstored = new Map<string, LeaderboardGroupingMode>();
+
+/** Narrow a stored value to a grouping, or null when there is none. */
+function mode(value: string | null | undefined): LeaderboardGroupingMode | null {
   return value === "models" || value === "standard" ? value : null;
 }
 
-/** Server markup waits for the client's URL and saved setup. */
+/** Server markup waits for the client's stored choice and saved setup. */
 function serverSnapshot(): LeaderboardGroupingMode | null { return null; }
 
-/** Keep an explicit grouping choice in the URL while preserving Standard sort and comparison parameters. */
-export function useLeaderboardGrouping() {
+/** The viewer's last grouping choice for this owner, kept in browser storage and never in
+ * the URL, so a return or reload reopens it; null lets the saved setup decide. */
+export function useLeaderboardGrouping(userId: string, ownerKind: GroupOwnerKind, ownerId: string) {
+  const key = leaderboardGroupingKey(userId, ownerKind, ownerId);
+  const subscribe = useCallback(/** Follow this key's choices from this tab and others. */ (listener: () => void) => {
+    /** Re-read on this key's change; another tab's write supersedes an unstored choice. */
+    const changed = (event: Event) => {
+      if (event instanceof StorageEvent && event.key !== key) return;
+      if (event instanceof StorageEvent) unstored.delete(key);
+      listener();
+    };
+    window.addEventListener("storage", changed); window.addEventListener(EVENT, changed);
+    return /** Remove the choice observers. */ () => { window.removeEventListener("storage", changed); window.removeEventListener(EVENT, changed); };
+  }, [key]);
+  // Review (`?leaderboard_grouping=` no longer selects the view, PR 1404): by decision. The
+  // principal's Q3 answer keeps the choice per viewer, not in the URL, since a link's
+  // `standard` sticking across tabs was the bug; an old link opens the remembered view.
+  const read = useCallback(/** Read this tab's unstored choice, then browser storage. */ () => {
+    try { return unstored.get(key) ?? mode(localStorage.getItem(key)); } catch { return unstored.get(key) ?? null; }
+  }, [key]);
   const grouping = useSyncExternalStore(subscribe, read, serverSnapshot);
-  const chooseGrouping = useCallback(/** Record the choice, so it wins over the saved setup's opening view. */ (value: LeaderboardGroupingMode) => {
-    const url = new URL(window.location.href);
-    url.searchParams.set("leaderboard_grouping", value);
-    window.history.pushState(window.history.state, "", url); window.dispatchEvent(new Event(EVENT));
-  }, []);
+  const chooseGrouping = useCallback(/** Remember the choice, so it wins over the saved setup's opening view. */ (value: LeaderboardGroupingMode) => {
+    try { localStorage.setItem(key, value); unstored.delete(key); } catch { unstored.set(key, value); }
+    window.dispatchEvent(new Event(EVENT));
+  }, [key]);
   return { grouping, chooseGrouping };
 }
