@@ -682,6 +682,11 @@ remain unchanged.
 `GET` lists the public groups, then the viewer's own, with the member families, the harness versions seen in the viewer's pool and the `[provider, model]` pairs run on each version (`harness_models`) as editor choices. A group's per-version model lists, refusals and "Model not allowed" exclusion follow the custom benchmark rule (`okf/datasets/custom-benchmarks.md`), on public and custom groups alike. `POST` creates one (`kind` public or custom), `PUT /{group_id}` replaces one, `DELETE /{group_id}` removes one, `POST /preview` scores an unsaved group without saving it, and `GET /{group_id}/leaderboard` is a saved group's ranked page with one partition. A save or delete recalculates that group's board before it commits.
 
 The public benchmark leaderboard also has the optional `Grouping: Model groups` view.
+With no `leaderboard_grouping` in the URL a dataset card opens on Model groups when the
+viewer's own setup holds a group (audience Yours), else when the public setup does (Public),
+else on Standard; `GET /datasets/{id}/leaderboard/model-groups/default` answers which.
+Model groups without `leaderboard_models_audience` opens on that audience too, and choosing
+an audience writes it to the URL.
 Its `/datasets/{id}/leaderboard/model-groups` page, `/settings` reads and writes, and
 `/preview` use the same shared task selection, exact model/reasoning identities,
 version boundaries and complete-round scoring as custom benchmarks. `kind=custom`

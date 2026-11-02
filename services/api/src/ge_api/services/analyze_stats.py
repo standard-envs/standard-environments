@@ -32,6 +32,7 @@ from ge_api.db.tables import (
     CustomBenchmarkTask,
     JobSubmission,
     LeaderboardGroup,
+    LeaderboardModelSettings,
     RunGroup,
     RunGroupTask,
     Task,
@@ -1119,6 +1120,80 @@ async def backfill_stored_pages(sessions: async_sessionmaker[AsyncSession]) -> i
                 exc,
             )
     return done
+
+
+def _untimed(table: str, key: str, page: str) -> str:
+    """Rows of *table* whose *page* holds an attempt with no time though its run's root
+    has stored usage: a page stored before every attempt was timed (2026-11-01)."""
+    arms = " UNION ALL ".join(
+        f"SELECT s.{key} AS id, e #>> '{{trial_id}}' AS trial_id FROM {table} s, "
+        f"jsonb_path_query(s.{page}, '{path}[*].evidence[*] ?"
+        " (@.completion_seconds == null)') AS e"
+        for path in ("$.items", "$.incomplete")
+    )
+    return (
+        f"SELECT DISTINCT a.id FROM ({arms}) a "
+        "JOIN trial_outcomes o ON o.trial_id = a.trial_id::uuid "
+        "JOIN trial_outcomes r ON r.trial_id = o.root_trial_id "
+        # A root with no usage stores JSON null (2,261 of 6,616 rows, 2026-11-01).
+        # Review (#1362, usage without timestamps re-marked each start): none of 4,355
+        # usage objects lacks either timestamp; one would cost a rebuild per start.
+        "WHERE jsonb_typeof(r.usage) = 'object'"
+    )
+
+
+async def mark_untimed_pages(sessions: async_sessionmaker[AsyncSession]) -> int:
+    """Mark each board, and dirty each model-group page, whose stored page lacks a time
+    its run's usage gives; the score worker's start runs it. Returns how many."""
+    # Review (#1362, a migration's marks taken by the older release mid-deploy): only
+    # the new code's start-up pass runs this, and a rebuilt page no longer matches, so
+    # each such page is marked once (8 boards, 1 model page, 37-75 ms, 2026-11-01).
+    try:
+        async with sessions() as session, session.begin():
+            boards = set(
+                (
+                    await session.execute(
+                        sa.text(_untimed("analyze_group_stats", "board_id", "page"))
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            benchmarks = sorted(
+                set(
+                    await session.scalars(
+                        sa.select(AnalyzeGroupStats.benchmark_id).where(
+                            AnalyzeGroupStats.board_id.in_(boards)
+                        )
+                    )
+                )
+            )
+            await mark_boards(session, boards, DATA)
+            request_rebuilds(session, [("benchmark", b) for b in benchmarks])
+            models = set(
+                (
+                    await session.execute(
+                        sa.text(
+                            _untimed(
+                                "leaderboard_model_settings", "id", "aggregate_page"
+                            )
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            await session.execute(
+                sa.update(LeaderboardModelSettings)
+                .where(LeaderboardModelSettings.id.in_(models))
+                .values(dirty=True)
+            )
+    except Exception as exc:
+        logger.warning(
+            "untimed page repair failed type=%s error=%s", type(exc).__name__, exc
+        )
+        return 0
+    return len(boards) + len(models)
 
 
 #: The sections the current build writes into every board document; a built board stored
