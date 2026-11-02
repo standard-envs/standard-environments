@@ -180,3 +180,10 @@
   status: pass
   method: "Re-read the Watched groups paragraph and the TM-30 row against _launch_group and new_trials after adding own_only."
   details: "Unless the launch switch is at everyone, a watched group's automatic launch sends only the watcher's own runs."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/watched-groups"
+  at: "2026-11-02T03:42:03Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Watched groups paragraphs against _job_finished after it stopped reading terminal_status."
+  details: "A run counts as still going until each current job's public status is final."

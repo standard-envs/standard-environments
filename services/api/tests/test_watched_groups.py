@@ -331,6 +331,38 @@ async def test_a_run_no_one_watches_asks_for_nothing(client, session, users):
     assert await _asked(session, job) == set()
 
 
+async def test_a_job_still_ingesting_keeps_the_run_open(client, session, users):
+    """Harbor's proof lands before the results do, and `status` waits for them."""
+    _, tasks, launch, _ = await _watched_run(client, session)
+    done, _ = await _trial(session, launch, tasks[0], model="model-c")
+    await _slot(session, launch, tasks[0], done)
+    ingesting, _ = await _trial(session, launch, tasks[1], model="model-c")
+    await _slot(session, launch, tasks[1], ingesting)
+    ingesting.status = RunStatus.RUNNING
+    ingesting.terminal_status = RunStatus.SUCCEEDED
+
+    assert await _asked(session, done) == set()
+
+
+async def test_a_launch_locks_the_group_before_the_watch() -> None:
+    """The dataset toggle's route takes them in this order; the other could deadlock."""
+    locked: list[type] = []
+
+    class Session:
+        """A session that records each row lock and finds no row."""
+
+        async def get(self, table, _row, with_for_update=False):  # noqa: ANN001, ANN202
+            """Record a lock, and find nothing."""
+            if with_for_update:
+                locked.append(table)
+
+    await watched_groups._launch_group(  # noqa: SLF001
+        Session(), None, None, None, None, None, uuid4()
+    )
+
+    assert locked == [LeaderboardGroup, WatchedGroup]
+
+
 async def test_a_retry_still_running_keeps_the_run_open(client, session, users):
     """A replacement job has no `run_group_jobs` row, and its run is not finished."""
     _, tasks, launch, _ = await _watched_run(client, session)

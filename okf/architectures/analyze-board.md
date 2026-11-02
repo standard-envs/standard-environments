@@ -486,7 +486,9 @@ because a run's last job may hold no trial (79 of 356 production runs on 2026-11
 together, and each would read the other as running, so the check takes a transaction advisory lock
 per run first: the second waits for the first commit and then reads that job finished. "Still
 going" reads each slot's current execution, so a retry's replacement counts and the job it replaced
-does not. A job in no run group has no run to wait for.
+does not, and reads the public `status`, because `terminal_status` lands while results still ingest
+and the score queue fires when `status` flips after them. A job in no run group has no run to wait
+for.
 
 A rebuild pass with no new mark ends on `launch_watched_groups`, in the worker because it holds the
 services and catalogs a launch needs. For each of the owner's watched groups, in its own commit, it

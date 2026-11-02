@@ -60,11 +60,9 @@ _FINISHED = (RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED)
 
 
 def _job_finished() -> sa.ColumnElement[bool]:
-    """A job at its end, by either column the run group's own state reads; coalesced
-    because `terminal_status` is NULL until then, and a negated NULL matches nothing."""
-    return sa.func.coalesce(JobSubmission.terminal_status, JobSubmission.status).in_(
-        _FINISHED
-    )
+    """A job with nothing more to write: `terminal_status` lands first, while results
+    still ingest, and the score queue fires when `status` flips after them."""
+    return JobSubmission.status.in_(_FINISHED)
 
 
 async def _runs_running(session: AsyncSession, runs: Collection[UUID]) -> bool:
@@ -196,8 +194,8 @@ async def _launch_group(
 ) -> None:
     """Start the analysis of one watched group's new trials as its watcher, unless they
     may no longer watch it, a run is going, no trial is theirs or the set launched."""
+    group = await session.get(LeaderboardGroup, row_id, with_for_update=True)
     watch = await session.get(WatchedGroup, row_id, with_for_update=True)
-    group = await session.get(LeaderboardGroup, row_id)
     # A route's sign-in refuses an inactive account; a launch from a worker has none.
     if (
         watch is None
