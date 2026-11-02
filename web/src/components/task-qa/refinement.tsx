@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Fragment, useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import { createPortal } from "react-dom";
 import {
+  fetchCustomBenchmark,
   fetchCustomBenchmarks,
   fetchCustomBenchmarkMembers,
 } from "@/data/custom-benchmarks-client";
@@ -574,14 +575,17 @@ function RevisionCard({
       ),
   });
   const ready = revision.status === "proposed" && !revision.evidence_unavailable && !revision.artifact_unavailable;
+  const targetBenchmark = revision.target.benchmark_id;
   const benchmarks = useQuery({
-    queryKey: ["refinement-benchmarks", base],
+    queryKey: ["refinement-benchmarks", base, targetBenchmark],
     enabled: ready && !revision.experiment,
-    queryFn: ({ signal }) => fetchCustomBenchmarks(signal),
+    // A benchmark's skills are evaluated in that benchmark, and an admin's own list omits other accounts' benchmarks.
+    queryFn: async ({ signal }) => targetBenchmark
+      ? [await fetchCustomBenchmark(targetBenchmark, signal)]
+      : fetchCustomBenchmarks(signal),
   });
-  const eligibleBenchmarks = benchmarks.data?.filter((item) =>
-    item.visibility === "private" &&
-    (!revision.target.benchmark_id || item.benchmarkId === revision.target.benchmark_id),
+  const eligibleBenchmarks = benchmarks.data?.filter(
+    (item) => item.visibility === "private" && !item.archivedAt,
   );
   const selectedBenchmark = eligibleBenchmarks?.some((item) => item.benchmarkId === evaluationBenchmark)
     ? evaluationBenchmark : "";

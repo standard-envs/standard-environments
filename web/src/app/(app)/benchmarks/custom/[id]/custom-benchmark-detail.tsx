@@ -20,12 +20,7 @@ import { CustomBenchmarkRounds } from "@/components/custom-benchmark-rounds";
 import { useTaxonomyLabels } from "@/components/custom-benchmark-cards";
 import { CustomBenchmarkForm } from "@/components/custom-benchmark-form";
 import { PromptsWorkspace } from "@/components/prompts-workspace";
-import {
-  RepoBenchmarkPanel,
-  repoImportKeys,
-  repoSetOf,
-  useRepoSources,
-} from "@/components/repo-imports";
+import { RepoBenchmarkPanel, repoImportKeys } from "@/components/repo-imports";
 import { ForkDialog } from "@/components/fork-dialog";
 import { benchmarkColumn, capabilityColumn, domainColumn, isSelectable, TaskRowActions, TaskSetTable } from "@/components/task-set-table";
 import { GradedRunsToggle, useGradedRunExpansion } from "@/components/task-graded-runs";
@@ -134,8 +129,7 @@ function CustomBenchmarkDetailView({
   // Set during render, React's pattern for state that follows a prop, so no effect pass.
   const [promptsOpened, setPromptsOpened] = useState(view === "prompts");
   if (view === "prompts" && !promptsOpened) setPromptsOpened(true);
-  // Shares the repository panel's query: a benchmark a repository keeps has prompts.
-  const keptByRepository = repoSetOf(useRepoSources().data, benchmarkId) !== undefined;
+  const hasPrompts = benchmark.data?.hasPrompts === true;
   const qaWorkspace = useRef<HTMLDivElement>(null);
   const [qaOpened, setQaOpened] = useState(view === "qa");
   if (view === "qa" && !qaOpened) setQaOpened(true);
@@ -393,7 +387,7 @@ function CustomBenchmarkDetailView({
                 ["runs", "Runs"],
             ["analyze", "Analyze"],
                 ["scores", "Run scores"],
-                ...(keptByRepository ? ([["prompts", "Prompts"]] as const) : []),
+                ...(hasPrompts ? ([["prompts", "Prompts"]] as const) : []),
                 ...(capabilities.isAdmin ? ([["qa", "Task QA"]] as const) : []),
               ] as const
             ).map(([id, text]) => (
@@ -435,7 +429,7 @@ function CustomBenchmarkDetailView({
           ) : null}
 
           {/* Prompts stays mounted once opened: its editors hold the only copy of unsaved text. */}
-          {promptsOpened && keptByRepository ? (
+          {promptsOpened && hasPrompts ? (
             <div hidden={view !== "prompts"} data-view="prompts">
               <PromptsWorkspace
                 benchmarkId={benchmarkId}
@@ -455,7 +449,7 @@ function CustomBenchmarkDetailView({
           {view === "scores" ? (
             <CustomBenchmarkRounds benchmarkId={benchmarkId} devUserId={identity.userId} working={working} />
           ) : null}
-          {view === "analyze" ? <BenchmarkAnalyze source={source} hasPrompts={keptByRepository} canEdit={editable} /> : null}
+          {view === "analyze" ? <BenchmarkAnalyze source={source} hasPrompts={hasPrompts} canEdit={editable} /> : null}
       {view === "runs" ? (
             <BenchmarkRuns key={initialGroupId ?? ""} source={source} initialGroupId={initialGroupId} />
           ) : null}

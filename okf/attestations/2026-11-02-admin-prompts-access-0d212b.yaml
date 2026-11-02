@@ -1,0 +1,60 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/admin-prompts-access"
+  at: "2026-11-02T17:37:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for CustomBenchmarkRead, can_share, has_prompts, benchmark_read, repoSetOf, Prompts tab, evaluation picker and Use recommendations; nothing it states about those changed. The notes were not read in full."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/admin-prompts-access"
+  at: "2026-11-02T17:37:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for CustomBenchmarkRead, can_share, has_prompts, benchmark_read, repoSetOf, Prompts tab, evaluation picker and Use recommendations; nothing it states about those changed. The notes were not read in full."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "claude/admin-prompts-access"
+  at: "2026-11-02T17:37:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for CustomBenchmarkRead, can_share, has_prompts, benchmark_read, repoSetOf, Prompts tab, evaluation picker and Use recommendations; nothing it states about those changed. The notes were not read in full."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/admin-prompts-access"
+  at: "2026-11-02T17:37:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for CustomBenchmarkRead, can_share, has_prompts, benchmark_read, repoSetOf, Prompts tab, evaluation picker and Use recommendations; nothing it states about those changed. The notes were not read in full."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/admin-prompts-access"
+  at: "2026-11-02T17:37:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for CustomBenchmarkRead, can_share, has_prompts, benchmark_read, repoSetOf, Prompts tab, evaluation picker and Use recommendations; nothing it states about those changed. The notes were not read in full."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/admin-prompts-access"
+  at: "2026-11-02T17:37:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for CustomBenchmarkRead, can_share, has_prompts, benchmark_read, repoSetOf, Prompts tab, evaluation picker and Use recommendations; nothing it states about those changed. The notes were not read in full."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/admin-prompts-access"
+  at: "2026-11-02T17:37:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for CustomBenchmarkRead, can_share, has_prompts, benchmark_read, repoSetOf, Prompts tab, evaluation picker and Use recommendations; nothing it states about those changed. The notes were not read in full."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/admin-prompts-access"
+  at: "2026-11-02T17:37:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for CustomBenchmarkRead, can_share, has_prompts, benchmark_read, repoSetOf, Prompts tab, evaluation picker and Use recommendations; nothing it states about those changed. The notes were not read in full."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/admin-prompts-access"
+  at: "2026-11-02T17:37:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for CustomBenchmarkRead, can_share, has_prompts, benchmark_read, repoSetOf, Prompts tab, evaluation picker and Use recommendations; nothing it states about those changed. The notes were not read in full."
+- note: "okf/architectures/repo-imports.md"
+  by: "claude/admin-prompts-access"
+  at: "2026-11-02T17:37:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for CustomBenchmarkRead, can_share, has_prompts, benchmark_read, repoSetOf, Prompts tab, evaluation picker and Use recommendations; nothing it states about those changed. The notes were not read in full."

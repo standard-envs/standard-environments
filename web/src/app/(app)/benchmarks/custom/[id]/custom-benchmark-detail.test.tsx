@@ -1593,21 +1593,11 @@ it("opens on the Run scores tab when the URL asks for it", async () => {
   );
 });
 
-it("shows a Prompts tab only on a benchmark a repository keeps", async () => {
+it("shows a Prompts tab when the benchmark read says the caller can open it", async () => {
   serve([member(1)]);
-  vi.spyOn(repoSourcesApi, "fetchRepoSources").mockResolvedValue([
-    {
-      source_id: "1f0e2d3c-4b5a-4968-8776-655443322110",
-      installation_id: 7,
-      github_repo_id: 9,
-      full_name: "davidbzyk/code_review_private",
-      default_branch: "main",
-      manifest_path: "ge.toml",
-      created_at: "2026-10-11T00:00:00Z",
-      benchmarks: [{ manifest_path: "ge.toml", benchmark_id: BENCHMARK_ID, current_import_id: null }],
-    },
-  ]);
-  vi.spyOn(repoSourcesApi, "fetchRepoImports").mockResolvedValue([]);
+  // An admin on another owner's benchmark has no repository source of their own.
+  vi.spyOn(customBenchmarksApi, "fetchCustomBenchmark").mockResolvedValue(customBenchmark({ hasPrompts: true }));
+  vi.spyOn(repoSourcesApi, "fetchRepoSources").mockResolvedValue([]);
   const listing = vi
     .spyOn(promptsApi, "fetchPromptListing")
     .mockReturnValue(new Promise(() => {}));
