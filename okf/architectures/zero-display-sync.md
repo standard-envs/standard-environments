@@ -65,7 +65,9 @@ flags and `computed_at`. The browser's
 REST query (`pageReadResult`) exactly as the Standard group bar does. The
 `modelGroupSettings` table, its `model_group_settings` permission kind and the browser's
 shared 30-second fallback timer are gone; while Zero does not show the page, the REST page
-refetches every 30 seconds. A share or role change writes nothing: the next query
+refetches every 30 seconds. Each change of the shown page (a new Zero row, or a REST
+answer) reads the saved setup again, as the Standard group bar re-reads its groups summary,
+so another editor's save reaches the management panel. A share or role change writes nothing: the next query
 transformation rechecks access and removes the row from a reader who lost it.
 
 The optional Zero service synchronizes bounded task, trial, job and run-group metadata and prepared task documents. Cloud SQL remains authoritative. All writes and large playback chunk reads use the existing API. Catalog discovery still uses REST; the client submits up to 100 visible IDs for live metadata.

@@ -481,6 +481,14 @@ it("preserves saved group order when editing an earlier group", /** Replace an e
   expect(body.groups[0].name).toBe("Renamed model");
 });
 
+it("reads the saved setup again when the shown page changes after another editor's save", /** Follow Standard, which re-reads its groups summary whenever the shown page changes. */ async () => {
+  modelUrl(); let name = saved.name;
+  const { client } = mount(/** Return settings and evidence for this scenario. */ (url) => url.includes("/settings") ? settings({ groups: [{ ...saved, name }] }) : page({ items: [row({ model_group_name: name })] }));
+  await findManaged(`Edit ${saved.name}`); name = "Renamed elsewhere";
+  await act(/** Deliver only the page read, as the REST refetch or a new Zero row does. */ async () => { await client.invalidateQueries({ queryKey: [...modelGroupKey("custom", "owner", ID, "custom"), "page"] }); });
+  expect(await screen.findByRole("button", { name: "Edit Renamed elsewhere" })).toBeInTheDocument();
+});
+
 it("keeps the editor's original token when live settings update beneath an unsaved draft", /** Submit an open draft with the token it originally read. */ async () => {
   modelUrl(); let version = "v1";
   const { fetch, client } = mount(/** Return settings and evidence for this scenario. */ (url) => url.includes("/settings") ? settings({ version }) : page());

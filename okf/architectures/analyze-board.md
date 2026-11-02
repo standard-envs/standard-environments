@@ -248,8 +248,9 @@ with the same refresh (2026-10-27); `task_ids` are the tasks it names or compare
 attempt in a page's evidence, ranked row or unranked, carries its stored completion time,
 counted or not (2026-11-01). The score worker's start-up pass (`project_queued`, after
 `backfill_stored_pages`) runs `analyze_stats.mark_untimed_pages`: it marks every board whose
-stored page holds an attempt with no time while its run's root has stored usage, and dirties
-each such model-group page, so the next read rebuilds it. A migration would let the older
+stored page holds an attempt with no time while its run's root has stored usage, so the next
+read rebuilds it. It reads Standard pages only (`analyze_group_stats`); a model-group page is
+built with each attempt's time, so none needs this repair. A migration would let the older
 release take those marks between Migrate and Deploy; a rebuilt page no longer matches, so each
 is marked once. Since
 2026-10-28 the row also stores what Zero and the REST reader need without a computation:

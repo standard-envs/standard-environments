@@ -5,7 +5,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { accessFailure, useBenchmarkQuery } from "@/lib/benchmark-cache/provider";
 import { useLeaderboardGrouping } from "@/lib/leaderboard-grouping";
 import { useLeaderboardSort } from "@/lib/leaderboard-sort";
-import { pageReadResult, useZeroLeaderboardPage } from "@/lib/zero-leaderboard-page";
+import { groupChangedAt, pageReadResult, useZeroLeaderboardPage } from "@/lib/zero-leaderboard-page";
 import { type GroupOwnerKind } from "@/data/leaderboard-group-owners";
 import { duplicateGroupName, fetchModelGroupDefault, fetchModelGroupPage, fetchModelGroupSettings, modelGroupAudienceSchema, modelGroupKey, type ModelGroup, type ModelGroupAudience } from "@/data/leaderboard-model-groups";
 import { BenchmarkFreshness } from "./benchmark-freshness";
@@ -97,6 +97,9 @@ export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "cu
   const sortKey = sort.join(","), freshAfter = live.freshAfter;
   const restQuery = useBenchmarkQuery({
     queryKey: [...ownerKey, "page", { offset, sort: sortKey, freshAfter }],
+    // Review (#1382, a pre-save Zero row kept after a save): a definition mark empties
+    // `allowed_setup_page_ids` (`serves_stored_page`), and Zero re-asks every 5 s, so the old row
+    // leaves in about 4 s (zero-display-sync.md) and this REST read answers live, as Standard's does.
     enabled: !live.page && live.fallbackReady,
     // REST is the only source for a reader Zero does not serve, so it refetches as
     // Standard's group bar does (leaderboard-group-bar.tsx); a shown Zero page disables it.
@@ -110,6 +113,9 @@ export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "cu
     evidenceSnapshot, evidenceSnapshot,
   );
   const query = pageReadResult(restQuery, live.page, live.freshAfter, live.updatedAt);
+  // Another editor's save reaches the panel as Standard's group bar re-reads its summary: on each change of the shown page.
+  const changedAt = groupChangedAt(live.updatedAt, restQuery.dataUpdatedAt), refetchSettings = settingsQuery.refetch;
+  useEffect(/** Read the saved setup again when the shown page changes. */ () => { if (changedAt) void refetchSettings(); }, [changedAt, refetchSettings]);
   const settings = settingsQuery.isError && accessFailure(settingsQuery.error) ? undefined : settingsQuery.data;
   const scopeUnavailable = !!settings?.unavailable || modelGroupAccessFailure(settingsQuery.error ?? settingsQuery.failureReason) || modelGroupAccessFailure(query.error ?? query.failureReason);
   const ownerScope = JSON.stringify(ownerKey);

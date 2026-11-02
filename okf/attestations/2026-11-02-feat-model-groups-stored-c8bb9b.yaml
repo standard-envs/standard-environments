@@ -77,3 +77,17 @@
   status: pass
   method: "Re-read only the 'The owner events Standard uses mark every setup' sentence of the Model-group leaderboard refresh section against mark_member_boards (now DEFINITION) and mark_saved_groups, after the Codex review found member changes marked setups by DATA. The rest of the note was not re-read."
   details: "A member or settings change marks a benchmark's model setups by definition, as it marks Standard's saved groups."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat/model-groups-stored"
+  at: "2026-11-02T04:14:49Z"
+  kind: reread
+  status: pass
+  method: "Re-read the score worker start-up paragraph against analyze_stats.mark_untimed_pages, which selects analyze_group_stats only"
+  details: "mark_untimed_pages repairs Standard pages only; model pages are built with times"
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/feat/model-groups-stored"
+  at: "2026-11-02T04:14:50Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Model groups paragraph against leaderboard-model-groups.tsx and leaderboard-group-bar.tsx groupChangedAt effects"
+  details: "Model groups re-reads the saved setup on each change of the shown page, as Standard re-reads its groups summary"
