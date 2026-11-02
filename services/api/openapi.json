@@ -2938,6 +2938,17 @@
             "title": "Task Id",
             "type": "string"
           },
+          "task_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Key"
+          },
           "task_name": {
             "title": "Task Name",
             "type": "string"
@@ -7297,6 +7308,11 @@
             },
             "title": "Environment Keys",
             "type": "array"
+          },
+          "has_prompts": {
+            "default": false,
+            "title": "Has Prompts",
+            "type": "boolean"
           },
           "name": {
             "title": "Name",
@@ -15782,7 +15798,7 @@
         "type": "object"
       },
       "LeaderboardRoundUsage": {
-        "description": "Sample usage divided by complete rounds, so multi-round rows compare evenly.",
+        "description": "Sample usage divided by complete rounds, so multi-round rows compare evenly; with\nnone complete, the sum of each covered task's mean.",
         "properties": {
           "cached_input_tokens": {
             "anyOf": [

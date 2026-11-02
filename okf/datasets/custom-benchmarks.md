@@ -329,7 +329,7 @@ the cached taxonomy controls, with the error and a Retry above them.
 
 ## Membership
 
-A repository benchmark (`repo_benchmarks`) is moved by its eval set's imports (each `ge.toml` of a repository is a set): `replace_owned_tasks` appends the import's versions through the owned-version append, then keeps exactly those, in folder-path order, with the same in-place rewrite the reorder uses, all under the benchmark lock. Anything else in it, a fork included, is dropped; an archived one keeps what it held, and archiving frees its set for a new benchmark. Because the append runs first, the old and new members together count against the 100,000 cap, so a move that would pass it is refused and the benchmark keeps its members.
+A repository benchmark (`repo_benchmarks`) is moved by its eval set's imports (each `ge.toml` of a repository is a set): `replace_owned_tasks` appends the import's versions through the owned-version append, then keeps exactly those, in folder-path order, with the same in-place rewrite the reorder uses, all under the benchmark lock. Anything else in it, a fork included, is dropped; an archived one keeps what it held, and archiving frees its set for a new benchmark. Because the append runs first, the old and new members together count against the 100,000 cap, so a move that would pass it is refused and the benchmark keeps its members. The `has_prompts` field on a benchmark read is true when a repository keeps the benchmark and the caller is its owner or an admin, the same callers `load_owned` lets into Prompts. It holds whoever owns the repository source, so clients read this field instead of inferring it from `/repo-sources`, which lists only the caller's own sources.
 
 Fork and owned-version appends enforce the same 100,000-member capacity as full-list edits under the benchmark lock. Duplicate owned-version references already present do not consume capacity; removal makes room for later appends.
 
@@ -1256,13 +1256,19 @@ Trial completion includes setup and grading; both durations exclude queue time a
 earlier retries. `usage.per_round` divides each sample total (tokens, cost, completion
 time) by `usage.rounds`, the row's complete rounds, so a three-round row reads like a
 one-round row; the table shows these per-round means, Details also shows the sample
-totals, and evidence shows each attempt's duration and Details its average. An attempt
-outside a complete round still shows its stored duration in evidence but adds to no total,
-in a ranked row and in Standard's `In progress · unranked` rows alike (`order_page` times both).
-A row with no complete round shows `—` for per-round tokens, completion time and cost, on
-every lane, in place of `Not recorded`, which stays for usage a completed round did not record.
-Its title names how many selected tasks have no counted attempt (`task_count - covered_tasks`):
-a run can finish with one task's attempts excluded, for example ungraded, so no round completes.
+totals, and evidence shows each attempt's duration and Details its average. In a row
+with a complete round, an attempt outside it still shows its stored duration in evidence but adds
+to no total (`order_page` times ranked and in-progress rows alike). A row with no complete round
+(2026-11-02) instead sums each covered task's mean over its attempts, for tokens, completion time
+and cost, labelled `over N of T tasks`; a task is the selected task `covered_tasks` counts
+(evidence `task_key`), so versions a group combines give one mean. This holds on every lane: Model groups shows it in the
+table cells, and Standard's `In progress · unranked` list on a line under the row
+(`leaderboardCoveredUsageLine`). Its title names how many selected tasks have no
+counted attempt (`task_count - covered_tasks`): a run can finish with one task's attempts
+excluded, for example ungraded, so no round completes. A row with nothing counted still shows
+`—`, and `Not recorded` stays for usage an attempt did not record. Pages stored before this
+change are marked once at the score worker's start (`mark_roundless_pages`, 9 of 14 Standard
+pages and 0 of 1 model page on production) and rebuilt with the sum.
 These accounting rules apply to every private execution lane and do not change ranking.
 
 Rank is descending mean of unchanged fractional scores over all complete rounds;

@@ -258,10 +258,13 @@ attempt in a page's evidence, ranked row or unranked, carries its stored complet
 counted or not (2026-11-01). The score worker's start-up pass (`project_queued`, after
 `backfill_stored_pages`) runs `analyze_stats.mark_untimed_pages`: it marks every board whose
 stored page holds an attempt with no time while its run's root has stored usage, so the next
-read rebuilds it. It reads Standard pages only (`analyze_group_stats`); a model-group page is
-built with each attempt's time, so none needs this repair. A migration would let the older
-release take those marks between Migrate and Deploy; a rebuilt page no longer matches, so each
-is marked once. Since
+read rebuilds it. A migration would let the older release take those marks between Migrate
+and Deploy; a rebuilt page no longer matches, so each is marked once. The same pass then runs
+`mark_roundless_pages` (2026-11-02): it marks every board whose stored page holds a row with
+attempts, no complete round and usage counting no attempt, as pages were stored before such a
+row summed each covered task's mean. Both run through one marking helper (`_mark_pages`), which
+reads every stored page: Standard boards (`analyze_group_stats`) and each model setup's stored
+row (every `SETUP_KINDS` table), whose setup it also dirties for its owner's rebuild. Since
 2026-10-28 the row also stores what Zero and the REST reader need without a computation:
 `page_orders` (the row order of every sortable column, both directions, built by
 `leaderboard_sort.sort_rows`), `named_run_group_ids` (the owner's runs the page names in

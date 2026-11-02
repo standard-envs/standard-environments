@@ -262,6 +262,38 @@ def aggregate_usage(
     return result
 
 
+#: The per-round usage fields, as `LeaderboardRoundUsage` names them.
+ROUND_FIELDS = (
+    "input_tokens",
+    "output_tokens",
+    "cached_input_tokens",
+    "total_tokens",
+    "cost_usd",
+    "completion_seconds",
+)
+
+
+def covered_usage(
+    by_task: dict[str, list[dict[str, Any]]],
+) -> BenchmarkLeaderboardUsage:
+    """Usage of a row with no complete round: totals over every scored attempt, and as
+    `per_round` the sum of each covered task's mean."""
+    result = aggregate_usage([a for attempts in by_task.values() for a in attempts])
+    means: dict[str, list[float]] = {field: [] for field in ROUND_FIELDS}
+    for attempts in by_task.values():
+        task = aggregate_usage(attempts, 1).per_round
+        for field in ROUND_FIELDS:
+            # A task divides its recorded sum by all its attempts, as a complete row
+            # divides by rounds: an unrecorded value adds nothing, and the cell's
+            # `· partial` (covered attempts below scored ones) names that gap.
+            if task is not None and (value := getattr(task, field)) is not None:
+                means[field].append(value / len(attempts))
+    result.per_round = LeaderboardRoundUsage(
+        **{field: fsum(values) if values else None for field, values in means.items()}
+    )
+    return result
+
+
 def _jsonable(value: Any) -> Any:
     """`value` with timestamps and ids as strings, so it can be stored as JSON."""
     if isinstance(value, datetime):
@@ -356,6 +388,7 @@ async def populate_usage(
     }
     for row in rows:
         selected: list[dict[str, Any]] = []
+        by_task: dict[str, list[dict[str, Any]]] = {}
         for evidence in row.evidence:
             data = stored.get(roots[evidence.trial_id])
             if data is not None:
@@ -365,4 +398,12 @@ async def populate_usage(
                 )
             if evidence.included:
                 selected.append(data or {})
-        row.usage = aggregate_usage(selected, row.completed_rounds)
+            # By the selected task `covered_tasks` counts: versions of one combine.
+            key = evidence.task_key or str(evidence.task_id)
+            by_task.setdefault(key, []).append(data or {})
+        # With no complete round, the covered tasks' means stand in for one.
+        row.usage = (
+            aggregate_usage(selected, row.completed_rounds)
+            if row.completed_rounds or not by_task
+            else covered_usage(by_task)
+        )
