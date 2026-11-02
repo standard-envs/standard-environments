@@ -14,7 +14,7 @@
     "check": "pnpm type-check && pnpm lint && pnpm test && pnpm build"
   },
   "dependencies": {
-    "@assistant-ui/react": "0.15.28",
+    "@assistant-ui/react": "0.15.29",
     "@heroui/react": "3.2.6",
     "@heroui/styles": "3.2.6",
     "@rocicorp/zero": "1.10.0",
