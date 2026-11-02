@@ -242,6 +242,10 @@ the menu, never a dialog, on both pages:
   at the trial Outputs view.
 - A run in no group: the 404 `this run belongs to no run group`.
 
+A shown line follows its group's review events (`useHumanReviewEvents`) and refetches the
+run read on each, so it moves with the round; once an Edit reader's round is ready it says
+to choose the entry again rather than opening a dialog unasked.
+
 ## Reading documents
 
 Each final document is its own CAS object, named by digest columns on the sample row,
@@ -252,13 +256,13 @@ vault, decodes a whole JSON payload or holds a transaction across storage I/O. S
 
 ## Readiness
 
-Before a task has a round, group and task reads share the inventory: fewer than two
-finished successful runs while others still run report `collecting_runs`, and two
-finished successes (or every slot final) report `awaiting_preparation`.
-`intended_count` sums the in-scope groups' targets. The group read marks a task with no
-captured contract `unsupported` and the page leaves it out; a direct task read of one
-answers 409. A ready round counts its samples and a non-ready one counts eligible
-coverage entries.
+Before a task has a round, the task read (which the run read returns) takes its state
+from the inventory: fewer than two finished successful runs while others still run
+report `collecting_runs`, and two finished successes (or every slot final) report
+`awaiting_preparation`. `intended_count` sums the in-scope groups' targets. A launch the
+inventory refuses (no captured contract, or repeat attempts) reads `unsupported`, while
+preparing and opening it still answer 409. A ready round counts its samples and a
+non-ready one counts eligible coverage entries.
 
 Only the worker prepares, so the API process never reads a run's retained outputs for a
 review. Job finish triggers preparation after its execution transaction, and one

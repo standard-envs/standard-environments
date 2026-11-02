@@ -2,10 +2,10 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import type { RowMenuItem } from "@/components/ui/row-menu";
-import { fetchRunHumanReview, openHumanReview, type HumanReview } from "@/data/human-reviews-client";
+import { fetchRunHumanReview, humanReviewKeys, openHumanReview, type HumanReview } from "@/data/human-reviews-client";
 import { ACTIVE_RUN_STATUSES, type Run } from "@/data/runs-client";
 import { useIdentity } from "@/lib/identity";
 import { trapTab, useRestoreFocus } from "@/lib/modal-focus";
@@ -19,14 +19,15 @@ const STATE_LABELS: Record<string, string> = {
   awaiting_preparation: "Preparing documents", insufficient_eligible_outputs: "Insufficient eligible outputs",
 };
 
-/** Say why a review did not open: no review declared, not ready, or read-only access. */
+/** Say why a review did not open (no review, not ready, read-only), or that it is now ready. */
 function reviewNotice(review: HumanReview): string {
   // Unsupported is this launch's own state (no round exists yet), not proof the task has none.
   if (review.state === "unsupported") {
     return "No review covers this run: its launch captured no review settings or ran repeat attempts.";
   }
   if (review.state === "ready") {
-    return "View access is read-only. Inspect retained documents in the trial Outputs view; Edit access is required to open a personal review.";
+    return review.canReview ? "Ready to review: choose Review task outputs to open it."
+      : "View access is read-only. Inspect retained documents in the trial Outputs view; Edit access is required to open a personal review.";
   }
   const label = STATE_LABELS[review.state] ?? review.state.replaceAll("_", " ");
   const counts = `${review.eligibleCount}/${review.intendedCount} eligible`;
@@ -39,8 +40,17 @@ function reviewNotice(review: HumanReview): string {
  * one round, across its models, versions and run groups. */
 export function useRunHumanReview(run: Run): { item: RowMenuItem | null; view: ReactNode } {
   const { identity } = useIdentity();
+  const client = useQueryClient();
   const [opened, setOpened] = useState<HumanReview | null>(null);
-  const [notice, setNotice] = useState<string>();
+  const [failure, setFailure] = useState<string>();
+  // The group whose read a shown notice reflects; its review events refetch that read.
+  const [waiting, setWaiting] = useState<string | null>(null);
+  const live = useQuery({
+    queryKey: humanReviewKeys.run(identity.userId, waiting ?? "", run.jobId),
+    queryFn: () => fetchRunHumanReview(run.jobId),
+    enabled: waiting !== null, staleTime: Infinity,
+  });
+  useHumanReviewEvents(waiting ?? "", waiting !== null);
   const resolve = useMutation({
     mutationFn: async () => {
       const entry = await fetchRunHumanReview(run.jobId);
@@ -50,16 +60,19 @@ export function useRunHumanReview(run: Run): { item: RowMenuItem | null; view: R
     onSuccess: (review) => {
       // The reader is Edit-only; a View reader is pointed at the trial Outputs view instead.
       const reads = review.canReview && Boolean(review.presentationId);
-      setNotice(reads ? undefined : reviewNotice(review));
+      if (!reads) client.setQueryData(humanReviewKeys.run(identity.userId, review.groupId, run.jobId), review);
+      setWaiting(reads ? null : review.groupId);
       setOpened(reads ? review : null);
     },
-    onError: (failure) => setNotice(failure instanceof Error ? failure.message : "Review failed to open"),
+    onError: (error) => setFailure(error instanceof Error ? error.message : "Review failed to open"),
   });
   const item = run.taskId && !ACTIVE_RUN_STATUSES.has(run.status) ? {
     label: resolve.isPending ? "Opening review…" : "Review task outputs",
     disabled: resolve.isPending,
-    onSelect: () => { setNotice(undefined); resolve.mutate(); },
+    onSelect: () => { setFailure(undefined); setWaiting(null); resolve.mutate(); },
   } : null;
+  const refetchFailure = live.error instanceof Error ? live.error.message : undefined;
+  const notice = failure ?? refetchFailure ?? (waiting !== null && live.data ? reviewNotice(live.data) : undefined);
   const view = <>
     {notice ? <span role="status" className="text-[11px] text-muted">{notice}</span> : null}
     {opened ? createPortal(<HumanReviewDialog key={`${opened.groupId}/${opened.taskId}`} review={opened}

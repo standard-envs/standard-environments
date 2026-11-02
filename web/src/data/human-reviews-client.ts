@@ -61,6 +61,8 @@ export const humanReviewKeys = {
   group: (userId: string, groupId: string) => ["human-review", userId, groupId] as const,
   /** Isolate a frozen task presentation. */
   task: (userId: string, groupId: string, taskId: string) => ["human-review", userId, groupId, taskId] as const,
+  /** Key a run entry's read under its group, so the group's review events refresh a shown notice. */
+  run: (userId: string, groupId: string, jobId: string) => ["human-review", userId, groupId, "run", jobId] as const,
   /** Key a frozen document outside the group prefix, so a review event never downloads it again. */
   document: (userId: string, ...frozen: unknown[]) => ["human-review-document", userId, ...frozen] as const,
 };

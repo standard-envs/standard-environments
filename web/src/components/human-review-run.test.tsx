@@ -1,8 +1,9 @@
-import { fireEvent, screen } from "@testing-library/react";
+import { act, fireEvent, screen } from "@testing-library/react";
 import { QueryClient } from "@tanstack/react-query";
 import { beforeEach, expect, it, vi } from "vitest";
 import { ApiRequestError } from "@/data/client";
-import { fetchRunHumanReview, openHumanReview, type HumanReview } from "@/data/human-reviews-client";
+import { fetchRunHumanReview, humanReviewKeys, openHumanReview, type HumanReview } from "@/data/human-reviews-client";
+import { useHumanReviewEvents } from "@/lib/use-human-review-events";
 import { GROUP, JOB, TASK, pickRunReview, renderRunMenu, reviewedRun } from "./human-review-run.test-support";
 
 vi.mock("@/lib/identity", () => ({
@@ -68,6 +69,18 @@ it.each([
   expect(await screen.findByRole("status")).toHaveTextContent(notice);
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(openHumanReview).not.toHaveBeenCalled();
+});
+
+it("keeps a waiting notice current as the group's review events arrive", async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  vi.mocked(fetchRunHumanReview).mockResolvedValue(entry({ state: "collecting_runs", eligibleCount: 1, collectionId: null, roundNumber: null }));
+  await pickRunReview(client, reviewedRun());
+  expect(await screen.findByRole("status")).toHaveTextContent("Collecting runs · 1/3 eligible.");
+  expect(useHumanReviewEvents).toHaveBeenLastCalledWith(GROUP, true);
+  vi.mocked(fetchRunHumanReview).mockResolvedValue(entry());
+  await act(() => client.invalidateQueries({ queryKey: humanReviewKeys.group("reviewer", GROUP) }));
+  expect(await screen.findByRole("status")).toHaveTextContent("Ready to review: choose Review task outputs to open it.");
+  expect(screen.queryByRole("dialog")).toBeNull();
 });
 
 it("keeps View readers on retained Outputs, even with a review saved under Edit", async () => {
