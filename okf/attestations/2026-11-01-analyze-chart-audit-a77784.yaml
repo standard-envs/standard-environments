@@ -1,4 +1,65 @@
-
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix-analyze-chart-audit"
+  at: "2026-11-01T23:43:40Z"
+  kind: reread
+  status: pass
+  method: "Read the changed paragraphs (share-task table summary, log scales, share bars, default-effort label, Ranked task counts, By task legend and order, task heatmap order and header, the new 'one value everywhere' rule) against board-charts.ts (logScale, stacked share mode, linesByTask, spread, taskGrid, lengthBias, metricRows, frontierScatter), board-cards.tsx (avail, flatOf, r-fail, r-measures, r-passk, SharedTotals), board-model.ts (labelFor, flat, fmt) and analyze-board.tsx; board-charts.test.ts and analyze-board.test.tsx pass (121 tests). The rest of the note was not re-read."
+  details: "Analyze chart audit (2026-11-01): log scales for time and wide counts, share bars for tokens and time, By task legend and lineup-median order, constant measures not offered, heatmap header at the top, provider_default reads 'default effort'."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/fix-analyze-chart-audit"
+  at: "2026-11-01T23:43:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze-board.md changed. Searched its body for analyze, log axis, effort, provider_default, By task, heatmap, stacked and measure: it names the Analyze board only as where a finished campaign appears and reasoning effort only as a locked field, neither stating anything this diff changes. The note was not re-read."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix-analyze-chart-audit"
+  at: "2026-11-01T23:50:54Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 'one value everywhere' bullet against board-model.ts flat (two or more cells, one value) and board-cards.tsx dropped/avail/flatOf (reward always offered); board-charts.test.ts passes (122 tests). The rest of the note was not re-read."
+  details: "The one-value rule now counts cells, so a model group's lone row hides a constant measure too, and the headline reward is always offered."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix-analyze-chart-audit"
+  at: "2026-11-02T00:00:18Z"
+  kind: reread
+  status: pass
+  method: "Re-read the log-scale paragraph and the one-value bullet against board-cards.tsx r-fail (logScale), analyze-board.tsx (cards filter and the note-only card) and lengthBias in board-charts.ts; board tests pass (124). The rest of the note was not re-read."
+  details: "Review fixes: Failure signals follows the count log rule; a card whose every measure holds one value keeps its title and note; Length bias names trials with no output tokens."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix-analyze-chart-audit"
+  at: "2026-11-02T00:10:59Z"
+  kind: reread
+  status: pass
+  method: "Re-read the share-bar paragraph against board-charts.ts stacked (sumName from each part's registry config_aggregate) and board-cards.tsx c-tokens/t-split; the 6% figure is from a read-only probe of RandomBench's stored cells (token_totals.py). board-charts.test.ts passes (125 tests). The rest of the note was not re-read."
+  details: "A token bar's end is the sum of its parts' medians and its hover says so; time parts are means, so theirs stays Total."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix-analyze-chart-audit"
+  at: "2026-11-02T00:16:25Z"
+  kind: reread
+  status: pass
+  method: "Re-read the share-bar and number-format sentences against board-charts.ts stacked (gaps note, 'not recorded' hover) and board-model.ts fmt (fraction branch); counts are from a read-only probe of stored boards (parts_present.py: 9 run groups without setup_seconds, 29 fractions under 0.0005). Worktree browser on RandomBench all-runs shows the note for three run groups. board-charts.test.ts passes (126 tests). The rest of the note was not re-read."
+  details: "A share bar missing a part keeps its row and names the part; fractions under 0.0005 keep a significant digit."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix-analyze-chart-audit"
+  at: "2026-11-02T00:30:10Z"
+  kind: reread
+  status: pass
+  method: "Re-read the By task legend and order sentences, the heatmap order sentence and the share-bar sample sentence against board-charts.ts (linesByTask at, taskGrid place, stacked short), echart.tsx (legendselectchanged) and the round-4 tests; counts from r4_probe.py (read-only production). Worktree browser on RandomBench: legend click empties the lineup, the time card names setup on 5 of 227 tasks. 130 web tests pass. The rest of the note was not re-read."
+  details: "Legend names pick run groups; By task and the heatmap order field-less tasks by the lineup; a share part on fewer tasks is named."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix-analyze-chart-audit"
+  at: "2026-11-02T00:44:08Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Ranked task-count sentence and the By task order sentence against board-charts.ts (metricRows note, linesByTask drawn) and the round-5 tests; the 368 count is from r5_probe.py (read-only production). 132 web tests pass. The rest of the note was not re-read."
+  details: "A complete run group's measure on fewer tasks prints its count; a one-run-group By task drops tasks neither the field nor it measured."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix-analyze-chart-audit"
+  at: "2026-11-02T00:53:21Z"
+  kind: reread
+  status: pass
+  method: "Re-read the By task legend and order sentences against board-charts.ts linesByTask (the one-run-group order branch, unchanged since #1175 on main, and the field-then-own-median order). Docstring and note text only; 126 web tests pass. The rest of the note was not re-read."
+  details: "A one-run-group By task runs by that run group's own values, its unmeasured tasks last; the end-label reason reads in the present."
 - note: "okf/architectures/analyze-board.md"
   by: "claude/fix-analyze-chart-audit"
   at: "2026-11-02T01:03:21Z"
@@ -6,3 +67,10 @@
   status: pass
   method: "Re-read the number-format sentence against board-model.ts fmt (fraction branch, now under 0.001); the 41 stored cell means between 0.0005 and 0.001 come from r8_probe.py (read-only production). 133 web tests pass. The rest of the note was not re-read."
   details: "A fraction under 0.001 keeps one significant digit, so 0.0005 no longer prints as 0.001."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix-analyze-chart-audit"
+  at: "2026-11-02T01:11:10Z"
+  kind: reread
+  status: pass
+  method: "Re-read the By task legend sentence against echart.tsx (legendselectchanged now resolves the clicked entry's series id) and board-charts.ts legends (By task lines carry run-group ids; stacked parts and the judge dumbbell carry none). 134 web tests pass. The rest of the note was not re-read."
+  details: "A legend entry picks a run group only through its line's series id; a part's entry toggles whatever its name."

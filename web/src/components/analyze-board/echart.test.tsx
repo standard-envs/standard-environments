@@ -40,12 +40,23 @@ it("gives screen readers each chart's data, or the reason it has none, under its
 
 it("picks a run group named in a legend, as its line and axis names do, and keeps its line drawn", () => {
   const picked: string[] = [];
-  render(<EChart built={{ h: 100, opt: {} }} hub={new Set()} onPick={(key) => picked.push(key)} label="By task"
-    configOf={(name) => (name === "Model c0" ? "c0" : null)} labelOf={(key) => `Model ${key}`} />);
+  render(<EChart built={{ h: 100, opt: { series: [{ type: "line", id: "c0", name: "Model c0" }, { type: "bar", name: "Cached input" }] } }} hub={new Set()}
+    onPick={(key) => picked.push(key)} label="By task" configOf={(name, seriesId) => (name === "Model c0" || seriesId === "c0" ? "c0" : null)} labelOf={(key) => `Model ${key}`} />);
   charts[0].on.legendselectchanged({ name: "Model c0", selected: { "Model c0": false } });
   expect(picked).toEqual(["c0"]);
   expect(charts[0].dispatchAction).toHaveBeenCalledWith({ type: "legendSelect", name: "Model c0" });
   // A legend of parts, not run groups, keeps ECharts' own toggle.
   charts[0].on.legendselectchanged({ name: "Cached input", selected: {} });
+  expect(picked).toEqual(["c0"]);
+});
+
+it("toggles a legend part named like a run group, since only a run group's own line picks it", () => {
+  const picked: string[] = [];
+  const opt = { series: [{ type: "bar", name: "Read" }, { type: "line", id: "c0", name: "Model c0" }] };
+  render(<EChart built={{ h: 100, opt }} hub={new Set()} onPick={(key) => picked.push(key)} label="Tool mix"
+    configOf={(name, seriesId) => (name === "Read" || seriesId === "c0" ? "c0" : null)} labelOf={(key) => `Model ${key}`} />);
+  charts[0].on.legendselectchanged({ name: "Read", selected: { Read: false } });
+  expect(picked).toEqual([]);
+  charts[0].on.legendselectchanged({ name: "Model c0", selected: { "Model c0": false } });
   expect(picked).toEqual(["c0"]);
 });

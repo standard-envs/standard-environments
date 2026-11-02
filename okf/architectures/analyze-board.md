@@ -578,7 +578,8 @@ only one level gets a row naming what the other needs. Each "By task"
 line is named in a legend on the right with its run group, its stored median and, only where it
 measured fewer of its tasks than it ran, a count such as "3/5 measured"; an end label at a line's
 last task would sit mid-plot for a run group that ran only some, and collide. Clicking a legend
-name picks that run group, as clicking its line does, instead of hiding the line. Tasks run by
+name picks that run group, as clicking its line does, instead of hiding the line; the pick follows
+the line's series id, so a part's entry toggles it whatever its name. Tasks run by
 their field median, and one without a field median by the median of the lineup's own values; a
 lineup of one run group runs by that run group's own values instead, the tasks it did not
 measure last. A task neither the field nor the lineup measured is left off. Output speed is

@@ -29,7 +29,8 @@ export function EChart({ built, hub, configOf, labelOf, onPick, label }: {
   const pick = useRef(onPick);
   const resolve = useRef(configOf);
   const named = useRef(labelOf);
-  useEffect(() => { pick.current = onPick; resolve.current = configOf; named.current = labelOf; });
+  const series = useRef(built.opt.series);
+  useEffect(() => { pick.current = onPick; resolve.current = configOf; named.current = labelOf; series.current = built.opt.series; });
 
   useEffect(() => {
     const el = box.current;
@@ -53,12 +54,12 @@ export function EChart({ built, hub, configOf, labelOf, onPick, label }: {
     /** Run *fn* on every other chart in the board's hub, in every sector. */
     const others = (fn: (c: echarts.ECharts) => void) => { for (const c of hub) if (c !== instance) fn(c); };
     instance.on("click", (p) => { const key = keyOf(p as EventParams); if (key) pick.current(key); });
-    // A legend click fires no click event: a run group's name picks it and keeps its line; a part's toggles as ECharts does.
-    // Review finding (PR 1376, a run group labelled like a part) does not hold: labels are model and effort names, and
-    // no stored run group's model is a share or Tool mix part's label (13 models, production, 2026-11-02).
+    // A legend click fires no click event: a run group's line, known by its series id, picks it and stays drawn; any other
+    // entry toggles as ECharts does, so a part named like a run group never picks one.
     instance.on("legendselectchanged", (p) => {
       const { name } = p as { name: string };
-      const key = resolve.current(name, undefined, undefined);
+      const id = ([] as { id?: unknown; name?: unknown }[]).concat((series.current as never) ?? []).find((x) => x.name === name)?.id;
+      const key = typeof id === "string" ? resolve.current(undefined, id, undefined) : null;
       if (!key) return;
       instance.dispatchAction({ type: "legendSelect", name });
       pick.current(key);
