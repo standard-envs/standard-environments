@@ -620,7 +620,7 @@ more problems (`ra_common.RUN_SUGGESTION_PROBLEMS`), so a run of one problem get
 suggestions, and `recommendations.json` lists each merged habit text once. When the check still
 refuses a run suggestion after the master's one resume, the app's final check
 (`finish --partial`) publishes the others and lists the refused one under `held_back` in
-`recommendations.json` (id and reason, no text); `SUMMARY.md` ends with "Run suggestions held
+`recommendations.json` (id and reason, no text); `SUMMARY.md` ends with "Suggestions held
 back" naming it. Passed still means any reward above 0 unless `--pass-at` sets a bar, since
 fractional reward is how this platform analyzes runs (principal, 2026-10-27). Each results table
 now opens with a "Passed means" row (`ra_common.pass_rule`), `results.csv` has a `pass_rule`

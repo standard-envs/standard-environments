@@ -836,6 +836,9 @@ def write_check_brief(run: Run) -> dict[str, Any]:
     rows, built_from, answers = run.checked_suggestions(), run.check_fingerprint(), run.check_answers()
     if not rows or not run.criteria or (isinstance(answers, dict) and answers.get("built_from") == built_from):
         return {"brief": None}
+    # Review (PR 1375), kept: the criteria are run files every analyst here already reads, in the same
+    # sandbox and under the same rule, so this brief adds no surface. A hijacked reader only lets a
+    # suggestion publish, as every report did before this check.
     clean = ra_common.one_line
     rules = ra_common.load_config("suggestion-rules.toml")["rule"]
     brief = run.out / "briefs" / "suggestion-check.md"
