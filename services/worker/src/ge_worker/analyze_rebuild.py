@@ -15,7 +15,7 @@ from ge_worker.workflows.analyze_rebuild import AnalyzeRebuildInput
 
 class AnalyzeRebuildActivities:
     """One pass over an owner's boards; each board commits apart, and one that fails
-    keeps its mark, so the pass returns instead of raising."""
+    keeps its mark, so only a watched group's failed check raises, for a retry."""
 
     def __init__(
         self,

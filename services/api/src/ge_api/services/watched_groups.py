@@ -9,6 +9,7 @@ from collections.abc import Collection, Iterable
 from uuid import UUID
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.analysis_targets import ANALYZE_PLUGIN, PluginLaunch
@@ -25,6 +26,7 @@ from ge_api.db.tables import (
 )
 from ge_api.services.analyses import target_spec
 from ge_api.services.analyze_new_trials import new_trials
+from ge_api.services.analyze_parts import marks_of
 from ge_api.services.analyze_stats import (
     BOARD_OWNERS,
     BoardOwner,
@@ -105,6 +107,9 @@ async def finished_watched_owners(
 ) -> list[tuple[str, UUID]]:
     """The owners of *families* with a watched group, once a run of these *jobs* has
     nothing going; every job asks, since a run's last job may hold no trial to mark."""
+    # Review (PR 1381), kept: the watch rows come first because they are the cheap gate.
+    # They are only what someone switched on, and the family filter suggested instead
+    # takes queries per owner kind on every drain, watched or not.
     watched = await _watched_owners(session)
     if not watched or not jobs:
         return []
@@ -129,27 +134,32 @@ async def finished_watched_owners(
         )
     if await _runs_running(session, runs):
         return []
+    # Review (PR 1381), kept: another owner's run on a shared task wakes this owner too.
+    # The same change marked this owner's boards, and a reader opening one starts the
+    # same pass, so narrowing this ask would only delay what the watch asked for.
     return sorted(watched & await family_owners(session, families))
 
 
 async def _covered(
     session: AsyncSession, kind: BoardOwner, owner_id: UUID, group_id: UUID
-) -> tuple[list[UUID], set[UUID]]:
-    """A saved group's trials and run groups, from the kind's first table (the judge
+) -> tuple[list[UUID], set[UUID], list[UUID]]:
+    """A saved group's trials, runs and boards, from the kind's first table (the judge
     pairing is the owner's); a dataset's board stores no runs, so its trials name them.
     """
     table = kind.tables[0]
     trials: set[UUID] = set()
     runs: set[UUID] = set()
+    boards: list[UUID] = []
     rows = await session.execute(
-        sa.select(table.trial_ids, table.run_group_ids).where(
+        sa.select(table.trial_ids, table.run_group_ids, table.board_id).where(
             getattr(table, kind.owner_column) == owner_id,
             table.group_id == group_id,
         )
     )
-    for board_trials, board_runs in rows:
+    for board_trials, board_runs, board in rows:
         trials.update(board_trials)
         runs.update(board_runs)
+        boards.append(board)
     if trials and not runs:
         runs.update(
             await session.scalars(
@@ -159,7 +169,7 @@ async def _covered(
                 .distinct()
             )
         )
-    return sorted(trials), runs
+    return sorted(trials), runs, boards
 
 
 async def _may_watch(
@@ -192,8 +202,8 @@ async def _launch_group(
     owner_id: UUID,
     row_id: UUID,
 ) -> None:
-    """Start the analysis of one watched group's new trials as its watcher, unless they
-    may no longer watch it, a run is going, no trial is theirs or the set launched."""
+    """Analyze one watched group's new trials as its watcher, unless they may no longer
+    watch, a run is going, none is theirs or the set launched; a marked board raises."""
     group = await session.get(LeaderboardGroup, row_id, with_for_update=True)
     watch = await session.get(WatchedGroup, row_id, with_for_update=True)
     # A route's sign-in refuses an inactive account; a launch from a worker has none.
@@ -206,9 +216,11 @@ async def _launch_group(
     principal: Principal = await owner_principal(session, watch.watched_by)
     if not await _may_watch(session, group, principal):
         return
-    covered, runs = await _covered(session, kind, owner_id, group.group_id)
+    covered, runs, boards = await _covered(session, kind, owner_id, group.group_id)
     if await _runs_running(session, runs):
         return
+    if await marks_of(session, boards):
+        raise RuntimeError("the group's board still holds a mark")
     # TM-30 accepts a planted run reaching the admin's credential only when the admin
     # lets everyone launch; otherwise no one else's run files go without their click.
     plugin = await session.get(PluginSettings, ANALYZE_PLUGIN)
@@ -217,6 +229,8 @@ async def _launch_group(
     trials = fresh["launch_trial_ids"]
     joined = ",".join(map(str, trials))
     digest = f"sha256:{hashlib.sha256(joined.encode()).hexdigest()}"
+    # Review (PR 1381), kept: only the last set is remembered. Going back to an earlier
+    # set takes a failed analysis and then a purge, and those trials are still unread.
     if not trials or digest == watch.launched_digest:
         return
     spec = target_spec(
@@ -240,8 +254,8 @@ async def launch_watched_groups(
     kind_name: str,
     owner_id: UUID,
 ) -> None:
-    """Check each of an owner's watched groups in its own commit after a rebuild pass;
-    a refusal stores no digest, so the next event retries."""
+    """Check each of an owner's watched groups in its own commit after a rebuild pass; a
+    refusal waits for the next event; any other failure raises after all are checked."""
     [kind] = [row for row in BOARD_OWNERS if row.kind == kind_name]
     async with sessions() as session:
         watched = list(
@@ -253,6 +267,7 @@ async def launch_watched_groups(
                 .where(getattr(LeaderboardGroup, kind.saved_column) == owner_id)
             )
         )
+    failed: list[UUID] = []
     for row_id in watched:
         try:
             async with sessions() as session:
@@ -265,8 +280,13 @@ async def launch_watched_groups(
                 "watched group launch refused group=%s code=%s", row_id, exc.code
             )
         except Exception:
-            # No digest stored: the next event retries, and the other groups still run.
+            # No digest stored, and the other groups still run.
             logger.exception("watched group launch failed group=%s", row_id)
+            failed.append(row_id)
+    # A run asks only as it ends, so Temporal retries the pass: a launched group's
+    # digest skips it, and a mark the rebuild left gets another try.
+    if failed:
+        raise RuntimeError(f"watched group launches failed: {failed}")
 
 
 async def benchmark_group(
@@ -288,13 +308,18 @@ async def set_watched(
     session: AsyncSession, group: LeaderboardGroup, user_id: str, watched: bool
 ) -> bool:
     """Turn watching *group* on as *user_id*, or off; already on keeps its watcher and
-    digest, so a second click starts nothing again."""
+    digest, so a second click starts nothing again, even two first clicks at once."""
+    if watched:
+        await session.execute(
+            insert(WatchedGroup)
+            .values(group_row_id=group.id, watched_by=user_id)
+            .on_conflict_do_nothing()
+        )
+        return watched
     row = await session.get(WatchedGroup, group.id, with_for_update=True)
-    if watched and row is None:
-        session.add(WatchedGroup(group_row_id=group.id, watched_by=user_id))
-    if not watched and row is not None:
+    if row is not None:
         await session.delete(row)
-    await session.flush()
+        await session.flush()
     return watched
 
 

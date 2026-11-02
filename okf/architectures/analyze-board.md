@@ -501,16 +501,24 @@ launch switch, and only runs the watcher submitted, or any an admin may read. An
 starts nothing, and neither does a watcher who could no longer turn watching on, nor a group on an
 archived benchmark: the watch stays, so a new grant resumes it. Unless the switch lets everyone
 launch, the analysis sends only the watcher's own runs, because TM-30 accepts another person's run
-files reaching the admin's credential only under that setting. A refusal, or a launch that breaks
-any other way, is logged and stores no digest, so the next event tries again and the owner's other
-groups are still checked. An ask while a pass runs is a signal to the running workflow, so a run
-finishing at any point of a pass gets one more. Nothing polls, so a pass only runs when a run
-finishes, a removal asks for one, or a reader opens the board.
+files reaching the admin's credential only under that setting. A refusal is logged and stores no
+digest, so the next event tries again. A launch that breaks any other way is logged too, and so is a
+group whose board still holds a mark, because that board's trials miss what the pass could not
+rebuild (production logged one failed board rebuild in the 30 days to 2026-11-01). The owner's other
+groups are still checked, and then the pass raises so Temporal retries it, because a run asks only
+as it ends and nothing re-asks a board no one has open. A group that launched holds its digest, so a
+retry skips it. After three tries the workflow fails, a mark stays, and the next event tries again.
+An ask while a pass runs is a signal to the running workflow, so a run finishing at any point of a
+pass gets one more. Nothing polls, so a pass only runs when a run finishes, a removal asks for one,
+or a reader opens a marked board.
 
-Rules on both lanes: watching is off by default. The same set of trials never launches twice, so a
-failed analysis does not start again by itself, and a new trial changes the set. Turning watching
-off deletes the row and its digest. An analysis still running has not read its trials, so a run
-finishing during it launches a set that overlaps it.
+Rules on both lanes: watching is off by default, and turning it on starts nothing by itself. The
+next pass for the owner analyzes every trial of the group no report has read, older ones included,
+whichever event started that pass: a reader opening a marked board, or a finished run, including
+one of another owner on a shared task. Only the last set launched is remembered, so a set does not
+launch twice in a row, a failed analysis does not start again by itself, and a new trial changes the
+set. Turning watching off deletes the row and its digest. An analysis still running has not read its
+trials, so a run finishing during it launches a set that overlaps it.
 
 Rules this sets for users, custom benchmarks and public datasets alike: a trial counts as new
 until a report this reader may read has read it, so two readers of one board can see

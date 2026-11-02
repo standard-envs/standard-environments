@@ -34,6 +34,7 @@ from ge_api.db.tables import (
     Analysis,
     AnalysisJob,
     AnalysisTrial,
+    AnalyzeGroupStats,
     JobSubmission,
     LeaderboardGroup,
     PluginSettings,
@@ -49,12 +50,14 @@ from ge_api.db.tables import (
     WatchedGroup,
 )
 from ge_api.services import plugin_runs, watched_groups
+from ge_api.services.analyze_parts import clear_mark, mark_boards, marks_of
 from ge_api.services.analyze_rebuild import REBUILD_KEY
 from ge_api.services.leaderboard_groups import LEGACY_GROUP_ID
 from ge_api.services.score_projection import QUEUE_COLUMNS, drain
 from ge_api.services.watched_groups import (
     finished_watched_owners,
     launch_watched_groups,
+    set_watched,
 )
 from ge_api.settings import get_api_settings
 from ge_api.testing import as_user, drain_score_queue, worker_sessions
@@ -274,13 +277,15 @@ async def test_a_watch_goes_with_its_group(client, session, users):
     dataset, members, _ = await _dataset(session)
     group = await _group(session, dataset, members, kind="custom", creator=READER)
     await _watch(client, _dataset_url(dataset, group), READER)
+    row_id = (await _row(session, group)).group_row_id
 
     deleted = await client.delete(
         f"/datasets/{dataset}/leaderboard/groups/{group}", headers=as_user(READER)
     )
 
     assert deleted.status_code == 204, deleted.text
-    assert await _row(session, group) is None
+    left = sa.select(sa.func.count()).select_from(WatchedGroup)
+    assert await session.scalar(left.where(WatchedGroup.group_row_id == row_id)) == 0
 
 
 async def test_only_the_last_job_of_a_watched_run_asks_for_a_rebuild(
@@ -547,10 +552,11 @@ async def test_a_refusal_is_logged_and_stores_no_digest(
     assert "watched group launch refused" in caplog.text
 
 
-async def test_one_groups_failed_launch_leaves_the_others_checked(
+async def test_a_failed_launch_checks_the_other_groups_then_fails_the_pass(
     client, session, users, api_app, caplog, monkeypatch
 ):
-    """A launch that breaks without a refusal leaves the owner's next group to run."""
+    """A launch that breaks leaves the owner's next group to run, then raises, because
+    nothing else asks again once a run has ended."""
     benchmark, _, _, _ = await _watched_run(client, session)
     second = await _saved_group(client, session, benchmark, name="Group 3")
     url = _benchmark_url(benchmark, second)
@@ -565,9 +571,88 @@ async def test_one_groups_failed_launch_leaves_the_others_checked(
 
     monkeypatch.setattr(watched_groups, "_launch_group", flaky)
 
-    await _launch(api_app, session, "benchmark", benchmark.benchmark_id)
+    with pytest.raises(RuntimeError, match="watched group launches failed"):
+        await _launch(api_app, session, "benchmark", benchmark.benchmark_id)
     assert len(set(checked)) == 2
     assert "watched group launch failed" in caplog.text
+
+
+async def test_a_retried_pass_starts_only_the_group_that_failed(
+    client, session, users, api_app, monkeypatch
+):
+    """Temporal's retry finds the launched group's digest, so it pays once per group."""
+    await _set_up_plugin(client)
+    benchmark, _, _, _ = await _watched_run(client, session)
+    second = await _saved_group(client, session, benchmark, name="Group 3")
+    url = _benchmark_url(benchmark, second)
+    assert (await _watch(client, url, OWNER)).status_code == 200
+    started: list[int] = []
+    launch = watched_groups.launch_plugin_run
+
+    async def second_breaks(*args, **kwargs):  # noqa: ANN002, ANN003, ANN202
+        """The second launch breaks once, and every other one goes through."""
+        started.append(1)
+        if len(started) == 2:
+            raise RuntimeError("temporal unavailable")
+        return await launch(*args, **kwargs)
+
+    monkeypatch.setattr(watched_groups, "launch_plugin_run", second_breaks)
+
+    with pytest.raises(RuntimeError, match="watched group launches failed"):
+        await _launch(api_app, session, "benchmark", benchmark.benchmark_id)
+    await _launch(api_app, session, "benchmark", benchmark.benchmark_id)
+
+    assert len(started) == 3
+    rows = await session.scalars(
+        sa.select(WatchedGroup).execution_options(populate_existing=True)
+    )
+    assert [bool(row.launched_digest) for row in rows] == [True, True]
+
+
+async def test_a_board_the_pass_left_marked_holds_its_launch_and_fails_the_pass(
+    client, session, users, api_app
+):
+    """A rebuild that failed left the old board, whose trials miss the run that just
+    ended, so nothing launches from it and the pass retries."""
+    await _set_up_plugin(client)
+    benchmark, _, _, group = await _watched_run(client, session)
+    board = await session.scalar(
+        sa.select(AnalyzeGroupStats.board_id)
+        .where(AnalyzeGroupStats.group_id == UUID(group))
+        .limit(1)
+    )
+    await mark_boards(session, [board])
+
+    with pytest.raises(RuntimeError, match="watched group launches failed"):
+        await _launch(api_app, session, "benchmark", benchmark.benchmark_id)
+    assert await _analyses(session) == []
+    assert (await _row(session, group)).launched_digest is None
+
+    marks = await marks_of(session, [board])
+    await clear_mark(session, board, marks[board][0])
+    await _launch(api_app, session, "benchmark", benchmark.benchmark_id)
+    assert len(await _analyses(session)) == 1
+
+
+async def test_two_first_watches_at_once_keep_the_first(
+    client, session, users, monkeypatch
+):
+    """The second of two first clicks read no row, then finds one at its insert."""
+    benchmark, _, _ = await _scored(session)
+    await drain_score_queue(session)
+    group = await _saved_group(client, session, benchmark)
+    row = await session.scalar(
+        sa.select(LeaderboardGroup).where(LeaderboardGroup.group_id == UUID(group))
+    )
+    await set_watched(session, row, OWNER, True)
+
+    async def nothing_yet(*_args, **_kwargs) -> None:  # noqa: ANN002, ANN003
+        """What the second request read, before the first one wrote."""
+
+    monkeypatch.setattr(session, "get", nothing_yet)
+
+    assert await set_watched(session, row, ADMIN, True) is True
+    assert (await _row(session, group)).watched_by == OWNER
 
 
 @pytest.mark.parametrize("own", [False, True])

@@ -70,6 +70,6 @@ class WatchedGroup(Base):
     watched_by: Mapped[str] = mapped_column(
         sa.ForeignKey("users.user_id", ondelete="CASCADE")
     )
-    #: The last set of trials launched, so the same set never launches twice.
+    #: The last set of trials launched, so a set does not launch twice in a row.
     launched_digest: Mapped[str | None] = mapped_column(sa.Text)
     created_at: Mapped[datetime] = created_at()
