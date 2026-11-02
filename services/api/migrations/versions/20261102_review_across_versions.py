@@ -118,6 +118,9 @@ def upgrade() -> None:
     # A round frozen with a run whose slot goes (its version or group deleted) goes
     # whole, since it can no longer show what it froze.
     op.create_index(op.f("ix_human_review_samples_slot_id"), _SAMPLES, ["slot_id"])
+    # Review note (PR 1380): no sample lacks its slot, so the key validates. Before this
+    # change a slot goes only with its version or benchmark, which drop its round in the
+    # same transaction; production held 0 such samples of 14 (2026-11-02).
     op.create_foreign_key(
         op.f("fk_human_review_samples_slot_id"),
         _SAMPLES,
