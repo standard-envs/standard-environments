@@ -112,6 +112,23 @@ it("marks nothing when the revision only wraps unchanged words in inline markup"
   expect({ added: result.added, removed: result.removed }).toEqual({ added: 0, removed: 0 });
 });
 
+it("marks nothing when the revision only wraps part of a word in inline markup", () => {
+  const result = markRedline(frozen("<p>The cat said hello there</p>"), frozen("<p><span>T</span>he cat said hel<em>lo</em> there</p>"))!;
+
+  expect(parsed(result.html).querySelectorAll(".ge-redline")).toHaveLength(0);
+  expect({ added: result.added, removed: result.removed }).toEqual({ added: 0, removed: 0 });
+});
+
+it("keeps words on either side of a line break apart, and marks a changed word split by markup whole", () => {
+  const result = markRedline(frozen("<p>hello<br>world wide</p>"), frozen("<p>hello<br>world w<b>id</b>er</p>"))!;
+  const page = parsed(result.html);
+
+  expect({ added: result.added, removed: result.removed }).toEqual({ added: 1, removed: 1 });
+  expect([...page.querySelectorAll("del.ge-redline")].map((mark) => mark.textContent)).toEqual(["wide"]);
+  expect([...page.querySelectorAll("ins.ge-redline")].map((mark) => mark.textContent)).toEqual(["w", "id", "er"]);
+  expect(page.querySelector("p b ins.ge-redline")!.textContent).toBe("id");
+});
+
 it("marks only the added word when it arrives in its own inline element", () => {
   const result = markRedline(frozen("<p>Hello world today</p>"), frozen("<p>Hello <b>big</b> world today</p>"))!;
   const page = parsed(result.html);

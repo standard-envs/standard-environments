@@ -262,7 +262,9 @@ revised page with its text changes marked, computed in the browser
 gets it without re-preparing. `DOMParser` reads both documents without running anything.
 Their visible text is grouped by block element (paragraph, heading, list item, cell) and
 diffed by words (Myers, `web/src/lib/text-diff.ts`), block by block and then inside each
-changed pair, so inline markup added around unchanged words marks nothing. Added words
+changed pair, so inline markup added around or inside unchanged words marks nothing (a
+word runs on through an element that wraps the next text; a `<br>`, an image or
+whitespace still ends it). Added words
 are wrapped in `<ins>` and removed ones placed as `<del>` where they stood; a removed
 block sits on its own line before the next unchanged block. A paired block keeping under
 half its words shows the old block struck through, then the new one highlighted; a

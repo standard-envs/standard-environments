@@ -17,13 +17,18 @@ const LOOK = {
   del: `background:#ffcecb!important;color:#1f2328!important;text-decoration:line-through!important;${SHOWN}`,
 };
 // The one rule a style attribute cannot say: room between a struck word and the word replacing it.
+// A page's own `ins.ge-redline` gets only this spacing (PR 1414 review): the look is on generated
+// marks alone, and a page can paint any text green with its own CSS whatever the class is called.
 const STYLE = `del.${MARK}+ins.${MARK}{margin-left:2px}`;
 
 /** A revised document with its changes marked, and how many words each side changed. */
 export type MarkedRedline = { html: string; added: number; removed: number };
 
-/** One block element's visible text: its text nodes and its words, each with its node. */
-type Block = { element: Element; nodes: Text[]; words: { word: string; node: Text }[] };
+/** One token of a text node: whitespace (`word` null), or part of block word `word`, `first` when it starts it. */
+type Piece = { text: string; word: number | null; first: boolean };
+
+/** One block element's visible text: its text nodes, its words, and each node's pieces of those words. */
+type Block = { element: Element; nodes: Text[]; words: string[]; pieces: Map<Text, Piece[]> };
 
 /** Whether *node* is page copy a reader sees: not blank, hidden, or svg text. */
 function seen(node: Text): boolean {
@@ -41,22 +46,36 @@ function showsText(node: Node): boolean {
 
 /** Group the text a reader sees as page copy by block element, in document order. */
 function textBlocks(page: Document): Block[] {
-  const walker = page.createTreeWalker(page.body, NodeFilter.SHOW_TEXT);
+  const walker = page.createTreeWalker(page.body, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
   const blocks: Block[] = [];
-  for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
-    if (!seen(node)) continue;
-    const element = node.parentElement!.closest(BLOCKS) ?? page.body;
-    if (blocks.at(-1)?.element !== element) blocks.push({ element, nodes: [], words: [] });
-    const block = blocks.at(-1)!;
-    block.nodes.push(node);
-    for (const word of tokens(node.nodeValue)) if (word.trim()) block.words.push({ word, node });
+  // A word runs on into the next text only through elements that wrap that text, so markup inside a
+  // word ("hel<em>lo</em>") keeps it one word while a <br>, an image or whitespace still ends it.
+  let open = false, entered: Element[] = [];
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (node.nodeType === Node.ELEMENT_NODE) { entered.push(node as Element); continue; }
+    const text = node as Text;
+    if (!seen(text)) { if (!text.nodeValue?.trim()) open = false; continue; }
+    const element = text.parentElement!.closest(BLOCKS) ?? page.body;
+    if (blocks.at(-1)?.element !== element) { blocks.push({ element, nodes: [], words: [], pieces: new Map() }); open = false; }
+    const block = blocks.at(-1)!, pieces: Piece[] = [];
+    let joins = open && entered.every((wrapper) => wrapper.contains(text));
+    for (const token of tokens(text.nodeValue!)) {
+      if (!token.trim()) { pieces.push({ text: token, word: null, first: false }); joins = false; continue; }
+      if (joins) block.words[block.words.length - 1] += token; else block.words.push(token);
+      pieces.push({ text: token, word: block.words.length - 1, first: !joins });
+      joins = false;
+    }
+    block.nodes.push(text);
+    block.pieces.set(text, pieces);
+    open = pieces.at(-1)?.word !== null;
+    entered = [];
   }
   return blocks;
 }
 
 /** Say a block by its words, so reflowed whitespace and inline markup are not changes. */
 function said(block: Block): string {
-  return block.words.map((item) => item.word).join(" ");
+  return block.words.join(" ");
 }
 
 /** Count the words two lists share in any order: an upper bound on what a diff keeps. */
@@ -94,7 +113,7 @@ export function markRedline(original: string, revised: string): MarkedRedline | 
 
   /** Mark one changed block against the block it replaced, word by word. */
   function markPair(previous: Block, block: Block) {
-    const a = previous.words.map((item) => item.word), b = block.words.map((item) => item.word);
+    const a = previous.words, b = block.words;
     const longest = Math.max(a.length, b.length);
     const ops = overlap(a, b) * 2 < longest ? [] : diffSequence(a, b);
     if (ops.filter((op) => op.kind === "equal").length * 2 < longest) {
@@ -113,7 +132,6 @@ export function markRedline(original: string, revised: string): MarkedRedline | 
       status[op.b] = op.kind; at = op.b + 1;
       if (op.kind === "insert") counts.added += 1;
     }
-    let index = 0;
     for (const node of block.nodes) {
       const parts: { kind: "equal" | "insert" | "delete"; text: string }[] = [];
       let space = "";
@@ -126,11 +144,10 @@ export function markRedline(original: string, revised: string): MarkedRedline | 
         if (space) { if (last?.kind === "equal") last.text += space; else parts.push({ kind: "equal", text: space }); space = ""; }
         parts.push({ kind, text });
       };
-      for (const token of tokens(node.nodeValue ?? "")) {
-        if (!token.trim()) { space += token; continue; }
-        if (removedBefore[index].length) push("delete", removedBefore[index].join(" "));
-        push(status[index], token);
-        index += 1;
+      for (const piece of block.pieces.get(node)!) {
+        if (piece.word === null) { space += piece.text; continue; }
+        if (piece.first && removedBefore[piece.word].length) push("delete", removedBefore[piece.word].join(" "));
+        push(status[piece.word], piece.text);
       }
       if (node === block.nodes.at(-1) && removedBefore[b.length].length) push("delete", removedBefore[b.length].join(" "));
       if (space) {
