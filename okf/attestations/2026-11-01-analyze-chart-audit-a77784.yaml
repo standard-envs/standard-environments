@@ -46,3 +46,10 @@
   status: pass
   method: "Re-read the By task legend and order sentences, the heatmap order sentence and the share-bar sample sentence against board-charts.ts (linesByTask at, taskGrid place, stacked short), echart.tsx (legendselectchanged) and the round-4 tests; counts from r4_probe.py (read-only production). Worktree browser on RandomBench: legend click empties the lineup, the time card names setup on 5 of 227 tasks. 130 web tests pass. The rest of the note was not re-read."
   details: "Legend names pick run groups; By task and the heatmap order field-less tasks by the lineup; a share part on fewer tasks is named."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix-analyze-chart-audit"
+  at: "2026-11-02T00:44:08Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Ranked task-count sentence and the By task order sentence against board-charts.ts (metricRows note, linesByTask drawn) and the round-5 tests; the 368 count is from r5_probe.py (read-only production). 132 web tests pass. The rest of the note was not re-read."
+  details: "A complete run group's measure on fewer tasks prints its count; a one-run-group By task drops tasks neither the field nor it measured."

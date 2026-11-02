@@ -779,6 +779,7 @@ it("explains cost per 0.1 reward in its own (i), not as the cost of a trial", ()
 /** The `split` board with a field stored on the model's first two tasks only, as a field missing some tasks stores it. */
 const partlyFielded = () => {
   const v = split(), [t0, t1] = modelTasks();
+  /** A reward field row on *task* with every quantile at *mean*. */
   const row = (task: string, mean: number) => ({ key: "reward", task, n: 3, mean, sd: null, lo: mean, q1: mean, median: mean, q3: mean, hi: mean });
   return patched({ ...v.m.d, task_field: [row(t0, 0.1), row(t1, 0.9)] });
 };
@@ -803,4 +804,18 @@ it("names a share part measured on fewer tasks than the run group's other parts"
   const { label } = patched({}).m;
   expect(built.note).toContain(`Environment setup for ${label.c0} (5 of 225 tasks)`);
   expect(built.note).not.toContain(label.c1);
+});
+
+it("leaves a task off a one-run-group By task when neither the field nor that run group measured it", () => {
+  const v = partlyFielded(), [t0, t1, t2] = modelTasks();
+  const one = patched({ ...v.m.d, cells: v.m.d.cells.filter((c) => !(c.config === "c0" && c.key === "reward" && c.task === t2)) });
+  expect((linesByTask({ ...one, lineup: ["c0"] }, "reward").opt.xAxis as { data: string[] }).data).toEqual([t0, t1].map(one.m.taskShort));
+});
+
+it("prints a complete run group's task count where its measure covers fewer tasks than it ran", () => {
+  // Production (2026-11-01): 368 stored rows of complete run groups cover fewer tasks than the run group ran.
+  const v = patched({ configs: [...stored.configs.filter((r) => !(r.key === "cost_usd" && r.config === "c0")), configRow("cost_usd", "c0", 0.2, 2)] });
+  const rows = metricRows(v, "cost_usd", "all");
+  expect(rows.find((r) => r.config === "c0")!.note).toBe("2 tasks");
+  expect(rows.find((r) => r.config === "c1")!.note).toBeUndefined();
 });

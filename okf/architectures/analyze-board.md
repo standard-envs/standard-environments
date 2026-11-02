@@ -538,8 +538,9 @@ stored with the effort `provider_default` reads "default effort" ("Haiku 5.5 def
 chart cuts a name at 180 px and shows it whole on hover, the grader dumbbell's axis
 included, and "By task" task names lie flat, cut at 88 px. A card that draws some lineup
 run groups but not others names the missing ones under it ("No value here for: …"), and
-so does a card that draws none of them. A Ranked row of a run group that ran only some tasks
-prints the tasks it was measured on beside its value ("$22.85 · 1 task"). The shared table's count column reads "Tasks
+so does a card that draws none of them. A Ranked row of a run group that ran only some tasks, or
+whose measure covers fewer tasks than it ran (368 stored rows of complete run groups, mostly cost and
+grader criteria, 2026-11-01), prints the tasks it was measured on beside its value ("$22.85 · 1 task"). The shared table's count column reads "Tasks
 both measured": the tasks where both run groups have a value for the measure.
 Every run group keeps one colour on every card, set by its place on the board, so joining
 or leaving the lineup never repaints it. The lineup adds weight instead: its members are
@@ -579,7 +580,7 @@ measured fewer of its tasks than it ran, a count such as "3/5 measured"; an end 
 line's last task, mid-plot for a run group that ran only some, and collided. Clicking a legend
 name picks that run group, as clicking its line does, instead of hiding the line. A task with a
 field median sits by it; one without sits by the median of the lineup's own values, and a task
-with neither is left off. Output speed is
+with neither is left off, a lineup of one run group included. Output speed is
 drawn in the Time and speed sector. The task
 heatmap of a group with no graded trials says so instead of drawing an empty grid; with no
 complete run group it has no field mean, so it orders tasks by their mean across the run groups

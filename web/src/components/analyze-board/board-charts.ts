@@ -195,11 +195,11 @@ export function ranked(v: View, input: Row[], key: string, o: { log?: boolean; u
 }
 
 /** A stored metric's value per run group (by the registry's aggregate), with the t interval of a mean at five
-    or more tasks; a run group that ran only some tasks prints how many it was measured on beside its value. */
+    or more tasks; a value measured on fewer than every task prints how many beside it. */
 export const metricRows = (v: View, key: string, scope: string): Row[] => scopeIds(v, scope).flatMap((id) => {
   const r = v.m.row(key, id);
   return r ? [{ config: id, value: r.value, low: r.n >= 5 ? r.ci_low : null, high: r.n >= 5 ? r.ci_high : null,
-    note: v.m.cfg[id].complete ? undefined : `${r.n} task${r.n === 1 ? "" : "s"}`,
+    note: v.m.cfg[id].complete && r.n >= v.m.cfg[id].task_count ? undefined : `${r.n} task${r.n === 1 ? "" : "s"}`,
     extra: [["Tasks", String(r.n)], ["Trials", String(r.attempts)]] as [string, string][] }] : [];
 });
 
@@ -243,8 +243,9 @@ export function linesByTask(v: View, key: string): Built {
   /** Where task *t* sits: the field's median where stored, else the lineup's own median. */
   const at = (t: string) => field(t)?.median ?? own(t);
   // Name order zigzags across hundreds of tasks; a task neither the field nor the lineup measured draws nothing.
-  const order = only && tasks.some(field) ? [...tasks].sort((a, b) => (v.m.cell(key, only, a)?.mean ?? Infinity) - (v.m.cell(key, only, b)?.mean ?? Infinity))
-    : tasks.filter((t) => !bad(at(t))).sort((a, b) => at(a)! - at(b)!);
+  const drawn = tasks.filter((t) => !bad(at(t)));
+  const order = only && drawn.some(field) ? drawn.sort((a, b) => (v.m.cell(key, only, a)?.mean ?? Infinity) - (v.m.cell(key, only, b)?.mean ?? Infinity))
+    : drawn.sort((a, b) => at(a)! - at(b)!);
   /** The field's band on each task, from *lo* to *hi* of its stored spread. */
   const band = (lo: "lo" | "q1", hi: "hi" | "q3", fill: string): Option => ({
     type: "custom", silent: true, z: 1, encode: { x: [0, 3], y: [1, 2, 4, 5] },
