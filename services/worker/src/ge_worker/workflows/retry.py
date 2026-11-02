@@ -19,10 +19,6 @@ ONE_ATTEMPT = RetryPolicy(maximum_attempts=1)
 #: Three attempts for passes and reads whose failure the next run or ask repairs.
 THREE_ATTEMPTS = RetryPolicy(maximum_attempts=3)
 
-_FOLDER = (
-    "a folder's read is idempotent, and one that keeps failing is left for finish "
-    "to mark unread"
-)
 #: Activities on a capped policy, each with why losing an attempt to a restart is safe.
 RESTART_EXEMPT: dict[str, str] = {
     "plugin_run_launch": (
@@ -44,9 +40,18 @@ RESTART_EXEMPT: dict[str, str] = {
         "a failed family keeps its queued row, and the next score change asks for "
         "a drain again"
     ),
-    "repo_import_pending": _FOLDER,
-    "repo_import_blobs": _FOLDER,
-    "repo_import_task": _FOLDER,
+    "repo_import_pending": (
+        "the path query only reads, and when it keeps failing finish marks every "
+        "folder unread and frees the slot"
+    ),
+    "repo_import_blobs": (
+        "the prefetch's failure is suppressed, and each folder's own read copies "
+        "whatever it missed"
+    ),
+    "repo_import_task": (
+        "a folder's read is idempotent, and one that keeps failing is left for finish "
+        "to mark unread"
+    ),
 }
 
 __all__ = ["ONE_ATTEMPT", "RESTART_EXEMPT", "RESTART_SAFE", "THREE_ATTEMPTS"]

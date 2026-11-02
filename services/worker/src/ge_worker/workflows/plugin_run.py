@@ -66,8 +66,9 @@ class PluginRunWorkflow:
                     start_to_close_timeout=_STAGE_TIMEOUT,
                     heartbeat_timeout=timedelta(minutes=1),
                     # Review (a stage pending at rollout keeps its old cap, PR 1409):
-                    # stands. Temporal fixes a step's policy when it schedules it, so
-                    # only a stage pending at this one rollout keeps three attempts.
+                    # stands. Its next attempt runs the once-read listing (under 5 s
+                    # on 42k-file trees, was 30+ min), so only a deploy inside those
+                    # seconds exhausts it; a failed one is launched again from the app.
                     retry_policy=RESTART_SAFE,
                     result_type=str,
                 )
