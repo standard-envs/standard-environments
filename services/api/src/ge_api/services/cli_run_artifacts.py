@@ -23,7 +23,7 @@ from ge_api.services.dataset_catalog import (
     maintenance_blockers,
     parse_catalog_snapshot,
 )
-from ge_api.services.results import _read_trial_results, _TrialCandidate
+from ge_api.services.results import _read_trial_results, _TrialCandidate, _TrialEvidence
 from ge_api.services.trial_policy import timeout_grade_evidence
 from ge_core.harbor.attempt_outcome import (
     AttemptFailure,
@@ -864,12 +864,7 @@ def _newest_non_errored_candidate(
     for core, trial_name, candidate in candidates:
         if not isinstance(candidate.result, Mapping):
             raise ValueError("analysis trial result is invalid")
-        scored_error = scored_agent_error(
-            candidate.result,
-            agent_record=candidate.evidence.agent_record,
-            reward_errors=candidate.evidence.reward_errors,
-            model_calls=candidate.evidence.agent_model_calls,
-        )
+        scored_error = _scored_error(candidate.result, candidate.evidence)
         if candidate.result.get("exception_info") and not scored_error:
             continue
         if classify_step_failures(
@@ -1241,6 +1236,17 @@ def _inventory_dataset(
             publication_dataset_id=publication_dataset_id,
         ),
         issues,
+    )
+
+
+def _scored_error(payload: Mapping[str, Any], evidence: _TrialEvidence | None) -> bool:
+    """`scored_agent_error` with every input the evidence carries, its typed calls
+    included; admin import validation binds those calls before they are trusted."""
+    return scored_agent_error(
+        payload,
+        agent_record=evidence.agent_record if evidence else None,
+        reward_errors=evidence.reward_errors if evidence else None,
+        model_calls=evidence.agent_model_calls if evidence else None,
     )
 
 
