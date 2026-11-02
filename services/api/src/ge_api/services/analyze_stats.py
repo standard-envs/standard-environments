@@ -1206,7 +1206,7 @@ async def mark_untimed_pages(sessions: async_sessionmaker[AsyncSession]) -> int:
 
 def _roundless(table: str, key: str, page: str) -> str:
     """Rows of *table* whose *page* holds a row with attempts, no complete round and no
-    usage: a page stored before such a row summed its covered tasks (2026-11-02)."""
+    usage: the shape of a page stored before such a row summed its covered tasks."""
     test = (
         "(@.completed_rounds == 0 && @.evidence.size() > 0"
         " && @.usage.scored_attempts == 0)"

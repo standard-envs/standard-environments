@@ -692,8 +692,8 @@ it("shows no per-round usage for an in-progress row with no complete round", asy
 });
 
 
-it("shows an in-progress row's usage over the tasks it covered, as Model groups does", async () => {
-  mount(() => page({ items: [], total: 0, incomplete: [row({ mean_score: null, rank: null, completed_rounds: 0, covered_tasks: 3, pass_at_k: {}, usage: {
+it("shows an in-progress row's usage over the tasks it covered, as Model groups does", /** A Standard row with no complete round shows its covered tasks' summed means. */ async () => {
+  mount(/** Return one in-progress row that covered three tasks. */ () => page({ items: [], total: 0, incomplete: [row({ mean_score: null, rank: null, completed_rounds: 0, covered_tasks: 3, pass_at_k: {}, usage: {
     scored_attempts: 3, rounds: 0, per_round: { input_tokens: 400, output_tokens: 100, cached_input_tokens: 0, total_tokens: 500, cost_usd: 0.6, completion_seconds: 110 },
     retained_metrics: null, input_tokens: 1200, input_covered_attempts: 3, output_tokens: 300, output_covered_attempts: 3,
     cached_input_tokens: 0, cached_input_covered_attempts: 3, total_tokens: 1500, total_tokens_covered_attempts: 3,

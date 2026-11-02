@@ -283,9 +283,9 @@ def covered_usage(
     for attempts in by_task.values():
         task = aggregate_usage(attempts, 1).per_round
         for field in ROUND_FIELDS:
-            # Review (#1378, divide by measured attempts) is the rule as chosen: a
-            # complete row divides its recorded sum by rounds too, an unrecorded value
-            # adds nothing, and the cell's `· partial` names the coverage either way.
+            # A task divides its recorded sum by all its attempts, as a complete row
+            # divides by rounds: an unrecorded value adds nothing, and the cell's
+            # `· partial` (covered attempts below scored ones) names that gap.
             if task is not None and (value := getattr(task, field)) is not None:
                 means[field].append(value / len(attempts))
     result.per_round = LeaderboardRoundUsage(
