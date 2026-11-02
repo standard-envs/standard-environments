@@ -562,6 +562,9 @@ def group_statistics(
         c: rec for c in ids if (rec := _config_record(by_key, c, rng)) is not None
     }
     members = [c for c in ids if c in compared and c in per_config]
+    # Review finding (pass the set's tasks in with it as one value) changes no result:
+    # `compared_set` and this read the same reward values, so both find the members'
+    # common tasks.
     shared = (
         sorted(set.intersection(*[set(means[c]) for c in members])) if members else []
     )

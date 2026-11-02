@@ -30,8 +30,8 @@ const byTask = (v: View, k: string, single: string, many: string) => {
   return one(v) ? `${v.m.label[v.lineup[0]]}, tasks ${single}${field ? ", against the field's range" : ""}.`
     : `One line per run group, tasks ${field ? many + rest : "from the lowest median across them to the highest"}. Hover a task to compare.`;
 };
-/** Whether By task draws a task of *k* with no field median: one outside the compared set, or one it did not measure. */
-const partial = (v: View, k: string) => v.m.tasks.some((t) => !v.m.taskField(k, t) && v.lineup.some((id) => !bad(v.m.cell(k, id, t)?.mean)));
+/** Whether a drawn task of *k* has no field median: outside the compared set, or not measured there; an empty lineup draws all. */
+const partial = (v: View, k: string) => v.m.tasks.some((t) => !v.m.taskField(k, t) && (v.lineup.length ? v.lineup : v.m.ids).some((id) => !bad(v.m.cell(k, id, t)?.mean)));
 /** Where a frontier is judged, when the compared set is not every task: the drawn points are each run group's own means. */
 const frontierBasis = (v: View) => (v.m.compared.length >= 3 && !v.m.compared.every((id) => v.m.cfg[id].complete)
   ? `, judged on the ${v.m.shared ?? "shared"} tasks the compared run groups share; each point is its run group's mean over every task it ran` : "");
@@ -275,7 +275,7 @@ export const CARDS: Card[] = [
     sub: (v) => `${overSet(v)}How well each task agrees with the rest at ranking run groups. Amber: saturated. Orange: below 0.2.`,
     why: ["Sorted bar.", "The weakest tasks sit at the top, where they are easy to act on."], build: (v) => taskQuality(v) },
   { sector: "tasks", id: "k-diff", info: "difficulty", title: "Difficulty against discrimination",
-    sub: (v) => `${overSet(v)}Each task's discrimination across them against its Rasch difficulty, fit on every run group.`, why: ["Scatter.", "Good tasks sit in the upper middle; the corners need fixing."], build: (v) => taskDifficulty(v) },
+    sub: (v) => `${overSet(v)}Each task's discrimination across the compared run groups against its Rasch difficulty, fit on every run group.`, why: ["Scatter.", "Good tasks sit in the upper middle; the corners need fixing."], build: (v) => taskDifficulty(v) },
   { sector: "tasks", id: "k-corr", wide: true, info: "task_corr", title: "Task correlation",
     sub: (v) => `${overSet(v)}Correlation of task scores across these run groups. Pairs at 0.9 or above behave like duplicates.`,
     why: ["Correlation heatmap.", "Duplicate tasks count the same signal twice."], build: (v) => taskCorr(v) },

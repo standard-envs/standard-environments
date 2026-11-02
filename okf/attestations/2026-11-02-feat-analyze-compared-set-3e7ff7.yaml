@@ -32,3 +32,10 @@
   status: pass
   method: "Re-read the compared-set captions sentence against board-cards.tsx k-diff and analyze_statistics.py group_statistics (rasch fit on every rated run group; discrimination from _task_quality on the set). 139 web tests pass. The rest of the note was not re-read."
   details: "The difficulty card says its Rasch difficulty is fit on every run group."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-analyze-compared-set"
+  at: "2026-11-02T01:26:35Z"
+  kind: reread
+  status: pass
+  method: "Re-read the By task and heatmap caption sentence against board-cards.tsx partial (lineup, else every run group) and k-grid/k-diff subtitles. 142 web tests pass. The rest of the note was not re-read."
+  details: "An empty lineup's heatmap caption names the fallback order too."

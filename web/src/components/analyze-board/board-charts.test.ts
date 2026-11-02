@@ -849,7 +849,7 @@ it("names the compared set in the significance captions, and takes the complete 
   expect(v.m.compared).toEqual(["c0", "c1", "c2"]);
   expect(CARDS.find((c) => c.id === "s-omnibus")!.sub(v, "", "0.5")).toMatch(/^Over 3 run groups on 2 shared tasks, those covering the most tasks, as fewer than three ran every task\./);
   // Discrimination reads the compared set; the Rasch difficulty it is drawn against is fit on every run group.
-  expect(CARDS.find((c) => c.id === "k-diff")!.sub(v, "", "0.5")).toMatch(/^Over 3 run groups on 2 shared tasks[\s\S]*discrimination across them against its Rasch difficulty, fit on every run group\./);
+  expect(CARDS.find((c) => c.id === "k-diff")!.sub(v, "", "0.5")).toMatch(/^Over 3 run groups on 2 shared tasks[\s\S]*discrimination across the compared run groups against its Rasch difficulty, fit on every run group\./);
   expect(patched({}).m.compared).toEqual(patched({}).m.complete);
 });
 
@@ -857,6 +857,11 @@ it("names a rank in its hover as taken on the shared tasks", () => {
   const ranks = { c0: { point: 1, low: 1, high: 2, p_first: 0.6 }, c1: { point: 2, low: 1, high: 2, p_first: 0.4 } };
   const { opt } = rankChart(patched({ stats: { ...stored.stats, ranks, tiers: { c0: 1, c1: 1 } } }));
   expect((opt.tooltip as { formatter: (p: unknown) => string }).formatter({ dataIndex: 0 })).toMatch(/Rank on the shared tasks/);
+});
+
+it("names the heatmap's tasks outside the compared set with an empty lineup, which draws every run group", () => {
+  const v = partlyFielded();
+  expect(CARDS.find((c) => c.id === "k-grid")!.sub({ ...v, lineup: [] }, "", "0.5")).toMatch(/then the tasks outside the compared set/);
 });
 
 it("says By task orders the tasks with no field median by the lineup, only where the lineup drew one", () => {
