@@ -885,3 +885,19 @@ it("says a frontier on a partly complete board is judged on the compared set's s
     expect(CARDS.find((c) => c.id === id)!.sub(patched({}), "", "0.5")).not.toMatch(/judged on/);
   }
 });
+
+it("names a model board's compared set as its groups with attempts in the help, and keeps Standard's rule", () => {
+  const modelBoard = patched({ group: { ...stored.group, kind: "model" } }).m, standard = patched({}).m;
+  for (const key of ["omnibus", "tests", "task_corr"]) {
+    expect(whatWhy(modelBoard, key).what).toMatch(/model groups with attempts/);
+    expect(whatWhy(modelBoard, key).what).not.toMatch(/compared run groups|leading ones by tasks covered/);
+    expect(whatWhy(standard, key).what).toMatch(/compared run groups/);
+  }
+  expect(whatWhy(standard, "omnibus").what).toMatch(/: the complete ones, or with fewer than three, the leading ones by tasks covered\./);
+});
+
+it("names a model board's compared set in the significance captions, with no Standard fallback", () => {
+  const d = threeGroups({ tasks: 2, configs: 3, holm_family: 3, friedman_chi2: 1, friedman_df: 2, friedman_p: 0.6, kendall_w: 0.25, anova_f: 1, anova_df: [2, 2], anova_p: 0.5 }, 0).m.d;
+  const v = patched({ ...d, group: { ...d.group, kind: "model" }, configurations: d.configurations.map((c) => ({ ...c, complete: false, compared: true })), compared: { configs: ["c0", "c1", "c2"], tasks: 2 } });
+  expect(CARDS.find((c) => c.id === "s-omnibus")!.sub(v, "", "0.5")).toMatch(/^Over 3 model groups with attempts on 2 shared tasks\. Run before/);
+});

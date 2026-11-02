@@ -55,22 +55,33 @@ function useOpeningAudience({ benchmarkId, devUserId, ownerKind = "custom" }: Pr
   return decided ? opening.audience : undefined;
 }
 
+/** The grouping a page opens on and its dataset audience: the viewer's remembered choice, else the saved setup's opening view. */
+export function useGroupingChoice(props: Props) {
+  const { grouping, chooseGrouping } = useLeaderboardGrouping(props.devUserId, props.ownerKind ?? "custom", props.benchmarkId);
+  const urlAudience = useSyncExternalStore(subscribeAudience, readAudience, serverAudience);
+  const opening = useOpeningAudience(props, !grouping || (grouping === "models" && props.ownerKind === "dataset" && !urlAudience));
+  const models = grouping ? grouping === "models" : opening === undefined ? undefined : opening !== null;
+  const waiting = models === undefined || (models && props.ownerKind === "dataset" && !urlAudience && opening === undefined);
+  return { models, waiting, opening: opening ?? "custom", audience: urlAudience ?? opening ?? "custom", chooseGrouping };
+}
+
+/** The Standard and Model groups switch, shared by Leaderboard and Analyze through the viewer's remembered choice. */
+export function GroupingControl({ models, chooseGrouping }: Pick<ReturnType<typeof useGroupingChoice>, "models" | "chooseGrouping">) {
+  return <div role="group" aria-label="Leaderboard grouping" className="flex items-center gap-3 px-4 pt-3 text-sm text-muted">
+    <span>Grouping:</span>
+    <div className="inline-flex rounded-[var(--radius)] border border-border bg-panel p-0.5">
+      <button type="button" aria-pressed={models === false} className={SEGMENT} onClick={/** Return to the unchanged Standard leaderboard. */ () => chooseGrouping("standard")}>Standard</button>
+      <button type="button" aria-pressed={models === true} className={SEGMENT} onClick={/** Open the separately saved model leaderboard. */ () => chooseGrouping("models")}>Model groups</button>
+    </div>
+  </div>;
+}
+
 /** Keep the original leaderboard mounted only in Standard mode, with independent model settings and sort. */
 export function LeaderboardGrouping({ standard, ...props }: Props & { standard: ReactNode }) {
-  const { grouping, chooseGrouping } = useLeaderboardGrouping(props.devUserId, props.ownerKind ?? "custom", props.benchmarkId);
-  const audience = useSyncExternalStore(subscribeAudience, readAudience, serverAudience);
-  const opening = useOpeningAudience(props, !grouping || (grouping === "models" && props.ownerKind === "dataset" && !audience));
-  const models = grouping ? grouping === "models" : opening === undefined ? undefined : opening !== null;
-  const waiting = models === undefined || (models && props.ownerKind === "dataset" && !audience && opening === undefined);
+  const choice = useGroupingChoice(props);
   return <div className="space-y-3">
-    <div role="group" aria-label="Leaderboard grouping" className="flex items-center gap-3 px-4 pt-3 text-sm text-muted">
-      <span>Grouping:</span>
-      <div className="inline-flex rounded-[var(--radius)] border border-border bg-panel p-0.5">
-        <button type="button" aria-pressed={models === false} className={SEGMENT} onClick={/** Return to the unchanged Standard leaderboard. */ () => chooseGrouping("standard")}>Standard</button>
-        <button type="button" aria-pressed={models === true} className={SEGMENT} onClick={/** Open the separately saved model leaderboard. */ () => chooseGrouping("models")}>Model groups</button>
-      </div>
-    </div>
-    {waiting ? <p role="status" className="px-4 text-sm text-muted">Loading leaderboard…</p> : models ? <ModelGroupsLeaderboard {...props} openingAudience={opening ?? "custom"} /> : standard}
+    <GroupingControl models={choice.models} chooseGrouping={choice.chooseGrouping} />
+    {choice.waiting ? <p role="status" className="px-4 text-sm text-muted">Loading leaderboard…</p> : choice.models ? <ModelGroupsLeaderboard {...props} openingAudience={choice.opening} /> : standard}
   </div>;
 }
 

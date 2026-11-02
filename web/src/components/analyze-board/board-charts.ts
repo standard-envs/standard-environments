@@ -1,6 +1,6 @@
 import type { CustomSeriesRenderItemAPI, CustomSeriesRenderItemParams } from "echarts";
 import type { BoardJudge } from "@/data/analyze-board";
-import { bad, failedBy, fmt, fp, meta, pIs, signed, whatWhy, type Model } from "./board-model";
+import { bad, failedBy, fmt, fp, meta, pIs, setName, signed, whatWhy, type Model } from "./board-model";
 import { alpha, PALETTE, type Theme } from "./board-theme";
 
 /** A chart option; the library's own type is too narrow for custom series callbacks. */
@@ -516,7 +516,7 @@ export function headToHead(v: View): Built {
 export function rankChart(v: View): Built {
   const s = v.m.d.stats;
   const rows = Object.entries(s.ranks).filter(([c]) => v.m.cfg[c]).map(([c, r]) => ({ config: c, ...r, tier: s.tiers[c] })).sort((a, b) => a.point - b.point);
-  if (!rows.length) return empty(v, "Needs three or more run groups sharing two or more tasks");
+  if (!rows.length) return empty(v, `Needs three or more ${setName(v.m, "run groups")} sharing two or more tasks`);
   const ids = rows.map((r) => r.config), k = rows.length;
   return { h: rowsHeight(k), opt: { ...base(v),
     grid: { left: 18, right: 8, top: 8, bottom: 34, containLabel: true },
@@ -566,8 +566,8 @@ export function taskQuality(v: View): Built {
   // Review finding (PR 1175, unsaturated tasks with no discrimination drop out) does not apply: no
   // stored task has a null discrimination (2026-10-26).
   const flat = v.m.d.stats.tasks.filter((t) => bad(t.discrimination) && t.saturated).map((t) => v.m.taskShort(t.task));
-  if (!rows.length) return empty(v, flat.length ? "Every compared run group scored each task the same, so no task discriminates" : "Needs three or more run groups sharing two or more tasks");
-  return { h: rowsHeight(rows.length), note: flat.length ? `Saturated, scored the same by every compared run group: ${flat.join(", ")}.` : undefined, opt: { ...base(v),
+  if (!rows.length) return empty(v, flat.length ? `Every ${setName(v.m, "compared run group", true)} scored each task the same, so no task discriminates` : `Needs three or more ${setName(v.m, "run groups")} sharing two or more tasks`);
+  return { h: rowsHeight(rows.length), note: flat.length ? `Saturated, scored the same by every ${setName(v.m, "compared run group", true)}: ${flat.join(", ")}.` : undefined, opt: { ...base(v),
     grid: { left: 18, right: 60, top: 8, bottom: 30, containLabel: true },
     xAxis: valueAxis(v, "plain", { min: -1, max: 1, fmt: (n) => n.toFixed(1), name: "Item-rest correlation", nameGap: 26 }),
     yAxis: { type: "category", inverse: true, data: rows.map((r) => v.m.taskShort(r.task)), axisLabel: { color: v.T.muted, fontFamily: v.T.mono, fontSize: 11 }, axisLine: { lineStyle: { color: v.T.rule } }, axisTick: { show: false } },
@@ -582,7 +582,7 @@ export function taskQuality(v: View): Built {
 export function taskDifficulty(v: View): Built {
   const s = v.m.d.stats;
   const rows = s.tasks.filter((t) => !bad(t.discrimination) && !bad(s.irt_difficulty[t.task]?.difficulty));
-  if (!rows.length) return empty(v, "Needs three or more run groups sharing two or more tasks");
+  if (!rows.length) return empty(v, `Needs three or more ${setName(v.m, "run groups")} sharing two or more tasks`);
   return { h: 360, opt: { ...base(v),
     grid: { left: 20, right: 70, top: 30, bottom: 40, containLabel: true },
     xAxis: valueAxis(v, "plain", { fmt: (n) => n.toFixed(1), name: "Rasch difficulty (higher is harder)", nameGap: 28, scale: true }),
@@ -596,8 +596,8 @@ export function taskDifficulty(v: View): Built {
 /** Correlation of task scores across the compared run groups. */
 export function taskCorr(v: View): Built {
   const s = v.m.d.stats, tasks = [...new Set(s.task_corr.map((r) => r.a))];
-  if (!tasks.length) return empty(v, "Needs three or more run groups sharing two or more tasks");
-  if (s.task_corr.every((r) => bad(r.r))) return empty(v, "Every compared run group scored each task the same, so no correlation is defined");
+  if (!tasks.length) return empty(v, `Needs three or more ${setName(v.m, "run groups")} sharing two or more tasks`);
+  if (s.task_corr.every((r) => bad(r.r))) return empty(v, `Every ${setName(v.m, "compared run group", true)} scored each task the same, so no correlation is defined`);
   const ix = Object.fromEntries(tasks.map((t, i) => [t, i]));
   return { h: Math.max(320, tasks.length * 26 + 100), opt: { ...base(v),
     grid: { left: 18, right: 8, top: 8, bottom: 60, containLabel: true },

@@ -1,0 +1,74 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/grade-agent-exit"
+  at: "2026-11-02T16:53:51Z"
+  kind: reread
+  status: pass
+  method: "Read the graded/ungraded agent error rows, the void row, the graded-errors paragraph and the backfill paragraph against GRADED_AGENT_ERROR_TYPES, _finished_graded_agent_error, ungraded_agent_error, zero_reward_view and classify_agent_record/exception_detail in attempt_outcome.py, the error_zero/scored_error block in results.py, _promote_graded_agent_errors in ge_worker/service.py, and _graded_failure_record, _locked_submissions, _promote_graded_jobs, _rescore_failed_graded_agent_errors and _backfill_graded_agent_errors in attempt_outcome_backfill.py with their tests. Did not re-read the note's other sections."
+  details: "Graded agent errors (2026-11-02): the outcome rows and paragraph now name Harbor's GRADED_AGENT_ERRORS (timeout and non-zero exit) as the rule, keep a step's timeout-only rule, and the backfill paragraph describes _rescore_failed_graded_agent_errors, its job flip and lock order, replacing the sentence that the repair never reads failure messages."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/grade-agent-exit"
+  at: "2026-11-02T16:53:52Z"
+  kind: reread
+  status: pass
+  method: "Read that paragraph against _promote_graded_agent_errors in ge_worker/service.py and graded_agent_error/ungraded_agent_error in attempt_outcome.py. Did not re-read the rest of the note."
+  details: "Graded agent errors (2026-11-02): the graded-timeout paragraph now covers Harbor's non-zero agent exit too and names _promote_graded_agent_errors."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/grade-agent-exit"
+  at: "2026-11-02T16:53:53Z"
+  kind: reread
+  status: pass
+  method: "Read that paragraph against scored_agent_error/graded_agent_error in attempt_outcome.py and their callers in cli_run_import.py and cli_run_artifacts.py. Did not re-read the rest of the note."
+  details: "Graded agent errors (2026-11-02): the import-eligibility paragraph now covers NonZeroAgentExitCodeError and names scored_agent_error."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/grade-agent-exit"
+  at: "2026-11-02T16:53:54Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because temporal-orchestration.md changed. Searched capacity-model.md for timeout, non-zero, graded, exit code and agent_environment; its only timeout mention is beast's registry-check timing, unrelated to graded agent errors. Did not read the note in full."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/grade-agent-exit"
+  at: "2026-11-02T17:17:38Z"
+  kind: reread
+  status: pass
+  method: "Read the graded agent error row and the two changed paragraphs against _finished_graded_agent_error and _left_work in attempt_outcome.py, classify_grader_attestation, and _rescore_failed_graded_agent_errors in attempt_outcome_backfill.py with their new tests; the 31/122/17 split is from the read-only query in .notes/scratch/2026-11-01-astra-failures/execution-split.py. Did not re-read the note's other sections."
+  details: "Review fixes (2026-11-02): the graded-errors paragraph and table row say a non-zero exit counts only when its record shows the agent ran and made a model call (_left_work), naming the 31 setup and 122 unmetered stored attempts that stay failed; the backfill paragraph says the rescore leaves a grader-attested-incomplete attempt and never writes a 0."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/grade-agent-exit"
+  at: "2026-11-02T17:41:34Z"
+  kind: reread
+  status: pass
+  method: "Read the ungraded agent error row, the zero paragraph and the backfill paragraph against graded_zero_key and GRADED_ZERO_KEYS in attempt_outcome.py, the error_zero write in results.py, the zero read and write in _backfill_graded_agent_errors, _promote_graded_agent_errors in ge_worker/service.py, and the criteria restore in _run_attempt_outcome_backfill (cli.py) with backfill_verifier_details(trial_ids=...). Did not re-read the note's other sections."
+  details: "Review round 1 (2026-11-02): a non-zero exit's graded 0 is marked _ge_agent_error_zero and a timeout's keeps _ge_timeout_zero, the worker promotes on either, and an applied backfill reads rescored trials' criteria back from their retained trees."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/grade-agent-exit"
+  at: "2026-11-02T17:41:35Z"
+  kind: reread
+  status: pass
+  method: "Read the run-scores sentence on timeout rate against timeout_trials in custom_benchmark_run_scores.py and the timeout_zero column in dataset_leaderboard.py, which read _ge_timeout_zero only. Did not re-read the rest of the note."
+  details: "Timeout rate counts scored timeouts only; a non-zero exit's graded 0 carries _ge_agent_error_zero and is not counted (2026-11-02)."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/grade-agent-exit"
+  at: "2026-11-02T17:41:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because custom-benchmarks.md changed. Searched both notes for timeout_zero, _ge_timeout, timeout rate and graded 0 with no hits; neither describes the run-scores timeout rate. Did not read either note in full."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/grade-agent-exit"
+  at: "2026-11-02T17:41:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because custom-benchmarks.md changed. Searched both notes for timeout_zero, _ge_timeout, timeout rate and graded 0 with no hits; neither describes the run-scores timeout rate. Did not read either note in full."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/grade-agent-exit"
+  at: "2026-11-02T17:51:14Z"
+  kind: reread
+  status: pass
+  method: "Read the import-eligibility paragraph against _status in cli_run_import.py, where only the local scored_timeout became scored_error (no behavior change), and scored_agent_error in attempt_outcome.py. Did not re-read the rest of the note."
+  details: "Review round 2 (2026-11-02): no text change needed; the paragraph already names scored_agent_error for both graded errors."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/grade-agent-exit"
+  at: "2026-11-02T17:57:21Z"
+  kind: reread
+  status: pass
+  method: "Read the graded agent errors paragraph against _left_work and scored_agent_error in attempt_outcome.py, the trusted_calls block in results.py, _status in cli_run_import.py and _newest_non_errored_candidate/_validate_completed_grade in cli_run_artifacts.py. Did not re-read the note's other sections."
+  details: "Review round 3 (2026-11-02): a non-zero exit's model call may come from a trusted trajectory count, at ingest and in CLI imports alike."

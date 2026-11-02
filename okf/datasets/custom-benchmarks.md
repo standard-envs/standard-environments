@@ -581,7 +581,7 @@ Tokens (input includes cache, as Harbor reports it), cost
 and runtime are sums over the trials that reported them, shown with a covered count; a
 null stays a dash. Reward per dollar and the cache ratio use only trials reporting both
 terms. Retry rate is `(attempts - tasks) / tasks`; timeout rate counts scored timeouts
-(`_ge_timeout_zero`); error rate counts a target's failed or ungraded trials against its
+(`_ge_timeout_zero`), never a non-zero exit's graded 0 (`_ge_agent_error_zero`, 2026-11-02); error rate counts a target's failed or ungraded trials against its
 graded ones. A failed trial that never resolved an evaluation config belongs to no
 target, so the page reports those per run group as unattributed failures, shown even
 when no round has graded yet and limited to the requested group under `group_id`; the page reads the rounds 500 at a time until it holds
@@ -601,6 +601,9 @@ again.
 `GET /custom-benchmarks/{id}/analyze?group_id=&partition_id=` returns the stored board
 (`AnalyzeBoardRead`) to the owner and anyone the benchmark is shared with, refusing a
 viewer who cannot read every trial it covers and a group the benchmark no longer saves.
+Since 2026-11-02 the routes also take `settings_id=` for a saved model setup's board, read
+under the setup's leaderboard rule; a read names exactly one of `group_id` and
+`settings_id` (422 otherwise).
 `GET .../analyze/new-trials` (2026-11-01), under the same rule, lists the trials no report
 this viewer may read has read (`analyze-board.md`, "New trials").
 The board's lineup is the URL's `compare` field, which Task QA's handoff reads. Export

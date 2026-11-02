@@ -834,6 +834,34 @@ async def test_a_board_without_three_complete_run_groups_compares_its_shared_tas
     assert marks == {a: True, b: False, c: False}
 
 
+async def test_a_task_some_compared_run_groups_only_failed_stays_in_their_failure_field(
+    session, users
+):
+    """A task two compared run groups only failed stays out of the reward field, which
+    needs every group's reward, and in the failure field, which every attempt records."""
+    benchmark, tasks, group = await _scored(session, SAMPLED)
+    for model in ("model-a", "model-b"):
+        _, agent = await _trial(
+            session,
+            group,
+            tasks[3],
+            model=model,
+            reward=None,
+            finished_at=FINISHED + timedelta(minutes=5),
+        )
+        agent.harbor_payload = {**agent.harbor_payload, ATTEMPT_OUTCOME_KEY: "failed"}
+    await session.flush()
+    await drain_score_queue(session)
+    board = await _rebuilt(session, benchmark)
+    assert board["compared"]["tasks"] == 3
+    failed_only = f"{tasks[3].org}/{tasks[3].name}"
+    by_key = {}
+    for r in board["task_field"]:
+        by_key.setdefault(r["key"], {})[r["task"]] = r["n"]
+    assert failed_only not in by_key["reward"] and len(by_key["reward"]) == 3
+    assert by_key["agent_failure"][failed_only] == 3
+
+
 async def test_a_compared_pairs_win_counts_read_the_tasks_the_whole_set_shares(
     session, users
 ):

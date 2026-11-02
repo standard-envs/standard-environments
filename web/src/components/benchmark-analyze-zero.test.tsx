@@ -14,8 +14,8 @@ import { pageReplica, pageRow } from "@/lib/zero-leaderboard-page.test-support";
 import groupPage from "@/data/__fixtures__/code-review-leaderboard-group-page.json";
 import groupsSummary from "@/data/__fixtures__/code-review-leaderboard-groups-summary.json";
 
-/** Whether a leaderboard page, not the groups summary, was read over REST. */
-const pageReads = () => vi.mocked(fetchCustomBenchmarkJson).mock.calls.filter(([path]) => !String(path).endsWith("/leaderboard/groups/summary"));
+/** Whether a leaderboard page, not the groups summary or the opening-view answer, was read over REST. */
+const pageReads = () => vi.mocked(fetchCustomBenchmarkJson).mock.calls.filter(([path]) => !String(path).endsWith("/leaderboard/groups/summary") && !String(path).endsWith("/leaderboard/model-groups/default"));
 
 /** A warm replica draws the page and its stored board; only a new calculation re-reads the board. */
 it("renders bare Analyze from a ready synced page and re-reads the stored board only when the calculation changes", async () => {

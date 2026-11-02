@@ -3,6 +3,9 @@ import type { Board, BoardConfiguration, BoardMetric } from "@/data/analyze-boar
 type Cell = Board["cells"][number];
 type ConfigRow = Board["configs"][number];
 
+/** Standard's rule for choosing the run groups it compares, which a model board's help leaves out. */
+const STANDARD_RULE = ": the complete ones, or with fewer than three, the leading ones by tasks covered";
+
 /** Why each measure matters; the label only where no registry row names the measure. A
     grader's own dimensions and criteria carry no entry: they show under the grader's names. */
 export const INFO: Record<string, [label: string | null, what: string | null, why: string]> = {
@@ -58,7 +61,7 @@ export const INFO: Record<string, [label: string | null, what: string | null, wh
   icc: ["Intraclass correlation", "Share of reward variance explained by which task it is rather than by run-to-run noise (one-way random effects).", "High ICC means scores are driven by tasks, so more tasks beat more reruns."],
   effective_attempts: ["Effective attempts per task", "k / (1 + (k − 1)·ICC): how many independent attempts the reruns are worth.", "Tells you whether another rerun adds information or just repeats it."],
   ability: ["Rasch ability", "Ability θ from a fractional-response Rasch model: P(score) = sigmoid(θ − difficulty), fitted over every run group and task, ±1.96 standard errors.", "Puts run groups on one scale that accounts for which tasks each one ran, so partial coverage compares fairly."],
-  omnibus: ["Omnibus tests", "Friedman rank test and repeated-measures ANOVA across the compared run groups on the tasks they all share: the complete ones, or with fewer than three, the leading ones by tasks covered. Kendall's W is the effect size.", "One test of whether any run group differs, before any pairwise claim; it controls false positives across many models."],
+  omnibus: ["Omnibus tests", `Friedman rank test and repeated-measures ANOVA across the compared run groups on the tasks they all share${STANDARD_RULE}. Kendall's W is the effect size.`, "One test of whether any run group differs, before any pairwise claim; it controls false positives across many models."],
   gap: ["Paired gap on shared tasks", "Mean per-task difference between two run groups, 95% paired t interval, Holm-adjusted paired t p-value, and the smallest gap a paired t test detects at 80% power (Miller 2024).", "Pairing removes task difficulty; the adjusted p and the detectable gap say whether a difference is real or noise."],
   tests: ["Significance tests", "Paired t, Wilcoxon signed-rank, sign test, McNemar on passing the 0.5 line, paired t interval, Holm adjustment over all pairs of compared run groups, minimum detectable effect, normalized gain.", "Different tests make different assumptions; agreement across them is what makes a claim safe to publish."],
   ranks: ["Rank intervals and tiers", "Each run group's rank in 4,000 bootstrap resamples of tasks (2.5th to 97.5th percentile), and tiers of run groups not significantly different from the tier leader after Holm adjustment.", "Ranks look precise but are not; the interval shows which places in a leaderboard are actually earned."],
@@ -190,7 +193,7 @@ export function buildModel(d: Board): Model {
   const frontierIdx = index(d.frontier, (r) => r.config);
   const repIdx = index(d.repeats, (r) => `${r.key}|${r.config}`);
   const spIdx = index(d.stats.pairs, (r) => `${r.a}|${r.b}`);
-  // Every scored task, from the stored task list, so a group of incomplete run groups has its
+  // Every scored task, from the stored task list, so run groups outside the compared set have their
   // tasks too; each shows its name, or `org/name` where two orgs' tasks share one.
   const tasks = [...new Set([...d.tasks.map((t) => t.task), ...d.cells.map((c) => c.task)])].sort();
   const sharing = new Map<string, number>();
@@ -202,13 +205,14 @@ export function buildModel(d: Board): Model {
   for (const t of tasks) while (suffix && !shown(t).endsWith(suffix)) suffix = suffix.slice(1);
   suffix = suffix.startsWith("-") ? suffix : "";
   // Shared labels gain the agent, then the provider, the agent's version and the full model name.
-  const label: Record<string, string> = Object.fromEntries(distinguish(ids, (id) => labelFor(cfg[id]), [(id) => cfg[id].harness, (id) => cfg[id].provider, (id) => cfg[id].harness_version, (id) => cfg[id].model, (id) => id]));
+  // A model group goes by its saved name; a run group by its model and effort.
+  const label: Record<string, string> = Object.fromEntries(distinguish(ids, (id) => cfg[id].name ?? labelFor(cfg[id]), [(id) => cfg[id].harness, (id) => cfg[id].provider, (id) => cfg[id].harness_version, (id) => cfg[id].model, (id) => id]));
   /** Run group *id*'s mean reward, or -1 when it has none, for sorting. */
   const reward = (id: string) => cfgIdx.get(`reward|${id}`)?.mean ?? -1;
   return {
     d, ids, cfg, tasks, label,
     complete: ids.filter((id) => cfg[id].complete),
-    compared: d.compared?.configs ?? ids.filter((id) => cfg[id].complete),
+    compared: d.compared?.configs ?? ids.filter((id) => cfg[id].compared ?? cfg[id].complete),
     shared: d.compared?.tasks ?? null,
     byLabel: Object.fromEntries(ids.map((id) => [label[id], id])),
     reg: Object.fromEntries(d.metrics.map((m) => [m.key, m])),
@@ -257,8 +261,23 @@ export function whatWhy(m: Model, key: string): { label: string; what: string; w
   const i = INFO[key], r = m.reg[key];
   // A grader's criterion has no registry row; its cells and run-group rows are plain means.
   const j = key.startsWith("judge:") ? JUDGE_INFO : undefined;
-  return { label: meta(m, key).label, what: r?.method || i?.[1] || j?.[0] || "", why: i?.[2] ?? j?.[1] ?? "" };
+  const text = r?.method || i?.[1] || j?.[0] || "";
+  // A model board compares every group with attempts, so its help drops Standard's rule for choosing run groups.
+  const what = m.d.group.kind === "model"
+    ? text.replace(STANDARD_RULE, "").replaceAll("compared run groups", setName(m, "")) : text;
+  return { label: meta(m, key).label, what, why: i?.[2] ?? j?.[1] ?? "" };
 }
+
+/** A board row's selection and Export id: a model group's key (two groups of one model share a
+    configuration), else its run group's configuration. */
+// Review finding (PR 1383, model boards stored before `name`) does not hold: model boards are first
+// stored by #1382, whose builder writes each group's name, so every model board row carries one.
+export const boardRowId = (c: BoardConfiguration) => (c.name ? `group:${c.key}` : `row:${c.id}`);
+
+/** How a board's text names the run groups its field statistics compare: a model board's groups with
+    attempts (`one` for a single member), else the Standard wording the caller gives. */
+export const setName = (m: Model, standard: string, one = false) => (m.d.group.kind === "model"
+  ? (one ? "model group with attempts" : "model groups with attempts") : standard);
 
 /** A value in its unit: money, durations, token counts, fractions and p-values. */
 export function fmt(unit: string, v: number | null | undefined): string {

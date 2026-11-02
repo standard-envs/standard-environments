@@ -531,3 +531,28 @@ def test_the_pin_leaves_dependency_folders_out_of_directory_artifacts() -> None:
 
     assert "node_modules" in DEPENDENCY_FOLDERS
     assert set(exclude) == set(DEPENDENCY_FOLDERS)
+
+
+def test_the_pin_admits_the_host_an_allowlisted_srv_record_names() -> None:
+    """apt connects to the host deb.debian.org's SRV record names, and a refusal
+    there failed every first apt run; fail on the pin move instead."""
+    from importlib.machinery import SourceFileLoader
+    from importlib.util import module_from_spec, spec_from_loader
+
+    from ge_core.gcp_batch.egress import sidecar_context_path
+
+    loader = SourceFileLoader(
+        "dns_snoop_pin", str(sidecar_context_path() / "bin" / "dns-snoop")
+    )
+    spec = spec_from_loader(loader.name, loader)
+    assert spec is not None
+    snoop = module_from_spec(spec)
+    loader.exec_module(snoop)
+    # Docker's resolver on _https._tcp.deb.debian.org SRV, cut after its one record.
+    response = bytes.fromhex(
+        "51a181800001000100040008065f6874747073045f746370036465620664656269616e036f7267"
+        "0000210001c00c002100010000012c001d000a000101bb0664656269616e036d6170"
+        "06666173746c79036e657400"
+    )
+
+    assert snoop.parse_srv_targets(response) == ["debian.map.fastly.net"]

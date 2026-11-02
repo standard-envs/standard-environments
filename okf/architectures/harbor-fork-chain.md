@@ -220,6 +220,20 @@ environments keep the old behavior.
 `packages/ge-core/tests/test_harbor_pin.py` reads the installed Harbor, so a later replay that loses
 this fails at the pin move.
 
+## 2026-11-02 pin move for SRV targets
+
+The pin moved from `4402459d` to `d8fa519c`, the head of `patched/v0.24.0` after harbor-patches PR
+69 merged. `egress-snoop-srv`: the egress sidecar's `dns-snoop` admits the addresses of a host an
+allowlisted name's SRV record names. apt asks for `_https._tcp.deb.debian.org` first and connects to
+the host that record names, `debian.map.fastly.net`, which no allowlist lists, so the sidecar refused
+it, apt held the address as bad, and its fallback to `deb.debian.org` reached the same address and
+gave up. Every first apt run behind a fresh sidecar failed on an allowlist naming `deb.debian.org`,
+which an agent install reports as `NetworkConnectionError`. gost still decides by hostname, so the
+admitted host cannot be reached under its own name.
+`test_the_pin_admits_the_host_an_allowlisted_srv_record_names` in
+`packages/ge-core/tests/test_harbor_pin.py` reads the installed Harbor, so a later replay that loses
+this fails at the pin move.
+
 ## 2026-10-31 pin move for GPU sidecars
 
 The pin moved from `e2212a50` to `e8d60a56`, the head of `patched/v0.24.0` after harbor-patches PR

@@ -385,3 +385,27 @@ it("names the counts and thresholds of a judge criterion too small for either ag
   mount(stored.configurations.map((c) => c.key));
   expect(await screen.findByText(/1 run group and 2 cases/)).toBeInTheDocument();
 });
+
+it("names what a model board's statistics compare, and leaves Standard's wording", async () => {
+  // A model board names each row by its saved group, as the builder writes it.
+  serve({ board: { ...stored, group: { ...stored.group, kind: "model" }, configurations: stored.configurations.map((c, i) => ({ ...c, name: `Model group ${i + 1}`, complete: false, compared: true })) } });
+  mount([row(A)]);
+  expect(await screen.findByText("Needs three or more model groups with attempts sharing two or more tasks.")).toBeTruthy();
+  cleanup();
+  serve();
+  mount([row(A)]);
+  expect(await screen.findByText("Needs three or more run groups sharing two or more tasks.")).toBeTruthy();
+  expect(screen.queryByText(/model groups? with attempts/)).toBeNull();
+});
+
+it("picks a model board's presets from the groups it compares, though none ran every task", async () => {
+  // A model board names each row by its saved group, as the builder writes it.
+  serve({ board: { ...stored, group: { ...stored.group, kind: "model" }, configurations: stored.configurations.map((c, i) => ({ ...c, name: `Model group ${i + 1}`, complete: false, compared: true })) } });
+  const select = mount([]);
+  fireEvent.click(await screen.findByRole("button", { name: "+ Add run group" }));
+  const every = stored.configurations.map((c) => `group:${c.key}`);
+  fireEvent.click(screen.getByRole("button", { name: "Top 3 by reward" }));
+  expect(new Set(select.mock.lastCall![0])).toEqual(new Set(every));
+  fireEvent.click(screen.getByRole("button", { name: `All compared (${every.length})` }));
+  expect(new Set(select.mock.lastCall![0])).toEqual(new Set(every));
+});

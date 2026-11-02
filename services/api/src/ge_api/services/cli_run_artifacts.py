@@ -23,7 +23,7 @@ from ge_api.services.dataset_catalog import (
     maintenance_blockers,
     parse_catalog_snapshot,
 )
-from ge_api.services.results import _read_trial_results, _TrialCandidate
+from ge_api.services.results import _read_trial_results, _TrialCandidate, _TrialEvidence
 from ge_api.services.trial_policy import timeout_grade_evidence
 from ge_core.harbor.attempt_outcome import (
     AttemptFailure,
@@ -32,9 +32,9 @@ from ge_core.harbor.attempt_outcome import (
     classify_grader_attestation,
     classify_step_failures,
     classify_verifier_phase,
-    graded_agent_timeout,
-    scored_agent_timeout,
-    timeout_scoring_view,
+    graded_agent_error,
+    graded_error_scoring_view,
+    scored_agent_error,
 )
 from ge_core.harbor.reward_dimensions import collect_reward_dimensions
 from ge_core.harbor.reward_errors import normalize_reward_error_kind
@@ -864,21 +864,17 @@ def _newest_non_errored_candidate(
     for core, trial_name, candidate in candidates:
         if not isinstance(candidate.result, Mapping):
             raise ValueError("analysis trial result is invalid")
-        scored_timeout = scored_agent_timeout(
-            candidate.result,
-            agent_record=candidate.evidence.agent_record,
-            reward_errors=candidate.evidence.reward_errors,
-        )
-        if candidate.result.get("exception_info") and not scored_timeout:
+        scored_error = _scored_error(candidate.result, candidate.evidence)
+        if candidate.result.get("exception_info") and not scored_error:
             continue
         if classify_step_failures(
             candidate.result, agent_record=candidate.evidence.agent_record
         ):
             continue
-        if scored_timeout:
+        if scored_error:
             if not timeout_grade_evidence(
                 candidate.evidence.authority
-            ) or _completed_grade_attempt_failure(candidate, graded_timeout=True):
+            ) or _completed_grade_attempt_failure(candidate, graded_error=True):
                 continue
             if existing_publication_evidence:
                 try:
@@ -1243,24 +1239,36 @@ def _inventory_dataset(
     )
 
 
+def _scored_error(payload: Mapping[str, Any], evidence: _TrialEvidence | None) -> bool:
+    """`scored_agent_error` with every input the evidence carries, its typed calls
+    included; admin import validation binds those calls before they are trusted."""
+    return scored_agent_error(
+        payload,
+        agent_record=evidence.agent_record if evidence else None,
+        reward_errors=evidence.reward_errors if evidence else None,
+        model_calls=evidence.agent_model_calls if evidence else None,
+    )
+
+
 def _scored_result(candidate: _TrialCandidate) -> Mapping[str, Any]:
-    """The candidate as ingestion scores it: an agent timeout with no reward is a 0."""
+    """The candidate as ingestion scores it: a rewardless graded agent error is a 0."""
     evidence = candidate.evidence
-    return timeout_scoring_view(
+    return graded_error_scoring_view(
         cast(Mapping[str, Any], candidate.result),
         agent_record=evidence.agent_record,
         reward_errors=evidence.reward_errors,
+        model_calls=evidence.agent_model_calls,
     )
 
 
 def _completed_grade_attempt_failure(
-    candidate: _TrialCandidate, *, graded_timeout: bool
+    candidate: _TrialCandidate, *, graded_error: bool
 ) -> AttemptFailure | None:
     """Share retained agent and grader failure checks for completed grade admission."""
     payload = cast(Mapping[str, Any], candidate.result)
     evidence = candidate.evidence
     return (
-        (None if graded_timeout else classify_agent_record(evidence.agent_record))
+        (None if graded_error else classify_agent_record(evidence.agent_record))
         or classify_step_failures(payload, agent_record=evidence.agent_record)
         or classify_agent_phase(
             evidence.agent_record if evidence.agent_record is not None else payload,
@@ -1268,7 +1276,7 @@ def _completed_grade_attempt_failure(
             # Explicit admin ingestion binds retained typed ATIF bytes before
             # admitting the same model-call count used by this inventory.
             trajectory_model_calls=evidence.agent_model_calls,
-            graded_timeout=graded_timeout,
+            graded_error=graded_error,
         )
         or classify_verifier_phase(payload, evidence.verifier_stdout)
         or classify_grader_attestation(evidence.reason)
@@ -1281,12 +1289,13 @@ def _validate_completed_grade(candidate: _TrialCandidate) -> None:
         raise ValueError("trial failed or has no result")
     payload = _scored_result(candidate)
     evidence = candidate.evidence
-    scored_timeout = graded_agent_timeout(
+    scored_error = graded_agent_error(
         payload,
         agent_record=evidence.agent_record,
         reward_errors=evidence.reward_errors,
+        model_calls=evidence.agent_model_calls,
     )
-    if payload.get("exception_info") and not scored_timeout:
+    if payload.get("exception_info") and not scored_error:
         raise ValueError("trial failed or has no result")
     if _analysis_finished_at(candidate) is None:
         raise ValueError("trial has no valid completion timestamp")
@@ -1296,7 +1305,7 @@ def _validate_completed_grade(candidate: _TrialCandidate) -> None:
     # still sees it; it labels a score, it does not hide one.
     if not timeout_grade_evidence(candidate.evidence.authority):
         raise ValueError("trial evidence is unavailable: the trial was cancelled")
-    if _completed_grade_attempt_failure(candidate, graded_timeout=scored_timeout):
+    if _completed_grade_attempt_failure(candidate, graded_error=scored_error):
         raise ValueError("trial is a failed attempt")
     verifier = payload.get("verifier_result")
     rewards = verifier.get("rewards") if isinstance(verifier, Mapping) else None

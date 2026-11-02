@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useState } from "react";
 
 import { AnalyzeButton } from "@/components/analyze-control";
-import { analyzeBoardKey, fetchBoardNewTrials, type BoardSource } from "@/data/analyze-board";
+import { analyzeBoardKey, boardSourceKey, fetchBoardNewTrials, type BoardSource } from "@/data/analyze-board";
 import { issuesQuery, type ImprovementIssue } from "@/data/improvement-issues";
 import type { BenchmarkSource } from "@/data/run-groups-client";
 
@@ -83,7 +83,7 @@ export function WorthAnalyzing({ model, board, source, computedAt, userId }: {
   model: Model; board: BoardSource; source: BenchmarkSource; computedAt: string; userId: string;
 }) {
   const read = useQuery({
-    queryKey: [...analyzeBoardKey(userId, board.id), board.groupId, board.partitionId, "new-trials", computedAt],
+    queryKey: [...analyzeBoardKey(userId, board.id), ...boardSourceKey(board), "new-trials", computedAt],
     queryFn: ({ signal }) => fetchBoardNewTrials(board, signal),
     // A filed report marks no board, so a reader who comes back reads the count again.
     refetchOnWindowFocus: true,

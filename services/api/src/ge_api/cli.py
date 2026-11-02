@@ -738,8 +738,9 @@ def build_parser() -> argparse.ArgumentParser:
         "--include-graded-timeouts",
         action="store_true",
         help=(
-            "Clear historical agent timeout errors when persisted grading succeeded, "
-            "and score 0 a timeout whose verifier wrote no reward."
+            "Clear historical graded agent errors (a timeout or a non-zero exit) when "
+            "persisted grading succeeded, score 0 a timeout whose verifier wrote no "
+            "reward, and restore the grade of a split run failed on a non-zero exit."
         ),
     )
     outcome_backfill.add_argument("--limit", type=int, default=None)
@@ -4355,11 +4356,14 @@ async def _run_attempt_outcome_backfill(args: argparse.Namespace) -> int:
         f"attempt outcomes: considered={report.considered} {verb}="
         f"{report.reclassified} rewards_errored={report.rewards_errored} "
         f"no_answer={report.score_reasons_backfilled} "
-        f"graded_timeouts={len(report.graded_timeout_trial_ids)} "
+        f"graded_agent_errors={len(report.graded_agent_error_trial_ids)} "
+        f"rescored_agent_exits={len(report.rescored_agent_exit_trial_ids)} "
         f"repaired_jobs={len(report.repaired_job_ids)}"
     )
-    for trial_id in report.graded_timeout_trial_ids[:50]:
-        print(f"  graded_timeout: {trial_id}")
+    for trial_id in report.graded_agent_error_trial_ids[:50]:
+        print(f"  graded_agent_error: {trial_id}")
+    for trial_id in report.rescored_agent_exit_trial_ids[:50]:
+        print(f"  rescored_agent_exit: {trial_id}")
     for identifier in report.repaired_job_ids[:50]:
         print(f"  repaired_job: {identifier}")
     for trial_id in report.reclassified_trial_ids[:50]:
@@ -4368,7 +4372,28 @@ async def _run_attempt_outcome_backfill(args: argparse.Namespace) -> int:
         print(f"  no_answer: {trial_id}")
     if report.last_trial_id is not None and not report.page_exhausted:
         print(f"next page: --after {report.last_trial_id}")
-    return 0
+    rescored = [
+        *report.graded_agent_error_trial_ids,
+        *report.rescored_agent_exit_trial_ids,
+    ]
+    if args.dry_run or not rescored:
+        return 0
+    # Ingest deleted these attempts' criteria when it failed them; read them back.
+    async with session_scope() as session:
+        criteria = await backfill_verifier_details(
+            session,
+            resolve or _admin_trial_resolver("attempt-outcome-backfill"),
+            task_bundle_root=get_settings().bundle_root,
+            task_storage=build_object_storage(get_settings()),
+            trial_ids=rescored,
+        )
+    print(
+        f"criteria_restored={len(criteria.backfilled_trial_ids)} "
+        f"failed={len(criteria.failed_trial_ids)}"
+    )
+    for trial_id in criteria.failed_trial_ids[:50]:
+        print(f"  criteria_failed: {trial_id}")
+    return 1 if criteria.failed_trial_ids else 0
 
 
 async def _run_evaluation_config_backfill(args: argparse.Namespace) -> int:

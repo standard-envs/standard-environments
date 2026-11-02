@@ -1619,7 +1619,7 @@
         "type": "string"
       },
       "AnalyzeBoardRead": {
-        "description": "A group's stored Analyze board and the benchmark's judge pairing, as stored; the\ndocuments are keyed by the metric registry, so they stay open mappings.",
+        "description": "A group's or model setup's stored Analyze board and a group's judge pairing; its\ndocuments are keyed by the metric registry, so they stay open mappings.",
         "properties": {
           "board": {
             "additionalProperties": true,
@@ -35650,7 +35650,7 @@
     },
     "/custom-benchmarks/{benchmark_id}/analyze": {
       "get": {
-        "description": "A group's stored Analyze board and the benchmark's judge pairing, recalculated\nwhen anything the group covers changes; the page only draws them.",
+        "description": "A group's or a model setup's stored Analyze board, with the benchmark's judge\npairing for a group (none for a setup); the page only draws them.",
         "operationId": "readAnalyzeBoard",
         "parameters": [
           {
@@ -35666,11 +35666,18 @@
           {
             "in": "query",
             "name": "group_id",
-            "required": true,
+            "required": false,
             "schema": {
-              "format": "uuid",
-              "title": "Group Id",
-              "type": "string"
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Group Id"
             }
           },
           {
@@ -35687,6 +35694,23 @@
                 }
               ],
               "title": "Partition Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "settings_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Settings Id"
             }
           }
         ],
@@ -35719,7 +35743,7 @@
     },
     "/custom-benchmarks/{benchmark_id}/analyze/new-trials": {
       "get": {
-        "description": "A group partition's trials no report this viewer reads has read, under the board\nread's rule, and which of them a launch of theirs may name.",
+        "description": "A group partition's or a model setup's trials no report this viewer reads has\nread, under the board read's rule, and which of them a launch of theirs may name.",
         "operationId": "readAnalyzeNewTrials",
         "parameters": [
           {
@@ -35735,11 +35759,18 @@
           {
             "in": "query",
             "name": "group_id",
-            "required": true,
+            "required": false,
             "schema": {
-              "format": "uuid",
-              "title": "Group Id",
-              "type": "string"
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Group Id"
             }
           },
           {
@@ -35756,6 +35787,23 @@
                 }
               ],
               "title": "Partition Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "settings_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Settings Id"
             }
           }
         ],
@@ -35788,7 +35836,7 @@
     },
     "/custom-benchmarks/{benchmark_id}/analyze/status": {
       "get": {
-        "description": "A group partition's board ids, score flags and this viewer's regrade counts,\nunder the board read's rule, for a page that has the board from elsewhere.",
+        "description": "A group partition's or a model setup's board ids, score flags and regrade\ncounts under the board read's rule, for a page with the board from elsewhere.",
         "operationId": "readAnalyzeBoardStatus",
         "parameters": [
           {
@@ -35804,11 +35852,18 @@
           {
             "in": "query",
             "name": "group_id",
-            "required": true,
+            "required": false,
             "schema": {
-              "format": "uuid",
-              "title": "Group Id",
-              "type": "string"
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Group Id"
             }
           },
           {
@@ -35825,6 +35880,23 @@
                 }
               ],
               "title": "Partition Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "settings_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Settings Id"
             }
           }
         ],
@@ -38554,7 +38626,7 @@
     },
     "/datasets/{dataset_id}/analyze": {
       "get": {
-        "description": "One saved group's stored Analyze board on a public dataset and the public groups'\njudge pairing, recalculated when anything the group counts changes.",
+        "description": "A saved group's or a model setup's stored Analyze board on a public dataset,\nwith the public groups' judge pairing for a group (none for a setup).",
         "operationId": "readDatasetAnalyzeBoard",
         "parameters": [
           {
@@ -38570,11 +38642,18 @@
           {
             "in": "query",
             "name": "group_id",
-            "required": true,
+            "required": false,
             "schema": {
-              "format": "uuid",
-              "title": "Group Id",
-              "type": "string"
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Group Id"
             }
           },
           {
@@ -38591,6 +38670,23 @@
                 }
               ],
               "title": "Partition Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "settings_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Settings Id"
             }
           }
         ],
@@ -38627,7 +38723,7 @@
     },
     "/datasets/{dataset_id}/analyze/new-trials": {
       "get": {
-        "description": "A dataset group's trials no report this viewer reads has read, under the board\nread's rule, and which of them a launch of theirs may name.",
+        "description": "A dataset group's or model setup's trials no report this viewer reads has read,\nunder the board read's rule, and which of them a launch of theirs may name.",
         "operationId": "readDatasetAnalyzeNewTrials",
         "parameters": [
           {
@@ -38643,11 +38739,18 @@
           {
             "in": "query",
             "name": "group_id",
-            "required": true,
+            "required": false,
             "schema": {
-              "format": "uuid",
-              "title": "Group Id",
-              "type": "string"
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Group Id"
             }
           },
           {
@@ -38664,6 +38767,23 @@
                 }
               ],
               "title": "Partition Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "settings_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Settings Id"
             }
           }
         ],
@@ -38700,7 +38820,7 @@
     },
     "/datasets/{dataset_id}/analyze/status": {
       "get": {
-        "description": "A dataset group's board ids, score flags and this viewer's regrade counts, under\nthe board read's rule, for a page that has the board from elsewhere.",
+        "description": "A dataset group's or model setup's board ids, score flags and regrade counts,\nunder the board read's rule, for a page that has the board from elsewhere.",
         "operationId": "readDatasetAnalyzeStatus",
         "parameters": [
           {
@@ -38716,11 +38836,18 @@
           {
             "in": "query",
             "name": "group_id",
-            "required": true,
+            "required": false,
             "schema": {
-              "format": "uuid",
-              "title": "Group Id",
-              "type": "string"
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Group Id"
             }
           },
           {
@@ -38737,6 +38864,23 @@
                 }
               ],
               "title": "Partition Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "settings_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Settings Id"
             }
           }
         ],

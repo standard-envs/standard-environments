@@ -27,6 +27,7 @@ from ge_api.deps import (
     LiveRelays,
 )
 from ge_api.schemas import (
+    AnalyzeBoardQuery,
     AnalyzeBoardRead,
     AnalyzeBoardStatus,
     AnalyzeNewTrials,
@@ -598,21 +599,27 @@ async def read_benchmark_leaderboard(
 )
 async def read_analyze_board(
     benchmark_id: UUID,
-    group_id: UUID,
     principal: CurrentUser,
     session: DbSession,
-    partition_id: str | None = None,
+    board: Annotated[AnalyzeBoardQuery, Query()],
 ) -> Response:
-    """A group's stored Analyze board and the benchmark's judge pairing, recalculated
-    when anything the group covers changes; the page only draws them."""
+    """A group's or a model setup's stored Analyze board, with the benchmark's judge
+    pairing for a group (none for a setup); the page only draws them."""
     # Review finding (PR 1174, bound this read with the leaderboard admission and caps)
     # does not hold: the admission guards live calculation, and this reads stored rows.
+    # PR 1383 (cap a setup's groups and pairs): no cap without a measured reason, as for
+    # Standard's configurations (analyze_queries PAIRS); only a setup's editors add one.
     try:
         # Review finding (PR 1174, shared viewers refused here) does not hold:
         # `owned_detail` loads with `edit=False`, which admits View and Edit grants.
         row = await owned_detail(session, principal, benchmark_id)
         result = await read_group_stats(
-            session, principal, row.benchmark, group_id, partition_id
+            session,
+            principal,
+            row.benchmark,
+            board.group_id,
+            board.partition_id,
+            board.settings_id,
         )
     except CustomBenchmarkNotFound as exc:
         raise http_error(exc) from exc
@@ -631,17 +638,21 @@ async def read_analyze_board(
 )
 async def read_analyze_board_status(
     benchmark_id: UUID,
-    group_id: UUID,
     principal: CurrentUser,
     session: DbSession,
-    partition_id: str | None = None,
+    board: Annotated[AnalyzeBoardQuery, Query()],
 ) -> AnalyzeBoardStatus:
-    """A group partition's board ids, score flags and this viewer's regrade counts,
-    under the board read's rule, for a page that has the board from elsewhere."""
+    """A group partition's or a model setup's board ids, score flags and regrade
+    counts under the board read's rule, for a page with the board from elsewhere."""
     try:
         row = await owned_detail(session, principal, benchmark_id)
         result = await read_group_status(
-            session, principal, row.benchmark, group_id, partition_id
+            session,
+            principal,
+            row.benchmark,
+            board.group_id,
+            board.partition_id,
+            board.settings_id,
         )
     except CustomBenchmarkNotFound as exc:
         raise http_error(exc) from exc
@@ -657,17 +668,21 @@ async def read_analyze_board_status(
 )
 async def read_analyze_new_trials(
     benchmark_id: UUID,
-    group_id: UUID,
     principal: CurrentUser,
     session: DbSession,
-    partition_id: str | None = None,
+    board: Annotated[AnalyzeBoardQuery, Query()],
 ) -> AnalyzeNewTrials:
-    """A group partition's trials no report this viewer reads has read, under the board
-    read's rule, and which of them a launch of theirs may name."""
+    """A group partition's or a model setup's trials no report this viewer reads has
+    read, under the board read's rule, and which of them a launch of theirs may name."""
     try:
         row = await owned_detail(session, principal, benchmark_id)
         result = await read_group_new_trials(
-            session, principal, row.benchmark, group_id, partition_id
+            session,
+            principal,
+            row.benchmark,
+            board.group_id,
+            board.partition_id,
+            board.settings_id,
         )
     except CustomBenchmarkNotFound as exc:
         raise http_error(exc) from exc

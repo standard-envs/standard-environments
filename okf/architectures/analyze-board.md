@@ -357,6 +357,22 @@ an omnibus test (the card's verdict says whether the Friedman test and the ANOVA
 names up to three pairs that hold after the Holm adjustment, or says none does), rank intervals and tiers, task discrimination and correlation, a Rasch
 fit and length bias (Spearman of reward against the trial's output tokens, from five
 trials).
+On a model setup's board (2026-11-02), `compared_set` receives every model group with
+attempts, complete or not, as its complete set. Its field statistics therefore compare all of
+those groups over the tasks every one of them has a reward on, as a Standard board compares its
+complete run
+groups; a group with no attempts is left out. Three groups covering 253, 254 and 255 of 256
+tasks are compared over the tasks all three ran. Each configuration carries `compared`: true
+when it has attempts on a model board, or when it is complete on Standard. The web reads the
+board's `compared` set; on a board stored before that set existed it reads each configuration's
+`compared`, and on an older board `complete`. Migration
+`e4a9c7d21f58` marks every stored model setup as `mark_setups` does (the settings row dirty,
+its board given a data mark), so the owner rebuild, which stores only dirty setups, rebuilds
+each with its compared set (a definition mark stays one). `setName` in `board-model.ts` names
+the set in every card subtitle, empty state and (i) help: "model groups with attempts" on a
+model board, Standard's own words elsewhere. A model board's captions open "Over N model groups
+with attempts on M shared tasks" with no fallback clause, and its (i) help leaves out Standard's
+rule for choosing run groups (`STANDARD_RULE`).
 Each configuration also lists `trial_ids`, every trial the board counts for that run
 group, its errored attempts included. A custom board adds `trial_runs`, the run and job of
 each of those trials, since a trial-set read returns no lineage; a public board has none.
@@ -435,6 +451,26 @@ covers is refused (`authorize_trial_set`). A public board stores no run, and a c
 board's runs are its creator's, its one reader, so the run rule (`visible_run_scope`) does
 not apply. `scores_updating` and `scores_stale` cover every task the group compares, as a
 custom group's flags do.
+
+A model setup's board reads through the same routes with `settings_id=` in place of
+`group_id` and `partition_id` (2026-11-02); a read names exactly one source
+(`AnalyzeBoardQuery`, 422 otherwise). It is served under the setup's leaderboard rule:
+for a benchmark setup, a reader of the benchmark who passes `viewer_reads_all` over the
+stored row's trials and runs; for a dataset setup, any signed-in viewer of a public setup
+and only the creator of a personal one, over `authorize_trial_set`. A setup of another
+owner, one with no stored row yet ("no statistics stored for this setup yet") and a
+refused viewer are each a 404. Its flags cover every task the stored row compares.
+Analyze's Metrics tab follows the Leaderboard's grouping (`useGroupingChoice`: the viewer's
+remembered choice for that benchmark or dataset, else the saved setup's opening view, and a dataset's
+`leaderboard_models_audience`), reads the setup's settings under the Leaderboard's own
+query key, and under Model groups draws the setup's board with its own lineup
+(`model_lineup`) and no Standard group bar. A setup with no saved group, one whose saved
+tasks are unavailable, no stored board or one the viewer may not read shows Standard with
+a note saying why; Refresh under Model groups reads the settings and the setup's board
+again, so a group saved or a board built since replaces the note. On a dataset, the settings
+are read only after the saved opening view answers; until then Metrics shows "Loading stored
+statistics…" and draws no board. Under Model groups the hidden Standard group's loading,
+empty ("No graded attempts in this group yet.") and error lines are not shown.
 
 Both reads assemble the document from its parts. `GET .../analyze/status` (custom
 benchmark or dataset, same parameters and the same read rule) returns the board's and
@@ -695,7 +731,9 @@ draws only this board's run groups, matched by row id, since the pairing spans t
 benchmark's groups; each takes its run group's colour. Length bias plots
 reward against each trial's output tokens. Export writes the lineup's run groups from the
 trials the board lists for each (`trial_ids`), read again after a recalculation
-(`computed_at`). On a custom board each execution carries the run and job `trial_runs`
+(`computed_at`). On a model board each row is read under its group (`group:<key>`) and
+its configuration carries the group's name (`model_group`), so two groups of one model
+export as two configurations. On a custom board each execution carries the run and job `trial_runs`
 names; a public export names no run, since the community pool has none. A board export
 records no row filter, since the board applies none. A Ranked card over a measure with no better direction (`neutral`, such as
 tool calls) still sorts largest first, and its subtitle says the
@@ -753,6 +791,10 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   user's owner-only run), applied to the board's and the judge pairing's ids together.
   The run rule matters for a run with one private job, whose other jobs' trials stay
   readable.
+- **A model setup's board shows no judge pairing.** The pairing is built per
+  configuration over all its runs, and model groups of one model share a configuration.
+  It would land on one of those groups arbitrarily and cover runs the group's rules leave
+  out, so `_checked_setup` returns none, on benchmark and dataset setups alike.
 - **A covered task the viewer cannot see is named "hidden task N", with no org.** Its
   `org/name` key and name become the alias wherever the board names them, and its case
   becomes "hidden case N" in the tasks' `case` fields only, since a case is any author's
@@ -766,7 +808,12 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   (`compared_set` in `analyze_statistics.py`): the complete run groups when three or more exist;
   otherwise the run groups ordered by tasks covered, taking the leading three or more whose count
   times shared tasks is largest (at least two shared tasks); with no such set, the complete ones as
-  before. A task some of them did not run is left out of those statistics, and a pair inside the
+  before. A task some of them did not run is left out of those statistics, except that a measure's
+  task and metric fields also read any task every compared run group recorded it on (`RECORDED`
+  in `analyze_queries.py`, 2026-11-02, both board kinds), so a task some of them only failed keeps
+  those failures in the failure field while its reward field leaves it out. Migration
+  `e4a9c7d21f58` marks each stored Standard board whose compared set holds an incomplete run
+  group, the only boards `RECORDED` changes (2 of 15 on production, read-only, 2026-11-02). A pair inside the
   set is tested on its shared tasks too, so its Holm-adjusted row and its win counts read the
   omnibus's sample; a pair outside the set keeps every task the two share. "Complete" keeps its
   leaderboard meaning (hollow marks, the "All complete" preset); "Top 3 by reward" picks from the

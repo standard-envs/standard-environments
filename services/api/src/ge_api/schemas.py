@@ -3850,6 +3850,25 @@ class LeaderboardGroupsWrite(BaseModel):
     groups: list[LeaderboardComparisonGroup] = Field(min_length=1)
 
 
+class AnalyzeBoardQuery(BaseModel):
+    """The stored board an Analyze read names: a leaderboard group's partition (its
+    default when none is named), or a saved model setup's board over its groups."""
+
+    group_id: UUID | None = None
+    partition_id: str | None = None
+    settings_id: UUID | None = None
+
+    @model_validator(mode="after")
+    def _one_source(self) -> AnalyzeBoardQuery:
+        """Name exactly one board: a group, or a model setup."""
+        # Review finding (PR 1383, `partition_id` beside `settings_id`) would add a
+        # refusal nobody asked for: no client sends both, and a setup's board has no
+        # partitions, so the extra value changes nothing about the board read.
+        if (self.group_id is None) == (self.settings_id is None):
+            raise ValueError("name exactly one of group_id and settings_id")
+        return self
+
+
 class GroupWatch(BaseModel):
     """Whether a saved group's new trials are analyzed when its runs finish."""
 
@@ -3857,7 +3876,7 @@ class GroupWatch(BaseModel):
 
 
 class AnalyzeBoardRead(BaseModel):
-    """A group's stored Analyze board and the benchmark's judge pairing, as stored; the
+    """A group's or model setup's stored Analyze board and a group's judge pairing; its
     documents are keyed by the metric registry, so they stay open mappings."""
 
     #: The ids the board's and the judge pairing's parts carry, which Zero serves.

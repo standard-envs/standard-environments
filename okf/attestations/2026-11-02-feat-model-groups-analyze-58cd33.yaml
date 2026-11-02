@@ -1,0 +1,75 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat/model-groups-analyze"
+  at: "2026-11-02T04:47:35Z"
+  kind: reread
+  status: pass
+  method: "Re-read the document paragraph, the new cohort paragraph and the task-name rule against _selection, analyze_queries TASK_FIELD/METRIC_FIELD/FRONTIER, analyze_statistics._field, the Reading a board section and the judge rule against _checked_setup, and benchmark-analyze.tsx's grouping wiring"
+  details: "Model setup boards read with settings_id under the setup's rule and no judge pairing; Analyze follows the Leaderboard grouping; model boards compare every group with attempts over shared tasks"
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/feat/model-groups-analyze"
+  at: "2026-11-02T04:47:54Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for leaderboard-model-groups.tsx's Zero reads (useZeroLeaderboardPage, settings re-read); PR4 only moves the grouping choice into the exported useGroupingChoice and GroupingControl, which make no Zero read. The rest of the note was not re-read."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat/model-groups-analyze"
+  at: "2026-11-02T05:04:02Z"
+  kind: reread
+  status: pass
+  method: "Re-read the cohort paragraph against analyze_queries TASK_FIELD/METRIC_FIELD (balanced) and _document's params"
+  details: "The shared-task filter applies only on model builds (balanced); Standard field queries read every task as before"
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat/model-groups-analyze"
+  at: "2026-11-02T05:39:17Z"
+  kind: reread
+  status: pass
+  method: "Re-read the model-source reading paragraph against benchmark-analyze.tsx (modelFallbackReason, Refresh), the balanced-set paragraph against analyze_queries.SHARED, TASK_FIELD and METRIC_FIELD, and the Export sentence against boardTrials and exportRowId; other sections not re-read."
+  details: "Unavailable setups fall back to Standard and Refresh re-reads the model setup; the balanced set is per measure; a model board exports each group as its own configuration."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat/model-groups-analyze"
+  at: "2026-11-02T05:40:19Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Analyze route paragraph against the router's AnalyzeBoardQuery parameters and analyze_stats._checked_setup; other sections not re-read."
+  details: "Analyze routes take settings_id for a model setup's board, exactly one source per read."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/feat/model-groups-analyze"
+  at: "2026-11-02T05:40:20Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Analyze route paragraph against the router's AnalyzeBoardQuery parameters and analyze_stats._checked_setup; other sections not re-read."
+  details: "Analyze routes take settings_id for a model setup's board, exactly one source per read."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/feat/model-groups-analyze"
+  at: "2026-11-02T05:40:21Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because analyze-board.md changed; searched campaigns.md for analyze-board, SHARED, settings_id and Export and found no sentence these changes affect; not re-read in full."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat-model-groups-analyze"
+  at: "2026-11-02T14:10:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for ALEMBIC_HEAD, schema_revision, Alembic head, test_migrations and the new revision: task-qa.md and run-submission.md name earlier heads in history sentences only, as earlier PRs left them. Not re-read otherwise."
+  details: "Attestation only (model board cohort marks, 2026-11-02): schema_revision.py moves ALEMBIC_HEAD to e4a9c7d21f58, the migration marking stored model setup boards; test_migrations.py adds its test. No text here changes."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/feat-model-groups-analyze"
+  at: "2026-11-02T14:10:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for ALEMBIC_HEAD, schema_revision, Alembic head, test_migrations and the new revision: task-qa.md and run-submission.md name earlier heads in history sentences only, as earlier PRs left them. Not re-read otherwise."
+  details: "Attestation only (model board cohort marks, 2026-11-02): schema_revision.py moves ALEMBIC_HEAD to e4a9c7d21f58, the migration marking stored model setup boards; test_migrations.py adds its test. No text here changes."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/feat-model-groups-analyze"
+  at: "2026-11-02T14:10:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for ALEMBIC_HEAD, schema_revision, Alembic head, test_migrations and the new revision: task-qa.md and run-submission.md name earlier heads in history sentences only, as earlier PRs left them. Not re-read otherwise."
+  details: "Attestation only (model board cohort marks, 2026-11-02): schema_revision.py moves ALEMBIC_HEAD to e4a9c7d21f58, the migration marking stored model setup boards; test_migrations.py adds its test. No text here changes."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "claude/feat-model-groups-analyze"
+  at: "2026-11-02T14:10:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for ALEMBIC_HEAD, schema_revision, Alembic head, test_migrations and the new revision: task-qa.md and run-submission.md name earlier heads in history sentences only, as earlier PRs left them. Not re-read otherwise."
+  details: "Attestation only (model board cohort marks, 2026-11-02): schema_revision.py moves ALEMBIC_HEAD to e4a9c7d21f58, the migration marking stored model setup boards; test_migrations.py adds its test. No text here changes."
