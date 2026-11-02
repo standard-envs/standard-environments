@@ -30,8 +30,8 @@ def drain_starter():
 async def test_each_added_task_adds_only_its_job_and_credential_rows(
     client, session, users, monkeypatch, fake_catalogs, drain_starter
 ):
-    """2026-11-01: a 254-task codex launch ran 2,846 statements, 7 per task, because
-    every task re-read the same sign-in, model list, release and clock."""
+    """2026-11-01: a 254-task codex launch ran 2,846 statements, about 11 per task,
+    because every task re-read the same sign-in, model list, release and clock."""
     del fake_catalogs
     dataset_id, tasks = await _benchmark(session, count=8)
     sign_in = _oauth_credential(label="OAI Main", default=True)

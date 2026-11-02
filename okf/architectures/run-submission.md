@@ -2121,10 +2121,11 @@ the preflight for the longest run any task declares. No credential is then refre
 the launch wrote a job row naming it (ADR-0008 says why that deadlocked). A per-request
 `ModelAdmission` checks the models against the bound credential's lists once per distinct
 input, not once per task, and the slots go in as one INSERT (`RunGroupAttemptSlot.slot_id`
-is an insert sentinel). Each added task now costs only its job, credential and env rows:
-a production-shaped codex launch went from 8 statements per task to 3
-(`test_each_added_task_adds_only_its_job_and_credential_rows`). Comparisons share the same
-cover and admission across their versions.
+is an insert sentinel). Each added task now costs only its own rows: its job and credential
+inserts, plus a `job_env` insert when the launch sets env. The test's codex launch went
+from 7 statements per task to 2 (`test_each_added_task_adds_only_its_job_and_credential_rows`),
+and a measured launch with a judge and a RewardKit env went from 8 to 3. Comparisons share
+the same cover and admission across their versions.
 
 The `docker` row is ready when a worker serves the lane and `docker info`, run by
 `require_local_docker`, exits zero with nonempty output within 5 seconds (it asks for
