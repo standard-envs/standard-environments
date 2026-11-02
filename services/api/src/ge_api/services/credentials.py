@@ -1096,6 +1096,10 @@ class CredentialPreflight:
         its last refresh covered refreshes it again."""
         # A refresh locks the credential row from its own connection. A job row this
         # request already wrote holds that row too, so a later refresh would deadlock.
+        # Review (PR 1379), kept global: submit picks some credentials per job
+        # (`select_credentials_for_job`), so a per-credential floor would miss them. A
+        # comparison may refresh one arm's credential for a sibling's longer run; a
+        # failed refresh refuses the whole launch, which then keeps no job.
         run_seconds = max(run_seconds, self._floor)
         # The routers check named ids with no run length before submit declares the
         # task's run, so a longer run refreshes an id again.
