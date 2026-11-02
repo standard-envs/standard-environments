@@ -72,6 +72,27 @@ it("keeps a write when a read that started before it lands after it", async () =
   expect(await box()).toBeChecked();
 });
 
+it("keeps a write when a read that started during it lands after it", async () => {
+  const client = newClient();
+  const fetchMock = mount("custom", false, 200, client);
+  const found = await box();
+  let saved: (response: Response) => void = () => undefined;
+  let land: (response: Response) => void = () => undefined;
+  fetchMock.mockImplementationOnce(() => new Promise((resolve) => { saved = resolve; }));
+  fireEvent.click(found);
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+  fetchMock.mockImplementationOnce(() => new Promise((resolve) => { land = resolve; }));
+  void client.invalidateQueries();
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
+
+  saved(new Response(JSON.stringify({ watched: true }), { status: 200, headers: { "content-type": "application/json" } }));
+  await waitFor(async () => expect(await box()).toBeChecked());
+  land(new Response(JSON.stringify({ watched: false }), { status: 200, headers: { "content-type": "application/json" } }));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+
+  expect(await box()).toBeChecked();
+});
+
 it("uses a dataset group's own route", async () => {
   const fetchMock = mount("dataset", true);
 

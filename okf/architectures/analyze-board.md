@@ -508,7 +508,8 @@ rebuild (production logged one failed board rebuild in the 30 days to 2026-11-01
 groups are still checked, and then the pass raises so Temporal retries it, because a run asks only
 as it ends and nothing re-asks a board no one has open. A group that launched holds its digest, so a
 retry skips it. After three tries the workflow fails, a mark stays, and the next event tries again.
-An ask while a pass runs is a signal to the running workflow, so a run finishing at any point of a
+The ask itself is not durable: a workflow start that fails after `drain` commits is logged, and only
+the next event asks again (production logged none in the 30 days to 2026-11-01). An ask while a pass runs is a signal to the running workflow, so a run finishing at any point of a
 pass gets one more, even a pass that ran out of tries, which answers the ask before it fails. Nothing polls, so a pass only runs when a run finishes, a removal asks for one,
 or a reader opens a marked board.
 

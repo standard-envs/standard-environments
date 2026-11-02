@@ -231,11 +231,16 @@ async def _lock(session: AsyncSession, dataset_id: UUID) -> None:
 
 
 async def _one(
-    session: AsyncSession, dataset_id: UUID, group_id: UUID, principal: Principal
+    session: AsyncSession,
+    dataset_id: UUID,
+    group_id: UUID,
+    principal: Principal,
+    *,
+    for_update: bool = True,
 ) -> LeaderboardGroup:
     """One group this viewer reads, locked for a write; anything else is not found."""
     rows = await _rows(
-        session, dataset_id, principal, group_id=group_id, for_update=True
+        session, dataset_id, principal, group_id=group_id, for_update=for_update
     )
     if not rows:
         raise CustomBenchmarkNotFound("no such leaderboard group")
@@ -243,10 +248,15 @@ async def _one(
 
 
 async def watchable_dataset_group(
-    session: AsyncSession, dataset_id: UUID, group_id: UUID, principal: Principal
+    session: AsyncSession,
+    dataset_id: UUID,
+    group_id: UUID,
+    principal: Principal,
+    *,
+    for_update: bool = True,
 ) -> LeaderboardGroup:
     """A group *principal* may change, so may watch; a public one is an admin's."""
-    row = await _one(session, dataset_id, group_id, principal)
+    row = await _one(session, dataset_id, group_id, principal, for_update=for_update)
     if not _editable(row, principal):
         raise DatasetGroupForbidden("only an admin can watch a public group")
     return row

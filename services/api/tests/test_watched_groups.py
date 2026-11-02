@@ -11,6 +11,7 @@ from uuid import UUID, uuid4
 import pytest
 import sqlalchemy as sa
 from leaderboard_groups_support import comparison_document
+from sqlalchemy.engine import Engine
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from test_analyze_board import _scored
 from test_analyze_board_public import _board, _dataset, _group, _round
@@ -270,6 +271,31 @@ async def test_a_reader_watches_their_own_dataset_group(client, session, users):
 
     assert response.status_code == 200, response.text
     assert (await _row(session, group)).watched_by == READER
+
+
+async def test_reading_a_dataset_groups_watch_takes_no_group_lock(
+    client, session, users
+):
+    """A launch holds the group's lock across network calls, so a read must not wait."""
+    dataset, members, _ = await _dataset(session)
+    group = await _group(session, dataset, members, kind="custom", creator=READER)
+    statements: list[str] = []
+
+    def record(_conn, _cursor, statement, *_rest) -> None:  # noqa: ANN001, ANN002
+        """Keep each statement the read sends."""
+        statements.append(statement)
+
+    sa.event.listen(Engine, "before_cursor_execute", record)
+    try:
+        response = await client.get(
+            _dataset_url(dataset, group), headers=as_user(READER)
+        )
+    finally:
+        sa.event.remove(Engine, "before_cursor_execute", record)
+
+    assert response.status_code == 200, response.text
+    reads = [line for line in statements if "leaderboard_groups" in line]
+    assert reads and not [line for line in reads if "FOR UPDATE" in line]
 
 
 async def test_a_watch_goes_with_its_group(client, session, users):

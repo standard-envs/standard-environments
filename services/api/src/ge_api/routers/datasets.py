@@ -894,8 +894,10 @@ async def read_dataset_group_watch(
     """Whether a group is watched, for those who may change it."""
 
     async def read() -> GroupWatch:
-        """Read under the group's access rule."""
-        row = await watchable_dataset_group(session, dataset_id, group_id, principal)
+        """Read under the group's access rule, with no lock for a launch to hold up."""
+        row = await watchable_dataset_group(
+            session, dataset_id, group_id, principal, for_update=False
+        )
         return GroupWatch(watched=await is_watched(session, row))
 
     return await _group_call(principal, session, dataset_id, read)

@@ -728,6 +728,10 @@ async def drain(session: AsyncSession, queued: Sequence[Any]) -> int:
                             {row.job_id for row in rows if row.job_id},
                         )
                     )
+                    # Review (PR 1381), kept: a start that fails after this commit
+                    # loses the ask until the next event. Production logged none in
+                    # the 30 days to 2026-11-01, and holding the row until Temporal
+                    # answers needs a second commit.
                     if asked:
                         request_rebuilds(session, asked)
                     await _dequeue(session, ids)

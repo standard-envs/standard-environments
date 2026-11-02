@@ -25,8 +25,10 @@ export function GroupWatchToggle({ ownerKind, ownerId, groupId, devUserId }: {
   async function change(watched: boolean) {
     setSaving(true); setError(undefined);
     try {
+      const saved = await saveGroupWatch(path, watched);
+      // A read still going may have started before this write landed.
       await queryClient.cancelQueries({ queryKey });
-      queryClient.setQueryData(queryKey, await saveGroupWatch(path, watched));
+      queryClient.setQueryData(queryKey, saved);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not change this.");
     } finally {
