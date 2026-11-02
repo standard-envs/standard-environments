@@ -7,12 +7,15 @@ from uuid import uuid4
 import pytest
 import sqlalchemy as sa
 from test_analyze_board import _scored
+from test_analyze_board_public import _dataset, _round
 from test_custom_benchmark_rounds_api import FINISHED, OWNER, STRANGER, _trial
+from test_dataset_reads_api import _digest, _run, _score
 from test_leaderboard_model_lifetime import _setup
 
 from ge_api.db.tables import (
     AnalyzeDatasetModelStats,
     AnalyzeModelStats,
+    CanonicalDatasetTask,
     CustomBenchmarkTask,
     RunGroupTask,
     ScoreRefreshQueue,
@@ -35,7 +38,9 @@ from ge_api.services.leaderboard_model_refresh import backfill_model_setups
 from ge_api.testing import drain_score_queue, stored_setup, worker_sessions
 from ge_core.harbor.attempt_outcome import ATTEMPT_OUTCOME_KEY
 from ge_core.models.task import TaskVisibility
+from ge_core.models.trial import RewardStatus
 from ge_core.ports.identity import Principal, Role
+from ge_core.ports.runner import RunStatus
 
 
 async def test_two_groups_of_one_model_are_two_board_rows(session, users):
@@ -189,6 +194,76 @@ async def test_an_error_counts_on_an_admitted_version_another_group_sampled(
     keys = {c["name"]: c["key"] for c in board["configurations"]}
     failed = {r["config"] for r in board["outcomes"] if r["outcome_class"] == "failed"}
     assert failed == {keys["model-a"]}
+
+
+async def test_a_dataset_groups_errors_stay_inside_its_version_window(session, users):
+    """A dataset names every version of a task by the one it pins, so a v1-only group
+    takes no error that ran on v2, though its v1 sample carries the same task id."""
+    dataset, [first], _ = await _dataset(session, tasks=1)
+    later = Task(
+        org=first.org,
+        name=first.name,
+        version=2,
+        digest=_digest("later"),
+        archive_digest=_digest("later-archive"),
+        contributor_id=first.contributor_id,
+        title="Task, version 2",
+        domain=first.domain,
+        state=first.state,
+        provenance=first.provenance,
+    )
+    later.visibility = first.visibility
+    session.add(later)
+    await session.flush()
+    await session.execute(
+        sa.update(CanonicalDatasetTask)
+        .where(CanonicalDatasetTask.dataset_id == dataset)
+        .values(task_id=later.task_id, task_digest=later.digest)
+    )
+    await _round(session, [first], rewards=(0.7,))
+    errored = await _score(
+        session,
+        await _run(session, later, status=RunStatus.FAILED),
+        later,
+        seed="errored",
+        config_version="1.0.0",
+        status=RewardStatus.ERRORED,
+        finished_at=FINISHED + timedelta(hours=1),
+    )
+    admin = User(user_id=str(uuid4()), role=Role.ADMIN)
+    session.add(admin)
+    await session.flush()
+    owner = groups.ModelGroupOwner(
+        dataset, Principal(user_id=admin.user_id, role=admin.role), kind="public"
+    )
+    context = await groups.model_group_context(session, owner)
+    current = await groups.read_model_settings(session, context)
+    context = await groups.write_model_settings(
+        session,
+        context,
+        LeaderboardModelSettingsWrite(
+            version=current.version,
+            task_ids=[later.task_id],
+            groups=[
+                LeaderboardModelGroupDefinition(
+                    group_id=uuid4(),
+                    name="First version",
+                    model_provider="openai",
+                    model_name="gpt-test",
+                    reasoning_effort="high",
+                    task_version_from=1,
+                    task_version_to=1,
+                    harness_versions={"codex": ["1.0.0"]},
+                )
+            ],
+        ),
+    )
+    await drain_score_queue(session)
+    stored = await stored_setup(session, context.row)
+    board = await analyze_parts.read_document(session, stored.board_id)
+    [config] = board["configurations"]
+    assert str(errored.trial_id) not in config["trial_ids"]
+    assert {r["outcome_class"] for r in board["outcomes"]} == {"scored"}
 
 
 async def _granted(session, contexts, principal):

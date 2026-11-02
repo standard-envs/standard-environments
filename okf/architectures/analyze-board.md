@@ -82,9 +82,12 @@ before rows were stored).
 
 A REST read serves the stored page when the reader may read everything it covers
 (`leaderboard_model_groups.reads_stored_setup`): on a benchmark by Standard's rule
-(`viewer_may_read_stored_page`), on a dataset every covered trial. Otherwise, or while a
-definition mark is on the board, it scores live. A read that finds no built page marks
-the setup and asks for the rebuild; previews do not.
+(`viewer_may_read_stored_page`), on a dataset every covered trial and every covered task
+(`viewer_sees_every_task`). Otherwise, or while a definition mark is on the board, it
+scores live. A read that finds no page asks for the rebuild when the setup was never built
+(marking it, as Standard's read does) or is already marked; one whose build stored nothing
+(no active owner, or its saved tasks unavailable) reads live and unmarked until a change
+marks it. Previews do neither.
 
 Zero serves the page through `leaderboards.modelPage` (benchmark) or
 `leaderboards.datasetModelPage` (dataset) under Standard's page allow list. The
@@ -628,7 +631,8 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   admitted version no configuration has a graded attempt on. On a model setup's board each
   model group's range is its own saved window, so a group's error on a version its window
   admits counts once any group sampled that version, though none of its own samples did
-  (2026-11-02). Only a failed attempt takes a failure
+  (2026-11-02). The version is the one the attempt ran (`Task.version` of its task), since
+  a dataset names every version by the task it pins. Only a failed attempt takes a failure
   class from its job's reason, so a scored attempt in a job with a reason stays plain
   scored. An agent failure, including a failed
   attempt with no job reason, counts in the outcome breakdown (class `agent`) and the

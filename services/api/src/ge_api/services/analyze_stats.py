@@ -205,6 +205,9 @@ def _config_keys(ids: Sequence[str]) -> dict[str, str]:
 
 def _row_group(row: BenchmarkLeaderboardRow) -> UUID | None:
     """The model group a Model groups row stands for; None for a Standard row."""
+    # Review finding (PR 1382, a model row could lose `model_group_id` and pass as
+    # Standard) does not hold: `LeaderboardModelRow` requires the field, and the
+    # builder also takes Standard rows, which have none, so this reads it where present.
     return getattr(row, "model_group_id", None)
 
 
@@ -216,14 +219,16 @@ def _row_id(row: BenchmarkLeaderboardRow) -> str:
 
 
 def _admitted(
-    sampled: Mapping[UUID, int | None], window: tuple[int, int] | None
-) -> set[UUID]:
-    """The sampled task versions a model group's version window admits; a Standard row,
-    with no window, admits every one the page sampled."""
+    sampled: set[tuple[UUID, int | None]], window: tuple[int, int] | None
+) -> set[tuple[UUID, int | None]] | None:
+    """The sampled (task, version) pairs a model group's window admits; None for a
+    Standard row, whose errors count on every version of a task the page sampled."""
+    if window is None:
+        return None
     return {
-        task
-        for task, version in sampled.items()
-        if window is None or version is None or window[0] <= version <= window[1]
+        (task, version)
+        for task, version in sampled
+        if version is None or window[0] <= version <= window[1]
     }
 
 
@@ -240,7 +245,7 @@ def _selection(
     tasks: set[UUID] = set()
     # Every task version some row sampled; a row's errors count on the ones its
     # window admits, as a Standard row's count on every one the page sampled.
-    sampled: dict[UUID, int | None] = {}
+    sampled: set[tuple[UUID, int | None]] = set()
     compares: dict[str, UUID | None] = {}
     rows = [(row, True) for row in items] + [(row, False) for row in incomplete]
     keys = _config_keys([_row_id(row) for row, _ in rows])
@@ -277,7 +282,7 @@ def _selection(
             if key not in owners:
                 owners.append(key)
             tasks.add(evidence.task_id)
-            sampled[evidence.task_id] = evidence.task_version
+            sampled.add((evidence.task_id, evidence.task_version))
             # Review finding (PR 1174, values from runs a viewer cannot see) does not
             # hold: a skipped attempt adds no value, and every attempt that adds one is
             # in `runs`, which the read checks against the viewer's own run scope.
@@ -319,12 +324,15 @@ async def _failed_attempts(
         sa.select(
             failed.c.config_digest,
             failed.c.task_id,
+            Task.version,
             failed.c.trial_id,
             failed.c.round_pool,
             Trial.job_id,
         )
         .join(TrialOutcome, TrialOutcome.trial_id == failed.c.trial_id)
         .join(Trial, Trial.trial_id == failed.c.trial_id)
+        # The version the attempt ran: a dataset names every version by the pinned task.
+        .outerjoin(Task, Task.task_id == Trial.task_id)
         .where(
             failed.c.config_digest.in_(list(chosen["digests"])),
             failed.c.task_id == sa.any_(uuid_array(list(chosen["tasks"]))),
@@ -339,9 +347,9 @@ async def _failed_attempts(
     rows = await session.execute(query)
     return [
         (key, str(trial), [pool, str(job)])
-        for digest, task, trial, pool, job in rows
+        for digest, task, version, trial, pool, job in rows
         for key in chosen["digests"][digest]
-        if task in chosen["versions"][key]
+        if chosen["versions"][key] is None or (task, version) in chosen["versions"][key]
     ]
 
 

@@ -112,3 +112,10 @@
   status: pass
   method: "Re-read the Model groups settings re-read sentence against the shownAt signal in leaderboard-model-groups.tsx"
   details: "A refused REST read now counts as a change of the shown page, so a hidden saved task re-reads settings"
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat/model-groups-stored"
+  at: "2026-11-02T05:15:02Z"
+  kind: reread
+  status: pass
+  method: "Re-read the REST read paragraph against leaderboard_model_groups.reads_stored_setup and model_group_page's cold-read branch, and the failure-figure rule against analyze_stats._admitted, _selection and _failed_attempts; other sections not re-read."
+  details: "Dataset stored reads also require every covered task; a cold read marks only a never-built setup and asks for a rebuild when marked; a model group's errors are matched on the version the attempt ran."
