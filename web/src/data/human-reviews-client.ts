@@ -5,7 +5,8 @@ import { ApiRequestError, requestErrorDetail } from "./client";
 const outcomeSchema = z.enum(["favorite", "tie", "none", "skip"]);
 const decisionWireSchema = z.object({
   revision: z.number().int().nonnegative(), outcome: outcomeSchema,
-  selected_candidate_ids: z.array(z.string().uuid()), notes: z.string(), created_at: z.string(),
+  selected_candidate_ids: z.array(z.string().uuid()), notes: z.string(),
+  shown_task_ids: z.array(z.string().uuid()), created_at: z.string(),
 });
 export const humanReviewWireSchema = z.object({
   group_id: z.string().uuid(), task_id: z.string().uuid(), state: z.string(),
@@ -15,6 +16,7 @@ export const humanReviewWireSchema = z.object({
   presentation_id: z.string().uuid().nullable(), revision: z.number().int().nonnegative(),
   revealed: z.boolean(), can_review: z.boolean(),
   candidates: z.array(z.object({ candidate_id: z.string().uuid(), label: z.string(),
+    task_id: z.string().uuid(), version: z.number().int().positive(),
     notices: z.array(z.string()), identity: z.record(z.string(), z.unknown()).nullable() })),
   decision: decisionWireSchema.nullable(),
 });
@@ -29,6 +31,7 @@ const groupWireSchema = z.object({
 });
 const exportWireSchema = z.object({
   version: z.literal(1), reviewer_id: z.string(), collection_id: z.string().uuid(), renderer_policy_version: z.string(),
+  task_org: z.string(), task_name: z.string(),
   task_digest: z.string(), contract_snapshot: z.record(z.string(), z.unknown()),
   contract_digest: z.string(), membership_digest: z.string(),
   coverage: z.array(z.record(z.string(), z.unknown())), presentation: humanReviewWireSchema,
@@ -45,10 +48,11 @@ export function humanReviewFromWire(wire: z.infer<typeof humanReviewWireSchema>)
     presentationId: wire.presentation_id, revision: wire.revision, revealed: wire.revealed,
     canReview: wire.can_review,
     candidates: wire.candidates.map((candidate) => ({ candidateId: candidate.candidate_id,
-      label: candidate.label, notices: candidate.notices, identity: candidate.identity })),
+      label: candidate.label, taskId: candidate.task_id, version: candidate.version,
+      notices: candidate.notices, identity: candidate.identity })),
     decision: wire.decision && { revision: wire.decision.revision, outcome: wire.decision.outcome,
       selectedCandidateIds: wire.decision.selected_candidate_ids, notes: wire.decision.notes,
-      createdAt: wire.decision.created_at },
+      shownTaskIds: wire.decision.shown_task_ids, createdAt: wire.decision.created_at },
   };
 }
 export type HumanReview = ReturnType<typeof humanReviewFromWire>;
@@ -57,7 +61,7 @@ export type HumanReviewExport = z.infer<typeof exportWireSchema>;
 export type HumanReviewDocument = "original" | "revised" | "redline";
 export interface HumanReviewSave {
   presentationId: string; expectedRevision: number; idempotencyKey: string; outcome: HumanReviewOutcome;
-  selectedCandidateIds: string[]; notes: string;
+  selectedCandidateIds: string[]; notes: string; shownTaskIds: string[];
 }
 
 /** Scope personal projections to the signed-in identity; events invalidate the group prefix. */
@@ -110,6 +114,7 @@ export async function saveHumanReview(groupId: string, taskId: string, input: Hu
   const payload = await request(`${taskPath(groupId, taskId)}/decision`, { method: "PUT", body: JSON.stringify({
     presentation_id: input.presentationId, expected_revision: input.expectedRevision, idempotency_key: input.idempotencyKey,
     outcome: input.outcome, selected_candidate_ids: input.selectedCandidateIds, notes: input.notes,
+    shown_task_ids: input.shownTaskIds,
   }) });
   return humanReviewFromWire(humanReviewWireSchema.parse(payload));
 }
