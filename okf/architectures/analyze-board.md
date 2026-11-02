@@ -77,8 +77,9 @@ the build. A benchmark setup is built as the benchmark's current owner, never th
 account that saved it. A public dataset setup is built from community evidence with no
 account, and a personal one as its creator. A setup with no active owner or creator, or
 whose saved tasks are unavailable, keeps no row. The score worker's start runs
-`backfill_model_setups` once, which marks each setup holding a group but no row (saved
-before rows were stored).
+`backfill_model_setups` once, which marks each setup holding a group, never built
+(`computed_at` null, as the migration leaves every setup) and with no row; a setup whose
+build stored nothing is left for a change to mark.
 
 A REST read serves the stored page when the reader may read everything it covers
 (`leaderboard_model_groups.reads_stored_setup`): on a benchmark by Standard's rule

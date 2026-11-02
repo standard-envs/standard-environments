@@ -126,3 +126,10 @@
   status: pass
   method: "Re-read the model setup marking paragraph against analyze_stats.mark_dataset_boards and its three callers (harbor_dataset_publish, campaign_reconcile, the datasets router's group save); other sections not re-read."
   details: "A Standard dataset group save no longer marks the dataset's model setups; only a publish does."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat/model-groups-stored"
+  at: "2026-11-02T05:54:41Z"
+  kind: reread
+  status: pass
+  method: "Re-read the backfill sentence against leaderboard_model_refresh.backfill_model_setups and the migration's upgrade; other sections not re-read."
+  details: "The startup backfill marks only never-built setups; the migration clears computed_at so every setup saved before is one."

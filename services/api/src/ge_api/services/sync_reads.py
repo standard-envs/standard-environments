@@ -287,6 +287,8 @@ async def readable_pages(
     """The stored leaderboard pages the viewer may read: the id of each requested page
     when the viewer sees everything it covers, else nothing."""
     allowed: list[dict[str, str | None]] = []
+    # Review finding (PR 1382, serial reads per page) has no measurement behind it:
+    # Standard's pages take this same loop, and a request names at most eight pages.
     for selection in pages:
         if isinstance(selection, ModelPageSelection):
             ids = await allowed_setup_page_ids(

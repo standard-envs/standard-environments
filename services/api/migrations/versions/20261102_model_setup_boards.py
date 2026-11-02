@@ -142,6 +142,8 @@ def upgrade() -> None:
     # derived, so a model-group read in that window fails until the new release serves.
     op.drop_column("leaderboard_model_settings", "aggregate_page")
     op.drop_column("leaderboard_model_settings", "aggregate_fingerprint")
+    # No setup has a stored row yet, so none is built; the worker's backfill marks it.
+    op.execute("UPDATE leaderboard_model_settings SET computed_at = NULL")
 
 
 def downgrade() -> None:
