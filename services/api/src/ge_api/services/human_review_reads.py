@@ -358,12 +358,19 @@ async def read_group_human_reviews(
         for row in await _inventory_rows(session, scope, unprepared):
             rows[row.family].append(row)
     tasks = []
+    listed: set[TaskFamily] = set()
     for task in group_tasks:
-        collection = newest.get(families[task.task_id])
+        family = families[task.task_id]
+        if task.review_snapshot is not None:
+            # The group's declared versions of a task share one review: list it once.
+            if family in listed:
+                continue
+            listed.add(family)
+        collection = newest.get(family) if task.review_snapshot is not None else None
         if task.review_snapshot is None:
             state, intended, eligible_count = "unsupported", 0, 0
         elif collection is None:
-            task_rows = rows[families[task.task_id]]
+            task_rows = rows[family]
             state, intended, eligible_count = (
                 _waiting_state(task_rows),
                 _intended(task_rows),

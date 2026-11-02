@@ -698,9 +698,9 @@ async def test_a_job_retag_keeps_a_saved_review_reachable(
     )
 
 
-async def _versions(client, session, monkeypatch, bundle_storage, api_app):
-    """Versions 1 and 2 of one review-declared task, each run by its own group: version
-    1 captured the older `group_by` spelling, version 2 leaves the field out."""
+async def _version_pair(session, monkeypatch, bundle_storage, api_app):
+    """Versions 1 and 2 of one review-declared task on one benchmark: version 1
+    captured the older `group_by` spelling, version 2 leaves the field out."""
     _, (first, second), body = await _custom(session, EDITOR, count=2)
     second.name, second.version = first.name, 2
     current = {key: value for key, value in DESCRIPTOR.items() if key != "group_by"}
@@ -708,6 +708,14 @@ async def _versions(client, session, monkeypatch, bundle_storage, api_app):
     second.review_metadata = {"metadata": {"human_review": current}}
     await session.commit()
     _stub_preparation(monkeypatch, bundle_storage, api_app)
+    return first, second, body
+
+
+async def _versions(client, session, monkeypatch, bundle_storage, api_app):
+    """Versions 1 and 2 of one review-declared task, each run by its own group."""
+    first, second, body = await _version_pair(
+        session, monkeypatch, bundle_storage, api_app
+    )
     groups = []
     for task, agent in ((first, "nop"), (second, "oracle")):
         selection = {"mode": "subset", "task_ids": [str(task.task_id)]}
@@ -750,6 +758,33 @@ async def test_every_version_of_a_task_compares_in_one_round(
     )
     [row] = panel.json()["tasks"]
     assert (row["state"], row["eligible_count"]) == ("ready", 2)
+
+
+async def test_one_group_running_two_versions_lists_one_review(
+    client, session, users, monkeypatch, bundle_storage, api_app
+):
+    """A group that launched both versions announces, counts and lists their one
+    review once, and renders it under the newer version."""
+    first, second, body = await _version_pair(
+        session, monkeypatch, bundle_storage, api_app
+    )
+    both = [str(first.task_id), str(second.task_id)]
+    selection = {"mode": "subset", "task_ids": both}
+    group_id, _rows = await _launch(
+        client, session, dict(body, selection=selection), ["oracle"]
+    )
+
+    prepared = await prepare_as_worker(client, group_id, first.task_id, OWNER)
+
+    assert (prepared["state"], prepared["intended_count"]) == ("ready", 2)
+    assert prepared["eligible_count"] == 2
+    collection = await session.scalar(sa.select(HumanReviewCollection))
+    assert collection.task_id == second.task_id
+    panel = await client.get(
+        f"/run-groups/{group_id}/human-review", headers=as_user(OWNER)
+    )
+    assert panel.status_code == 200, panel.text
+    assert [row["intended_count"] for row in panel.json()["tasks"]] == [2]
 
 
 async def test_deleting_a_version_takes_the_rounds_holding_it(

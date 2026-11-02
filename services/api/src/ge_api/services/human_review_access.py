@@ -32,6 +32,7 @@ from ge_api.db.tables.run_groups import (
     RunGroupAttemptSlot,
     RunGroupReviewEvent,
 )
+from ge_api.services import run_visibility
 from ge_api.services.benchmark_access import benchmark_access, private_group
 from ge_api.services.job_deployment import launch_deployment
 from ge_api.services.run_groups import can_see_run_group
@@ -236,9 +237,9 @@ async def _task_family(session: AsyncSession, task_id: UUID) -> TaskFamily:
     return task.org, task.name
 
 
-def task_versions(family: TaskFamily) -> sa.Select[tuple[UUID]]:
-    """Select every version's task id of *family*."""
-    return sa.select(Task.task_id).where(Task.org == family[0], Task.name == family[1])
+def task_versions(family: TaskFamily) -> sa.Select:
+    """Select every version's task id of *family* with the shared version selector."""
+    return run_visibility.task_versions(sa.literal(family[0]), sa.literal(family[1]))
 
 
 async def sample_versions(
@@ -276,8 +277,10 @@ async def _touch_review_events(
     session: AsyncSession, scope: _Scope, family: TaskFamily
 ) -> None:
     """Tell every open panel listing this task that it moved; reads stay the truth."""
+    # Distinct: a group that launched two versions of the task bumps once.
     groups = (
         sa.select(RunGroup.group_id, sa.literal(1))
+        .distinct()
         .join(RunGroupTask, RunGroupTask.group_id == RunGroup.group_id)
         .where(
             _groups_in(scope),
@@ -458,8 +461,9 @@ def _final(row: _InventoryRow) -> bool:
 
 
 def _contract_task(rows: list[_InventoryRow]) -> RunGroupTask:
-    """The newest launch's captured contract; older launches must render under it."""
-    return max(rows, key=lambda row: row.group.created_at).task
+    """The newest launch's captured contract, its newer version's when it ran two;
+    older launches must render under it."""
+    return max(rows, key=lambda row: (row.group.created_at, row.version.version)).task
 
 
 def _newest_revisions(rows: list[_InventoryRow]) -> dict[UUID, str]:
@@ -491,9 +495,11 @@ def _waiting_state(rows: list[_InventoryRow]) -> str:
 
 
 def _intended(rows: list[_InventoryRow]) -> int:
-    """Count every target the scope's groups launched for the task."""
-    groups = {row.group.group_id: row.group.target_count for row in rows}
-    return sum(groups.values())
+    """Count every target the scope's groups launched for each version of the task."""
+    launches = {
+        (row.group.group_id, row.task.task_id): row.group.target_count for row in rows
+    }
+    return sum(launches.values())
 
 
 async def _inventory(

@@ -103,3 +103,10 @@
   status: pass
   method: "Read the task-deletion section against task_deletion.remove_version (the review_prepared_at reset) and the samples' slot FK; the rest of the note was not re-read."
   details: "Deleting a version takes the review rounds holding its runs and marks the task's other declared launches due."
+- note: "okf/runbooks/repository-human-review.md"
+  by: "claude/review-across-versions"
+  at: "2026-11-02T03:03:57Z"
+  kind: reread
+  status: pass
+  method: "Re-read the deletion paragraph (lines 105-125) against task_deletion.remove_version and the human_review_round_gone trigger in migration 20261102_review_across_versions."
+  details: "The 'Deleting the benchmark' paragraph now says a version delete removes every round holding one of its runs, matching the trigger and the earlier paragraph."

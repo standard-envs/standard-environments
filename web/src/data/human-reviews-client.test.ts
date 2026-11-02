@@ -90,6 +90,7 @@ it("accepts a versioned saved export without manufacturing a numeric preference 
   const presentation = { ...wire(), revision: 1, revealed: true, decision: { revision: 1, outcome: "skip",
     selected_candidate_ids: [], notes: "Pause", shown_task_ids: [], created_at: "2026-10-30T12:00:00Z" } };
   const payload = { version: 1, reviewer_id: "reviewer", collection_id: FIRST, renderer_policy_version: "html-revision-passive-v2", machine_measures: [], task_digest: "task",
+    task_org: "writing-article", task_name: "editorial-workflow",
     contract_snapshot: { method: "n_way_preference" }, contract_digest: "contract", membership_digest: "members",
     coverage: [], presentation, revisions: [presentation.decision] };
   const fetch = vi.fn().mockResolvedValue(reply(payload));

@@ -155,6 +155,7 @@ it("keeps exported review JSON alive through the browser download handoff", asyn
   onTestFinished(() => { timers.mockRestore(); });
   vi.mocked(fetchHumanReviewEvidence).mockResolvedValue({
     version: 1, reviewer_id: "reviewer", collection_id: GROUP, renderer_policy_version: "policy", task_digest: "digest",
+    task_org: "writing-article", task_name: "editorial-workflow",
     contract_snapshot: {}, contract_digest: "contract", membership_digest: "membership", coverage: [],
     presentation: { group_id: GROUP, task_id: TASK, state: "ready", intended_count: 3, eligible_count: 3,
       unavailable_count: 0, coverage: [], collection_id: GROUP, round_number: 1, presentation_id: GROUP, revision: 1, revealed: true, can_review: true,
