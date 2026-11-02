@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import ast
 import asyncio
-import time
 from pathlib import Path
 
 from ge_worker.workflows import retry
@@ -84,18 +83,19 @@ async def test_a_stop_drains_every_worker_at_once() -> None:
     stop grace compose gives the container instead of waiting on the one before."""
     from ge_worker.main import drain
 
-    started: list[float] = []
+    entered = 0
+    every = asyncio.Event()
 
     class Draining:
-        """A Worker whose drain takes a while."""
+        """A Worker whose drain ends only once every drain has begun."""
 
         async def shutdown(self) -> None:
-            """Record when the drain began, then take 0.2 s."""
-            started.append(time.monotonic())
-            await asyncio.sleep(0.2)
+            """Count this drain in, then wait for the other two to begin."""
+            nonlocal entered
+            entered += 1
+            if entered == 3:
+                every.set()
+            await every.wait()
 
-    begun = time.monotonic()
-    await drain([Draining(), Draining(), Draining()])
-    assert len(started) == 3
-    assert max(started) - min(started) < 0.05
-    assert time.monotonic() - begun < 0.4
+    # One after another, the first drain would wait for the others forever.
+    await asyncio.wait_for(drain([Draining(), Draining(), Draining()]), timeout=5)

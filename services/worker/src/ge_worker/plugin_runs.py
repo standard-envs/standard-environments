@@ -735,7 +735,7 @@ async def build_plugin_run_deps(
     )
 
 
-# Review (a non-refusal error retries until cancelled, analyze-survives-deploy): by
+# Review (a non-refusal error retries until cancelled, PR 1409): by
 # decision; the principal kept staging uncapped as JobWorkflow is. Its example cannot
 # occur: `analyses.skill_overlay_id` has no ON DELETE and no overlay delete path
 # exists, so `SkillOverlayNotFound` never reaches a queued run.
