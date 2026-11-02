@@ -28,7 +28,7 @@ from ge_api.leaderboard_model_schemas import (
 )
 from ge_api.services import analyze_parts
 from ge_api.services import leaderboard_model_groups as groups
-from ge_api.services.analyze_stats import zero_readable_boards
+from ge_api.services.analyze_stats import mark_dataset_boards, zero_readable_boards
 from ge_api.services.custom_benchmarks import set_member_order
 from ge_api.services.leaderboard_model_groups import (
     allowed_setup_page_ids,
@@ -331,6 +331,24 @@ async def test_a_setup_whose_build_stores_no_page_reads_live_and_stays_unmarked(
     await session.refresh(context.row)
     assert not context.row.dirty
     assert await stored_setup(session, context.row) is None
+
+
+async def test_a_standard_group_save_leaves_dataset_model_setups_unmarked(
+    session, users
+):
+    """A Standard group save changes nothing a model setup reads, so its stored page
+    keeps serving; a publish, which can change the members, still marks it."""
+    _, public = await _setup(session, "public")
+    stored = await stored_setup(session, public.row)
+    dataset = public.owner.owner_id
+    await mark_dataset_boards(session, dataset, {uuid4()})
+    await session.refresh(public.row)
+    assert not public.row.dirty
+    assert not await analyze_parts.marks_of(session, [stored.board_id])
+    await mark_dataset_boards(session, dataset)
+    await session.refresh(public.row)
+    assert public.row.dirty
+    assert await analyze_parts.marks_of(session, [stored.board_id])
 
 
 async def test_saving_no_groups_stops_the_old_page_before_its_rebuild(session, users):

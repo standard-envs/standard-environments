@@ -1188,7 +1188,9 @@ async def mark_dataset_boards(
     """A group save or a publish changed what a dataset's groups compare: mark their
     boards stale by definition and ask for the rebuild once the save commits."""
     await _lock_dataset(session, dataset_id)
-    await mark_model_group_settings(session, "dataset", dataset_id, DEFINITION)
+    # A publish can change a model setup's members; a Standard group save cannot.
+    if group_ids is None:
+        await mark_model_group_settings(session, "dataset", dataset_id, DEFINITION)
     publication = await session.get(CanonicalDatasetPublication, dataset_id)
     groups = [] if publication is None else await _dataset_groups(session, dataset_id)
     await _drop_unsaved_dataset_boards(session, dataset_id, groups, publication is None)

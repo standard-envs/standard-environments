@@ -119,3 +119,10 @@
   status: pass
   method: "Re-read the REST read paragraph against leaderboard_model_groups.reads_stored_setup and model_group_page's cold-read branch, and the failure-figure rule against analyze_stats._admitted, _selection and _failed_attempts; other sections not re-read."
   details: "Dataset stored reads also require every covered task; a cold read marks only a never-built setup and asks for a rebuild when marked; a model group's errors are matched on the version the attempt ran."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat/model-groups-stored"
+  at: "2026-11-02T05:34:20Z"
+  kind: reread
+  status: pass
+  method: "Re-read the model setup marking paragraph against analyze_stats.mark_dataset_boards and its three callers (harbor_dataset_publish, campaign_reconcile, the datasets router's group save); other sections not re-read."
+  details: "A Standard dataset group save no longer marks the dataset's model setups; only a publish does."
