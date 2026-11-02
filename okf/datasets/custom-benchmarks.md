@@ -1077,10 +1077,10 @@ Preview reports resulting partitions, contributing runs, task coverage and exclu
 counts before saving. Every lane uses the existing graded-evidence eligibility and
 retry-root deduplication; each partition ranks only balanced complete rounds with
 the existing fractional mean and Harbor pass@k estimator, shared with legacy
-comparisons through `leaderboard_scoring.py`. Explicit groups also show pass@1
-with one or more complete rounds, using Harbor's estimator at k=1: the mean
-solved fraction per selected task (the pass dimension, `reward >= 1` by default). Higher k values keep Harbor's eligibility
-rule plus k equal to the completed rounds, in groups and legacy comparisons alike.
+comparisons through `leaderboard_scoring.py`. Explicit groups and Model groups also show
+pass@1 once a task has an attempt, using Harbor's estimator at k=1 over every kept attempt:
+the mean over tasks of each task's solved fraction (the pass dimension, `reward >= 1` by default). Higher k values keep Harbor's eligibility
+rule plus k equal to the fewest attempts any selected task has, in groups and legacy comparisons alike.
 Public leaderboard, Run scores and
 both private scorers share the unchanged public configuration/judge mapper in
 `leaderboard_serialization.py`; shared scoring does not import a dataset mapper.
@@ -1244,7 +1244,8 @@ unfinished row, each covered task's first attempt). Pass@k counts every kept att
 task with Harbor's own estimator and k ladder, as `_compute_pass_at_k_for_trials` does:
 each task's own attempts n and solved c, k from the fewest attempts any selected task has (a
 task with none holds k >= 2 back), plus pass@1 and pass@n. So a one-round row shows pass@1
-only, the mean over tasks of each task's success rate. The table shows no "Next: N/M" marker
+only, the mean over tasks of each task's success rate. The Standard revision page asks for no
+pass@1 (`custom_benchmark_leaderboard.py` calls `leaderboard_row` without it), so it shows k >= 2 only. The table shows no "Next: N/M" marker
 for attempts beyond the complete rounds, and Details shows those attempts with their round
 number only (`next_round_covered_tasks` stays in the API). Incomplete configurations appear
 unranked. This applies to every execution lane.
@@ -1282,8 +1283,9 @@ totals, and evidence shows each attempt's duration and Details its average. An a
 beyond a row's complete rounds (in an unfinished row, beyond each task's first attempt) still
 shows its stored duration in evidence but adds to no total, in a ranked row and in Standard's
 `In progress · unranked` rows alike (`order_page` times both).
-A row with no complete round shows `—` for per-round tokens, completion time and cost, on
-every lane, in place of `Not recorded`, which stays for usage a completed round did not record.
+A row with no complete round but a finished attempt shows its per-round tokens, completion time
+and cost so far, in the lighter font; one with no finished attempt shows `—` for them, on every
+lane, in place of `Not recorded`, which stays for usage a completed round did not record.
 Its title names how many selected tasks have no counted attempt (`task_count - covered_tasks`):
 a run can finish with one task's attempts excluded, for example ungraded, so no round completes.
 These accounting rules apply to every private execution lane and do not change ranking.
@@ -1293,7 +1295,7 @@ means equal to twelve decimal places share a rank. The UI shows twelve decimals
 when four-decimal labels on a page would conceal distinct ranks; every mean also
 exposes twelve decimals in its title. Pass@k is secondary: the solved flag (the pass dimension at 1, `reward >= 1` by default) supplies a
 separate binary indicator to Harbor's pass@k estimator and supported k selection,
-plus k equal to the completed rounds (Harbor's ladder skips values such as 3).
+plus k equal to the fewest attempts any selected task has (Harbor's ladder skips values such as 3).
 No fractional reward is overwritten and no pass/fail task status is introduced.
 Unavailable k values remain absent. Rows expose configuration details and per-task
 round grades linked to their trials and groups. The API paginates ranked rows and

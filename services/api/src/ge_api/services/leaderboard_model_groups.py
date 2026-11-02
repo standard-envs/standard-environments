@@ -550,6 +550,9 @@ def _model_rows(
                 else next(iter(versions)),
                 "agent_options": {},
             }
+            # Review (a no-attempt group is not `unfinished`): rule 5 lightens the
+            # figures so far, and this row has none, only dashes; the principal's rule
+            # names rows with at least one finished attempt (plan 2026-11-02, Q2).
             row = LeaderboardModelRow(
                 configuration_id=identity,
                 configuration=public_configuration(placeholder_config, []),
@@ -665,6 +668,9 @@ async def model_group_page(
     )
     ranked = rank_rows(aggregated)
     incomplete = [row for row in aggregated if not row.completed_rounds]
+    # Review (unfinished rows interleave under a column sort): by design. Rule 6, which
+    # the principal confirmed, keeps them after ranked rows in rank order while a column
+    # sort places them by their value.
     page = await order_page(
         session,
         ranked + incomplete,

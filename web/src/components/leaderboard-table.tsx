@@ -115,6 +115,8 @@ export function LeaderboardTable({ rows, benchmarkId, ownerKind = "custom", mode
 }) {
   const displayedRanks = new Map<string, Set<number | null>>();
   for (const row of rows) {
+    // Only ranked rows can tie: an unfinished row's mean so far holds no rank to tell apart.
+    if (row.rank === null) continue;
     const label = row.mean_score?.toFixed(4) ?? "";
     const ranks = displayedRanks.get(label) ?? new Set<number | null>();
     ranks.add(row.rank);

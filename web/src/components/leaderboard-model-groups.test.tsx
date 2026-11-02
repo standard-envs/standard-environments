@@ -225,6 +225,16 @@ it("shows an unfinished group's figures so far in the lighter font, with no rank
   expect(within(line).queryByText(/partial|Unfinished|Next/)).not.toBeInTheDocument();
 });
 
+it("keeps a ranked mean at four digits when an unranked group's mean so far matches it", /** Only ranks share a displayed mean; an unfinished row holds none. */ async () => {
+  modelUrl();
+  const unfinished = row({ model_group_id: SECOND, model_group_name: "So far", rank: null, completed_rounds: 0, covered_tasks: 1, pass_at_k: {}, unfinished: true });
+  mount(/** Return one ranked group and one unfinished group with the same mean. */ (url) => url.includes("/settings") ? settings() : page({ items: [row(), unfinished], total: 2, incomplete: [unfinished] }));
+  const table = await screen.findByRole("table", { name: "Ranked configurations" });
+  const mean = /** The Mean score cell of a group's row (after Rank, Group, Model, Harness, Reasoning). */ (name: string) => within(within(table).getByText(name).closest("tr")!).getAllByRole("cell")[5];
+  expect(mean("Reliable model")).toHaveTextContent(/^0\.4200$/);
+  expect(mean("So far")).toHaveTextContent(/^0\.4200$/);
+});
+
 const NO_ROUND_USAGE = { scored_attempts: 0, rounds: 0, per_round: null, retained_metrics: null, input_tokens: null, input_covered_attempts: 0,
   output_tokens: null, output_covered_attempts: 0, cached_input_tokens: null, cached_input_covered_attempts: 0, total_tokens: null, total_tokens_covered_attempts: 0,
   cost_usd: null, cost_covered_attempts: 0, cost_complete_attempts: 0, cost_is_estimated: false, average_agent_seconds: null, agent_duration_covered_attempts: 0,

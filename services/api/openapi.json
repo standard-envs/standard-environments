@@ -3207,6 +3207,12 @@
             "title": "Task Count",
             "type": "integer"
           },
+          "unfinished": {
+            "default": false,
+            "description": "No complete round yet: its mean, pass@1 and usage are so far.",
+            "title": "Unfinished",
+            "type": "boolean"
+          },
           "usage": {
             "$ref": "#/components/schemas/BenchmarkLeaderboardUsage"
           }
@@ -8831,6 +8837,18 @@
             "minimum": 1.0,
             "title": "Round Number",
             "type": "integer"
+          },
+          "score_so_far": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Mean reward over the tasks covered so far.",
+            "title": "Score So Far"
           },
           "task_count": {
             "minimum": 1.0,
@@ -15634,6 +15652,12 @@
           "task_count": {
             "title": "Task Count",
             "type": "integer"
+          },
+          "unfinished": {
+            "default": false,
+            "description": "No complete round yet: its mean, pass@1 and usage are so far.",
+            "title": "Unfinished",
+            "type": "boolean"
           },
           "usage": {
             "$ref": "#/components/schemas/BenchmarkLeaderboardUsage"
