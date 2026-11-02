@@ -276,6 +276,45 @@ def test_immutable_json_snapshots_preserve_order_independent_identity() -> None:
     assert changed is not None and changed.digest() != effective.digest()
 
 
+def test_group_by_defaults_to_task_and_never_separates_two_launches() -> None:
+    """Both spellings compare under one digest; any rendering field still splits."""
+    legacy = resolve_human_review(task(human_review=deepcopy(DESCRIPTOR)))
+    omitted = {key: value for key, value in DESCRIPTOR.items() if key != "group_by"}
+    current = resolve_human_review(task(human_review=omitted))
+    changed = resolve_human_review(
+        task(human_review={**omitted, "completion_values": ["done"]})
+    )
+    assert legacy is not None and current is not None and changed is not None
+    assert current.descriptor.group_by == "task"
+    assert legacy.descriptor.group_by == "task_version"
+    # The stored digest still binds the spelling a launch captured.
+    assert legacy.digest() != current.digest()
+    assert legacy.comparison_digest() == current.comparison_digest()
+    assert changed.comparison_digest() != current.comparison_digest()
+
+
+def test_where_a_version_declared_its_review_never_separates_two_launches() -> None:
+    """The same review declared in the task or taken from the repository, with the
+    role set either way, compares under one digest; the role itself still splits."""
+    repository = resolve_human_review(task(), settings())
+    declared = resolve_human_review(
+        task(
+            human_review=deepcopy(DESCRIPTOR), ge={"machine_result_role": "task_score"}
+        ),
+        settings(),
+    )
+    integrity = resolve_human_review(
+        task(ge={"machine_result_role": "execution_integrity"}), settings()
+    )
+    assert repository is not None and declared is not None and integrity is not None
+    assert (repository.origin, repository.machine_result_role_origin) != (
+        declared.origin,
+        declared.machine_result_role_origin,
+    )
+    assert repository.comparison_digest() == declared.comparison_digest()
+    assert integrity.comparison_digest() != repository.comparison_digest()
+
+
 @pytest.mark.parametrize(
     "changes",
     [

@@ -88,6 +88,7 @@ from ge_api.db.tables.compute_usage import (
     ComputeUsageAmount,
     ComputeUsageAttempt,
     ComputeUsageClose,
+    ComputeUsageMeasurement,
 )
 from ge_api.db.tables.content_scans import ContentScan
 from ge_api.db.tables.credentials import UserCredential
@@ -342,6 +343,7 @@ __all__ = [
     "ComputeUsageAmount",
     "ComputeUsageAttempt",
     "ComputeUsageClose",
+    "ComputeUsageMeasurement",
     "CostAttribution",
     "Dataset",
     "DatasetPrivateApp",

@@ -22,11 +22,11 @@ it("keeps a closed group reader closed when its successful save completes", asyn
     groupId: GROUP, taskId: TASK, state: "ready", intendedCount: 2, eligibleCount: 2,
     unavailableCount: 0, coverage: [], collectionId: GROUP, roundNumber: 1, presentationId: TASK, revision: 0,
     revealed: false, canReview: true,
-    candidates: [{ candidateId: CANDIDATE, label: "A", notices: [], identity: null }], decision: null,
+    candidates: [{ candidateId: CANDIDATE, label: "A", taskId: TASK, version: 1, notices: [], identity: null }], decision: null,
   };
   const saved: HumanReview = { ...opened, revealed: true, revision: 1, decision: {
     revision: 1, outcome: "skip", selectedCandidateIds: [], notes: "Keep the successful save",
-    createdAt: "2026-10-31T15:00:00Z",
+    shownTaskIds: [], createdAt: "2026-10-31T15:00:00Z",
   } };
   let complete!: (review: HumanReview) => void;
   const pending = new Promise<HumanReview>((resolve) => { complete = resolve; });
