@@ -18,7 +18,7 @@
     "astro": "7.3.8",
     "linkedom": "0.18.13",
     "typescript": "6.0.3",
-    "wrangler": "4.149.0"
+    "wrangler": "4.151.2"
   },
   "pnpm": {
     "overrides": {
