@@ -89,6 +89,12 @@ files, edits them on the platform, and runs the edits against the committed prom
 as one linked comparison, then opens a pull request that carries them to the
 repository under the owner's GitHub account. Edits stay on the platform until then.
 
+The tab follows `has_prompts` on the benchmark read, which says a repository keeps the
+benchmark and the caller is its owner or an admin, the callers `load_owned` lets through.
+It does not read the caller's own repository sources, since `/repo-sources` lists only the
+sources they own and an admin would lose the tab on every other account's benchmark. An
+Edit grantee has no tab, because the Prompts routes answer them 404.
+
 Task QA's Apply to Prompts action saves reviewed benchmark skill candidates into
 these same drafts, preserving support files and requiring the frozen full bundle,
 repository mapping, ownership, import and edit revisions to remain unchanged. All

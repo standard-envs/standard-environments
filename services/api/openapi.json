@@ -7298,6 +7298,11 @@
             "title": "Environment Keys",
             "type": "array"
           },
+          "has_prompts": {
+            "default": false,
+            "title": "Has Prompts",
+            "type": "boolean"
+          },
           "name": {
             "title": "Name",
             "type": "string"

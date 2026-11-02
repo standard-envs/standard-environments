@@ -14,7 +14,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.custom_benchmark_limits import CUSTOM_BENCHMARK_MEMBER_LIMIT
-from ge_api.db.tables import CustomBenchmark, CustomBenchmarkTask, Task
+from ge_api.db.tables import CustomBenchmark, CustomBenchmarkTask, RepoBenchmark, Task
 from ge_api.services.benchmark_access import benchmark_access, benchmark_grant
 from ge_api.services.run_admission import run_readiness
 from ge_api.services.run_visibility import (
@@ -61,6 +61,7 @@ class OwnedBenchmark:
     benchmark: CustomBenchmark
     task_count: int
     edit_granted: bool = False
+    kept_by_repository: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -221,6 +222,11 @@ def _live_owned(principal: Principal) -> tuple[sa.ColumnElement[bool], ...]:
     )
 
 
+def _kept_by_repository() -> sa.Exists:
+    """Whether a repository keeps the selected benchmark, whoever owns that source."""
+    return sa.exists().where(RepoBenchmark.benchmark_id == CustomBenchmark.benchmark_id)
+
+
 async def list_owned(
     session: AsyncSession,
     principal: Principal,
@@ -245,6 +251,7 @@ async def list_owned(
             CustomBenchmark,
             _task_count(principal),
             benchmark_access(principal, edit=True),
+            _kept_by_repository(),
         )
         .where(*live)
         .order_by(CustomBenchmark.updated_at.desc(), CustomBenchmark.name.asc())
@@ -256,8 +263,8 @@ async def list_owned(
     )
     return (
         [
-            OwnedBenchmark(benchmark, count or 0, edit_granted)
-            for benchmark, count, edit_granted in rows.all()
+            OwnedBenchmark(benchmark, count or 0, edit_granted, kept)
+            for benchmark, count, edit_granted, kept in rows.all()
         ],
         total or 0,
     )
@@ -322,17 +329,22 @@ async def find_exact(
     # Per candidate: an index probe per asked version, and a scan that stops at the
     # first member outside them, so no benchmark's whole membership is ever read.
     held = sa.select(sa.func.count()).where(member, pair.in_(wanted)).scalar_subquery()
-    benchmark = await session.scalar(
-        sa.select(CustomBenchmark)
-        .where(
-            CustomBenchmark.benchmark_id.in_(newest),
-            ~sa.exists().where(member, pair.not_in(wanted)),
-            held == len(wanted),
+    found = (
+        await session.execute(
+            sa.select(CustomBenchmark, _kept_by_repository())
+            .where(
+                CustomBenchmark.benchmark_id.in_(newest),
+                ~sa.exists().where(member, pair.not_in(wanted)),
+                held == len(wanted),
+            )
+            .order_by(CustomBenchmark.updated_at.desc(), CustomBenchmark.benchmark_id)
+            .limit(1)
         )
-        .order_by(CustomBenchmark.updated_at.desc(), CustomBenchmark.benchmark_id)
-        .limit(1)
-    )
-    return None if benchmark is None else OwnedBenchmark(benchmark, len(wanted))
+    ).first()
+    if found is None:
+        return None
+    benchmark, kept = found
+    return OwnedBenchmark(benchmark, len(wanted), kept_by_repository=kept)
 
 
 async def owned_detail(
@@ -340,14 +352,16 @@ async def owned_detail(
 ) -> OwnedBenchmark:
     """The caller's benchmark with its member count."""
     benchmark = await load_owned(session, principal, benchmark_id, edit=False)
-    count, edit_granted = (
+    count, edit_granted, kept = (
         await session.execute(
             sa.select(
-                _task_count(principal), benchmark_access(principal, edit=True)
+                _task_count(principal),
+                benchmark_access(principal, edit=True),
+                _kept_by_repository(),
             ).where(CustomBenchmark.benchmark_id == benchmark_id)
         )
     ).one()
-    return OwnedBenchmark(benchmark, count or 0, edit_granted)
+    return OwnedBenchmark(benchmark, count or 0, edit_granted, kept)
 
 
 async def update_custom_benchmark(

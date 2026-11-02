@@ -92,6 +92,7 @@ export const benchmarkWireSchema = z.object({
   owner_id: z.string(),
   can_edit: z.boolean().optional(),
   can_share: z.boolean().optional(),
+  has_prompts: z.boolean().optional(),
   name: z.string(),
   description: z.string(),
   visibility: z.enum(["private", "public"]),
@@ -120,6 +121,8 @@ export interface CustomBenchmark extends CustomBenchmarkFields {
   readonly ownerId: string;
   readonly canEdit?: boolean;
   readonly canShare?: boolean;
+  /** A repository keeps this benchmark and the caller may open its Prompts. */
+  readonly hasPrompts?: boolean;
   readonly visibility: "private" | "public";
   readonly taxonomyVersion: string;
   readonly taskCount: number;
@@ -135,6 +138,7 @@ export function benchmarkFromWire(wire: z.infer<typeof benchmarkWireSchema>): Cu
     ownerId: wire.owner_id,
     canEdit: wire.can_edit,
     canShare: wire.can_share,
+    hasPrompts: wire.has_prompts,
     name: wire.name,
     description: wire.description,
     visibility: wire.visibility,

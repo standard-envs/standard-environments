@@ -78,6 +78,7 @@ from ge_api.services.custom_benchmarks import (
     CustomBenchmarkConflict,
     CustomBenchmarkInvalid,
     CustomBenchmarkNotFound,
+    OwnedBenchmark,
     append_owned_tasks,
     archive_custom_benchmark,
     create_custom_benchmark,
@@ -178,12 +179,7 @@ async def list_custom_benchmarks(
         session, principal, limit=limit, offset=offset, shared=shared
     )
     return Page(
-        items=[
-            benchmark_read(
-                row.benchmark, row.task_count, principal, edit_granted=row.edit_granted
-            )
-            for row in rows
-        ],
+        items=[benchmark_read(row, principal) for row in rows],
         total=total,
         limit=limit,
         offset=offset,
@@ -225,7 +221,7 @@ async def create_benchmark(
     except (CustomBenchmarkInvalid, CustomBenchmarkConflict) as exc:
         raise http_error(exc) from exc
     await session.commit()
-    return benchmark_read(benchmark, len(body.tasks), principal)
+    return benchmark_read(OwnedBenchmark(benchmark, len(body.tasks)), principal)
 
 
 @router.get(
@@ -242,9 +238,7 @@ async def read_benchmark(
         row = await owned_detail(session, principal, benchmark_id)
     except CustomBenchmarkNotFound as exc:
         raise http_error(exc) from exc
-    return benchmark_read(
-        row.benchmark, row.task_count, principal, edit_granted=row.edit_granted
-    )
+    return benchmark_read(row, principal)
 
 
 @router.patch(
@@ -272,9 +266,7 @@ async def update_benchmark(
     ) as exc:
         raise http_error(exc) from exc
     await session.commit()
-    return benchmark_read(
-        row.benchmark, row.task_count, principal, edit_granted=row.edit_granted
-    )
+    return benchmark_read(row, principal)
 
 
 @router.post(
@@ -293,9 +285,7 @@ async def archive_benchmark(
     except (CustomBenchmarkNotFound, CustomBenchmarkConflict) as exc:
         raise http_error(exc) from exc
     await session.commit()
-    return benchmark_read(
-        row.benchmark, row.task_count, principal, edit_granted=row.edit_granted
-    )
+    return benchmark_read(row, principal)
 
 
 class BenchmarkDeletionPreviewRead(BaseModel):
@@ -475,9 +465,7 @@ async def order_benchmark_tasks(
     ) as exc:
         raise http_error(exc) from exc
     await session.commit()
-    return benchmark_read(
-        row.benchmark, row.task_count, principal, edit_granted=row.edit_granted
-    )
+    return benchmark_read(row, principal)
 
 
 class AppendOwnedTasks(BaseModel):
@@ -510,11 +498,7 @@ async def match_benchmark(
     except CustomBenchmarkInvalid as exc:
         raise http_error(exc) from exc
     return MatchedBenchmarkRead(
-        benchmark=None
-        if row is None
-        else benchmark_read(
-            row.benchmark, row.task_count, principal, edit_granted=row.edit_granted
-        )
+        benchmark=None if row is None else benchmark_read(row, principal)
     )
 
 
@@ -544,9 +528,7 @@ async def append_benchmark_tasks(
         CustomBenchmarkConflict,
     ) as exc:
         raise http_error(exc) from exc
-    return benchmark_read(
-        row.benchmark, row.task_count, principal, edit_granted=row.edit_granted
-    )
+    return benchmark_read(row, principal)
 
 
 def leaderboard_response(page: BaseModel) -> Response:

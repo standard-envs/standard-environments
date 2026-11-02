@@ -270,7 +270,7 @@ export function RepoBenchmarkPanel({
 }
 
 /** The repository and eval set that keep *benchmarkId*, if any. */
-export function repoSetOf(
+function repoSetOf(
   sources: readonly RepoSource[] | undefined,
   benchmarkId: string,
 ): { source: RepoSource; link: RepoSetBenchmark } | undefined {

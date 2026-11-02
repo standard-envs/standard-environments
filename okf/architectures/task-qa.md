@@ -1125,7 +1125,8 @@ baseline check; an already-linked queued induction reuses its immutable executio
 even if the activation pointer subsequently changes.
 The evaluation picker fetches 100 tasks per page and retains at most 200 selections
 across pages. The picker offers private benchmarks only; a benchmark-overlay revision is restricted
-to its target benchmark, while plugin revisions can select another private benchmark.
+to its target benchmark, which the picker reads by id because an admin's own benchmark list omits
+another account's, while plugin revisions can select another of the caller's private benchmarks.
 For plugin skills its private benchmark may differ from the conversation's benchmark, so analyst
 skills can run on separately authored analysis eval tasks. The evaluator is not
 rewritten by refinement. Harbor empties each injected skill folder before copying
