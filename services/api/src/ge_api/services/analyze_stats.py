@@ -47,6 +47,7 @@ from ge_api.schemas import (
     LeaderboardComparisonGroup,
 )
 from ge_api.services import analyze_queries as q
+from ge_api.services.analyze_new_trials import new_trials
 from ge_api.services.analyze_parts import (
     BOARD_PART,
     DATA,
@@ -1871,6 +1872,20 @@ async def read_group_status(
     )
 
 
+async def read_group_new_trials(
+    session: AsyncSession,
+    principal: Principal,
+    benchmark: CustomBenchmark,
+    group_id: UUID,
+    partition_id: str | None,
+) -> dict[str, list[UUID]]:
+    """One group partition's new trials under the board read's rule."""
+    stored, _, _, pending = await _checked_group(
+        session, principal, benchmark, group_id, partition_id
+    )
+    return await _built_new_trials(session, principal, stored, pending)
+
+
 async def _partition_rows(
     session: AsyncSession,
     table: Any,
@@ -1986,6 +2001,20 @@ async def read_dataset_status(
     )
 
 
+async def read_dataset_new_trials(
+    session: AsyncSession,
+    principal: Principal,
+    dataset_id: UUID,
+    group_id: UUID,
+    partition_id: str | None,
+) -> dict[str, list[UUID]]:
+    """One dataset group's new trials under the board read's rule."""
+    stored, _, _, pending = await _checked_dataset(
+        session, principal, dataset_id, group_id, partition_id
+    )
+    return await _built_new_trials(session, principal, stored, pending)
+
+
 async def _replication(
     session: AsyncSession, principal: Principal, status: dict[str, Any]
 ) -> dict[str, Any]:
@@ -2035,6 +2064,23 @@ async def _checked_dataset(
     return stored, judge, compared, pending
 
 
+async def _building(session: AsyncSession, stored: StoredBoard, pending: bool) -> bool:
+    """Whether the page waits for parts: a placeholder holds only its mark, and a
+    pending partition's row is another partition's board."""
+    return pending or stored.board_id not in await built_boards(
+        session, [stored.board_id]
+    )
+
+
+async def _built_new_trials(
+    session: AsyncSession, principal: Principal, stored: StoredBoard, pending: bool
+) -> dict[str, list[UUID]]:
+    """The new trials of a built board, refused as the board read refuses otherwise."""
+    if await _building(session, stored, pending):
+        raise AnalyzeStatsUnavailable("this board is being built")
+    return await new_trials(session, principal, stored)
+
+
 async def _status(
     session: AsyncSession,
     principal: Principal,
@@ -2064,10 +2110,7 @@ async def _status(
         "computed_at": stored.computed_at.isoformat(),
         "scores_updating": updating or marked,
         "scores_stale": stale,
-        # A placeholder holds only its mark, and a pending partition is not this board:
-        # either way the page waits for the parts it will get.
-        "building": pending
-        or stored.board_id not in await built_boards(session, boards),
+        "building": await _building(session, stored, pending),
         # Per viewer, so the count reveals no grade from a job this viewer cannot read.
         "regrades": await _regrades(session, principal, stored.trial_ids),
     }

@@ -441,6 +441,35 @@ waiting. A later read that is refused (401, 403 or 404, as when the viewer signe
 lost access) replaces the board drawn with the refusal; any other
 failed read keeps the board and says the refresh failed.
 
+## New trials
+
+`GET .../analyze/new-trials` (custom benchmark or dataset, same parameters and read rule as
+the status) lists the board's trials that no ready report this reader may read has read,
+by `analysis_attempts.trial_id`, whatever the report's target. `launch_job_ids` and
+`launch_trial_ids` name those in runs the reader submitted, or in any run an admin may
+read. `resolve_target` lets a launch name exactly those runs, and a public board's reader
+learns no other person's job id. It takes 15 to 34 ms on the largest board, 773 trials
+(production, read-only, 2026-11-01). The read stands apart from the status, which refires on
+every rewritten part. A filed analysis marks no board, since nothing stored changes. A board
+still building refuses this read as the board read does, because a pending partition's row
+is another partition's board.
+
+The Worth analyzing card (`worth-analyzing.tsx`) shows over the lineup while a trial is new,
+and stores nothing. A run group's tasks furthest under the field median come from `cells`
+and `task_field`, its failures from `outcomes`, and its open issues from the reader's own
+issue read, because a stored board reaches people a private report does not. Analyze what is
+new posts a `jobs` analysis of those trials through `AnalyzeButton`, then shows a link to that
+analysis until the count is next read, because `_active_launch` stops returning a run once its
+report files. It does not use `AnalyzeControl`, whose list read names every job in a URL capped at
+`MAX_ANALYSIS_JOBS`: RandomBench's board holds 773 new trials in 773 jobs (2026-11-01). A launch
+itself has no cap. The count is read again when the window regains focus, since a filed report
+changes no board and nothing polls.
+
+Rules this sets for users, custom benchmarks and public datasets alike: a trial counts as new
+until a report this reader may read has read it, so two readers of one board can see
+different counts. A reader who is not an admin and submitted none of the new trials sees the
+count and no button.
+
 ## Marks and the lazy rebuild
 
 A mark is a reserved part, `["stale"]`, of the board's own `analyze_board_parts` rows. Its

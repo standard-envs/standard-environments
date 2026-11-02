@@ -23,6 +23,7 @@ import { analyzeReportKey } from "@/lib/comparison-query-keys";
 import { ComparisonScope, useLeaderboardComparison } from "@/components/leaderboard-group-bar";
 import type { BenchmarkLeaderboardPage } from "@/data/custom-benchmark-leaderboard";
 import { configurationName, type MetricsReport } from "@/data/observability";
+import { WorthAnalyzing } from "@/components/analyze-board/worth-analyzing";
 import { AnalyzeIssues } from "@/components/analyze-issues";
 import { ComparisonVerdicts } from "@/components/measured-verdicts";
 import { useIdentity } from "@/lib/identity";
@@ -731,7 +732,8 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
         group over one 50-row page, and production's largest holds 20 run groups (2026-10-26). */}
     {boardWorkspace && boardSource ? <AnalyzeBoard source={boardSource} revision={custom ? group.changedAt : undefined} scores={custom ? group.query.data : undefined} userId={identity.userId ?? ""}
       selected={custom ? selected : lineup} select={custom ? select : selectLineup} limit={BOARD_LINEUP}
-      actions={(runGroups, computedAt) => <ExportControl lineup={runGroups} userId={identity.userId} computedAt={computedAt} />} /> : null}
+      actions={(runGroups, computedAt) => <ExportControl lineup={runGroups} userId={identity.userId} computedAt={computedAt} />}
+      attention={(model, computedAt) => <WorthAnalyzing model={model} board={boardSource} source={source} computedAt={computedAt} userId={identity.userId ?? ""} />} /> : null}
     {workspace === "analysis" ? <AnalyzeIssues source={source} reports={reports.map((found) => `${found.data?.newest?.analysisId}:${found.data?.newest?.status}`).join()} /> : null}
     {workspace === "analysis" ? <div ref={viewedReport} className={`scroll-mt-24 ${viewedId ? "min-h-screen" : ""}`}><AnalysisWorkspace chosen={chosen} reports={reports} hasPrompts={hasPrompts} openRecommendations={openRecommendations} pick={pick} listsOpen={listsOpen} setListOpen={(id, open) => setListsOpen((prev) => { const next = new Set(prev); if (open) next.add(id); else next.delete(id); return next; })} onDeleted={dismissDeletedAnalyses} /></div> : null}
   </section>;
