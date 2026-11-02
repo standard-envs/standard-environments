@@ -60,3 +60,17 @@
   status: pass
   method: "Re-read the By task legend and order sentences against board-charts.ts linesByTask (the one-run-group order branch, unchanged since #1175 on main, and the field-then-own-median order). Docstring and note text only; 126 web tests pass. The rest of the note was not re-read."
   details: "A one-run-group By task runs by that run group's own values, its unmeasured tasks last; the end-label reason reads in the present."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix-analyze-chart-audit"
+  at: "2026-11-02T01:03:21Z"
+  kind: reread
+  status: pass
+  method: "Re-read the number-format sentence against board-model.ts fmt (fraction branch, now under 0.001); the 41 stored cell means between 0.0005 and 0.001 come from r8_probe.py (read-only production). 133 web tests pass. The rest of the note was not re-read."
+  details: "A fraction under 0.001 keeps one significant digit, so 0.0005 no longer prints as 0.001."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix-analyze-chart-audit"
+  at: "2026-11-02T01:11:10Z"
+  kind: reread
+  status: pass
+  method: "Re-read the By task legend sentence against echart.tsx (legendselectchanged now resolves the clicked entry's series id) and board-charts.ts legends (By task lines carry run-group ids; stacked parts and the judge dumbbell carry none). 134 web tests pass. The rest of the note was not re-read."
+  details: "A legend entry picks a run group only through its line's series id; a part's entry toggles whatever its name."

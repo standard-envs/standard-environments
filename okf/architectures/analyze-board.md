@@ -530,8 +530,8 @@ zero: its bar shares out the parts it has, its hover reads "not recorded", and a
 chart names it (on RandomBench, environment setup for three run groups). A part measured on fewer
 tasks than the run group's other parts is a different sample, and the note names it with both
 counts (seven stored run groups time environment setup on 2 to 7 tasks and the rest on 23 to 256). A fraction under 0.01 keeps
-a third decimal and one under 0.0005 a significant digit, so a stored edit share of 0.0002 does not
-print as 0.000.
+a third decimal and one under 0.001 a significant digit, so a stored edit share of 0.0002 does not
+print as 0.000, nor one of 0.0005 as 0.001.
 A run group is named by its model and effort. Where two share that name, each gains the
 next part that tells them apart: harness, provider, harness version, full model name,
 then its key. A part every same-named run group shares is skipped, so
@@ -580,7 +580,8 @@ only one level gets a row naming what the other needs. Each "By task"
 line is named in a legend on the right with its run group, its stored median and, only where it
 measured fewer of its tasks than it ran, a count such as "3/5 measured"; an end label at a line's
 last task would sit mid-plot for a run group that ran only some, and collide. Clicking a legend
-name picks that run group, as clicking its line does, instead of hiding the line. Tasks run by
+name picks that run group, as clicking its line does, instead of hiding the line; the pick follows
+the line's series id, so a part's entry toggles it whatever its name. Tasks run by
 their field median, and one without a field median by the median of the lineup's own values; a
 lineup of one run group runs by that run group's own values instead, the tasks it did not
 measure last. A task neither the field nor the lineup measured is left off. Output speed is

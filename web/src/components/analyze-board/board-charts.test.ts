@@ -727,6 +727,11 @@ it("prints a rate under 0.01 with a third decimal, so it does not read as zero",
   expect([0.0002175, 0.00005038, -0.0003].map((x) => fmt("fraction", x))).toEqual(["0.0002", "0.00005", "-0.0003"]);
 });
 
+it("prints a fraction under 0.001 with one significant digit, not rounded up to 0.001", () => {
+  // 41 stored cell means lie between 0.0005 and 0.001, such as edit shares of 0.000504 and 0.000844 (production, 2026-11-02).
+  expect([0.0005037783375314861, 0.0008438818565400843, 0.0005].map((x) => fmt("fraction", x))).toEqual(["0.0005", "0.0008", "0.0005"]);
+});
+
 it("counts the run groups that record a failure signal over every run group, complete or not", () => {
   const v = patched({ configurations: stored.configurations.map((c) => ({ ...c, complete: false })) });
   expect(CARDS.find((c) => c.id === "r-fail")!.sub(v, "agent_failure", "0.5")).toContain("Recorded for 2 of 2 run groups");
