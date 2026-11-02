@@ -275,7 +275,7 @@ export const CARDS: Card[] = [
     sub: (v) => `${overSet(v)}How well each task agrees with the rest at ranking run groups. Amber: saturated. Orange: below 0.2.`,
     why: ["Sorted bar.", "The weakest tasks sit at the top, where they are easy to act on."], build: (v) => taskQuality(v) },
   { sector: "tasks", id: "k-diff", info: "difficulty", title: "Difficulty against discrimination",
-    sub: (v) => `${overSet(v)}Rasch difficulty of each task against its discrimination.`, why: ["Scatter.", "Good tasks sit in the upper middle; the corners need fixing."], build: (v) => taskDifficulty(v) },
+    sub: (v) => `${overSet(v)}Each task's discrimination across them against its Rasch difficulty, fit on every run group.`, why: ["Scatter.", "Good tasks sit in the upper middle; the corners need fixing."], build: (v) => taskDifficulty(v) },
   { sector: "tasks", id: "k-corr", wide: true, info: "task_corr", title: "Task correlation",
     sub: (v) => `${overSet(v)}Correlation of task scores across these run groups. Pairs at 0.9 or above behave like duplicates.`,
     why: ["Correlation heatmap.", "Duplicate tasks count the same signal twice."], build: (v) => taskCorr(v) },

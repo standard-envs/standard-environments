@@ -838,7 +838,8 @@ it("names the compared set in the significance captions, and takes the complete 
   const v = patched({ ...d, configurations: d.configurations.map((c) => ({ ...c, complete: false })), compared: { configs: ["c0", "c1", "c2"], tasks: 2 } });
   expect(v.m.compared).toEqual(["c0", "c1", "c2"]);
   expect(CARDS.find((c) => c.id === "s-omnibus")!.sub(v, "", "0.5")).toMatch(/^Over 3 run groups on 2 shared tasks, those covering the most tasks, as fewer than three ran every task\./);
-  expect(CARDS.find((c) => c.id === "k-diff")!.sub(v, "", "0.5")).toMatch(/^Over 3 run groups on 2 shared tasks/);
+  // Discrimination reads the compared set; the Rasch difficulty it is drawn against is fit on every run group.
+  expect(CARDS.find((c) => c.id === "k-diff")!.sub(v, "", "0.5")).toMatch(/^Over 3 run groups on 2 shared tasks[\s\S]*discrimination across them against its Rasch difficulty, fit on every run group\./);
   expect(patched({}).m.compared).toEqual(patched({}).m.complete);
 });
 
