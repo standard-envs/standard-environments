@@ -10,9 +10,12 @@ from pathlib import Path
 
 import pytest
 import ra_common
+import ra_metrics
 import ra_report
 from ra_test_support import TASK_PASSED_ONCE, block_for, write_analysis
 from test_habits import AGENT_CHANGE, _finish, _ids, _reports, _with_habit
+
+from ge_core.harbor.verifier_details import VERIFIER_DETAIL_FORMATS
 
 CRITERION = "The review names the off-by-one in pagination.py"
 LEAK = "check pagination.py for an off-by-one"
@@ -86,6 +89,51 @@ def test_a_criterion_with_no_score_still_reaches_the_reader(analyzed, out):
     assert CRITERION in text and "The unscoped ask" in text
 
 
+#: One file per format `ge_core.harbor.verifier_details` converts, as each grader writes it.
+DETAIL_FILES = {
+    "grade_details.json": (
+        {
+            "verifier_results": [
+                {
+                    "verifier_id": "v1",
+                    "status": "ok",
+                    "score": 0,
+                    "verifier_result_values": {"judge_grade": "fail", "grade_rationale": CRITERION},
+                }
+            ],
+            "scoring_results": {"final_score": 0},
+        },
+        CRITERION,
+    ),
+    "assertion_results.json": (
+        [{"type": "file_contains", "passed": False, "excluded": False, "params": {"path": "pagination.py"}}],
+        "file_contains pagination.py",
+    ),
+    "grading_details.json": (
+        {"score": 0.5, "breakdown": {"names_the_off_by_one": 0.5}, "notes": "One bug found."},
+        "names_the_off_by_one",
+    ),
+}
+
+
+@pytest.mark.parametrize("name", DETAIL_FILES)
+def test_every_grader_detail_format_reaches_the_reader(analyzed, out, name):
+    """A grader that writes another detail file has hidden criteria too."""
+    document, words = DETAIL_FILES[name]
+    for execution in analyzed["executions"]:
+        for result in (out / execution["files"]["dir"]).rglob("result.json"):
+            (result.parent / "verifier").mkdir(exist_ok=True)
+            (result.parent / "verifier" / name).write_text(json.dumps(document))
+    _suggested(out, analyzed)
+
+    assert words in Path(_brief(out)).read_text()
+
+
+def test_the_check_has_a_row_for_every_format_the_app_reads():
+    """A new verifier detail format fails here until the check can read it too."""
+    assert {row.filename for row in VERIFIER_DETAIL_FORMATS} == set(ra_metrics.CRITERION_FILES)
+
+
 def test_a_changed_rule_asks_for_a_new_read(suggested, out, monkeypatch):
     """An answer filed before a rule was added or reworded never put that rule to the reader."""
     _answer(out, [{"id": suggested, "rule": None}])
@@ -106,6 +154,9 @@ def test_a_changed_rule_asks_for_a_new_read(suggested, out, monkeypatch):
 
 def test_no_criteria_means_nothing_to_check(analyzed, out):
     """A run with no hidden criteria staged has nothing a suggestion could leak."""
+    for name in ra_metrics.CRITERION_FILES:
+        for path in out.rglob(name):
+            path.unlink()
     _suggested(out, analyzed)
 
     assert _brief(out) is None

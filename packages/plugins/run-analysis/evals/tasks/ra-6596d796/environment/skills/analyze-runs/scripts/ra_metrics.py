@@ -371,6 +371,35 @@ def criterion_texts(details: Any) -> list[str]:
     return found
 
 
+def grade_detail_texts(details: Any) -> list[str]:
+    """Each verifier's rationale: `grade_details.json` holds no criterion wording, which stays
+    in the task's hidden `tests/grading_config.json`, and the judge's reasons are what it has."""
+    rows = objects(mapping(details).get("verifier_results"))
+    texts = [mapping(row.get("verifier_result_values")).get("grade_rationale") for row in rows]
+    return [text for text in texts if isinstance(text, str) and text]
+
+
+def assertion_texts(details: Any) -> list[str]:
+    """Each check's type and what it was given, the words an `assertion_results.json` keeps."""
+    rows = objects(details)
+    return [" ".join(str(v) for v in (row.get("type"), *mapping(row.get("params")).values())) for row in rows]
+
+
+def score_map_texts(details: Any) -> list[str]:
+    """The named scores of a `grading_details.json`, whose keys are what the grader asked."""
+    return list(mapping(mapping(details).get("breakdown")))
+
+
+#: Where each grader detail file keeps its criteria's words; a new format is one row here,
+#: and `ge_core.harbor.verifier_details.VERIFIER_DETAIL_FORMATS` lists what the app reads.
+CRITERION_FILES = {
+    "reward-details.json": criterion_texts,
+    "grade_details.json": grade_detail_texts,
+    "assertion_results.json": assertion_texts,
+    "grading_details.json": score_map_texts,
+}
+
+
 def execution(out: Path, entry: dict[str, Any]) -> dict[str, Any]:
     """Read only this execution's primary artifacts, never duplicate nested traces."""
     folder = out / (entry["files"].get("dir") or "raw/missing")

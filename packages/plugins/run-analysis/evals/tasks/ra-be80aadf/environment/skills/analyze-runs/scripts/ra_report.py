@@ -540,12 +540,10 @@ class Run:
         """Each distinct grading criterion the staged runs recorded, in its own words, read
         from the grader's files because the metrics keep only the scored ones."""
         folders = (self.out / (e["files"].get("dir") or "raw/missing") for e in self.index["executions"])
-        paths = (path for folder in folders for path in sorted(folder.rglob("reward-details.json")))
-        return list(
-            dict.fromkeys(
-                text for path in paths for text in ra_metrics.criterion_texts(ra_metrics.read(path, self.out)[0])
-            )
-        )
+        paths = (path for folder in folders for path in sorted(folder.rglob("*.json")))
+        details = (path for path in paths if path.name in ra_metrics.CRITERION_FILES)
+        rows = (ra_metrics.CRITERION_FILES[path.name](ra_metrics.read(path, self.out)[0]) for path in details)
+        return list(dict.fromkeys(text for row in rows for text in row))
 
     def check_fingerprint(self) -> str:
         """What the suggestion check reads: a changed suggestion, criterion or rule needs a new read."""

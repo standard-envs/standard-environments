@@ -495,8 +495,8 @@ def copied_report_check_sh(b: dict, found: Plugin, log: str, left: str, body: st
     whose *left* field is 0; that JSON is kept as *log* beside the reward."""
     out, py, a = report_dir(b, found), b["agent"]["python"], b["agent"]
     # Review note (security, PR 1125): GE gives every verifier the judge credential, so this runs as root,
-    # out of the analyst's reach; the copy and re-plan run as the analyst with an empty environment,
-    # so no analyst process sees the credential and root never writes into the agent's folders.
+    # out of the analyst's reach; the copy and the check body run as the analyst with an empty
+    # environment, so no analyst process sees the credential and root never writes into the agent's folders.
     copy = f"{a['home']}/.step-check"
     return f"""#!/bin/bash
 # harbor-canary GUID {b["canary"]}
