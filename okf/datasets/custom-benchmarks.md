@@ -601,6 +601,9 @@ again.
 `GET /custom-benchmarks/{id}/analyze?group_id=&partition_id=` returns the stored board
 (`AnalyzeBoardRead`) to the owner and anyone the benchmark is shared with, refusing a
 viewer who cannot read every trial it covers and a group the benchmark no longer saves.
+Since 2026-11-02 the routes also take `settings_id=` for a saved model setup's board, read
+under the setup's leaderboard rule; a read names exactly one of `group_id` and
+`settings_id` (422 otherwise).
 `GET .../analyze/new-trials` (2026-11-01), under the same rule, lists the trials no report
 this viewer may read has read (`analyze-board.md`, "New trials").
 The board's lineup is the URL's `compare` field, which Task QA's handoff reads. Export

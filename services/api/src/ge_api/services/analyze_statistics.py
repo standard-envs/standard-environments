@@ -520,8 +520,8 @@ def judge_agreement(values: Sequence[TrialValue]) -> dict[str, Any]:
 def group_statistics(
     values: Iterable[TrialValue], ids: Sequence[str], complete: Sequence[str]
 ) -> dict[str, Any]:
-    """Every inferential statistic for one group, as rows keyed by configuration, pair
-    or task; `complete` names the configurations that ran every task."""
+    """Every inferential statistic for one group, keyed by configuration, pair or task;
+    `complete` names those compared (all tasks on Standard, any attempt on models)."""
     rng = np.random.default_rng(SEED)
     values = list(values)
     by_key = _by_key(values)

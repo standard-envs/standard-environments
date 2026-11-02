@@ -344,8 +344,11 @@ The statistics that need a balanced set (the omnibus test, rank intervals and ti
 quality, and the task and metric fields) compare a cohort. On a Standard board the cohort is
 the complete configurations, and the field queries read every task, as before. On a model
 setup's board it is every model group with attempts, complete or not (2026-11-02), compared
-over the tasks all of them ran: `shared` in `_field`, and the `shared` CTE that
-`TASK_FIELD` and `METRIC_FIELD` apply when the build passes `balanced`. Three groups
+over the tasks all of them ran: `shared` in `_field`, and the `SHARED` CTE that
+`TASK_FIELD` and `METRIC_FIELD` apply when the build passes `balanced`. That CTE takes each
+measure apart: its tasks are those on which every compared group that records the measure
+has it, so reward needs every group's reward, while a task one group only failed keeps its
+failure in the failure field. Three groups
 covering 253, 254 and 255 of 256 tasks are compared over the tasks all three ran; a group
 with no attempts is left out.
 Each configuration carries `compared`, which the web reads as the cohort; a board stored
@@ -442,8 +445,10 @@ Analyze's Metrics tab follows the Leaderboard's grouping (`useGroupingChoice`: t
 `leaderboard_grouping` URL choice, else the saved setup's opening view, and a dataset's
 `leaderboard_models_audience`), reads the setup's settings under the Leaderboard's own
 query key, and under Model groups draws the setup's board with its own lineup
-(`model_lineup`) and no Standard group bar. A setup with no saved group, no stored board
-or one the viewer may not read shows Standard with a note saying why.
+(`model_lineup`) and no Standard group bar. A setup with no saved group, one whose saved
+tasks are unavailable, no stored board or one the viewer may not read shows Standard with
+a note saying why; Refresh under Model groups reads the settings and the setup's board
+again, so a group saved or a board built since replaces the note.
 
 Both reads assemble the document from its parts. `GET .../analyze/status` (custom
 benchmark or dataset, same parameters and the same read rule) returns the board's and
@@ -621,7 +626,9 @@ draws only this board's run groups, matched by row id, since the pairing spans t
 benchmark's groups; each takes its run group's colour. Length bias plots
 reward against each trial's output tokens. Export writes the lineup's run groups from the
 trials the board lists for each (`trial_ids`), read again after a recalculation
-(`computed_at`). On a custom board each execution carries the run and job `trial_runs`
+(`computed_at`). On a model board each row is read under its group (`group:<key>`) and
+its configuration carries the group's name (`model_group`), so two groups of one model
+export as two configurations. On a custom board each execution carries the run and job `trial_runs`
 names; a public export names no run, since the community pool has none. A board export
 records no row filter, since the board applies none. A Ranked card over a measure with no better direction (`neutral`, such as
 tool calls) still sorts largest first, and its subtitle says the

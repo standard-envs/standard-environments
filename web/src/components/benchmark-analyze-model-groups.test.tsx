@@ -1,9 +1,11 @@
-import { BOARD_STATUS, FIRST, groupsResponse, mount } from "./benchmark-analyze.test-support";
+import { BOARD_READ, BOARD_STATUS, FIRST, groupsResponse, mount } from "./benchmark-analyze.test-support";
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { CustomBenchmarkRequestError, fetchCustomBenchmarkJson } from "@/data/custom-benchmarks-client";
-import { fetchAnalyzeBoardStatus } from "@/data/analyze-board";
+import { fetchAnalyzeBoard, fetchAnalyzeBoardStatus } from "@/data/analyze-board";
+import { buildExport } from "@/data/analysis-export";
+import { configurationKey } from "@/data/observability";
 import groupsSummary from "@/data/__fixtures__/code-review-leaderboard-groups-summary.json";
 
 const SETUP = "22222222-2222-4222-8222-222222222222";
@@ -91,4 +93,44 @@ it("writes the grouping it switches to into the URL the Leaderboard reads", asyn
   await user.click(screen.getByRole("button", { name: "Model groups" }));
   expect(new URLSearchParams(window.location.search).get("leaderboard_grouping")).toBe("models");
   await waitFor(() => expect(screen.queryByLabelText("Leaderboard group")).not.toBeInTheDocument());
+});
+
+it("shows Standard, saying why, when the setup's saved tasks are unavailable", async () => {
+  window.history.replaceState(null, "", "/?view=analyze");
+  withSetup({ settings: settings({ unavailable: true }) });
+  mount("custom");
+  expect(await screen.findByText("Model group statistics are unavailable here (its saved tasks include unavailable ones); showing Standard groups.")).toBeInTheDocument();
+  expect(await screen.findByLabelText("Leaderboard group")).toBeInTheDocument();
+  expect(statusSources().every((source) => !("settingsId" in source))).toBe(true);
+});
+
+it("reads the model setup again on Refresh after showing Standard for want of a group", async () => {
+  window.history.replaceState(null, "", "/?view=analyze&leaderboard_grouping=models");
+  withSetup({ audience: null, settings: settings({ groups: [] }) });
+  const user = userEvent.setup();
+  mount("custom");
+  expect(await screen.findByText("No model groups are saved for this benchmark yet; showing Standard groups.")).toBeInTheDocument();
+  withSetup({ audience: null });
+  await user.click(screen.getByRole("button", { name: "Refresh" }));
+  await waitFor(() => expect(statusSources()).toContainEqual({ kind: "custom", id: FIRST, settingsId: SETUP }));
+  await waitFor(() => expect(screen.queryByText(/showing Standard groups/)).not.toBeInTheDocument());
+});
+
+it("exports two groups of one model as two configurations", async () => {
+  Object.assign(URL, { createObjectURL: vi.fn(() => "blob:export"), revokeObjectURL: vi.fn() });
+  vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  const [first, other] = BOARD_READ.board.configurations;
+  // Two saved groups of one model share its configuration id and identity; only the names differ.
+  const second = { ...first, key: other.key, name: "Later window", trial_ids: other.trial_ids, trial_runs: other.trial_runs };
+  const board = { ...BOARD_READ, board: { ...BOARD_READ.board, group: { ...BOARD_READ.board.group, kind: "model" }, configurations: [{ ...first, name: "Early window" }, second] } };
+  vi.mocked(fetchAnalyzeBoard).mockImplementation(async () => board as never);
+  onTestFinished(() => { vi.mocked(fetchAnalyzeBoard).mockImplementation(async () => BOARD_READ as never); });
+  window.history.replaceState(null, "", `/?view=analyze&model_lineup=group:${first.key}&model_lineup=group:${other.key}`);
+  withSetup();
+  const user = userEvent.setup();
+  mount("custom");
+  await user.click(await screen.findByRole("button", { name: "Export CSV (2)" }));
+  await waitFor(() => expect(buildExport).toHaveBeenCalled());
+  const [early, later] = vi.mocked(buildExport).mock.calls.at(-1)![0].map((report) => new Set(report.executions.map(configurationKey)));
+  expect([...early].some((key) => later.has(key))).toBe(false);
 });

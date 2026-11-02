@@ -18,3 +18,30 @@
   status: pass
   method: "Re-read the cohort paragraph against analyze_queries TASK_FIELD/METRIC_FIELD (balanced) and _document's params"
   details: "The shared-task filter applies only on model builds (balanced); Standard field queries read every task as before"
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat/model-groups-analyze"
+  at: "2026-11-02T05:39:17Z"
+  kind: reread
+  status: pass
+  method: "Re-read the model-source reading paragraph against benchmark-analyze.tsx (modelFallbackReason, Refresh), the balanced-set paragraph against analyze_queries.SHARED, TASK_FIELD and METRIC_FIELD, and the Export sentence against boardTrials and exportRowId; other sections not re-read."
+  details: "Unavailable setups fall back to Standard and Refresh re-reads the model setup; the balanced set is per measure; a model board exports each group as its own configuration."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat/model-groups-analyze"
+  at: "2026-11-02T05:40:19Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Analyze route paragraph against the router's AnalyzeBoardQuery parameters and analyze_stats._checked_setup; other sections not re-read."
+  details: "Analyze routes take settings_id for a model setup's board, exactly one source per read."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/feat/model-groups-analyze"
+  at: "2026-11-02T05:40:20Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Analyze route paragraph against the router's AnalyzeBoardQuery parameters and analyze_stats._checked_setup; other sections not re-read."
+  details: "Analyze routes take settings_id for a model setup's board, exactly one source per read."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/feat/model-groups-analyze"
+  at: "2026-11-02T05:40:21Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because analyze-board.md changed; searched campaigns.md for analyze-board, SHARED, settings_id and Export and found no sentence these changes affect; not re-read in full."

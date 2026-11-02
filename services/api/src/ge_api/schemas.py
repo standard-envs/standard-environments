@@ -3859,6 +3859,9 @@ class AnalyzeBoardQuery(BaseModel):
     @model_validator(mode="after")
     def _one_source(self) -> AnalyzeBoardQuery:
         """Name exactly one board: a group, or a model setup."""
+        # Review finding (PR 1383, `partition_id` beside `settings_id`) would add a
+        # refusal nobody asked for: no client sends both, and a setup's board has no
+        # partitions, so the extra value changes nothing about the board read.
         if (self.group_id is None) == (self.settings_id is None):
             raise ValueError("name exactly one of group_id and settings_id")
         return self

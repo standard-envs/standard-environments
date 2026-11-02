@@ -9,7 +9,7 @@ import { AnalyzeBoard, boardNotFound, useAnalyzeBoardStatus } from "@/components
 import { GroupingControl, useGroupingChoice } from "@/components/leaderboard-model-groups";
 import { fetchModelGroupSettings, modelGroupKey } from "@/data/leaderboard-model-groups";
 import { useBenchmarkQuery } from "@/lib/benchmark-cache/provider";
-import { analyzeBoardKey, type BoardConfiguration, type BoardSource } from "@/data/analyze-board";
+import { analyzeBoardKey, boardSourceKey, type BoardConfiguration, type BoardSource } from "@/data/analyze-board";
 import { buildExport } from "@/data/analysis-export";
 import { DEFAULT_PASS_LINE, parsePassLine } from "@/data/analysis-stats";
 import { PassLineField } from "./observability-charts";
@@ -334,11 +334,24 @@ function AnalysisWorkspace({ chosen, reports, hasPrompts, openRecommendations, p
   })}</div>;
 }
 
+/** The id Export reads a board row's trials under: its model group on a model board, else its configuration. */
+const exportRowId = (c: BoardConfiguration) => (c.name ? `group:${c.key}` : `row:${c.id}`);
+
+/** Why Metrics shows Standard though Model groups is chosen, or null while the setup's board shows. */
+function modelFallbackReason(settings: { error: Error | null; data?: { groups: unknown[]; unavailable: boolean } }, statusError: Error | null): string | null {
+  const unavailable = (why: string) => `Model group statistics are unavailable here (${why}); showing Standard groups.`;
+  if (settings.error) return unavailable(settings.error.message);
+  if (!settings.data?.groups.length) return "No model groups are saved for this benchmark yet; showing Standard groups.";
+  if (settings.data.unavailable) return unavailable("its saved tasks include unavailable ones");
+  return boardNotFound(statusError) ? unavailable(statusError!.message) : null;
+}
+
 /** A board run group's counted trials as Export reads them, compared under its model row, each
     trial under its run and job on a custom board; *computedAt* re-reads them after a recalculation. */
 function boardTrials(userId: string | null, c: BoardConfiguration, computedAt: string) {
-  const id = `row:${c.id}`, trialIds = [...(c.trial_ids ?? [])].sort();
-  const comparison = { model: c.model, model_provider: c.provider, reasoning_effort: c.effort, harness: c.harness, harness_version: c.harness_version };
+  const id = exportRowId(c), trialIds = [...(c.trial_ids ?? [])].sort();
+  // Two groups of one model share every other field, so a model group's name keeps them apart.
+  const comparison = { model: c.model, model_provider: c.provider, reasoning_effort: c.effort, harness: c.harness, harness_version: c.harness_version, ...(c.name ? { model_group: c.name } : {}) };
   // Review (2026-10-27), no board kind in the key: a custom and a public row alias only with one
   // configuration id, trial set and computed_at, and the production copy's 76 custom and 84 public
   // board rows share no configuration id.
@@ -368,7 +381,7 @@ function ExportControl({ lineup, userId, computedAt }: { lineup: BoardConfigurat
         const report = await client.fetchQuery(query);
         // The revision the dashboard keys this live report by, so both read one trace load.
         const revision = client.getQueryState(query.queryKey)?.dataUpdatedAt;
-        return client.fetchQuery(runTracesQuery(userId, `row:${c.id}`, revision, report));
+        return client.fetchQuery(runTracesQuery(userId, exportRowId(c), revision, report));
       }));
       const now = new Date();
       const bytes = zipStore(buildExport(reports, { exportedAt: now.toISOString(), runIds: ids, filter: "", includeCriterionText: includeText, passLine: parsePassLine(passLine) }), now);
@@ -478,19 +491,17 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
   const grouping = useGroupingChoice({ benchmarkId: source.id, devUserId: identity.userId ?? "", ownerKind });
   const modelMetrics = workspace === "metrics" && grouping.models === true;
   // The Leaderboard's own settings read, under its key, so both views share one answer.
+  const modelSettingsKey = [...modelGroupKey(ownerKind, identity.userId ?? "", source.id, grouping.audience), "settings"];
   const modelSettings = useBenchmarkQuery({
-    queryKey: [...modelGroupKey(ownerKind, identity.userId ?? "", source.id, grouping.audience), "settings"],
+    queryKey: modelSettingsKey,
     queryFn: ({ signal }) => fetchModelGroupSettings(ownerKind, source.id, grouping.audience, signal),
     enabled: modelMetrics,
   });
-  const settingsId = modelSettings.data?.groups.length ? modelSettings.data.settings_id : null;
+  const shownSetup = modelSettings.data?.groups.length && !modelSettings.data.unavailable ? modelSettings.data : null;
+  const settingsId = shownSetup?.settings_id ?? null;
   const modelSource: BoardSource = { kind: ownerKind, id: source.id, settingsId: settingsId ?? "" };
   const modelStatus = useAnalyzeBoardStatus(modelSource, identity.userId ?? "", undefined, undefined, modelMetrics && !!settingsId);
-  // A setup with no saved group, no stored board yet or none this viewer may read shows Standard, saying why.
-  const modelFallback = !modelMetrics || modelSettings.isPending ? null
-    : modelSettings.error ? `Model group statistics are unavailable here (${modelSettings.error.message}); showing Standard groups.`
-    : !settingsId ? "No model groups are saved for this benchmark yet; showing Standard groups."
-    : boardNotFound(modelStatus.error) ? `Model group statistics are unavailable here (${modelStatus.error?.message}); showing Standard groups.` : null;
+  const modelFallback = !modelMetrics || modelSettings.isPending ? null : modelFallbackReason(modelSettings, modelStatus.error);
   const modelBoard = modelMetrics && !!settingsId && !modelFallback;
   const modelDeciding = workspace === "metrics" && (grouping.waiting || (modelMetrics && modelSettings.isPending));
   const runList = useQuery({ queryKey: ["analyze-candidates", identity.userId, source, capabilities.isAdmin], queryFn: ({ signal }) => candidates(source, signal, identity.userId, capabilities.isAdmin), enabled: !custom && workspace === "analysis" });
@@ -727,7 +738,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
       {workspace === "analysis" && !custom ? <><Button disabled={!launchable.length || launch.isPending || !options.data || options.data.refusal !== null} onClick={() => launch.mutate()}>{launch.isPending ? "Launching…" : `Run GE Analyze (${launchable.length})`}</Button>
       <Button disabled={chosen.length < 2 || chosen.length > 20 || reports.some((r) => !r.data?.ready || !r.data?.comparable) || synthesize.isPending || options.data?.refusal !== null} onClick={() => synthesize.mutate()}>Compare GE Analyze reports</Button></> : null}
 
-      <Button variant="ghost" onClick={/** Refresh histories before recomputing report metrics; without a stored row the refetched page moves the board's revision. */ async () => { setRefreshes((n) => n + 1); void list.refetch(); void client.invalidateQueries({ queryKey: ["indexed-observability", identity.userId] }); if (group.live.row || modelBoard) void client.invalidateQueries({ queryKey: analyzeBoardKey(identity.userId ?? "", source.id) }); await client.invalidateQueries({ queryKey: ["analyses", identity.userId] }); void client.invalidateQueries({ queryKey: ["analyze-metrics", identity.userId] }); }}>Refresh</Button>
+      <Button variant="ghost" onClick={/** Refresh histories before recomputing report metrics; without a stored row the refetched page moves the board's revision. */ async () => { setRefreshes((n) => n + 1); void list.refetch(); void client.invalidateQueries({ queryKey: ["indexed-observability", identity.userId] }); if (group.live.row || modelBoard) void client.invalidateQueries({ queryKey: analyzeBoardKey(identity.userId ?? "", source.id) }); else if (modelMetrics) void client.invalidateQueries({ queryKey: [...analyzeBoardKey(identity.userId ?? "", source.id), ...boardSourceKey(modelSource)] }); if (modelMetrics) void client.invalidateQueries({ queryKey: modelSettingsKey }); await client.invalidateQueries({ queryKey: ["analyses", identity.userId] }); void client.invalidateQueries({ queryKey: ["analyze-metrics", identity.userId] }); }}>Refresh</Button>
     </div>
     {comparisonId ? <div className="rounded border border-border-soft p-3">
       <Link className="text-accent underline" href={`/benchmarks/analyses/${comparisonId}`}>Comparison synthesis · {comparison.data?.status ?? "loading"}</Link>

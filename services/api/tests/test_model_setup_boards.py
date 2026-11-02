@@ -271,6 +271,63 @@ async def test_a_dataset_groups_errors_stay_inside_its_version_window(session, u
     assert {r["outcome_class"] for r in board["outcomes"]} == {"scored"}
 
 
+async def test_a_model_board_keeps_a_task_one_group_only_failed_in_its_failure_field(
+    session, users
+):
+    """A task one group only failed stays out of the reward field, which needs every
+    group's reward, and in the failure field, which every attempt records."""
+    rewards = {**THREE, "model-c": (0.9, 0.1, None)}
+    benchmark, tasks, run = await _scored(session, rewards)
+    _, agent = await _trial(
+        session,
+        run,
+        tasks[2],
+        model="model-c",
+        reward=None,
+        finished_at=FINISHED + timedelta(minutes=5),
+    )
+    agent.harbor_payload = {**agent.harbor_payload, ATTEMPT_OUTCOME_KEY: "failed"}
+    await session.flush()
+    await drain_score_queue(session)
+    owner = groups.ModelGroupOwner(
+        benchmark.benchmark_id,
+        Principal(user_id=OWNER, role=Role.CONTRIBUTOR),
+        benchmark,
+    )
+    context = await groups.model_group_context(session, owner)
+    current = await groups.read_model_settings(session, context)
+    context = await groups.write_model_settings(
+        session,
+        context,
+        LeaderboardModelSettingsWrite(
+            version=current.version,
+            task_ids=[t.task_id for t in tasks],
+            groups=[
+                LeaderboardModelGroupDefinition(
+                    group_id=uuid4(),
+                    name=name,
+                    model_name=name,
+                    model_provider="openai",
+                    reasoning_effort="high",
+                    task_version_from=1,
+                    task_version_to=1,
+                    harness_versions={"codex": ["1.0.0"]},
+                )
+                for name in ("model-a", "model-b", "model-c")
+            ],
+        ),
+    )
+    await drain_score_queue(session)
+    stored = await stored_setup(session, context.row)
+    board = await analyze_parts.read_document(session, stored.board_id)
+    failed_only = f"{tasks[2].org}/{tasks[2].name}"
+    by_key = {}
+    for r in board["task_field"]:
+        by_key.setdefault(r["key"], {})[r["task"]] = r["n"]
+    assert failed_only not in by_key["reward"] and len(by_key["reward"]) == 2
+    assert by_key["agent_failure"][failed_only] == 3
+
+
 async def _granted(session, contexts, principal):
     """The names of the setups whose stored board Zero would serve this reader."""
     boards = {
