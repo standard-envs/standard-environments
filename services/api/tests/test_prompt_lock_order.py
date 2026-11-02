@@ -21,13 +21,19 @@ from test_repo_imports_api import repo as repo  # noqa: F401
 from test_task_qa_api import message, runtime
 from test_task_qa_api import qa as qa  # noqa: F401
 
-from ge_api.db.tables import PromptWorkspace, RepoBenchmark, RepoImportTree, RepoSource
+from ge_api.db.tables import (
+    CustomBenchmark,
+    PromptWorkspace,
+    RepoBenchmark,
+    RepoImportTree,
+    RepoSource,
+)
 from ge_api.db.tables.task_qa import TaskQaProposal, TaskQaSession, TaskQaTurn
 from ge_api.prompt_workspace_schemas import PromptPicks
 from ge_api.routers import prompt_workspaces as routes
 from ge_api.services import prompt_workspaces as workspace
 from ge_api.services import skill_refinement_drafts, task_qa_approval, task_qa_proposals
-from ge_api.services.benchmark_sharing import require_share_manager
+from ge_api.services.benchmark_sharing import require_grant_change
 from ge_api.services.task_qa import digest
 from ge_api.testing import as_user
 from ge_core.ports.identity import Principal, Role
@@ -318,8 +324,8 @@ async def test_task_qa_keeps_the_import_tree_it_reads(
 async def test_a_revocation_waits_for_a_shared_prompt_write(
     client, session, users, isolated_engine, repo
 ):
-    """An Edit share holds the benchmark row a revocation locks, so the grant cannot go
-    between a prompt write's final check and its commit."""
+    """A revocation waits on the lock a prompt write holds through commit, so the grant
+    cannot go between the write's final check and its commit."""
     benchmark, _ = await _linked(client, repo)
     await _share(session, benchmark, can_edit=True)
     await session.commit()
@@ -332,4 +338,26 @@ async def test_a_revocation_waits_for_a_shared_prompt_write(
         await workspace._locked_base(writing, grantee, UUID(benchmark))
         await revoking.execute(sa.text("set local lock_timeout = '200ms'"))
         with pytest.raises(DBAPIError, match="lock timeout"):
-            await require_share_manager(revoking, owner, UUID(benchmark))
+            await require_grant_change(revoking, owner, UUID(benchmark))
+
+
+async def test_a_shared_prompt_write_does_not_wait_for_the_benchmark_row(
+    client, session, users, isolated_engine, repo
+):
+    """Deletion locks the benchmark, then cascades to the link a write holds, and import
+    takes the reverse order, so a write that waited for that row would deadlock one."""
+    benchmark, _ = await _linked(client, repo)
+    await _share(session, benchmark, can_edit=True)
+    await session.commit()
+    factory = async_sessionmaker(
+        isolated_engine, expire_on_commit=False, autoflush=False
+    )
+    grantee = Principal(user_id=STRANGER, role=Role.CONTRIBUTOR)
+    async with factory() as deleting, factory() as writing:
+        await deleting.execute(
+            sa.select(CustomBenchmark.benchmark_id)
+            .where(CustomBenchmark.benchmark_id == UUID(benchmark))
+            .with_for_update()
+        )
+        await writing.execute(sa.text("set local lock_timeout = '200ms'"))
+        await workspace._locked_base(writing, grantee, UUID(benchmark))

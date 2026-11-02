@@ -120,3 +120,17 @@
   status: pass
   method: "Re-read the sharing paragraphs of both notes against prompts_from_picks, open_repo, set_picks, _locked_base, lock_benchmark_grant and require_share_manager."
   details: "A share reaches the benchmark's prompts, the owner's picks where they replace ge.toml's, and a Prompts write now holds the granting benchmark row through commit."
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "claude/prompts-for-shared"
+  at: "2026-11-02T19:51:51Z"
+  kind: reread
+  status: pass
+  method: "Re-read the sharing paragraphs of both notes against _locked_base, lock_source, require_grant_change, grant_benchmark, remove_benchmark_share, benchmark_deletion._deletable and replace_owned_tasks. This replaces the previous stamp's lock_benchmark_grant, which was removed before merge."
+  details: "A grant change takes prompt-source shared first, so it waits for a Prompts write, which takes no benchmark row lock of its own."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/prompts-for-shared"
+  at: "2026-11-02T19:51:51Z"
+  kind: reread
+  status: pass
+  method: "Re-read the sharing paragraphs of both notes against _locked_base, lock_source, require_grant_change, grant_benchmark, remove_benchmark_share, benchmark_deletion._deletable and replace_owned_tasks. This replaces the previous stamp's lock_benchmark_grant, which was removed before merge."
+  details: "A grant change takes prompt-source shared first, so it waits for a Prompts write, which takes no benchmark row lock of its own."

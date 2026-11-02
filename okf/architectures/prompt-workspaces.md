@@ -111,9 +111,11 @@ picks where they replace them. `/prompts/tree` and the picks routes read the who
 repository, so they stay with the owner and admins (`load_base(whole_repository=True)`)
 and the page hides **Pick prompts** from a share.
 
-A write through `_locked_base` holds the granting benchmark row through its final check
-and commit (`lock_benchmark_grant`), the same lock authoring writes take. A revocation or
-downgrade locks that row too, so it either waits for the write or lands before the check.
+A write through `_locked_base` holds the `prompt-source` advisory lock through its final
+check and commit, and a grant change takes that lock shared first
+(`require_grant_change`), so a revocation or downgrade either waits for the write or lands
+before the check. The lock is not the benchmark row, as authoring's is, because deletion
+and import completion take that row and the repository link in opposite orders.
 
 Task QA's Apply to Prompts action saves reviewed benchmark skill candidates into
 these same drafts, preserving support files and requiring the frozen full bundle,

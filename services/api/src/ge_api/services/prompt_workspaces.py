@@ -61,7 +61,6 @@ from ge_api.services.authoring import (
     get_draft,
     read_draft_revision_file,
 )
-from ge_api.services.benchmark_access import lock_benchmark_grant
 from ge_api.services.bundle_stream import UploadRefused
 from ge_api.services.prompt_discovery import (
     PromptSourceIdentity,
@@ -677,13 +676,11 @@ async def _locked_base(
     *,
     writable: bool = True,
 ) -> WorkspaceBase:
-    """Authorize, then pin source, import and any granting benchmark before workspace
-    or task mutation; a read (not *writable*) shares the pins with other reads."""
+    """Authorize, then pin source and import before workspace or task mutation; a
+    read (not *writable*) shares the pins with other reads."""
     await load_base(session, principal, benchmark_id, writable=writable)
     await lock_source(session, benchmark_id, shared=not writable)
     await lock_source_import(session, benchmark_id, shared=not writable)
-    if writable:
-        await lock_benchmark_grant(session, benchmark_id, principal)
     return await load_base(
         session, principal, benchmark_id, writable=writable, refresh=True
     )
@@ -1190,6 +1187,8 @@ async def _build_overlay(
     """Store the complete skill tree, retaining caller locks only when requested.
     Ordinary Prompts overlay builds retain their commit-before-stream behavior."""
     # Refinement retains its locks and rolls every overlay back on later refusal.
+    # A revocation may land after this commit, and that is fine: the overlay is the
+    # caller's own copy of what they could read, and a launch rechecks Edit itself.
     if not preserve_transaction:
         await session.commit()
     try:

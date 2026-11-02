@@ -1633,13 +1633,14 @@ async def test_an_archived_benchmark_reads_as_committed_to_an_edit_share(
 
 
 async def test_each_builder_can_launch_the_overlays_they_get(
-    client, session, users, repo
+    client, session, bundle_storage, users, repo
 ) -> None:
     """A launch reads only its caller's overlays, so a builder gets their own copy of
     the committed one the workspace holds for someone else, and neither loses theirs."""
     benchmark_id, _ = await _linked(client, repo)
     await _share(session, benchmark_id, can_edit=True)
-    await _put(client, benchmark_id, ORCHESTRATOR, b"Edited.\n", STRANGER)
+    saved = await _put(client, benchmark_id, ORCHESTRATOR, b"Edited.\n", STRANGER)
+    assert saved.status_code == 200, saved.text
 
     async def launchable(user: str) -> dict:
         """Build as *user* and read both overlays the way a launch does."""
@@ -1658,6 +1659,10 @@ async def test_each_builder_can_launch_the_overlays_they_get(
     assert await _digest(session, grantees["committed_overlay_id"]) == await _digest(
         session, owners["committed_overlay_id"]
     )
+    edited = await _overlay_files(
+        bundle_storage, session, grantees["edited_overlay_id"]
+    )
+    assert edited["review-orchestrator/SKILL.md"] == b"Edited.\n"
     again = await launchable(OWNER)
     assert again["committed_overlay_id"] == owners["committed_overlay_id"]
 

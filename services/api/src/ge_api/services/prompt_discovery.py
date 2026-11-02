@@ -86,9 +86,9 @@ async def load_base(
     # The request reloads liveness after GitHub, even with expire_on_commit=False.
     try:
         # A share reaches the benchmark's prompts, never the rest of the repository.
-        # Picks count as prompts: they replace the manifest's, and only the owner or an
-        # admin can set them, so a share reading one reads what the owner chose to work
-        # on. Review on #1407 called this a leak; the owner and a share list the same.
+        # Picks count: they replace the manifest's and only the owner or an admin sets
+        # them. Existing grants get this with no new consent, by the principal's call
+        # on #1407, and the share dialog says so. Reviews raising either: both decided.
         edit = None if whole_repository else writable
         benchmark = await load_owned(session, principal, benchmark_id, edit=edit)
         if writable:
