@@ -633,6 +633,16 @@ it("draws a count spanning ten times or more on a log axis, and one that does no
   expect(axis("mcp_calls", 0, 66)).toBe("value");
 });
 
+it("draws By task on a log axis where the field's bands span ten times or more, though the lineup's lines do not", () => {
+  // 48 stored run group lines of a count (turns, on fd5d16ae) span under 10x against a field of 10x or more (production, 2026-11-02).
+  const [t0, t1, t2] = modelTasks();
+  /** A turns field row on *task* from *lo* to *hi*. */
+  const row = (task: string, lo: number, hi: number) => ({ key: "turns", task, n: 3, mean: lo, sd: null, lo, q1: lo, median: lo, q3: hi, hi });
+  const v = patched({ cells: [...stored.cells, ...[[t0, 4], [t1, 8], [t2, 12]].map(([t, x]) => taskCell("turns", "c0", t as string, x as number))],
+    task_field: [row(t0, 2, 5), row(t1, 6, 20), row(t2, 9, 40)] });
+  expect((linesByTask({ ...v, lineup: ["c0"] }, "turns").opt.yAxis as { type: string }).type).toBe("log");
+});
+
 it("draws a failure count spanning ten times or more on a log axis, as the other rankings do", () => {
   const card = CARDS.find((c) => c.id === "r-fail")!;
   const v = patched({ configs: [...stored.configs, configRow("tool_errors", "c0", 1), configRow("tool_errors", "c1", 50)] });

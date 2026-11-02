@@ -222,7 +222,9 @@ export function roundTotals(v: View, key: string, scope: string): Built {
 /** Every metric by task: one line per lineup run group over the field's band, tasks by field median or else the
     lineup's own median; a lone run group runs by its own values, its unmeasured tasks last. */
 export function linesByTask(v: View, key: string): Built {
-  const log = logScale(v, key, v.lineup.flatMap((id) => v.m.cells(key, id).map((c) => c.mean))), unit = unitOf(v, key);
+  // The field's bands share the axis, so their span counts as the lines' does.
+  const bands = v.m.d.task_field.filter((r) => r.key === key).flatMap((r) => [r.lo, r.hi]);
+  const log = logScale(v, key, [...v.lineup.flatMap((id) => v.m.cells(key, id).map((c) => c.mean)), ...bands]), unit = unitOf(v, key);
   const tasks = v.m.tasks.filter((t) => v.m.taskField(key, t) || v.m.ids.some((id) => v.m.cell(key, id, t)));
   if (!tasks.length) return { ...empty(v, "No values recorded for this metric", 200), missing: v.lineup };
   if (!v.lineup.length) return empty(v, "Add a run group to see it task by task", 300);

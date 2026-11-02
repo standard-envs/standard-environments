@@ -58,8 +58,8 @@ export function EChart({ built, hub, configOf, labelOf, onPick, label }: {
     // entry toggles as ECharts does, so a part named like a run group never picks one.
     instance.on("legendselectchanged", (p) => {
       const { name } = p as { name: string };
-      const id = ([] as { id?: unknown; name?: unknown }[]).concat((series.current as never) ?? []).find((x) => x.name === name)?.id;
-      const key = typeof id === "string" ? resolve.current(undefined, id, undefined) : null;
+      const same = ([] as { id?: unknown; name?: unknown }[]).concat((series.current as never) ?? []).filter((x) => x.name === name);
+      const key = same.map((x) => (typeof x.id === "string" ? resolve.current(undefined, x.id, undefined) : null)).find(Boolean) ?? null;
       if (!key) return;
       instance.dispatchAction({ type: "legendSelect", name });
       pick.current(key);

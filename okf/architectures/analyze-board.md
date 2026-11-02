@@ -517,6 +517,8 @@ pairs of its 8 run groups have no cost row (computed read-only from its stored c
 Money, tokens and time draw on a log axis; a count does when every drawn value is above 0 and
 the largest is ten or more times the smallest (`logScale`), so RandomBench's turns, 11 to 1,411
 per trial, draw as dots and skills used, 0 to 3, as bars; Failure signals follows the same rule.
+By task counts the field's bands among its drawn values, so a lineup under ten times against a
+wider field still gets the log axis (48 stored run group lines of turns did not).
 Wall time per trial and Length bias's output tokens are log axes too; a trial with no output tokens
 is left off Length bias's axis and counted under the chart. Where the tokens go and Where the time goes draw each part as
 its share of the run group's total, with that total printed at the bar's end, so a

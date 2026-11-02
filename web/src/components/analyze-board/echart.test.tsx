@@ -50,6 +50,15 @@ it("picks a run group named in a legend, as its line and axis names do, and keep
   expect(picked).toEqual(["c0"]);
 });
 
+it("picks the run group whose line shares its legend name with a helper series", () => {
+  const picked: string[] = [];
+  const opt = { series: [{ type: "line", name: "Field median" }, { type: "line", id: "c0", name: "Field median" }] };
+  render(<EChart built={{ h: 100, opt }} hub={new Set()} onPick={(key) => picked.push(key)} label="By task"
+    configOf={(_name, seriesId) => (seriesId === "c0" ? "c0" : null)} labelOf={(key) => `Model ${key}`} />);
+  charts[0].on.legendselectchanged({ name: "Field median", selected: { "Field median": false } });
+  expect(picked).toEqual(["c0"]);
+});
+
 it("toggles a legend part named like a run group, since only a run group's own line picks it", () => {
   const picked: string[] = [];
   const opt = { series: [{ type: "bar", name: "Read" }, { type: "line", id: "c0", name: "Model c0" }] };

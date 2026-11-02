@@ -74,3 +74,10 @@
   status: pass
   method: "Re-read the By task legend sentence against echart.tsx (legendselectchanged now resolves the clicked entry's series id) and board-charts.ts legends (By task lines carry run-group ids; stacked parts and the judge dumbbell carry none). 134 web tests pass. The rest of the note was not re-read."
   details: "A legend entry picks a run group only through its line's series id; a part's entry toggles whatever its name."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix-analyze-chart-audit"
+  at: "2026-11-02T01:23:21Z"
+  kind: reread
+  status: pass
+  method: "Re-read the log-axis paragraph against board-charts.ts linesByTask (bands fed to logScale) and logScale itself; the 48 count is from r10_probe.py (read-only production). 136 web tests pass. The rest of the note was not re-read."
+  details: "By task's log decision counts the field's bands with the lineup's lines."
