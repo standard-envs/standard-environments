@@ -166,3 +166,10 @@
   status: pass
   method: "Read the lowered-limit regrade sentence against _lowered_limits_may_have_failed, GcpBatchRunner._terminal (persists the record with its usage), provider_metadata/_phases_payload, metering._close_job_attempts/record_close (writes a measurement only when usage is present) and measured_grader_peak's veto. The rest of the note was not re-read."
   details: "PR 1374 wording: a recorded kill, timeout or oom_watched false makes the regrade run at the declaration; a missing usage.json records nothing, so its regrade runs lowered again."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/perf-right-size-trial-vms"
+  at: "2026-11-02T00:35:11Z"
+  kind: reread
+  status: pass
+  method: "PR 1374 round 2: read the sizing, lowered-limit and usage sentences against declared_task (unsized per pass), the lowered-limit done branch (record state FAILED before _terminal), _phase_endings and metering._close_job_attempts/payer_for, and UsageSampler.start/_count_oom (docker events --since); test_a_verify_pass_missing_a_dimension_leaves_the_grader_undeclared, the billing assertions in test_a_grade_under_lowered_limits_stands_only_when_seen_unkilled and test_the_oom_watch_replays_kills_from_before_its_stream_opened were red first and pass; --since replay probed on beast (.notes/plans/probes/2026-11-01-right-size/docker-events-since.txt). The rest of the note was not re-read."
+  details: "A pass missing CPUs or memory leaves the grader undeclared; a grader rejected under lowered limits is reported FAILED so its attempt is the platform's; the OOM watch asks docker events --since the sampler's start."

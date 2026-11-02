@@ -8,6 +8,7 @@ import contextlib
 import json
 import logging
 import re
+import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from pathlib import Path
 
@@ -143,9 +144,10 @@ class UsageSampler:
 
     def start(self) -> None:
         """Begin sampling and counting `oom` events in the background."""
+        since = str(int(time.time()))
         self._tasks = [
             asyncio.create_task(self._sample_until_stopped()),
-            asyncio.create_task(self._count_oom()),
+            asyncio.create_task(self._count_oom(since)),
         ]
 
     async def stop(self) -> PhaseUsage:
@@ -219,10 +221,11 @@ class UsageSampler:
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(self._stop.wait(), self._interval)
 
-    async def _count_oom(self) -> None:
-        """Count Docker's `oom` events from trial containers as they arrive."""
+    async def _count_oom(self, since: str) -> None:
+        """Count Docker's `oom` events from trial containers since *since*, so one
+        before the stream opens is replayed (probed on beast, Docker 29.9.2)."""
         args = [
-            self._docker, "events", "--filter", "event=oom",
+            self._docker, "events", "--since", since, "--filter", "event=oom",
             "--filter", f"label={PROJECT_LABEL}", "--format", "{{json .}}",
         ]  # fmt: skip
         try:

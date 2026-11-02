@@ -3491,6 +3491,9 @@ class GcpBatchRunner:
         if typed.phase is BatchPhase.GRADER and _lowered_limits_may_have_failed(
             record.usage, typed.grader_limits
         ):
+            # The lane reports this phase failed, so its attempt closes as the
+            # platform's (the job's reason), never as a completed, user-paid one.
+            typed = _with_record(typed, record.model_copy(update={"state": FAILED}))
             return await self._terminal(
                 typed,
                 RunStatus.FAILED,

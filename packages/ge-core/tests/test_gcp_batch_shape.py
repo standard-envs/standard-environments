@@ -846,6 +846,31 @@ def test_each_phase_declares_what_it_runs():
     assert (steps.grader_cpus, steps.grader_memory_mib) == (4, 8192)
 
 
+#: Two steps whose verifiers each declare one size: CPUs on one, memory on the other.
+SPLIT_PASSES = b"""
+[agent]
+timeout_sec = 1800.0
+[environment]
+cpus = 4
+memory_mb = 8192
+[[steps]]
+name = "cpus-only"
+[steps.verifier.environment]
+cpus = 1
+[[steps]]
+name = "memory-only"
+[steps.verifier.environment]
+memory_mb = 2048
+"""
+
+
+def test_a_verify_pass_missing_a_dimension_leaves_the_grader_undeclared():
+    """Harbor leaves each pass's undeclared size unlimited, so a CPU-only pass and a
+    memory-only pass never add up to a declaration the grader could shrink to."""
+    split = declared_task(SPLIT_PASSES)
+    assert (split.grader_cpus, split.grader_memory_mib) == (0, 0)
+
+
 async def _graded(tmp_path, monkeypatch, toml: bytes):
     """One trial of *toml* through its agent phase to its grader's first request."""
     from ge_core.gcp_batch.handle import GcpBatchHandle
@@ -1039,6 +1064,21 @@ def _limit_env(request) -> dict[str, str]:
     return {k: v for k, v in request.plain_env.items() if k in names}
 
 
+class _Endings:
+    """A launch meter that keeps the phase endings a runner reports."""
+
+    def __init__(self) -> None:
+        """Start with none."""
+        self.endings: list = []
+
+    async def launched(self, _record) -> None:
+        """Launches are not what these tests read."""
+
+    async def ended(self, ending) -> None:
+        """Keep *ending*."""
+        self.endings.append(ending)
+
+
 async def _grade_to_end(h, typed, usage):
     """Finish *typed*'s grader with *usage* (None: no usage.json) and its status."""
     from ge_core.gcp_batch.manifest import BatchPhase, usage_object
@@ -1073,8 +1113,8 @@ async def _grade_to_end(h, typed, usage):
 async def test_a_grade_under_lowered_limits_stands_only_when_seen_unkilled(
     tmp_path, monkeypatch, lowered, usage, kept
 ):
-    """Under limits lowered to a peak, a kill, a verifier timeout, no usage.json or an
-    unwatched OOM stream regrade retryably at the declaration; else a grade stands."""
+    """Under limits lowered to a peak, a kill, verifier timeout, missing usage.json or
+    unwatched OOM stream regrades at the platform's cost; else the grade stands."""
     from ge_core.gcp_batch.manifest import GRADER_PEAK
     from ge_core.gcp_batch.usage import PhaseUsage
     from ge_core.ports.runner import RunStatus
@@ -1084,7 +1124,15 @@ async def test_a_grade_under_lowered_limits_stands_only_when_seen_unkilled(
     h, typed, _ = await _graded_with(tmp_path, monkeypatch, FOUR, attempts=2, **peak)
     assert (typed.grader_limits is not None) is lowered
     used = None if usage is None else PhaseUsage(**usage)
+    meter = _Endings()
+    h.runner.use_launch_meter(meter)
     handle = await _grade_to_end(h, typed, used)
+    # A rejected grade is no completed (user-paid) attempt: the terminal sweep closes
+    # it with the job's platform-paid reason, from the state the phase report gives.
+    report = await h.runner.provider_metadata(typed.job_id)
+    assert report is not None
+    assert [e.completed for e in meter.endings] == ([True] if kept else [])
+    assert report["phases"]["grader"]["state"] == ("SUCCEEDED" if kept else "FAILED")
     if kept:
         assert handle.status is RunStatus.SUCCEEDED
     else:

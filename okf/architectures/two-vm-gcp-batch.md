@@ -144,7 +144,8 @@ The Two-VM GCP Batch Execution Architecture provides cryptographic isolation, an
    cheapest type in the configured family, highmem included, that holds what the phase runs plus a
    2 GiB host reserve (`shape.HOST_RESERVE_MIB`), when the phase declares both CPUs and memory;
    one declaring only one of them keeps the configured floor, since Harbor leaves the other
-   unlimited (4 tasks run in the 60 days to 2026-11-01 declared memory alone). A job running several at once, as
+   unlimited (4 tasks run in the 60 days to 2026-11-01 declared memory alone). A grader with several
+   verify passes counts as declaring both only when every pass does. A job running several at once, as
    `shape.trials_at_once` reads its config, keeps at least the configured type, as every job did
    before. A `machine_type` the launch names wins. A derived type's fallbacks resize within their
    family, smaller as well as larger. A group decision of the other kind, GPU against CPU, reaches
@@ -197,13 +198,16 @@ The Two-VM GCP Batch Execution Architecture provides cryptographic isolation, an
    records Harbor's `VerifierTimeoutError` (a lowered CPU limit can throttle a verifier past it), a
    missing or unreadable `usage.json`, or `oom_watched: false` all fail the job at the grader stage
    with the retryable reason `grader_lowered_limit_failure` (a `ge_core.retry_policy` row), so a
-   run group's automatic retry regrades the retained output. A recorded kill, timeout or
+   run group's automatic retry regrades the retained output. The phase report gives that grader
+   `FAILED`, though its Batch job succeeded, so its attempt closes as the platform's, not a
+   completed one the user pays for. A recorded kill, timeout or
    `oom_watched: false` makes that regrade, and every later grader of the task, agent and model,
    run at the declaration; a missing `usage.json` records nothing, so its regrade runs lowered again.
    A standalone job shows the failure and is regraded by an operator's Retry.
    Every phase also records what it used: the runner samples `docker stats` for each trial's
    containers (grouped by compose project) and `/proc/meminfo` every 5 s and counts Docker's `oom`
-   events from before Harbor starts (`gcp_batch/usage.py`; `oom_watched` turns false when that
+   events from before Harbor starts (`docker events --since` the sampler's start, so a kill before
+   the stream opens is replayed; `gcp_batch/usage.py`; `oom_watched` turns false when that
    stream fails or ends before the phase does), then writes the peaks, the verifier timeouts its
    trials' result.json files record, the disk's highest reading and any lowered limits to
    `jobs/<id>/<phase>/usage.json` before `done.json`. The adapter reads it with

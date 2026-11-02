@@ -120,6 +120,39 @@ async def test_out_of_memory_kills_are_counted_from_dockers_events(
     assert usage.vm_memory_peak_mib is None
 
 
+async def test_the_oom_watch_replays_kills_from_before_its_stream_opened(
+    tmp_path: Path,
+):
+    """`docker events` asks for everything since `start`, so a kill between `start`
+    and the stream opening (Harbor already launched) is still counted."""
+    import time
+
+    asked: list[list[str]] = []
+
+    async def lines(args: list[str]) -> AsyncIterator[str]:
+        """Record the command, then stay open until cancelled."""
+        asked.append(args)
+        await asyncio.Event().wait()
+        yield ""
+
+    async def nothing(_args: list[str]) -> str:
+        """No trial containers."""
+        return ""
+
+    sampler = UsageSampler(
+        meminfo=tmp_path / "missing", interval=60, output=nothing, lines=lines
+    )
+    before = int(time.time())
+    sampler.start()
+    after = int(time.time())
+    for _ in range(5):
+        await asyncio.sleep(0)
+    await sampler.stop()
+    (args,) = asked
+    assert "--since" in args
+    assert before <= int(args[args.index("--since") + 1]) <= after
+
+
 def test_verifier_timeouts_are_counted_from_harbors_trial_results(tmp_path: Path):
     """A trial whose result.json records Harbor's `VerifierTimeoutError` counts; one
     with another exception, none, or unreadable JSON does not."""

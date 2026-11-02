@@ -178,7 +178,9 @@ def declared_task(task_toml: bytes | str | Mapping[str, Any]) -> DeclaredTask:
         return env if (found := separate(step)) is None else found
 
     passes = [graded_in(st) for st in steps] if steps else [graded_in(None)]
-    unsized = any(not (size(e, "cpus") or size(e, "memory_mb")) for e in passes)
+    # Harbor leaves an undeclared size unlimited, so a pass missing CPUs or memory
+    # leaves the grader undeclared and its VM at the configured type.
+    unsized = any(not (size(e, "cpus") and size(e, "memory_mb")) for e in passes)
 
     return DeclaredTask(
         task_cpus=size(env, "cpus"),
@@ -404,6 +406,10 @@ def sized_from_peak(
     if sized is None or match is None:
         return None
     vcpus = int(match["vcpus"])
+    # Review note (PR 1374): memory is split per trial as it cannot be shared; CPU is
+    # not, as before this PR, when trials at once each held their declared --cpus on
+    # one shared VM. Equal weights share a busy VM's cores evenly; a hard split would
+    # only throttle a trial while the others sit idle.
     room = (type_memory_mib(sized) - HOST_RESERVE_MIB) // at_once
     return (
         sized,
