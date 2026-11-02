@@ -22,6 +22,12 @@ def upgrade() -> None:
         sa.Column("trial_memory_peak_mib", sa.Integer(), nullable=True),
         sa.Column("trial_cpu_peak_cores", sa.Numeric(), nullable=True),
         sa.Column("oom_kills", sa.Integer(), server_default="0", nullable=False),
+        sa.Column(
+            "oom_watched", sa.Boolean(), server_default=sa.true(), nullable=False
+        ),
+        sa.Column(
+            "verifier_timeouts", sa.Integer(), server_default="0", nullable=False
+        ),
         sa.Column("disk_used_gib", sa.Integer(), nullable=True),
         sa.Column("disk_total_gib", sa.Integer(), nullable=True),
         sa.Column("limit_cpus", sa.Integer(), nullable=True),
@@ -37,6 +43,10 @@ def upgrade() -> None:
         sa.CheckConstraint(
             "oom_kills >= 0",
             name=op.f("ck_compute_usage_measurements_oom_kills_non_negative"),
+        ),
+        sa.CheckConstraint(
+            "verifier_timeouts >= 0",
+            name=op.f("ck_compute_usage_measurements_verifier_timeouts_non_negative"),
         ),
         sa.ForeignKeyConstraint(
             ["attempt_id"],

@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from uuid import uuid4
 
+import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
@@ -612,4 +613,29 @@ async def test_a_graders_peak_is_its_largest_at_the_declared_limits(session, use
     killed.harbor_job_config = config
     await session.flush()
     await _graded(session, killed, "grader", 0, oom_kills=1, limit_memory_mib=2048)
+    assert await measured_grader_peak(session, config) is None
+
+
+@pytest.mark.parametrize(
+    "failed", [{"verifier_timeouts": 1}, {"oom_watched": False, "oom_kills": 0}]
+)
+async def test_a_lowered_grader_that_timed_out_or_went_unwatched_stops_lowering(
+    session, users, failed
+):
+    """A run under lowered limits whose verifier timed out, or whose OOM watch broke,
+    vetoes the measured peak like a kill: later graders keep their declaration."""
+    from ge_worker.metering import measured_grader_peak
+
+    config = {
+        "tasks": [{"path": f"cas:{TASK}"}],
+        "agents": [{"name": "claude-code", "model_name": "anthropic/claude-y"}],
+    }
+    measured, lowered = await _job(session), await _job(session)
+    for job in (measured, lowered):
+        job.harbor_job_config = config
+        job.status = RunStatus.SUCCEEDED
+    await session.flush()
+    await _graded(session, measured, "grader", 0, trial_cpu_peak_cores=1.2)
+    assert await measured_grader_peak(session, config) is not None
+    await _graded(session, lowered, "grader", 0, limit_cpus=2, **failed)
     assert await measured_grader_peak(session, config) is None

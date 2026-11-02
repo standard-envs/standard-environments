@@ -38,6 +38,8 @@ class PhaseUsage(BaseModel):
     oom_kills: int = 0
     #: False when the `docker events` stream failed or ended before the phase did.
     oom_watched: bool = True
+    #: Trials whose result.json records Harbor's `VerifierTimeoutError`.
+    verifier_timeouts: int = 0
     disk_used_gib: int | None = None
     disk_total_gib: int | None = None
     #: The container limits trials ran under; None is the task's declaration.
@@ -78,12 +80,28 @@ def vm_memory_mib(meminfo: str) -> tuple[int, int] | None:
     return total - fields["MemAvailable"] // 1024, total
 
 
+def verifier_timeouts(job_output: Path) -> int:
+    """Trials under Harbor's *job_output* whose result.json records a verifier timeout;
+    an unreadable result counts as none."""
+    found = 0
+    for result in job_output.glob("*/result.json"):
+        with contextlib.suppress(OSError, ValueError):
+            info = json.loads(result.read_text()).get("exception_info") or {}
+            found += info.get("exception_type") == "VerifierTimeoutError"
+    return found
+
+
 async def _output(args: list[str]) -> str:
-    """*args*' stdout; a failed command raises OSError."""
+    """*args*' stdout; a failed command raises OSError, a cancelled one is killed."""
     proc = await asyncio.create_subprocess_exec(
         *args, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL
     )
-    out, _ = await proc.communicate()
+    try:
+        out, _ = await proc.communicate()
+    finally:
+        if proc.returncode is None:
+            proc.kill()
+            await proc.wait()
     if proc.returncode:
         raise OSError(f"{args[0]} exited {proc.returncode}")
     return out.decode(errors="replace")
@@ -193,6 +211,9 @@ class UsageSampler:
 
     async def _sample_until_stopped(self) -> None:
         """Sample every interval until `stop`."""
+        # Review note (PR 1374): Code rule 10 governs control-plane waits on job, run or
+        # row state. This is the measurement itself, on the lane's own VM: Docker emits
+        # no event for memory in use, and the loop costs the control plane nothing.
         while not self._stop.is_set():
             await self.sample()
             with contextlib.suppress(TimeoutError):

@@ -138,3 +138,24 @@
   status: pass
   method: "Read the lowered-limit grade sentence and the usage sentence against GcpBatchHandle.grader_limits (set on both submit paths), _killed_under_lowered_limits(usage, lowered) and UsageSampler._count_oom; test_a_grade_under_lowered_limits_stands_only_when_seen_unkilled (six cases) and test_out_of_memory_kills_are_counted_from_dockers_events (stop/early/error) were red first and pass. The rest of the note was not re-read."
   details: "Gitar review (PR 1374): a grader under lowered limits fails closed when usage.json is missing or the OOM watch broke; the handle carries the lowered limits."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/perf-right-size-trial-vms"
+  at: "2026-11-02T00:04:20Z"
+  kind: reread
+  status: pass
+  method: "Read the sizing sentence and the grader-limits and usage sentences against shape.sized_for (partial declarations keep the floor), GcpBatchRunner._create/_job_request/_limits_env, runner.container_limits and run_phase (sampler before submit, verifier_timeouts), _lowered_limits_may_have_failed and the retry_policy row; test_a_declaration_missing_a_dimension_keeps_the_configured_type, test_a_graders_lowered_limits_reach_harbor_and_its_usage, test_a_grade_under_lowered_limits_stands_only_when_seen_unkilled and the U4 job-env test were red first and pass. The rest of the note was not re-read."
+  details: "PR 1374 review round 1: limits ride the grader job env, never a manifest; verifier timeouts fail closed like OOM kills; the reason is grader_lowered_limit_failure; partial declarations keep the configured floor."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/perf-right-size-trial-vms"
+  at: "2026-11-02T00:04:21Z"
+  kind: reread
+  status: pass
+  method: "Read the measurements bullet and the sizing-lookup sentence against tables/compute_usage.py (oom_watched, verifier_timeouts), the migration and measured_grader_peak's veto; test_a_lowered_grader_that_timed_out_or_went_unwatched_stops_lowering was red with an OOM-only veto and passes. The rest of the note was not re-read."
+  details: "Measurements record oom_watched and verifier_timeouts; either one on a lowered run, or any timeout or kill, stops lowering."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/perf-right-size-trial-vms"
+  at: "2026-11-02T00:04:22Z"
+  kind: reread
+  status: pass
+  method: "Read the registry sentence against retry_policy's grader_lowered_limit_failure row (automatic, grader stage) and the runner's terminal call; the U4 grade test asserts the row is automatic. The rest of the note was not re-read."
+  details: "The registry reason is renamed grader_lowered_limit_failure and covers timeouts and unwatched runs."

@@ -81,7 +81,8 @@ references only, so a deleted job, analysis or user keeps its usage (R20):
   the payer and the payer rule's version.
 - `compute_usage_measurements` (since 2026-11-01), written with the close of an attempt
   its lane measured: the largest trial's peak memory and cores, the VM's peak memory,
-  out-of-memory kills, the disk's highest use and any lowered container limits, keyed by
+  out-of-memory kills and whether they were watched, verifier timeouts, the disk's highest
+  use and any lowered container limits, keyed by
   the job's one task digest, agent and model (NULL for a job of several).
 - `compute_usage_amounts`: estimate, billed, allocated and adjustment, in whole cents.
 - `compute_bill_lines`: the export summed per import key, in micro-dollars, so a
@@ -116,7 +117,8 @@ ending or its phase-report record hands it to `record_close`, which appends the
 measurement row in the same transaction; no file, no row. The grader's sizing lookup
 (`measured_grader_peak`) reads only rows that ran at the declared limits, since a run
 under lowered limits peaks below them, and only from jobs that succeeded, since a failed
-job's grader may have stopped early; it stops lowering after any out-of-memory kill.
+job's grader may have stopped early; it stops lowering after any out-of-memory kill or
+verifier timeout, or a lowered run whose OOM watch broke (`oom_watched`, `verifier_timeouts`).
 
 A lane that keeps a phase report but names no phase for an attempt means that attempt
 never started. A lane with no report falls back to launch-to-terminal time, marked

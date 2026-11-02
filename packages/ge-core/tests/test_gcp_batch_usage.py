@@ -118,3 +118,61 @@ async def test_out_of_memory_kills_are_counted_from_dockers_events(
     usage = await sampler.stop()
     assert (usage.oom_kills, usage.oom_watched) == (2, watched)
     assert usage.vm_memory_peak_mib is None
+
+
+def test_verifier_timeouts_are_counted_from_harbors_trial_results(tmp_path: Path):
+    """A trial whose result.json records Harbor's `VerifierTimeoutError` counts; one
+    with another exception, none, or unreadable JSON does not."""
+    import json
+
+    from ge_core.gcp_batch.usage import verifier_timeouts
+
+    def trial(name: str, exception_type: str | None) -> None:
+        """One Harbor trial dir whose result.json carries *exception_type*."""
+        info = (
+            None
+            if exception_type is None
+            else {
+                "exception_type": exception_type,
+                "exception_message": "timed out",
+                "exception_traceback": "Traceback (most recent call last): ...",
+                "occurred_at": "2026-11-01T23:41:22Z",
+            }
+        )
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "result.json").write_text(
+            json.dumps({"id": name, "exception_info": info})
+        )
+
+    trial("a", "VerifierTimeoutError")
+    trial("b", "AgentTimeoutError")
+    trial("c", None)
+    trial("d", "VerifierTimeoutError")
+    (tmp_path / "e").mkdir()
+    (tmp_path / "e" / "result.json").write_text("{not json")
+    assert verifier_timeouts(tmp_path) == 2
+    assert verifier_timeouts(tmp_path / "missing") == 0
+
+
+async def test_a_cancelled_docker_read_kills_its_process(tmp_path: Path):
+    """Stopping mid-read leaves no docker child behind: it is killed and reaped."""
+    import os
+    import sys
+
+    from ge_core.gcp_batch.usage import _output
+
+    pid_file = tmp_path / "pid"
+    script = (
+        f"import os, time; open({str(pid_file)!r}, 'w').write(str(os.getpid()));"
+        " time.sleep(30)"
+    )
+    task = asyncio.create_task(_output([sys.executable, "-c", script]))
+    for _ in range(200):
+        if pid_file.exists() and pid_file.read_text():
+            break
+        await asyncio.sleep(0.02)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    with pytest.raises(ProcessLookupError):
+        os.kill(int(pid_file.read_text()), 0)

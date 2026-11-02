@@ -50,7 +50,8 @@ class CasLocation(BaseModel):
 
 
 class ContainerLimits(BaseModel):
-    """Limits a phase's VM sets below its task's declaration so its trials fit it."""
+    """Limits a grader VM sets below its task's declaration so its trials fit it; they
+    ride the grader's Batch job env, never a manifest an older runner would refuse."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -100,10 +101,6 @@ class PhaseManifest(BaseModel):
     gateway_channel: dict[str, Any] | None = None
     submitted_by: str | None = None
     n_concurrent_trials: int | None = None
-    #: Absent from the JSON unless set, so a runner without the field still reads it.
-    container_limits: ContainerLimits | None = Field(
-        default=None, exclude_if=lambda value: value is None
-    )
 
     @field_validator("images")
     @classmethod

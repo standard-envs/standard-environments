@@ -126,6 +126,7 @@ from ge_core.gcp_batch.shape import (
 from ge_core.gcp_batch.usage import PhaseUsage
 from ge_core.harbor.batch_evidence import PhaseTree, load_phase_tree
 from ge_core.harbor.evidence import LOCAL_JOBS_SUBDIR, EvidenceCleanupResult
+from ge_core.harbor.guarded_environment import CONTAINER_CPUS_ENV, CONTAINER_MEMORY_ENV
 from ge_core.ports.model_gateway import ModelRoute
 from ge_core.ports.runner import (
     JobSpec,
@@ -179,9 +180,9 @@ SKIP_QUOTA_LABEL = "goog-batch-skip-quota-check"
 CAPACITY_UNAVAILABLE = "capacity_unavailable"
 #: A phase's Batch job ended FAILED (the VM task exited non-zero).
 BATCH_JOB_FAILED = "batch_job_failed"
-#: A grader killed out of memory under limits lowered to its measured peak: its grade
-#: is not kept, and the regrade runs at the declaration (the kill vetoes the peak).
-GRADER_LOWERED_LIMIT_OOM = "grader_lowered_limit_oom"
+#: A grader under limits lowered to its measured peak that was OOM-killed, timed out
+#: or went unwatched: its grade is not kept and the regrade runs at the declaration.
+GRADER_LOWERED_LIMIT_FAILURE = "grader_lowered_limit_failure"
 #: A capacity expiry while the group's own decision was globally paced (180):
 #: the worker's KTD11 blanket non-retryable rule carves out this one reason.
 CAPACITY_UNAVAILABLE_QUOTA_PACED = "capacity_unavailable_quota_paced"
@@ -1313,6 +1314,7 @@ class GcpBatchRunner:
         boot_disk_gb: int | None = None,
         code_env: dict[str, str] | None = None,
         max_run_seconds: int | None = None,
+        limits_env: dict[str, str] | None = None,
     ) -> BatchJobRequest:
         """One phase's Batch job request; *max_run_seconds* replaces the settings'
         `max_run_seconds` with the limit derived from the task's declared clocks."""
@@ -1350,6 +1352,7 @@ class GcpBatchRunner:
             plain_env={
                 "GE_RUNNER_IMAGE": runner_image,
                 **(code_env or {}),
+                **(limits_env or {}),
                 SECRET_VERSION_ENV_NAME: secret_version,
             },
             boot_image=boot_image,
@@ -2255,6 +2258,7 @@ class GcpBatchRunner:
             typed.phase,
             runner_image=runner_image,
             code_env=code_env,
+            limits_env=_limits_env(typed),
             secret_version=await self._secret_version(typed),
             machine_type=machine_type,
             boot_image=self._boot_image_of(typed),
@@ -2538,9 +2542,6 @@ class GcpBatchRunner:
                 gateway_channel=config.get("gateway_channel"),
                 submitted_by=spec.submitted_by,
                 n_concurrent_trials=self._n_concurrent_trials,
-                container_limits=shape.grader_limits
-                if phase is BatchPhase.GRADER
-                else None,
             )
             await self._write_named(
                 manifest_object(spec.job_id, phase), manifest.model_dump_json().encode()
@@ -2655,7 +2656,6 @@ class GcpBatchRunner:
             gateway_channel=config.get("gateway_channel"),
             submitted_by=spec.submitted_by,
             n_concurrent_trials=self._n_concurrent_trials,
-            container_limits=shape.grader_limits,
         )
         await self._write_named(
             manifest_object(spec.job_id, BatchPhase.GRADER),
@@ -2828,6 +2828,10 @@ class GcpBatchRunner:
             return _DerivedShape()
         s = self._settings
         declared = DeclaredTask()
+        # Review note (PR 1374): max over several tasks could drop an unsized or unread
+        # task's declaration, but all 6,591 gcpbatch jobs of the 60 days to 2026-11-01
+        # carried one task, as launches create one child job per task; a one-task job
+        # never aggregates, so no unsized task meets a sized sibling here.
         for digest in digests:
             try:
                 files = await read_bundle_files(clients.tree_cas, digest, ["task.toml"])
@@ -3484,14 +3488,15 @@ class GcpBatchRunner:
             }
         )
         typed = _with_record(typed, record)
-        if typed.phase is BatchPhase.GRADER and _killed_under_lowered_limits(
+        if typed.phase is BatchPhase.GRADER and _lowered_limits_may_have_failed(
             record.usage, typed.grader_limits
         ):
             return await self._terminal(
                 typed,
                 RunStatus.FAILED,
-                "grader ran out of memory under limits lowered to its measured peak",
-                failure=(BatchPhase.GRADER.value, GRADER_LOWERED_LIMIT_OOM, True),
+                "grader under limits lowered to its measured peak was killed out of "
+                "memory, timed out or went unwatched; it regrades at its declaration",
+                failure=(BatchPhase.GRADER.value, GRADER_LOWERED_LIMIT_FAILURE, True),
             )
         if done.status is not RunStatus.SUCCEEDED:
             return await self._terminal(
@@ -3893,14 +3898,28 @@ def _holds_less(machine_type: str, than: str) -> bool:
     return mine != theirs and mine[0] <= theirs[0] and mine[1] <= theirs[1]
 
 
-def _killed_under_lowered_limits(
+def _lowered_limits_may_have_failed(
     usage: PhaseUsage | None, lowered: ContainerLimits | None
 ) -> bool:
-    """Whether a trial may have been OOM-killed under limits below the declaration: a
-    seen kill, or no usage.json or OOM watch to rule one out; at the declaration, no."""
+    """Whether limits below the declaration may have changed a grade: a seen kill or
+    verifier timeout, or no usage.json or OOM watch to rule one out."""
     if lowered is None or not (lowered.cpus or lowered.memory_mib):
         return False
-    return usage is None or not usage.oom_watched or usage.oom_kills > 0
+    if usage is None or not usage.oom_watched:
+        return True
+    return usage.oom_kills > 0 or usage.verifier_timeouts > 0
+
+
+def _limits_env(typed: GcpBatchHandle) -> dict[str, str]:
+    """The grader's lowered limits as the env its VM runner reads; none otherwise."""
+    lowered = typed.grader_limits if typed.phase is BatchPhase.GRADER else None
+    if lowered is None:
+        return {}
+    pairs = (
+        (CONTAINER_CPUS_ENV, lowered.cpus),
+        (CONTAINER_MEMORY_ENV, lowered.memory_mib),
+    )
+    return {name: str(value) for name, value in pairs if value}
 
 
 def _chosen(typed: GcpBatchHandle) -> tuple[bool, bool]:

@@ -56,8 +56,21 @@ environment_mode = "separate"
 """
 
 
-def _fake_harbor(tmp_path: Path, *, exit_code: int = 0) -> Path:
-    """Writes a Harbor-shaped job dir under `jobs_dir/job_name` and records env."""
+def _fake_harbor(
+    tmp_path: Path, *, exit_code: int = 0, trial_exception: str | None = None
+) -> Path:
+    """Writes a Harbor-shaped job dir under `jobs_dir/job_name` and records env; each
+    trial's result.json carries *trial_exception* as Harbor's `exception_info`."""
+    exception = (
+        {
+            "exception_type": trial_exception,
+            "exception_message": "verifier exceeded its timeout",
+            "exception_traceback": "Traceback (most recent call last): ...",
+            "occurred_at": "2026-11-01T23:41:22Z",
+        }
+        if trial_exception
+        else None
+    )
     script = tmp_path / "fake-harbor.py"
     script.write_text(
         textwrap.dedent(
@@ -72,7 +85,9 @@ def _fake_harbor(tmp_path: Path, *, exit_code: int = 0) -> Path:
                 (trial / "agent").mkdir(parents=True)
                 (trial / "artifacts").mkdir()
                 trial_id = f"00000000-0000-0000-0000-{{n:012d}}"
-                (trial / "result.json").write_text(json.dumps({{"id": trial_id}}))
+                (trial / "result.json").write_text(
+                    json.dumps({{"id": trial_id, "exception_info": {exception!r}}})
+                )
                 lock = {{"environment": {{"docker_image": "example/img:1"}}}}
                 (trial / "lock.json").write_text(json.dumps(lock))
             result = {{"id": config["job_name"], "config": config}}
@@ -1090,27 +1105,31 @@ async def test_a_phase_without_a_sampler_writes_no_usage(
         await named.read(usage_object(manifest.job_id, BatchPhase.AGENT))
 
 
-async def test_a_manifests_lowered_limits_reach_harbor_and_its_usage(
+async def test_a_graders_lowered_limits_reach_harbor_and_its_usage(
     tmp_path: Path,
 ) -> None:
-    """The grader manifest's container limits go to Harbor's own environment, where
-    the guarded Docker environment reads them, and are recorded with what was used."""
+    """A grader job's env limits reach Harbor's environment and usage.json, with its
+    verifier timeouts; the sampler is watching before Harbor is submitted."""
     from ge_core.gcp_batch.manifest import ContainerLimits, usage_object
+    from ge_core.gcp_batch.runner import container_limits
     from ge_core.gcp_batch.usage import PhaseUsage
     from ge_core.harbor.guarded_environment import (
         CONTAINER_CPUS_ENV,
         CONTAINER_MEMORY_ENV,
     )
 
-    harbor = _fake_harbor(tmp_path)
+    harbor = _fake_harbor(tmp_path, trial_exception="VerifierTimeoutError")
     named, trees, task_cas, manifest = await _stage(tmp_path, phase=BatchPhase.AGENT)
-    manifest = manifest.model_copy(
-        update={"container_limits": ContainerLimits(cpus=2, memory_mib=6144)}
-    )
-    await named.write(
-        manifest_object(manifest.job_id, BatchPhase.AGENT),
-        manifest.model_dump_json().encode(),
-    )
+    sampler = _Sampled()
+    watched_first: list[bool] = []
+
+    async def before_submit() -> None:
+        """Record whether the sampler started before Harbor is submitted."""
+        watched_first.append(sampler.started)
+
+    limits = container_limits({CONTAINER_CPUS_ENV: "2", CONTAINER_MEMORY_ENV: "6144"})
+    assert limits == ContainerLimits(cpus=2, memory_mib=6144)
+    assert container_limits({}) is None
     done = await run_phase(
         job_id=manifest.job_id,
         phase=BatchPhase.AGENT,
@@ -1121,8 +1140,11 @@ async def test_a_manifests_lowered_limits_reach_harbor_and_its_usage(
         harbor_bin=str(harbor),
         poll_seconds=0.05,
         stage=lambda _images: None,
-        usage=_Sampled(),
+        before_submit=before_submit,
+        usage=sampler,
+        limits=limits,
     )
+    assert watched_first == [True]
     restored = tmp_path / "restored"
     await trees.materialise_dir(done.output_digest, restored)
     seen = json.loads(
@@ -1133,3 +1155,4 @@ async def test_a_manifests_lowered_limits_reach_harbor_and_its_usage(
         await named.read(usage_object(manifest.job_id, BatchPhase.AGENT))
     )
     assert (usage.limit_cpus, usage.limit_memory_mib) == (2, 6144)
+    assert usage.verifier_timeouts == 1

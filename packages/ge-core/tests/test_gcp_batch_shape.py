@@ -702,6 +702,16 @@ def test_several_trials_at_once_never_go_below_the_configured_type():
     assert sized_for("n2-standard-4", 8, 16384, at_once=4) == "n2-standard-8"
 
 
+def test_a_declaration_missing_a_dimension_keeps_the_configured_type():
+    """Harbor leaves an undeclared CPU or memory size unlimited, so one trial that
+    declares only memory (4 tasks in 60 days) never shrinks below the configured."""
+    from ge_core.gcp_batch.shape import sized_for
+
+    assert sized_for("n2-standard-4", 0, 2048, at_once=1) == "n2-standard-4"
+    assert sized_for("n2-standard-4", 1, 0, at_once=1) == "n2-standard-4"
+    assert sized_for("n2-standard-4", 0, 30000, at_once=1) == "n2-highmem-4"
+
+
 def test_a_need_only_the_reserve_overflows_keeps_the_declaration():
     """128 GiB fills e2's largest highmem type: it runs there, as today, not refused."""
     from ge_core.gcp_batch.shape import sized_for
@@ -985,22 +995,48 @@ async def test_a_grader_that_peaked_low_gets_a_smaller_vm_and_matching_limits(
     2-CPU, 6 GiB limit; the agent and the grader's Harbor config do not change."""
     import json
 
-    from ge_core.gcp_batch.manifest import GRADER_PEAK, BatchPhase, PhaseManifest
+    from ge_core.gcp_batch.manifest import (
+        GRADER_PEAK,
+        BatchPhase,
+        ContainerLimits,
+        PhaseManifest,
+    )
+    from ge_core.harbor.guarded_environment import (
+        CONTAINER_CPUS_ENV,
+        CONTAINER_MEMORY_ENV,
+    )
 
     peak = {GRADER_PEAK: {"cores": 0.9, "memory_mib": 1800}}
-    h, _, lowered = await _graded_with(tmp_path / "a", monkeypatch, FOUR, **peak)
+    h, typed, lowered = await _graded_with(tmp_path / "a", monkeypatch, FOUR, **peak)
     assert [r.machine_type for r in h.batch.requests] == [
         "e2-standard-4",
         "e2-standard-2",
     ]
     grader = PhaseManifest.model_validate_json(lowered[BatchPhase.GRADER])
-    assert grader.container_limits is not None
-    assert grader.container_limits.model_dump() == {"cpus": 2, "memory_mib": 6144}
-    assert "container_limits" not in json.loads(lowered[BatchPhase.AGENT])
-    _, _, declared = await _graded_with(tmp_path / "b", monkeypatch, FOUR)
-    assert "container_limits" not in json.loads(declared[BatchPhase.GRADER])
+    assert typed.grader_limits == ContainerLimits(cpus=2, memory_mib=6144)
+    # The grader's Batch job carries them; a worker without this change never sets
+    # them, and no manifest grows a field an older runner would refuse.
+    assert _limit_env(h.batch.requests[1]) == {
+        CONTAINER_CPUS_ENV: "2",
+        CONTAINER_MEMORY_ENV: "6144",
+    }
+    assert _limit_env(h.batch.requests[0]) == {}
+    assert all("container_limits" not in json.loads(m) for m in lowered.values())
+    h2, _, declared = await _graded_with(tmp_path / "b", monkeypatch, FOUR)
+    assert _limit_env(h2.batch.requests[1]) == {}
     unlowered = PhaseManifest.model_validate_json(declared[BatchPhase.GRADER])
     assert grader.harbor_job_config == unlowered.harbor_job_config
+
+
+def _limit_env(request) -> dict[str, str]:
+    """The container-limit variables a Batch job request carries."""
+    from ge_core.harbor.guarded_environment import (
+        CONTAINER_CPUS_ENV,
+        CONTAINER_MEMORY_ENV,
+    )
+
+    names = (CONTAINER_CPUS_ENV, CONTAINER_MEMORY_ENV)
+    return {k: v for k, v in request.plain_env.items() if k in names}
 
 
 async def _grade_to_end(h, typed, usage):
@@ -1028,6 +1064,7 @@ async def _grade_to_end(h, typed, usage):
         (True, {"oom_kills": 1}, False),
         (True, None, False),
         (True, {"oom_watched": False}, False),
+        (True, {"verifier_timeouts": 1}, False),
         (True, {}, True),
         (False, {"oom_kills": 1}, True),
         (False, None, True),
@@ -1036,11 +1073,12 @@ async def _grade_to_end(h, typed, usage):
 async def test_a_grade_under_lowered_limits_stands_only_when_seen_unkilled(
     tmp_path, monkeypatch, lowered, usage, kept
 ):
-    """Under limits lowered to a peak, a kill, a missing usage.json or unwatched OOM
-    events regrade retryably at the declaration; at the declaration a grade stands."""
+    """Under limits lowered to a peak, a kill, a verifier timeout, no usage.json or an
+    unwatched OOM stream regrade retryably at the declaration; else a grade stands."""
     from ge_core.gcp_batch.manifest import GRADER_PEAK
     from ge_core.gcp_batch.usage import PhaseUsage
     from ge_core.ports.runner import RunStatus
+    from ge_core.retry_policy import retry_policy_row
 
     peak = {GRADER_PEAK: {"cores": 0.9, "memory_mib": 1800}} if lowered else {}
     h, typed, _ = await _graded_with(tmp_path, monkeypatch, FOUR, attempts=2, **peak)
@@ -1055,7 +1093,9 @@ async def test_a_grade_under_lowered_limits_stands_only_when_seen_unkilled(
             handle.failure_stage,
             handle.failure_reason,
             handle.failure_retryable,
-        ) == ("grader", "grader_lowered_limit_oom", True)
+        ) == ("grader", "grader_lowered_limit_failure", True)
+        row = retry_policy_row("grader_lowered_limit_failure", "grader")
+        assert row is not None and row.automatic
 
 
 @pytest.mark.parametrize(
@@ -1066,9 +1106,8 @@ async def test_a_measured_peak_never_keeps_or_grows_the_graders_type(
 ):
     """Summed over the harness's two trials at once, a peak that only refills the
     unmeasured type sets no limits, and one near the declaration never grows it."""
-    import json
 
-    from ge_core.gcp_batch.manifest import GRADER_PEAK, BatchPhase
+    from ge_core.gcp_batch.manifest import GRADER_PEAK
 
     h, typed, manifests = await _graded_with(
         tmp_path, monkeypatch, FOUR, attempts=2, **{GRADER_PEAK: peak}
@@ -1078,14 +1117,14 @@ async def test_a_measured_peak_never_keeps_or_grows_the_graders_type(
         "e2-standard-4",
     ]
     assert typed.grader_machine_type is None
-    assert "container_limits" not in json.loads(manifests[BatchPhase.GRADER])
+    assert typed.grader_limits is None
+    assert _limit_env(h.batch.requests[1]) == {}
 
 
 async def test_a_peak_at_or_above_the_declaration_keeps_it(tmp_path, monkeypatch):
     """Measured above what the task declares: the declaration's size, no limit."""
-    import json
 
-    from ge_core.gcp_batch.manifest import GRADER_PEAK, BatchPhase
+    from ge_core.gcp_batch.manifest import GRADER_PEAK
 
     peak = {GRADER_PEAK: {"cores": 6.2, "memory_mib": 12000}}
     h, typed, manifests = await _graded_with(tmp_path, monkeypatch, FOUR, **peak)
@@ -1094,4 +1133,5 @@ async def test_a_peak_at_or_above_the_declaration_keeps_it(tmp_path, monkeypatch
         "e2-standard-4",
     ]
     assert typed.grader_machine_type is None
-    assert "container_limits" not in json.loads(manifests[BatchPhase.GRADER])
+    assert typed.grader_limits is None
+    assert _limit_env(h.batch.requests[1]) == {}

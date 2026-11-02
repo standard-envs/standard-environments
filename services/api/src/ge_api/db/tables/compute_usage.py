@@ -133,6 +133,9 @@ class ComputeUsageMeasurement(Base):
     __tablename__ = "compute_usage_measurements"
     __table_args__ = (
         sa.CheckConstraint("oom_kills >= 0", name="oom_kills_non_negative"),
+        sa.CheckConstraint(
+            "verifier_timeouts >= 0", name="verifier_timeouts_non_negative"
+        ),
         sa.Index("ix_compute_usage_measurements_task", "task_digest", "agent", "model"),
     )
 
@@ -151,6 +154,14 @@ class ComputeUsageMeasurement(Base):
     trial_memory_peak_mib: Mapped[int | None] = mapped_column(sa.Integer)
     trial_cpu_peak_cores: Mapped[Decimal | None] = mapped_column(sa.Numeric)
     oom_kills: Mapped[int] = mapped_column(
+        sa.Integer, nullable=False, server_default="0"
+    )
+    #: False when the VM's `docker events` stream broke, so a kill may be unseen.
+    oom_watched: Mapped[bool] = mapped_column(
+        sa.Boolean, nullable=False, server_default=sa.true()
+    )
+    #: Trials whose verifier hit Harbor's timeout.
+    verifier_timeouts: Mapped[int] = mapped_column(
         sa.Integer, nullable=False, server_default="0"
     )
     disk_used_gib: Mapped[int | None] = mapped_column(sa.Integer)

@@ -142,7 +142,9 @@ The Two-VM GCP Batch Execution Architecture provides cryptographic isolation, an
    `max_run_seconds`, refused above Batch's 14-day ceiling, 7 for FLEX_START and A3). The limit
    rides `GcpBatchHandle.run_seconds`. Since 2026-11-01 a job running one trial at a time gets the
    cheapest type in the configured family, highmem included, that holds what the phase runs plus a
-   2 GiB host reserve (`shape.HOST_RESERVE_MIB`). A job running several at once, as
+   2 GiB host reserve (`shape.HOST_RESERVE_MIB`), when the phase declares both CPUs and memory;
+   one declaring only one of them keeps the configured floor, since Harbor leaves the other
+   unlimited (4 tasks run in the 60 days to 2026-11-01 declared memory alone). A job running several at once, as
    `shape.trials_at_once` reads its config, keeps at least the configured type, as every job did
    before. A `machine_type` the launch names wins. A derived type's fallbacks resize within their
    family, smaller as well as larger. A group decision of the other kind, GPU against CPU, reaches
@@ -182,23 +184,28 @@ The Two-VM GCP Batch Execution Architecture provides cryptographic isolation, an
    declaration, summed over the trials at once. The runner takes that type only when it holds less
    than the unmeasured one (`_holds_less`); a sum that refills or outgrows it keeps the unmeasured
    type with no limits. When the type it takes holds less than the declaration,
-   the grader manifest's `container_limits` carries the lower CPU and memory limits; the VM runner
-   puts them in Harbor's environment as `GE_BATCH_CONTAINER_CPUS` and
-   `GE_BATCH_CONTAINER_MEMORY_MB`, and `GuardedDockerEnvironment` lowers Harbor's
+   `GcpBatchHandle.grader_limits` keeps the lower CPU and memory limits, and the worker that creates
+   the grader's Batch job sets them in its env as `GE_BATCH_CONTAINER_CPUS` and
+   `GE_BATCH_CONTAINER_MEMORY_MB` (`_limits_env`). No manifest carries them, so a worker without
+   this change grades on the agent's type at the declaration rather than meeting a field its
+   runner's strict `PhaseManifest` would refuse. The VM runner (`runner.container_limits`) puts
+   them in Harbor's environment, and `GuardedDockerEnvironment` lowers Harbor's
    `_effective_cpus` and `_effective_memory_mb` to them. Nothing enters Harbor's job config, so
    the evaluation identity does not move, and an agent phase always keeps its declared limits.
-   A grader that ran under lowered limits (`GcpBatchHandle.grader_limits`, set at submit) keeps
-   its grade only when its `usage.json` was read and shows a full OOM watch with no kill. A seen
-   kill, a missing or unreadable `usage.json`, or `oom_watched: false` all count as a kill: the
-   runner fails the job at the grader stage with the retryable reason
-   `grader_lowered_limit_oom` (a `ge_core.retry_policy` row), so a run group's automatic retry
-   regrades the retained output, and the recorded kill makes that regrade run at the declaration.
+   A grader that ran under lowered limits keeps its grade only when its `usage.json` was read and
+   shows a full OOM watch, no kill and no verifier timeout. A seen kill, a trial whose result.json
+   records Harbor's `VerifierTimeoutError` (a lowered CPU limit can throttle a verifier past it), a
+   missing or unreadable `usage.json`, or `oom_watched: false` all fail the job at the grader stage
+   with the retryable reason `grader_lowered_limit_failure` (a `ge_core.retry_policy` row), so a
+   run group's automatic retry regrades the retained output, and the recorded measurement makes
+   that regrade, and every later grader of the task, agent and model, run at the declaration.
    A standalone job shows the failure and is regraded by an operator's Retry.
    Every phase also records what it used: the runner samples `docker stats` for each trial's
    containers (grouped by compose project) and `/proc/meminfo` every 5 s and counts Docker's `oom`
-   events (`gcp_batch/usage.py`; `oom_watched` turns false when that stream fails or ends before
-   the phase does), then writes the peaks, the disk's highest reading and any
-   lowered limits to `jobs/<id>/<phase>/usage.json` before `done.json`. The adapter reads it with
+   events from before Harbor starts (`gcp_batch/usage.py`; `oom_watched` turns false when that
+   stream fails or ends before the phase does), then writes the peaks, the verifier timeouts its
+   trials' result.json files record, the disk's highest reading and any lowered limits to
+   `jobs/<id>/<phase>/usage.json` before `done.json`. The adapter reads it with
    `done.json` onto `PhaseRecord.usage`, and the usage books keep it
    (`compute-usage-metering.md`); a missing file records nothing and fails nothing.
 2. **Container Launch**: The runner container initializes the agent container (`<dataset>-env:<ver>`).

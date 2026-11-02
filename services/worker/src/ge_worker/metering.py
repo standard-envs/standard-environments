@@ -180,9 +180,7 @@ async def _record_measurement(
             task_digest=task,
             agent=agent,
             model=model,
-            **used.model_dump(
-                exclude={"trial_cpu_peak_cores", "interval_seconds", "oom_watched"}
-            ),
+            **used.model_dump(exclude={"trial_cpu_peak_cores", "interval_seconds"}),
             trial_cpu_peak_cores=None if cores is None else Decimal(str(cores)),
             interval_seconds=Decimal(str(used.interval_seconds)),
         )
@@ -194,7 +192,7 @@ async def measured_grader_peak(
     session: AsyncSession, config: Mapping[str, Any] | None
 ) -> dict[str, float | int] | None:
     """The largest cores and memory the grader of this job's one task, agent and model
-    reached at its declared limits; None unmeasured or after any out-of-memory kill."""
+    reached at its declared limits; None unmeasured or after a kill, timeout or gap."""
     task, agent, model = job_task_and_agent(config)
     if task is None:
         return None
@@ -210,7 +208,17 @@ async def measured_grader_peak(
             sa.select(
                 sa.func.max(m.trial_cpu_peak_cores).filter(declared),
                 sa.func.max(m.trial_memory_peak_mib).filter(declared),
-                sa.func.bool_or(m.oom_kills > 0),
+                # A kill, a timeout, or a lowered run that could not watch for one
+                # keeps the declaration. Review note (PR 1374): one tenant's veto only
+                # restores the size graders had before 2026-11-01; it lowers nothing.
+                sa.func.bool_or(
+                    (m.oom_kills > 0)
+                    | (m.verifier_timeouts > 0)
+                    | (
+                        ~m.oom_watched
+                        & ~(m.limit_cpus.is_(None) & m.limit_memory_mib.is_(None))
+                    )
+                ),
             )
             .join(a, a.attempt_id == m.attempt_id)
             .where(

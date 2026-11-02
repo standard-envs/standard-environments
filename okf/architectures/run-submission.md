@@ -844,10 +844,10 @@ the agent and grader stages; the earlier five reasons remain agent-only.
 using the existing `SANDBOX_STARTUP_LOSS` classification. Builder creation and
 bootstrap failures enter the same bounded retry path; contributor recipe failures
 do not become retryable. This adds no credential substitution or budget authority.
-`grader_lowered_limit_oom` (grader stage, `CAPACITY_UNAVAILABLE`, automatic, since
-2026-11-01) is the GCP Batch grader killed out of memory under limits lowered to its
-measured peak: its grade is dropped and the retained output regrades at the declaration
-(`two-vm-gcp-batch.md`).
+`grader_lowered_limit_failure` (grader stage, `CAPACITY_UNAVAILABLE`, automatic, since
+2026-11-01) is a GCP Batch grader under limits lowered to its measured peak that was killed
+out of memory, timed out, or could not be watched: its grade is dropped and the retained
+output regrades at the declaration (`two-vm-gcp-batch.md`).
 
 - **Terminalization narrows, never widens.** A runner reports
   `failure_retryable`; the worker's `_record_terminal_failure` ANDs that
