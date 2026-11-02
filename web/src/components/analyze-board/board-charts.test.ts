@@ -4,7 +4,7 @@ import { expect, it } from "vitest";
 import { boardSchema } from "@/data/analyze-board";
 import { buildModel, fmt, graderName, labelFor, meta, pIs, whatWhy } from "./board-model";
 import { CARDS, SECTORS } from "./board-cards";
-import { curveLine, curves, frontierScatter, spread, stacked, headToHead, judgeCases, judgeDumbbell, lengthBias, linesByTask, metricRows, outcomes, ranked, taskCorr, taskGrid, taskQuality, type Option, type View } from "./board-charts";
+import { curveLine, curves, frontierScatter, spread, stacked, headToHead, judgeCases, judgeDumbbell, lengthBias, linesByTask, metricRows, outcomes, rankChart, ranked, taskCorr, taskGrid, taskQuality, type Option, type View } from "./board-charts";
 import { PALETTE } from "./board-theme";
 import stored from "./fixtures/stored-board.json";
 
@@ -838,7 +838,22 @@ it("names the compared set in the significance captions, and takes the complete 
   const v = patched({ ...d, configurations: d.configurations.map((c) => ({ ...c, complete: false })), compared: { configs: ["c0", "c1", "c2"], tasks: 2 } });
   expect(v.m.compared).toEqual(["c0", "c1", "c2"]);
   expect(CARDS.find((c) => c.id === "s-omnibus")!.sub(v, "", "0.5")).toMatch(/^Over 3 run groups on 2 shared tasks, those covering the most tasks, as fewer than three ran every task\./);
+  expect(CARDS.find((c) => c.id === "k-diff")!.sub(v, "", "0.5")).toMatch(/^Over 3 run groups on 2 shared tasks/);
   expect(patched({}).m.compared).toEqual(patched({}).m.complete);
+});
+
+it("names a rank in its hover as taken on the shared tasks", () => {
+  const ranks = { c0: { point: 1, low: 1, high: 2, p_first: 0.6 }, c1: { point: 2, low: 1, high: 2, p_first: 0.4 } };
+  const { opt } = rankChart(patched({ stats: { ...stored.stats, ranks, tiers: { c0: 1, c1: 1 } } }));
+  expect((opt.tooltip as { formatter: (p: unknown) => string }).formatter({ dataIndex: 0 })).toMatch(/Rank on the shared tasks/);
+});
+
+it("says By task orders the tasks with no field median by the lineup, only where the lineup drew one", () => {
+  // RandomBench (2026-11-02): read_edit_ratio has a lineup value but no field row on 6 shared tasks; grader criteria have no value off their tasks.
+  const rest = (v: View) => CARDS.find((c) => c.id === "c-task")!.sub(v, "reward", "0.5");
+  const v = partlyFielded(), [, , t2] = modelTasks();
+  expect(rest(v)).toMatch(/then the tasks with no field median by the lineup's own median/);
+  expect(rest(patched({ ...v.m.d, cells: v.m.d.cells.filter((c) => !(c.key === "reward" && c.task === t2)) }))).not.toMatch(/then the tasks/);
 });
 
 it("says a frontier on a partly complete board is judged on the compared set's shared tasks, not the drawn means", () => {

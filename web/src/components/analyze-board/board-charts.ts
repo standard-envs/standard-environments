@@ -521,7 +521,7 @@ export function rankChart(v: View): Built {
     xAxis: valueAxis(v, "plain", { min: 1, max: k, fmt: (n) => String(Math.round(n)), name: "Rank (1 is best)", nameGap: 28 }),
     yAxis: [configAxis(v, ids), rightValues(v, rows.map((r) => `#${r.point}  ${r.low}–${r.high}  tier ${r.tier}`))],
     tooltip: tooltip(v, { formatter: (p: Params) => { const r = rows[Array.isArray(item(p)?.value) ? item(p).value[1] : p.dataIndex];
-      return tip(v, r.config, [["Rank on the full set", `#${r.point}`], ["95% rank interval", `${r.low} to ${r.high}`], ["Chance of ranking first", `${(r.p_first * 100).toFixed(0)}%`], ["Tier", String(r.tier)]], "ranks"); } }),
+      return tip(v, r.config, [["Rank on the shared tasks", `#${r.point}`], ["95% rank interval", `${r.low} to ${r.high}`], ["Chance of ranking first", `${(r.p_first * 100).toFixed(0)}%`], ["Tier", String(r.tier)]], "ranks"); } }),
     series: [
       { type: "custom", silent: true, encode: { x: [0, 1], y: 2 }, data: rows.map((r, i) => [r.low, r.high, i]),
         renderItem: (p: CustomSeriesRenderItemParams, api: CustomSeriesRenderItemAPI) => {

@@ -636,7 +636,9 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   (`compared_set` in `analyze_statistics.py`): the complete run groups when three or more exist;
   otherwise the run groups ordered by tasks covered, taking the leading three or more whose count
   times shared tasks is largest (at least two shared tasks); with no such set, the complete ones as
-  before. A task some of them did not run is left out of those statistics. "Complete" keeps its
+  before. A task some of them did not run is left out of those statistics, and a pair inside the
+  set is tested on its shared tasks too, so its Holm-adjusted row reads the omnibus's sample; a pair
+  outside the set keeps every task the two share. "Complete" keeps its
   leaderboard meaning (hollow marks, the "All complete" preset); "Top 3 by reward" picks from the
   compared set. On production (read-only,
   2026-11-01) RandomBench, where no run group ran all 253 tasks, compares three run groups on 224;
@@ -649,7 +651,9 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   board lists every task the stored task list holds, complete configuration or not, and
   the "By task" charts draw every task some configuration has a value for; the field's
   bands and median come from the compared set's shared tasks, so a task outside it, or a group
-  with no compared set, shows its lines without them.
+  with no compared set, shows its lines without them. Where the lineup draws a task with no field
+  median (outside the set, or a measure the set did not record there, as RandomBench's
+  read_edit_ratio on 6 shared tasks), the caption says those run by the lineup's own median.
 - **A measure with one value everywhere is not offered.** Where a measure has two or more cells
   and every cell holds one value, the measure buttons of Ranked, By task and Failure signals
   leave it out, and the card names it with its value under the chart ("the same value wherever

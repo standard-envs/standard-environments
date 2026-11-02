@@ -18,3 +18,10 @@
   status: pass
   method: "Re-read the frontier and heuristic sentences of the compared-set rule against board-cards.tsx (frontierBasis on c-frontier and t-frontier) and analyze_statistics.py compared_set; 133 web tests pass. The rest of the note was not re-read."
   details: "The frontier cards say the step is judged on the shared tasks while points stay each run group's own means; the note states the leading-run-groups heuristic's limit."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-analyze-compared-set"
+  at: "2026-11-02T01:12:37Z"
+  kind: reread
+  status: pass
+  method: "Re-read the compared-set rule and the By task field sentence against analyze_statistics.py group_statistics (pairs inside the set on its shared tasks) and board-cards.tsx byTask/partial; the 6-task read_edit_ratio count is from the captured RandomBench board (randombench-compared.json, read-only). 174 API and 137 web tests pass. The rest of the note was not re-read."
+  details: "A compared pair is tested on the set's shared tasks; By task names lineup tasks with no field median, whatever the reason."

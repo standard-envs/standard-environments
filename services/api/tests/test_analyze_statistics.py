@@ -399,3 +399,14 @@ def test_one_shared_task_stores_no_task_quality_instead_of_failing():
     ]
     out = group_statistics(values, list(rewards), list(rewards))
     assert out["tasks"] == [] and out["task_corr"] == []
+
+
+def test_a_compared_pair_is_tested_on_the_tasks_the_whole_compared_set_shares():
+    """c0 and c1 also ran t4, which c2 did not: their Holm-adjusted row counts t0 to t3,
+    as the omnibus does, while c3, outside the set, keeps every task it shares."""
+    values = [v for v in _values() if not (v.config == "c2" and v.task == "t4")]
+    stats = group_statistics(values, list(REWARDS), ["c0", "c1", "c2"])
+    rows = {(r["a"], r["b"]): r for r in stats["pairs"]}
+    assert stats["omnibus"]["tasks"] == 4
+    assert rows[("c0", "c1")]["n"] == 4 and "p_holm" in rows[("c0", "c1")]
+    assert rows[("c0", "c3")]["n"] == 5 and "p_holm" not in rows[("c0", "c3")]
