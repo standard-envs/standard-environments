@@ -249,8 +249,12 @@ export function whatWhy(m: Model, key: string): { label: string; what: string; w
 /** A value in its unit: money, durations, token counts, fractions and p-values. */
 export function fmt(unit: string, v: number | null | undefined): string {
   if (v === null || v === undefined || Number.isNaN(v)) return "–";
-  // A rate under 0.01 (an agent failure rate of 0.005) keeps a third decimal, so it does not print as 0.00.
-  if (unit === "fraction") return v !== 0 && Math.abs(v) < 0.01 ? v.toFixed(3) : Math.abs(v) < 10 ? v.toFixed(2) : v.toFixed(0);
+  // A rate under 0.01 (an agent failure rate of 0.005) keeps a third decimal, and one under 0.0005 (an edit
+  // share of 0.0002) a significant digit, so neither prints as zero.
+  if (unit === "fraction") {
+    if (v !== 0 && Math.abs(v) < 0.0005) return v.toPrecision(1);
+    return v !== 0 && Math.abs(v) < 0.01 ? v.toFixed(3) : Math.abs(v) < 10 ? v.toFixed(2) : v.toFixed(0);
+  }
   if (unit === "usd") return v === 0 ? "$0" : v < 0.1 ? `$${v.toFixed(3)}` : v < 100 ? `$${v.toFixed(2)}` : `$${v.toFixed(0)}`;
   if (unit === "seconds") return v < 90 ? `${v.toFixed(0)} s` : v < 5400 ? `${(v / 60).toFixed(1)} min` : `${(v / 3600).toFixed(1)} h`;
   if (unit === "tokens") return v >= 1e6 ? `${(v / 1e6).toFixed(1)}M` : v >= 1e3 ? `${(v / 1e3).toFixed(0)}k` : v.toFixed(0);

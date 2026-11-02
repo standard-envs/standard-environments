@@ -670,6 +670,20 @@ it("names a token bar's end the sum of its parts' medians, and a time bar's the 
   expect(hover("t-split")).toMatch(/Total/);
 });
 
+it("keeps a share bar whose run group did not record every part, and names the part it lacks", () => {
+  // Nine stored run groups record no environment setup time (production, 2026-11-01).
+  const phases = ["setup_seconds", "agent_setup_seconds", "agent_execution_seconds", "verifier_seconds"];
+  const configs = [...stored.configs, ...phases.map((k, i) => configRow(k, "c0", 10 * (i + 1))), ...phases.slice(1).map((k, i) => configRow(k, "c1", 10 * (i + 2)))];
+  const built = CARDS.find((c) => c.id === "t-split")!.build!(patched({ configs }), { scope: "all", metric: "", tau: "0.5" }, null);
+  expect((built.opt.yAxis as { data: string[] }).data).toHaveLength(2);
+  expect(built.note).toMatch(/Environment setup/);
+  expect(built.note).toContain(patched({}).m.label["c1"]);
+  expect(built.note).not.toContain(patched({}).m.label["c0"]);
+  const series = built.opt.series as { name: string; data: { value: number | null }[] }[], c1 = (built.opt.yAxis as { data: string[] }).data.indexOf(patched({}).m.label["c1"]);
+  const hover = (built.opt.tooltip as { formatter: (ps: unknown[]) => string }).formatter(series.map((x) => ({ seriesName: x.name, value: x.data[c1].value, axisValue: patched({}).m.label["c1"] })));
+  expect(hover).toMatch(/Environment setup[\s\S]*not recorded/);
+});
+
 it("orders tasks by the lineup's own median when no run group is complete to give a field median", () => {
   // Medians 0.6, 0.5, 0.2: by mean (0.4, 0.5, 0.2) or by lowest value (0, 0.5, 0.1) the order would differ.
   const v = split();
@@ -709,6 +723,8 @@ it("names a provider's default effort in words, not as its stored value", () => 
 
 it("prints a rate under 0.01 with a third decimal, so it does not read as zero", () => {
   expect([0.005, 0.76, 0].map((x) => fmt("fraction", x))).toEqual(["0.005", "0.76", "0.00"]);
+  // Stored edit shares run as low as 0.00002 (production, 2026-11-01); one significant digit keeps them off 0.000.
+  expect([0.0002175, 0.00005038, -0.0003].map((x) => fmt("fraction", x))).toEqual(["0.0002", "0.00005", "-0.0003"]);
 });
 
 it("counts the run groups that record a failure signal over every run group, complete or not", () => {

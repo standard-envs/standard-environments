@@ -32,3 +32,10 @@
   status: pass
   method: "Re-read the share-bar paragraph against board-charts.ts stacked (sumName from each part's registry config_aggregate) and board-cards.tsx c-tokens/t-split; the 6% figure is from a read-only probe of RandomBench's stored cells (token_totals.py). board-charts.test.ts passes (125 tests). The rest of the note was not re-read."
   details: "A token bar's end is the sum of its parts' medians and its hover says so; time parts are means, so theirs stays Total."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix-analyze-chart-audit"
+  at: "2026-11-02T00:16:25Z"
+  kind: reread
+  status: pass
+  method: "Re-read the share-bar and number-format sentences against board-charts.ts stacked (gaps note, 'not recorded' hover) and board-model.ts fmt (fraction branch); counts are from a read-only probe of stored boards (parts_present.py: 9 run groups without setup_seconds, 29 fractions under 0.0005). Worktree browser on RandomBench all-runs shows the note for three run groups. board-charts.test.ts passes (126 tests). The rest of the note was not re-read."
+  details: "A share bar missing a part keeps its row and names the part; fractions under 0.0005 keep a significant digit."
