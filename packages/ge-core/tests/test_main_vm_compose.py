@@ -332,6 +332,8 @@ def test_the_temporal_workers_get_the_grace_they_ask_for() -> None:
     heartbeat seconds) plus 30 s of shutdown; the other services keep Docker's 10 s."""
     from ge_worker.settings import WorkerSettings
 
+    # Review (a raised GE_WORKER_ACTIVITY_HEARTBEAT_SECONDS outgrows 150 s, PR 1409): no
+    # deploy config sets it (infra/, .github/, .env), so the default is what runs.
     asked = WorkerSettings.model_fields["activity_heartbeat_seconds"].default
     services = _services()
     workers = {
