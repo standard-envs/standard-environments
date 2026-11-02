@@ -12,3 +12,10 @@
   status: pass
   method: "Re-read The suggestion check section against SKILL.md step 8 and ra_report.finish after the rewrite began rebuilding its reports."
   details: "A rewritten task suggestion sends its capability group's reports and the master summary back to an agent before the check reads again."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/suggestion-check"
+  at: "2026-11-02T03:32:19Z"
+  kind: reread
+  status: pass
+  method: "Re-read The suggestion check section against Run.criteria after it began reading only verifier folders."
+  details: "Detail files outside a verifier folder are no longer read as criteria."

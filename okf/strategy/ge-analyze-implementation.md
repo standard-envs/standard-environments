@@ -212,7 +212,7 @@ wrote none of the report: it gets every suggestion the report would publish, the
 and the master's, beside the grading criteria the staged runs recorded, and writes
 `suggestion-check.json`. The criteria come from each trial's grader detail file, one row per
 format the app reads (`ra_metrics.CRITERION_FILES`, which a test holds to
-`VERIFIER_DETAIL_FORMATS`), so one that errored or sits outside a dimension is read too, though
+`VERIFIER_DETAIL_FORMATS`), read only from a `verifier/` folder, so one that errored or sits outside a dimension is read too, though
 the metrics keep only `reward-details.json`'s scored rows. `grade_details.json` holds the judge's
 rationale and not the wording, which stays in the task's hidden `tests/grading_config.json`. Each
 row clears a suggestion or names a rule and quotes the words that break it. `finish` checks the

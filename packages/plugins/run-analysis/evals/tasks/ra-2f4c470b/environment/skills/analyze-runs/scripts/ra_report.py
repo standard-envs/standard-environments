@@ -541,12 +541,12 @@ class Run:
     def criteria(self) -> list[str]:
         """Each distinct grading criterion the staged runs recorded, in its own words, read
         from the grader's files because the metrics keep only the scored ones."""
-        # Review (PR 1375), kept: every staged detail file counts, whichever the app shows first. In
-        # production all 5,435 sit in verifier/, and the 38 trials with two formats hold the grader's
-        # own words in both (`reward-details.json`, `grading_details.json`), so neither misleads a hold.
+        # Review (PR 1375), kept: every detail file in a verifier/ counts, whichever the app shows first.
+        # The 38 production trials with two formats hold the grader's own words in both
+        # (`reward-details.json`, `grading_details.json`), so neither misleads a hold.
         folders = (self.out / (e["files"].get("dir") or "raw/missing") for e in self.index["executions"])
         paths = (path for folder in folders for path in sorted(folder.rglob("*.json")))
-        details = (path for path in paths if path.name in ra_metrics.CRITERION_FILES)
+        details = (p for p in paths if p.parent.name == "verifier" and p.name in ra_metrics.CRITERION_FILES)
         rows = (ra_metrics.CRITERION_FILES[path.name](ra_metrics.read(path, self.out)[0]) for path in details)
         return list(dict.fromkeys(text for row in rows for text in row))
 

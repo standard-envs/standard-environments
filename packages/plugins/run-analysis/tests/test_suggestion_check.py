@@ -136,6 +136,20 @@ def test_the_check_has_a_row_for_every_format_the_app_reads():
     assert {row.filename for row in VERIFIER_DETAIL_FORMATS} == set(ra_metrics.CRITERION_FILES)
 
 
+def test_a_file_an_agent_wrote_is_no_criterion(suggested, analyzed, out):
+    """An agent may write a file of the same name, so only the verifier's folder counts."""
+    stray = {"quality": {"criteria": [{"description": "Words the agent wrote"}]}}
+    for execution in analyzed["executions"]:
+        for result in (out / execution["files"]["dir"]).rglob("result.json"):
+            folder = result.parent / "agent" / "output"
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / "reward-details.json").write_text(json.dumps(stray))
+
+    text = Path(_brief(out)).read_text()
+
+    assert CRITERION in text and "Words the agent wrote" not in text
+
+
 def test_a_changed_rule_asks_for_a_new_read(suggested, out, monkeypatch):
     """An answer filed before a rule was added or reworded never put that rule to the reader."""
     _answer(out, [{"id": suggested, "rule": None}])
