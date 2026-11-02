@@ -135,9 +135,9 @@ async def test_a_cohort_refusal_reaches_the_group_read(
     )
     await prepare_as_worker(client, group_id, task_id, OWNER)
     read = await client.get(
-        f"/run-groups/{group_id}/human-review", headers=as_user(OWNER)
+        f"/run-groups/{group_id}/human-review/{task_id}", headers=as_user(OWNER)
     )
-    listed = read.json()["tasks"][0]
+    listed = read.json()
     assert listed["state"] == "insufficient_eligible_outputs"
     assert listed["coverage"] == [
         {"state": "unavailable", "reason": "original_mismatch", "count": 2}

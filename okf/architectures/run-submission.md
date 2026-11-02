@@ -3427,8 +3427,8 @@ replica read grants. Retained run evidence stays in its existing storage.
 
 ## Human preference on run groups
 
-The group page mounts **Review outputs** when the launch captured supported review
-tasks. Each authorized editor gets a private presentation and can save a categorical
+A finished run's ⋯ menu offers **Review task outputs**, which opens that task's review
+across its run groups. Each authorized editor gets a private presentation and can save a categorical
 choice with notes; this launches no work and changes no machine grade. Prepared review
 documents live where "Where run files live" says. The review contract and its scope
 (every shared run group on the benchmark, in rounds) are in

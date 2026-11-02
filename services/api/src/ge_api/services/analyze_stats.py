@@ -117,6 +117,7 @@ from ge_api.services.stored_leaderboard import (
     page_id_for,
     page_orders,
     viewer_reads_all,
+    viewer_sees_every_task,
 )
 from ge_api.services.visibility import (
     trial_visible_to,
@@ -1874,9 +1875,10 @@ async def start_marked(session: AsyncSession, board_ids: Iterable[UUID]) -> None
 async def start_marked_pages(session: AsyncSession, page_ids: Iterable[UUID]) -> None:
     """As `start_marked`, for the boards of these stored leaderboard pages."""
     ids = list(page_ids)
+    tables = (AnalyzeGroupStats, *(setup.table for setup in SETUP_KINDS.values()))
     boards = [
         board
-        for table in (AnalyzeGroupStats, AnalyzeModelStats, AnalyzeDatasetModelStats)
+        for table in tables
         for board in await session.scalars(
             sa.select(table.board_id).where(table.page_id.in_(ids))
         )
@@ -2065,6 +2067,11 @@ async def zero_readable_boards(
             if benchmark
             else await trial_set_readable(session, principal, frozenset(row.trial_ids))
         )
+        # A dataset setup's board follows its page's rule: every selected task too.
+        if readable and isinstance(row, AnalyzeDatasetModelStats):
+            readable = await viewer_sees_every_task(
+                session, principal, row.task_ids or []
+            )
         if readable:
             granted.add(row.board_id)
     return granted

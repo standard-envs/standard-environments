@@ -277,7 +277,7 @@ async def test_operators_review_the_benchmarks_they_may_launch(
         client, session, users, monkeypatch, bundle_storage, api_app
     )
     read = await client.get(
-        f"/run-groups/{group_id}/human-review", headers=as_user(operator)
+        f"/run-groups/{group_id}/human-review/{task_id}", headers=as_user(operator)
     )
     assert read.status_code == 200, read.text
     assert read.json()["can_review"] is True
@@ -458,10 +458,8 @@ async def test_personal_decisions_are_durable_categorical_and_reveal_every_outco
         )
         == 1
     )
-    summary = await client.get(
-        f"/run-groups/{group_id}/human-review", headers=as_user(OWNER)
-    )
-    assert summary.json()["tasks"][0]["reviewed"] is True
+    summary = await client.get(path, headers=as_user(OWNER))
+    assert summary.json()["decision"]["revision"] == 1
 
 
 async def test_stale_foreign_and_changed_body_edits_do_not_overwrite_revisions(

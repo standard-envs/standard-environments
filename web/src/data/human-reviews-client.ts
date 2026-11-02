@@ -20,15 +20,6 @@ export const humanReviewWireSchema = z.object({
     notices: z.array(z.string()), identity: z.record(z.string(), z.unknown()).nullable() })),
   decision: decisionWireSchema.nullable(),
 });
-const groupWireSchema = z.object({
-  group_id: z.string().uuid(), can_review: z.boolean(), tasks: z.array(z.object({
-    task_id: z.string().uuid(), supported: z.boolean(), state: z.string(), reviewed: z.boolean(),
-    round_number: z.number().int().positive().nullable(),
-    intended_count: z.number().int().nonnegative(), eligible_count: z.number().int().nonnegative(),
-    unavailable_count: z.number().int().nonnegative(),
-    coverage: z.array(z.object({ state: z.string(), reason: z.string().nullable(), count: z.number().int().nonnegative() })),
-  })),
-});
 const exportWireSchema = z.object({
   version: z.literal(1), reviewer_id: z.string(), collection_id: z.string().uuid(), renderer_policy_version: z.string(),
   task_org: z.string(), task_name: z.string(),
@@ -70,6 +61,8 @@ export const humanReviewKeys = {
   group: (userId: string, groupId: string) => ["human-review", userId, groupId] as const,
   /** Isolate a frozen task presentation. */
   task: (userId: string, groupId: string, taskId: string) => ["human-review", userId, groupId, taskId] as const,
+  /** Key a run entry's read under its group, so the group's review events refresh a shown notice. */
+  run: (userId: string, groupId: string, jobId: string) => ["human-review", userId, groupId, "run", jobId] as const,
   /** Key a frozen document outside the group prefix, so a review event never downloads it again. */
   document: (userId: string, ...frozen: unknown[]) => ["human-review-document", userId, ...frozen] as const,
 };
@@ -89,14 +82,9 @@ function taskPath(groupId: string, taskId: string): string {
   return `/run-groups/${encodeURIComponent(groupId)}/human-review/${encodeURIComponent(taskId)}`;
 }
 
-/** Read every task's readiness in one request for an expanded group. */
-export async function fetchGroupHumanReviews(groupId: string, signal?: AbortSignal) {
-  const wire = groupWireSchema.parse(await request(`/run-groups/${encodeURIComponent(groupId)}/human-review`, { signal }));
-  return { groupId: wire.group_id, canReview: wire.can_review, tasks: wire.tasks.map((task) => ({
-    taskId: task.task_id, supported: task.supported, state: task.state, reviewed: task.reviewed,
-    roundNumber: task.round_number, intendedCount: task.intended_count,
-    eligibleCount: task.eligible_count, unavailableCount: task.unavailable_count, coverage: task.coverage,
-  })) };
+/** Read the review of the task a run ran; its `groupId` names the routes the reader uses next. */
+export async function fetchRunHumanReview(jobId: string, signal?: AbortSignal): Promise<HumanReview> {
+  return humanReviewFromWire(humanReviewWireSchema.parse(await request(`/runs/${encodeURIComponent(jobId)}/human-review`, { signal })));
 }
 
 /** Read a reviewer's existing presentation and saved decision. */
