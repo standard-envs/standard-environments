@@ -54,6 +54,7 @@ verified:
 stale_after: "2027-08-29"
 covers:
   - "packages/ge-core/src/ge_core/gcp_batch/handle.py"
+  - "packages/ge-core/src/ge_core/gcp_batch/usage.py"
   # Deleted in SN-U11; kept so a change at this path still maps here.
   - "packages/ge-core/src/ge_core/batch_scratch.py"
   - "packages/ge-core/src/ge_core/harbor/compose_networks.py"
@@ -136,20 +137,26 @@ The Two-VM GCP Batch Execution Architecture provides cryptographic isolation, an
    storage + 20 GB, at least the default, refused above the estate cap; every phase ships a
    `disk.json` in its job dir with the disk's used GiB after staging, before the image-build cleanup
    and at the end, and its size, kept out of `done.json` because a worker's `PhaseDone` refuses
-   unknown keys), the machine type (the
-   smallest type in the family holding the declared CPUs and memory, never smaller than the
-   starting type; a `machine_type` the launch names wins, and a derived type's fallbacks resize
-   within their family, and a group decision of the other kind, GPU against CPU, reaches a resized
-   sibling as its candidate only, so the sibling keeps its own type), and each phase's `maxRunDuration` (build + agent or verifier timeout, times Harbor's
-   multipliers, + 1,800 s of measured overhead; never below the 4 h `max_run_seconds`, refused
-   above Batch's 14-day ceiling, 7 for FLEX_START and A3). The limit rides
-   `GcpBatchHandle.run_seconds`. A run group's sibling starts from the type the group's shared
+   unknown keys), the machine type, and each phase's `maxRunDuration` (build + agent or verifier
+   timeout, times Harbor's multipliers, + 1,800 s of measured overhead; never below the 4 h
+   `max_run_seconds`, refused above Batch's 14-day ceiling, 7 for FLEX_START and A3). The limit
+   rides `GcpBatchHandle.run_seconds`. Since 2026-11-01 a job running one trial at a time gets the
+   cheapest type in the configured family, highmem included, that holds what the phase runs plus a
+   2 GiB host reserve (`shape.HOST_RESERVE_MIB`), when the phase declares both CPUs and memory;
+   one declaring only one of them keeps the configured floor, since Harbor leaves the other
+   unlimited (4 tasks run in the 60 days to 2026-11-01 declared memory alone). A grader with several
+   verify passes counts as declaring both only when every pass does. A job running several at once, as
+   `shape.trials_at_once` reads its config, keeps at least the configured type, as every job did
+   before. A `machine_type` the launch names wins. A derived type's fallbacks resize within their
+   family, smaller as well as larger. A group decision of the other kind, GPU against CPU, reaches
+   a resized sibling as its candidate only, so the sibling keeps its own type. A run group's sibling starts from the type the group's shared
    placement decision chose: the worker marks it `placement_machine_type`, so it counts as the
    group's choice, not the launch's, and a sibling that declares more still resizes (a group
    decided on a GPU shape sizes its CPU siblings from the configured CPU family, not from
    that shape; before
    2026-10-30 none did). A resized sibling reads each shape its group's observer answers fitted
-   to its own type, the rule its fallbacks follow, so following the group never shrinks it. Harbor's deprecated `memory = "16G"` and `storage = "20G"` strings are
+   to its own type, the rule its fallbacks follow, so following the group neither grows nor
+   shrinks it. Harbor's deprecated `memory = "16G"` and `storage = "20G"` strings are
    read in MB the way Harbor converts them. A task graded in place adds its verifier timeout to the
    agent phase. A regrade-only submit sizes its grader the same way. A configured family
    with no sizing row in `shape._FAMILIES` keeps the configured type instead of refusing.
@@ -163,13 +170,58 @@ The Two-VM GCP Batch Execution Architecture provides cryptographic isolation, an
    the runner's setting, else 4) runs them in waves, and each phase's limit counts every wave (`shape.trial_waves`). Both submit paths settle the shape in
    `GcpBatchRunner._submit_shape` before writing a manifest or the credential secret, so a
    refused task leaves nothing for terminal cleanup to miss.
+   Since 2026-11-01 each phase is sized for what it runs. The agent phase holds the task
+   environment, and every verifier environment too when graded in place. The grader holds its
+   verify passes: a separate verifier's own environment (the step's table, else the task
+   verifier's, else a copy of the task's, as Harbor's `resolve_effective_verifier_env_config`
+   resolves it) and a shared one's task environment. A separate verifier whose table declares no
+   size runs with no Harbor limit, so its grader takes the configured type. The grader's type rides
+   `GcpBatchHandle.grader_machine_type` with no schema bump (an older worker ignores it and grades
+   on the agent's type), and placement reads the requested and derived flags per live phase.
+   For the grader only, the worker stamps the launch's `grader_peak` with the largest peak cores
+   and memory the same task, agent and model's graders reached at their declared limits in jobs
+   that succeeded (`ge_worker.metering.measured_grader_peak`; none after any out-of-memory kill),
+   and `shape.sized_from_peak` sizes the grader to it in whole cores and GiB, never above the
+   declaration, summed over the trials at once. The runner takes that type only when it holds less
+   than the unmeasured one (`_holds_less`) and lowers a CPU or memory limit with it; a sum that
+   refills or outgrows it, or a smaller type that still takes the declared limits (trials at once
+   sharing it), keeps the unmeasured type with no limits, since a lowered limit is what marks the
+   grade for the fail-closed check below. When the type it takes holds less than the declaration,
+   `GcpBatchHandle.grader_limits` keeps the lower CPU and memory limits, and the worker that creates
+   the grader's Batch job sets them in its env as `GE_BATCH_CONTAINER_CPUS` and
+   `GE_BATCH_CONTAINER_MEMORY_MB` (`_limits_env`). No manifest carries them, so a worker without
+   this change grades on the agent's type at the declaration rather than meeting a field its
+   runner's strict `PhaseManifest` would refuse. The VM runner (`runner.container_limits`) puts
+   them in Harbor's environment, and `GuardedDockerEnvironment` lowers Harbor's
+   `_effective_cpus` and `_effective_memory_mb` to them. Nothing enters Harbor's job config, so
+   the evaluation identity does not move, and an agent phase always keeps its declared limits.
+   A grader that ran under lowered limits keeps its grade only when its `usage.json` was read and
+   shows a full OOM watch, no kill and no verifier timeout. A seen kill, a trial whose result.json
+   records Harbor's `VerifierTimeoutError` (a lowered CPU limit can throttle a verifier past it), a
+   missing or unreadable `usage.json`, or `oom_watched: false` all fail the job at the grader stage
+   with the retryable reason `grader_lowered_limit_failure` (a `ge_core.retry_policy` row), so a
+   run group's automatic retry regrades the retained output. The phase report gives that grader
+   `FAILED`, though its Batch job succeeded, so its attempt closes as the platform's, not a
+   completed one the user pays for. A recorded kill, timeout or
+   `oom_watched: false` makes that regrade, and every later grader of the task, agent and model,
+   run at the declaration; a missing `usage.json` records nothing, so its regrade runs lowered again.
+   A standalone job shows the failure and is regraded by an operator's Retry.
+   Every phase also records what it used: the runner samples `docker stats` for each trial's
+   containers (grouped by compose project) and `/proc/meminfo` every 5 s and counts Docker's `oom`
+   events from before Harbor starts (`docker events --since` the sampler's start, so a kill before
+   the stream opens is replayed; `gcp_batch/usage.py`; `oom_watched` turns false when that
+   stream fails or ends before the phase does), then writes the peaks, the verifier timeouts its
+   trials' result.json files record, the disk's highest reading and any lowered limits to
+   `jobs/<id>/<phase>/usage.json` before `done.json`. The adapter reads it with
+   `done.json` onto `PhaseRecord.usage`, and the usage books keep it
+   (`compute-usage-metering.md`); a missing file records nothing and fails nothing.
 2. **Container Launch**: The runner container initializes the agent container (`<dataset>-env:<ver>`).
 3. **Credential Scoping**: Only agent-scoped credentials (e.g., OpenRouter API key, model gateway token, or subscription OAuth session) are injected into the agent environment. The agent container never holds judge credentials or rubrics, except for a task graded in place (below), whose verifier runs on this VM, or a task whose own Compose file writes a judge name into `main`, which nothing refuses. A task's Compose services are the other holder: the runner offers them the judge's names through `service-channel.json`, and Compose substitutes a name wherever the task's file writes `${NAME}`, so a simulator runs on this VM beside the agent.
 4. **Execution & Streaming**: The agent harness interacts with the environment tools and shell. The runner monitors execution and streams trajectory chunks back to the central platform.
 5. **Artifact Extraction**: Upon completion or timeout, the runner extracts only the file paths explicitly declared in `task.toml` under `artifacts = [...]`. These files are hashed, bundled, and uploaded to CAS. Since 2026-10-28 the job dir ships through `put_run_tree`: a link to a file inside its own trial (or, outside any trial, in the folder) ships as that file, and any other link, socket or fifo is left out and listed in the tree's `unshipped-paths.json`. Before, one such link lost the run (2aa783dd, 0d6d24b8, 184d873d). Each phase's `done.json` also names the Harbor its VM ran (`harbor_commit`); the adapter copies it to the phase's `PhaseRecord`, and ingest stamps the grading phase's commit on each trial as `_ge_harbor_commit`.
 
 ### Phase 2: The Grader Virtual Machine
-1. **VM Provisioning**: GCP Batch provisions a clean, isolated grader instance running the grader image family. The grader starts at the agent's final candidate and zone and never moves the run group's placement decision. After a successful reservation insert it keeps its hold and creates, even while the agent group's decision reads a zero wave (2026-09-28; placement itself is in the worker runbook's run-group placement section).
+1. **VM Provisioning**: GCP Batch provisions a clean, isolated grader instance running the grader image family, sized for what the grader runs (Phase 1's sizing paragraph). The grader starts at the agent's final candidate and zone and never moves the run group's placement decision. After a successful reservation insert it keeps its hold and creates, even while the agent group's decision reads a zero wave (2026-09-28; placement itself is in the worker runbook's run-group placement section).
 2. **Verifier Build**: The runner mounts the Phase 1 CAS artifacts into the workspace and builds the task verifier (`tests/Dockerfile`) on top of the resident base image (`<dataset>-grader:<ver>`).
 3. **Judge Ingestion & Execution**: The runner injects LLM judge credentials (`REWARDKIT_JUDGE`, `OPENAI_API_KEY`, etc.) and executes `tests/test.sh`.
 4. **Scoring & Reward Packaging**: RewardKit executes deterministic checks, heuristic evaluations, or LLM-based rubric grading, emitting structured `reward.json` and `reward-details.json`.
@@ -722,7 +774,7 @@ The same retries, and run-group operator retries, ask `lane_refusal` about the l
 
 ## GPU tasks (2026-10-02)
 
-A task whose `[environment]` declares `gpus > 0` runs its agent phase on a GPU VM; the grader phase gets a GPU only when Harbor's effective verifier environment (`resolve_effective_verifier_env_config`) declares one, so worldauditbench-threejs grades on the CPU type. Admission (`sandbox._task_gpus`) records each phase's count and types as a `job_sandbox_gpus` row, which `JobSubmission.environment_kwargs` hands back as `gpus`; retries copy the rows. `gpus` is a per-task kwarg on the gcpbatch lane row (2026-10-12), so one run group launches GPU and CPU tasks together, each child on its own VM shape, instead of refusing them as different execution plans.
+A task whose `[environment]` declares `gpus > 0` runs its agent phase on a GPU VM; the grader phase gets a GPU only when Harbor's effective verifier environment (`resolve_effective_verifier_env_config`) declares one, so worldauditbench-threejs grades on the CPU type. Since 2026-11-01 each CPU phase of a GPU job is sized as in a CPU job (`_with_derived` reads the phases in `gpu_shapes`): that grader gets its own type and measured limits, and all 21 GPU jobs to that date put the GPU on the agent alone. Admission (`sandbox._task_gpus`) records each phase's count and types as a `job_sandbox_gpus` row, which `JobSubmission.environment_kwargs` hands back as `gpus`; retries copy the rows. `gpus` is a per-task kwarg on the gcpbatch lane row (2026-10-12), so one run group launches GPU and CPU tasks together, each child on its own VM shape, instead of refusing them as different execution plans.
 
 `gcp_batch/gpus.py` holds one registry row per GPU type, cheapest first: T4 is an `n1-standard-N` with an attached `nvidia-tesla-t4` (an `accelerators` block), L4 is a `g2-standard-N` that implies it. A GPU shape is the machine-type string placement already keys on, with an attached accelerator spelled `n1-standard-4+nvidia-tesla-t4:1`; `machine_of` and `gpu_of` read it back. `placement.phase_shapes` maps the task's `gpu_types` in its own order (none: T4 then L4), sized to the smallest machine with the job's CPU type's vCPUs (`n2-standard-4` gives `n1-standard-4` and `g2-standard-4`); unregistered types are skipped and a request no row can hold is refused at submit. The handle stores `gpu_shapes` per phase, and a GPU phase places with `GcpBatchSettings.for_shapes`, so it never tries the estate's CPU types; `_create` also refuses a GPU phase on any other shape (`gpu_shape_mismatch`, not retryable), and a reservation recovered by `find()` gets its accelerator spelled back on.
 

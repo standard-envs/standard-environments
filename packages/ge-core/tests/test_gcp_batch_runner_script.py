@@ -56,8 +56,21 @@ environment_mode = "separate"
 """
 
 
-def _fake_harbor(tmp_path: Path, *, exit_code: int = 0) -> Path:
-    """Writes a Harbor-shaped job dir under `jobs_dir/job_name` and records env."""
+def _fake_harbor(
+    tmp_path: Path, *, exit_code: int = 0, trial_exception: str | None = None
+) -> Path:
+    """Writes a Harbor-shaped job dir under `jobs_dir/job_name` and records env; each
+    trial's result.json carries *trial_exception* as Harbor's `exception_info`."""
+    exception = (
+        {
+            "exception_type": trial_exception,
+            "exception_message": "verifier exceeded its timeout",
+            "exception_traceback": "Traceback (most recent call last): ...",
+            "occurred_at": "2026-11-01T23:41:22Z",
+        }
+        if trial_exception
+        else None
+    )
     script = tmp_path / "fake-harbor.py"
     script.write_text(
         textwrap.dedent(
@@ -72,7 +85,9 @@ def _fake_harbor(tmp_path: Path, *, exit_code: int = 0) -> Path:
                 (trial / "agent").mkdir(parents=True)
                 (trial / "artifacts").mkdir()
                 trial_id = f"00000000-0000-0000-0000-{{n:012d}}"
-                (trial / "result.json").write_text(json.dumps({{"id": trial_id}}))
+                (trial / "result.json").write_text(
+                    json.dumps({{"id": trial_id, "exception_info": {exception!r}}})
+                )
                 lock = {{"environment": {{"docker_image": "example/img:1"}}}}
                 (trial / "lock.json").write_text(json.dumps(lock))
             result = {{"id": config["job_name"], "config": config}}
@@ -980,15 +995,17 @@ async def test_a_manifest_naming_no_tree_cas_is_refused(tmp_path: Path) -> None:
         )
 
 
-async def _run_disk_phase(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, used: list):
+async def _run_disk_phase(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, used: list, usage=None
+):
     """One agent phase whose boot disk reads *used* GiB in turn, of 56 GiB."""
     from collections import namedtuple
 
-    usage = namedtuple("usage", "total used free")
+    disk = namedtuple("disk", "total used free")
     readings = iter(used)
     monkeypatch.setattr(
         "ge_core.gcp_batch.runner.shutil.disk_usage",
-        lambda _path: usage(56 * 1024**3, next(readings) * 1024**3, 0),
+        lambda _path: disk(56 * 1024**3, next(readings) * 1024**3, 0),
     )
     harbor = _fake_harbor(tmp_path)
     named, trees, task_cas, manifest = await _stage(tmp_path, phase=BatchPhase.AGENT)
@@ -1002,6 +1019,7 @@ async def _run_disk_phase(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, used:
         harbor_bin=str(harbor),
         poll_seconds=0.05,
         stage=lambda _images: None,
+        usage=usage,
     )
     return named, manifest
 
@@ -1032,3 +1050,109 @@ async def test_a_phase_done_json_stays_readable_by_the_previous_worker(
     named, manifest = await _run_disk_phase(tmp_path, monkeypatch, [12, 52, 40])
     written = await named.read(done_object(manifest.job_id, BatchPhase.AGENT))
     assert set(json.loads(written)) <= deployed
+
+
+class _Sampled:
+    """A sampler that saw one 3 GiB, 1.5-core trial and one out-of-memory kill."""
+
+    def __init__(self) -> None:
+        """Not yet started."""
+        self.started = False
+
+    def start(self) -> None:
+        """Harbor was submitted."""
+        self.started = True
+
+    async def stop(self):
+        """The peaks, as `UsageSampler.stop` returns them."""
+        from ge_core.gcp_batch.usage import PhaseUsage
+
+        return PhaseUsage(
+            trial_memory_peak_mib=3072, trial_cpu_peak_cores=1.5, oom_kills=1, samples=4
+        )
+
+
+async def test_a_phase_writes_what_it_used_beside_done_json(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The sampler's peaks and the disk's highest reading go to usage.json, which the
+    worker reads when it sees done.json."""
+    from ge_core.gcp_batch.manifest import usage_object
+    from ge_core.gcp_batch.usage import PhaseUsage
+
+    sampler = _Sampled()
+    named, manifest = await _run_disk_phase(
+        tmp_path, monkeypatch, [12, 52, 40], usage=sampler
+    )
+    assert sampler.started
+    usage = PhaseUsage.model_validate_json(
+        await named.read(usage_object(manifest.job_id, BatchPhase.AGENT))
+    )
+    assert (usage.trial_memory_peak_mib, usage.trial_cpu_peak_cores) == (3072, 1.5)
+    assert (usage.oom_kills, usage.disk_used_gib, usage.disk_total_gib) == (1, 52, 56)
+    await named.read(done_object(manifest.job_id, BatchPhase.AGENT))
+
+
+async def test_a_phase_without_a_sampler_writes_no_usage(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Nothing sampled, nothing written: the worker then records no measurement."""
+    from ge_core.gcp_batch.manifest import usage_object
+    from ge_core.gcp_batch.objects import NamedObjectMissing
+
+    named, manifest = await _run_disk_phase(tmp_path, monkeypatch, [12, 52, 40])
+    with pytest.raises(NamedObjectMissing):
+        await named.read(usage_object(manifest.job_id, BatchPhase.AGENT))
+
+
+async def test_a_graders_lowered_limits_reach_harbor_and_its_usage(
+    tmp_path: Path,
+) -> None:
+    """A grader job's env limits reach Harbor's environment and usage.json, with its
+    verifier timeouts; the sampler is watching before Harbor is submitted."""
+    from ge_core.gcp_batch.manifest import ContainerLimits, usage_object
+    from ge_core.gcp_batch.runner import container_limits
+    from ge_core.gcp_batch.usage import PhaseUsage
+    from ge_core.harbor.guarded_environment import (
+        CONTAINER_CPUS_ENV,
+        CONTAINER_MEMORY_ENV,
+    )
+
+    harbor = _fake_harbor(tmp_path, trial_exception="VerifierTimeoutError")
+    named, trees, task_cas, manifest = await _stage(tmp_path, phase=BatchPhase.AGENT)
+    sampler = _Sampled()
+    watched_first: list[bool] = []
+
+    async def before_submit() -> None:
+        """Record whether the sampler started before Harbor is submitted."""
+        watched_first.append(sampler.started)
+
+    limits = container_limits({CONTAINER_CPUS_ENV: "2", CONTAINER_MEMORY_ENV: "6144"})
+    assert limits == ContainerLimits(cpus=2, memory_mib=6144)
+    assert container_limits({}) is None
+    done = await run_phase(
+        job_id=manifest.job_id,
+        phase=BatchPhase.AGENT,
+        named=named,
+        task_cas_for=_stores(task_cas, trees),
+        work=tmp_path / "work",
+        secret=None,
+        harbor_bin=str(harbor),
+        poll_seconds=0.05,
+        stage=lambda _images: None,
+        before_submit=before_submit,
+        usage=sampler,
+        limits=limits,
+    )
+    assert watched_first == [True]
+    restored = tmp_path / "restored"
+    await trees.materialise_dir(done.output_digest, restored)
+    seen = json.loads(
+        (restored / "jobs" / str(manifest.job_id) / "seen-env.json").read_text()
+    )
+    assert (seen[CONTAINER_CPUS_ENV], seen[CONTAINER_MEMORY_ENV]) == ("2", "6144")
+    usage = PhaseUsage.model_validate_json(
+        await named.read(usage_object(manifest.job_id, BatchPhase.AGENT))
+    )
+    assert (usage.limit_cpus, usage.limit_memory_mib) == (2, 6144)
+    assert usage.verifier_timeouts == 1

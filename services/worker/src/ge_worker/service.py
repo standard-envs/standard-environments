@@ -192,6 +192,7 @@ from ge_core.bundle import (
     task_reference_digest,
 )
 from ge_core.config import GcpBatchSettings, RunnerEnvironment
+from ge_core.gcp_batch.manifest import GRADER_PEAK
 from ge_core.gcp_batch.placement import (
     EligibleCandidate,
     as_eligible,
@@ -305,6 +306,7 @@ from ge_worker.metering import (
     JobUsageMeter,
     close_job_attempts,
     close_terminal_attempts,
+    measured_grader_peak,
 )
 from ge_worker.phases import PREPARE_WAIT_REASONS, JobState, phase_of
 from ge_worker.placement_observer import GroupPick, PlacementDecisionObserver
@@ -1403,6 +1405,19 @@ class JobService:
             kwargs["placement_machine_type"] = decided_machine_type
         return spec.model_copy(update={"environment_kwargs": kwargs})
 
+    async def _with_grader_peak(
+        self, session: AsyncSession, spec: JobSpec, source_agent_job_id: UUID | None
+    ) -> JobSpec:
+        """*spec* carrying its grader's measured peak, for the lane to size it from;
+        a regrade's is its source agent job's."""
+        peak = await measured_grader_peak(
+            session, spec.harbor_job_config, source_agent_job_id
+        )
+        if peak is None:
+            return spec
+        kwargs = {**spec.environment_kwargs, GRADER_PEAK: peak}
+        return spec.model_copy(update={"environment_kwargs": kwargs})
+
     async def _resolve_decided_candidate(
         self, session: AsyncSession, group_id: UUID, decision: store.PlacementDecision
     ) -> int:
@@ -1989,6 +2004,9 @@ class JobService:
         try:
             if self._placement_observer(job, runner) is not None:
                 spec = await self._with_placement_candidate(session, job, runner, spec)
+                spec = await self._with_grader_peak(
+                    session, spec, job.source_agent_job_id
+                )
             # Materialisation, credentials and placement take long enough for a
             # suspension to land; recheck right before the side effect (CodeRabbit).
             if await self._owner_suspended(session, job):

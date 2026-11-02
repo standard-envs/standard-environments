@@ -192,7 +192,9 @@ retries retain the original physical execution and link its replacement.
 The local runner persists job configuration, a durable handle, and Harbor output
 so status and collection survive a worker restart. Harbor's process environment is
 an allowlist (`LocalHarborRunner._child_env`: the frozen PATH, Docker client
-settings, the reviewed selectors) and no `HOME`, so Harbor resolves `~` through the uid's passwd entry:
+settings, the reviewed selectors, and on a Batch grader VM smaller than its task's
+declaration the two container limits, `GE_BATCH_CONTAINER_CPUS` and
+`GE_BATCH_CONTAINER_MEMORY_MB`, since 2026-11-01) and no `HOME`, so Harbor resolves `~` through the uid's passwd entry:
 `/home/ge` in the hosted control-plane image (uid 65532), the user's own home on a
 laptop. Its `~/.cache/harbor` is a download cache shared across jobs, as on any host;
 a uid with no passwd entry would crash Harbor's import, so for one the runner sets
@@ -443,7 +445,11 @@ decision and logs once per state change, not once per poll. A wave
 smaller than the group is normal, not a stall; a wave of zero waits quietly
 until headroom frees up. Each sibling submits the decision's machine type, marked
 `placement_machine_type` so the runner treats it as the group's choice: a sibling
-whose task declares more CPUs or memory still gets a bigger type of that family.
+whose task declares more CPUs or memory still gets a bigger type of that family, and
+since 2026-11-01 one running a single trial that needs less gets a smaller one
+(`two-vm-gcp-batch.md`). The worker also stamps a gcpbatch launch with its grader's
+measured peak (`grader_peak`, from `ge_worker.metering.measured_grader_peak`) for
+the runner to size the grader from.
 
 Candidates are ranked by that live `available_vm_count`, descending, with
 declared order only as the tie-break (ticket 183, reversing 164's KD1 "eligibility

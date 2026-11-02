@@ -177,8 +177,8 @@ async def marked_model_group_owners(session: AsyncSession) -> set[tuple[str, UUI
 
 
 async def backfill_model_setups(sessions: async_sessionmaker[AsyncSession]) -> int:
-    """Mark, once, each setup holding a group but no stored row (saved before setups
-    were stored); the score worker's start runs it. Returns how many."""
+    """Mark, once, each setup holding a group, never built and with no stored row (saved
+    before setups were stored); the score worker's start runs it. Returns how many."""
     from ge_api.services.analyze_rebuild import request_rebuilds
 
     try:
@@ -190,6 +190,8 @@ async def backfill_model_setups(sessions: async_sessionmaker[AsyncSession]) -> i
                     await session.execute(
                         sa.select(LeaderboardModelSettings.id, column).where(
                             column.is_not(None),
+                            # A build that stored nothing set it; a change marks that.
+                            LeaderboardModelSettings.computed_at.is_(None),
                             sa.exists().where(
                                 LeaderboardModelGroup.settings_id
                                 == LeaderboardModelSettings.id

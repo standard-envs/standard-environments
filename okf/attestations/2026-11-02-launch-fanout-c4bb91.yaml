@@ -1,0 +1,56 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/launch-fanout"
+  at: "2026-11-02T02:03:35Z"
+  kind: reread
+  status: pass
+  method: "Read the new paragraph against routers/run_groups._cover_longest_run, _fan_out_group and submit_group/create_run_group_comparison, services/jobs.ModelAdmission and longest_declared_run, credentials.CredentialPreflight.cover and tables/run_groups.RunGroupAttemptSlot.slot_id; test_each_added_task_adds_only_its_job_and_credential_rows fails on the branch base (90 against 48) and passes here. The rest of the note was not re-read."
+  details: "Launch fan-out (2026-11-01): a new paragraph after the lane registry's one-child-job-per-task sentence says the launch reads task.toml facts once and covers the credential preflight for the longest run before any job row, checks models once per distinct input (ModelAdmission), and inserts slots as one statement; 8 to 3 statements per task."
+- note: "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
+  by: "claude/launch-fanout"
+  at: "2026-11-02T02:03:35Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph against credentials.preflight_refresh (new session on the engine), _publish_credential_refresh (with_for_update), CredentialPreflight.cover and __call__, jobs.submit_task_job's per-task preflight, the Cloud SQL log line at 2026-11-01T23:14:59.400Z (idle-in-transaction timeout) and the 10min idle_in_transaction_session_timeout read on production; test_a_launch_refreshes_a_sign_in_before_any_job_row_names_it fails on the branch base ([1] == [0]) and passes here. The rest of the ADR was not re-read."
+  details: "Launch deadlock (2026-11-01): a paragraph after the preflight-connection paragraph says a run group launch covers its longest declared run before writing any job, and why: the rotation's FOR UPDATE waits on the key-share lock an earlier job_credentials row holds in the launch's transaction."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/launch-fanout"
+  at: "2026-11-02T02:03:36Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because credentials.py, jobs.py or routers/run_groups.py changed. Searched the note for CredentialPreflight, preflight, ModelAdmission, validate_models_for_selected_credential and the run-group fan-out; it describes none of the changed behavior (the per-request cover floor, the once-per-launch model check, the slot sentinel). The note was not re-read in full."
+- note: "okf/architectures/auth-byok-run-security-spec.md"
+  by: "claude/launch-fanout"
+  at: "2026-11-02T02:03:37Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because credentials.py, jobs.py or routers/run_groups.py changed. Searched the note for CredentialPreflight, preflight, ModelAdmission, validate_models_for_selected_credential and the run-group fan-out; it describes none of the changed behavior (the per-request cover floor, the once-per-launch model check, the slot sentinel). The note was not re-read in full."
+- note: "okf/architectures/auth-byok-spec-review.md"
+  by: "claude/launch-fanout"
+  at: "2026-11-02T02:03:38Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because credentials.py, jobs.py or routers/run_groups.py changed. Searched the note for CredentialPreflight, preflight, ModelAdmission, validate_models_for_selected_credential and the run-group fan-out; it describes none of the changed behavior (the per-request cover floor, the once-per-launch model check, the slot sentinel). The note was not re-read in full."
+- note: "okf/architectures/auth-byok-user-flows.md"
+  by: "claude/launch-fanout"
+  at: "2026-11-02T02:03:39Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because credentials.py, jobs.py or routers/run_groups.py changed. Searched the note for CredentialPreflight, preflight, ModelAdmission, validate_models_for_selected_credential and the run-group fan-out; it describes none of the changed behavior (the per-request cover floor, the once-per-launch model check, the slot sentinel). The note was not re-read in full."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/launch-fanout"
+  at: "2026-11-02T02:03:40Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because credentials.py, jobs.py or routers/run_groups.py changed. Searched the note for CredentialPreflight, preflight, ModelAdmission, validate_models_for_selected_credential and the run-group fan-out; it describes none of the changed behavior (the per-request cover floor, the once-per-launch model check, the slot sentinel). The note was not re-read in full."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/launch-fanout"
+  at: "2026-11-02T02:03:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because credentials.py, jobs.py or routers/run_groups.py changed. Searched the note for CredentialPreflight, preflight, ModelAdmission, validate_models_for_selected_credential and the run-group fan-out; it describes none of the changed behavior (the per-request cover floor, the once-per-launch model check, the slot sentinel). The note was not re-read in full."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/launch-fanout"
+  at: "2026-11-02T02:03:42Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because credentials.py, jobs.py or routers/run_groups.py changed. Searched the note for CredentialPreflight, preflight, ModelAdmission, validate_models_for_selected_credential and the run-group fan-out; it describes none of the changed behavior (the per-request cover floor, the once-per-launch model check, the slot sentinel). The note was not re-read in full."

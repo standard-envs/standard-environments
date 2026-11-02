@@ -461,6 +461,8 @@ async def test_backfill_marks_each_unstored_setup_once(session, users):
         await session.execute(
             sa.delete(table).where(table.settings_id == context.row.id)
         )
+        # As the migration leaves a setup saved before rows were stored: never built.
+        context.row.computed_at = None
     await session.flush()
     sessions = worker_sessions(session)
     assert await backfill_model_setups(sessions) == 2
@@ -471,6 +473,19 @@ async def test_backfill_marks_each_unstored_setup_once(session, users):
         assert stored is not None and stored.page is None
         assert await analyze_parts.marks_of(session, [stored.board_id])
     assert await backfill_model_setups(sessions) == 0
+
+
+async def test_backfill_leaves_a_setup_whose_build_stored_nothing(session, users):
+    """A setup whose rebuild stored nothing (its owner left) was built, so the score
+    worker's start does not mark it again; only a change does."""
+    _, context = await _setup(session, "benchmark")
+    (await session.get(User, OWNER)).is_active = False
+    await groups.refresh_model_group_settings(session, context.row)
+    await session.flush()
+    assert await stored_setup(session, context.row) is None
+    assert await backfill_model_setups(worker_sessions(session)) == 0
+    await session.refresh(context.row)
+    assert not context.row.dirty
 
 
 @pytest.mark.parametrize("audience", ["benchmark", "public"])

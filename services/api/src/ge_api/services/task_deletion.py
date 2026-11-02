@@ -27,6 +27,7 @@ from ge_api.db.tables import (
 from ge_api.db.tables.repo_sources import RepoImport, RepoImportTask, RepoSource
 from ge_api.services.analyze_stats import mark_member_boards
 from ge_api.services.bundles import lock_task_identity
+from ge_api.services.human_review_access import task_versions
 from ge_api.services.owned_run_deletion import (
     MAX_SELECTED_RUNS,
     delete_owned_runs,
@@ -53,9 +54,15 @@ CASCADE_OWNERS = {
 }
 #: Cascading rows that are the owner's own grants or attestations about the version.
 OWNERS_OWN = frozenset({"task_shares", "task_owner_trusts"})
-#: Cascading rows another user wrote as a child of the owner's group (an Add a judge
-#: request): they go with the group, as its gradings go with the runs (2026-10-13 rule).
-CHILDREN_OF_OWNERS = frozenset({"run_group_additional_grading_requests"})
+#: Cascading children of the owner's group or runs (an Add a judge request, a review
+#: round and each reviewer's presentation): they go with them (2026-10-13 rule).
+CHILDREN_OF_OWNERS = frozenset(
+    {
+        "run_group_additional_grading_requests",
+        "human_review_collections",
+        "human_review_presentations",
+    }
+)
 # Review note (PR 1171): a request in a surviving group keeps its job_ids. Purging
 # sets `purged_at` and keeps the job row, so a replay names real rows and reports
 # what the press queued, as `run_group_operator_retry_requests` does after a purge.
@@ -425,6 +432,16 @@ async def remove_version(session: AsyncSession, task: Task) -> None:
     # and the runs the archived benchmark showed go with the version either way.
     for model in CLEARED:
         await session.execute(sa.delete(model).where(model.task_id == task_id))
+    # Review rounds holding this version went with its slots, so the versions left are
+    # due for the sweep to compare again.
+    await session.execute(
+        sa.update(RunGroupTask)
+        .where(
+            RunGroupTask.task_id.in_(task_versions(family)),
+            RunGroupTask.review_snapshot.is_not(None),
+        )
+        .values(review_prepared_at=None)
+    )
     # The predecessor now points past this version, so one version stays current.
     # Review note (PR 892): the session synchronizes this update into cached rows, so
     # removing several versions newest-first still reads each successor as rewired

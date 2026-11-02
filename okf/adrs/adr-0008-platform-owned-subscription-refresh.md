@@ -124,6 +124,14 @@ preflight per engine may acquire the extra connection; other due submissions
 receive a retry-shortly refusal before nested checkout. Non-due credentials
 bypass admission, so requests never queue behind refresh while holding pool leases.
 
+A run group launch covers its longest declared run before it writes any job
+(`CredentialPreflight.cover`, 2026-11-01). The rotation's `FOR UPDATE` on the credential
+row waits on the key-share lock that an earlier job's `job_credentials` row holds in the
+launch's own transaction, and the launch waits on the rotation. Before the cover, a longer
+task part-way through a 254-task launch refreshed the sign-in mid-fan-out, and Postgres
+ended the idle launch at its 10-minute idle-in-transaction timeout. The retry then found
+the token fresh, which is why such a launch failed once and worked on the second click.
+
 ## Alternatives considered
 
 - **Re-import from the laptop at dispatch.** Works only while the worker runs

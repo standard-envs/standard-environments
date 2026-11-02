@@ -74,8 +74,9 @@ that overflow to infinity, and text that cannot encode as UTF-8.
 
 Source hashes bind full retained raw bytes before scrubbing, scrubbed hashes bind bytes
 after the scrubber, and rendered hashes bind the final document or sanitized asset.
-Candidates share both the raw Original hash and the complete rendered Original hash,
-including embedded CSS, SVG and raster dependencies. Revised-only assets may differ.
+Candidates of one task version share both the raw Original hash and the complete
+rendered Original hash, including embedded CSS, SVG and raster dependencies; each
+version keeps its own. Revised-only assets may differ.
 A revealed identity and an export carry scrubbed and rendered hashes only. Raw hashes
 stay server-side, because one could confirm a guess at a secret the scrubber removed.
 

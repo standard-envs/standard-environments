@@ -6042,3 +6042,111 @@ def test_review_rekey_sees_a_presentation_saved_while_it_waits(
                 == 1
             )
         engine.dispose()
+
+
+def test_review_version_rekey_keeps_saved_rounds_numbered_per_task(
+    database_url: str,
+) -> None:
+    """Rounds of versions 1 and 2 become one task's rounds 1 and 2 in creation order,
+    keeping a saved decision, and every declared launch is due for a new round."""
+    with temporary_migrated_database(database_url, purpose="review-versions") as url:
+        config = _alembic_config(url)
+        command.downgrade(config, "a7d3e19c5b42")
+        engine = sa.create_engine(url.replace("+asyncpg", "+psycopg"))
+        ids = {
+            "first": uuid4(),
+            "second": uuid4(),
+            "benchmark": uuid4(),
+            "group": uuid4(),
+            "older": uuid4(),
+            "newer": uuid4(),
+            "presentation": uuid4(),
+            "user": "review-versions",
+            "digest": "sha256:" + "a" * 64,
+            "other": "sha256:" + "b" * 64,
+            "scope": "benchmark:review-versions:deployment:prod",
+        }
+        task = (
+            "INSERT INTO tasks (task_id, org, name, version, digest, state, "
+            "provenance, contributor_id, title) VALUES (:{id}, 'migration', "
+            "'review', {version}, :{digest}, 'draft'::review_state, "
+            "'benchmark_reference'::task_provenance, :user, 'Review')"
+        )
+        launch = (
+            "INSERT INTO run_group_tasks (group_id, ordinal, task_id, task_digest, "
+            "archive_digest, review_snapshot, review_prepared_at) VALUES "
+            "(:group, {ordinal}, :{id}, :{digest}, :digest, '{{}}', now())"
+        )
+        round_ = (
+            "INSERT INTO human_review_collections (collection_id, "
+            "custom_benchmark_id, scope_key, task_id, round_number, "
+            "inventory_digest, task_digest, contract_digest, "
+            "renderer_policy_version, contract_snapshot, membership_digest, state, "
+            "intended_count, coverage, created_at) VALUES (:{id}, :benchmark, "
+            ":scope, :{task}, 1, :digest, :digest, :digest, 'v1', '{{}}', :digest, "
+            "'ready', 2, '[]', now() - interval '{age} minutes')"
+        )
+        statements = (
+            "INSERT INTO users (user_id, role) VALUES (:user, 'contributor')",
+            task.format(id="first", version=1, digest="digest"),
+            task.format(id="second", version=2, digest="other"),
+            "INSERT INTO custom_benchmarks (benchmark_id, owner_id, name, "
+            "domain_keys, capability_keys, taxonomy_version) VALUES (:benchmark, "
+            ":user, 'review', '{software_computing}', "
+            "'{coding_software_maintenance}', 'v1')",
+            "INSERT INTO run_groups (group_id, custom_benchmark_id, "
+            "dataset_manifest_digest, submitted_by, idempotency_key, "
+            "request_digest, task_set_digest, n_attempts, selected_task_count, "
+            "target_count, planned_trial_count, retry_max_retries, "
+            "retry_spend_ceiling_usd, environment) VALUES (:group, :benchmark, "
+            ":digest, :user, 'review', :digest, :digest, 1, 2, 2, 4, 0, 0, 'docker')",
+            launch.format(ordinal=0, id="first", digest="digest"),
+            launch.format(ordinal=1, id="second", digest="other"),
+            round_.format(id="older", task="second", age=60),
+            round_.format(id="newer", task="first", age=1),
+            "INSERT INTO human_review_presentations (presentation_id, "
+            "collection_id, reviewer_id, policy_version, revision) VALUES "
+            "(:presentation, :newer, :user, 'v1', 1)",
+            "INSERT INTO human_review_decisions (presentation_id, revision, "
+            "outcome, selected_candidate_ids, notes, idempotency_key, "
+            "request_digest) VALUES (:presentation, 1, 'skip', '{}', '', 'kept', "
+            ":digest)",
+        )
+        with engine.begin() as connection:
+            for statement in statements:
+                connection.execute(sa.text(statement), ids)
+
+        command.upgrade(config, "head")
+
+        with engine.connect() as connection:
+            rounds = {
+                row.collection_id: (row.task_org, row.task_name, row.round_number)
+                for row in connection.execute(
+                    sa.text(
+                        "SELECT collection_id, task_org, task_name, round_number "
+                        "FROM human_review_collections"
+                    )
+                )
+            }
+            assert rounds == {
+                ids["older"]: ("migration", "review", 1),
+                ids["newer"]: ("migration", "review", 2),
+            }
+            assert connection.execute(
+                sa.text("SELECT shown_task_ids FROM human_review_decisions")
+            ).all() == [([],)]
+            assert connection.execute(
+                sa.text("SELECT review_prepared_at FROM run_group_tasks")
+            ).all() == [(None,), (None,)]
+
+        command.downgrade(config, "a7d3e19c5b42")
+
+        with engine.connect() as connection:
+            assert sorted(
+                connection.execute(
+                    sa.text(
+                        "SELECT task_id, round_number FROM human_review_collections"
+                    )
+                ).all()
+            ) == sorted([(ids["second"], 1), (ids["first"], 2)])
+        engine.dispose()

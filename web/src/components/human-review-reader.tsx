@@ -12,6 +12,12 @@ import {
 
 import { buttonClass, RevealedReviewEvidence } from "./human-review-panels";
 
+/** The task versions a saved decision showed, or every version in the round. */
+function savedVersions(review: HumanReview): string[] {
+  const saved = review.decision?.shownTaskIds ?? [];
+  return saved.length ? saved : [...new Set(review.candidates.map((item) => item.taskId))];
+}
+
 /** Display complete passive documents alongside host-owned categorical review controls. */
 export function HumanReviewReader({ initialReview, devUserId, onSaved, onClose }: {
   initialReview: HumanReview; devUserId: string; onSaved: (review: HumanReview) => void; onClose: () => void;
@@ -43,10 +49,21 @@ export function HumanReviewReader({ initialReview, devUserId, onSaved, onClose }
       ? initialReview.decision.outcome : "preferred",
   );
   const [notes, setNotes] = useState(initialReview.decision?.notes ?? "");
+  const [shown, setShown] = useState(() => savedVersions(initialReview));
   const [notice, setNotice] = useState("");
   const [evidence, setEvidence] = useState<unknown>(null);
   const saveIntent = useRef<{ body: string; key: string } | null>(null);
-  const candidate = review.candidates.find((item) => item.candidateId === candidateId);
+  // One round spans the task's versions, oldest first; the reviewer shows any set of them.
+  const versions = [...new Map(review.candidates.map((item) => [item.taskId, item.version])).entries()]
+    .sort((left, right) => left[1] - right[1]);
+  const visible = review.candidates.filter((item) => shown.includes(item.taskId));
+  const candidate = visible.find((item) => item.candidateId === candidateId) ?? visible[0];
+  const activeId = candidate?.candidateId ?? "";
+  // Picks of a hidden version are kept for when it is shown again, but never saved.
+  const chosen = selected.filter((id) => visible.some((item) => item.candidateId === id));
+  /** Name a candidate with its version once the round holds more than one. */
+  const name = (item: HumanReview["candidates"][number]) =>
+    versions.length > 1 ? `Candidate ${item.label} · v${item.version}` : `Candidate ${item.label}`;
   /** Refresh closed completions without restoring private cache or reader state. */
   function acceptCompletion() {
     if (active.current) return true;
@@ -59,7 +76,7 @@ export function HumanReviewReader({ initialReview, devUserId, onSaved, onClose }
     // A replayed save answers from its own, older round; the task view keeps the newest.
     if ((next.roundNumber ?? 1) >= (current.data.roundNumber ?? 1)) queryClient.setQueryData(taskKey, next);
     if (next.presentationId !== review.presentationId) setCandidateId(next.candidates[0]?.candidateId ?? "");
-    setReview(next); setSelected(next.decision?.selectedCandidateIds ?? []);
+    setReview(next); setSelected(next.decision?.selectedCandidateIds ?? []); setShown(savedVersions(next));
     setOutcome(next.decision?.outcome === "none" || next.decision?.outcome === "skip" ? next.decision.outcome : "preferred");
     setNotes(next.decision?.notes ?? "");
     setEvidence(null); saveIntent.current = null; onSaved(next);
@@ -86,14 +103,14 @@ export function HumanReviewReader({ initialReview, devUserId, onSaved, onClose }
     },
   });
   const document = useQuery({
-    queryKey: humanReviewKeys.document(devUserId, review.collectionId, review.presentationId, candidateId, view),
-    queryFn: ({ signal }) => fetchHumanReviewDocument(review.groupId, review.taskId, candidateId, view, signal),
+    queryKey: humanReviewKeys.document(devUserId, review.collectionId, review.presentationId, activeId, view),
+    queryFn: ({ signal }) => fetchHumanReviewDocument(review.groupId, review.taskId, activeId, view, signal),
     enabled: candidate !== undefined && review.presentationId !== null,
     retry: false, gcTime: 0, refetchOnWindowFocus: false,
   });
   const reveal = useMutation({
     mutationFn: (id: string) => fetchHumanReviewCandidateEvidence(review.groupId, review.taskId, id),
-    onSuccess: (payload, id) => { if (id === candidateId) setEvidence(payload); },
+    onSuccess: (payload, id) => { if (id === activeId) setEvidence(payload); },
   });
   const exporting = useMutation({
     // The round this reader holds, which a newer round may have superseded.
@@ -110,16 +127,17 @@ export function HumanReviewReader({ initialReview, devUserId, onSaved, onClose }
     .some((error) => error instanceof ApiRequestError && [403, 404].includes(error.status))
     || (save.error instanceof ApiRequestError && save.error.status === 404);
   const conflict = save.error instanceof ApiRequestError && save.error.status === 409;
-  const choice: HumanReviewOutcome = outcome === "preferred" ? selected.length === 1 ? "favorite" : "tie" : outcome;
+  const choice: HumanReviewOutcome = outcome === "preferred" ? chosen.length === 1 ? "favorite" : "tie" : outcome;
   const input = { presentationId: review.presentationId!, expectedRevision: review.revision, outcome: choice,
-    selectedCandidateIds: outcome === "preferred" ? selected : [], notes };
+    selectedCandidateIds: outcome === "preferred" ? chosen : [], notes,
+    shownTaskIds: versions.map(([taskId]) => taskId).filter((taskId) => shown.includes(taskId)) };
   const body = JSON.stringify(input);
   // A superseded round takes no new decision, since the server saves only on the newest
   // round; the one retry it takes is the same save whose reply was lost, which it replays.
   const lostReply = save.isError && !conflict && save.variables !== undefined
     && JSON.stringify({ ...save.variables, idempotencyKey: undefined }) === body;
   const canSave = review.presentationId !== null && canReview && (!superseded || lostReply) && !save.isPending && !reload.isPending && !current.isFetching && !conflict
-    && (outcome !== "preferred" || selected.length > 0);
+    && (outcome !== "preferred" || chosen.length > 0);
   /** Reuse the same idempotency key when an identical save is retried after a transport failure. */
   function record() {
     if (!canSave) return;
@@ -144,10 +162,22 @@ export function HumanReviewReader({ initialReview, devUserId, onSaved, onClose }
       <button type="button" className={buttonClass} onClick={closeReview}>Close review</button>
     </div>
     <p className="text-xs text-muted">{review.eligibleCount} eligible / {review.intendedCount} intended · {review.unavailableCount} unavailable</p>
+    {versions.length > 1 ? <fieldset className="flex flex-wrap items-center gap-3 text-xs">
+      <legend className="mb-1 text-muted">Task versions shown</legend>
+      {versions.map(([taskId, version]) => {
+        const on = shown.includes(taskId);
+        const count = review.candidates.filter((item) => item.taskId === taskId).length;
+        return <label key={taskId} className="flex items-center gap-1.5">
+          <input type="checkbox" checked={on} disabled={on && shown.length === 1} onChange={() => {
+            setShown(on ? shown.filter((id) => id !== taskId) : [...shown, taskId]); setEvidence(null); setNotice("");
+          }} />v{version} ({count} {count === 1 ? "output" : "outputs"})
+        </label>;
+      })}
+    </fieldset> : null}
     <div className="flex flex-wrap items-end gap-3">
       <label className="grid gap-1 text-xs">Candidate
-        <select className="rounded border border-border bg-surface p-1.5" value={candidateId} onChange={(event) => { setCandidateId(event.target.value); setEvidence(null); }}>
-          {review.candidates.map((item) => <option key={item.candidateId} value={item.candidateId}>Candidate {item.label}</option>)}
+        <select className="rounded border border-border bg-surface p-1.5" value={activeId} onChange={(event) => { setCandidateId(event.target.value); setEvidence(null); }}>
+          {visible.map((item) => <option key={item.candidateId} value={item.candidateId}>{name(item)}</option>)}
         </select>
       </label>
       <div role="tablist" aria-label="Document view" className="flex gap-1">
@@ -160,17 +190,17 @@ export function HumanReviewReader({ initialReview, devUserId, onSaved, onClose }
     {document.isPending ? <p role="status">Loading complete document…</p> : null}
     {current.error ? <p role="alert" className="text-err">{current.error.message}</p> : null}
     {document.error ? <p role="alert" className="text-err">{document.error.message}</p> : null}
-    {document.data !== undefined && !document.error ? <iframe key={`${review.presentationId}/${candidateId}/${view}`} title={`Candidate ${candidate?.label} ${view} document`}
+    {document.data !== undefined && !document.error ? <iframe key={`${review.presentationId}/${activeId}/${view}`} title={`Candidate ${candidate?.label} ${view} document`}
       srcDoc={document.data} sandbox="" referrerPolicy="no-referrer" className="h-[65vh] min-h-80 w-full rounded border border-border bg-white" /> : null}
     {!canReview ? <p role="status" className="text-muted">View access: documents are read-only. Edit access is required to save your own decision.</p> : null}
     <fieldset disabled={!canReview || save.isPending || reload.isPending || current.isFetching} className="grid gap-2 border-t border-border pt-3">
       <legend className="px-1 font-medium">Your preference</legend>
       <div className="flex flex-wrap gap-3">
-        {review.candidates.map((item) => <label key={item.candidateId} className="flex items-center gap-1.5">
+        {visible.map((item) => <label key={item.candidateId} className="flex items-center gap-1.5">
           <input type="checkbox" checked={selected.includes(item.candidateId)} onChange={(event) => {
             setOutcome("preferred"); setSelected(event.target.checked ? [...selected, item.candidateId] : selected.filter((id) => id !== item.candidateId));
             setNotice("");
-          }} />Candidate {item.label}
+          }} />{name(item)}
         </label>)}
       </div>
       <div className="flex flex-wrap gap-3">
@@ -190,6 +220,6 @@ export function HumanReviewReader({ initialReview, devUserId, onSaved, onClose }
     {reload.error || reveal.error || exporting.error ? <p role="alert" className="text-err">{(reload.error ?? reveal.error ?? exporting.error)?.message}</p> : null}
     {notice ? <p role="status">{notice}</p> : null}
     <RevealedReviewEvidence review={review} evidence={evidence} revealing={reveal.isPending} exporting={exporting.isPending}
-      onReveal={() => reveal.mutate(candidateId)} onExport={() => exporting.mutate()} />
+      onReveal={() => reveal.mutate(activeId)} onExport={() => exporting.mutate()} />
   </section>;
 }

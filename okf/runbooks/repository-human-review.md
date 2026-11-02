@@ -12,7 +12,7 @@ related:
 # Human preference reviews from a repository
 
 A repository can declare an HTML revision review that GE assembles from every run of
-a task version across the benchmark's run groups. The person reviewing chooses a favorite, a tied subset, none acceptable or
+every version of a task across the benchmark's run groups. The person reviewing chooses a favorite, a tied subset, none acceptable or
 skip and can save notes. These decisions are separate from machine verifier
 results. Every saved choice, including skip, reveals the candidate identities.
 Leave without saving to keep the mapping concealed.
@@ -36,7 +36,7 @@ machine_result_role = "execution_integrity"
 [review.defaults]
 version = 1
 method = "n_way_preference"
-group_by = "task_version"
+group_by = "task"
 candidates = "selected_trials"
 min_candidates = 2
 reveal = "after_selection"
@@ -91,17 +91,25 @@ resources must already be captured into the retained output. See the
 5. Edit the prompt, skill, brief, source content or run settings.
 6. If inputs changed, refresh their snapshots, regenerate and check the tasks,
    publish the repository changes and reimport them. A changed task is a new task
-   version, so its runs form a new review.
+   version; its runs join the same review, and the reader's version selector shows
+   any set of versions, such as v2 against v8.
 
-Each task version has one review per benchmark and deployment (a local worker's
+Each task has one review across its versions per benchmark and deployment (a local
+worker's
 groups review apart from production's), built in rounds. A run that finishes after a
 round is ready with a new usable output starts the next round with every usable
 output, and the panel opens the newest round; earlier rounds keep their decisions. A
 failed or unusable late run only adds to the current round's coverage. Article and landing
 tasks stay separate. A round needs at least two eligible outputs; failed or missing
 outputs appear as coverage, without a quality zero. The same model from two groups is
-two blind candidates. A run whose captured review settings or draft revision differ
-from the newest launch's is left out as `contract_changed`. Outside a benchmark, a review covers the
+two blind candidates, each labeled with the task version it ran. A run whose captured
+review settings render differently from the newest launch's, or an earlier draft
+revision of a version, is left out as `contract_changed`; `group_by` (`task`, or the
+earlier `task_version`) is not compared, nor whether a setting came from the task or the
+repository defaults. Deleting a task version deletes every round holding one of its runs,
+and its other versions get a new round.
+Originals must match within a version, and across versions each candidate shows its
+own. A saved decision records the versions shown. Outside a benchmark, a review covers the
 launching user's own groups.
 Only the worker prepares: a job's finish event first, then the one-minute repair sweep,
 which takes only tasks with a job finished since their last preparation, a retry
@@ -113,7 +121,8 @@ A displayed presentation freezes its member outputs, ordering, hashes and policy
 Refresh, retries, late artifacts and repository edits cannot replace the candidates of
 a round already shown; they start the next round. Task/context history is copied into
 the saved review, so unlinking the source does not reinterpret it. Deleting the
-benchmark or the task version removes its review history.
+benchmark removes its review history; deleting a task version removes every round holding
+one of its runs, whichever version that round renders under.
 
 A renderer change affects new rounds only, so a frozen round keeps its documents.
 
