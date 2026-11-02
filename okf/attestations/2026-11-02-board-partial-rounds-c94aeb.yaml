@@ -32,3 +32,10 @@
   status: pass
   method: "Read the no-complete-round paragraph against leaderboardRoundUsageCells and leaderboardUsageTitle in web/src/lib/leaderboard-usage.ts and its two tests. Did not re-read the rest of the note."
   details: "Review fix (PR 1404, custom reviewer and Codex): a row with no complete round no longer has a hover saying completion time is divided by rounds."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/board-partial-rounds"
+  at: "2026-11-02T20:20:13Z"
+  kind: reread
+  status: pass
+  method: "Read the unfinished-row paragraph against include_pass_at_1 in leaderboard_row (leaderboard_scoring.py) and its callers: leaderboard_model_groups and leaderboard_groups pass it, custom_benchmark_leaderboard.py's Standard overall and revision path does not. Did not re-read the rest of the note."
+  details: "Review fix (PR 1404, Codex): the paragraph no longer says an unfinished row's pass@1 shows on Standard and Model groups alike; it shows where the row carries one."

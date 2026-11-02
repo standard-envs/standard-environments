@@ -6,10 +6,10 @@ import { type GroupOwnerKind } from "@/data/leaderboard-group-owners";
 
 const EVENT = "ge-leaderboard-grouping";
 
-export type LeaderboardGroupingMode = "standard" | "models";
+type LeaderboardGroupingMode = "standard" | "models";
 
 /** One viewer's remembered grouping for one benchmark or dataset card, in this browser. */
-export function leaderboardGroupingKey(userId: string, ownerKind: GroupOwnerKind, ownerId: string) {
+function leaderboardGroupingKey(userId: string, ownerKind: GroupOwnerKind, ownerId: string) {
   return `ge.leaderboard-grouping:${userId}:${ownerKind}:${ownerId}`;
 }
 

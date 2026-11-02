@@ -913,9 +913,11 @@ once, including groups with no eligible attempts, whose row names the whole allo
 harness and version set, marked `Mixed (...)` when it holds more than one. Only a row with a
 complete balanced round receives a rank. A row with attempts but no complete round is
 unfinished (`unfinished: true`): it takes no rank (the Rank cell shows "—"), follows the ranked
-rows, and shows its mean, pass@1, tokens, completion time and cost over the attempts so far in a
+rows, and shows its mean, tokens, completion time and cost over the attempts so far in a
 lighter font with no other label; a column sort still places it by its value. This holds on
-Standard (its `In progress · unranked` list) and Model groups alike. Details retains each
+Standard (its `In progress · unranked` list) and Model groups alike. Its pass@1 shows where the
+row carries one: Model groups and a saved comparison; Standard's overall and revision pages ask
+no pass@1 (below), so their unfinished rows show none. Details retains each
 attempt's executed version, original configuration and retry/regrade evidence.
 In the Model groups view, setup sits behind one `Manage model groups` button that shows the
 group count. Its panel holds the explanation, the shared-task count, `Create model group`,
