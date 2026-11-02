@@ -226,17 +226,18 @@ re-mints every client.
   a token the API signed for an admin or dev, checked against the Worker secret
   `BLOG_DRAFT_SECRET`; anyone else is sent to `dev.general-environments.ai/blog/draft-access`
   to sign in. That secret and the API's `GE_API_BLOG_DRAFT_SIGNING_SECRET` hold one value, and
-  until both are set drafts answer 503 and comments cannot be posted ("Drafts" in `landing/README.md`). Draft reviews and
-  the public comments on published posts make the Worker call the app. Reviewer pages and
+  until both are set drafts answer 503 and comments cannot be posted ("Drafts" in `landing/README.md`). The landing's
+  counts, draft reviews and the public comments on published posts make the Worker call the app. Every
+  request for `/` (the counts strip, from `/blog/site-counts`), reviewer pages and
   saves, the author's review panel and every comment section reach
   `APP_ORIGIN/api/blog/*`, which is `dev.general-environments.ai` through this tunnel. That web
   route is outside the AuthKit sign-in and forwards only the API's `/blog/review*`,
-  `/blog/reviews*` and `/blog/comments*` routes, with the caller's token; a new comment needs the
+  `/blog/reviews*`, `/blog/comments*` and `/blog/site-counts` routes, with the caller's token; a new comment needs the
   Worker's own short-lived signature. Public comments have request-size, posting-rate and
   thread-capacity limits; public and moderation reads page through retained comments
   (limits, legacy compatibility and exceptional oversized rows: "Comments" in `landing/README.md`). While the tunnel or
-  the VM is down, reviewer pages and the panel answer 503 and comment sections say comments are
-  unavailable. A draft already unlocked by its `ge_drafts` cookie still opens ("Review
+  the VM is down, the landing page is served without its counts strip, reviewer pages and the panel
+  answer 503 and comment sections say comments are unavailable ("Counts" in `landing/README.md`). A draft already unlocked by its `ge_drafts` cookie still opens ("Review
   rounds" and "Comments" in `landing/README.md`). The evaluation/refinement loops article is
   published at `/blog/evaluation-refinement-loops/`; its draft route no longer serves the post.
   Article and chart-data edits reach the public page or live draft, according to the post's

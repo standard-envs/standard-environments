@@ -14,6 +14,7 @@ predictable rather than accidental.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -74,6 +75,7 @@ from ge_api.routers import (
     run_groups,
     run_purge,
     runs,
+    site_counts,
     skill2env,
     skill_overlays,
     sync_reads,
@@ -120,6 +122,7 @@ from ge_api.services.model_catalogs import (
 from ge_api.services.run_outputs import LaneOutputUnavailable
 from ge_api.services.runner_handles import PostgresHandleStore
 from ge_api.services.score_drain import set_score_drain_starter
+from ge_api.services.site_counts import cancel_harness_count, record_harness_count
 from ge_api.services.task_qa_wakes import TASK_QA_EVENT_CHANNEL, task_qa_wakes
 from ge_api.services.task_share_invalidation import TaskShareAuthorizationListener
 from ge_api.services.task_storage import TaskStorageUnreachable
@@ -238,6 +241,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     original_artifact_storage = None
     warm_tasks = []
     live_tasks = []
+    harness_count: asyncio.Task[None] | None = None
     listener = None
     cpu_line = start_cpu_line()
     try:
@@ -258,6 +262,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         # 191: best-effort, non-blocking -- a broken platform key must not delay
         # boot, and the TTL cache already covers every read that follows.
         warm_tasks = schedule_platform_catalog_warm(app.state.model_catalogs)
+        # Only a deploy moves the Harbor pin, so each start recounts the roster.
+        harness_count = asyncio.create_task(
+            record_harness_count(app.state.sessionmaker)
+        )
         cache = TrialStreamAuthorizationCache()
         listener = TaskShareAuthorizationListener(
             api_settings.required_database_url(),
@@ -303,6 +311,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         set_score_drain_starter(None)
         await cancel_live_report(live_tasks)
         await cancel_platform_catalog_warm(warm_tasks)
+        await cancel_harness_count(harness_count)
         try:
             if listener is not None:
                 await listener.close()
@@ -613,6 +622,7 @@ def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
     app.include_router(blog_drafts.router)
     app.include_router(blog_reviews.router)
     app.include_router(blog_comments.router)
+    app.include_router(site_counts.router)
     app.include_router(agents.router)
     app.include_router(harnesses.router)
     app.include_router(bundles.router)

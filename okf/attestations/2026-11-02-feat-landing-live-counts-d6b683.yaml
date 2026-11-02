@@ -1,0 +1,49 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/feat-landing-live-counts"
+  at: "2026-11-02T18:22:36Z"
+  kind: reread
+  status: pass
+  method: "Read the public-site Worker paragraph against landing/worker/index.ts, landing/worker/counts.ts, landing/wrangler.jsonc (run_worker_first) and web/src/app/api/blog/[...path]/route.ts (ROUTES); landing/tests/counts.test.mjs passes. The rest of the runbook was not re-read."
+  details: "Landing counts (2026-11-02): the public-site paragraph says every request for / makes the Worker read /blog/site-counts through APP_ORIGIN/api/blog/*, the bridge forwards /blog/site-counts, and while the tunnel or VM is down the landing is served without its counts strip."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/feat-landing-live-counts"
+  at: "2026-11-02T18:22:36Z"
+  kind: reread
+  status: pass
+  method: "Read both bullets against routers/site_counts.py, services/site_counts.py, web/src/app/api/blog/[...path]/route.ts and its test, and landing/worker/counts.ts; test_the_counts_route_is_public and the Worker tests pass. The rest of the note was not re-read."
+  details: "Landing counts (2026-11-02): the web-bridge bullet adds site-counts to the forwarded paths, and a new Landing counts bullet says anyone reads /blog/site-counts and the Worker hides the strip when the read fails."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/feat-landing-live-counts"
+  at: "2026-11-02T18:22:37Z"
+  kind: reread
+  status: pass
+  method: "Read the new paragraph against migrations/versions/20261102_site_counts.py, dataset_filters.current_publication_ids and matching_members, task_access.visible_to and tests/test_site_counts.py (8 passed). The rest of the note was not re-read."
+  details: "Landing counts (2026-11-02): Benchmark discovery adds a paragraph on the site_counts row, its two predicates restated in SQL by migration 20261102_site_counts, the deferred recount and the parity test."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat-landing-live-counts"
+  at: "2026-11-02T18:23:21Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body (frontmatter excluded) for tables/__init__, include_router, lifespan, startup, site_counts and landing; the one hit ('landed') is unrelated. Not otherwise re-read."
+  details: "Attestation only (landing counts, 2026-11-02): db/tables/__init__.py exports SiteCounts for the new site_counts row; nothing this note describes changed."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/feat-landing-live-counts"
+  at: "2026-11-02T18:23:22Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body (frontmatter excluded) for tables/__init__, include_router, lifespan, startup, site_counts and landing; skill2env-authoring's one hit is runner publication verification at API startup, unchanged; task-qa has none. Not otherwise re-read."
+  details: "Attestation only (landing counts, 2026-11-02): db/tables/__init__.py exports SiteCounts, and main.py registers the site_counts router and starts a task that records the harness roster size; nothing these notes describe changed."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/feat-landing-live-counts"
+  at: "2026-11-02T18:23:22Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body (frontmatter excluded) for tables/__init__, include_router, lifespan, startup, site_counts and landing; skill2env-authoring's one hit is runner publication verification at API startup, unchanged; task-qa has none. Not otherwise re-read."
+  details: "Attestation only (landing counts, 2026-11-02): db/tables/__init__.py exports SiteCounts, and main.py registers the site_counts router and starts a task that records the harness roster size; nothing these notes describe changed."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/feat-landing-live-counts"
+  at: "2026-11-02T18:23:23Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body (frontmatter excluded) for include_router, lifespan, startup, site_counts and landing; the one hit is the unrelated 'Runner readiness at startup' section. Not otherwise re-read."
+  details: "Attestation only (landing counts, 2026-11-02): main.py registers the site_counts router and starts a task that records the harness roster size; nothing this note describes changed."
