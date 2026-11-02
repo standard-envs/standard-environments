@@ -194,9 +194,8 @@ def leaderboard_row(
     include_pass_at_1: bool = False,
     round_group: UUID | None = None,
 ) -> BenchmarkLeaderboardRow:
-    """Present SQL-counted rounds as one row; Harbor's estimator supplies pass@k over
-    every attempt at each covered task. An attempt's round group is its round pool's
-    run, or `round_group` for a shared one."""
+    """Present SQL-counted rounds as one row, pass@k from Harbor's estimator over every
+    attempt; an attempt's round group is its pool's run, or a shared `round_group`."""
     counts: Counter[str] = Counter()
     documents: dict[str, Any] = {}
     for judge, count in scored.judges:

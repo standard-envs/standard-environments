@@ -914,8 +914,9 @@ harness and version set, marked `Mixed (...)` when it holds more than one. Only 
 complete balanced round receives a rank. A row with attempts but no complete round is
 unfinished (`unfinished: true`): it takes no rank (the Rank cell shows "—"), follows the ranked
 rows, and shows its mean, tokens, completion time and cost over the attempts so far in a
-lighter font with no other label; a column sort still places it by its value. This holds on
-Standard (its `In progress · unranked` list) and Model groups alike. Its pass@1 shows where the
+lighter font with no other label. This holds on Standard (its `In progress · unranked` list,
+kept in coverage order) and Model groups alike; in the Model groups table a column sort
+places it by its value. Its pass@1 shows where the
 row carries one: Model groups and a saved comparison; Standard's overall and revision pages ask
 no pass@1 (below), so their unfinished rows show none. Details retains each
 attempt's executed version, original configuration and retry/regrade evidence.
