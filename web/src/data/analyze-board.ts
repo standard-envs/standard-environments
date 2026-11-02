@@ -41,7 +41,7 @@ const omnibusSchema = z.object({
 });
 const lengthBiasSchema = z.object({ spearman: num, p: num, n: z.number(), points: z.array(z.tuple([num, num])) });
 
-/** One stored board, of a custom group or a public dataset, as `analyze_stats` writes it. */
+/** One stored board, of a custom group, a public dataset or a model setup (`kind: "model"`), as `analyze_stats` writes it. */
 export const boardSchema = z.object({
   group: z.object({ id: z.string(), name: z.string(), partition_id: z.string(), revision: z.string().nullable(), default: z.boolean().optional(), kind: z.enum(["public", "custom", "model"]).optional() }),
   configurations: z.array(configurationSchema),

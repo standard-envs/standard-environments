@@ -530,8 +530,8 @@ async def read_dataset_analyze_board(
     session: DbSession,
     board: Annotated[AnalyzeBoardQuery, Query()],
 ) -> Response:
-    """One saved group's stored Analyze board on a public dataset and the public groups'
-    judge pairing, recalculated when anything the group counts changes."""
+    """A saved group's or a model setup's stored Analyze board on a public dataset,
+    with the public groups' judge pairing for a group (none for a setup)."""
     if await session.get(CanonicalDatasetPublication, dataset_id) is None:
         raise HTTPException(404, detail="dataset not found")
     try:
@@ -565,8 +565,8 @@ async def read_dataset_analyze_status(
     session: DbSession,
     board: Annotated[AnalyzeBoardQuery, Query()],
 ) -> AnalyzeBoardStatus:
-    """A dataset group's board ids, score flags and this viewer's regrade counts, under
-    the board read's rule, for a page that has the board from elsewhere."""
+    """A dataset group's or model setup's board ids, score flags and regrade counts,
+    under the board read's rule, for a page that has the board from elsewhere."""
     if await session.get(CanonicalDatasetPublication, dataset_id) is None:
         raise HTTPException(404, detail="dataset not found")
     try:
@@ -596,8 +596,8 @@ async def read_dataset_analyze_new_trials(
     session: DbSession,
     board: Annotated[AnalyzeBoardQuery, Query()],
 ) -> AnalyzeNewTrials:
-    """A dataset group's trials no report this viewer reads has read, under the board
-    read's rule, and which of them a launch of theirs may name."""
+    """A dataset group's or model setup's trials no report this viewer reads has read,
+    under the board read's rule, and which of them a launch of theirs may name."""
     if await session.get(CanonicalDatasetPublication, dataset_id) is None:
         raise HTTPException(404, detail="dataset not found")
     try:

@@ -335,13 +335,16 @@ function AnalysisWorkspace({ chosen, reports, hasPrompts, openRecommendations, p
 }
 
 /** The id Export reads a board row's trials under: its model group on a model board, else its configuration. */
+// Review finding (PR 1383, model boards stored before `name`) does not hold: model boards are first
+// stored by #1382, whose builder writes each group's name, so every model board row carries one.
 const exportRowId = (c: BoardConfiguration) => (c.name ? `group:${c.key}` : `row:${c.id}`);
 
 /** Why Metrics shows Standard though Model groups is chosen, or null while the setup's board shows. */
 function modelFallbackReason(settings: { error: Error | null; data?: { groups: unknown[]; unavailable: boolean } }, statusError: Error | null): string | null {
   const unavailable = (why: string) => `Model group statistics are unavailable here (${why}); showing Standard groups.`;
-  if (settings.error) return unavailable(settings.error.message);
-  if (!settings.data?.groups.length) return "No model groups are saved for this benchmark yet; showing Standard groups.";
+  // A failed refetch keeps the last answer (an access failure purges it), so only no answer falls back.
+  if (!settings.data) return settings.error ? unavailable(settings.error.message) : null;
+  if (!settings.data.groups.length) return "No model groups are saved for this benchmark yet; showing Standard groups.";
   if (settings.data.unavailable) return unavailable("its saved tasks include unavailable ones");
   return boardNotFound(statusError) ? unavailable(statusError!.message) : null;
 }

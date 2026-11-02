@@ -1,6 +1,7 @@
 import { BOARD_READ, BOARD_STATUS, FIRST, groupsResponse, mount } from "./benchmark-analyze.test-support";
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { QueryClient } from "@tanstack/react-query";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { CustomBenchmarkRequestError, fetchCustomBenchmarkJson } from "@/data/custom-benchmarks-client";
 import { fetchAnalyzeBoard, fetchAnalyzeBoardStatus } from "@/data/analyze-board";
@@ -133,4 +134,22 @@ it("exports two groups of one model as two configurations", async () => {
   await waitFor(() => expect(buildExport).toHaveBeenCalled());
   const [early, later] = vi.mocked(buildExport).mock.calls.at(-1)![0].map((report) => new Set(report.executions.map(configurationKey)));
   expect([...early].some((key) => later.has(key))).toBe(false);
+});
+
+it("keeps the setup's board when a later settings read fails", async () => {
+  window.history.replaceState(null, "", "/?view=analyze");
+  withSetup();
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+  const user = userEvent.setup();
+  mount("custom", client);
+  await waitFor(() => expect(statusSources()).toContainEqual({ kind: "custom", id: FIRST, settingsId: SETUP }));
+  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path) => {
+    if (path.includes("/model-groups/settings")) throw new CustomBenchmarkRequestError("temporarily unavailable", 503);
+    return path.endsWith("/model-groups/default") ? { audience: "custom" } : groupsResponse(path);
+  });
+  await user.click(screen.getByRole("button", { name: "Refresh" }));
+  // The refetch has failed and left the earlier answer in place.
+  await waitFor(() => expect(client.getQueryCache().findAll().some((q) => q.queryKey.includes("settings") && q.state.status === "error" && q.state.data !== undefined)).toBe(true));
+  expect(screen.queryByText(/showing Standard groups/)).not.toBeInTheDocument();
+  expect(screen.queryByLabelText("Leaderboard group")).not.toBeInTheDocument();
 });
