@@ -2833,6 +2833,46 @@ async def validate_models_for_selected_credential(
     return served_cache
 
 
+class ModelAdmission:
+    """One request's model checks: a launch's jobs share their models, credentials,
+    agents and versions, so the stored lists are read once, not once per job."""
+
+    def __init__(self) -> None:
+        self._served: dict[tuple[Any, ...], dict[str, ModelCatalog]] = {}
+
+    async def __call__(
+        self,
+        session: AsyncSession,
+        *,
+        models: Sequence[str] | None,
+        selected: Mapping[CredentialRole, UserCredential],
+        catalogs: Sequence[CredentialModelCatalog],
+        service: ModelCatalogService | None = None,
+        agents: Sequence[str] = (),
+        harness_versions: Mapping[str, str] | None = None,
+    ) -> dict[str, ModelCatalog]:
+        """`validate_models_for_selected_credential`, run once per distinct input."""
+        key = (
+            tuple(models or ()),
+            tuple(
+                sorted((role.value, c.credential_id) for role, c in selected.items())
+            ),
+            tuple(agents),
+            tuple(sorted((harness_versions or {}).items())),
+        )
+        if key not in self._served:
+            self._served[key] = await validate_models_for_selected_credential(
+                session,
+                models=models,
+                selected=selected,
+                catalogs=catalogs,
+                service=service,
+                agents=agents,
+                harness_versions=harness_versions,
+            )
+        return dict(self._served[key])
+
+
 async def _listed_for_admission(
     session: AsyncSession,
     row: ModelProvider,
@@ -3430,6 +3470,7 @@ async def submit_task_job(
     credential_id: UUID | None = None,
     judge_credential_id: UUID | None = None,
     credential_preflight: CredentialPreflight | None = None,
+    model_admission: ModelAdmission | None = None,
     env: dict[str, str] | None = None,
     run_group_id: UUID | None = None,
     cheaperinference_byok_enabled: bool = False,
@@ -3716,7 +3757,8 @@ async def submit_task_job(
             )
     served_by_provider: dict[str, ModelCatalog] = {}
     if gateway_model is None:
-        served_by_provider = await validate_models_for_selected_credential(
+        admit = model_admission or validate_models_for_selected_credential
+        served_by_provider = await admit(
             session,
             models=models,
             selected=selected,

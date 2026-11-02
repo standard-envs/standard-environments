@@ -65,6 +65,7 @@ from ge_api.services.credentials import (
 from ge_api.services.harness_releases import freeze_launch_versions
 from ge_api.services.jobs import (
     JobSubmissionRefused,
+    ModelAdmission,
     longest_declared_run,
     submit_task_job,
 )
@@ -372,6 +373,7 @@ async def _fan_out_group(
     resolved_sandboxes: list[ResolvedSandbox],
     credential_preflight: CredentialPreflight,
     continuations: Mapping[str | None, TaskContinuation],
+    model_admission: ModelAdmission,
     campaign_id: UUID | None = None,
 ) -> tuple[RunGroup, list[JobSubmission]]:
     """Create one prepared group's child jobs and persist the group."""
@@ -417,6 +419,7 @@ async def _fan_out_group(
             credential_id=launch.credential_id,
             judge_credential_id=launch.judge_credential_id,
             credential_preflight=credential_preflight,
+            model_admission=model_admission,
             env=launch.env.as_mapping(),
             models=launch.models,
             model_effort=launch.model_effort,
@@ -560,6 +563,7 @@ async def submit_group(
         resolved_sandboxes=resolved,
         credential_preflight=credential_preflight,
         continuations=continuations,
+        model_admission=ModelAdmission(),
         campaign_id=campaign_id,
     )
     if rerun_of is not None:
@@ -789,6 +793,8 @@ async def submit_comparison(
             for sibling, entry in zip(siblings, prepared, strict=True)
         ],
     )
+    # Versions sharing a credential and models read its stored lists once.
+    model_admission = ModelAdmission()
     await credential_preflight(
         [
             credential_id
@@ -852,6 +858,7 @@ async def submit_comparison(
                 resolved_sandboxes=resolved,
                 credential_preflight=credential_preflight,
                 continuations=continuations,
+                model_admission=model_admission,
             )
         # Run again replays the comparison from its totals, not each sibling's share.
         group.launch_request = launch_record(
