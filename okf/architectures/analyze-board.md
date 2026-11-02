@@ -802,7 +802,9 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   before. A task some of them did not run is left out of those statistics, except that a measure's
   task and metric fields also read any task every compared run group recorded it on (`RECORDED`
   in `analyze_queries.py`, 2026-11-02, both board kinds), so a task some of them only failed keeps
-  those failures in the failure field while its reward field leaves it out. A pair inside the
+  those failures in the failure field while its reward field leaves it out. Migration
+  `e4a9c7d21f58` marks each stored Standard board whose compared set holds an incomplete run
+  group, the only boards `RECORDED` changes (2 of 15 on production, read-only, 2026-11-02). A pair inside the
   set is tested on its shared tasks too, so its Holm-adjusted row and its win counts read the
   omnibus's sample; a pair outside the set keeps every task the two share. "Complete" keeps its
   leaderboard meaning (hollow marks, the "All complete" preset); "Top 3 by reward" picks from the

@@ -275,6 +275,9 @@ def _selection(
                 "harness": cfg.harness,
                 "harness_version": cfg.harness_version,
                 "effort": cfg.reasoning_effort,
+                # Review finding (PR 1383, a partly covered model group stored complete)
+                # does not hold: `mean_score` averages only completed rounds, which need
+                # every task (`leaderboard_scoring.py`), so a ranked model row has all.
                 "complete": finished,
                 "compared": compared,
                 "rank": row.rank,
@@ -2137,6 +2140,9 @@ async def _checked_setup(
     # one model share a configuration, so it would land on one group arbitrarily.
     covered = set(stored.trial_ids)
     if benchmark is not None:
+        # Review finding (PR 1383, a reader's own extra run is missing from the owner's
+        # board) is Standard's Analyze rule too (`viewer_reads_all` in its board read):
+        # the reader sees less, never more, and refusing them would be a new rule.
         runs = set(stored.run_group_ids)
         if not await viewer_reads_all(session, principal, benchmark, covered, runs):
             raise AnalyzeStatsUnavailable("Trials unavailable")

@@ -6152,6 +6152,69 @@ def test_review_version_rekey_keeps_saved_rounds_numbered_per_task(
         engine.dispose()
 
 
+def test_standard_boards_comparing_an_incomplete_run_group_are_marked(
+    database_url: str,
+) -> None:
+    """A Standard board whose compared set holds an incomplete run group gets a data
+    mark, as `RECORDED` changes its fields; one comparing complete ones does not."""
+    with temporary_migrated_database(database_url, purpose="recorded-marks") as url:
+        config = _alembic_config(url)
+        command.downgrade(config, "b8c2d4e6f1a3")
+        engine = sa.create_engine(url.replace("+asyncpg", "+psycopg"))
+        benchmark, boards = uuid4(), {}
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text("INSERT INTO users (user_id, role) VALUES ('o', 'contributor')")
+            )
+            connection.execute(
+                sa.text(
+                    "INSERT INTO custom_benchmarks (benchmark_id, owner_id, name, "
+                    "domain_keys, capability_keys, taxonomy_version) VALUES (:b, "
+                    "'o', 'bench', '{software_computing}', "
+                    "'{coding_software_maintenance}', 'v1')"
+                ),
+                {"b": benchmark},
+            )
+            for name, partial in (("sampled", True), ("complete", False)):
+                boards[name] = connection.execute(
+                    sa.text(
+                        "INSERT INTO analyze_group_stats (benchmark_id, group_id, "
+                        "partition_id, trial_ids, run_group_ids) VALUES (:b, :g, '', "
+                        "'{}', '{}') RETURNING board_id"
+                    ),
+                    {"b": benchmark, "g": uuid4()},
+                ).scalar()
+                document = {
+                    "configurations": [
+                        {"key": key, "complete": not (partial and key == "a")}
+                        for key in ("a", "b", "c")
+                    ],
+                    "compared": {"configs": ["a", "b", "c"], "tasks": 3},
+                }
+                connection.execute(
+                    sa.text(
+                        "INSERT INTO analyze_board_parts (board_id, part, digest, "
+                        "value) VALUES (:board, '[\"board\"]', 'd', "
+                        "CAST(:doc AS jsonb))"
+                    ),
+                    {"board": boards[name], "doc": json.dumps(document)},
+                )
+        engine.dispose()
+        command.upgrade(config, "head")
+        engine = sa.create_engine(url.replace("+asyncpg", "+psycopg"))
+        with engine.connect() as connection:
+            marks = dict(
+                connection.execute(
+                    sa.text(
+                        "SELECT board_id, value ->> 'why' FROM analyze_board_parts "
+                        "WHERE part = '[\"stale\"]'"
+                    )
+                ).all()
+            )
+        engine.dispose()
+        assert marks == {boards["sampled"]: "data"}
+
+
 def test_model_setup_boards_stored_before_the_compared_cohort_are_marked(
     database_url: str,
 ) -> None:
