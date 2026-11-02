@@ -14,7 +14,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.db.tables import (
     Job,
     JobSubmission,
-    RunGroup,
     RunGroupTarget,
     RunGroupTask,
     Trial,
@@ -32,14 +31,21 @@ from ge_api.services import human_review_artifacts
 from ge_api.services.human_review_access import (
     _WAITING_ARTIFACT_CODES,
     HumanReviewConflict,
-    HumanReviewNotFound,
+    TaskFamily,
     _authorize,
     _collection,
     _digest,
+    _executed_digest,
+    _final,
+    _intended,
     _inventory,
     _InventoryRow,
     _json,
-    _settled,
+    _lock_scope,
+    _newest_revisions,
+    _samples,
+    _Scope,
+    _task_family,
     _touch_review_events,
     _visible_trial_ids,
 )
@@ -59,6 +65,8 @@ from ge_core.ports.runner import RunStatus
 from ge_core.ports.secrets import SecretStore
 from ge_core.ports.storage import ObjectStorage
 from ge_core.scrubber import scrub_structure
+
+_DOCUMENTS = ("prepared", "original", "revised", "redline")
 
 
 class _CohortRefused(Exception):
@@ -125,11 +133,15 @@ async def _match_slot(
             if job.status == RunStatus.SUCCEEDED
             else "execution_failed"
         )
+    # One run's own evidence problem leaves that run out, never the other groups' runs.
     if len(matches) != 1 or matches[0].task_digest != executed_digest:
-        raise _CohortRefused("ambiguous_execution")
+        return _UnavailableSlot("ambiguous_execution")
     trial = matches[0]
+    # A run the preparer cannot see stays in coverage only as its slot id, a key no
+    # route accepts, so an export names no output, model or trial of it; no review
+    # scope in production holds a generated task either (0 of 4 groups, 2026-11-01).
     if not await _visible_trial_ids(session, principal, [trial.trial_id]):
-        raise HumanReviewNotFound("review evidence is unavailable")
+        return _UnavailableSlot("not_visible")
     scrubber = await review_scrubber(session, secrets, job.job_id)
     config = scrub_structure(
         {
@@ -148,17 +160,26 @@ async def _match_slot(
 
 
 def _check_cohort_original(
-    prepared: PreparedReviewArtifacts,
-    baseline: str | None,
-    original_display: str | None,
+    prepared: PreparedReviewArtifacts, first: tuple[str, str] | None
 ) -> tuple[str, str]:
-    """Require identical raw and rendered Originals across the cohort."""
-    if baseline is not None and baseline != prepared.baseline_sha256:
+    """Require identical raw and rendered Originals across one version's runs; each
+    candidate shows its own, so versions that changed the input still compare."""
+    current = (prepared.baseline_sha256, prepared.document_sha256["original"])
+    if first is not None and first != current:
         raise _CohortRefused("original_mismatch")
-    current_original = prepared.document_sha256["original"]
-    if original_display is not None and original_display != current_original:
-        raise _CohortRefused("original_mismatch")
-    return prepared.baseline_sha256, current_original
+    return current
+
+
+def _comparison_digest(task: RunGroupTask) -> str | None:
+    """What a launch's candidates render under, or None for an invalid capture."""
+    snapshot = task.review_snapshot or {}
+    try:
+        contract = EffectiveHumanReview.model_validate(snapshot.get("contract"))
+    except ValueError:
+        return None
+    if contract.digest() != snapshot.get("digest"):
+        return None
+    return contract.comparison_digest()
 
 
 async def _store_prepared(
@@ -198,28 +219,28 @@ async def _store_prepared(
 async def _prepare_cohort(
     session: AsyncSession,
     principal: Principal,
-    task: RunGroupTask,
+    contract_task: RunGroupTask,
     rows: list[_InventoryRow],
     trials: list[Trial],
     storage: ObjectStorage,
     *,
+    revisions: dict[UUID, str],
     original_storage: ObjectStorage | None,
     lane_output_storage: LaneOutputStorage | None,
     secrets: SecretStore | None,
-) -> tuple[str, list[dict[str, Any]], list[dict[str, Any]]]:
-    """Render every current slot, returning its state, samples and coverage."""
-    snapshot = task.review_snapshot
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], bool]:
+    """Render every finished slot, returning its samples, coverage and whether any
+    output is still being published."""
+    snapshot = contract_task.review_snapshot
     assert snapshot is not None
     contract = EffectiveHumanReview.model_validate(snapshot["contract"])
     if contract.digest() != snapshot["digest"]:
         raise _CohortRefused("invalid_contract")
-    executed_digest = snapshot.get("executed_task_digest", task.task_digest)
     eligible: list[dict[str, Any]] = []
     coverage: list[dict[str, Any]] = []
     waiting = False
-    configurations: set[str] = set()
-    baseline: str | None = None
-    original_display: str | None = None
+    settings = contract.comparison_digest()
+    originals: dict[str, tuple[str, str]] = {}
     receipt_counts = {
         job_id: count
         for job_id, count in await session.execute(
@@ -229,6 +250,20 @@ async def _prepare_cohort(
         )
     }
     for row in rows:
+        entry: dict[str, Any] = {
+            "slot_id": str(row.slot.slot_id),
+            "state": "unavailable",
+        }
+        coverage.append(entry)
+        executed = _executed_digest(row.task)
+        # Every version compares, each run checked against its own launch's task; a
+        # launch under other settings, or of a draft revision since replaced, stays out.
+        if (
+            _comparison_digest(row.task) != settings
+            or executed != revisions[row.task.task_id]
+        ):
+            entry["reason"] = "contract_changed"
+            continue
         candidate = await _match_slot(
             session,
             principal,
@@ -238,21 +273,13 @@ async def _prepare_cohort(
             row.target,
             trials,
             receipt_counts.get(row.job.job_id, 0),
-            executed_digest,
+            executed,
             secrets,
         )
-        entry: dict[str, Any] = {
-            "slot_id": str(row.slot.slot_id),
-            "state": "unavailable",
-        }
-        coverage.append(entry)
         if isinstance(candidate, _UnavailableSlot):
             entry["reason"] = candidate.reason
             waiting = waiting or candidate.reason in _WAITING_ARTIFACT_CODES
             continue
-        if candidate.configuration_digest in configurations:
-            raise _CohortRefused("duplicate_configuration")
-        configurations.add(candidate.configuration_digest)
         try:
             prepared = await human_review_artifacts.prepare_trial_review_artifacts(
                 session,
@@ -272,9 +299,7 @@ async def _prepare_cohort(
             entry["reason"] = "waiting_for_artifacts"
             waiting = True
             continue
-        baseline, original_display = _check_cohort_original(
-            prepared, baseline, original_display
-        )
+        originals[executed] = _check_cohort_original(prepared, originals.get(executed))
         eligible.append(
             dict(
                 sample_id=uuid4(),
@@ -288,14 +313,19 @@ async def _prepare_cohort(
             )
         )
         entry["state"] = "eligible"
-    state = (
-        "waiting_for_artifacts"
-        if waiting
-        else "insufficient_eligible_outputs"
-        if len(eligible) < 2
-        else "ready"
-    )
-    return state, eligible, coverage
+    return eligible, coverage, waiting
+
+
+@dataclass(frozen=True)
+class _Prepared:
+    """One preparation's outcome, recorded only if its inventory has not moved."""
+
+    identity: str
+    state: str
+    eligible: list[dict[str, Any]]
+    coverage: list[dict[str, Any]]
+    waiting: bool
+    intended: int
 
 
 async def _prepare_human_review(
@@ -309,104 +339,191 @@ async def _prepare_human_review(
     lane_output_storage: LaneOutputStorage | None = None,
     secrets: SecretStore | None = None,
 ) -> HumanReviewRead:
-    """Prepare CAS displays outside locks, then freeze the complete compatible set."""
+    """Render the scope's finished runs outside locks, then record what changed."""
     group, _ = await _authorize(session, principal, group_id, task_id, write=True)
-    existing = await _collection(session, group_id, task_id)
-    if existing is not None and existing.state == "ready":
+    family = await _task_family(session, task_id)
+    scope, contract_task, rows, identity = await _inventory(session, group, task_id)
+    latest = await _collection(session, scope, family)
+    if not rows or _unchanged(latest, identity):
         return await read_human_review(session, principal, group_id, task_id)
-    task, rows, trials, identity = await _inventory(session, group, task_id)
-    if not _settled(group, rows):
-        return await _record_preparation(
-            session, principal, group, task, identity, "collecting_runs", [], []
+    final = [row for row in rows if _final(row)]
+    trials = list(
+        await session.scalars(
+            sa.select(Trial)
+            .where(Trial.job_id.in_({row.job.job_id for row in final}))
+            .order_by(Trial.trial_id)
+            .execution_options(populate_existing=True)
         )
+    )
+    # Each slot scans these trials for its own job; production's largest review covers
+    # 4 runs of a task (2026-11-01), so a per-job index waits for a measured need.
     try:
-        state, eligible, coverage = await _prepare_cohort(
+        eligible, coverage, waiting = await _prepare_cohort(
             session,
             principal,
-            task,
-            rows,
+            contract_task,
+            final,
             trials,
             storage,
+            revisions=_newest_revisions(rows),
             original_storage=original_storage,
             lane_output_storage=lane_output_storage,
             secrets=secrets,
         )
     except _CohortRefused as refused:
-        state, eligible = "insufficient_eligible_outputs", []
+        eligible, waiting = [], False
         coverage = [
             {
                 "slot_id": str(row.slot.slot_id),
                 "state": "unavailable",
                 "reason": refused.reason,
             }
-            for row in rows
+            for row in final
         ]
+    running = len(rows) - len(final)
+    coverage += [
+        {"slot_id": str(row.slot.slot_id), "state": "running"}
+        for row in rows
+        if not _final(row)
+    ]
+    if len(eligible) >= 2:
+        state = "ready"
+    elif waiting:
+        state = "waiting_for_artifacts"
+    elif running:
+        state = "collecting_runs"
+    else:
+        state = "insufficient_eligible_outputs"
+    prepared = _Prepared(identity, state, eligible, coverage, waiting, _intended(rows))
     return await _record_preparation(
-        session, principal, group, task, identity, state, eligible, coverage
+        session, principal, group_id, task_id, scope, family, prepared
+    )
+
+
+def _round_fields(task: RunGroupTask, prepared: _Prepared) -> dict[str, Any]:
+    """The columns a working round takes from the newest launch's contract."""
+    snapshot = task.review_snapshot
+    assert snapshot is not None
+    return {
+        "task_id": task.task_id,
+        "state": prepared.state,
+        "membership_digest": _membership(prepared.eligible),
+        "contract_digest": snapshot["digest"],
+        "contract_snapshot": snapshot,
+        "task_digest": _executed_digest(task),
+    }
+
+
+def _moving_fields(prepared: _Prepared) -> dict[str, Any]:
+    """The columns that still move on a ready round; its samples stay frozen."""
+    return {
+        "coverage": prepared.coverage,
+        "inventory_digest": prepared.identity,
+        "artifacts_pending": prepared.waiting,
+        "intended_count": prepared.intended,
+    }
+
+
+def _new_round(
+    scope: _Scope,
+    family: TaskFamily,
+    task: RunGroupTask,
+    number: int,
+    prepared: _Prepared,
+) -> HumanReviewCollection:
+    """Open round *number* of the comparison from the newest launch's contract."""
+    return HumanReviewCollection(
+        collection_id=uuid4(),
+        custom_benchmark_id=scope.benchmark_id,
+        owner_id=scope.owner_id,
+        scope_key=scope.key,
+        task_org=family[0],
+        task_name=family[1],
+        round_number=number,
+        renderer_policy_version=POLICY_VERSION,
+        **_round_fields(task, prepared),
+        **_moving_fields(prepared),
+    )
+
+
+def _unchanged(latest: HumanReviewCollection | None, identity: str) -> bool:
+    """Nothing to prepare: same finished runs, and no output still being published."""
+    # An output's files can land with no row changing, so a pending round re-reads them.
+    return (
+        latest is not None
+        and latest.inventory_digest == identity
+        and not latest.artifacts_pending
+    )
+
+
+def _membership(eligible: list[dict[str, Any]]) -> str:
+    """Digest which runs' displays a round holds, independent of new sample ids."""
+    return _digest(
+        sorted(
+            [str(member["trial_id"]), member["configuration_digest"]]
+            + [member[f"{kind}_digest"] for kind in _DOCUMENTS]
+            for member in eligible
+        )
     )
 
 
 async def _record_preparation(
     session: AsyncSession,
     principal: Principal,
-    group: RunGroup,
-    task: RunGroupTask,
-    identity: str,
-    state: str,
-    eligible: list[dict[str, Any]],
-    coverage: list[dict[str, Any]],
+    group_id: UUID,
+    task_id: UUID,
+    scope: _Scope,
+    family: TaskFamily,
+    prepared: _Prepared,
 ) -> HumanReviewRead:
-    """Serialize on the group, then freeze unless membership moved during I/O."""
-    group_id, task_id = group.group_id, task.task_id
+    """Serialize on the scope's task, then record unless its inventory moved."""
     await session.close()
-    locked, _ = await _authorize(
-        session, principal, group_id, task_id, lock=True, write=True
-    )
-    collection = await _collection(session, group_id, task_id)
-    if collection is not None and collection.state == "ready":
-        return await read_human_review(session, principal, group_id, task_id)
-    latest_task, _, _, latest_identity = await _inventory(session, locked, task_id)
-    if latest_identity != identity:
+    group, _ = await _authorize(session, principal, group_id, task_id, write=True)
+    await _lock_scope(session, scope, family)
+    latest = await _collection(session, scope, family)
+    _, contract_task, _, identity = await _inventory(session, group, task_id)
+    if identity != prepared.identity:
         raise HumanReviewConflict(
             "execution membership changed during preparation; prepare again"
         )
-    snapshot = latest_task.review_snapshot
-    assert snapshot is not None
-    members = [
-        {
-            key: str(value) if isinstance(value, UUID) else value
-            for key, value in member.items()
-        }
-        for member in eligible
-    ]
-    if collection is None:
-        collection = HumanReviewCollection(
-            collection_id=uuid4(),
-            group_id=group_id,
-            task_id=task_id,
-            task_digest=snapshot.get("executed_task_digest", latest_task.task_digest),
-            contract_digest=snapshot["digest"],
-            contract_snapshot=snapshot,
-            membership_digest=_digest(members),
-            intended_count=locked.target_count,
-            renderer_policy_version=POLICY_VERSION,
-            state=state,
-            coverage=coverage,
+    if _unchanged(latest, identity):
+        return await read_human_review(session, principal, group_id, task_id)
+    if latest is None:
+        collection = _new_round(scope, family, contract_task, 1, prepared)
+        session.add(collection)
+    elif (
+        latest.state == "ready"
+        and prepared.state == "ready"
+        and {member["trial_id"] for member in prepared.eligible}
+        != {sample.trial_id for sample in await _samples(session, latest.collection_id)}
+    ):
+        latest.artifacts_pending = False
+        latest.updated_at = datetime.now(UTC)
+        collection = _new_round(
+            scope, family, contract_task, latest.round_number + 1, prepared
         )
         session.add(collection)
     else:
-        collection.updated_at = datetime.now(UTC)
-        collection.state = state
-        collection.coverage = coverage
-        collection.membership_digest = _digest(members)
+        # A frozen round keeps its outputs; only its coverage and inventory move.
+        collection = latest
+        changes = _moving_fields(prepared)
+        if latest.state != "ready":
+            changes |= _round_fields(contract_task, prepared)
+        if all(getattr(latest, key) == value for key, value in changes.items()):
+            return await read_human_review(session, principal, group_id, task_id)
+        for key, value in changes.items():
+            setattr(latest, key, value)
+        latest.updated_at = datetime.now(UTC)
     await session.flush()
-    if state == "ready":
+    if collection.state == "ready" and not await _samples(
+        session, collection.collection_id
+    ):
         session.add_all(
             HumanReviewSample(collection_id=collection.collection_id, **member)
-            for member in eligible
+            for member in prepared.eligible
         )
         await session.flush()
-    await _touch_review_events(session, group_id)
+    await _touch_review_events(session, scope, family)
     return await read_human_review(session, principal, group_id, task_id)
 
 

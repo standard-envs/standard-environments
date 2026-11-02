@@ -82,7 +82,8 @@ export const BOARD_READ = { board_id: "11111111-1111-4111-8111-111111111111", ju
 /** The status read beside `BOARD_READ`: its ids, flags and calculation time. */
 export const BOARD_STATUS = { board_id: BOARD_READ.board_id, judge_board_id: null, computed_at: BOARD_READ.computed_at, scores_updating: false, scores_stale: false, regrades: storedBoard.stats.regrades, replicated: false };
 vi.mock("@/data/analyze-board", async (importOriginal) => ({ ...await importOriginal<typeof import("@/data/analyze-board")>(),
-  fetchAnalyzeBoard: vi.fn(async () => BOARD_READ), fetchAnalyzeBoardStatus: vi.fn(async () => BOARD_STATUS) }));
+  fetchAnalyzeBoard: vi.fn(async () => BOARD_READ), fetchAnalyzeBoardStatus: vi.fn(async () => BOARD_STATUS),
+  fetchBoardNewTrials: vi.fn(async () => ({ trial_ids: [], launch_job_ids: [], launch_trial_ids: [] })) }));
 // Charts draw on canvas, which jsdom lacks; what the page reads and selects is what these tests check.
 vi.mock("@/components/analyze-board/echart", () => ({ EChart: ({ label }: { label: string }) => <div role="img" aria-label={label} /> }));
 vi.mock("@/data/dataset-client", async (importOriginal) => ({ ...await importOriginal<typeof import("@/data/dataset-client")>(), fetchAllDatasetLeaderboard: vi.fn(async () => ({ items: [] })) }));

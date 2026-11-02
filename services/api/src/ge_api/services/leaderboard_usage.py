@@ -340,9 +340,9 @@ async def populate_usage(
     rows: list[BenchmarkLeaderboardRow],
     roots: dict[UUID, UUID],
 ) -> None:
-    """Sum the stored usage of this page's included scored roots (`roots` maps each
-    evidence trial to its run's root trial)."""
-    root_ids = {roots[e.trial_id] for row in rows for e in row.evidence if e.included}
+    """Sum the stored usage of this page's included scored roots and time every attempt
+    (`roots` maps each evidence trial to its run's root trial)."""
+    root_ids = {roots[e.trial_id] for row in rows for e in row.evidence}
     if not root_ids:
         return
     stored = {
@@ -357,15 +357,12 @@ async def populate_usage(
     for row in rows:
         selected: list[dict[str, Any]] = []
         for evidence in row.evidence:
-            if not evidence.included:
-                continue
             data = stored.get(roots[evidence.trial_id])
-            if data is None:
-                selected.append({})
-                continue
-            data = dict(data)
-            evidence.completion_seconds = elapsed(
-                data["source_started_at"], data["source_finished_at"]
-            )
-            selected.append(data)
+            if data is not None:
+                data = dict(data)
+                evidence.completion_seconds = elapsed(
+                    data["source_started_at"], data["source_finished_at"]
+                )
+            if evidence.included:
+                selected.append(data or {})
         row.usage = aggregate_usage(selected, row.completed_rounds)

@@ -38,6 +38,7 @@ from ge_api.deps import ApiConfig, CoreServices, CurrentUser, DbSession, Optiona
 from ge_api.schemas import (
     AnalyzeBoardRead,
     AnalyzeBoardStatus,
+    AnalyzeNewTrials,
     BenchmarkLeaderboardPage,
     DatasetComponentRead,
     DatasetDetail,
@@ -58,6 +59,7 @@ from ge_api.schemas import (
 from ge_api.services.analyze_stats import (
     AnalyzeStatsUnavailable,
     mark_dataset_boards,
+    read_dataset_new_trials,
     read_dataset_stats,
     read_dataset_status,
 )
@@ -570,6 +572,33 @@ async def read_dataset_analyze_status(
     except AnalyzeStatsUnavailable as exc:
         raise HTTPException(404, detail=str(exc)) from exc
     return AnalyzeBoardStatus.model_validate(result)
+
+
+@router.get(
+    "/{dataset_id}/analyze/new-trials",
+    response_model=AnalyzeNewTrials,
+    responses={
+        404: {"description": "Unknown dataset or group, or no board stored yet"}
+    },
+)
+async def read_dataset_analyze_new_trials(
+    dataset_id: UUID,
+    principal: CurrentUser,
+    session: DbSession,
+    group_id: UUID,
+    partition_id: str | None = None,
+) -> AnalyzeNewTrials:
+    """A dataset group's trials no report this viewer reads has read, under the board
+    read's rule, and which of them a launch of theirs may name."""
+    if await session.get(CanonicalDatasetPublication, dataset_id) is None:
+        raise HTTPException(404, detail="dataset not found")
+    try:
+        result = await read_dataset_new_trials(
+            session, principal, dataset_id, group_id, partition_id
+        )
+    except AnalyzeStatsUnavailable as exc:
+        raise HTTPException(404, detail=str(exc)) from exc
+    return AnalyzeNewTrials.model_validate(result)
 
 
 @router.get(

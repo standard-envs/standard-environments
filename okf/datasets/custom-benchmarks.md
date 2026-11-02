@@ -259,7 +259,7 @@ The benchmark header's Share action grants View or Edit access by an existing, a
 
 My tasks keeps My benchmarks owner-scoped and adds Shared with me. The generated API documents `shared=true` as the recipient view and email matching as whitespace-trimmed and case-insensitive. List and detail task counts include only members the caller can read. Every benchmark response, including lists, forks and mutations, reports the caller’s benchmark edit and sharing capabilities. Archived or deleting benchmarks report no edit capability; sharing management remains owner/operator-only. Account-level write capability remains a separate requirement: a read-only lab account cannot use a benchmark Edit grant for task authoring, and benchmark edit capabilities remain false for that role. Sharing management for an owner remains separate. View includes current member task versions, ordinary evaluation groups, retries, scores, trial evidence and reports. Ordinary evaluations launched by editors appear in scores, leaderboards, comparison-group run choices and task-source choices alongside the owner's runs. Editors can save only benchmark-wide-readable leaderboard source groups; their private draft executions cannot become the shared source. Owners and operators retain their existing private-draft source settings, which may intentionally appear unavailable to recipients. Shared settings and comparison choices apply the same task/evidence visibility rules as member reads, including approval of generated tasks added after a grant. Edit also permits benchmark changes and saving a member task's next private version, preserving its owner. An editor save updates only live benchmarks the editor may edit; other benchmarks keep their pinned version. Archived or deleting benchmarks retain member read access but no longer supply task-edit permission. Members added later inherit the benchmark grant; removing a member removes that route to task access. Existing independent task grants and operator permissions remain effective.
 
-Sharing does not publish tasks, expose provider credentials, or permit cancellation or retry of another person's jobs. Owner-only groups, jobs, trials and reports remain restricted to their submitter on every lane. Groups that execute unpublished draft revisions do not inherit benchmark sharing. Shared lineage preserves retries of the same pinned task version; a descendant that selects another task version requires independent read access to that version. Repository credentials, repository connections and Task QA sessions are not shared by a benchmark grant. Comparison reports remain private to their launcher and operators even when the recipient can read every source report. Generated tasks still require security approval before sharing. Evaluation reads recheck their pinned task origins, including tasks added after a grant.
+Sharing does not publish tasks, expose provider credentials, or permit cancellation or retry of another person's jobs. Owner-only groups, jobs, trials and reports remain restricted to their submitter on every lane. Groups that execute unpublished draft revisions do not inherit benchmark sharing. Both kinds stay out of the benchmark's shared human review and are compared only with their owner's own such groups ([repository human review](../architectures/repository-human-review.md)). Shared lineage preserves retries of the same pinned task version; a descendant that selects another task version requires independent read access to that version. Repository credentials, repository connections and Task QA sessions are not shared by a benchmark grant. Comparison reports remain private to their launcher and operators even when the recipient can read every source report. Generated tasks still require security approval before sharing. Evaluation reads recheck their pinned task origins, including tasks added after a grant.
 
 Shared editors refresh both owned and shared benchmark lists after field or archive changes. Shared run-group mutation controls require target ownership or operator authority. Expanded shared rows load readable execution history and evidence, but request operator retry state only for the submitter or an operator. New-agent retries also require current task execution access, and Run again requires current live benchmark Edit access. Downgrades preserve owned cancellation, result recovery and retained-output regrade; readable results remain available. An owner without contributor write capability retains Share but cannot use Delete. Analyze keeps shared reports readable, but launch controls require authority over the selected run targets: a recipient may analyze their own runs, and operators retain their existing access. For mixed selections, the launch action names how many selected targets are eligible and runs only those; all selected reports remain available for reading.
 
@@ -601,6 +601,8 @@ again.
 `GET /custom-benchmarks/{id}/analyze?group_id=&partition_id=` returns the stored board
 (`AnalyzeBoardRead`) to the owner and anyone the benchmark is shared with, refusing a
 viewer who cannot read every trial it covers and a group the benchmark no longer saves.
+`GET .../analyze/new-trials` (2026-11-01), under the same rule, lists the trials no report
+this viewer may read has read (`analyze-board.md`, "New trials").
 The board's lineup is the URL's `compare` field, which Task QA's handoff reads. Export
 writes the lineup's run groups from the trials the stored board lists for each, under the
 run and job it names (`trial_runs`), so it exports what the board counts. Public datasets
@@ -884,9 +886,15 @@ benchmark lock: it updates kept rows, adds new ones and deletes the rest. SQL ne
 a definition's fields, an explicit category-B JSONB exception alongside the existing
 validated configuration documents.
 
-The Leaderboard tab has `Grouping: Standard | Model groups`; Standard remains the
-default when `leaderboard_grouping=models` is absent. Standard's comparison groups,
-URLs, ranks, sorts and evidence keep their existing behavior.
+The Leaderboard tab has `Grouping: Standard | Model groups`. With no `leaderboard_grouping`
+in the URL it opens on Model groups once the benchmark's setup holds a saved group, and on
+Standard otherwise. `GET /custom-benchmarks/{id}/leaderboard/model-groups/default` answers
+which (`audience` `custom`, or null for Standard) with one indexed read under the benchmark's
+read access, skipping the settings read's task, harness and model scans (on production
+2026-11-01: 14–31 ms against 0.51–0.79 s on a 258-task benchmark). The page asks once per
+visit, so a later save never swaps the open view; a failed read opens Standard. Choosing a
+button writes `leaderboard_grouping=standard` or `models`, and a link carrying either opens
+that view. Standard's comparison groups, URLs, ranks, sorts and evidence keep their existing behavior.
 
 Model groups saves a separate shared task-family list and ordered named groups.
 Each group names one exact provider/model/reasoning identity, an inclusive task-version
@@ -1242,7 +1250,13 @@ Trial completion includes setup and grading; both durations exclude queue time a
 earlier retries. `usage.per_round` divides each sample total (tokens, cost, completion
 time) by `usage.rounds`, the row's complete rounds, so a three-round row reads like a
 one-round row; the table shows these per-round means, Details also shows the sample
-totals, and evidence shows each attempt's duration and Details its average.
+totals, and evidence shows each attempt's duration and Details its average. An attempt
+outside a complete round still shows its stored duration in evidence but adds to no total,
+in a ranked row and in Standard's `In progress · unranked` rows alike (`order_page` times both).
+A row with no complete round shows `—` for per-round tokens, completion time and cost, on
+every lane, in place of `Not recorded`, which stays for usage a completed round did not record.
+Its title names how many selected tasks have no counted attempt (`task_count - covered_tasks`):
+a run can finish with one task's attempts excluded, for example ungraded, so no round completes.
 These accounting rules apply to every private execution lane and do not change ranking.
 
 Rank is descending mean of unchanged fractional scores over all complete rounds;

@@ -92,20 +92,8 @@ def _prepared(marker: str = "synthetic") -> PreparedReviewArtifacts:
     )
 
 
-async def _cohort(
-    client,
-    session,
-    users,
-    monkeypatch,
-    bundle_storage,
-    api_app,
-    *,
-    finish=True,
-    role="task_score",
-    task_count=1,
-):
-    """Launch only the inert test runner and retain production-shaped slot receipts."""
-    del users
+async def _benchmark(session, *, role="task_score", task_count=1):
+    """Create a review-declared benchmark and the launch body its groups reuse."""
     benchmark, tasks, body = await _custom(session, EDITOR, count=task_count)
     task = tasks[0]
     task.review_metadata = {
@@ -119,12 +107,21 @@ async def _cohort(
             can_edit=False,
         )
     )
-    body["run"] = {
-        "agents": ["nop", "oracle"],
-        "n_attempts": 1,
-        "sandbox": {"provider": "docker"},
-    }
     await session.commit()
+    return benchmark, task, body
+
+
+async def _launch(client, session, body, agents, *, finish=True):
+    """Launch one group of *agents* and, if *finish*, retain production-shaped runs."""
+    body = dict(
+        body,
+        idempotency_key=f"{body['idempotency_key']}:{uuid4().hex}",
+        run={
+            "agents": list(agents),
+            "n_attempts": 1,
+            "sandbox": {"provider": "docker"},
+        },
+    )
     response = await client.post("/run-groups", json=body, headers=as_user(OWNER))
     assert response.status_code == 202, response.text
     group_id = UUID(response.json()["group_id"])
@@ -150,56 +147,62 @@ async def _cohort(
     for job_id in {current.job_id for _slot, current, _target in rows}:
         job = await session.get(JobSubmission, job_id)
         job.log_redaction_by_pattern = False
+    if finish:
+        await _finish(session, rows)
+    await session.commit()
+    return group_id, rows
+
+
+async def _finish(session, rows):
+    """Mark each slot's job succeeded and retain one trial per target."""
+    retained_jobs = set()
+    for slot, current, target in rows:
+        executed_task = await session.get(Task, slot.task_id)
+        job = await session.get(JobSubmission, current.job_id)
+        job.status = RunStatus.SUCCEEDED
+        job.finished_at = datetime.now(UTC)
+        if job.job_id not in retained_jobs:
+            session.add(
+                Job(
+                    job_id=job.job_id,
+                    n_total_trials=len(job.harbor_job_config["agents"]),
+                    harbor_payload={},
+                )
+            )
+            retained_jobs.add(job.job_id)
+        session.add(
+            Trial(
+                trial_id=uuid4(),
+                job_id=job.job_id,
+                task_id=executed_task.task_id,
+                task_digest=executed_task.digest,
+                task_name=executed_task.name,
+                trial_name=f"synthetic-{slot.target_ordinal}",
+                agent_name=target.harness,
+                submitted_by=OWNER,
+                credential_source="unknown",
+                harbor_payload={
+                    "_ge_evidence_authority": "host_attested",
+                    "agent_result": {},
+                    "config": {
+                        "agent": job.harbor_job_config["agents"][slot.target_ordinal]
+                    },
+                },
+                finished_at=datetime.now(UTC),
+            )
+        )
+    await session.commit()
+
+
+def _stub_preparation(monkeypatch, bundle_storage, api_app):
+    """Stand in for retained artifacts and scrubbing, never a model execution."""
 
     async def captured(_session, _store, _job_id):
         """Use a complete empty capture through the canonical scrubber contract."""
         return []
 
-    monkeypatch.setattr(
-        "ge_api.services.job_logs.load_job_log_redaction_materials", captured
-    )
-    if finish:
-        retained_jobs = set()
-        for slot, current, target in rows:
-            executed_task = await session.get(Task, slot.task_id)
-            job = await session.get(JobSubmission, current.job_id)
-            job.status = RunStatus.SUCCEEDED
-            if job.job_id not in retained_jobs:
-                session.add(
-                    Job(
-                        job_id=job.job_id,
-                        n_total_trials=len(job.harbor_job_config["agents"]),
-                        harbor_payload={},
-                    )
-                )
-                retained_jobs.add(job.job_id)
-            session.add(
-                Trial(
-                    trial_id=uuid4(),
-                    job_id=job.job_id,
-                    task_id=executed_task.task_id,
-                    task_digest=executed_task.digest,
-                    task_name=executed_task.name,
-                    trial_name=f"synthetic-{slot.target_ordinal}",
-                    agent_name=target.harness,
-                    submitted_by=OWNER,
-                    credential_source="unknown",
-                    harbor_payload={
-                        "_ge_evidence_authority": "host_attested",
-                        "agent_result": {},
-                        "config": {
-                            "agent": job.harbor_job_config["agents"][
-                                slot.target_ordinal
-                            ]
-                        },
-                    },
-                    finished_at=datetime.now(UTC),
-                )
-            )
-        await session.commit()
-
     async def prepare(_session, _principal, trial_id, _descriptor, **_options):
-        """Stand in for retained artifact preparation, never a model execution."""
+        """Return a complete synthetic display for each trial."""
         return _prepared(str(trial_id))
 
     def storage():
@@ -207,9 +210,33 @@ async def _cohort(
         return bundle_storage
 
     monkeypatch.setattr(
+        "ge_api.services.job_logs.load_job_log_redaction_materials", captured
+    )
+    monkeypatch.setattr(
         "ge_api.services.human_review_artifacts.prepare_trial_review_artifacts", prepare
     )
     api_app.dependency_overrides[get_object_storage] = storage
+
+
+async def _cohort(
+    client,
+    session,
+    users,
+    monkeypatch,
+    bundle_storage,
+    api_app,
+    *,
+    finish=True,
+    role="task_score",
+    task_count=1,
+):
+    """Launch only the inert test runner and retain production-shaped slot receipts."""
+    del users
+    benchmark, task, body = await _benchmark(session, role=role, task_count=task_count)
+    group_id, rows = await _launch(
+        client, session, body, ["nop", "oracle"], finish=finish
+    )
+    _stub_preparation(monkeypatch, bundle_storage, api_app)
     return benchmark.benchmark_id, group_id, task.task_id, rows
 
 

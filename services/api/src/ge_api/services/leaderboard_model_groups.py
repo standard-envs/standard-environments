@@ -2,7 +2,7 @@
 
 import json
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, cast
@@ -25,6 +25,7 @@ from ge_api.leaderboard_model_schemas import (
     LeaderboardModelRow,
     LeaderboardModelSettingsRead,
     LeaderboardModelSettingsWrite,
+    ModelGroupAudience,
     ModelIdentity,
 )
 from ge_api.leaderboard_serialization import public_configuration
@@ -185,6 +186,24 @@ async def model_group_context(
         if value is not None
     ]
     return ModelGroupContext(owner, evidence, tasks, row, groups)
+
+
+async def default_audience(
+    session: AsyncSession, owners: Mapping[ModelGroupAudience, ModelGroupOwner]
+) -> ModelGroupAudience | None:
+    """The first audience, in order, whose setup holds a saved model group is the one
+    a leaderboard opens on; with none, it opens on Standard."""
+    for audience, owner in owners.items():
+        if await session.scalar(
+            sa.select(
+                sa.exists().where(
+                    owner.holds(),
+                    LeaderboardModelGroup.settings_id == LeaderboardModelSettings.id,
+                )
+            )
+        ):
+            return audience
+    return None
 
 
 def _definition(context: ModelGroupContext) -> dict[str, Any]:

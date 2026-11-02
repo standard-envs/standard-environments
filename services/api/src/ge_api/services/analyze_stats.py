@@ -32,6 +32,7 @@ from ge_api.db.tables import (
     CustomBenchmarkTask,
     JobSubmission,
     LeaderboardGroup,
+    LeaderboardModelSettings,
     RunGroup,
     RunGroupTask,
     Task,
@@ -46,6 +47,7 @@ from ge_api.schemas import (
     LeaderboardComparisonGroup,
 )
 from ge_api.services import analyze_queries as q
+from ge_api.services.analyze_new_trials import new_trials
 from ge_api.services.analyze_parts import (
     BOARD_PART,
     DATA,
@@ -1121,6 +1123,80 @@ async def backfill_stored_pages(sessions: async_sessionmaker[AsyncSession]) -> i
     return done
 
 
+def _untimed(table: str, key: str, page: str) -> str:
+    """Rows of *table* whose *page* holds an attempt with no time though its run's root
+    has stored usage: a page stored before every attempt was timed (2026-11-01)."""
+    arms = " UNION ALL ".join(
+        f"SELECT s.{key} AS id, e #>> '{{trial_id}}' AS trial_id FROM {table} s, "
+        f"jsonb_path_query(s.{page}, '{path}[*].evidence[*] ?"
+        " (@.completion_seconds == null)') AS e"
+        for path in ("$.items", "$.incomplete")
+    )
+    return (
+        f"SELECT DISTINCT a.id FROM ({arms}) a "
+        "JOIN trial_outcomes o ON o.trial_id = a.trial_id::uuid "
+        "JOIN trial_outcomes r ON r.trial_id = o.root_trial_id "
+        # A root with no usage stores JSON null (2,261 of 6,616 rows, 2026-11-01).
+        # Review (#1362, usage without timestamps re-marked each start): none of 4,355
+        # usage objects lacks either timestamp; one would cost a rebuild per start.
+        "WHERE jsonb_typeof(r.usage) = 'object'"
+    )
+
+
+async def mark_untimed_pages(sessions: async_sessionmaker[AsyncSession]) -> int:
+    """Mark each board, and dirty each model-group page, whose stored page lacks a time
+    its run's usage gives; the score worker's start runs it. Returns how many."""
+    # Review (#1362, a migration's marks taken by the older release mid-deploy): only
+    # the new code's start-up pass runs this, and a rebuilt page no longer matches, so
+    # each such page is marked once (8 boards, 1 model page, 37-75 ms, 2026-11-01).
+    try:
+        async with sessions() as session, session.begin():
+            boards = set(
+                (
+                    await session.execute(
+                        sa.text(_untimed("analyze_group_stats", "board_id", "page"))
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            benchmarks = sorted(
+                set(
+                    await session.scalars(
+                        sa.select(AnalyzeGroupStats.benchmark_id).where(
+                            AnalyzeGroupStats.board_id.in_(boards)
+                        )
+                    )
+                )
+            )
+            await mark_boards(session, boards, DATA)
+            request_rebuilds(session, [("benchmark", b) for b in benchmarks])
+            models = set(
+                (
+                    await session.execute(
+                        sa.text(
+                            _untimed(
+                                "leaderboard_model_settings", "id", "aggregate_page"
+                            )
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            await session.execute(
+                sa.update(LeaderboardModelSettings)
+                .where(LeaderboardModelSettings.id.in_(models))
+                .values(dirty=True)
+            )
+    except Exception as exc:
+        logger.warning(
+            "untimed page repair failed type=%s error=%s", type(exc).__name__, exc
+        )
+        return 0
+    return len(boards) + len(models)
+
+
 #: The sections the current build writes into every board document; a built board stored
 #: without one predates it, and `backfill_board_sections` has it rebuilt once.
 BOARD_SECTIONS = ("usage",)
@@ -1796,6 +1872,20 @@ async def read_group_status(
     )
 
 
+async def read_group_new_trials(
+    session: AsyncSession,
+    principal: Principal,
+    benchmark: CustomBenchmark,
+    group_id: UUID,
+    partition_id: str | None,
+) -> dict[str, list[UUID]]:
+    """One group partition's new trials under the board read's rule."""
+    stored, _, _, pending = await _checked_group(
+        session, principal, benchmark, group_id, partition_id
+    )
+    return await _built_new_trials(session, principal, stored, pending)
+
+
 async def _partition_rows(
     session: AsyncSession,
     table: Any,
@@ -1911,6 +2001,20 @@ async def read_dataset_status(
     )
 
 
+async def read_dataset_new_trials(
+    session: AsyncSession,
+    principal: Principal,
+    dataset_id: UUID,
+    group_id: UUID,
+    partition_id: str | None,
+) -> dict[str, list[UUID]]:
+    """One dataset group's new trials under the board read's rule."""
+    stored, _, _, pending = await _checked_dataset(
+        session, principal, dataset_id, group_id, partition_id
+    )
+    return await _built_new_trials(session, principal, stored, pending)
+
+
 async def _replication(
     session: AsyncSession, principal: Principal, status: dict[str, Any]
 ) -> dict[str, Any]:
@@ -1960,6 +2064,23 @@ async def _checked_dataset(
     return stored, judge, compared, pending
 
 
+async def _building(session: AsyncSession, stored: StoredBoard, pending: bool) -> bool:
+    """Whether the page waits for parts: a placeholder holds only its mark, and a
+    pending partition's row is another partition's board."""
+    return pending or stored.board_id not in await built_boards(
+        session, [stored.board_id]
+    )
+
+
+async def _built_new_trials(
+    session: AsyncSession, principal: Principal, stored: StoredBoard, pending: bool
+) -> dict[str, list[UUID]]:
+    """The new trials of a built board, refused as the board read refuses otherwise."""
+    if await _building(session, stored, pending):
+        raise AnalyzeStatsUnavailable("this board is being built")
+    return await new_trials(session, principal, stored)
+
+
 async def _status(
     session: AsyncSession,
     principal: Principal,
@@ -1989,10 +2110,7 @@ async def _status(
         "computed_at": stored.computed_at.isoformat(),
         "scores_updating": updating or marked,
         "scores_stale": stale,
-        # A placeholder holds only its mark, and a pending partition is not this board:
-        # either way the page waits for the parts it will get.
-        "building": pending
-        or stored.board_id not in await built_boards(session, boards),
+        "building": await _building(session, stored, pending),
         # Per viewer, so the count reveals no grade from a job this viewer cannot read.
         "regrades": await _regrades(session, principal, stored.trial_ids),
     }

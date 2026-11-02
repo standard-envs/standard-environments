@@ -14,19 +14,27 @@ from ge_api.db.base import Base, created_at, digest_check
 
 
 class HumanReviewCollection(Base):
-    """One immutable task comparison inside its original run group."""
+    """One round of a task's comparison across its versions and every run group in its
+    scope."""
 
     __tablename__ = "human_review_collections"
     __table_args__ = (
-        sa.UniqueConstraint("group_id", "task_id"),
-        sa.ForeignKeyConstraint(
-            ["group_id", "task_id"],
-            ["run_group_tasks.group_id", "run_group_tasks.task_id"],
-            ondelete="CASCADE",
+        sa.Index(
+            "uq_human_review_collections_scope_task_name_round",
+            "scope_key",
+            "task_org",
+            "task_name",
+            "round_number",
+            unique=True,
         ),
+        sa.CheckConstraint(
+            "custom_benchmark_id IS NOT NULL OR owner_id IS NOT NULL", name="has_scope"
+        ),
+        sa.CheckConstraint("round_number >= 1", name="round_positive"),
         digest_check("task_digest"),
         digest_check("contract_digest"),
         digest_check("membership_digest"),
+        digest_check("inventory_digest"),
         sa.CheckConstraint("intended_count >= 1", name="intended_positive"),
         sa.CheckConstraint(
             "state IN ('collecting_runs', 'waiting_for_artifacts', "
@@ -36,12 +44,29 @@ class HumanReviewCollection(Base):
     )
 
     collection_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
-    group_id: Mapped[UUID] = mapped_column(
+    custom_benchmark_id: Mapped[UUID | None] = mapped_column(
         sa.Uuid,
-        sa.ForeignKey("run_groups.group_id", ondelete="CASCADE"),
-        nullable=False,
+        sa.ForeignKey("custom_benchmarks.benchmark_id", ondelete="CASCADE"),
     )
-    task_id: Mapped[UUID] = mapped_column(sa.Uuid, nullable=False)
+    owner_id: Mapped[str | None] = mapped_column(
+        sa.Text, sa.ForeignKey("users.user_id", ondelete="CASCADE")
+    )
+    #: `_Scope.key`: a benchmark's shared groups, or one owner's groups on it or alone.
+    scope_key: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    #: The task a round compares: every version sharing its org and name.
+    task_org: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    task_name: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    #: The newest launch's version, whose captured contract the round renders under.
+    task_id: Mapped[UUID] = mapped_column(
+        sa.Uuid, sa.ForeignKey("tasks.task_id", ondelete="CASCADE"), nullable=False
+    )
+    round_number: Mapped[int] = mapped_column(
+        sa.Integer, nullable=False, server_default="1"
+    )
+    inventory_digest: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    artifacts_pending: Mapped[bool] = mapped_column(
+        sa.Boolean, nullable=False, server_default=sa.false()
+    )
     task_digest: Mapped[str] = mapped_column(sa.Text, nullable=False)
     contract_digest: Mapped[str] = mapped_column(sa.Text, nullable=False)
     contract_snapshot: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
@@ -75,7 +100,13 @@ class HumanReviewSample(Base):
         sa.ForeignKey("human_review_collections.collection_id", ondelete="CASCADE"),
         nullable=False,
     )
-    slot_id: Mapped[UUID] = mapped_column(sa.Uuid, nullable=False)
+    #: Deleting the slot deletes the whole round (trigger `human_review_round_gone`).
+    slot_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("run_group_attempt_slots.slot_id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
     trial_id: Mapped[UUID] = mapped_column(sa.Uuid, nullable=False, index=True)
     job_id: Mapped[UUID] = mapped_column(sa.Uuid, nullable=False, index=True)
     attempt_number: Mapped[int] = mapped_column(sa.Integer, nullable=False)
@@ -180,6 +211,10 @@ class HumanReviewDecision(Base):
         ARRAY(sa.Uuid), nullable=False
     )
     notes: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    #: The task versions the reviewer had shown; empty on decisions saved before this.
+    shown_task_ids: Mapped[list[UUID]] = mapped_column(
+        ARRAY(sa.Uuid), nullable=False, server_default="{}"
+    )
     idempotency_key: Mapped[str] = mapped_column(sa.Text, nullable=False)
     request_digest: Mapped[str] = mapped_column(sa.Text, nullable=False)
     created_at: Mapped[datetime] = created_at()

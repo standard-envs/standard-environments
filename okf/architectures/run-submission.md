@@ -1453,7 +1453,9 @@ from `tasks` and `run_groups` at any depth and fails on a table naming a person 
 is in neither. A job that also ran another task's trial refuses too, since run
 deletion purges whole jobs. Each owned run group pinning the version drops it from
 `selected_task_count` and `planned_trial_count`; a group whose only member it was is
-deleted. The confirm takes the task-identity lock, then the version's custom benchmarks `FOR UPDATE` in
+deleted. Human-review rounds holding one of its runs go with its slots, and the task's
+other declared launches are marked due so the review sweep prepares them a new round
+(`repository-human-review.md`). The confirm takes the task-identity lock, then the version's custom benchmarks `FOR UPDATE` in
 id order, then the `tasks` row and its run groups `FOR UPDATE` before its last check (a version
 save locks the identity before its benchmarks, and a launch holds its benchmark `FOR SHARE`
 before it needs the task, so this order meets both without a cycle), so a launch's foreign-key check waits for it, and a
@@ -2118,6 +2120,18 @@ the one concurrency cap, and a launch that names `parallelism` is refused with a
 Capacity and startup refusals stay typed retryable system failures through the shared
 retry-policy registry (`capacity_unavailable`, `grader_capacity_unavailable`,
 `startup_timeout`), bounded by the group's frozen automatic-retry budget.
+
+A launch's fan-out does per-launch work once (2026-11-01). `_cover_longest_run` reads
+every task's `task.toml` facts in one batch, before the credential preflight, and covers
+the preflight for the longest run any task declares. No credential is then refreshed after
+the launch wrote a job row naming it (ADR-0008 says why that deadlocked). A per-request
+`ModelAdmission` checks the models against the bound credential's lists once per distinct
+input, not once per task, and the slots go in as one INSERT (`RunGroupAttemptSlot.slot_id`
+is an insert sentinel). Each added task now costs only its own rows: its job and credential
+inserts, plus a `job_env` insert when the launch sets env. The test's codex launch went
+from 7 statements per task to 2 (`test_each_added_task_adds_only_its_job_and_credential_rows`),
+and a measured launch with a judge and a RewardKit env went from 8 to 3. Comparisons share
+the same cover and admission across their versions.
 
 The `docker` row is ready when a worker serves the lane and `docker info`, run by
 `require_local_docker`, exits zero with nonempty output within 5 seconds (it asks for
@@ -3416,6 +3430,6 @@ replica read grants. Retained run evidence stays in its existing storage.
 The group page mounts **Review outputs** when the launch captured supported review
 tasks. Each authorized editor gets a private presentation and can save a categorical
 choice with notes; this launches no work and changes no machine grade. Prepared review
-documents live where "Where run files live" says. The review contract and same-launch
-scope are in
+documents live where "Where run files live" says. The review contract and its scope
+(every shared run group on the benchmark, in rounds) are in
 [repository human review](repository-human-review.md).

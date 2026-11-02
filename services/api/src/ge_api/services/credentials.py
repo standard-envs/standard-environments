@@ -1081,12 +1081,26 @@ class CredentialPreflight:
         self._now = now
         #: Credential -> the longest run it was refreshed for; probed once each.
         self._done: dict[UUID, float] = {}
+        #: The longest run any job in this request declares (`cover`).
+        self._floor = 0.0
+
+    def cover(self, run_seconds: float) -> None:
+        """Refresh every credential for at least *run_seconds* on its first check, so no
+        later job's longer run refreshes it after this request wrote rows naming it."""
+        self._floor = max(self._floor, run_seconds)
 
     async def __call__(
         self, credential_ids: Sequence[UUID | None], *, run_seconds: float = 0.0
     ) -> None:
         """Refresh then probe each named credential once; a longer *run_seconds* than
         its last refresh covered refreshes it again."""
+        # A refresh locks the credential row from its own connection. A job row this
+        # request already wrote holds that row too, so a later refresh would deadlock.
+        # Review (PR 1379), kept global: submit picks some credentials per job
+        # (`select_credentials_for_job`), so a per-credential floor would miss them. A
+        # comparison may refresh one arm's credential for a sibling's longer run; a
+        # failed refresh refuses the whole launch, which then keeps no job.
+        run_seconds = max(run_seconds, self._floor)
         # The routers check named ids with no run length before submit declares the
         # task's run, so a longer run refreshes an id again.
         pending = [

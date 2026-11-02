@@ -132,7 +132,8 @@ Its optional `machine_result_role` is `task_score` by default or explicitly `exe
 A complete `[metadata.human_review]` replaces the entire repository descriptor; partial overrides, unknown descriptor/wrapper keys and unsupported values fail validation.
 Without a declaration the resolver returns no human review capability.
 
-The descriptor requires these exact v1 policy fields: `version = 1`, `method = "n_way_preference"`, `group_by = "task_version"`, `candidates = "selected_trials"`, `min_candidates = 2` and `reveal = "after_selection"`.
+The descriptor requires these exact v1 policy fields: `version = 1`, `method = "n_way_preference"`, `candidates = "selected_trials"`, `min_candidates = 2` and `reveal = "after_selection"`.
+`group_by` is optional: `"task"` (the default) or the earlier spelling `"task_version"`; either way a review compares every version of the task, and the field never separates two launches.
 It also requires `artifact_root`, `original`, `revised`, `changes`, `provenance`, `completion`, `completion_field` and `completion_values`.
 `artifact_root` is a canonical absolute container directory; the five file paths are canonical relative POSIX paths, each bounded to 1,024 characters and containing only letters, digits, underscores, dots, hyphens and separators.
 Traversal, empty/dot components, trailing or repeated separators, shell/URL syntax, aliases and file-directory collisions are rejected; paths remain data rather than host filesystem access.

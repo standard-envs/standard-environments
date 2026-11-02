@@ -16,9 +16,9 @@ const PATH = `/api/ge/run-groups/${GROUP}/human-review/${TASK}`;
 function wire() {
   return { group_id: GROUP, task_id: TASK, state: "ready", intended_count: 2, eligible_count: 2,
     unavailable_count: 0, coverage: [{ state: "eligible", count: 2 }], presentation_id: FIRST,
-    revision: 0, revealed: false, can_review: true, collection_id: FIRST,
-    candidates: [{ candidate_id: FIRST, label: "B", notices: [], identity: null },
-      { candidate_id: SECOND, label: "A", notices: ["A style rule was removed."], identity: null }], decision: null };
+    revision: 0, revealed: false, can_review: true, collection_id: FIRST, round_number: 1,
+    candidates: [{ candidate_id: FIRST, label: "B", task_id: TASK, version: 1, notices: [], identity: null },
+      { candidate_id: SECOND, label: "A", task_id: TASK, version: 1, notices: ["A style rule was removed."], identity: null }], decision: null };
 }
 
 /** Return a fresh JSON response for every request. */
@@ -30,7 +30,7 @@ afterEach(() => vi.unstubAllGlobals());
 
 it("reads task readiness in one private group request, including personal reviewed state", async () => {
   const fetch = vi.fn().mockResolvedValue(reply({ group_id: GROUP, can_review: false, tasks: [{ task_id: TASK,
-    supported: true, state: "ready", reviewed: true, intended_count: 2, eligible_count: 2, unavailable_count: 0, coverage: [] }] }));
+    supported: true, state: "ready", reviewed: true, round_number: 1, intended_count: 2, eligible_count: 2, unavailable_count: 0, coverage: [] }] }));
   vi.stubGlobal("fetch", fetch);
   expect(await fetchGroupHumanReviews(GROUP)).toMatchObject({ canReview: false, tasks: [{ taskId: TASK, reviewed: true }] });
   expect(fetch).toHaveBeenCalledOnce();
@@ -60,18 +60,18 @@ it.each([
 ] as const)("sends %s with the exact revision, idempotency key and categorical selections", async (outcome, selected) => {
   const fetch = vi.fn().mockResolvedValue(reply(wire())); vi.stubGlobal("fetch", fetch);
   await saveHumanReview(GROUP, TASK, { presentationId: FIRST, expectedRevision: 3, idempotencyKey: "retained-key", outcome,
-    selectedCandidateIds: [...selected], notes: "Human notes" });
+    selectedCandidateIds: [...selected], notes: "Human notes", shownTaskIds: [TASK] });
   const [path, init] = fetch.mock.calls[0];
   expect(path).toBe(`${PATH}/decision`);
   expect(init.method).toBe("PUT");
   expect(JSON.parse(init.body)).toEqual({ presentation_id: FIRST, expected_revision: 3, idempotency_key: "retained-key", outcome,
-    selected_candidate_ids: selected, notes: "Human notes" });
+    selected_candidate_ids: selected, notes: "Human notes", shown_task_ids: [TASK] });
 });
 
 it("keeps a stale-save refusal distinct from transport and validation errors", async () => {
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(reply({ detail: "revision changed" }, 409)));
   await expect(saveHumanReview(GROUP, TASK, { presentationId: FIRST, expectedRevision: 0, idempotencyKey: "same", outcome: "skip",
-    selectedCandidateIds: [], notes: "" })).rejects.toMatchObject({ status: 409, message: "revision changed" });
+    selectedCandidateIds: [], notes: "", shownTaskIds: [TASK] })).rejects.toMatchObject({ status: 409, message: "revision changed" });
 });
 
 it("loads full documents separately from post-decision identity evidence", async () => {
@@ -88,12 +88,16 @@ it("loads full documents separately from post-decision identity evidence", async
 
 it("accepts a versioned saved export without manufacturing a numeric preference score", async () => {
   const presentation = { ...wire(), revision: 1, revealed: true, decision: { revision: 1, outcome: "skip",
-    selected_candidate_ids: [], notes: "Pause", created_at: "2026-10-30T12:00:00Z" } };
+    selected_candidate_ids: [], notes: "Pause", shown_task_ids: [], created_at: "2026-10-30T12:00:00Z" } };
   const payload = { version: 1, reviewer_id: "reviewer", collection_id: FIRST, renderer_policy_version: "html-revision-passive-v2", machine_measures: [], task_digest: "task",
+    task_org: "writing-article", task_name: "editorial-workflow",
     contract_snapshot: { method: "n_way_preference" }, contract_digest: "contract", membership_digest: "members",
     coverage: [], presentation, revisions: [presentation.decision] };
-  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(reply(payload)));
-  expect(await fetchHumanReviewEvidence(GROUP, TASK, "export")).toEqual(payload);
+  const fetch = vi.fn().mockResolvedValue(reply(payload));
+  vi.stubGlobal("fetch", fetch);
+  expect(await fetchHumanReviewEvidence(GROUP, TASK, "export", FIRST)).toEqual(payload);
+  // The held round travels with the export, so a reader behind the newest round exports its own.
+  expect(fetch.mock.calls[0][0]).toBe(`${PATH}/export?collection_id=${FIRST}`);
 });
 
 it("keeps decision outcomes and fields aligned with the generated API contract", () => {
@@ -101,6 +105,6 @@ it("keeps decision outcomes and fields aligned with the generated API contract",
   const schema = contract.components.schemas.HumanReviewSave;
   expect(schema.properties.outcome.enum).toEqual(["favorite", "tie", "none", "skip"]);
   expect(Object.keys(schema.properties).sort()).toEqual([
-    "presentation_id", "expected_revision", "idempotency_key", "outcome", "selected_candidate_ids", "notes",
+    "presentation_id", "expected_revision", "idempotency_key", "outcome", "selected_candidate_ids", "notes", "shown_task_ids",
   ].sort());
 });

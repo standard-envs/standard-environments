@@ -100,6 +100,7 @@ beforeEach(() => {
   vi.spyOn(datasetApi, "fetchDatasetFacets").mockResolvedValue({ domains: [], capabilities: [], categories: [] });
   vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarks").mockResolvedValue([]);
   vi.spyOn(customBenchmarksApi, "fetchTaxonomyRegistry").mockResolvedValue(TEST_TAXONOMY);
+  vi.spyOn(modelGroupsApi, "fetchModelGroupDefault").mockResolvedValue(null);
   identityStore.setIdentity(identityStore.PRESETS.contributor);
 });
 

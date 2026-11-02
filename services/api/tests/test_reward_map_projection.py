@@ -1,5 +1,6 @@
 """A task's score and solved flag come from its dataset's reward map row: DeepSWE's
-f2p fraction is the grade, `reward` stays resolved, and a sentinel is not a score."""
+f2p fraction is the grade, `reward` stays resolved, and a sentinel after agent work
+is a 0."""
 
 from datetime import UTC, datetime, timedelta
 
@@ -182,19 +183,64 @@ async def _fork(session, source, suffix):
     return fork
 
 
-async def test_a_sentinel_score_is_not_scored_and_leaves_the_run_ungraded(
+@pytest.mark.parametrize(
+    "dataset", ["sldbench/sldbench", "repo2rlenv-scaler/repo2rlenv-scaler"]
+)
+async def test_a_sentinel_score_after_agent_work_counts_as_a_zero(
+    session, users, dataset
+):
+    """sldbench writes -1 when no law.py was submitted, SCALER for a wrong answer:
+    after agent output (production: 647 to 46,993 tokens) the run counts as a 0."""
+    task, group = await _public_family(session)
+    await _enroll(session, task, dataset)
+    _, wrong = await _trial(session, group, task, reward=-1.0, tokens=(900, 0, 659))
+    _, scored = await _trial(session, group, task, reward=0.75, tokens=(900, 0, 700))
+    await _project(session, task)
+    zero, good = await _outcome(session, wrong), await _outcome(session, scored)
+    assert (zero.score_reward, zero.display_reward, zero.solved) == (0.0, 0.0, False)
+    assert zero.eligible and not zero.ungraded
+    assert (good.score_reward, good.eligible) == (0.75, True)
+
+
+async def test_the_start_up_pass_repairs_sentinel_rows_the_old_rule_stored(
     session, users
 ):
-    """sldbench writes -1 for a crash: never a score, and the run is not eligible."""
+    """A worked -1 stored as ungraded before the rule changed is queued and projected
+    by the score worker's start-up pass as a counted 0; a second start finds none."""
+    from test_score_projection import _commit, _sessions
+
+    from ge_api.services.score_projection import project_queued, queue_stale_sentinels
+
+    task, group = await _public_family(session)
+    await _enroll(session, task, "repo2rlenv-scaler/repo2rlenv-scaler")
+    _, wrong = await _trial(session, group, task, reward=-1.0, tokens=(900, 0, 659))
+    _, silent = await _trial(session, group, task, reward=-1.0, tokens=(900, 0, 0))
+    await _project(session, task)
+    await _commit(session)
+    await session.execute(
+        sa.update(TrialOutcome)
+        .where(TrialOutcome.trial_id == wrong.trial_id)
+        .values(eligible=False, ungraded=True, score_reward=None, display_reward=None)
+    )
+    # The queue rows' own commit projects them, so the count is not this test's check.
+    await project_queued(_sessions(session))
+    repaired = await _outcome(session, wrong)
+    assert (repaired.eligible, repaired.score_reward) == (True, 0.0)
+    assert (await _outcome(session, silent)).ungraded
+    assert await queue_stale_sentinels(_sessions(session)) == 0
+
+
+async def test_a_sentinel_score_without_agent_output_leaves_the_run_ungraded(
+    session, users
+):
+    """A -1 whose agent produced no output is not counted, as a no-answer is not."""
     task, group = await _public_family(session)
     await _enroll(session, task, "sldbench/sldbench")
-    _, crashed = await _trial(session, group, task, reward=-1.0)
-    _, scored = await _trial(session, group, task, reward=0.75)
+    _, silent = await _trial(session, group, task, reward=-1.0, tokens=(900, 0, 0))
     await _project(session, task)
-    bad, good = await _outcome(session, crashed), await _outcome(session, scored)
+    bad = await _outcome(session, silent)
     assert (bad.score_reward, bad.display_reward, bad.solved) == (None, None, None)
     assert not bad.eligible and bad.ungraded
-    assert (good.score_reward, good.eligible) == (0.75, True)
 
 
 async def test_rescore_finds_mapped_families_and_reports_before_and_after(
@@ -551,15 +597,40 @@ async def test_run_rows_and_trial_lists_carry_the_grade_and_solved_flag(
     assert (trial["reward"], trial["solved"]) == (59 / 60, False)
 
 
-async def test_every_trial_read_shows_a_sentinel_as_no_grade(client, session, users):
-    """sldbench's grader writes `reward = -1` for a run it could not score: the trial
-    list shows no grade, as the projection stores it, never -1.00."""
+async def test_every_trial_read_shows_a_sentinel_as_the_projection_stores_it(
+    client, session, users
+):
+    """The trial list, detail and Analyze snapshot show a worked -1 as 0.00 and an
+    unworked one as no grade, as the projection stores them, never -1.00."""
     task, group = await _public_family(session)
-    await _enroll(session, task, "sldbench/sldbench")
-    _, crashed = await _trial(session, group, task, reward=-1.0)
-    assert (await trial_reward_summaries(session, [crashed.trial_id])) == {
-        crashed.trial_id: (None, None)
-    }
+    await _enroll(session, task, "repo2rlenv-scaler/repo2rlenv-scaler")
+    _, wrong = await _trial(session, group, task, reward=-1.0, tokens=(900, 0, 659))
+    _, silent = await _trial(session, group, task, reward=-1.0, tokens=(900, 0, 0))
+    await _project(session, task)
+    assert (
+        await trial_reward_summaries(session, [wrong.trial_id, silent.trial_id])
+    ) == {wrong.trial_id: ("reward", 0.0), silent.trial_id: (None, None)}
+    for trial, expected in ((wrong, (0.0, False)), (silent, (None, None))):
+        detail = await client.get(f"/trials/{trial.trial_id}", headers=as_user(OWNER))
+        assert detail.status_code == 200, detail.text
+        assert (detail.json()["reward"], detail.json()["solved"]) == expected
+        gradings = await client.get(
+            f"/trials/{trial.trial_id}/gradings", headers=as_user(OWNER)
+        )
+        assert gradings.status_code == 200, gradings.text
+        assert gradings.json()[0]["reward"] == expected[0]
+    response = await client.post(
+        "/observability/trials",
+        json={"trial_ids": [str(wrong.trial_id), str(silent.trial_id)]},
+        headers=as_user(OWNER),
+    )
+    assert response.status_code == 200, response.text
+    snapshots = response.json()["trials"]
+    assert (
+        snapshots[str(wrong.trial_id)]["reward"],
+        snapshots[str(wrong.trial_id)]["solved"],
+    ) == (0.0, False)
+    assert snapshots[str(silent.trial_id)]["reward"] is None
 
 
 async def test_trial_detail_carries_the_solved_flag(client, session, users):

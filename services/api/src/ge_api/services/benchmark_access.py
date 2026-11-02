@@ -68,6 +68,17 @@ async def lock_task_benchmark_grants(
     )
 
 
+def private_group(group: Any = RunGroup) -> sa.ColumnElement[bool]:
+    """A group no benchmark share exposes: private credentials or a draft revision."""
+    return sa.or_(
+        group.owner_only.is_(True),
+        sa.select(1)
+        .where(RunGroupTaskRevision.group_id == group.group_id)
+        .correlate_except(RunGroupTaskRevision)
+        .exists(),
+    )
+
+
 def shared_group(principal: Principal, group: Any = RunGroup) -> sa.ColumnElement[bool]:
     """Share committed evaluations without exposing private draft revisions."""
     unapproved = (
@@ -82,11 +93,7 @@ def shared_group(principal: Principal, group: Any = RunGroup) -> sa.ColumnElemen
         .exists()
     )
     return sa.and_(
-        group.owner_only.is_(False),
-        ~sa.select(1)
-        .where(RunGroupTaskRevision.group_id == group.group_id)
-        .correlate_except(RunGroupTaskRevision)
-        .exists(),
+        ~private_group(group),
         sa.select(1)
         .where(
             CustomBenchmark.benchmark_id == group.custom_benchmark_id,

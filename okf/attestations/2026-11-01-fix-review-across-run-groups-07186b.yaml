@@ -1,0 +1,258 @@
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/fix-review-across-run-groups"
+  at: "2026-11-01T17:17:51Z"
+  kind: reread
+  status: pass
+  method: "Re-read both notes in full against human_review_access.py, human_review_preparation.py, human_review_reads.py, human_review_decisions.py, the worker sweep and the new migration; repository-human-review.md was rewritten for benchmark scope, rounds, the advisory lock and the sweep selection; human-review-artifacts.md describes artifact reads, hashing, scrubbing, rendering and serving, none of which changed."
+  details: "Reviews key by benchmark (or owner), task and round; inventory spans every in-scope run group; the sweep takes only newly finished or still-publishing tasks; opens serialize on a scope advisory lock."
+- note: "okf/architectures/repository-human-review.md"
+  by: "claude/fix-review-across-run-groups"
+  at: "2026-11-01T17:17:51Z"
+  kind: reread
+  status: pass
+  method: "Re-read both notes in full against human_review_access.py, human_review_preparation.py, human_review_reads.py, human_review_decisions.py, the worker sweep and the new migration; repository-human-review.md was rewritten for benchmark scope, rounds, the advisory lock and the sweep selection; human-review-artifacts.md describes artifact reads, hashing, scrubbing, rendering and serving, none of which changed."
+  details: "Reviews key by benchmark (or owner), task and round; inventory spans every in-scope run group; the sweep takes only newly finished or still-publishing tasks; opens serialize on a scope advisory lock."
+- note: "okf/architectures/repository-human-review.md"
+  by: "claude/fix-review-across-run-groups"
+  at: "2026-11-01T17:59:44Z"
+  kind: reread
+  status: pass
+  method: "Re-read the whole note against human_review_access.py (scope_key, _scope, _groups_in, private_group), human_review_preparation.py (_round_fields, _new_round), the worker sweep and the rekey migration after the pre-push review fixes."
+  details: "Private groups compare only with the owner's own private groups; collections key by scope_key; the sweep selects against review_prepared_at, tries the next submitter on a read-only refusal and leaves crashed or failed preparations for the next pass."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/fix-review-across-run-groups"
+  at: "2026-11-01T17:59:45Z"
+  kind: reread
+  status: pass
+  method: "Re-read the human-review repair sections of both notes against services/worker/src/ge_worker/human_reviews.py and rewrote them; the rest of each note was not read, as nothing else in it describes code this PR changed."
+  details: "The sweep now takes tasks a job finished on after review_prepared_at or still publishing, prepares one scope's task once, and records the watermark only after a commit or a permanent refusal."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/fix-review-across-run-groups"
+  at: "2026-11-01T17:59:45Z"
+  kind: reread
+  status: pass
+  method: "Re-read the human-review repair sections of both notes against services/worker/src/ge_worker/human_reviews.py and rewrote them; the rest of each note was not read, as nothing else in it describes code this PR changed."
+  details: "The sweep now takes tasks a job finished on after review_prepared_at or still publishing, prepares one scope's task once, and records the watermark only after a commit or a permanent refusal."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/fix-review-across-run-groups"
+  at: "2026-11-01T17:59:46Z"
+  kind: reread
+  status: pass
+  method: "Searched both notes for human review, shared_group, owner_only, draft revision and run_group_tasks review columns, and re-read each matching paragraph against benchmark_access.py, task_deletion.py and the human-review services; the rest of each note was not read."
+  details: "run-submission no longer calls the review same-launch; custom-benchmarks states that owner-only and draft-revision groups stay out of the shared human review. The task-version delete text still holds: collections now cascade from tasks, which _blocking_columns skips."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/fix-review-across-run-groups"
+  at: "2026-11-01T17:59:46Z"
+  kind: reread
+  status: pass
+  method: "Searched both notes for human review, shared_group, owner_only, draft revision and run_group_tasks review columns, and re-read each matching paragraph against benchmark_access.py, task_deletion.py and the human-review services; the rest of each note was not read."
+  details: "run-submission no longer calls the review same-launch; custom-benchmarks states that owner-only and draft-revision groups stay out of the shared human review. The task-version delete text still holds: collections now cascade from tasks, which _blocking_columns skips."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/fix-review-across-run-groups"
+  at: "2026-11-01T17:59:46Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because temporal-orchestration.md, openapi.json or test_migrations.py changed. Searched each for human review, HumanReviewRead, round_number, review_last_attempted_at and review_prepared_at with no match; the notes were not read in full."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/fix-review-across-run-groups"
+  at: "2026-11-01T17:59:46Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because temporal-orchestration.md, openapi.json or test_migrations.py changed. Searched each for human review, HumanReviewRead, round_number, review_last_attempted_at and review_prepared_at with no match; the notes were not read in full."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/fix-review-across-run-groups"
+  at: "2026-11-01T17:59:46Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because temporal-orchestration.md, openapi.json or test_migrations.py changed. Searched each for human review, HumanReviewRead, round_number, review_last_attempted_at and review_prepared_at with no match; the notes were not read in full."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/fix-review-across-run-groups"
+  at: "2026-11-01T17:59:46Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because temporal-orchestration.md, openapi.json or test_migrations.py changed. Searched each for human review, HumanReviewRead, round_number, review_last_attempted_at and review_prepared_at with no match; the notes were not read in full."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/fix-review-across-run-groups"
+  at: "2026-11-01T17:59:46Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because temporal-orchestration.md, openapi.json or test_migrations.py changed. Searched each for human review, HumanReviewRead, round_number, review_last_attempted_at and review_prepared_at with no match; the notes were not read in full."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/fix-review-across-run-groups"
+  at: "2026-11-01T17:59:46Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because temporal-orchestration.md, openapi.json or test_migrations.py changed. Searched each for human review, HumanReviewRead, round_number, review_last_attempted_at and review_prepared_at with no match; the notes were not read in full."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix-review-across-run-groups"
+  at: "2026-11-01T18:00:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because custom-benchmarks.md gained one sentence about human review scope. Searched both for human review, owner_only and draft revision sharing; neither states the review scope, and neither was read in full."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/fix-review-across-run-groups"
+  at: "2026-11-01T18:00:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because custom-benchmarks.md gained one sentence about human review scope. Searched both for human review, owner_only and draft revision sharing; neither states the review scope, and neither was read in full."
+- note: "okf/architectures/repository-human-review.md"
+  by: "claude/fix-review-across-run-groups"
+  at: "2026-11-01T18:21:37Z"
+  kind: reread
+  status: pass
+  method: "Re-read the changed paragraphs against human_review_access.py (identity with the contract digest), human_review_decisions.py (save takes the scope lock), human_review_reads.py (export reads the checked round) and the worker sweep (deployment-scoped publishing, fallback submitters) for the PR review round."
+  details: "Identity covers the newest launch's contract; saves serialize with round creation; exports keep the revealed round; the sweep stays in its deployment and falls back to the scope's other submitters."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/fix-review-across-run-groups"
+  at: "2026-11-01T18:21:37Z"
+  kind: reread
+  status: pass
+  method: "Re-read the changed paragraphs against human_review_access.py (identity with the contract digest), human_review_decisions.py (save takes the scope lock), human_review_reads.py (export reads the checked round) and the worker sweep (deployment-scoped publishing, fallback submitters) for the PR review round."
+  details: "Identity covers the newest launch's contract; saves serialize with round creation; exports keep the revealed round; the sweep stays in its deployment and falls back to the scope's other submitters."
+- note: "okf/architectures/repository-human-review.md"
+  by: "claude/fix-review-across-run-groups"
+  at: "2026-11-01T18:49:59Z"
+  kind: reread
+  status: pass
+  method: "Review round 3 (2026-11-01): re-read the changed paragraphs against the code. Scope key and _groups_in now carry the group's deployment (human_review_access._Scope, _deployment, scope_key). contract_changed covers the draft revision a launch ran (_executed_digest in _prepare_cohort and the identity). A failed preparation clears review_prepared_at (worker _mark_due). The group panel uses DISTINCT ON. Paragraphs this round did not touch were not re-read."
+  details: "Added the deployment split, draft-revision exclusion, failed-preparation un-mark and DISTINCT ON newest-round read."
+- note: "okf/runbooks/repository-human-review.md"
+  by: "claude/fix-review-across-run-groups"
+  at: "2026-11-01T18:49:59Z"
+  kind: reread
+  status: pass
+  method: "Review round 3 (2026-11-01): re-read the changed paragraphs against the code. Scope key and _groups_in now carry the group's deployment (human_review_access._Scope, _deployment, scope_key). contract_changed covers the draft revision a launch ran (_executed_digest in _prepare_cohort and the identity). A failed preparation clears review_prepared_at (worker _mark_due). The group panel uses DISTINCT ON. Paragraphs this round did not touch were not re-read."
+  details: "Added the deployment split, draft-revision exclusion, failed-preparation un-mark and DISTINCT ON newest-round read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/fix-review-across-run-groups"
+  at: "2026-11-01T18:49:59Z"
+  kind: reread
+  status: pass
+  method: "Review round 3 (2026-11-01): re-read the changed paragraphs against the code. Scope key and _groups_in now carry the group's deployment (human_review_access._Scope, _deployment, scope_key). contract_changed covers the draft revision a launch ran (_executed_digest in _prepare_cohort and the identity). A failed preparation clears review_prepared_at (worker _mark_due). The group panel uses DISTINCT ON. Paragraphs this round did not touch were not re-read."
+  details: "Added the deployment split, draft-revision exclusion, failed-preparation un-mark and DISTINCT ON newest-round read."
+- note: "okf/architectures/repository-human-review.md"
+  by: "claude/fix-review-across-run-groups"
+  at: "2026-11-01T19:00:31Z"
+  kind: reread
+  status: pass
+  method: "Review round 4 (2026-11-01): re-read the 'One review per task version' paragraph against run_groups launch (a group holds every target of one launch). Not otherwise re-read."
+  details: "A group is one launch of one or more models, not one model's unit."
+- note: "okf/architectures/repository-human-review.md"
+  by: "claude/fix-review-across-run-groups"
+  at: "2026-11-01T19:16:21Z"
+  kind: reread
+  status: pass
+  method: "Review round 5 (2026-11-01): read the scope paragraph against human_review_access (_Scope, scope_key, _groups_in now read run_groups.deployment), the migration backfill, and job_deployment.retag_job_deployment (updates job_submissions and analyses only). In main-vm.md read only cutover step 5 against the same function; the rest of the runbook was not re-read."
+  details: "Review scopes key on run_groups.deployment, which a retag never moves."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/fix-review-across-run-groups"
+  at: "2026-11-01T19:16:21Z"
+  kind: reread
+  status: pass
+  method: "Review round 5 (2026-11-01): read the scope paragraph against human_review_access (_Scope, scope_key, _groups_in now read run_groups.deployment), the migration backfill, and job_deployment.retag_job_deployment (updates job_submissions and analyses only). In main-vm.md read only cutover step 5 against the same function; the rest of the runbook was not re-read."
+  details: "Review scopes key on run_groups.deployment, which a retag never moves."
+- note: "okf/architectures/repository-human-review.md"
+  by: "claude/fix-review-across-run-groups"
+  at: "2026-11-01T19:16:46Z"
+  kind: reread
+  status: pass
+  method: "Review round 5 (2026-11-01): read the reader paragraph against web/src/components/human-review-reader.tsx (reload calls openHumanReview; superseded = current.data.collectionId differs from the held round). Not otherwise re-read."
+  details: "The reader offers the newer round and reloads through open."
+- note: "okf/architectures/repository-human-review.md"
+  by: "claude/fix-review-across-run-groups"
+  at: "2026-11-01T19:52:36Z"
+  kind: reread
+  status: pass
+  method: "Review round 6 (2026-11-01): read the scope paragraph against human_review_access.launch_deployment (coalesce of run_groups.deployment with the first job's stack, ordered by job_id like the migration backfill), _scope, _groups_in and scope_key, and the migration's now nullable, default-free column; read the readiness paragraph against ge_worker.human_reviews._other_submitters (submitters, then the benchmark owner when the scope is shared). Rest of the note not re-read."
+  details: "A group written without a deployment reads its first job's stack; a shared scope falls back to the benchmark owner."
+- note: "okf/runbooks/repository-human-review.md"
+  by: "claude/fix-review-across-run-groups"
+  at: "2026-11-01T19:57:02Z"
+  kind: reread
+  status: pass
+  method: "Review round 6 (2026-11-01): read 'Iterate with groups' step 2 against benchmark_access.private_group and human_review_access._scope/_groups_in (owner_only or draft-revision groups compare only with their owner's own), and the rounds paragraph against human_review_preparation (a new round only when the result is ready and its eligible trial ids differ; otherwise the current round's coverage updates). Rest of the runbook not re-read."
+  details: "Private groups compare with their owner's own; only a new usable output starts a round."
+- note: "okf/architectures/repository-human-review.md"
+  by: "claude/fix-review-across-run-groups"
+  at: "2026-11-01T20:00:55Z"
+  kind: reread
+  status: pass
+  method: "Review round 7 (2026-11-01): read the scope paragraph and main-vm.md cutover step 5 against job_deployment.retag_job_deployment (now stamps run_groups whose deployment is NULL with launch_deployment before moving job_submissions and analyses) and launch_deployment, now in job_deployment.py. Rest of both notes not re-read."
+  details: "A retag first stamps a group an older API left without a deployment, so its review scope stays put."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/fix-review-across-run-groups"
+  at: "2026-11-01T20:00:55Z"
+  kind: reread
+  status: pass
+  method: "Review round 7 (2026-11-01): read the scope paragraph and main-vm.md cutover step 5 against job_deployment.retag_job_deployment (now stamps run_groups whose deployment is NULL with launch_deployment before moving job_submissions and analyses) and launch_deployment, now in job_deployment.py. Rest of both notes not re-read."
+  details: "A retag first stamps a group an older API left without a deployment, so its review scope stays put."
+- note: "okf/architectures/repository-human-review.md"
+  by: "claude/fix-review-across-run-groups"
+  at: "2026-11-01T20:19:04Z"
+  kind: reread
+  status: pass
+  method: "Review round 8 (2026-11-01): read the presentations-and-decisions paragraph against human_review_reads.export_human_review and read_human_review (optional collection_id passed to human_review_access._collection, which keeps the _rounds_in(scope) and task filters), routers/human_reviews.reveal_review (collection_id query parameter) and web human-review-reader.tsx (export passes review.collectionId). Rest of the note not re-read."
+  details: "Export names the round the reader holds, so an earlier round's decision still exports."
+- note: "okf/architectures/repository-human-review.md"
+  by: "claude/fix-review-across-run-groups"
+  at: "2026-11-01T20:30:58Z"
+  kind: reread
+  status: pass
+  method: "Review round 9 (2026-11-01): read the readiness paragraph's sweep sentence against ge_worker.human_reviews.prepare_reviews (sweep mode now also selects a task whose RunGroupAttemptExecution.automatic_retry_evaluated_at is after review_prepared_at, for this deployment's jobs). Rest of the note not re-read."
+  details: "The sweep also takes a task whose retry decision the retry sweep settled."
+- note: "okf/architectures/repository-human-review.md"
+  by: "claude/fix-review-across-run-groups"
+  at: "2026-11-01T20:37:09Z"
+  kind: reread
+  status: pass
+  method: "Review round 10 (2026-11-01): read the readiness paragraph's sweep sentences against JobService.sweep_automatic_retries (prepares each AutomaticRetryBatchResult.sources job after its commit) and run_group_retries.schedule_automatic_run_group_retries (sources lists every evaluated source). Rest of the note not re-read."
+  details: "The retry sweep prepares the reviews of the sources it settles after its commit."
+- note: "okf/architectures/repository-human-review.md"
+  by: "claude/fix-review-across-run-groups"
+  at: "2026-11-01T21:10:24Z"
+  kind: reread
+  status: pass
+  method: "Review round 11 (2026-11-01): read the rounds paragraph's inventory_digest sentence against human_review_access._inventory (identity now adds each non-final row's slot_id), the readiness sweep sentences against ge_worker.human_reviews.prepare_reviews (new joining predicate: deployed, review_prepared_at null, a collection in the row's scope_key for the task; _mark_prepared stamps the whole scope), and the decisions paragraph's replay sentence against human_review_decisions.save_human_review (replay looked up by presentation_id, key, reviewer, _rounds_in(scope) and task before the newest-round checks). Rest of the note not re-read."
+  details: "A launch joining a scope with a round updates that round's intended count and running coverage; a retried save replays from the round it saved on."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/fix-review-across-run-groups"
+  at: "2026-11-01T21:12:11Z"
+  kind: reread
+  status: pass
+  method: "Review round 12 (2026-11-01): read the human-review repair sweep sentence against ge_worker.human_reviews.prepare_reviews sweep mode (finished: job finished_at or automatic_retry_evaluated_at after review_prepared_at; publishing: artifacts_pending; joining: review_prepared_at null with a collection in the row's scope_key) and _mark_prepared (stamps the whole scope), plus JobService.sweep_automatic_retries (prepares each settled source after commit). Rest of the note not re-read."
+  details: "The sweep's selection rule names all four triggers: finish, settled retry decision, joining launch, publishing output."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/fix-review-across-run-groups"
+  at: "2026-11-01T21:12:12Z"
+  kind: reread
+  status: pass
+  method: "Review round 12 (2026-11-01): read the human-review repair sweep sentence against ge_worker.human_reviews.prepare_reviews sweep mode (finished: job finished_at or automatic_retry_evaluated_at after review_prepared_at; publishing: artifacts_pending; joining: review_prepared_at null with a collection in the row's scope_key) and _mark_prepared (stamps the whole scope), plus JobService.sweep_automatic_retries (prepares each settled source after commit). Rest of the note not re-read."
+  details: "The sweep's selection rule names all four triggers: finish, settled retry decision, joining launch, publishing output."
+- note: "okf/runbooks/repository-human-review.md"
+  by: "claude/fix-review-across-run-groups"
+  at: "2026-11-01T21:12:12Z"
+  kind: reread
+  status: pass
+  method: "Review round 12 (2026-11-01): read the human-review repair sweep sentence against ge_worker.human_reviews.prepare_reviews sweep mode (finished: job finished_at or automatic_retry_evaluated_at after review_prepared_at; publishing: artifacts_pending; joining: review_prepared_at null with a collection in the row's scope_key) and _mark_prepared (stamps the whole scope), plus JobService.sweep_automatic_retries (prepares each settled source after commit). Rest of the note not re-read."
+  details: "The sweep's selection rule names all four triggers: finish, settled retry decision, joining launch, publishing output."
+- note: "okf/architectures/repository-human-review.md"
+  by: "claude/fix-review-across-run-groups"
+  at: "2026-11-01T22:54:51Z"
+  kind: reread
+  status: pass
+  method: "Review round 14 (2026-11-01): read the migration sentence against 20261101_review_across_groups.upgrade (LOCK TABLE human_review_presentations IN ACCESS EXCLUSIVE MODE before the saved-work check, held through the TRUNCATE in one migration transaction) and the readiness stamp sentence against ge_worker.human_reviews._mark_prepared (or_(review_prepared_at not null, group_id in seen), where seen is the selected candidates plus any widened submitters). Rest of the note not re-read."
+  details: "The rekey migration locks presentations before checking for saved work; the scope stamp leaves an unseen joining launch due."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/fix-review-across-run-groups"
+  at: "2026-11-01T22:54:52Z"
+  kind: reread
+  status: pass
+  method: "Review round 14 (2026-11-01): read the human-review repair sweep's stamp sentence against ge_worker.human_reviews._prepare_scope and _mark_prepared (the scope stamp skips a never-prepared group not among the pass's seen groups). Rest of the note not re-read."
+  details: "A launch that joined mid-pass stays due instead of being stamped."
+- note: "okf/architectures/repository-human-review.md"
+  by: "claude/fix-review-across-run-groups"
+  at: "2026-11-01T23:07:50Z"
+  kind: reread
+  status: pass
+  method: "Review round 15 (2026-11-01): read the rounds paragraph's no-write sentence against human_review_preparation.prepare_human_review (_unchanged on an unmoved inventory_digest) and human_review_access._inventory (identity moves on finishes, settled retry decisions through _final, and running slot ids from joining launches), and the readiness sweep triggers in ge_worker.human_reviews.prepare_reviews. Rest of the note not re-read."
+  details: "The rounds paragraph names every inventory move, not only finishes."

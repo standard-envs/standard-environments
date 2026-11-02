@@ -1,7 +1,7 @@
 ---
 type: runbook
 title: "Human preference reviews from a repository"
-description: "Declare an HTML revision review, compare one model configuration per task and iterate with frozen run groups."
+description: "Declare an HTML revision review and compare every run of a task across the benchmark's run groups, in rounds."
 resource: "packages/ge-core/src/ge_core/human_review.py"
 status: draft
 related:
@@ -11,8 +11,8 @@ related:
 
 # Human preference reviews from a repository
 
-A repository can declare an HTML revision review that GE assembles inside a run
-group. The person reviewing chooses a favorite, a tied subset, none acceptable or
+A repository can declare an HTML revision review that GE assembles from every run of
+every version of a task across the benchmark's run groups. The person reviewing chooses a favorite, a tied subset, none acceptable or
 skip and can save notes. These decisions are separate from machine verifier
 results. Every saved choice, including skip, reveals the candidate identities.
 Leave without saving to keep the mapping concealed.
@@ -36,7 +36,7 @@ machine_result_role = "execution_integrity"
 [review.defaults]
 version = 1
 method = "n_way_preference"
-group_by = "task_version"
+group_by = "task"
 candidates = "selected_trials"
 min_candidates = 2
 reveal = "after_selection"
@@ -80,37 +80,51 @@ resources must already be captured into the retained output. See the
 ## Iterate with groups
 
 1. Import the committed repository and choose the exact task versions.
-2. Launch one group with the desired model configurations and one attempt per model.
-3. Open **Runs → group → Review outputs** after the executions settle.
+2. Launch each model with one attempt, together or in separate launches; every run
+   group on the benchmark that ran the task joins its review, except that a group
+   with private credentials or a draft revision compares only with its owner's own
+   such groups.
+3. Open **Runs → any of those groups → Review outputs** once two runs have usable
+   outputs. Runs still going do not hold the review.
 4. Inspect Original, Full revised output and Text redline for each candidate;
    save a choice and notes, then open its explanations and provenance.
 5. Edit the prompt, skill, brief, source content or run settings.
 6. If inputs changed, refresh their snapshots, regenerate and check the tasks,
-   publish the repository changes and reimport them.
-7. Launch a new group for the next iteration and judge its outputs separately.
+   publish the repository changes and reimport them. A changed task is a new task
+   version; its runs join the same review, and the reader's version selector shows
+   any set of versions, such as v2 against v8.
 
-Each task has one review in its iteration group. Article and landing tasks stay
-separate. Each review needs at least two eligible configurations; failed or missing
-outputs appear as coverage, without a quality zero. Duplicate configurations and
-incompatible task or input versions cannot become separate candidates.
-Only the worker prepares: a job's finish event first, then the one-minute repair sweep. A
-task the reader shows as "Preparing documents" is waiting on that sweep, and a ready
-comparison is not prepared again. Every read checks current permissions first
-and releases its database transaction before storage access.
+Each task has one review across its versions per benchmark and deployment (a local
+worker's
+groups review apart from production's), built in rounds. A run that finishes after a
+round is ready with a new usable output starts the next round with every usable
+output, and the panel opens the newest round; earlier rounds keep their decisions. A
+failed or unusable late run only adds to the current round's coverage. Article and landing
+tasks stay separate. A round needs at least two eligible outputs; failed or missing
+outputs appear as coverage, without a quality zero. The same model from two groups is
+two blind candidates, each labeled with the task version it ran. A run whose captured
+review settings render differently from the newest launch's, or an earlier draft
+revision of a version, is left out as `contract_changed`; `group_by` (`task`, or the
+earlier `task_version`) is not compared, nor whether a setting came from the task or the
+repository defaults. Deleting a task version deletes every round holding one of its runs,
+and its other versions get a new round.
+Originals must match within a version, and across versions each candidate shows its
+own. A saved decision records the versions shown. Outside a benchmark, a review covers the
+launching user's own groups.
+Only the worker prepares: a job's finish event first, then the one-minute repair sweep,
+which takes only tasks with a job finished since their last preparation, a retry
+decision settled since then, a launch joining a scope that already has a round, or an
+output still being published. Every read checks current permissions first and releases its
+database transaction before storage access.
 
 A displayed presentation freezes its member outputs, ordering, hashes and policy.
-Refresh, retries, late artifacts and repository edits cannot replace its candidates.
-A new task or configuration iteration belongs in a new group. Task/context history
-is copied into the saved review, so unlinking the source does not reinterpret it.
-A successful replacement execution can recover an insufficient review for that task;
-ready comparisons remain frozen. Explicit task deletion removes that task's review
-history through its group membership while retaining sibling tasks.
+Refresh, retries, late artifacts and repository edits cannot replace the candidates of
+a round already shown; they start the next round. Task/context history is copied into
+the saved review, so unlinking the source does not reinterpret it. Deleting the
+benchmark removes its review history; deleting a task version removes every round holding
+one of its runs, whichever version that round renders under.
 
-A renderer change affects new comparisons only, so a frozen review keeps its documents.
-
-Version 1 builds comparisons from the configurations and tasks captured for one
-group at launch. It does not attach historical executions, combine candidates from
-separate launches, or copy comparisons into an independent fork.
+A renderer change affects new rounds only, so a frozen round keeps its documents.
 
 ## Snapshot refresh example
 
@@ -131,8 +145,8 @@ View recipients inspect execution evidence without creating a personal review.
 Archived benchmarks and benchmarks being deleted expose read-only controls for all
 reviewers, including the owner and Edit recipients.
 Each save includes its `presentation_id`, expected revision and idempotency key.
-Every document, save, reveal and export checks current access to the group and its
-covered evidence. Concurrent edits require reloading the saved revision. A network
+Every document, save, reveal and export checks current access to the entry group, the
+benchmark and every covered run. Concurrent edits require reloading the saved revision. A network
 retry reuses its idempotency key instead of creating duplicate decisions.
 
 Export retains the categorical decision, notes, revisions, revealed identities,

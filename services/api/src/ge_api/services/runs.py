@@ -93,6 +93,7 @@ from ge_api.services.run_visibility import (
 )
 from ge_api.services.sandbox_stage import sandbox_stage
 from ge_api.services.trial_policy import (
+    agent_worked_sql,
     authoritative_trial,
     completed_graded_run,
 )
@@ -269,12 +270,14 @@ async def trial_reward_summaries(
     if not trial_ids:
         return {}
     ids = sa.any_(sa.literal(list(trial_ids), sa.ARRAY(sa.Uuid)))
-    tasks: dict[UUID, UUID | None] = {
-        trial_id: task_id
-        for trial_id, task_id in await session.execute(
-            sa.select(Trial.trial_id, Trial.task_id).where(Trial.trial_id == ids)
+    tasks: dict[UUID, UUID | None] = {}
+    worked: dict[UUID, bool] = {}
+    for trial_id, task_id, did_work in await session.execute(
+        sa.select(Trial.trial_id, Trial.task_id, agent_worked_sql(Trial)).where(
+            Trial.trial_id == ids
         )
-    }
+    ):
+        tasks[trial_id], worked[trial_id] = task_id, bool(did_work)
     rules = await reward_rows(session, {t for t in tasks.values() if t is not None})
     rows = await session.execute(
         sa.select(TrialReward.trial_id, TrialReward.dimension, TrialReward.value)
@@ -285,7 +288,11 @@ async def trial_reward_summaries(
     for trial_id, dimension, value in rows.all():
         grouped.setdefault(trial_id, []).append((dimension, value))
     return {
-        trial_id: display_reward(entries, row_of(rules, tasks.get(trial_id)))
+        trial_id: display_reward(
+            entries,
+            row_of(rules, tasks.get(trial_id)),
+            worked=worked.get(trial_id, False),
+        )
         for trial_id, entries in grouped.items()
     }
 

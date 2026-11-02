@@ -39,6 +39,7 @@ from ge_api.db.tables import (
     RunGroupAttemptRetryRequest,
     RunGroupOperatorRetryRequest,
     RunGroupTarget,
+    Task,
     Trial,
     TrialReward,
     User,
@@ -2879,6 +2880,80 @@ async def test_a_comparison_preflights_a_shared_credential_once(
 
     assert created.status_code == 202, created.text
     assert len(refreshed) == 1
+
+
+@pytest.mark.parametrize("route", ["group", "comparison"])
+async def test_a_launch_refreshes_a_sign_in_before_any_job_row_names_it(
+    client, session, users, fake_catalogs, monkeypatch, route
+) -> None:
+    """A refresh locks the credential row on its own connection, which an earlier job
+    row in the launch holds: 2026-11-01's 254-task launch waited on itself 600 s."""
+    from ge_api.routers import run_groups as run_groups_router
+    from ge_api.services import credentials as credentials_service
+    from ge_core.harbor.continuation import task_continuation
+
+    request = await _versioned_codex_launch(
+        client, session, fake_catalogs, enabled=True
+    )
+    sign_in = _oauth_credential(label="OAI Main")
+    # 4 h left: the short task's run fits inside the 1 h lead, the long one's does not.
+    sign_in.expires_at = datetime.now(UTC) + timedelta(hours=4)
+    session.add(sign_in)
+    await session.flush()
+    for version in ("0.156.1", "0.155.0", "0.154.0"):
+        await _listed_codex(
+            session,
+            str(sign_in.credential_id),
+            version=version,
+            slugs=[("gpt-5.4-mini", ["low", "medium", "high", "xhigh"])],
+        )
+    tasks = (
+        await session.scalars(
+            sa.select(Task).where(Task.org == "ticket-154").order_by(Task.name)
+        )
+    ).all()
+    timeouts = {tasks[0].archive_digest: 600, tasks[1].archive_digest: 36_000}
+
+    async def continuations(_storage, archive_digests):
+        """Each task's facts with its own agent timeout, so the two tasks differ."""
+        return {
+            digest: task_continuation({"agent": {"timeout_sec": timeouts[digest]}})
+            for digest in archive_digests
+        }
+
+    monkeypatch.setattr(run_groups_router, "read_task_continuations", continuations)
+    rows_at_refresh: list[int] = []
+
+    async def staged(refresh_session, _store, *, credential_id, **_kwargs):
+        """Record how many job rows already name the credential when it refreshes."""
+        rows_at_refresh.append(
+            await refresh_session.scalar(
+                sa.select(sa.func.count())
+                .select_from(JobCredential)
+                .where(JobCredential.credential_id == credential_id)
+            )
+        )
+
+    monkeypatch.setattr(credentials_service, "_stage_credential_refresh", staged)
+    run = {"credential_id": str(sign_in.credential_id)}
+    if route == "group":
+        response = await client.post(
+            "/run-groups", json=request("sign-in-group", run=run), headers=as_user(USER)
+        )
+    else:
+        response = await client.post(
+            "/run-groups/comparisons",
+            json=_comparison(
+                request,
+                "sign-in-comparison",
+                {**run, "harness_versions": {"codex": "0.156.1"}},
+                {**run, "harness_versions": {"codex": "0.154.0"}},
+            ),
+            headers=as_user(USER),
+        )
+
+    assert response.status_code == 202, response.text
+    assert rows_at_refresh == [0]
 
 
 async def test_a_comparison_resolves_sandboxes_once_and_never_before_a_refusal(
