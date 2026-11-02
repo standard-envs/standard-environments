@@ -82,7 +82,9 @@ it("shows Redline as the revised page with its changes marked, in the same passi
 
   const frame = await screen.findByTitle("Candidate C redline document");
   expect(frame).toHaveAttribute("sandbox", "");
-  expect(frame.getAttribute("srcdoc")).toContain('<p>The <ins class="ge-redline">big</ins> cat sat</p>');
+  const paragraph = new DOMParser().parseFromString(frame.getAttribute("srcdoc")!, "text/html").querySelector("p")!;
+  expect([paragraph.textContent, [...paragraph.querySelectorAll("ins.ge-redline")].map((mark) => mark.textContent)])
+    .toEqual(["The big cat sat", ["big"]]);
   expect(frame.getAttribute("srcdoc")).toContain("Content-Security-Policy");
   expect(screen.getByText(/1 word added, 0 words removed/)).toBeInTheDocument();
   expect(screen.getByText(/a changed image, chart or diagram label, link target or style is not marked/)).toBeInTheDocument();

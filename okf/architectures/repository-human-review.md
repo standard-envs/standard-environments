@@ -269,10 +269,11 @@ half its words shows the old block struck through, then the new one highlighted;
 shared-word count bounds that first, so a rewritten block is never diffed word by word.
 If marking throws, Redline shows the frozen text redline and says the page could not be
 marked. The result keeps the
-document's CSP meta, adds one inline `<style>` that forces the marks' colours and keeps
-them shown over the page's own `display`, `visibility` and `opacity` rules for `ins` and
-`del` (a mark inside a part the page hides with `visibility` stays hidden with it), and
-shows in the same `sandbox=""` iframe. Marks cover text only: a changed image, chart or diagram
+document's CSP meta (its `style-src 'unsafe-inline'` allows the marks' style attributes)
+and shows in the same `sandbox=""` iframe. Each mark carries its colours, `display`,
+`visibility` and `opacity` as `!important` declarations on its own `style` attribute,
+which no page rule can override; a mark inside a part the page hides with `visibility`
+stays hidden with it. One added `<style>` spaces a struck word from its replacement. Marks cover text only: a changed image, chart or diagram
 label (SVG text), link target or style is not marked, which the view says, and text in
 `style`, `title`, `svg` or under a `hidden` element is ignored. When either document has
 no page text, Redline shows the frozen text redline instead and says so.

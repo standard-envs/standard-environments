@@ -46,7 +46,7 @@ function backtrack(trace: Int32Array[], n: number, m: number): DiffOp[] {
 }
 
 // Unspaced scripts (Chinese, Japanese) make one token per run, so an edited paragraph shows struck
-// whole, then new (PR 1414 review): readable, only coarse. The one real round so far is English.
+// whole, then new: coarse, but nothing is hidden or wrong.
 /** Split text into word and whitespace tokens, so joining them gives the text back. */
 export function tokens(text: string): string[] {
   return text.match(/\s+|[^\s]+/g) ?? [];
