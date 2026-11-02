@@ -866,6 +866,7 @@ it("names the heatmap's tasks outside the compared set with an empty lineup, whi
 
 it("says By task orders the tasks with no field median by the lineup, only where the lineup drew one", () => {
   // RandomBench (2026-11-02): read_edit_ratio has a lineup value but no field row on 6 shared tasks; grader criteria have no value off their tasks.
+  /** The cost sector's By task subtitle for *v*, read on reward. */
   const rest = (v: View) => CARDS.find((c) => c.id === "c-task")!.sub(v, "reward", "0.5");
   const v = partlyFielded(), [, , t2] = modelTasks();
   expect(rest(v)).toMatch(/then the tasks with no field median by the lineup's own median/);
