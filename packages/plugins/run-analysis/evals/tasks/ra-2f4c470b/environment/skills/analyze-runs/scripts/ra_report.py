@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Compute every number in the reports, write the capability-group and master briefs, and the CSV.
-Steps: groups, master, finish; a report is reused only while its inputs' fingerprint matches."""
+Steps: groups, master, check, finish; a report is reused only while its inputs' fingerprint matches."""
 
 from __future__ import annotations
 

@@ -127,6 +127,13 @@ def test_a_leak_it_cannot_quote_publishes(suggested, out, capsys):
     assert _publishes(_published(out, capsys), suggested)
 
 
+def test_a_quote_across_the_two_fields_proves_nothing(suggested, out, capsys):
+    """The reader sees change and expected result apart, so words spanning both were never there."""
+    _answer(out, [{"id": suggested, "rule": "answer-leak", "quote": f"{LEAK} Scores"}])
+
+    assert _publishes(_published(out, capsys), suggested)
+
+
 def test_a_rule_no_row_names_publishes(suggested, out, capsys):
     """The rule rows say what counts, so a made-up rule name proves nothing."""
     _answer(out, [{"id": suggested, "rule": "made-up", "quote": LEAK}])

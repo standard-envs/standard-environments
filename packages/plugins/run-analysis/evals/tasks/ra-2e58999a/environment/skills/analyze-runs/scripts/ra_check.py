@@ -163,6 +163,8 @@ def check_run_block(
 def check_refusals(answers: Any, rows: list[dict[str, Any]], rules: dict[str, str]) -> dict[str, str]:
     """Why each of *rows* is held back, by id: a rule the check named and a quote of the row's own
     words that proves it. Any other row publishes, as every row did before the check existed."""
+    # Review (PR 1375), kept: an answer counts whatever its `built_from` says. The quote must still be
+    # in the words, and refusing on that hash is what let one stale file empty a whole report.
     listed = answers.get("suggestions") if isinstance(answers, dict) else None
     entries = [a for a in listed if isinstance(a, dict)] if isinstance(listed, list) else []
     found = {a["id"]: a for a in entries if isinstance(a.get("id"), str)}
@@ -171,8 +173,8 @@ def check_refusals(answers: Any, rows: list[dict[str, Any]], rules: dict[str, st
         answer = found.get(row["id"], {})
         rule, quote = answer.get("rule"), answer.get("quote")
         quote = ra_common.one_line(quote) if isinstance(quote, str) else ""
-        words = ra_common.one_line(f"{row['change']} {row['expect']}")
-        if isinstance(rule, str) and rule in rules and quote and quote in words:
+        fields = ra_common.one_line(row["change"]), ra_common.one_line(row["expect"])
+        if isinstance(rule, str) and rule in rules and quote and any(quote in field for field in fields):
             refused[row["id"]] = f"{rule}: {rules[rule]}"
     return refused
 
