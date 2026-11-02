@@ -21,7 +21,10 @@ const STATE_LABELS: Record<string, string> = {
 
 /** Say why a review did not open: no review declared, not ready, or read-only access. */
 function reviewNotice(review: HumanReview): string {
-  if (review.state === "unsupported") return "This task declares no review.";
+  // Unsupported is this launch's own state (no round exists yet), not proof the task has none.
+  if (review.state === "unsupported") {
+    return "No review covers this run: its launch captured no review settings or ran repeat attempts.";
+  }
   if (review.state === "ready") {
     return "View access is read-only. Inspect retained documents in the trial Outputs view; Edit access is required to open a personal review.";
   }

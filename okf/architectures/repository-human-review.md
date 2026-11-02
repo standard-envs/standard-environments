@@ -229,10 +229,13 @@ The menu opens the reader only for Edit on a `ready` round: it reuses the caller
 presentation or creates one through open. Every other read result shows as a line beside
 the menu, never a dialog, on both pages:
 
-- `unsupported`: "This task declares no review." The read reports this only when the
-  task has no round in the run's scope and the run's launch captured no review contract
-  or ran repeat attempts; preparing or opening there refuses. Rounds are per task, so a
-  run whose own launch captured none still opens a round other launches prepared.
+- `unsupported`: "No review covers this run: its launch captured no review settings or
+  ran repeat attempts." The read reports this only when the task has no round in the
+  run's scope and the run's launch captured no review contract or ran repeat attempts;
+  preparing or opening there refuses. The message names this run, not the task, since
+  another launch in the scope may still be preparing the task's first round. Rounds are
+  per task, so a run whose own launch captured none still opens a round other launches
+  prepared.
 - Any other state (collecting runs, waiting for artifacts, preparing, insufficient
   outputs): its label and eligible count.
 - View on a `ready` round, even with a presentation saved under Edit: read-only, pointing

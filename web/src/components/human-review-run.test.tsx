@@ -61,7 +61,7 @@ it.each([
   ["awaiting_preparation", 0, "Preparing documents · 0/3 eligible."],
   ["collecting_runs", 1, "Collecting runs · 1/3 eligible."],
   ["insufficient_eligible_outputs", 1, "Insufficient eligible outputs (1/3 eligible): at least two eligible outputs are required to vote."],
-  ["unsupported", 0, "This task declares no review."],
+  ["unsupported", 0, "No review covers this run: its launch captured no review settings or ran repeat attempts."],
 ])("says why a %s task does not open", async (state, eligibleCount, notice) => {
   vi.mocked(fetchRunHumanReview).mockResolvedValue(entry({ state, eligibleCount, collectionId: null, roundNumber: null }));
   await pick();
