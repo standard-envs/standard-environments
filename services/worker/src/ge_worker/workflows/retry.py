@@ -14,7 +14,8 @@ RESTART_SAFE = RetryPolicy(
     backoff_coefficient=2.0,
     maximum_interval=timedelta(minutes=2),
 )
-#: One attempt: a retry would start a second execution or skip a recovery path.
+#: One attempt; each activity on it gives its reason in `RESTART_EXEMPT` (a second paid
+#: execution, the job's own recovery, or the next scheduled sweep).
 ONE_ATTEMPT = RetryPolicy(maximum_attempts=1)
 #: Three attempts for passes and reads whose failure the next run or ask repairs.
 THREE_ATTEMPTS = RetryPolicy(maximum_attempts=3)
