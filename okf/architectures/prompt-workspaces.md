@@ -106,9 +106,14 @@ otherwise stores the caller's own copy. Task QA keeps its own owner-or-admin gat
 shared account refines in Prompts by hand; a pull request still needs the GitHub account
 that connected the repository.
 
-A share reaches only the prompts the repository declares. `/prompts/tree` and the picks
-routes read the whole repository, so they stay with the owner and admins
-(`load_base(whole_repository=True)`) and the page hides **Pick prompts** from a share.
+A share reaches only the benchmark's prompts: those `ge.toml` declares, or the owner's
+picks where they replace them. `/prompts/tree` and the picks routes read the whole
+repository, so they stay with the owner and admins (`load_base(whole_repository=True)`)
+and the page hides **Pick prompts** from a share.
+
+A write through `_locked_base` holds the granting benchmark row through its final check
+and commit (`lock_benchmark_grant`), the same lock authoring writes take. A revocation or
+downgrade locks that row too, so it either waits for the write or lands before the check.
 
 Task QA's Apply to Prompts action saves reviewed benchmark skill candidates into
 these same drafts, preserving support files and requiring the frozen full bundle,

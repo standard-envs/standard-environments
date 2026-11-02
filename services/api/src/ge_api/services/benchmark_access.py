@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from typing import Any
+from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -74,6 +75,20 @@ async def lock_task_benchmark_grants(
             benchmark_grant(principal, CustomBenchmark.benchmark_id, edit=True),
         )
         .order_by(CustomBenchmark.benchmark_id)
+        .with_for_update(of=CustomBenchmark)
+    )
+
+
+async def lock_benchmark_grant(
+    session: AsyncSession, benchmark_id: UUID, principal: Principal
+) -> None:
+    """Hold a granting benchmark row through a Prompts write and its final check."""
+    await session.execute(
+        sa.select(CustomBenchmark.benchmark_id)
+        .where(
+            CustomBenchmark.benchmark_id == benchmark_id,
+            benchmark_grant(principal, CustomBenchmark.benchmark_id, edit=True),
+        )
         .with_for_update(of=CustomBenchmark)
     )
 

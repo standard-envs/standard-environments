@@ -85,7 +85,10 @@ async def load_base(
     # Detached picks retain no benchmark row; clean ORM identities are weakly held.
     # The request reloads liveness after GitHub, even with expire_on_commit=False.
     try:
-        # A share reaches the prompts the repository declares, never the rest of it.
+        # A share reaches the benchmark's prompts, never the rest of the repository.
+        # Picks count as prompts: they replace the manifest's, and only the owner or an
+        # admin can set them, so a share reading one reads what the owner chose to work
+        # on. Review on #1407 called this a leak; the owner and a share list the same.
         edit = None if whole_repository else writable
         benchmark = await load_owned(session, principal, benchmark_id, edit=edit)
         if writable:

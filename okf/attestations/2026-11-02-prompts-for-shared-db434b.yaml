@@ -64,3 +64,59 @@
   status: pass
   method: "Re-read the Prompts tab, persistence, overlay and pull request sections of prompt-workspaces.md and the sharing paragraphs of custom-benchmarks.md against load_base, edit_grant_applies, _workspace, build_overlays, load_skill_overlay, get_draft, prompt_tree, set_picks, read_prompt_file and benchmark_read; the rest of each note was not re-read."
   details: "Shared accounts open Prompts for declared prompts only: a share that can edit works the owner's drafts, any other reads them committed, overlays belong to their builder, and the tree and picks stay with the owner and admins."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/prompts-for-shared"
+  at: "2026-11-02T19:34:26Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: openapi.json changed one description, the overlays route's overlays now the caller's. Searched each note for has_prompts, skill-overlays, prompts/overlays, overlays route and benchmark owner overlay, and read every body hit: workos-auth-foundation.md 262 (upload slots) and run-submission.md 1678, 1738, 2955 (allow globs, and only an overlay's owner or an admin reads it, which holds). No note states who owns a comparison's overlays. The notes were not otherwise re-read."
+  details: "No text changes: this route's description moved from the benchmark owner to the caller."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/prompts-for-shared"
+  at: "2026-11-02T19:34:26Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: openapi.json changed one description, the overlays route's overlays now the caller's. Searched each note for has_prompts, skill-overlays, prompts/overlays, overlays route and benchmark owner overlay, and read every body hit: workos-auth-foundation.md 262 (upload slots) and run-submission.md 1678, 1738, 2955 (allow globs, and only an overlay's owner or an admin reads it, which holds). No note states who owns a comparison's overlays. The notes were not otherwise re-read."
+  details: "No text changes: this route's description moved from the benchmark owner to the caller."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/prompts-for-shared"
+  at: "2026-11-02T19:34:26Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: openapi.json changed one description, the overlays route's overlays now the caller's. Searched each note for has_prompts, skill-overlays, prompts/overlays, overlays route and benchmark owner overlay, and read every body hit: workos-auth-foundation.md 262 (upload slots) and run-submission.md 1678, 1738, 2955 (allow globs, and only an overlay's owner or an admin reads it, which holds). No note states who owns a comparison's overlays. The notes were not otherwise re-read."
+  details: "No text changes: this route's description moved from the benchmark owner to the caller."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/prompts-for-shared"
+  at: "2026-11-02T19:34:26Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: openapi.json changed one description, the overlays route's overlays now the caller's. Searched each note for has_prompts, skill-overlays, prompts/overlays, overlays route and benchmark owner overlay, and read every body hit: workos-auth-foundation.md 262 (upload slots) and run-submission.md 1678, 1738, 2955 (allow globs, and only an overlay's owner or an admin reads it, which holds). No note states who owns a comparison's overlays. The notes were not otherwise re-read."
+  details: "No text changes: this route's description moved from the benchmark owner to the caller."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/prompts-for-shared"
+  at: "2026-11-02T19:34:26Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: openapi.json changed one description, the overlays route's overlays now the caller's. Searched each note for has_prompts, skill-overlays, prompts/overlays, overlays route and benchmark owner overlay, and read every body hit: workos-auth-foundation.md 262 (upload slots) and run-submission.md 1678, 1738, 2955 (allow globs, and only an overlay's owner or an admin reads it, which holds). No note states who owns a comparison's overlays. The notes were not otherwise re-read."
+  details: "No text changes: this route's description moved from the benchmark owner to the caller."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/prompts-for-shared"
+  at: "2026-11-02T19:34:26Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: openapi.json changed one description, the overlays route's overlays now the caller's. Searched each note for has_prompts, skill-overlays, prompts/overlays, overlays route and benchmark owner overlay, and read every body hit: workos-auth-foundation.md 262 (upload slots) and run-submission.md 1678, 1738, 2955 (allow globs, and only an overlay's owner or an admin reads it, which holds). No note states who owns a comparison's overlays. The notes were not otherwise re-read."
+  details: "No text changes: this route's description moved from the benchmark owner to the caller."
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "claude/prompts-for-shared"
+  at: "2026-11-02T19:34:27Z"
+  kind: reread
+  status: pass
+  method: "Re-read the sharing paragraphs of both notes against prompts_from_picks, open_repo, set_picks, _locked_base, lock_benchmark_grant and require_share_manager."
+  details: "A share reaches the benchmark's prompts, the owner's picks where they replace ge.toml's, and a Prompts write now holds the granting benchmark row through commit."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/prompts-for-shared"
+  at: "2026-11-02T19:34:27Z"
+  kind: reread
+  status: pass
+  method: "Re-read the sharing paragraphs of both notes against prompts_from_picks, open_repo, set_picks, _locked_base, lock_benchmark_grant and require_share_manager."
+  details: "A share reaches the benchmark's prompts, the owner's picks where they replace ge.toml's, and a Prompts write now holds the granting benchmark row through commit."

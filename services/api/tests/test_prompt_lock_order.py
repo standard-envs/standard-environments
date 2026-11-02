@@ -5,9 +5,18 @@ from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from test_plugin_runs_api import ADMIN
-from test_prompt_workspaces_api import ORCHESTRATOR, PLUGIN_FILES, _linked, _put
+from test_prompt_workspaces_api import (
+    ORCHESTRATOR,
+    OWNER,
+    PLUGIN_FILES,
+    STRANGER,
+    _linked,
+    _put,
+    _share,
+)
 from test_repo_imports_api import repo as repo  # noqa: F401
 from test_task_qa_api import message, runtime
 from test_task_qa_api import qa as qa  # noqa: F401
@@ -18,6 +27,7 @@ from ge_api.prompt_workspace_schemas import PromptPicks
 from ge_api.routers import prompt_workspaces as routes
 from ge_api.services import prompt_workspaces as workspace
 from ge_api.services import skill_refinement_drafts, task_qa_approval, task_qa_proposals
+from ge_api.services.benchmark_sharing import require_share_manager
 from ge_api.services.task_qa import digest
 from ge_api.testing import as_user
 from ge_core.ports.identity import Principal, Role
@@ -303,3 +313,23 @@ async def test_task_qa_keeps_the_import_tree_it_reads(
 
     kept = await session.scalar(sa.select(sa.func.count()).select_from(RepoImportTree))
     assert kept == 1
+
+
+async def test_a_revocation_waits_for_a_shared_prompt_write(
+    client, session, users, isolated_engine, repo
+):
+    """An Edit share holds the benchmark row a revocation locks, so the grant cannot go
+    between a prompt write's final check and its commit."""
+    benchmark, _ = await _linked(client, repo)
+    await _share(session, benchmark, can_edit=True)
+    await session.commit()
+    factory = async_sessionmaker(
+        isolated_engine, expire_on_commit=False, autoflush=False
+    )
+    grantee = Principal(user_id=STRANGER, role=Role.CONTRIBUTOR)
+    owner = Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
+    async with factory() as writing, factory() as revoking:
+        await workspace._locked_base(writing, grantee, UUID(benchmark))
+        await revoking.execute(sa.text("set local lock_timeout = '200ms'"))
+        with pytest.raises(DBAPIError, match="lock timeout"):
+            await require_share_manager(revoking, owner, UUID(benchmark))
