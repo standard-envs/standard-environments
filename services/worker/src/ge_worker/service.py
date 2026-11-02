@@ -131,7 +131,10 @@ from ge_api.services.jobs import (
     shipped_regrade_root,
 )
 from ge_api.services.plugin_runs import parties_active
-from ge_api.services.run_group_retries import schedule_automatic_run_group_retries
+from ge_api.services.run_group_retries import (
+    AutomaticRetryBatchResult,
+    schedule_automatic_run_group_retries,
+)
 from ge_api.services.run_groups import fail_fast_queued_run_group_siblings
 from ge_api.services.run_outputs import (
     LOCAL_SHIP_PHASE,
@@ -6389,14 +6392,18 @@ class JobService:
         """Failed sources their own `finish` skipped (a sibling held the group) or
         never saw (rows from before the move); each workflow tries its own first."""
         async with self._sessionmaker() as session:
-            evaluated = await self._schedule_automatic_retries(session)
+            result = await self._schedule_automatic_retries(session)
             await session.commit()
-            return evaluated
+        # A decision settles its slot with no finish event, so prepare its reviews
+        # once the decision has committed, as a finish step does for its own job.
+        for job_id in result.sources:
+            await self.prepare_human_reviews(job_id=job_id)
+        return result.evaluated
 
     async def _schedule_automatic_retries(
         self, session: AsyncSession, *, source_job_ids: list[UUID] | None = None
-    ) -> int:
-        """Evaluate failed group sources; returns how many were evaluated."""
+    ) -> AutomaticRetryBatchResult:
+        """Evaluate failed group sources; returns the batch's counts and sources."""
         result = await schedule_automatic_run_group_retries(
             session,
             now=datetime.now(UTC),
@@ -6414,7 +6421,7 @@ class JobService:
                 result.exhausted,
                 result.refused,
             )
-        return result.evaluated
+        return result
 
     async def sweep_live_previews(self) -> None:
         async with self._sessionmaker() as session:

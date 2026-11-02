@@ -13402,6 +13402,17 @@
             "title": "Revision",
             "type": "integer"
           },
+          "round_number": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Round Number"
+          },
           "state": {
             "title": "State",
             "type": "string"
@@ -45012,7 +45023,7 @@
     },
     "/run-groups/{group_id}/human-review/{task_id}/export": {
       "get": {
-        "description": "Reveal/export the caller's decisions with frozen execution identities.",
+        "description": "Reveal/export the caller's decisions with frozen execution identities, on the\nnewest round or the round `collection_id` names.",
         "operationId": "exportHumanReview",
         "parameters": [
           {
@@ -45033,6 +45044,23 @@
               "format": "uuid",
               "title": "Task Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "collection_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Collection Id"
             }
           }
         ],
@@ -45122,7 +45150,7 @@
     },
     "/run-groups/{group_id}/human-review/{task_id}/reveal": {
       "get": {
-        "description": "Reveal/export the caller's decisions with frozen execution identities.",
+        "description": "Reveal/export the caller's decisions with frozen execution identities, on the\nnewest round or the round `collection_id` names.",
         "operationId": "revealHumanReview",
         "parameters": [
           {
@@ -45143,6 +45171,23 @@
               "format": "uuid",
               "title": "Task Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "collection_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Collection Id"
             }
           }
         ],

@@ -16,7 +16,7 @@ const PATH = `/api/ge/run-groups/${GROUP}/human-review/${TASK}`;
 function wire() {
   return { group_id: GROUP, task_id: TASK, state: "ready", intended_count: 2, eligible_count: 2,
     unavailable_count: 0, coverage: [{ state: "eligible", count: 2 }], presentation_id: FIRST,
-    revision: 0, revealed: false, can_review: true, collection_id: FIRST,
+    revision: 0, revealed: false, can_review: true, collection_id: FIRST, round_number: 1,
     candidates: [{ candidate_id: FIRST, label: "B", notices: [], identity: null },
       { candidate_id: SECOND, label: "A", notices: ["A style rule was removed."], identity: null }], decision: null };
 }
@@ -30,7 +30,7 @@ afterEach(() => vi.unstubAllGlobals());
 
 it("reads task readiness in one private group request, including personal reviewed state", async () => {
   const fetch = vi.fn().mockResolvedValue(reply({ group_id: GROUP, can_review: false, tasks: [{ task_id: TASK,
-    supported: true, state: "ready", reviewed: true, intended_count: 2, eligible_count: 2, unavailable_count: 0, coverage: [] }] }));
+    supported: true, state: "ready", reviewed: true, round_number: 1, intended_count: 2, eligible_count: 2, unavailable_count: 0, coverage: [] }] }));
   vi.stubGlobal("fetch", fetch);
   expect(await fetchGroupHumanReviews(GROUP)).toMatchObject({ canReview: false, tasks: [{ taskId: TASK, reviewed: true }] });
   expect(fetch).toHaveBeenCalledOnce();
@@ -92,8 +92,11 @@ it("accepts a versioned saved export without manufacturing a numeric preference 
   const payload = { version: 1, reviewer_id: "reviewer", collection_id: FIRST, renderer_policy_version: "html-revision-passive-v2", machine_measures: [], task_digest: "task",
     contract_snapshot: { method: "n_way_preference" }, contract_digest: "contract", membership_digest: "members",
     coverage: [], presentation, revisions: [presentation.decision] };
-  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(reply(payload)));
-  expect(await fetchHumanReviewEvidence(GROUP, TASK, "export")).toEqual(payload);
+  const fetch = vi.fn().mockResolvedValue(reply(payload));
+  vi.stubGlobal("fetch", fetch);
+  expect(await fetchHumanReviewEvidence(GROUP, TASK, "export", FIRST)).toEqual(payload);
+  // The held round travels with the export, so a reader behind the newest round exports its own.
+  expect(fetch.mock.calls[0][0]).toBe(`${PATH}/export?collection_id=${FIRST}`);
 });
 
 it("keeps decision outcomes and fields aligned with the generated API contract", () => {

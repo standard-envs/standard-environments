@@ -11,7 +11,13 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
-from ge_api.db.base import Base, created_at, digest_check, pg_enum
+from ge_api.db.base import (
+    Base,
+    created_at,
+    current_deployment,
+    digest_check,
+    pg_enum,
+)
 from ge_api.db.job_env_sql import render_exact_selector_check
 from ge_core.human_review import MachineResultRole
 from ge_core.retry_policy import OPERATOR_RETRYABLE_SYSTEM_ERRORS, SystemErrorKind
@@ -176,6 +182,11 @@ class RunGroup(Base):
     )
     #: The `run` part of the submit request, replayed by Run again; null before it.
     launch_request: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    #: The stack that launched the group; unlike its jobs' rows, a retag never moves it.
+    #: NULL from an API older than the column; `launch_deployment` reads its jobs' then.
+    deployment: Mapped[str | None] = mapped_column(
+        sa.Text, nullable=True, default=current_deployment
+    )
     created_at: Mapped[datetime] = created_at()
 
 
@@ -290,6 +301,11 @@ class RunGroupTask(Base):
     )
     #: Repair selection advances even when preparation cannot create a collection.
     review_last_attempted_at: Mapped[datetime | None] = mapped_column(
+        sa.DateTime(timezone=True)
+    )
+    #: Finishes up to here are settled: a preparation committed, or a refusal only a
+    #: new finish can change was recorded.
+    review_prepared_at: Mapped[datetime | None] = mapped_column(
         sa.DateTime(timezone=True)
     )
     machine_result_role: Mapped[MachineResultRole] = mapped_column(

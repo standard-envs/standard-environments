@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables.human_reviews import (
     HumanReviewCandidate,
+    HumanReviewCollection,
     HumanReviewDecision,
     HumanReviewPresentation,
 )
@@ -25,8 +26,11 @@ from ge_api.services.human_review_access import (
     _collection,
     _digest,
     _label,
+    _lock_scope,
+    _rounds_in,
     _samples,
     _samples_allowed,
+    _scope,
     _touch_review_events,
 )
 from ge_api.services.human_review_reads import read_human_review
@@ -40,13 +44,15 @@ async def open_human_review(
     task_id: UUID,
 ) -> HumanReviewRead:
     """Randomize once per reviewer and reuse that immutable opaque mapping forever."""
-    await _authorize(session, principal, group_id, task_id, lock=True, write=True)
-    collection = await _collection(session, group_id, task_id)
+    group, _ = await _authorize(session, principal, group_id, task_id, write=True)
+    scope = await _scope(session, group)
+    # Opens from any group in the scope reuse the first mapping under this lock.
+    await _lock_scope(session, scope, task_id)
+    collection = await _collection(session, scope, task_id)
     if collection is None or collection.state != "ready":
         raise HumanReviewConflict("this comparison is still being prepared")
     samples = await _samples(session, collection.collection_id)
     await _samples_allowed(session, principal, samples)
-    # The RunGroup row lock above makes competing opens reuse the first mapping.
     existing = await session.scalar(
         sa.select(HumanReviewPresentation).where(
             HumanReviewPresentation.collection_id == collection.collection_id,
@@ -76,7 +82,7 @@ async def open_human_review(
             for index, sample in enumerate(samples)
         )
         await session.flush()
-        await _touch_review_events(session, group_id)
+        await _touch_review_events(session, scope, task_id)
     return await read_human_review(session, principal, group_id, task_id)
 
 
@@ -88,8 +94,46 @@ async def save_human_review(
     body: HumanReviewSave,
 ) -> HumanReviewRead:
     """Append a revision atomically, rejecting stale edits and changed-body replays."""
-    await _authorize(session, principal, group_id, task_id, write=True)
-    collection = await _collection(session, group_id, task_id)
+    group, _ = await _authorize(session, principal, group_id, task_id, write=True)
+    scope = await _scope(session, group)
+    # A round committed mid-save would take the decision for an older round.
+    await _lock_scope(session, scope, task_id)
+    request_digest = _digest(body.model_dump(mode="json"))
+    # A retry replays from the round it saved on, which a newer round may now follow.
+    replay = (
+        await session.execute(
+            sa.select(
+                HumanReviewDecision.request_digest,
+                HumanReviewPresentation.collection_id,
+            )
+            .join(
+                HumanReviewPresentation,
+                HumanReviewPresentation.presentation_id
+                == HumanReviewDecision.presentation_id,
+            )
+            .join(
+                HumanReviewCollection,
+                HumanReviewCollection.collection_id
+                == HumanReviewPresentation.collection_id,
+            )
+            .where(
+                HumanReviewDecision.presentation_id == body.presentation_id,
+                HumanReviewDecision.idempotency_key == body.idempotency_key,
+                HumanReviewPresentation.reviewer_id == principal.user_id,
+                _rounds_in(scope),
+                HumanReviewCollection.task_id == task_id,
+            )
+        )
+    ).first()
+    if replay is not None:
+        if replay.request_digest != request_digest:
+            raise HumanReviewConflict(
+                "idempotency key was already used for a different decision"
+            )
+        return await read_human_review(
+            session, principal, group_id, task_id, replay.collection_id
+        )
+    collection = await _collection(session, scope, task_id)
     if collection is None:
         raise HumanReviewConflict("no prepared comparison")
     await _samples_allowed(
@@ -108,19 +152,6 @@ async def save_human_review(
         raise HumanReviewConflict("open your comparison before recording a decision")
     if body.presentation_id != presentation.presentation_id:
         raise HumanReviewConflict("display presentation changed; reload before saving")
-    request_digest = _digest(body.model_dump(mode="json"))
-    replay = await session.scalar(
-        sa.select(HumanReviewDecision).where(
-            HumanReviewDecision.presentation_id == presentation.presentation_id,
-            HumanReviewDecision.idempotency_key == body.idempotency_key,
-        )
-    )
-    if replay is not None:
-        if replay.request_digest != request_digest:
-            raise HumanReviewConflict(
-                "idempotency key was already used for a different decision"
-            )
-        return await read_human_review(session, principal, group_id, task_id)
     if presentation.revision != body.expected_revision:
         raise HumanReviewConflict("review revision changed; reload before saving")
     members = set(
@@ -146,5 +177,5 @@ async def save_human_review(
         )
     )
     await session.flush()
-    await _touch_review_events(session, group_id)
+    await _touch_review_events(session, scope, task_id)
     return await read_human_review(session, principal, group_id, task_id)

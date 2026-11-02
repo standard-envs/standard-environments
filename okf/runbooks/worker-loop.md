@@ -1146,15 +1146,27 @@ Focused display-consumer lifecycle tests cover control-only startup, unexpected 
 ## Human-review display repair
 
 The worker's `human-review-repair` housekeeping sweep calls
-`prepare_human_reviews` once per minute. Each pass selects at most 25 pending
-review tasks by oldest per-pair attempt time, falling back to collection update or
-group creation time before the first attempt. Selection locks task rows with
-`SKIP LOCKED` and commits the batch's attempt timestamps before preparing documents.
-Failures therefore rotate out of the window; they leave agent outcomes and frozen
-review inputs unchanged, and later sweeps may retry the pending tasks.
-Relevant completed replacement execution events may revisit an insufficient
-collection for their exact group/task. The periodic sweep excludes terminal
-insufficiency and ready frozen collections.
+`prepare_human_reviews` once per minute. Each pass selects at most 25 review tasks:
+one that a job finished on after the task's `review_prepared_at`; one with a slot whose
+automatic retry decision the retry sweep settled after it (`automatic_retry_evaluated_at`);
+one whose group was never prepared while its scope already has a round, which is a
+launch joining that round; or one whose newest round still has `artifacts_pending`.
+Running jobs are never polled. Their own finish event prepares them, the retry sweep
+prepares each source it settles once its decisions commit, and a joining launch is
+taken once because preparing stamps its scope. The stamp skips a never-prepared group
+the pass did not see, so a launch that joined mid-pass stays due. The pass orders by `review_last_attempted_at`, falling back to group
+creation time, then locks the rows with `SKIP LOCKED` and commits the attempt stamps
+before preparing anything.
+
+Groups that share a task's comparison (one benchmark's shared groups, or one owner's
+private groups) are prepared once per pass, as the first selected submitter who still
+has Edit access; when every selected submitter is refused, the scope's other submitters
+are tried before the task settles. A worker selects only its own deployment's runs. `review_prepared_at` moves only after a preparation commits, or after
+a refusal that only a new finish can change. A crash or an unexpected error therefore
+leaves the task for the next sweep, behind tasks attempted earlier, and an error clears
+the mark on the selected groups, since another preparation may have stamped past a
+finish that had not committed yet. Failures never change an agent outcome or a frozen
+round.
 
 ## Stored score projection (2026-10-20; in the writing transaction since 2026-10-22)
 
