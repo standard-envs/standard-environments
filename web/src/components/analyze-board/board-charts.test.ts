@@ -4,7 +4,7 @@ import { expect, it } from "vitest";
 import { boardSchema } from "@/data/analyze-board";
 import { buildModel, fmt, graderName, labelFor, meta, pIs, whatWhy } from "./board-model";
 import { CARDS, SECTORS } from "./board-cards";
-import { curveLine, curves, frontierScatter, spread, stacked, headToHead, judgeCases, judgeDumbbell, lengthBias, linesByTask, metricRows, outcomes, ranked, taskCorr, taskGrid, taskQuality, type Option, type View } from "./board-charts";
+import { curveLine, curves, frontierScatter, spread, stacked, headToHead, judgeCases, judgeDumbbell, lengthBias, linesByTask, metricRows, outcomes, rankChart, ranked, taskCorr, taskGrid, taskQuality, type Option, type View } from "./board-charts";
 import { PALETTE } from "./board-theme";
 import stored from "./fixtures/stored-board.json";
 
@@ -791,7 +791,7 @@ it("explains cost per 0.1 reward in its own (i), not as the cost of a trial", ()
   expect(whatWhy(patched({}).m, "cost_per_tenth").what).toMatch(/divided by its mean reward/);
 });
 
-/** The `split` board with a field stored on the model's first two tasks only, as a field missing some tasks stores it. */
+/** The `split` board with a field stored on the model's first two tasks only, as a compared set that shares them stores it. */
 const partlyFielded = () => {
   const v = split(), [t0, t1] = modelTasks();
   /** A reward field row on *task* with every quantile at *mean*. */
@@ -799,7 +799,7 @@ const partlyFielded = () => {
   return patched({ ...v.m.d, task_field: [row(t0, 0.1), row(t1, 0.9)] });
 };
 
-it("orders By task by the field where it holds a task, and by the lineup's own median elsewhere", () => {
+it("orders By task by the field where the compared set shares a task, and by the lineup's own median elsewhere", () => {
   // Field medians 0.1 and 0.9 on tasks 0 and 1; task 2 has only the lineup's median, 0.2.
   const v = partlyFielded();
   expect((linesByTask(v, "reward").opt.xAxis as { data: string[] }).data).toEqual([0, 2, 1].map((i) => v.m.taskShort(modelTasks()[i])));
@@ -833,4 +833,55 @@ it("prints a complete run group's task count where its measure covers fewer task
   const rows = metricRows(v, "cost_usd", "all");
   expect(rows.find((r) => r.config === "c0")!.note).toBe("2 tasks");
   expect(rows.find((r) => r.config === "c1")!.note).toBeUndefined();
+});
+
+it("reads the verdict's held pairs from the compared set when no run group is complete", () => {
+  const omnibus = { tasks: 3, configs: 3, holm_family: 3, friedman_chi2: 13.72, friedman_df: 2, friedman_p: 0.0329, kendall_w: 0.457, anova_f: 2.09, anova_df: [2, 4], anova_p: 0.092 };
+  const d = threeGroups(omnibus, 2).m.d;
+  const v = patched({ ...d, configurations: d.configurations.map((c) => ({ ...c, complete: false })), compared: { configs: ["c0", "c1", "c2"], tasks: 3 } });
+  render(createElement(Fragment, null, CARDS.find((c) => c.id === "s-omnibus")!.table!(v, {} as never, null)));
+  expect(screen.getByText((text) => text.includes(`2 of the 3 pairs hold after the Holm adjustment: ${v.m.label.c0} over ${v.m.label.c1}`))).toBeTruthy();
+});
+
+it("names the compared set in the significance captions, and takes the complete run groups for a board stored before it", () => {
+  const d = threeGroups({ tasks: 2, configs: 3, holm_family: 3, friedman_chi2: 1, friedman_df: 2, friedman_p: 0.6, kendall_w: 0.25, anova_f: 1, anova_df: [2, 2], anova_p: 0.5 }, 0).m.d;
+  const v = patched({ ...d, configurations: d.configurations.map((c) => ({ ...c, complete: false })), compared: { configs: ["c0", "c1", "c2"], tasks: 2 } });
+  expect(v.m.compared).toEqual(["c0", "c1", "c2"]);
+  expect(CARDS.find((c) => c.id === "s-omnibus")!.sub(v, "", "0.5")).toMatch(/^Over 3 run groups on 2 shared tasks, those covering the most tasks, as fewer than three ran every task\./);
+  // Discrimination reads the compared set; the Rasch difficulty it is drawn against is fit on every run group.
+  expect(CARDS.find((c) => c.id === "k-diff")!.sub(v, "", "0.5")).toMatch(/^Over 3 run groups on 2 shared tasks[\s\S]*discrimination across the compared run groups against its Rasch difficulty, fit on every run group\./);
+  expect(patched({}).m.compared).toEqual(patched({}).m.complete);
+});
+
+it("names a rank in its hover as taken on the shared tasks", () => {
+  const ranks = { c0: { point: 1, low: 1, high: 2, p_first: 0.6 }, c1: { point: 2, low: 1, high: 2, p_first: 0.4 } };
+  const { opt } = rankChart(patched({ stats: { ...stored.stats, ranks, tiers: { c0: 1, c1: 1 } } }));
+  expect((opt.tooltip as { formatter: (p: unknown) => string }).formatter({ dataIndex: 0 })).toMatch(/Rank on the shared tasks/);
+});
+
+it("names the heatmap's tasks outside the compared set whatever the lineup holds, as it draws every run group", () => {
+  const v = partlyFielded(), [, , t2] = modelTasks();
+  const sub = (x: View) => CARDS.find((c) => c.id === "k-grid")!.sub(x, "", "0.5");
+  expect(sub({ ...v, lineup: [] })).toMatch(/then the tasks outside the compared set/);
+  // c0 has no value on the unfielded task, which the heatmap still draws for the other run groups.
+  const lacks = patched({ ...v.m.d, cells: v.m.d.cells.filter((c) => !(c.config === "c0" && c.key === "reward" && c.task === t2)) });
+  expect(sub({ ...lacks, lineup: ["c0"] })).toMatch(/then the tasks outside the compared set/);
+});
+
+it("says By task orders the tasks with no field median by the lineup, only where the lineup drew one", () => {
+  // RandomBench (2026-11-02): read_edit_ratio has a lineup value but no field row on 6 shared tasks; grader criteria have no value off their tasks.
+  /** The cost sector's By task subtitle for *v*, read on reward. */
+  const rest = (v: View) => CARDS.find((c) => c.id === "c-task")!.sub(v, "reward", "0.5");
+  const v = partlyFielded(), [, , t2] = modelTasks();
+  expect(rest(v)).toMatch(/then the tasks with no field median by the lineup's own median/);
+  expect(rest(patched({ ...v.m.d, cells: v.m.d.cells.filter((c) => !(c.key === "reward" && c.task === t2)) }))).not.toMatch(/then the tasks/);
+});
+
+it("says a frontier on a partly complete board is judged on the compared set's shared tasks, not the drawn means", () => {
+  const d = threeGroups({ tasks: 2, configs: 3, holm_family: 3, friedman_chi2: 1, friedman_df: 2, friedman_p: 0.6, kendall_w: 0.25, anova_f: 1, anova_df: [2, 2], anova_p: 0.5 }, 0).m.d;
+  const v = patched({ ...d, configurations: d.configurations.map((c) => ({ ...c, complete: false })), compared: { configs: ["c0", "c1", "c2"], tasks: 2 } });
+  for (const id of ["c-frontier", "t-frontier"]) {
+    expect(CARDS.find((c) => c.id === id)!.sub(v, "", "0.5")).toMatch(/judged on the 2 tasks the compared run groups share; each point is its run group's mean over every task it ran/);
+    expect(CARDS.find((c) => c.id === id)!.sub(patched({}), "", "0.5")).not.toMatch(/judged on/);
+  }
 });

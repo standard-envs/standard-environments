@@ -286,7 +286,7 @@ and task, at its own `trial_metric_values` row, as the leaderboard's usage charg
 its retries. The per-trial cells stay each trial's own. On RandomBench (read-only,
 2026-11-01) that adds 81 earlier attempts and $64.02, the leaderboard's $589.22 against
 the cells' $525.19; the query takes 85 to 334 ms on its 773 trials. A board stored before
-`usage` has none until it is rebuilt. The worker's start-up pass (`project_queued`) marks
+`usage` or `compared` has none until it is rebuilt. The worker's start-up pass (`project_queued`) marks
 every stored board whose `board` part lacks a section `BOARD_SECTIONS` names and asks its
 owner's rebuild, in one commit (`backfill_board_sections`). It reads only group and dataset
 boards (`analyze_group_stats`, `analyze_dataset_stats`), whose build writes the sections; a
@@ -325,7 +325,9 @@ five).
 
 The document holds the group and partition, the configurations, the metric registry
 rows (`STORED_METRICS`, then the row `metric_row` gives each recorded reward or criteria
-dimension the board stores), per-configuration-and-task cells, per-task field summaries,
+dimension the board stores), per-configuration-and-task cells, `compared` (the run groups the
+field statistics compare and how many tasks they all share, from `compared_set`), per-task field
+summaries over those run groups on those tasks,
 the covered tasks (`task`, the `org/name` key every cell and statistic uses, with
 `org`, `name` and `case`), and `stats`: per-configuration means, pass rates at 0.3, 0.5
 and 0.7, pass@k and pass^k when tasks repeat, paired comparisons with Holm-adjusted p,
@@ -689,7 +691,7 @@ lineup of one run group runs by that run group's own values instead, the tasks i
 measure last. A task neither the field nor the lineup measured is left off. Output speed is
 drawn in the Time and speed sector. The task
 heatmap of a group with no graded trials says so instead of drawing an empty grid; with no
-complete run group it has no field mean, so it orders tasks by their mean across the run groups
+compared set it has no field mean, so it orders tasks by their mean across the run groups
 that ran them (a task the field leaves out sits the same way), and its caption says so. Run group names head its columns, since a grid of
 hundreds of tasks runs thousands of pixels.
 A grader criterion counts as a count, with no better direction, when any run group's cell
@@ -732,11 +734,32 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   and each hidden case gets one number, whatever versions the board combines, so the
   count of hidden versions stays hidden. This matches the
   trial-set read, which omits such tasks' identities. Its values still count.
+- **The field statistics compare one set of run groups on the tasks they all share.**
+  Omnibus tests, the Holm family, rank intervals and tiers, task discrimination and
+  correlation, the field's bands and medians and the frontier marks run over the compared set
+  (`compared_set` in `analyze_statistics.py`): the complete run groups when three or more exist;
+  otherwise the run groups ordered by tasks covered, taking the leading three or more whose count
+  times shared tasks is largest (at least two shared tasks); with no such set, the complete ones as
+  before. A task some of them did not run is left out of those statistics, and a pair inside the
+  set is tested on its shared tasks too, so its Holm-adjusted row and its win counts read the
+  omnibus's sample; a pair outside the set keeps every task the two share. "Complete" keeps its
+  leaderboard meaning (hollow marks, the "All complete" preset); "Top 3 by reward" picks from the
+  compared set. On production (read-only,
+  2026-11-01) RandomBench, where no run group ran all 253 tasks, compares three run groups on 224;
+  the eight boards with three or more complete run groups keep exactly that set. The cards these
+  statistics feed open with "Over N run groups on M shared tasks"; the difficulty card adds that its
+  Rasch difficulty is fit on every run group, as only its discrimination reads the set. The frontier cards still draw each
+  run group at its mean over every task it ran, with its interval, and say the step is judged on the
+  shared tasks. The set is the leading run groups by coverage, so two wide run groups on disjoint
+  tasks would hide a narrower set that shares more. This applies to every lane alike.
 - **A task shows its name; where two orgs' tasks share one, it shows `org/name`.** The
   board lists every task the stored task list holds, complete configuration or not, and
   the "By task" charts draw every task some configuration has a value for; the field's
-  bands and median come from complete configurations, so a group of only incomplete
-  ones shows its lines without them.
+  bands and median come from the compared set's shared tasks, so a task outside it, or a group
+  with no compared set, shows its lines without them. Where the lineup draws a task with no field
+  median (outside the set, or a measure the set did not record there, as RandomBench's
+  read_edit_ratio on 6 shared tasks), the caption says those run by the lineup's own median; the heatmap draws every run group,
+  so its caption reads them all, whatever the lineup holds.
 - **A measure with one value everywhere is not offered.** Where a measure has two or more cells
   and every cell holds one value, the measure buttons of Ranked, By task and Failure signals
   leave it out, and the card names it with its value under the chart ("the same value wherever
@@ -752,7 +775,7 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   it under the chart in its own unit ("$0, self-hosted" for cost, "0 s" for time), as
   the cost frontier does for a $0 run group; a "By task" log chart names each configuration's zeros the same way
   ("$0 on 2 tasks"). Each chart states its own reason; the card adds none.
-- **Task correlation says when none is defined.** Where every complete configuration
+- **Task correlation says when none is defined.** Where every compared configuration
   scored each task the same, the stored correlations are blank and the card says so.
 - **A saturated task with no discrimination is named under the discrimination card**,
   not dropped; where every task is one, the card says no task discriminates.
