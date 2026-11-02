@@ -623,9 +623,12 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
 - **A failed attempt changes only the failure figures.** The leaderboard samples graded
   attempts, so the board adds each counted configuration's errored attempts (the failed
   or void ones of the run scores' `ungraded` set; a failed job's scored sibling is no
-  error and adds nothing) in the runs and on the task versions its samples come from; a
-  version the group's range or members leave out adds none, and nor does an admitted
-  version no configuration has a graded attempt on. Only a failed attempt takes a failure
+  error and adds nothing) in the runs and on the task versions the board's samples come
+  from; a version the group's range or members leave out adds none, and nor does an
+  admitted version no configuration has a graded attempt on. On a model setup's board each
+  model group's range is its own saved window, so a group's error on a version its window
+  admits counts once any group sampled that version, though none of its own samples did
+  (2026-11-02). Only a failed attempt takes a failure
   class from its job's reason, so a scored attempt in a job with a reason stays plain
   scored. An agent failure, including a failed
   attempt with no job reason, counts in the outcome breakdown (class `agent`) and the

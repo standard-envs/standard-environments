@@ -98,3 +98,10 @@
   status: pass
   method: "Re-read the Model groups paragraph against the shown-page guard in leaderboard-model-groups.tsx and leaderboard-group-bar.tsx's rest.seen guard"
   details: "The first shown-page answer per owner reads nothing; later ones re-read the saved setup"
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat/model-groups-stored"
+  at: "2026-11-02T04:43:58Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 'A failed attempt changes only the failure figures' rule against analyze_stats._selection, _admitted and _failed_attempts and store_model_setup's windows"
+  details: "A model group's errors count on every sampled version its saved window admits, not only its own samples' versions"

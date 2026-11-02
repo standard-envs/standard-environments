@@ -121,6 +121,76 @@ async def test_an_errored_attempt_counts_for_the_groups_whose_versions_ran(
     assert failed == {keys["v2"]}
 
 
+async def test_an_error_counts_on_an_admitted_version_another_group_sampled(
+    session, users
+):
+    """A group's error on a version its window admits counts once any group sampled
+    that version, as a Standard row's does; its own samples need not include it."""
+    benchmark, tasks, run = await _scored(session)
+    later = Task(
+        org=tasks[0].org,
+        name=tasks[0].name,
+        version=2,
+        digest=f"sha256:{uuid4().hex}{uuid4().hex}",
+        archive_digest=f"sha256:{uuid4().hex}{uuid4().hex}",
+        contributor_id=OWNER,
+        title="Task 0, version 2",
+    )
+    session.add(later)
+    await session.flush()
+    session.add(
+        RunGroupTask(
+            group_id=run.group_id,
+            ordinal=len(tasks),
+            task_id=later.task_id,
+            task_digest=later.digest,
+            archive_digest=later.archive_digest,
+        )
+    )
+    after = FINISHED + timedelta(minutes=5)
+    await _trial(session, run, later, model="model-b", reward=1.0, finished_at=after)
+    _, agent = await _trial(
+        session, run, later, model="model-a", reward=None, finished_at=after
+    )
+    agent.harbor_payload = {**agent.harbor_payload, ATTEMPT_OUTCOME_KEY: "failed"}
+    await session.flush()
+    await drain_score_queue(session)
+    owner = groups.ModelGroupOwner(
+        benchmark.benchmark_id,
+        Principal(user_id=OWNER, role=Role.CONTRIBUTOR),
+        benchmark,
+    )
+    context = await groups.model_group_context(session, owner)
+    current = await groups.read_model_settings(session, context)
+    window = {
+        "model_provider": "openai",
+        "reasoning_effort": "high",
+        "task_version_from": 1,
+        "task_version_to": 2,
+        "harness_versions": {"codex": ["1.0.0"]},
+    }
+    context = await groups.write_model_settings(
+        session,
+        context,
+        LeaderboardModelSettingsWrite(
+            version=current.version,
+            task_ids=[t.task_id for t in tasks],
+            groups=[
+                LeaderboardModelGroupDefinition(
+                    group_id=uuid4(), name=name, model_name=name, **window
+                )
+                for name in ("model-a", "model-b")
+            ],
+        ),
+    )
+    await drain_score_queue(session)
+    stored = await stored_setup(session, context.row)
+    board = await analyze_parts.read_document(session, stored.board_id)
+    keys = {c["name"]: c["key"] for c in board["configurations"]}
+    failed = {r["config"] for r in board["outcomes"] if r["outcome_class"] == "failed"}
+    assert failed == {keys["model-a"]}
+
+
 async def _granted(session, contexts, principal):
     """The names of the setups whose stored board Zero would serve this reader."""
     boards = {

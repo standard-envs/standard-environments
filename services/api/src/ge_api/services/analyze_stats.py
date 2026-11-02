@@ -34,6 +34,7 @@ from ge_api.db.tables import (
     CustomBenchmarkTask,
     JobSubmission,
     LeaderboardGroup,
+    LeaderboardModelGroup,
     LeaderboardModelSettings,
     RunGroup,
     RunGroupTask,
@@ -214,9 +215,22 @@ def _row_id(row: BenchmarkLeaderboardRow) -> str:
     return row.configuration_id if group is None else f"group:{group.hex}"
 
 
+def _admitted(
+    sampled: Mapping[UUID, int | None], window: tuple[int, int] | None
+) -> set[UUID]:
+    """The sampled task versions a model group's version window admits; a Standard row,
+    with no window, admits every one the page sampled."""
+    return {
+        task
+        for task, version in sampled.items()
+        if window is None or version is None or window[0] <= version <= window[1]
+    }
+
+
 def _selection(
     items: Sequence[BenchmarkLeaderboardRow],
     incomplete: Sequence[BenchmarkLeaderboardRow],
+    windows: Mapping[UUID, tuple[int, int]] | None = None,
 ) -> dict[str, Any]:
     """The configurations and trials leaderboard rows count, under short keys: a
     complete row's included attempts, and every attempt of an incomplete one."""
@@ -224,9 +238,9 @@ def _selection(
     runs: set[UUID] = set()
     digests: dict[str, list[str]] = {}
     tasks: set[UUID] = set()
-    # The versions each comparison's samples ran: the page's for Standard rows, each
-    # model group's own, since one board compares groups over their own versions.
-    ran: dict[UUID | None, set[UUID]] = {}
+    # Every task version some row sampled; a row's errors count on the ones its
+    # window admits, as a Standard row's count on every one the page sampled.
+    sampled: dict[UUID, int | None] = {}
     compares: dict[str, UUID | None] = {}
     rows = [(row, True) for row in items] + [(row, False) for row in incomplete]
     keys = _config_keys([_row_id(row) for row, _ in rows])
@@ -263,7 +277,7 @@ def _selection(
             if key not in owners:
                 owners.append(key)
             tasks.add(evidence.task_id)
-            ran.setdefault(_row_group(row), set()).add(evidence.task_id)
+            sampled[evidence.task_id] = evidence.task_version
             # Review finding (PR 1174, values from runs a viewer cannot see) does not
             # hold: a skipped attempt adds no value, and every attempt that adds one is
             # in `runs`, which the read checks against the viewer's own run scope.
@@ -282,7 +296,10 @@ def _selection(
         "meta": meta,
         "digests": digests,
         "tasks": tasks,
-        "versions": {key: ran.get(group, set()) for key, group in compares.items()},
+        "versions": {
+            key: _admitted(sampled, (windows or {}).get(group) if group else None)
+            for key, group in compares.items()
+        },
     }
 
 
@@ -417,10 +434,11 @@ async def _document(
     items: Sequence[BenchmarkLeaderboardRow],
     incomplete: Sequence[BenchmarkLeaderboardRow],
     group: dict[str, Any],
+    windows: Mapping[UUID, tuple[int, int]] | None = None,
 ) -> tuple[list[UUID], list[UUID], dict[str, Any]]:
     """One board's counted trials and runs, and its document from the stored rows its
     leaderboard rows count and their configurations' errored attempts."""
-    chosen = _selection(items, incomplete)
+    chosen = _selection(items, incomplete, windows)
     # The leaderboard samples only graded attempts; the outcome tables count failures.
     for key, trial, pool in await _failed_attempts(session, source, chosen):
         chosen["configs"].append(key)
@@ -1050,6 +1068,17 @@ async def store_model_setup(
         source = BoardSource(scope, runs=False)
     # Model groups lists an unranked group among its items too: it counts once.
     ranked = [row for row in page.items if row.mean_score is not None]
+    windows = {
+        saved.group_id: (
+            saved.definition["task_version_from"],
+            saved.definition["task_version_to"],
+        )
+        for saved in await session.scalars(
+            sa.select(LeaderboardModelGroup).where(
+                LeaderboardModelGroup.settings_id == settings.id
+            )
+        )
+    }
     trials, runs, document = await _document(
         session,
         source,
@@ -1063,6 +1092,7 @@ async def store_model_setup(
             "default": True,
             "kind": "model",
         },
+        windows,
     )
     rows = [*page.items]
     covered = sorted({*trials} | {e.trial_id for row in rows for e in row.evidence})
