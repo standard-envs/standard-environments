@@ -2,8 +2,7 @@
 
 Eight append-only tables record every attempt that starts platform-paid compute,
 what its machine used, the bill lines Google exports, and the numbers that tie one
-to the other. A
-trigger refuses every UPDATE and DELETE, so a correction is always a new row.
+to the other. A trigger refuses every UPDATE and DELETE: a correction is a new row.
 
 References to runs, analyses, Task QA sessions and users are soft (text ids, no
 foreign keys), as `ledger_entries.ref_id` is: the books must outlive the rows

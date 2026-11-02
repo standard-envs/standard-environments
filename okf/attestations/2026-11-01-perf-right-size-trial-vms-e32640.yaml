@@ -187,3 +187,10 @@
   status: pass
   method: "PR 1374 round 4: read the measurements bullet and the sizing-lookup paragraph against graded_identity, _record_measurement and measured_grader_peak, and the launch's _with_grader_peak (source_agent_job_id); test_a_regrades_peak_belongs_to_the_agent_whose_output_it_grades was red first (the source agent's own lookup found nothing, an agent-less lookup found the regrade's peak). Production: all 248 gcpbatch regrades carry source_agent_job_id; no gcpbatch job names several agents. The rest of the note was not re-read."
   details: "A regrade's measurement and lookup key take its source agent job's agent and model; the lookup answers only for a known agent."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/perf-right-size-trial-vms"
+  at: "2026-11-02T13:16:23Z"
+  kind: reread
+  status: pass
+  method: "PR 1374 round 5: read the U4 sizing sentences against _derived_shape (a measured type is taken only with a lowered limit), sized_from_peak and _lowered_limits_may_have_failed; test_a_grader_shrinks_only_under_limits_that_mark_and_watch_it was red first (e2-standard-2 with no limits) and passes. The rest of the note was not re-read."
+  details: "A smaller measured grader type comes only with a lowered limit, so every shrunk grader is marked and fails closed."

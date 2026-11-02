@@ -1064,6 +1064,33 @@ def _limit_env(request) -> dict[str, str]:
     return {k: v for k, v in request.plain_env.items() if k in names}
 
 
+#: Codex's PR 1374 example: two 2-CPU, 2 GiB trials at once, whose low peak finds a
+#: smaller VM that still takes their declared limits.
+TWO_SMALL = b"""
+[agent]
+timeout_sec = 1800.0
+[environment]
+cpus = 2
+memory_mb = 2048
+"""
+
+
+async def test_a_grader_shrinks_only_under_limits_that_mark_and_watch_it(
+    tmp_path, monkeypatch
+):
+    """A smaller measured VM is taken only with a lowered limit: that is what fails a
+    killed or timed-out grade closed and keeps the run out of later peaks."""
+    from ge_core.gcp_batch.manifest import GRADER_PEAK
+
+    peak = {GRADER_PEAK: {"cores": 0.9, "memory_mib": 1800}}
+    _, plain, _ = await _graded_with(tmp_path / "plain", monkeypatch, TWO_SMALL, 2)
+    _, typed, _ = await _graded_with(
+        tmp_path / "peak", monkeypatch, TWO_SMALL, 2, **peak
+    )
+    assert typed.grader_limits is None
+    assert typed.grader_machine_type == plain.grader_machine_type
+
+
 async def test_a_gpu_agents_cpu_grader_is_sized_like_a_cpu_jobs(tmp_path, monkeypatch):
     """All 21 GPU jobs to 2026-11-01 put the GPU on the agent alone: their CPU grader
     gets the type and lowered limits a CPU job's would, and the agent keeps its GPU."""

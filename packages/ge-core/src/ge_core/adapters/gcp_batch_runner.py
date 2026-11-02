@@ -2900,12 +2900,15 @@ class GcpBatchRunner:
                 peak,
                 at_once=at_once,
             )
-            # A measurement only ever shrinks the grader: a sum over trials at once
-            # that refills or outgrows the unmeasured type keeps it at the declaration.
-            if measured is not None and _holds_less(measured[0], grader):
+            # A measurement only ever shrinks the grader, and only with a lowered limit:
+            # that limit is what marks the run, fails it closed and keeps its peak out.
+            if (
+                measured is not None
+                and _holds_less(measured[0], grader)
+                and (measured[1] or measured[2])
+            ):
                 grader, cpus, memory_mib = measured
-                if cpus or memory_mib:
-                    limits = ContainerLimits(cpus=cpus, memory_mib=memory_mib)
+                limits = ContainerLimits(cpus=cpus, memory_mib=memory_mib)
         machine = agent if agent != base else None
         image_bytes = 0
         # One remote behind several local aliases (`frozen_images`) is stored once.

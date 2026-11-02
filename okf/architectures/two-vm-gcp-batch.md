@@ -183,8 +183,10 @@ The Two-VM GCP Batch Execution Architecture provides cryptographic isolation, an
    that succeeded (`ge_worker.metering.measured_grader_peak`; none after any out-of-memory kill),
    and `shape.sized_from_peak` sizes the grader to it in whole cores and GiB, never above the
    declaration, summed over the trials at once. The runner takes that type only when it holds less
-   than the unmeasured one (`_holds_less`); a sum that refills or outgrows it keeps the unmeasured
-   type with no limits. When the type it takes holds less than the declaration,
+   than the unmeasured one (`_holds_less`) and lowers a CPU or memory limit with it; a sum that
+   refills or outgrows it, or a smaller type that still takes the declared limits (trials at once
+   sharing it), keeps the unmeasured type with no limits, since a lowered limit is what marks the
+   grade for the fail-closed check below. When the type it takes holds less than the declaration,
    `GcpBatchHandle.grader_limits` keeps the lower CPU and memory limits, and the worker that creates
    the grader's Batch job sets them in its env as `GE_BATCH_CONTAINER_CPUS` and
    `GE_BATCH_CONTAINER_MEMORY_MB` (`_limits_env`). No manifest carries them, so a worker without

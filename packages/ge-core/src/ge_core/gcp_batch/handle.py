@@ -119,7 +119,9 @@ class GcpBatchHandle(BaseModel):
     #: Sized from the task's declared CPUs and memory, so fallbacks resize too.
     machine_type_derived: bool = False
     #: The grader's own type when it differs from `machine_type`, sized like it.
-    # No schema bump: an older worker ignores it and grades on `machine_type`.
+    # Review note (PR 1374): no schema bump, as for `run_seconds` (2026-10-29): only a
+    # rolled-back worker reads this handle older (the control lease allows one), and a
+    # newer schema would refuse every in-flight job; that worker grades on machine_type.
     grader_machine_type: str | None = None
     #: Limits below the declaration that the grader's Batch job env sets, or None.
     grader_limits: ContainerLimits | None = None
