@@ -22,20 +22,25 @@ from ge_api.db.tables import (
     Task,
     User,
 )
+from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
 from ge_api.leaderboard_model_schemas import (
     LeaderboardModelGroupDefinition,
     LeaderboardModelSettingsWrite,
 )
 from ge_api.services import analyze_parts
 from ge_api.services import leaderboard_model_groups as groups
-from ge_api.services.analyze_stats import mark_dataset_boards, zero_readable_boards
+from ge_api.services.analyze_stats import (
+    mark_dataset_boards,
+    read_dataset_stats,
+    zero_readable_boards,
+)
 from ge_api.services.custom_benchmarks import set_member_order
 from ge_api.services.leaderboard_model_groups import (
     allowed_setup_page_ids,
     reads_stored_setup,
 )
 from ge_api.services.leaderboard_model_refresh import backfill_model_setups
-from ge_api.testing import drain_score_queue, stored_setup, worker_sessions
+from ge_api.testing import as_user, drain_score_queue, stored_setup, worker_sessions
 from ge_core.harbor.attempt_outcome import ATTEMPT_OUTCOME_KEY
 from ge_core.models.task import TaskVisibility
 from ge_core.models.trial import RewardStatus
@@ -440,3 +445,85 @@ async def test_stored_model_flags_follow_the_queue_and_the_mark(
     await session.flush()
     stored = await stored_setup(session, context.row)
     assert (stored.scores_updating, stored.scores_stale) == (True, False)
+
+
+async def _board_reads(client, path, settings_id, user):
+    """The board and status reads a model setup's Analyze page makes, as `user`."""
+    params = {"settings_id": str(settings_id)}
+    return [
+        await client.get(f"{path}{suffix}", params=params, headers=as_user(user))
+        for suffix in ("/analyze", "/analyze/status")
+    ]
+
+
+async def test_a_benchmark_setup_board_reads_under_its_leaderboard_rule(
+    client, session, users
+):
+    """The benchmark's readers read the setup's stored board and status; a stranger and
+    a setup another owner saved are refused as a missing board is."""
+    _, context = await _setup(session, "benchmark", evidence=True)
+    _, public = await _setup(session, "public")
+    benchmark_id = context.row.custom_benchmark_id
+    session.add(
+        CustomBenchmarkShare(
+            benchmark_id=benchmark_id,
+            user_id="dev-lab",
+            can_edit=False,
+            granted_by=OWNER,
+        )
+    )
+    await session.flush()
+    stored = await stored_setup(session, context.row)
+    path = f"/custom-benchmarks/{benchmark_id}"
+    for user in (OWNER, "dev-lab"):
+        board, status = await _board_reads(client, path, context.row.id, user)
+        assert board.status_code == status.status_code == 200, board.text
+        assert board.json()["board_id"] == status.json()["board_id"]
+        assert status.json()["board_id"] == str(stored.board_id)
+    for user, settings_id in ((STRANGER, context.row.id), (OWNER, public.row.id)):
+        reads = await _board_reads(client, path, settings_id, user)
+        assert [r.status_code for r in reads] == [404, 404]
+
+
+async def test_a_public_dataset_setup_board_reads_for_anyone(client, session, users):
+    """A public dataset setup's board reads for any signed-in reader, as its
+    leaderboard does, and carries no judge pairing."""
+    _, public = await _setup(session, "public")
+    stored = await stored_setup(session, public.row)
+    board, status = await _board_reads(
+        client, f"/datasets/{public.row.dataset_id}", public.row.id, STRANGER
+    )
+    assert board.status_code == status.status_code == 200, board.text
+    assert status.json()["board_id"] == str(stored.board_id)
+    assert status.json()["judge_board_id"] is None
+
+
+async def test_a_personal_dataset_setup_board_reads_for_its_creator_alone(
+    client, session, users
+):
+    """A personal dataset setup's board reads only for the reader who saved it."""
+    creator, personal = await _setup(session, "custom")
+    reads = await _board_reads(
+        client, f"/datasets/{personal.row.dataset_id}", personal.row.id, OWNER
+    )
+    assert [r.status_code for r in reads] == [404, 404]
+    mine = await read_dataset_stats(
+        session,
+        Principal(user_id=creator.user_id, role=creator.role),
+        personal.row.dataset_id,
+        None,
+        None,
+        personal.row.id,
+    )
+    stored = await stored_setup(session, personal.row)
+    assert mine["board_id"] == str(stored.board_id)
+
+
+async def test_an_analyze_read_names_exactly_one_board_source(client, session, users):
+    """A read names a group or a model setup, never both and never neither."""
+    _, context = await _setup(session, "benchmark")
+    path = f"/custom-benchmarks/{context.row.custom_benchmark_id}/analyze"
+    both = {"group_id": str(uuid4()), "settings_id": str(context.row.id)}
+    for params in (both, {}):
+        response = await client.get(path, params=params, headers=as_user(OWNER))
+        assert response.status_code == 422, response.text

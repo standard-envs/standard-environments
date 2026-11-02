@@ -182,7 +182,8 @@ export function buildModel(d: Board): Model {
   for (const t of tasks) while (suffix && !shown(t).endsWith(suffix)) suffix = suffix.slice(1);
   suffix = suffix.startsWith("-") ? suffix : "";
   // Shared labels gain the agent, then the provider, the agent's version and the full model name.
-  const label: Record<string, string> = Object.fromEntries(distinguish(ids, (id) => labelFor(cfg[id]), [(id) => cfg[id].harness, (id) => cfg[id].provider, (id) => cfg[id].harness_version, (id) => cfg[id].model, (id) => id]));
+  // A model group goes by its saved name; a run group by its model and effort.
+  const label: Record<string, string> = Object.fromEntries(distinguish(ids, (id) => cfg[id].name ?? labelFor(cfg[id]), [(id) => cfg[id].harness, (id) => cfg[id].provider, (id) => cfg[id].harness_version, (id) => cfg[id].model, (id) => id]));
   /** Run group *id*'s mean reward, or -1 when it has none, for sorting. */
   const reward = (id: string) => cfgIdx.get(`reward|${id}`)?.mean ?? -1;
   return {

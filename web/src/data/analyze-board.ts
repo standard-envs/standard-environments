@@ -7,6 +7,8 @@ const spread = { n: z.number(), median: num, q1: num, q3: num, lo: num, hi: num 
 
 const configurationSchema = z.object({
   key: z.string(), id: z.string(), model: z.string(), provider: z.string().nullable(), harness: z.string(),
+  // A model group's saved name, on a model setup's board only.
+  name: z.string().optional(),
   harness_version: z.string().nullable(), effort: z.string().nullable(),
   complete: z.boolean(), rank: z.number().nullable(), tasks: z.number(), task_count: z.number(),
   // What Export writes for the run group: the trials the board counts, and on a custom board each one's run and job.
@@ -41,7 +43,7 @@ const lengthBiasSchema = z.object({ spearman: num, p: num, n: z.number(), points
 
 /** One stored board, of a custom group or a public dataset, as `analyze_stats` writes it. */
 export const boardSchema = z.object({
-  group: z.object({ id: z.string(), name: z.string(), partition_id: z.string(), revision: z.string().nullable(), default: z.boolean().optional(), kind: z.enum(["public", "custom"]).optional() }),
+  group: z.object({ id: z.string(), name: z.string(), partition_id: z.string(), revision: z.string().nullable(), default: z.boolean().optional(), kind: z.enum(["public", "custom", "model"]).optional() }),
   configurations: z.array(configurationSchema),
   metrics: z.array(metricSchema),
   // `task` is the `org/name` key every cell and statistic uses; `name` is what the page shows.
@@ -108,17 +110,21 @@ export type BoardStatus = z.infer<typeof statusSchema>;
 export type BoardMetric = Board["metrics"][number];
 export type BoardConfiguration = Board["configurations"][number];
 
-/** Where a stored board lives: one leaderboard group partition of a custom benchmark or of a public
-    dataset, whose groups each have one partition. */
-export type BoardSource = { kind: "custom" | "dataset"; id: string; groupId: string; partitionId: string | null };
+/** Where a stored board lives on a custom benchmark or a public dataset: one leaderboard group partition
+    (a dataset's groups each have one), or one saved model setup's board over its groups. */
+export type BoardSource = { kind: "custom" | "dataset"; id: string } & ({ groupId: string; partitionId: string | null } | { settingsId: string });
+
+/** The part of a board's query keys that names it within its benchmark or dataset. */
+export const boardSourceKey = (source: BoardSource): readonly (string | null)[] =>
+  "settingsId" in source ? ["model-setup", source.settingsId] : [source.groupId, source.partitionId];
 
 /** The query key prefix of every stored board of one benchmark or dataset, for reads and their invalidation. */
 export const analyzeBoardKey = (userId: string, sourceId: string) => ["analyze-board", userId, sourceId] as const;
 
 /** One board route of *source* (`""` the board, or a named read of it), through its kind's API client. */
 async function boardJson(source: BoardSource, route: "" | "/status" | "/new-trials", signal: AbortSignal): Promise<unknown> {
-  const params = new URLSearchParams({ group_id: source.groupId });
-  if (source.partitionId) params.set("partition_id", source.partitionId);
+  const params = new URLSearchParams("settingsId" in source ? { settings_id: source.settingsId } : { group_id: source.groupId });
+  if ("partitionId" in source && source.partitionId) params.set("partition_id", source.partitionId);
   if (source.kind === "dataset") return datasetJson(`/datasets/${encodeURIComponent(source.id)}/analyze${route}?${params}`, signal);
   return fetchCustomBenchmarkJson(`/custom-benchmarks/${source.id}/analyze${route}?${params}`, { signal });
 }

@@ -419,6 +419,21 @@ board's runs are its creator's, its one reader, so the run rule (`visible_run_sc
 not apply. `scores_updating` and `scores_stale` cover every task the group compares, as a
 custom group's flags do.
 
+A model setup's board reads through the same routes with `settings_id=` in place of
+`group_id` and `partition_id` (2026-11-02); a read names exactly one source
+(`AnalyzeBoardQuery`, 422 otherwise). It is served under the setup's leaderboard rule:
+for a benchmark setup, a reader of the benchmark who passes `viewer_reads_all` over the
+stored row's trials and runs; for a dataset setup, any signed-in viewer of a public setup
+and only the creator of a personal one, over `authorize_trial_set`. A setup of another
+owner, one with no stored row yet ("no statistics stored for this setup yet") and a
+refused viewer are each a 404. Its flags cover every task the stored row compares.
+Analyze's Metrics tab follows the Leaderboard's grouping (`useGroupingChoice`: the
+`leaderboard_grouping` URL choice, else the saved setup's opening view, and a dataset's
+`leaderboard_models_audience`), reads the setup's settings under the Leaderboard's own
+query key, and under Model groups draws the setup's board with its own lineup
+(`model_lineup`) and no Standard group bar. A setup with no saved group, no stored board
+or one the viewer may not read shows Standard with a note saying why.
+
 Both reads assemble the document from its parts. `GET .../analyze/status` (custom
 benchmark or dataset, same parameters and the same read rule) returns the board's and
 the pairing's ids (`board_id`, `judge_board_id`), `computed_at`, the two flags, the
@@ -645,6 +660,10 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   user's owner-only run), applied to the board's and the judge pairing's ids together.
   The run rule matters for a run with one private job, whose other jobs' trials stay
   readable.
+- **A model setup's board shows no judge pairing.** The pairing is built per
+  configuration over all its runs, and model groups of one model share a configuration,
+  so it would land on one of them arbitrarily and cover runs the group's rules leave out;
+  `_checked_setup` returns none, on benchmark and dataset setups alike.
 - **A covered task the viewer cannot see is named "hidden task N", with no org.** Its
   `org/name` key and name become the alias wherever the board names them, and its case
   becomes "hidden case N" in the tasks' `case` fields only, since a case is any author's

@@ -3848,6 +3848,22 @@ class LeaderboardGroupsWrite(BaseModel):
     groups: list[LeaderboardComparisonGroup] = Field(min_length=1)
 
 
+class AnalyzeBoardQuery(BaseModel):
+    """The stored board an Analyze read names: a leaderboard group's partition (its
+    default when none is named), or a saved model setup's board over its groups."""
+
+    group_id: UUID | None = None
+    partition_id: str | None = None
+    settings_id: UUID | None = None
+
+    @model_validator(mode="after")
+    def _one_source(self) -> AnalyzeBoardQuery:
+        """Name exactly one board: a group, or a model setup."""
+        if (self.group_id is None) == (self.settings_id is None):
+            raise ValueError("name exactly one of group_id and settings_id")
+        return self
+
+
 class AnalyzeBoardRead(BaseModel):
     """A group's stored Analyze board and the benchmark's judge pairing, as stored; the
     documents are keyed by the metric registry, so they stay open mappings."""

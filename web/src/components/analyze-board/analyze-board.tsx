@@ -1,8 +1,8 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
-import { analyzeBoardKey, boardFromParts, documentParts, fetchAnalyzeBoard, fetchAnalyzeBoardStatus, isBuilt, isMarked, type BoardConfiguration, type BoardJudge, type BoardSource } from "@/data/analyze-board";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { analyzeBoardKey, boardFromParts, boardSourceKey, documentParts, fetchAnalyzeBoard, fetchAnalyzeBoardStatus, isBuilt, isMarked, type BoardConfiguration, type BoardJudge, type BoardSource } from "@/data/analyze-board";
 import { CustomBenchmarkRequestError } from "@/data/custom-benchmarks-client";
 import { DatasetRequestError } from "@/data/dataset-client";
 import { CARDS, SECTORS, type Card } from "./board-cards";
@@ -84,6 +84,33 @@ const failedStatus = (error: unknown) => (error instanceof CustomBenchmarkReques
 /** A refusal (signed out, access lost, board gone) rather than a failure a later read may clear. */
 const refusal = (error: unknown) => [401, 403, 404].includes(failedStatus(error) ?? 0);
 
+/** The key every read of one board starts with. */
+const boardKey = (userId: string, source: BoardSource) => [...analyzeBoardKey(userId, source.id), ...boardSourceKey(source)];
+/** Keep the same board's previous read drawn while a newer one arrives. */
+const keepSameBoard = (board: readonly unknown[]) => <T,>(previous: T | undefined, query?: { queryKey: readonly unknown[] }) =>
+  (query?.queryKey.slice(0, board.length).every((part, i) => part === board[i]) ? previous : undefined);
+// A refusal (no board stored yet, no access) reads the same on a retry.
+const boardRetry = (count: number, error: Error) => (failedStatus(error) ?? 500) >= 500 && count < 1;
+
+/** One board's status read; Analyze reads it before drawing a model setup's board, under the board's own key. */
+export function useAnalyzeBoardStatus(source: BoardSource, userId: string, revision?: number, scores?: { scores_updating?: boolean; scores_stale?: boolean }, enabled = true) {
+  const board = boardKey(userId, source);
+  // The status is read again when the replica shows a part or the mark change, never on a timer; the
+  // board itself comes from the replica, or from REST again when its calculation time moves.
+  // Review finding (a viewer Zero does not serve never sees a rebuild land) is the no-polling design
+  // (Code rule 10): that viewer's label says to reload, and a read starts the rebuild.
+  return useQuery({
+    queryKey: [...board, revision ?? null, "status", scores?.scores_updating ?? null, scores?.scores_stale ?? null],
+    queryFn: ({ signal }) => fetchAnalyzeBoardStatus(source, signal),
+    placeholderData: keepSameBoard(board),
+    retry: boardRetry,
+    enabled,
+  });
+}
+
+/** Whether a board read was refused as not found: no board stored yet, or not this viewer's to read. */
+export const boardNotFound = (error: unknown) => failedStatus(error) === 404;
+
 /** The Analyze board for a custom leaderboard group or a public dataset: every statistic was calculated
     and stored when its scores changed, so the page only sorts and draws. The lineup is the page's
     selection; `actions` draws controls (Export) for the lineup's stored run groups. `scores` are the shown
@@ -95,22 +122,9 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
   /** What the page shows over the lineup, drawn from the board this read holds. */
   attention?: (model: Model, computedAt: string) => ReactNode;
 }) {
-  const board = [...analyzeBoardKey(userId, source.id), source.groupId, source.partitionId];
-  /** Keep the same board's previous read drawn while a newer one arrives. */
-  const sameBoard = <T,>(previous: T | undefined, query?: { queryKey: readonly unknown[] }) =>
-    (query?.queryKey.slice(0, board.length).every((part, i) => part === board[i]) ? previous : undefined);
-  // A refusal (no board stored yet, no access) reads the same on a retry.
-  const retry = (count: number, error: Error) => (failedStatus(error) ?? 500) >= 500 && count < 1;
-  // The status is read again when the replica shows a part or the mark change, never on a timer; the
-  // board itself comes from the replica, or from REST again when its calculation time moves.
-  // Review finding (a viewer Zero does not serve never sees a rebuild land) is the no-polling design
-  // (Code rule 10): that viewer's label says to reload, and a read starts the rebuild.
-  const status = useQuery({
-    queryKey: [...board, revision ?? null, "status", scores?.scores_updating ?? null, scores?.scores_stale ?? null],
-    queryFn: ({ signal }) => fetchAnalyzeBoardStatus(source, signal),
-    placeholderData: sameBoard,
-    retry,
-  });
+  const board = boardKey(userId, source);
+  const sameBoard = keepSameBoard(board);
+  const status = useAnalyzeBoardStatus(source, userId, revision, scores);
   const ids = status.data;
   const replica = useZeroReadClient();
   const parts = useZeroBoardParts(ids?.board_id, true);
@@ -148,7 +162,7 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
     queryFn: ({ signal }) => fetchAnalyzeBoard(source, signal),
     enabled: viaRest,
     placeholderData: sameBoard,
-    retry,
+    retry: boardRetry,
   });
   const shown = live ?? rest.data;
   // The status read is the fresher of the two for the flags and the calculation time.
@@ -161,10 +175,11 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
   const [picking, setPicking] = useState(false);
   const stored = shown?.board;
   const m = useMemo(() => (stored ? buildModel(stored) : null), [stored]);
-  /** The selection id the page's URL carries for a run group key. */
-  const rowId = (key: string) => `row:${m!.cfg[key].id}`;
+  /** The selection id the page's URL carries for a row key: its run group's configuration, or on a
+      model setup's board its group's key, since two groups of one model share a configuration. */
+  const rowId = useCallback((key: string) => (m!.d.group.kind === "model" ? `group:${key}` : `row:${m!.cfg[key].id}`), [m]);
   // A restored or shared selection may name more rows than the limit; the first ones count.
-  const lineup = useMemo(() => (m ? selected.flatMap((id) => m.ids.find((k) => `row:${m.cfg[k].id}` === id) ?? []).slice(0, limit) : []), [m, selected, limit]);
+  const lineup = useMemo(() => (m ? selected.flatMap((id) => m.ids.find((k) => rowId(k) === id) ?? []).slice(0, limit) : []), [m, selected, limit, rowId]);
   const v = useMemo<View | null>(() => (m && theme ? {
     // Every run group keeps one colour, by its place on the board; the lineup adds weight and labels, not colour.
     m, lineup, T: theme, tau, colorOf: (id) => { const i = m.ids.indexOf(id); return i < 0 ? null : PALETTE[i % PALETTE.length]; },

@@ -35519,11 +35519,18 @@
           {
             "in": "query",
             "name": "group_id",
-            "required": true,
+            "required": false,
             "schema": {
-              "format": "uuid",
-              "title": "Group Id",
-              "type": "string"
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Group Id"
             }
           },
           {
@@ -35540,6 +35547,23 @@
                 }
               ],
               "title": "Partition Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "settings_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Settings Id"
             }
           }
         ],
@@ -35588,11 +35612,18 @@
           {
             "in": "query",
             "name": "group_id",
-            "required": true,
+            "required": false,
             "schema": {
-              "format": "uuid",
-              "title": "Group Id",
-              "type": "string"
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Group Id"
             }
           },
           {
@@ -35609,6 +35640,23 @@
                 }
               ],
               "title": "Partition Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "settings_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Settings Id"
             }
           }
         ],
@@ -35657,11 +35705,18 @@
           {
             "in": "query",
             "name": "group_id",
-            "required": true,
+            "required": false,
             "schema": {
-              "format": "uuid",
-              "title": "Group Id",
-              "type": "string"
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Group Id"
             }
           },
           {
@@ -35678,6 +35733,23 @@
                 }
               ],
               "title": "Partition Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "settings_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Settings Id"
             }
           }
         ],
@@ -38307,11 +38379,18 @@
           {
             "in": "query",
             "name": "group_id",
-            "required": true,
+            "required": false,
             "schema": {
-              "format": "uuid",
-              "title": "Group Id",
-              "type": "string"
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Group Id"
             }
           },
           {
@@ -38328,6 +38407,23 @@
                 }
               ],
               "title": "Partition Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "settings_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Settings Id"
             }
           }
         ],
@@ -38380,11 +38476,18 @@
           {
             "in": "query",
             "name": "group_id",
-            "required": true,
+            "required": false,
             "schema": {
-              "format": "uuid",
-              "title": "Group Id",
-              "type": "string"
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Group Id"
             }
           },
           {
@@ -38401,6 +38504,23 @@
                 }
               ],
               "title": "Partition Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "settings_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Settings Id"
             }
           }
         ],
@@ -38453,11 +38573,18 @@
           {
             "in": "query",
             "name": "group_id",
-            "required": true,
+            "required": false,
             "schema": {
-              "format": "uuid",
-              "title": "Group Id",
-              "type": "string"
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Group Id"
             }
           },
           {
@@ -38474,6 +38601,23 @@
                 }
               ],
               "title": "Partition Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "settings_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Settings Id"
             }
           }
         ],
