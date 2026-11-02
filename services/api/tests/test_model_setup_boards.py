@@ -315,6 +315,23 @@ async def test_dataset_model_page_is_not_served_over_a_task_the_reader_cannot_se
     assert not await reads_stored_setup(session, stranger, None, stored)
 
 
+async def test_dataset_model_board_is_not_granted_over_a_task_the_reader_cannot_see(
+    session, users
+):
+    """Zero grants a dataset setup's board by its page's rule, so a selected task the
+    reader cannot see withholds it even when none of its trials was counted."""
+    _, public = await _setup(session, "public")
+    stored = await stored_setup(session, public.row)
+    assert not stored.trial_ids
+    stranger = Principal(user_id=STRANGER, role=Role.CONTRIBUTOR)
+    board = {stored.board_id}
+    assert await zero_readable_boards(session, stranger, board) == board
+    task = await session.get(Task, stored.task_ids[0])
+    task.visibility = TaskVisibility.PRIVATE
+    await session.flush()
+    assert await zero_readable_boards(session, stranger, board) == set()
+
+
 async def test_a_setup_whose_build_stores_no_page_reads_live_and_stays_unmarked(
     session, users
 ):

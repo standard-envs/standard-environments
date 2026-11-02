@@ -676,6 +676,10 @@ async def model_group_page(
                     table.settings_id == context.row.id
                 )
             )
+            # Review finding (PR 1382, an owner made active again keeps reading live)
+            # needs a hand edit: no app path sets `is_active` or lifts a tombstone, and
+            # production has no inactive owner (2026-11-02). A later data or definition
+            # change marks the setup and rebuilds it.
             unbuilt = not built and context.row.computed_at is None
             if unbuilt and not context.row.dirty:
                 await mark_setups(session, kind, [context.row.id])

@@ -117,6 +117,7 @@ from ge_api.services.stored_leaderboard import (
     page_id_for,
     page_orders,
     viewer_reads_all,
+    viewer_sees_every_task,
 )
 from ge_api.services.visibility import (
     trial_visible_to,
@@ -2053,6 +2054,11 @@ async def zero_readable_boards(
             if benchmark
             else await trial_set_readable(session, principal, frozenset(row.trial_ids))
         )
+        # A dataset setup's board follows its page's rule: every selected task too.
+        if readable and isinstance(row, AnalyzeDatasetModelStats):
+            readable = await viewer_sees_every_task(
+                session, principal, row.task_ids or []
+            )
         if readable:
             granted.add(row.board_id)
     return granted
