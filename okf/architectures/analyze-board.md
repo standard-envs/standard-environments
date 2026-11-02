@@ -94,9 +94,10 @@ Zero serves the page through `leaderboards.modelPage` (benchmark) or
 `leaderboards.datasetModelPage` (dataset) under Standard's page allow list. The
 permission endpoint grants a `{settingsId, owner}` page by the REST read's rule
 (`allowed_setup_page_ids`). It serves a benchmark setup's board to the benchmark owner
-alone, as Standard's, and a dataset setup's board to every reader when public or to its
-creator when personal. The `modelGroupSettings` metadata query and its shared 30-second
-reconcile timer are gone; while Zero does not show the page, the REST page refetches
+alone, as Standard's, and a dataset setup's board, when public, to every reader who may
+read all its trials and see all its tasks (`reads_stored_setup`), or to its creator when
+personal. The `modelGroupSettings` metadata query and its shared 30-second reconcile timer
+are gone; while Zero does not show the page, the REST page refetches
 every 30 seconds, as Standard's does.
 
 ## When a board is marked and when it is calculated

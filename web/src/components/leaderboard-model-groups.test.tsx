@@ -501,6 +501,7 @@ it("reads the saved setup again when the shown page is refused after a saved tas
   const { fetch, client } = mount(/** Refuse the page with 409 once a saved task is hidden. */ (url) => url.includes("/settings") ? settings(hidden ? { unavailable: true } : {})
     : hidden ? new Response(JSON.stringify({ detail: "saved tasks unavailable" }), { status: 409 }) : page());
   await screen.findAllByText("0.4200");
+  /** How many times the panel has read the saved setup so far, writes left out. */
   const reads = () => setupReads(fetch).filter(/** Count settings reads, not writes. */ ([url, init]) => String(url).includes("/settings") && init?.method !== "PUT").length;
   const before = reads(); hidden = true;
   await act(/** Deliver only the page read, as Zero dropping the row does. */ async () => { await client.invalidateQueries({ queryKey: [...modelGroupKey("custom", "owner", ID, "custom"), "page"] }); });
