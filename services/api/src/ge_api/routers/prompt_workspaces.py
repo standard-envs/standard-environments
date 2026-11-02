@@ -351,7 +351,7 @@ async def put_picks(
     """Skill folders and files of the imported commit; each must exist there."""
     try:
         prepared = await prepare_repo_read(
-            session, principal, benchmark_id, writable=True
+            session, principal, benchmark_id, writable=True, whole_repository=True
         )
         await session.commit()
         fetched = await fetch_repo_read(prepared, github)

@@ -90,12 +90,13 @@ as one linked comparison, then opens a pull request that carries them to the
 repository under the owner's GitHub account. Edits stay on the platform until then.
 
 The tab follows `has_prompts` on the benchmark read, which says a repository keeps the
-benchmark and the caller holds a write role. Reaching that read takes `benchmark_access`,
-and `load_base` makes the same check for every Prompts route, so shared accounts open the
-tab with the owner and admins. A View share reads the committed prompts on a read-only
-page, and its writes answer 404: `_workspace` shows it no workspace, because authoring
-keeps drafts from a View share. An Edit share works the owner's drafts, since a benchmark
-has one workspace and only the ticks are per user. The tab does not
+benchmark. Reaching that read takes `benchmark_access`, and `load_base` makes the same
+check for every Prompts route, so shared accounts open the tab with the owner and admins.
+A View share reads the committed prompts on a read-only page, and its writes answer 404:
+`_workspace` shows it no workspace, because authoring keeps drafts from it. So does an
+Edit share once `edit_grant_applies` is false: on an account whose role cannot write, or
+on an archived or deleting benchmark. Otherwise an Edit share works the owner's drafts,
+since a benchmark has one workspace and only the ticks are per user. The tab does not
 read the caller's own repository sources, since `/repo-sources` lists only the sources
 they own and every non-owner would lose it.
 
@@ -359,7 +360,7 @@ An instruction has one store: the task's draft, recorded in
 `prompt_workspace_drafts`, so the same routes on an `instruction.md` path write, read
 and reset a draft revision. When a new import moves the benchmark's members, skill and
 template edits stay, and each drafted task's draft is remade on its new version with
-the same instruction text. Only the owner or an operator reaches a workspace, even when the benchmark grants someone else Edit; anyone else
+the same instruction text. Owners, operators and shared accounts reach a workspace, as the access paragraphs above say; anyone else
 gets 404, and a lost GitHub grant answers 409 with the reason. Disconnecting the
 repository keeps the workspace; its `import_id` is set null with the source's imports.
 
@@ -396,7 +397,7 @@ keep the legacy root-only fallback.
 
 `POST /custom-benchmarks/{id}/prompts/overlays` builds two skill overlays from whole
 skill folders: the committed files, streamed from GitHub, and the same folders with
-the workspace's edits, streamed from the CAS. Both are the benchmark owner's. The
+the workspace's edits, streamed from the CAS. Both are the caller's. The
 edited id equals the committed one when no skill file is edited, and both are null
 when the manifest declares no skills. Run in the tab builds them, then opens the run
 launcher with `promptArms`: each launched version runs twice, as Committed prompts

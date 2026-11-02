@@ -17,7 +17,7 @@ from ge_api.db.tables import (
     RepoImportTree,
     RepoSource,
 )
-from ge_api.services.benchmark_access import benchmark_access
+from ge_api.services.benchmark_access import benchmark_grant, edit_grant_applies
 from ge_api.services.custom_benchmarks import (
     CustomBenchmarkConflict,
     CustomBenchmarkNotFound,
@@ -67,7 +67,7 @@ class WorkspaceBase:
     link: RepoBenchmark
     source: RepoSource
     imported: RepoImport
-    #: False for a View share, which reads the committed prompts and no drafts.
+    #: False for a share that cannot edit, which reads committed prompts and no drafts.
     can_edit: bool = True
 
 
@@ -109,10 +109,11 @@ async def load_base(
         writable
         or principal.is_admin
         or benchmark.owner_id == principal.user_id
-        or bool(
-            await session.scalar(
-                sa.select(benchmark_access(principal, edit=True)).where(
-                    CustomBenchmark.benchmark_id == benchmark_id
+        or (
+            edit_grant_applies(principal, benchmark)
+            and bool(
+                await session.scalar(
+                    sa.select(benchmark_grant(principal, benchmark_id, edit=True))
                 )
             )
         )
@@ -230,12 +231,18 @@ async def prepare_repo_read(
     benchmark_id: UUID,
     *,
     writable: bool = False,
+    whole_repository: bool = False,
 ) -> RepoReadInput:
     """Freeze authorized source inputs before the caller ends its read transaction."""
     return await _repo_read_input(
         session,
         await load_base(
-            session, principal, benchmark_id, writable=writable, refresh=True
+            session,
+            principal,
+            benchmark_id,
+            writable=writable,
+            refresh=True,
+            whole_repository=whole_repository,
         ),
         principal.user_id,
     )

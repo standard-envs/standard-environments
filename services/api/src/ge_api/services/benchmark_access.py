@@ -32,7 +32,17 @@ from ge_api.services.task_access import (
 from ge_api.services.task_access import (
     visible_to,
 )
-from ge_core.ports.identity import Principal
+from ge_core.ports.identity import Principal, Role
+
+
+def edit_grant_applies(principal: Principal, benchmark: CustomBenchmark) -> bool:
+    """Whether an Edit grant takes effect: a role that writes on a live benchmark, the
+    same terms `shared_task` sets for editing its member tasks."""
+    return (
+        (principal.is_admin or principal.role is Role.CONTRIBUTOR)
+        and benchmark.archived_at is None
+        and benchmark.deletion_started_at is None
+    )
 
 
 def benchmark_access(

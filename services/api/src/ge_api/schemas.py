@@ -2339,7 +2339,7 @@ class CustomBenchmarkRead(BaseModel):
     owner_id: str
     can_edit: bool = False
     can_share: bool = False
-    #: A repository keeps it and the caller's role opens Prompts; a share may be View.
+    #: A repository keeps it, so whoever reads it can open Prompts; a share may be View.
     has_prompts: bool = False
     name: str
     description: str

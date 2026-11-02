@@ -9,6 +9,7 @@ import sys
 import tarfile
 import tracemalloc
 from datetime import UTC, datetime
+from unittest.mock import AsyncMock
 from uuid import UUID
 
 import pytest
@@ -1383,7 +1384,7 @@ async def test_import_drops_removed_step_edits_and_preserves_remaining_prompts(
 
 
 async def test_a_share_reaches_declared_prompts_and_no_other_repository_file(
-    client, session, users, repo
+    client, session, users, repo, monkeypatch
 ) -> None:
     """Sharing opens the prompts the repository declares; its tree, and the picks that
     read it, stay with the owner and admins, so an editor cannot reach another file."""
@@ -1408,7 +1409,10 @@ async def test_a_share_reaches_declared_prompts_and_no_other_repository_file(
     assert (await client.get(tree, headers=as_user("dev-admin"))).status_code == 200
     assert (await client.get(tree, headers=as_user(STRANGER))).status_code == 404
     picks = {"skills": [], "files": [TEMPLATE]}
+    fetched = AsyncMock(side_effect=AssertionError("a share reached GitHub"))
+    monkeypatch.setattr("ge_api.routers.prompt_workspaces.fetch_repo_read", fetched)
     assert (await _picks(client, benchmark_id, picks, STRANGER)).status_code == 404
+    fetched.assert_not_awaited()
     assert (await _picks(client, benchmark_id, None, STRANGER)).status_code == 404
     undeclared = await _get(client, benchmark_id, SET_B, STRANGER)
     assert undeclared.status_code == 422, undeclared.text
@@ -1462,12 +1466,14 @@ async def test_the_listing_brings_back_the_callers_ticks_from_any_browser(
     }
 
 
-async def _share(session, benchmark_id: str, *, can_edit: bool) -> None:
-    """Give STRANGER a View or Edit grant on the owner's benchmark."""
+async def _share(
+    session, benchmark_id: str, *, can_edit: bool, user: str = STRANGER
+) -> None:
+    """Give *user* a View or Edit grant on the owner's benchmark."""
     session.add(
         CustomBenchmarkShare(
             benchmark_id=UUID(benchmark_id),
-            user_id=STRANGER,
+            user_id=user,
             granted_by=OWNER,
             can_edit=can_edit,
         )
@@ -1572,6 +1578,58 @@ async def test_an_edit_grantee_works_the_owners_drafts(
     assert (await _get(client, benchmark_id, first["path"])).text.endswith(
         f"{SENTENCE}\n\nBe brief.\n"
     )
+
+
+@pytest.mark.parametrize("can_edit", [False, True])
+async def test_a_read_only_role_reads_the_committed_prompts_of_any_share(
+    client, session, bundle_storage, users, repo, tmp_path, can_edit
+) -> None:
+    """A role that cannot write gets the tab and reads like a View share, even when the
+    grant says Edit: authoring refuses it the drafts an editor would read."""
+    benchmark_id, _ = await _many_tasks(client, repo, tmp_path)
+    ids = await _task_ids(client, benchmark_id)
+    drafted = await _bulk(
+        client, benchmark_id, {"op": "append", "task_ids": ids, "text": SENTENCE}
+    )
+    instruction = drafted.json()["items"][0]["path"]
+    await _share(session, benchmark_id, can_edit=can_edit, user="dev-lab")
+
+    read = await client.get(
+        f"/custom-benchmarks/{benchmark_id}", headers=as_user("dev-lab")
+    )
+    assert (read.json()["has_prompts"], read.json()["can_edit"]) == (True, False)
+    listed = await _listing(client, benchmark_id, "dev-lab")
+    assert listed.status_code == 200, listed.text
+    assert not any(task["edited"] for task in listed.json()["tasks"])
+    shown = await _get(client, benchmark_id, instruction, "dev-lab")
+    assert shown.status_code == 200, shown.text
+    assert SENTENCE not in shown.text
+
+
+async def test_an_archived_benchmark_reads_as_committed_to_an_edit_share(
+    client, session, bundle_storage, users, repo, tmp_path
+) -> None:
+    """Archiving ends an Edit grant's reach into drafts, as authoring does; the owner
+    keeps reading theirs."""
+    benchmark_id, _ = await _many_tasks(client, repo, tmp_path)
+    ids = await _task_ids(client, benchmark_id)
+    drafted = await _bulk(
+        client, benchmark_id, {"op": "append", "task_ids": ids, "text": SENTENCE}
+    )
+    instruction = drafted.json()["items"][0]["path"]
+    await _share(session, benchmark_id, can_edit=True)
+    archived = await client.post(
+        f"/custom-benchmarks/{benchmark_id}/archive", headers=as_user(OWNER)
+    )
+    assert archived.status_code == 200, archived.text
+
+    listed = await _listing(client, benchmark_id, STRANGER)
+    assert listed.status_code == 200, listed.text
+    assert not any(task["edited"] for task in listed.json()["tasks"])
+    shown = await _get(client, benchmark_id, instruction, STRANGER)
+    assert shown.status_code == 200, shown.text
+    assert SENTENCE not in shown.text
+    assert SENTENCE in (await _get(client, benchmark_id, instruction)).text
 
 
 async def test_each_builder_can_launch_the_overlays_they_get(
