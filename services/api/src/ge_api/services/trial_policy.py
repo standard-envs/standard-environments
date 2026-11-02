@@ -144,7 +144,7 @@ def counted_evidence(trial: type[Trial]) -> sa.ColumnElement[bool]:
 
 
 def timeout_grade_evidence(authority: object) -> bool:
-    """Whether a graded agent timeout counts: the same rule as `counted_evidence`."""
+    """Whether a graded agent error counts: the same rule as `counted_evidence`."""
     return authority != "absent"
 
 

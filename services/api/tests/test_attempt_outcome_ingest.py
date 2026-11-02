@@ -23,9 +23,11 @@ from ge_api.db.tables import (
 from ge_api.services import results as results_service
 from ge_api.services.results import ingest_job_result, ingest_trial_result
 from ge_core.harbor.attempt_outcome import (
+    AGENT_ERROR_ZERO_KEY,
     AGENT_NO_MODEL_CALLS,
     ATTEMPT_FAILURE_KEY,
     ATTEMPT_OUTCOME_KEY,
+    GRADED_ZERO_KEYS,
     NOT_SCORED_MARK,
     TIMEOUT_ZERO_KEY,
 )
@@ -1543,6 +1545,77 @@ async def test_graded_agent_timeout_has_no_effective_error(
         assert trial.harbor_payload["exception_info"] == timeout
 
 
+@pytest.mark.parametrize("split_batch", [False, True])
+async def test_a_non_zero_agent_exit_keeps_its_earned_grade(
+    session, users, split_batch
+):
+    """Harbor grades after a non-zero exit (sortie, job 763014f3: codex exit 1 after
+    model calls); its reward is the attempt's grade, not an agent_environment_error."""
+    from ge_api.services.results import _TrialEvidence
+
+    trial_id = uuid4()
+    result = _trial_result(trial_id, usage=412, rewards={"reward": 0.0})
+    exited = {
+        "exception_type": "NonZeroAgentExitCodeError",
+        "exception_message": "Command failed (exit 1): codex exec ... disconnected",
+    }
+    result["exception_info"] = None if split_batch else exited
+    evidence = _TrialEvidence(
+        authority="batch_attested" if split_batch else "host_attested",
+        # The agent VM's record carries its own execution and usage beside the error.
+        agent_record=(
+            {
+                "exception_info": exited,
+                "agent_execution": result["agent_execution"],
+                "agent_result": result["agent_result"],
+            }
+            if split_batch
+            else None
+        ),
+    )
+    await ingest_trial_result(
+        session, result, submitted_by="dev-admin", _evidence=evidence
+    )
+    trial = await session.get(Trial, trial_id)
+    assert ATTEMPT_OUTCOME_KEY not in trial.harbor_payload
+    assert await _rows(session, trial_id) == [("reward", 0.0, "scored", None)]
+
+
+@pytest.mark.parametrize(("calls", "scored"), [(2, True), (0, False), (None, False)])
+async def test_a_non_zero_exit_with_null_counters_counts_a_trusted_trajectory_call(
+    session, users, calls, scored
+):
+    """Harbor left the agent's counters null, but its attested trajectory shows model
+    calls: the run left a trace, so the grader's score stands; with none it fails."""
+    from ge_api.services.results import _TrialEvidence
+
+    trial_id = uuid4()
+    result = _trial_result(trial_id, usage=412, rewards={"reward": 0.5})
+    result["exception_info"] = None
+    exited = {
+        "exception_type": "NonZeroAgentExitCodeError",
+        "exception_message": "Command failed (exit 1): claude --print ...",
+    }
+    unmetered = {key: None for key in result["agent_result"]}
+    evidence = _TrialEvidence(
+        authority="batch_attested",
+        agent_record={
+            "exception_info": exited,
+            "agent_execution": result["agent_execution"],
+            "agent_result": unmetered,
+        },
+        agent_model_calls=calls,
+        agent_model_calls_trusted=calls is not None,
+    )
+    await ingest_trial_result(
+        session, result, submitted_by="dev-admin", _evidence=evidence
+    )
+    trial = await session.get(Trial, trial_id)
+    assert (ATTEMPT_OUTCOME_KEY not in trial.harbor_payload) is scored
+    if scored:
+        assert await _rows(session, trial_id) == [("reward", 0.5, "scored", None)]
+
+
 @pytest.mark.parametrize(
     "exception_type", ["VerifierTimeoutError", "RuntimeError", "CancelledError"]
 )
@@ -1611,17 +1684,25 @@ async def test_a_timeout_with_errored_grading_keeps_its_error(session, users):
     assert trial.exception_type == "AgentTimeoutError"
 
 
+@pytest.mark.parametrize(
+    ("error", "marker"),
+    [
+        ("AgentTimeoutError", TIMEOUT_ZERO_KEY),
+        ("NonZeroAgentExitCodeError", AGENT_ERROR_ZERO_KEY),
+    ],
+)
 @pytest.mark.parametrize("verifier_result", [None, {"rewards": {}}])
 async def test_an_agent_timeout_with_no_reward_is_a_finished_zero(
-    session, users, verifier_result
+    session, users, verifier_result, error, marker
 ):
     """PinchBench gh-issue-triage: the agent ran out of time and the grader wrote no
-    reward, so the attempt is finished and scores 0; the raw timeout is kept."""
+    reward, so the attempt is finished and scores 0; the raw timeout is kept. A graded
+    non-zero exit's 0 takes its own mark, which the timeout counts do not read."""
     from ge_api.services.results import _TrialEvidence
 
     trial_id = uuid4()
     result = _trial_result(trial_id, usage=412, rewards={})
-    timeout = {"exception_type": "AgentTimeoutError", "exception_message": "300.0 s"}
+    timeout = {"exception_type": error, "exception_message": "300.0 s"}
     result["exception_info"] = timeout
     result["verifier_result"] = verifier_result
     result["verifier"] = {
@@ -1639,7 +1720,8 @@ async def test_an_agent_timeout_with_no_reward_is_a_finished_zero(
     trial = await session.get(Trial, trial_id)
     assert trial.exception_type is None
     assert ATTEMPT_OUTCOME_KEY not in trial.harbor_payload
-    assert trial.harbor_payload[TIMEOUT_ZERO_KEY] is True
+    assert trial.harbor_payload[marker] is True
+    assert {*GRADED_ZERO_KEYS} & {*trial.harbor_payload} == {marker}
     assert trial.harbor_payload["exception_info"] == timeout
     assert trial.harbor_payload["verifier_result"] == verifier_result
     assert await _rows(session, trial_id) == [("reward", 0.0, "scored", None)]

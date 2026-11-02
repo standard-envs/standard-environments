@@ -207,8 +207,8 @@ from ge_core.gcp_batch.placement import (
 )
 from ge_core.harbor.attempt_outcome import (
     ATTEMPT_FAILURE_KEY,
+    GRADED_ZERO_KEYS,
     SOURCE_EVIDENCE_INVALID,
-    TIMEOUT_ZERO_KEY,
     classify_agent_record,
     exception_detail,
     grading_exception_reason,
@@ -4106,7 +4106,7 @@ class JobService:
                 )
 
         # The gateway records the job's outcome, so a timeout 0 is promoted first.
-        current = await self._promote_graded_timeouts(session, job, current)
+        current = await self._promote_graded_agent_errors(session, job, current)
         try:
             await self._reconcile_model_usage(
                 session,
@@ -4218,23 +4218,31 @@ class JobService:
                     "could not retain evidence digest for trial %s", trial.trial_id
                 )
 
-    async def _promote_graded_timeouts(
+    async def _promote_graded_agent_errors(
         self, session: AsyncSession, job: JobSubmission, current: RunHandle
     ) -> RunHandle:
-        """Harbor exits non-zero when a timed-out agent left no reward; once ingestion
-        scored every trial (a timeout's 0 too), it finished as graded timeouts do."""
+        """Harbor exits non-zero when an agent error it grades left no reward; once
+        ingestion scored every trial (that error's 0 too), it finished as graded."""
         if (
             current.status is not RunStatus.FAILED
             or current.failure_reason is not None
             or job.kind != HARBOR_RUN_KIND
         ):
             return current
+        # Review (P1, a graded exit that kept its reward): Harbor exits 0 then; 25
+        # graded timeouts with rewards all have succeeded jobs and no mark (2026-11-02),
+        # and Harbor grades both errors alike, so only a synthesized 0 needs promoting.
         # Ingestion's own mark, which a regrade's grader-result trial carries too.
         timed_out = (
             sa.exists()
             .where(
                 Trial.job_id == JobSubmission.job_id,
-                Trial.harbor_payload[TIMEOUT_ZERO_KEY].as_boolean(),
+                sa.or_(
+                    *(
+                        Trial.harbor_payload[key].as_boolean()
+                        for key in GRADED_ZERO_KEYS
+                    )
+                ),
             )
             .correlate(JobSubmission)
         )

@@ -395,13 +395,14 @@ CAS upload. Selected trials and paired analyzer trials must be completed,
 nonerrored, and finitely graded; exact retained analyzer evidence must include
 supported outcomes for both `reward_hacking` and `task_specification`.
 
-A completed `AgentTimeoutError` trial remains eligible when Harbor produced finite,
+A completed trial with an agent error Harbor grades after (`AgentTimeoutError`, and
+since 2026-11-02 `NonZeroAgentExitCodeError`) remains eligible when Harbor produced finite,
 successful grades, including aggregate errors superseded by the exact root or
 namespaced step score. Shared dimension collection preserves duplicate and unnamed
 step namespaces and refuses malformed, conflicting or nonfinite step rewards. This applies to real-agent and paired analyzer imports,
-including protected evidence. The importer retains the earned score and raw timeout
-record while clearing the effective error. A timeout the verifier left with no
-reward and no reward error is read as a graded 0 (`scored_agent_timeout`) at ingest,
+including protected evidence. The importer retains the earned score and raw Harbor
+record while clearing the effective error. Such an error the verifier left with no
+reward and no reward error is read as a graded 0 (`scored_agent_error`) at ingest,
 in import status and replay (`_status`), and in analyzer selection. The protected
 `numeric-grading-v1` projection still refuses it: that derivative discloses only the
 grader's own numbers, and this grader wrote none. Missing evidence, failed graders and

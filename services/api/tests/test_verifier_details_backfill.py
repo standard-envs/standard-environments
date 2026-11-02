@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from uuid import UUID, uuid4
 
@@ -209,6 +210,73 @@ async def test_a_stored_trial_gets_the_criteria_its_retained_files_hold(
         job_id=trial.job_id,
     )
     assert again.considered == 0
+
+
+async def test_a_rescored_agent_exit_gets_back_the_criteria_ingest_deleted(
+    session, users, tmp_path, attested
+) -> None:
+    """Ingest failed this apex attempt on the agent's non-zero exit and deleted its
+    criteria; once rescored, the listed trial reads them back and a sibling is left."""
+    from ge_api.services.attempt_outcome_backfill import backfill_attempt_outcomes
+    from ge_core.harbor.attempt_outcome import ATTEMPT_FAILURE_KEY, ATTEMPT_OUTCOME_KEY
+
+    trial = await _stored_trial(session)
+    trial.finished_at = datetime(2026, 11, 2, 14, 35, tzinfo=UTC)
+    trial.harbor_payload = {
+        **trial.harbor_payload,
+        "finished_at": trial.finished_at.isoformat(),
+        "exception_info": None,
+        "verifier": {"started_at": "2026-11-02T14:30:00Z"},
+        "agent_execution": {"started_at": "2026-11-02T14:05:00Z"},
+        "agent_result": {"n_input_tokens": 52_000, "n_output_tokens": 1291},
+        ATTEMPT_OUTCOME_KEY: "failed",
+        ATTEMPT_FAILURE_KEY: {
+            "code": "agent_environment_error",
+            "phase": "agent",
+            "message": "NonZeroAgentExitCodeError: Agent command failed (exit 1)",
+        },
+    }
+    await session.execute(
+        sa.update(TrialReward)
+        .where(TrialReward.trial_id == trial.trial_id)
+        .values(
+            value=None,
+            status="errored",
+            error="agent_environment_error",
+            kind="agent_failed",
+        )
+    )
+    sibling = Trial(
+        trial_id=uuid4(),
+        job_id=trial.job_id,
+        trial_name="widget__def5678",
+        task_name=trial.task_name,
+        agent_name="claude-code",
+        submitted_by="dev-admin",
+        credential_source=CredentialSource.UNKNOWN,
+        harbor_payload={
+            "verifier_result": {"rewards": {"reward": 0.0, VERIFIER: 0.0}},
+            "_ge_evidence_authority": "batch_attested",
+        },
+    )
+    session.add(sibling)
+    await session.flush()
+
+    rescored = await backfill_attempt_outcomes(
+        session, job_id=trial.job_id, include_graded_timeouts=True
+    )
+    assert rescored.rescored_agent_exit_trial_ids == [trial.trial_id]
+    report = await backfill_verifier_details(
+        session,
+        _resolver(tmp_path, trial),
+        task_bundle_root=tmp_path / "bundles",
+        trial_ids=rescored.rescored_agent_exit_trial_ids,
+    )
+
+    assert report.backfilled_trial_ids == [trial.trial_id]
+    [row] = await _criteria(session, trial)
+    assert (row.dimension, row.criterion_id) == ("reward", VERIFIER)
+    assert await _criteria(session, sibling) == []
 
 
 async def test_files_that_no_longer_attest_are_not_read_into_the_record(

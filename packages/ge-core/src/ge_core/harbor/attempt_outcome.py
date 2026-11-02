@@ -15,6 +15,9 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal, NamedTuple, cast
 
+from harbor.agents.installed.base import NonZeroAgentExitCodeError
+from harbor.trial.verification import GRADED_AGENT_ERRORS
+
 from ge_core.harbor.evidence import holds_rewards, strip_reserved_fields
 from ge_core.harbor.reward_dimensions import collect_reward_dimensions
 from ge_core.harbor.reward_errors import (
@@ -129,22 +132,20 @@ def classify_agent_phase(
     gateway_requests: int | None = None,
     gateway_requests_scope: Literal["agent", "job"] = "agent",
     trajectory_model_calls: int | None = None,
-    graded_timeout: bool = False,
+    graded_error: bool = False,
 ) -> AttemptFailure | None:
     """Prefer gateway/ATIF calls over usage across the completed execution records.
     Unknown usage cannot establish an agent failure."""
     info = trial_result.get("exception_info")
     if info and not (
-        graded_timeout
+        graded_error
         and isinstance(info, Mapping)
-        and info.get("exception_type") == AGENT_TIMEOUT
+        and info.get("exception_type") in GRADED_AGENT_ERROR_TYPES
     ):
         return None
     steps = trial_result.get("step_results")
     records = (
-        steps
-        if graded_timeout and isinstance(steps, list) and steps
-        else [trial_result]
+        steps if graded_error and isinstance(steps, list) and steps else [trial_result]
     )
     counts: list[Any] = []
     for record in records:
@@ -157,7 +158,7 @@ def classify_agent_phase(
         if execution.get("finished_at") is None:
             return None
         counts.extend(agent_result.get(field) for field in USAGE_FIELDS)
-    if graded_timeout and gateway_requests_scope == "job" and gateway_requests != 0:
+    if graded_error and gateway_requests_scope == "job" and gateway_requests != 0:
         gateway_requests = None
     if gateway_requests is not None:
         if gateway_requests > 0:
@@ -207,16 +208,44 @@ _IMAGE_PULL_MARKS = (
 
 
 AGENT_TIMEOUT = "AgentTimeoutError"
+NON_ZERO_AGENT_EXIT = NonZeroAgentExitCodeError.__name__
 
+#: Agent errors Harbor records and still grades after; read from Harbor so its list
+#: is the one rule (principal, 2026-11-02: "we should certainly follow harbor").
+GRADED_AGENT_ERROR_TYPES = frozenset(error.__name__ for error in GRADED_AGENT_ERRORS)
 
-#: Marks a trial ingestion scored 0 because its agent timed out before any reward.
+#: Marks a trial ingestion scored 0: a graded agent error ended it before any reward.
+#: A timeout keeps its own key, which the timeout counts read; other errors share one.
 TIMEOUT_ZERO_KEY = "_ge_timeout_zero"
+AGENT_ERROR_ZERO_KEY = "_ge_agent_error_zero"
+GRADED_ZERO_KEYS = (TIMEOUT_ZERO_KEY, AGENT_ERROR_ZERO_KEY)
 
 
-def _finished_agent_timeout(
-    trial_result: Mapping[str, Any], agent_record: Mapping[str, Any] | None
+def graded_zero_key(
+    trial_result: Mapping[str, Any], agent_record: Mapping[str, Any] | None = None
+) -> str:
+    """The mark for a graded 0: the timeout key when any record timed out."""
+    for record in (trial_result, agent_record):
+        if not isinstance(record, Mapping):
+            continue
+        steps = record.get("step_results")
+        for item in (record, *(steps if isinstance(steps, list) else [])):
+            info = item.get("exception_info") if isinstance(item, Mapping) else None
+            if (
+                isinstance(info, Mapping)
+                and info.get("exception_type") == AGENT_TIMEOUT
+            ):
+                return TIMEOUT_ZERO_KEY
+    return AGENT_ERROR_ZERO_KEY
+
+
+def _finished_graded_agent_error(
+    trial_result: Mapping[str, Any],
+    agent_record: Mapping[str, Any] | None,
+    model_calls: int | None = None,
 ) -> bool:
-    """Finished, with at least one exception, every one of them an agent timeout."""
+    """Finished, with at least one exception, every one of them a graded agent error;
+    a step's must be a timeout, since any other failed step fails the attempt."""
     finished_at = trial_result.get("finished_at")
     if isinstance(finished_at, str):
         try:
@@ -225,7 +254,7 @@ def _finished_agent_timeout(
             return False
     if not isinstance(finished_at, datetime):
         return False
-    records: list[Mapping[str, Any]] = []
+    records: list[tuple[Mapping[str, Any], frozenset[str]]] = []
     for record in (trial_result, agent_record):
         if record is None:
             continue
@@ -237,26 +266,51 @@ def _finished_agent_timeout(
             not isinstance(step, Mapping) for step in steps
         ):
             return False
-        records.extend([record, *steps])
+        records.append((record, GRADED_AGENT_ERROR_TYPES))
+        records.extend((step, frozenset({AGENT_TIMEOUT})) for step in steps)
     timeout = False
-    for record in records:
+    for record, graded in records:
         info = record.get("exception_info")
         if not info:
             continue
-        if not isinstance(info, Mapping) or info.get("exception_type") != AGENT_TIMEOUT:
+        if not isinstance(info, Mapping) or info.get("exception_type") not in graded:
+            return False
+        if info.get("exception_type") == NON_ZERO_AGENT_EXIT and not _left_work(
+            record, model_calls
+        ):
             return False
         timeout = True
     return timeout
 
 
-def graded_agent_timeout(
+def _left_work(record: Mapping[str, Any], model_calls: int | None = None) -> bool:
+    """A non-zero exit's record shows the agent ran (Harbor grades only errors raised in
+    `_run_agent`, not an install in setup) and made a model call: a token or a trusted
+    trajectory's call count."""
+    # Review (a boolean counter as model work): Harbor writes these as `int | None`
+    # through pydantic; all 22,000 stored counters were numbers or null (2026-11-02).
+    execution = record.get("agent_execution")
+    usage = record.get("agent_result")
+    if not isinstance(execution, Mapping) or execution.get("started_at") is None:
+        return False
+    if model_calls is not None and model_calls > 0:
+        return True
+    return isinstance(usage, Mapping) and any(
+        isinstance(count := usage.get(field), int | float) and count > 0
+        for field in USAGE_FIELDS
+    )
+
+
+def graded_agent_error(
     trial_result: Mapping[str, Any],
     *,
     agent_record: Mapping[str, Any] | None = None,
     reward_errors: Mapping[str, Any] | None = None,
+    model_calls: int | None = None,
 ) -> bool:
-    """A typed agent timeout is non-fatal only after completed, successful grading."""
-    if not _finished_agent_timeout(trial_result, agent_record):
+    """A graded agent error (a timeout or a non-zero exit) is non-fatal only after
+    completed, successful grading; *model_calls* is a trusted trajectory's count."""
+    if not _finished_graded_agent_error(trial_result, agent_record, model_calls):
         return False
     verifier = trial_result.get("verifier_result")
     rewards = verifier.get("rewards") if isinstance(verifier, Mapping) else None
@@ -283,15 +337,19 @@ def graded_agent_timeout(
     )
 
 
-def ungraded_agent_timeout(
+def ungraded_agent_error(
     trial_result: Mapping[str, Any],
     *,
     agent_record: Mapping[str, Any] | None = None,
     reward_errors: Mapping[str, Any] | None = None,
+    model_calls: int | None = None,
 ) -> bool:
-    """A typed agent timeout whose verifier started but wrote no reward and no reward
-    error: the agent ran out of time, so the attempt is finished and scores 0."""
-    if not _finished_agent_timeout(trial_result, agent_record) or reward_errors:
+    """A graded agent error whose verifier started but wrote no reward and no reward
+    error: the attempt is finished and scores 0, as Harbor graded it."""
+    if (
+        not _finished_graded_agent_error(trial_result, agent_record, model_calls)
+        or reward_errors
+    ):
         return False
     steps = trial_result.get("step_results")
     records = [trial_result, *(steps if isinstance(steps, list) else [])]
@@ -318,7 +376,7 @@ def _verifier_started(record: Any) -> bool:
     return isinstance(timing, Mapping) and timing.get("started_at") is not None
 
 
-def timeout_zero_view(trial_result: Mapping[str, Any]) -> dict[str, Any]:
+def zero_reward_view(trial_result: Mapping[str, Any]) -> dict[str, Any]:
     """The trial as graded with a primary reward of 0; the stored payload keeps the
     raw Harbor result, so only scoring reads this view."""
     verifier = trial_result.get("verifier_result")
@@ -327,34 +385,43 @@ def timeout_zero_view(trial_result: Mapping[str, Any]) -> dict[str, Any]:
     return {**trial_result, "verifier_result": graded}
 
 
-def timeout_scoring_view(
+def graded_error_scoring_view(
     trial_result: Mapping[str, Any],
     *,
     agent_record: Mapping[str, Any] | None = None,
     reward_errors: Mapping[str, Any] | None = None,
+    model_calls: int | None = None,
 ) -> Mapping[str, Any]:
-    """The trial as ingestion scores it: a rewardless agent timeout reads as a 0."""
-    if ungraded_agent_timeout(
-        trial_result, agent_record=agent_record, reward_errors=reward_errors
+    """The trial as ingestion scores it: a rewardless graded agent error reads as 0."""
+    if ungraded_agent_error(
+        trial_result,
+        agent_record=agent_record,
+        reward_errors=reward_errors,
+        model_calls=model_calls,
     ):
-        return timeout_zero_view(trial_result)
+        return zero_reward_view(trial_result)
     return trial_result
 
 
-def scored_agent_timeout(
+def scored_agent_error(
     trial_result: Mapping[str, Any],
     *,
     agent_record: Mapping[str, Any] | None = None,
     reward_errors: Mapping[str, Any] | None = None,
+    model_calls: int | None = None,
 ) -> bool:
-    """A typed agent timeout that counts as graded: its own rewards, or a 0 when the
-    verifier left none (`timeout_scoring_view`)."""
-    return graded_agent_timeout(
-        timeout_scoring_view(
-            trial_result, agent_record=agent_record, reward_errors=reward_errors
+    """A graded agent error (a timeout or a non-zero exit) that counts: its own rewards,
+    or a 0 when the verifier left none (`graded_error_scoring_view`)."""
+    return graded_agent_error(
+        graded_error_scoring_view(
+            trial_result,
+            agent_record=agent_record,
+            reward_errors=reward_errors,
+            model_calls=model_calls,
         ),
         agent_record=agent_record,
         reward_errors=reward_errors,
+        model_calls=model_calls,
     )
 
 

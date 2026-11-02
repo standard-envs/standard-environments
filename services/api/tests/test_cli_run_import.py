@@ -7,6 +7,7 @@ import hashlib
 import json
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 from uuid import UUID, uuid4
 
 import pytest
@@ -1406,28 +1407,31 @@ async def test_cli_completed_grades_match_benchmark_counts_and_pagination(
         assert analysis["status"] == "succeeded"
 
 
-@pytest.mark.parametrize("timeout", [False, True])
+@pytest.mark.parametrize(
+    "error", [None, "AgentTimeoutError", "NonZeroAgentExitCodeError"]
+)
 async def test_replay_repairs_zero_usage_projection_when_trajectory_proves_calls(
-    session, users, tmp_path: Path, timeout
+    session, users, tmp_path: Path, error
 ) -> None:
     """Replay recognizes retained model calls without changing snapshot bytes."""
+    timeout = error is not None
     await _publication(session)
     inventory = _inventory(tmp_path)
     first = inventory.trials[0]
+    exit_error = error == "NonZeroAgentExitCodeError"
     typed_evidence = _typed_calls_evidence(first.source_trial_dir)
     failed_payload = {
         **first.trial_candidate.result,
-        **(
-            {"exception_info": {"exception_type": "AgentTimeoutError"}}
-            if timeout
-            else {}
-        ),
+        **({"exception_info": {"exception_type": error}} if error else {}),
         "agent_result": {
             "n_input_tokens": 0,
             "n_cache_tokens": 0,
             "n_output_tokens": 0,
         },
-        "agent_execution": {"finished_at": "2026-08-25T22:03:16Z"},
+        "agent_execution": {
+            **({"started_at": "2026-08-25T22:00:00Z"} if exit_error else {}),
+            "finished_at": "2026-08-25T22:03:16Z",
+        },
     }
     from ge_api.services.cli_run_artifacts import _artifact_digest
 
@@ -1464,14 +1468,16 @@ async def test_replay_repairs_zero_usage_projection_when_trajectory_proves_calls
             TrialReward.dimension == "reward",
         )
     )
-    assert reward is not None and reward.status == "errored"
+    # An ungraded exit keeps the grader's reward at ingest; its job is what failed.
+    assert reward is not None
+    assert reward.status == ("scored" if exit_error else "errored")
     job_id = cli_run_import.projected_job_id(
         CLI_TASK_RUN, first.source_harbor_job_id, first.source_trial_id
     )
     submission = await session.get(JobSubmission, job_id)
     if timeout:
         assert submission.status == RunStatus.FAILED
-        assert "AgentTimeoutError" in submission.last_error
+        assert error in submission.last_error
         submission.failure_stage = "agent"
         submission.failure_reason = "agent_timeout"
         submission.failure_retryable = False
@@ -2414,6 +2420,56 @@ def test_import_status_accepts_successfully_graded_agent_timeout(score):
     assert cli_run_import._status(payload) == RunStatus.FAILED
 
 
+@pytest.mark.parametrize(("calls", "status"), [(2, "succeeded"), (0, "failed")])
+def test_import_status_counts_a_trajectory_call_for_a_non_zero_exit(calls, status):
+    """As ingestion does: a subscription CLI that exited non-zero with null counters
+    but whose retained trajectory shows model calls keeps its grade on import."""
+    payload = {
+        "finished_at": "2026-10-07T13:00:00Z",
+        "exception_info": {"exception_type": "NonZeroAgentExitCodeError"},
+        "verifier_result": {"rewards": {"reward": 0.5}},
+        "agent_result": {
+            "n_input_tokens": None,
+            "n_cache_tokens": None,
+            "n_output_tokens": None,
+        },
+        "agent_execution": {
+            "started_at": "2026-10-07T12:50:00Z",
+            "finished_at": "2026-10-07T12:59:00Z",
+        },
+    }
+    evidence = _TrialEvidence(
+        authority="host_attested",
+        agent_model_calls=calls,
+        agent_model_calls_trusted=True,
+    )
+    assert cli_run_import._status(payload, evidence=evidence) == RunStatus(status)
+
+
+@pytest.mark.parametrize("counter", [0, None])
+def test_typed_calls_that_rescue_a_non_zero_exit_are_bound(counter):
+    """Calls that alone make a zero- or null-counter non-zero exit count get the same
+    digest and source checks as the calls that rescue a model-free run."""
+    result = {
+        "finished_at": "2026-10-07T13:00:00Z",
+        "exception_info": {"exception_type": "NonZeroAgentExitCodeError"},
+        "verifier_result": {"rewards": {"reward": 0.5}},
+        "agent_result": {
+            "n_input_tokens": counter,
+            "n_cache_tokens": counter,
+            "n_output_tokens": counter,
+        },
+        "agent_execution": {
+            "started_at": "2026-10-07T12:50:00Z",
+            "finished_at": "2026-10-07T12:59:00Z",
+        },
+    }
+    candidate = SimpleNamespace(
+        result=result, evidence=_TrialEvidence(agent_model_calls=3)
+    )
+    assert cli_run_import._typed_calls_rescue_usage(candidate)
+
+
 def test_import_status_does_not_hide_timeout_with_errored_grading():
     """A retained aggregate cannot hide an errored grading dimension on import."""
     payload = {
@@ -2588,7 +2644,7 @@ def test_grade_admission_refuses_a_multi_step_run_whose_step_crashed():
     candidate = SimpleNamespace(
         result=_crashed_step_payload(), evidence=_TrialEvidence()
     )
-    failure = _completed_grade_attempt_failure(candidate, graded_timeout=False)
+    failure = _completed_grade_attempt_failure(candidate, graded_error=False)
 
     assert failure is not None and failure.message.startswith("step tests:")
 
@@ -2617,5 +2673,5 @@ def test_a_split_runs_failed_agent_step_fails_import_and_admission():
 
     assert cli_run_import._status(grader, evidence=evidence) == RunStatus.FAILED
     candidate = SimpleNamespace(result=grader, evidence=evidence)
-    failure = _completed_grade_attempt_failure(candidate, graded_timeout=False)
+    failure = _completed_grade_attempt_failure(candidate, graded_error=False)
     assert failure is not None and failure.message.startswith("step tests:")

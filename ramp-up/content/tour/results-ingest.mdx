@@ -42,7 +42,7 @@ sequenceDiagram
     end
     IJ->>DB: project_retained_job_metrics :1449
     IJ-->>FT: IngestSummary(n_trials, n_rewards, quarantined)
-    FT->>FT: _promote_graded_timeouts :3652
+    FT->>FT: _promote_graded_agent_errors :4109
     FT->>FT: _reconcile_model_usage :3654
     FT->>FT: _demote_failed_attempts :3671
     FT->>FT: _record_terminal_failure :3686
@@ -76,7 +76,7 @@ See Step 2.
 
 ### Worker finishes
 
-`_promote_graded_timeouts`, `_reconcile_model_usage`, `_demote_failed_attempts`, then **one commit** (`:3696`), and only then irreversible cleanup and `ack`.
+`_promote_graded_agent_errors`, `_reconcile_model_usage`, `_demote_failed_attempts`, then **one commit** (`:3696`), and only then irreversible cleanup and `ack`.
 
 </Steps>
 
@@ -104,7 +104,7 @@ flowchart TD
 
 Order in `ingest_trial_result` (`results.py:1657-1701`); the first non-`None` result wins:
 
-1. `ungraded_agent_timeout` / `graded_agent_timeout`: does an agent timeout count as a finished attempt?
+1. `ungraded_agent_error` / `graded_agent_error`: does an agent error Harbor grades (a timeout, or a non-zero exit after model calls) count as a finished attempt?
 2. `classify_agent_record`: the agent VM's own record raised (Batch regrades).
 3. `classify_step_failures`: a multi-step trial where a step raised.
 4. `classify_agent_phase` (`ge_core/harbor/attempt_outcome.py:82`): finished agent with every usage counter present and `0`, or gateway says 0 answered requests → `agent_no_model_calls`.

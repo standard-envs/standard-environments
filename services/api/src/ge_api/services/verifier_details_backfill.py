@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from uuid import UUID
@@ -230,6 +230,7 @@ async def backfill_verifier_details(
     *,
     task_bundle_root: Path | None,
     job_id: UUID | None = None,
+    trial_ids: Sequence[UUID] | None = None,
     limit: int | None = None,
     after: UUID | None = None,
     dry_run: bool = False,
@@ -270,6 +271,8 @@ async def backfill_verifier_details(
     )
     if job_id is not None:
         query = query.where(Trial.job_id == job_id)
+    if trial_ids is not None:
+        query = query.where(Trial.trial_id.in_(trial_ids))
     if after is not None:
         query = query.where(Trial.trial_id > after)
     if limit is not None:

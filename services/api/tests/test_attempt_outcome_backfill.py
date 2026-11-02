@@ -526,7 +526,7 @@ async def test_graded_timeout_backfill_repairs_job_and_preserves_cancellation(
     report = await backfill_attempt_outcomes(
         session, job_id=job_id, dry_run=dry_run, include_graded_timeouts=True
     )
-    assert report.graded_timeout_trial_ids == [trial_id]
+    assert report.graded_agent_error_trial_ids == [trial_id]
     assert report.repaired_job_ids == [job_id]
     trial = await session.get(Trial, trial_id)
     submission = await session.get(JobSubmission, job_id)
@@ -553,8 +553,476 @@ async def test_graded_timeout_backfill_repairs_job_and_preserves_cancellation(
         again = await backfill_attempt_outcomes(
             session, job_id=job_id, include_graded_timeouts=True
         )
-        assert again.graded_timeout_trial_ids == []
+        assert again.graded_agent_error_trial_ids == []
         assert again.repaired_job_ids == []
+
+
+_EXIT_MESSAGE = "NonZeroAgentExitCodeError: Command failed (exit 1): codex exec"
+
+
+async def _failed_agent_exit_job(
+    session, *, job_id: UUID, n_trials: int = 1, error: str = _EXIT_MESSAGE
+) -> None:
+    """A split run's job as ingest failed it on its agent's non-zero exit: both error
+    columns repeat the attempt's failure message (production, 17 jobs, 2026-11-02)."""
+    from ge_api.db.tables import Job, JobSubmission
+
+    session.add(
+        JobSubmission(
+            job_id=job_id,
+            kind="harbor_run",
+            status="failed",
+            terminal_status="failed",
+            submitted_by="dev-admin",
+            harbor_job_config={},
+            finished_at=datetime(2026, 11, 2, 14, 35, tzinfo=UTC),
+            failure_stage="agent",
+            failure_reason="agent_environment_error",
+            failure_retryable=True,
+            last_error=error,
+            terminal_error=error,
+        )
+    )
+    await session.flush()
+    session.add(Job(job_id=job_id, n_total_trials=n_trials, n_errored_trials=0))
+    await session.flush()
+
+
+async def _failed_agent_exit_trial(
+    session,
+    *,
+    job_id: UUID,
+    output_tokens: int = 1291,
+    trial_id: UUID | None = None,
+    stored: dict | None = None,
+) -> UUID:
+    """The grader trial of a split run (sortie, job 763014f3) that ingest failed on the
+    agent's non-zero exit: no exception of its own, the grader's rewards retained."""
+    finished = datetime(2026, 11, 2, 14, 35, tzinfo=UTC)
+    trial = _trial(
+        output_tokens,
+        trial_id=trial_id,
+        payload_extra={
+            "finished_at": finished.isoformat(),
+            "exception_info": None,
+            "verifier": {"started_at": "2026-11-02T14:38:35Z"},
+            "verifier_result": {"rewards": {"reward": 0.0, "l1_pass_rate": 0.375}},
+            "_ge_evidence_authority": "batch_attested",
+            ATTEMPT_OUTCOME_KEY: "failed",
+            ATTEMPT_FAILURE_KEY: {
+                "code": "agent_environment_error",
+                "phase": "agent",
+                "message": _EXIT_MESSAGE,
+            },
+            **(stored or {}),
+        },
+    )
+    trial.job_id = job_id
+    trial.finished_at = finished
+    session.add(trial)
+    await session.flush()
+    for dimension in ("reward", "l1_pass_rate"):
+        session.add(
+            TrialReward(
+                trial_id=trial.trial_id,
+                dimension=dimension,
+                value=None,
+                status="errored",
+                error="agent_environment_error",
+                kind="agent_failed",
+            )
+        )
+    await session.flush()
+    return trial.trial_id
+
+
+@pytest.mark.parametrize("dry_run", [False, True])
+@pytest.mark.parametrize("output_tokens", [1291, 0])
+async def test_a_stored_failed_non_zero_agent_exit_is_rescored(
+    session, users, dry_run, output_tokens
+):
+    """Ingest failed a split run whose codex exited 1 after model calls (sortie, job
+    763014f3); Harbor grades it, so the stored attempt takes its reward back."""
+    from ge_api.db.tables import JobSubmission
+    from ge_core.ports.runner import RunStatus
+
+    job_id = uuid4()
+    await _failed_agent_exit_job(session, job_id=job_id)
+    trial_id = await _failed_agent_exit_trial(
+        session, job_id=job_id, output_tokens=output_tokens
+    )
+
+    report = await backfill_attempt_outcomes(
+        session, job_id=job_id, dry_run=dry_run, include_graded_timeouts=True
+    )
+
+    called = output_tokens > 0
+    assert report.rescored_agent_exit_trial_ids == ([trial_id] if called else [])
+    assert report.repaired_job_ids == ([job_id] if called else [])
+    trial = await session.get(Trial, trial_id)
+    submission = await session.get(JobSubmission, job_id)
+    if dry_run or not called:
+        assert trial.harbor_payload[ATTEMPT_OUTCOME_KEY] == "failed"
+        assert submission.status == RunStatus.FAILED
+        return
+    assert ATTEMPT_OUTCOME_KEY not in trial.harbor_payload
+    assert ATTEMPT_FAILURE_KEY not in trial.harbor_payload
+    assert sorted(await _reward_rows(session, trial_id)) == [
+        (0.0, "scored", None),
+        (0.375, "scored", None),
+    ]
+    assert submission.status == RunStatus.SUCCEEDED
+    assert submission.failure_reason is None
+    assert submission.last_error is None and submission.terminal_error is None
+    again = await backfill_attempt_outcomes(
+        session, job_id=job_id, include_graded_timeouts=True
+    )
+    assert again.rescored_agent_exit_trial_ids == []
+
+
+async def test_a_stored_one_machine_non_zero_exit_is_cleared_like_a_timeout(
+    session, users
+):
+    """A one-machine run keeps Harbor's NonZeroAgentExitCodeError in the trial column
+    (aime_2026/12, 2026-08-30); graded, it is cleared as a timeout is, while the job's
+    stored runner error keeps the job failed."""
+    from ge_api.db.tables import Job, JobSubmission
+    from ge_core.ports.runner import RunStatus
+
+    job_id = uuid4()
+    finished = datetime(2026, 8, 30, 4, 33, tzinfo=UTC)
+    crashed = {
+        "exception_type": "NonZeroAgentExitCodeError",
+        "exception_message": "Command failed (exit 1)",
+    }
+    session.add(
+        JobSubmission(
+            job_id=job_id,
+            kind="harbor_run",
+            status="failed",
+            terminal_status="failed",
+            submitted_by="dev-admin",
+            harbor_job_config={},
+            finished_at=finished,
+            last_error=str(crashed),
+        )
+    )
+    await session.flush()
+    session.add(Job(job_id=job_id, n_total_trials=1, n_errored_trials=1))
+    await session.flush()
+    trial = _trial(
+        412,
+        payload_extra={
+            "finished_at": finished.isoformat(),
+            "exception_info": crashed,
+            "verifier_result": {"rewards": {"reward": 0.0, "matched": 0}},
+            "_ge_evidence_authority": "legacy_unverified",
+        },
+    )
+    trial.job_id = job_id
+    trial.finished_at = finished
+    trial.exception_type = "NonZeroAgentExitCodeError"
+    session.add(trial)
+    await session.flush()
+    for dimension in ("reward", "matched"):
+        session.add(
+            TrialReward(
+                trial_id=trial.trial_id, dimension=dimension, value=0.0, status="scored"
+            )
+        )
+    await session.flush()
+
+    report = await backfill_attempt_outcomes(
+        session, job_id=job_id, include_graded_timeouts=True
+    )
+
+    assert report.graded_agent_error_trial_ids == [trial.trial_id]
+    assert report.repaired_job_ids == []
+    assert (await session.get(Trial, trial.trial_id)).exception_type is None
+    assert (await session.get(JobSubmission, job_id)).status == RunStatus.FAILED
+
+
+#: Stored payload fields of failed non-zero exits Harbor would not grade (production,
+#: 2026-11-02): an install that failed in setup (31 trials), a run with no usage (122).
+_NOT_GRADED = {
+    "setup": {"agent_execution": None, "agent_result": None},
+    "unmetered": {
+        "agent_result": {
+            "n_input_tokens": None,
+            "n_cache_tokens": None,
+            "n_output_tokens": None,
+            "cost_usd": None,
+        }
+    },
+}
+
+
+@pytest.mark.parametrize("shape", sorted(_NOT_GRADED))
+async def test_a_stored_non_zero_exit_that_left_no_work_stays_failed(
+    session, users, shape
+):
+    """A non-zero exit raised in agent setup, or with no recorded model call, is not
+    graded, so its stored failure and its job stay as ingest left them."""
+    job_id = uuid4()
+    await _failed_agent_exit_job(session, job_id=job_id)
+    await _failed_agent_exit_trial(session, job_id=job_id, stored=_NOT_GRADED[shape])
+
+    report = await backfill_attempt_outcomes(
+        session, job_id=job_id, include_graded_timeouts=True
+    )
+
+    assert report.rescored_agent_exit_trial_ids == []
+    assert report.repaired_job_ids == []
+
+
+async def test_a_stored_failure_whose_grader_attested_incomplete_stays_failed(
+    session, users
+):
+    """A split grader that never scored (`batch_grader_incomplete`, 9 stored timeouts
+    with model calls, 2026-11-02) fails the attempt at ingest; the rescore leaves it."""
+    job_id = uuid4()
+    await _failed_agent_exit_job(session, job_id=job_id)
+    await _failed_agent_exit_trial(
+        session,
+        job_id=job_id,
+        stored={
+            "verifier_result": None,
+            "_ge_evidence_authority": "invalid",
+            "_ge_evidence_reason": "batch_grader_incomplete",
+            ATTEMPT_FAILURE_KEY: {
+                "code": "agent_environment_error",
+                "phase": "agent",
+                "message": "AgentTimeoutError: Agent execution timed out",
+            },
+        },
+    )
+
+    report = await backfill_attempt_outcomes(
+        session, job_id=job_id, include_graded_timeouts=True
+    )
+
+    assert report.rescored_agent_exit_trial_ids == []
+    assert report.repaired_job_ids == []
+
+
+async def test_the_outcome_backfill_command_names_rescored_trials(
+    monkeypatch, capsys
+) -> None:
+    """A rescored attempt whose job stays failed is still named, in the preview too."""
+    import contextlib
+    from argparse import Namespace
+
+    from ge_api import cli
+    from ge_api.services.attempt_outcome_backfill import (
+        AttemptOutcomeBackfillReport,
+    )
+
+    rescored = uuid4()
+
+    @contextlib.asynccontextmanager
+    async def session_scope():
+        """No database: the backfill below never reads it."""
+        yield object()
+
+    async def backfill(_session, **_kwargs):
+        """One rescored attempt in a job that stayed failed."""
+        return AttemptOutcomeBackfillReport(rescored_agent_exit_trial_ids=[rescored])
+
+    monkeypatch.setattr(cli, "session_scope", session_scope)
+    monkeypatch.setattr(cli, "backfill_attempt_outcomes", backfill)
+    args = Namespace(
+        limit=None,
+        job_id=None,
+        dry_run=True,
+        after=None,
+        include_score_reasons=False,
+        include_graded_timeouts=True,
+    )
+
+    assert await cli._run_attempt_outcome_backfill(args) == 0
+
+    out = capsys.readouterr().out
+    assert "rescored_agent_exits=1" in out
+    assert f"  rescored_agent_exit: {rescored}" in out
+
+
+async def test_the_outcome_backfill_command_restores_rescored_trials_criteria(
+    monkeypatch, capsys
+) -> None:
+    """Ingest deleted the criteria of every attempt it failed: an applied run reads
+    them back for exactly the attempts it rescored, and only then."""
+    import contextlib
+    from argparse import Namespace
+
+    from ge_api import cli
+    from ge_api.services.attempt_outcome_backfill import (
+        AttemptOutcomeBackfillReport,
+    )
+    from ge_api.services.verifier_details_backfill import (
+        VerifierDetailsBackfillReport,
+    )
+
+    rescored, timed_out = uuid4(), uuid4()
+    calls: list[dict] = []
+
+    @contextlib.asynccontextmanager
+    async def session_scope():
+        """No database: both backfills below are stand-ins."""
+        yield object()
+
+    async def backfill(_session, **_kwargs):
+        """One rescored non-zero exit and one graded timeout."""
+        return AttemptOutcomeBackfillReport(
+            rescored_agent_exit_trial_ids=[rescored],
+            graded_agent_error_trial_ids=[timed_out],
+        )
+
+    async def details(_session, _resolve, **kwargs):
+        """Record which trials the criteria pass was asked to read."""
+        calls.append(kwargs)
+        return VerifierDetailsBackfillReport(
+            considered=2, backfilled_trial_ids=[rescored]
+        )
+
+    monkeypatch.setattr(cli, "session_scope", session_scope)
+    monkeypatch.setattr(cli, "backfill_attempt_outcomes", backfill)
+    monkeypatch.setattr(cli, "backfill_verifier_details", details)
+    monkeypatch.setattr(cli, "_admin_trial_resolver", lambda _name: object())
+    monkeypatch.setattr(cli, "build_object_storage", lambda _settings: None)
+
+    for dry_run in (True, False):
+        args = Namespace(
+            limit=None,
+            job_id=None,
+            dry_run=dry_run,
+            after=None,
+            include_score_reasons=False,
+            include_graded_timeouts=True,
+        )
+        assert await cli._run_attempt_outcome_backfill(args) == 0
+
+    assert [call["trial_ids"] for call in calls] == [[timed_out, rescored]]
+    out = capsys.readouterr().out
+    assert "criteria_restored=1" in out
+    # A one-machine non-zero exit is repaired here too, so it is not called a timeout.
+    assert f"  graded_agent_error: {timed_out}" in out
+    assert "graded_timeout" not in out
+
+
+async def test_a_rescored_agent_exit_leaves_a_job_whose_other_trial_failed(
+    session, users
+):
+    """The job succeeds only when every trial counts: a second attempt that made no
+    model call stays failed, and so does its job."""
+    from ge_api.db.tables import JobSubmission
+    from ge_core.ports.runner import RunStatus
+
+    job_id = uuid4()
+    await _failed_agent_exit_job(session, job_id=job_id, n_trials=2)
+    called = await _failed_agent_exit_trial(session, job_id=job_id)
+    await _failed_agent_exit_trial(session, job_id=job_id, output_tokens=0)
+
+    report = await backfill_attempt_outcomes(
+        session, job_id=job_id, include_graded_timeouts=True
+    )
+
+    assert report.rescored_agent_exit_trial_ids == [called]
+    assert report.repaired_job_ids == []
+    submission = await session.get(JobSubmission, job_id)
+    assert submission.status == RunStatus.FAILED
+    assert submission.terminal_error == _EXIT_MESSAGE
+
+
+async def test_a_rescored_agent_exit_keeps_a_job_error_naming_another_failure(
+    session, users
+):
+    """A job error that is not the rescored attempt's own failure names a runner
+    failure, so the job stays failed with its error."""
+    from ge_api.db.tables import JobSubmission
+    from ge_core.ports.runner import RunStatus
+
+    job_id = uuid4()
+    lost = "GCP Batch task lost its VM"
+    await _failed_agent_exit_job(session, job_id=job_id, error=lost)
+    trial_id = await _failed_agent_exit_trial(session, job_id=job_id)
+
+    report = await backfill_attempt_outcomes(
+        session, job_id=job_id, include_graded_timeouts=True
+    )
+
+    assert report.rescored_agent_exit_trial_ids == [trial_id]
+    assert report.repaired_job_ids == []
+    submission = await session.get(JobSubmission, job_id)
+    assert submission.status == RunStatus.FAILED
+    assert submission.last_error == lost and submission.terminal_error == lost
+
+
+async def test_a_paged_backfill_reaches_a_later_failed_agent_exit(session, users):
+    """`--limit` pages the outcome cursor; a failed attempt the rescore leaves (no model
+    call) must not hide a later one from every page."""
+    first, second = uuid4(), uuid4()
+    await _failed_agent_exit_job(session, job_id=first)
+    await _failed_agent_exit_job(session, job_id=second)
+    await _failed_agent_exit_trial(
+        session, job_id=first, output_tokens=0, trial_id=UUID(int=1)
+    )
+    later = await _failed_agent_exit_trial(session, job_id=second, trial_id=UUID(int=2))
+
+    report = await backfill_attempt_outcomes(
+        session, limit=1, include_graded_timeouts=True
+    )
+
+    assert report.rescored_agent_exit_trial_ids == [later]
+    assert report.repaired_job_ids == [second]
+
+
+async def test_agent_exit_rescore_locks_submissions_before_trials(
+    session, users, monkeypatch: pytest.MonkeyPatch
+):
+    """Repair takes job locks in UUID order before trial rows, as live ingest does, so
+    the two never wait on each other's locks."""
+    from ge_api.services.attempt_outcome_backfill import (
+        _rescore_failed_graded_agent_errors,
+    )
+
+    job_id = uuid4()
+    await _failed_agent_exit_job(session, job_id=job_id)
+    await _failed_agent_exit_trial(session, job_id=job_id)
+    locks: list[tuple[str, str]] = []
+    scalars, scalar, get = session.scalars, session.scalar, session.get
+
+    def record(statement) -> None:
+        """Keep the primary table of a locking statement."""
+        if getattr(statement, "_for_update_arg", None) is not None:
+            locks.append((statement.get_final_froms()[0].name, str(statement)))
+
+    async def recording_scalars(statement, *args, **kwargs):
+        """Record, then run the statement."""
+        record(statement)
+        return await scalars(statement, *args, **kwargs)
+
+    async def recording_scalar(statement, *args, **kwargs):
+        """Record, then run the statement."""
+        record(statement)
+        return await scalar(statement, *args, **kwargs)
+
+    async def recording_get(entity, ident, *args, **kwargs):
+        """A locking get is a lock on that entity's table."""
+        if kwargs.get("with_for_update"):
+            locks.append((entity.__tablename__, "get"))
+        return await get(entity, ident, *args, **kwargs)
+
+    monkeypatch.setattr(session, "scalars", recording_scalars)
+    monkeypatch.setattr(session, "scalar", recording_scalar)
+    monkeypatch.setattr(session, "get", recording_get)
+
+    rescored, _jobs = await _rescore_failed_graded_agent_errors(
+        session, job_id=job_id, dry_run=False
+    )
+
+    assert len(rescored) == 1
+    assert [table for table, _ in locks] == ["job_submissions", "trials"]
+    assert "ORDER BY job_submissions.job_id" in locks[0][1]
 
 
 async def test_an_empty_verifier_result_gets_no_backfilled_zero(session, users):
@@ -578,7 +1046,7 @@ async def test_an_empty_verifier_result_gets_no_backfilled_zero(session, users):
 
     report = await backfill_attempt_outcomes(session, include_graded_timeouts=True)
 
-    assert report.graded_timeout_trial_ids == []
+    assert report.graded_agent_error_trial_ids == []
     assert trial.exception_type == "AgentTimeoutError"
     assert await _reward_rows(session, trial.trial_id) == []
 
@@ -637,7 +1105,7 @@ async def test_an_ungraded_timeout_backfills_to_a_finished_zero(
         session, job_id=job_id, dry_run=dry_run, include_graded_timeouts=True
     )
 
-    assert report.graded_timeout_trial_ids == [trial_id]
+    assert report.graded_agent_error_trial_ids == [trial_id]
     assert report.repaired_job_ids == [job_id]
     trial = await session.get(Trial, trial_id)
     submission = await session.get(JobSubmission, job_id)
@@ -740,7 +1208,7 @@ async def test_timeout_backfill_never_repairs_missing_or_errored_grades(
         )
         await session.flush()
     report = await backfill_attempt_outcomes(session, include_graded_timeouts=True)
-    assert report.graded_timeout_trial_ids == []
+    assert report.graded_agent_error_trial_ids == []
     assert trial.exception_type == "AgentTimeoutError"
 
 
@@ -790,7 +1258,7 @@ async def test_timeout_repair_pagination_skips_preclassified_attempt_failures(
     report = await backfill_attempt_outcomes(
         session, include_graded_timeouts=True, limit=1
     )
-    assert report.graded_timeout_trial_ids == [eligible.trial_id]
+    assert report.graded_agent_error_trial_ids == [eligible.trial_id]
     assert eligible.exception_type is None
     assert failed.exception_type == "AgentTimeoutError"
 
@@ -898,7 +1366,7 @@ async def test_timeout_repair_does_not_restore_no_answer_label(session, users):
         include_score_reasons=True,
         resolve=resolve,
     )
-    assert report.graded_timeout_trial_ids == [trial.trial_id]
+    assert report.graded_agent_error_trial_ids == [trial.trial_id]
     assert report.score_reasons_backfilled == 0
     assert SCORE_REASON_KEY not in trial.harbor_payload
 
@@ -928,13 +1396,13 @@ async def test_timeout_repair_pages_past_unrepairable_grades(session, users):
     first = await backfill_attempt_outcomes(
         session, include_graded_timeouts=True, limit=1
     )
-    assert first.graded_timeout_trial_ids == []
+    assert first.graded_agent_error_trial_ids == []
     assert first.last_trial_id == UUID(int=201)
     assert not first.page_exhausted
     second = await backfill_attempt_outcomes(
         session, include_graded_timeouts=True, limit=1, after=first.last_trial_id
     )
-    assert second.graded_timeout_trial_ids == [UUID(int=202)]
+    assert second.graded_agent_error_trial_ids == [UUID(int=202)]
     assert second.last_trial_id == UUID(int=202)
 
 
@@ -984,7 +1452,7 @@ async def test_timeout_repairs_stay_within_interleaved_outcome_pages(
         )
         assert report.considered == 1
         assert report.last_trial_id == UUID(int=identifier)
-        assert report.graded_timeout_trial_ids == (
+        assert report.graded_agent_error_trial_ids == (
             [UUID(int=identifier)] if identifier % 2 == 0 else []
         )
         assert not report.page_exhausted
@@ -1040,7 +1508,9 @@ async def test_timeout_repair_requires_counted_evidence(
     )
     await session.flush()
     report = await backfill_attempt_outcomes(session, include_graded_timeouts=True)
-    assert report.graded_timeout_trial_ids == ([trial.trial_id] if repairable else [])
+    assert report.graded_agent_error_trial_ids == (
+        [trial.trial_id] if repairable else []
+    )
     assert trial.exception_type == (None if repairable else "AgentTimeoutError")
     assert await _reward_rows(session, trial.trial_id) == [(0.0, "scored", None)]
 
@@ -1094,7 +1564,7 @@ async def test_timeout_repair_reconsiders_jobs_after_independent_correction(
     first = await backfill_attempt_outcomes(
         session, job_id=job_id, include_graded_timeouts=True
     )
-    assert first.graded_timeout_trial_ids == [trial_id]
+    assert first.graded_agent_error_trial_ids == [trial_id]
     assert first.repaired_job_ids == []
     assert trial.exception_type is None
     assert submission.status == RunStatus.FAILED
@@ -1107,7 +1577,7 @@ async def test_timeout_repair_reconsiders_jobs_after_independent_correction(
     again = await backfill_attempt_outcomes(
         session, job_id=job_id, include_graded_timeouts=True, dry_run=dry_run
     )
-    assert again.graded_timeout_trial_ids == []
+    assert again.graded_agent_error_trial_ids == []
     assert again.repaired_job_ids == [job_id]
     submission = await session.get(JobSubmission, job_id)
     assert submission.status == (RunStatus.FAILED if dry_run else RunStatus.SUCCEEDED)
@@ -1116,7 +1586,7 @@ async def test_timeout_repair_reconsiders_jobs_after_independent_correction(
     final = await backfill_attempt_outcomes(
         session, job_id=job_id, include_graded_timeouts=True
     )
-    assert final.graded_timeout_trial_ids == []
+    assert final.graded_agent_error_trial_ids == []
     assert final.repaired_job_ids == ([job_id] if dry_run else [])
     assert submission.status == RunStatus.SUCCEEDED
 
@@ -1145,7 +1615,7 @@ async def test_timeout_repair_cannot_use_job_gateway_calls_as_trial_evidence(
     )
     await session.flush()
     report = await backfill_attempt_outcomes(session, include_graded_timeouts=True)
-    assert report.graded_timeout_trial_ids == []
+    assert report.graded_agent_error_trial_ids == []
     await session.refresh(trial)
     assert trial.exception_type == "AgentTimeoutError"
 
@@ -1306,7 +1776,7 @@ async def test_timeout_backfill_locks_submissions_before_concurrent_ingest_trial
     assert summary.n_trials == 1
     assert report.considered == 2
     assert report.last_trial_id == trial_ids[1]
-    assert report.graded_timeout_trial_ids == [trial_ids[1]]
+    assert report.graded_agent_error_trial_ids == [trial_ids[1]]
     assert report.repaired_job_ids == job_ids
     assert [submission.status for submission in cached_submissions] == [
         "succeeded",
