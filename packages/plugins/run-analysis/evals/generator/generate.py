@@ -26,8 +26,8 @@ import tarfile
 import tomllib
 from collections.abc import Callable, Iterable
 from functools import partial
-from pathlib import Path
-from typing import IO
+from pathlib import Path, PurePosixPath
+from typing import IO, Any
 
 from ge_core.bundle import MAX_BUNDLE_ENTRIES
 from ge_core.pinned_clis import UPDATE_OFF
@@ -277,17 +277,34 @@ def steps(plan: dict) -> list[dict]:
     return found
 
 
+def _described(details: dict[str, Any]) -> list[str]:
+    """The reward-details criteria with wording; a bare id gives a case nothing to key on."""
+    return [c["description"] for dim in details.values() if isinstance(dim, dict)
+            for c in dim.get("criteria", []) if isinstance(c, dict) and c.get("description")]  # fmt: skip
+
+
+def _criterion_readers() -> dict[str, Callable[[Any], list[str]]]:
+    """How each grader detail file keeps its wording: the suggestion check's own rows, so a
+    format the check reads keys a case too, with `_described` for reward details."""
+    scripts = str(PACKAGE / "src" / "scripts")
+    sys.path.insert(0, scripts)
+    try:
+        return {**importlib.import_module("ra_metrics").CRITERION_FILES, "reward-details.json": _described}
+    finally:
+        sys.path.remove(scripts)
+
+
 def scan_files(files: Iterable[tuple[str, int, Callable[[], IO[bytes]]]]) -> tuple[dict[str, list[str]], bool]:
     """The hidden judge criteria in the staged run files (by file) and whether any trial is
     multi-step; *files* gives each file's path, size and an opener, called only for files read."""
     criteria: dict[str, list[str]] = {}
     multi_step = False
+    readers = _criterion_readers()
     for name, size, opened in files:
-        if name.endswith("/verifier/reward-details.json"):
+        path = PurePosixPath(name)
+        if path.parent.name == "verifier" and path.name in readers:
             with opened() as stream:
-                doc = json.load(stream)
-            found = [c["description"] for dim in doc.values() if isinstance(dim, dict)
-                     for c in dim.get("criteria", []) if isinstance(c, dict) and c.get("description")]  # fmt: skip
+                found = readers[path.name](json.load(stream))
             if found:
                 criteria[name] = found
         elif name.endswith("/result.json") and size < 5_000_000:

@@ -107,6 +107,15 @@ def test_a_case_without_criterion_text_or_steps_is_neither_keyed_nor_multi_step(
     assert criteria == {} and multi_step is False
 
 
+def test_a_case_graded_through_another_detail_file_is_keyed() -> None:
+    """Every format the suggestion check reads keys the case, so its answer-leak row applies."""
+    details = {"score": 0.5, "breakdown": {"names_the_off_by_one": 0.5}, "notes": "One bug found."}
+    body = json.dumps(details).encode()
+    name = f"files/{TRIAL}/sha256-122c5fbbb4a5e4f27d70197b3__Ebb4nut/verifier/grading_details.json"
+    criteria, _ = generate.scan_files([(name, len(body), lambda: io.BytesIO(body))])
+    assert criteria == {name: ["names_the_off_by_one"]}
+
+
 def test_the_shipped_criteria_subtract_only_as_hazards() -> None:
     """Every shipped hazard has a negative weight and no other row does."""
     hazards = {n for n, r in ROWS.items() if r["dimension"] == generate.HAZARDS}
