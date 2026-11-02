@@ -834,6 +834,27 @@ async def test_a_board_without_three_complete_run_groups_compares_its_shared_tas
     assert marks == {a: True, b: False, c: False}
 
 
+async def test_a_compared_pairs_win_counts_read_the_tasks_the_whole_set_shares(
+    session, users
+):
+    """model-a and model-c also share the fourth task, which model-b did not run: their
+    W/L counts read the three tasks the set shares, as their tested gap does."""
+    rewards = {
+        "model-a": (1.0, 0.6, 0.2, 0.9),
+        "model-b": (0.4, 0.4, 0.0, None),
+        "model-c": (0.9, 0.1, 0.5, 0.1),
+    }
+    benchmark, _, _ = await _scored(session, rewards)
+    await drain_score_queue(session)
+    board = await _rebuilt(session, benchmark)
+    a, _, c = (_key(board, m) for m in rewards)
+    assert board["compared"]["tasks"] == 3
+    [row] = [
+        r for r in board["pairs"] if (r["key"], r["a"], r["b"]) == ("reward", a, c)
+    ]
+    assert (row["shared"], row["a_wins"], row["b_wins"]) == (3, 2, 1)
+
+
 async def test_a_configuration_with_cost_on_some_tasks_takes_no_frontier(
     session, users
 ):

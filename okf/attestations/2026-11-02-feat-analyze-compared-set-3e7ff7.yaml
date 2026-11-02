@@ -46,3 +46,10 @@
   status: pass
   method: "Re-read the By task and heatmap caption sentence against board-cards.tsx partial (each card passes the run groups it draws) and board-charts.ts taskGrid (v.m.order). 142 web tests pass. The rest of the note was not re-read."
   details: "The heatmap caption reads every run group, as the heatmap draws them all."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-analyze-compared-set"
+  at: "2026-11-02T01:46:23Z"
+  kind: reread
+  status: pass
+  method: "Re-read the compared-set sentence against analyze_queries.py PAIRS (the d CTE keeps a compared pair's shared tasks only, as its tested gap does). 175 API tests pass. The rest of the note was not re-read."
+  details: "A compared pair's win counts read the omnibus's sample."

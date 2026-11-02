@@ -639,8 +639,8 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   otherwise the run groups ordered by tasks covered, taking the leading three or more whose count
   times shared tasks is largest (at least two shared tasks); with no such set, the complete ones as
   before. A task some of them did not run is left out of those statistics, and a pair inside the
-  set is tested on its shared tasks too, so its Holm-adjusted row reads the omnibus's sample; a pair
-  outside the set keeps every task the two share. "Complete" keeps its
+  set is tested on its shared tasks too, so its Holm-adjusted row and its win counts read the
+  omnibus's sample; a pair outside the set keeps every task the two share. "Complete" keeps its
   leaderboard meaning (hollow marks, the "All complete" preset); "Top 3 by reward" picks from the
   compared set. On production (read-only,
   2026-11-01) RandomBench, where no run group ran all 253 tasks, compares three run groups on 224;

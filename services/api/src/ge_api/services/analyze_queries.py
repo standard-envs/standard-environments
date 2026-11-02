@@ -112,7 +112,11 @@ PAIRS = (
               ELSE a.mean - b.mean END AS gain
     FROM cells a JOIN cells b
       ON a.key = b.key AND a.task = b.task AND a.config <> b.config
-   WHERE a.key IN ('reward', 'cost_usd', 'wall_seconds')),
+   WHERE a.key IN ('reward', 'cost_usd', 'wall_seconds')
+     -- A pair inside the compared set counts its shared tasks, as its tested gap does.
+     AND (a.task = ANY(CAST(:shared AS text[]))
+          OR NOT (a.config = ANY(CAST(:compared AS text[]))
+                  AND b.config = ANY(CAST(:compared AS text[]))))),
 agg AS (
   SELECT key, a, b, count(*) AS shared, avg(diff) AS delta, stddev_samp(diff) AS sd,
          count(*) FILTER (WHERE gain > 0) AS a_wins,
