@@ -28,6 +28,29 @@ it("marks an added and a removed word inside a kept paragraph, on the rendered p
   expect(page.querySelector("h1")!.innerHTML).toBe("Title");
 });
 
+it("keeps a space between a removed word and the kept word after it", () => {
+  const result = markRedline(frozen("<p>The quick cat</p>"), frozen("<p>The cat</p>"))!;
+  const page = parsed(result.html);
+
+  expect(page.querySelector("p del.ge-redline")!.textContent).toBe("quick");
+  expect(page.querySelector("p")!.textContent).toBe("The quick cat");
+});
+
+it("keeps marks visible when the page's own styles would hide ins or del", () => {
+  const hiding = "<style>ins{display:none}del{opacity:0;visibility:hidden}</style>";
+  const result = markRedline(frozen("<p>The quick cat sat</p><p>Gone now</p><p>End</p>"),
+    frozen(`${hiding}<p>The cat sat down</p><p>End</p>`))!;
+  const previous = document.replaceChild(document.importNode(parsed(result.html).documentElement, true), document.documentElement);
+  try {
+    const style = (selector: string) => getComputedStyle(document.querySelector(selector)!);
+    expect([style("ins.ge-redline").display, style("del.ge-redline").opacity, style("del.ge-redline").visibility])
+      .toEqual(["inline", "1", "visible"]);
+    expect(style("del.ge-redline-block").display).toBe("block");
+  } finally {
+    document.replaceChild(previous, document.documentElement);
+  }
+});
+
 it("keeps the document's own policy and adds only a style for the marks", () => {
   const result = markRedline(frozen("<p>One two</p>"), frozen("<p>One two three</p>"))!;
   const page = parsed(result.html);
@@ -62,6 +85,14 @@ it("marks a whole added paragraph and places a removed one where it stood", () =
 it("marks nothing when only whitespace moved, and ignores text a reader never sees", () => {
   const result = markRedline(frozen("<style>p{color:red}</style><p>Same  words\nhere</p><svg><text>Chart</text></svg>"),
     frozen("<style>p{color:blue}</style><p>Same words here</p><svg><text>Graph</text></svg>"))!;
+
+  expect(parsed(result.html).querySelectorAll(".ge-redline")).toHaveLength(0);
+  expect({ added: result.added, removed: result.removed }).toEqual({ added: 0, removed: 0 });
+});
+
+it("marks nothing for a change inside an element the page hides", () => {
+  const result = markRedline(frozen("<div hidden><p>Old menu</p></div><p>Body</p>"),
+    frozen("<div hidden><p>New menu</p></div><p>Body</p>"))!;
 
   expect(parsed(result.html).querySelectorAll(".ge-redline")).toHaveLength(0);
   expect({ added: result.added, removed: result.removed }).toEqual({ added: 0, removed: 0 });

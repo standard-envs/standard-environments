@@ -6,10 +6,10 @@ export type DiffOp =
 
 /** Myers' shortest edit script from *a* to *b*, one op per element, in order. */
 export function diffSequence<T>(a: readonly T[], b: readonly T[]): DiffOp[] {
-  // No word cap (PR 1414 review): the heaviest real candidate marked in about 330 ms, and one
-  // 20,000-word paragraph with a third of its words replaced takes 570 ms. The trace grows with the
-  // square of one block's edits, and a block keeping under half its words skips this, so only a
-  // huge, mostly kept block costs much. Bound this when a real page is measured slow, not before.
+  // No cap (PR 1414 review): the trace grows with the square of the edits, so cost sits in one huge
+  // block that keeps most of its words (rewritten blocks skip this) or a page of thousands of changed
+  // blocks. Measured: 20,000 words with a third replaced, 570 ms; 4,000 blocks all rewritten, 343 ms;
+  // the heaviest real candidate, about 330 ms. Bound this when a real page is measured slow.
   const n = a.length, m = b.length, offset = n + m + 1;
   const v = new Int32Array(2 * offset + 1);
   // Each step keeps only the diagonals it can read back, so memory grows with the edits.
@@ -44,6 +44,8 @@ function backtrack(trace: Int32Array[], n: number, m: number): DiffOp[] {
   return ops.reverse();
 }
 
+// Unspaced scripts (Chinese, Japanese) make one token per run, so an edited paragraph shows struck
+// whole, then new (PR 1414 review): readable, only coarse. The one real round so far is English.
 /** Split text into word and whitespace tokens, so joining them gives the text back. */
 export function tokens(text: string): string[] {
   return text.match(/\s+|[^\s]+/g) ?? [];

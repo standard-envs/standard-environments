@@ -1,7 +1,8 @@
 import { diffSequence, tokens } from "./text-diff";
 
-// Text a reader never sees as page copy; svg text cannot hold HTML marks.
+// Text a reader never sees as page copy, including under `hidden`; svg text cannot hold HTML marks.
 const HIDDEN = new Set(["STYLE", "SCRIPT", "NOSCRIPT", "TEMPLATE", "TEXTAREA", "TITLE"]);
+const UNMARKED = "svg, [hidden]";
 // Elements whose text reads as one unit, so inline markup inside them never splits words.
 const BLOCKS = "address,article,aside,blockquote,caption,dd,details,div,dl,dt,figcaption,figure,footer,form,"
   + "h1,h2,h3,h4,h5,h6,header,li,main,nav,ol,p,pre,section,summary,table,tbody,td,tfoot,th,thead,tr,ul";
@@ -9,9 +10,10 @@ const BLOCKS = "address,article,aside,blockquote,caption,dd,details,div,dl,dt,fi
 const CONTAINED = new Set(["LI", "TD", "TH", "TR", "DT", "DD", "TBODY", "THEAD", "TFOOT", "CAPTION", "SUMMARY"]);
 const MARK = "ge-redline";
 // GitHub's word-highlight colours, forced so a page's own styles cannot hide a mark.
-const STYLE = `ins.${MARK}{background:#aceebb!important;color:#1f2328!important;text-decoration:none!important;border-radius:2px}`
-  + `del.${MARK}{background:#ffcecb!important;color:#1f2328!important;text-decoration:line-through!important;border-radius:2px}`
-  + `del.${MARK}+ins.${MARK}{margin-left:2px}del.${MARK}-block{display:block}`;
+const SHOWN = "display:inline!important;visibility:visible!important;opacity:1!important;border-radius:2px";
+const STYLE = `ins.${MARK}{background:#aceebb!important;color:#1f2328!important;text-decoration:none!important;${SHOWN}}`
+  + `del.${MARK}{background:#ffcecb!important;color:#1f2328!important;text-decoration:line-through!important;${SHOWN}}`
+  + `del.${MARK}+ins.${MARK}{margin-left:2px}del.${MARK}-block{display:block!important}`;
 
 /** A revised document with its changes marked, and how many words each side changed. */
 export type MarkedRedline = { html: string; added: number; removed: number };
@@ -27,7 +29,7 @@ function textBlocks(page: Document): Block[] {
   const seen = new Set<Element>();
   for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
     const parent = node.parentElement;
-    if (!node.nodeValue?.trim() || !parent || HIDDEN.has(parent.tagName) || parent.closest("svg")) continue;
+    if (!node.nodeValue?.trim() || !parent || HIDDEN.has(parent.tagName) || parent.closest(UNMARKED)) continue;
     const element = parent.closest(BLOCKS) ?? page.body;
     if (blocks.at(-1)?.element !== element) {
       blocks.push({ element, leading: !seen.has(element), nodes: [], words: [] });
@@ -106,6 +108,8 @@ export function markRedline(original: string, revised: string): MarkedRedline | 
       const push = (kind: "equal" | "insert" | "delete", text: string) => {
         const last = parts.at(-1);
         if (last && last.kind === kind) { last.text += space + text; space = ""; return; }
+        // The revised text has no space where a word was removed, so a struck word gets one before kept text.
+        if (last?.kind === "delete" && kind === "equal" && !space) space = " ";
         if (space) { if (last?.kind === "equal") last.text += space; else parts.push({ kind: "equal", text: space }); space = ""; }
         parts.push({ kind, text });
       };

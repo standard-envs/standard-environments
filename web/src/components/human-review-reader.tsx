@@ -209,7 +209,7 @@ export function HumanReviewReader({ initialReview, devUserId, onSaved, onClose }
     <p className="text-xs text-muted">Passive document display: scripts, external resources and navigation are blocked. Artifact text may itself disclose identity.</p>
     {marked ? <p className="text-xs text-muted">
       Changes from the original, on the revised page: <ins className="rounded bg-[#aceebb] px-0.5 text-[#1f2328] no-underline">added</ins> and <del className="rounded bg-[#ffcecb] px-0.5 text-[#1f2328]">removed</del> text
-      ({wordCount(marked.added)} added, {wordCount(marked.removed)} removed). Text only: a changed image, link target or style is not marked.
+      ({wordCount(marked.added)} added, {wordCount(marked.removed)} removed). Text only: a changed image, chart or diagram label, link target or style is not marked.
     </p> : null}
     {redline && marked === null ? <p className="text-xs text-muted">{marking.failed
       ? "This page could not be marked, so this is the text redline."
