@@ -602,3 +602,12 @@ it("says a board stored before usage totals is being rebuilt with them", () => {
   table("c-shared", v);
   expect(screen.getByText(/rebuilt/)).toBeTruthy();
 });
+
+it("names the compared cohort in a model board's help and keeps Standard's", () => {
+  const modelBoard = patched({ group: { ...stored.group, kind: "model" } }).m, standard = patched({}).m;
+  for (const key of ["omnibus", "tests", "task_corr"]) {
+    expect(whatWhy(modelBoard, key).what).toMatch(/model groups with attempts/);
+    expect(whatWhy(modelBoard, key).what).not.toMatch(/complete run groups/);
+    expect(whatWhy(standard, key).what).toMatch(/complete run groups/);
+  }
+});

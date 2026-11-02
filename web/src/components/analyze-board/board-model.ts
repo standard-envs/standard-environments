@@ -239,8 +239,13 @@ export function whatWhy(m: Model, key: string): { label: string; what: string; w
   const i = INFO[key], r = m.reg[key];
   // A grader's criterion has no registry row; its cells and run-group rows are plain means.
   const j = key.startsWith("judge:") ? JUDGE_INFO : undefined;
-  return { label: meta(m, key).label, what: r?.method || i?.[1] || j?.[0] || "", why: i?.[2] ?? j?.[1] ?? "" };
+  const what = (r?.method || i?.[1] || j?.[0] || "").replaceAll("complete run groups", cohortName(m));
+  return { label: meta(m, key).label, what, why: i?.[2] ?? j?.[1] ?? "" };
 }
+
+/** What a board's balanced statistics compare, as its text names them (`one` for a single member). */
+export const cohortName = (m: Model, one = false) => (m.d.group.kind === "model"
+  ? (one ? "model group with attempts" : "model groups with attempts") : (one ? "complete run group" : "complete run groups"));
 
 /** A value in its unit: money, durations, token counts, fractions and p-values. */
 export function fmt(unit: string, v: number | null | undefined): string {

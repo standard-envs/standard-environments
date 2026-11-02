@@ -353,7 +353,10 @@ covering 253, 254 and 255 of 256 tasks are compared over the tasks all three ran
 with no attempts is left out.
 Each configuration carries `compared`, which the web reads as the cohort; a board stored
 before 2026-11-02 has no `compared`, and the web reads `complete` instead. On a model board
-the omnibus and rank cards name the shared task count. The frontier's marking reads the same cohort, each member over its own tasks.
+the omnibus and rank cards name the shared task count ("the tasks on which every model group
+with attempts has a reward"). `cohortName` in `board-model.ts` names the cohort in every card
+subtitle, empty state and (i) help: "model groups with attempts" on a model board, "complete
+run groups" on Standard. The frontier's marking reads the same cohort, each member over its own tasks.
 Each configuration also lists `trial_ids`, every trial the board counts for that run
 group, its errored attempts included. A custom board adds `trial_runs`, the run and job of
 each of those trials, since a trial-set read returns no lineage; a public board has none.
@@ -448,7 +451,10 @@ query key, and under Model groups draws the setup's board with its own lineup
 (`model_lineup`) and no Standard group bar. A setup with no saved group, one whose saved
 tasks are unavailable, no stored board or one the viewer may not read shows Standard with
 a note saying why; Refresh under Model groups reads the settings and the setup's board
-again, so a group saved or a board built since replaces the note.
+again, so a group saved or a board built since replaces the note. On a dataset, the settings
+are read only after the saved opening view answers; until then Metrics shows "Loading stored
+statistics…" and draws no board. Under Model groups the hidden Standard group's loading,
+empty ("No graded attempts in this group yet.") and error lines are not shown.
 
 Both reads assemble the document from its parts. `GET .../analyze/status` (custom
 benchmark or dataset, same parameters and the same read rule) returns the board's and

@@ -153,3 +153,28 @@ it("keeps the setup's board when a later settings read fails", async () => {
   expect(screen.queryByText(/showing Standard groups/)).not.toBeInTheDocument();
   expect(screen.queryByLabelText("Leaderboard group")).not.toBeInTheDocument();
 });
+
+it("waits for a dataset's saved audience before reading or drawing a model board", async () => {
+  window.history.replaceState(null, "", "/?view=analyze&leaderboard_grouping=models");
+  // The opening view never answers here, so the page is still deciding which audience to read.
+  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path) => path.endsWith("/model-groups/default") ? new Promise(() => {})
+    : path.includes("/model-groups/settings") ? settings() : groupsResponse(path));
+  mount("dataset");
+  expect(await screen.findByText("Loading stored statistics…")).toBeInTheDocument();
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(vi.mocked(fetchCustomBenchmarkJson).mock.calls.some(([path]) => String(path).includes("/model-groups/settings"))).toBe(false);
+  expect(screen.queryByText(/this setup's scores last changed/)).not.toBeInTheDocument();
+});
+
+it("shows no Standard group notice above a model board", async () => {
+  window.history.replaceState(null, "", "/?view=analyze");
+  // The preserved Standard group is a new, empty one; the setup's groups have rows of their own.
+  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path) => path.endsWith("/model-groups/default") ? { audience: "custom" }
+    : path.includes("/model-groups/settings") ? settings() : path.endsWith("/groups/summary") ? groupsResponse(path) : { ...groupsResponse(path) as object, items: [], incomplete: [], total: 0 });
+  mount("custom");
+  expect(await screen.findByRole("button", { name: "+ Add run group" })).toBeInTheDocument();
+  await waitFor(() => expect(vi.mocked(fetchCustomBenchmarkJson).mock.calls.some(([path]) => String(path).includes("/leaderboard?"))).toBe(true));
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(screen.getByText(/when this setup's scores last changed/)).toBeInTheDocument();
+  expect(screen.queryByText("No graded attempts in this group yet.")).not.toBeInTheDocument();
+});

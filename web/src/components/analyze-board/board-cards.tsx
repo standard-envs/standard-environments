@@ -4,7 +4,7 @@ import {
   curveLine, curves, frontierScatter, headToHead, judgeCases, judgeDumbbell, lengthBias, linesByTask, logUnit, metricRows, outcomes,
   pairName, rankChart, ranked, REBUILDING, rerun, roundTotals, scopeIds, spread, stacked, taskCorr, taskDifficulty, taskGrid, taskQuality, type Built, type View,
 } from "./board-charts";
-import { DIRECTION, fmt, fp, meta, pIs, signed, whatWhy } from "./board-model";
+import { cohortName, DIRECTION, fmt, fp, meta, pIs, signed, whatWhy } from "./board-model";
 
 /** A card's own settings: rows shown, chosen metric, and the board's pass line. */
 export interface CardState { scope: string; metric: string; tau: string }
@@ -154,7 +154,7 @@ export const CARDS: Card[] = [
     why: ["Stacked count.", "Failures and voids show up as coloured segments next to the scored ones."],
     build: (v, c) => outcomes(v, c.scope) },
   { sector: "reliability", id: "r-fail", scope: true, list: (v) => avail(v, FAIL), title: "Failure signals",
-    sub: (v, k) => `${whatWhy(v.m, k).label}. Recorded for ${v.m.metricField(k)?.n ?? 0} of ${v.m.cohort.length} ${compared(v)}.`,
+    sub: (v, k) => `${whatWhy(v.m, k).label}. Recorded for ${v.m.metricField(k)?.n ?? 0} of ${v.m.cohort.length} ${cohortName(v.m)}.`,
     why: ["Sorted bar with coverage.", "Rare events; the count of run groups that record them is stated."],
     build: (v, c) => ranked(v, metricRows(v, c.metric, c.scope), c.metric) },
 
@@ -256,7 +256,7 @@ export const CARDS: Card[] = [
   { sector: "tasks", id: "k-diff", info: "difficulty", title: "Difficulty against discrimination",
     sub: () => "Rasch difficulty of each task against its discrimination.", why: ["Scatter.", "Good tasks sit in the upper middle; the corners need fixing."], build: (v) => taskDifficulty(v) },
   { sector: "tasks", id: "k-corr", wide: true, info: "task_corr", title: "Task correlation",
-    sub: () => "Correlation of task scores across complete run groups. Pairs at 0.9 or above behave like duplicates.",
+    sub: (v) => `Correlation of task scores across ${cohortName(v.m)}. Pairs at 0.9 or above behave like duplicates.`,
     why: ["Correlation heatmap.", "Duplicate tasks count the same signal twice."], build: (v) => taskCorr(v) },
 ];
 
@@ -299,15 +299,13 @@ function verdict(v: View, o: NonNullable<View["m"]["d"]["stats"]["omnibus"]>) {
   return `${head} ${held.length} of the ${o.holm_family} pairs hold after the Holm adjustment: ${named}${held.length > 3 ? `; and ${held.length - 3} more` : ""}.`;
 }
 
-/** What the statistics compare: a model board's groups with attempts, else the complete run groups. */
-const compared = (v: View) => (v.m.d.group.kind === "model" ? "model groups with attempts" : "complete run groups");
-/** On a model board, the task count the statistics cover: those every compared group ran. */
-const overShared = (v: View) => (v.m.d.group.kind === "model" ? ` Over the ${v.m.sharedTasks} tasks every model group with attempts ran.` : "");
+/** On a model board, the task count the statistics cover: those every compared group has a reward on. */
+const overShared = (v: View) => (v.m.d.group.kind === "model" ? ` Over the ${v.m.sharedTasks} tasks on which every model group with attempts has a reward.` : "");
 
 /** The omnibus tests across the compared run groups, or why they cannot run. */
 function Omnibus({ v }: { v: View }) {
   const o = v.m.d.stats.omnibus;
-  if (!o) return <p className="text-sm text-muted">Needs three or more {compared(v)} on two or more shared tasks.</p>;
+  if (!o) return <p className="text-sm text-muted">Needs three or more {cohortName(v.m)} on two or more shared tasks.</p>;
   return <div className="space-y-3">
     <p className="text-sm">{verdict(v, o)}</p>
     <div className="grid gap-2 sm:grid-cols-2">

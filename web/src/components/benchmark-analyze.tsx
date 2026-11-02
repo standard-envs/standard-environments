@@ -341,6 +341,7 @@ const exportRowId = (c: BoardConfiguration) => (c.name ? `group:${c.key}` : `row
 
 /** Why Metrics shows Standard though Model groups is chosen, or null while the setup's board shows. */
 function modelFallbackReason(settings: { error: Error | null; data?: { groups: unknown[]; unavailable: boolean } }, statusError: Error | null): string | null {
+  /** The note for a setup this page cannot draw, naming why. */
   const unavailable = (why: string) => `Model group statistics are unavailable here (${why}); showing Standard groups.`;
   // A failed refetch keeps the last answer (an access failure purges it), so only no answer falls back.
   if (!settings.data) return settings.error ? unavailable(settings.error.message) : null;
@@ -498,15 +499,16 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
   const modelSettings = useBenchmarkQuery({
     queryKey: modelSettingsKey,
     queryFn: ({ signal }) => fetchModelGroupSettings(ownerKind, source.id, grouping.audience, signal),
-    enabled: modelMetrics,
+    // A dataset's audience comes from its saved opening view, so the setup is not read until that answers.
+    enabled: modelMetrics && !grouping.waiting,
   });
   const shownSetup = modelSettings.data?.groups.length && !modelSettings.data.unavailable ? modelSettings.data : null;
   const settingsId = shownSetup?.settings_id ?? null;
   const modelSource: BoardSource = { kind: ownerKind, id: source.id, settingsId: settingsId ?? "" };
   const modelStatus = useAnalyzeBoardStatus(modelSource, identity.userId ?? "", undefined, undefined, modelMetrics && !!settingsId);
   const modelFallback = !modelMetrics || modelSettings.isPending ? null : modelFallbackReason(modelSettings, modelStatus.error);
-  const modelBoard = modelMetrics && !!settingsId && !modelFallback;
   const modelDeciding = workspace === "metrics" && (grouping.waiting || (modelMetrics && modelSettings.isPending));
+  const modelBoard = modelMetrics && !!settingsId && !modelFallback && !modelDeciding;
   const runList = useQuery({ queryKey: ["analyze-candidates", identity.userId, source, capabilities.isAdmin], queryFn: ({ signal }) => candidates(source, signal, identity.userId, capabilities.isAdmin), enabled: !custom && workspace === "analysis" });
   const groupRows = useMemo(() => group.query.data ? rowCandidates(group.query.data) : undefined, [group.query.data]);
   const list = custom ? { data: groupRows, isPending: group.query.isPending, error: group.query.error, refetch: group.query.refetch } : runList;
@@ -538,6 +540,8 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
   const customBoard = custom && boardWorkspace;
   // The candidate list shows on custom (its group's rows) and on public GE Analyze (its runs).
   const showsList = custom || !boardWorkspace;
+  // The hidden Standard group's loading, empty and error lines describe rows a model board does not show.
+  const standardShown = !modelBoard && !modelDeciding, standardList = showsList && standardShown, listError = standardShown ? list.error : null;
   const asked = params.has("compare") ? requested : (list.data ?? []).slice(0, 1).map((c) => c.id);
   // The board compares whole rows, so a run an older Metrics picker saved counts as its row there,
   // and a longer restored or shared selection keeps its first twenty, as the board's lineup does.
@@ -756,9 +760,9 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
     {modelDeciding ? <p role="status">Loading stored statistics…</p> : null}
     {(custom || boardWorkspace) && !modelBoard && !modelDeciding ? group.settings : null}
     {(custom || boardWorkspace) && !modelBoard && !modelDeciding && group.query.data ? <ComparisonScope data={group.query.data} partitionId={group.partitionId} effectiveGroupId={group.effectiveGroupId} chooseComparison={group.chooseComparison} /> : null}
-    {showsList && list.isPending ? <p>{custom ? "Loading model rows…" : "Loading runs…"}</p> : null}
-    {list.error || launch.error || synthesize.error ? <p role="alert">{list.error?.message ?? launch.error?.message ?? synthesize.error?.message}</p> : null}
-    {showsList && list.data?.length === 0 ? <p>{custom ? "No graded attempts in this group yet." : "No fully completed, graded runs available to compare yet."}</p> : null}
+    {standardList && list.isPending ? <p>{custom ? "Loading model rows…" : "Loading runs…"}</p> : null}
+    {listError || launch.error || synthesize.error ? <p role="alert">{listError?.message ?? launch.error?.message ?? synthesize.error?.message}</p> : null}
+    {standardList && list.data?.length === 0 ? <p>{custom ? "No graded attempts in this group yet." : "No fully completed, graded runs available to compare yet."}</p> : null}
     {unresolvedSelection ? <p role="status">Load the remaining pages to resolve selected rows before updating the Task QA selection.</p> : null}
 
     {custom && !boardWorkspace ? <ModelRowSelector viewing={viewedId} onView={(id) => setViewed({ id, key: comparisonKey })} onLaunched={/** Load the launched history before recomputing row reports. */ async () => { await client.invalidateQueries({ queryKey: ["analyses", identity.userId, "target"] }); void client.invalidateQueries({ queryKey: ["analyze-metrics", identity.userId] }); }} picks={Object.fromEntries(flat.map((c) => [c.id, pickedFor(picked, c.id)]))} onPick={(id, analysisId) => { setViewed({ id, key: comparisonKey }); pick(id, analysisId); }} launchable={new Set((analyzeRows ? flat.filter((c) => c.children !== undefined).map(withOwner) : available).filter((c) => c.launchable).map((c) => c.id))} rows={list.data ?? []} filter={filter} />

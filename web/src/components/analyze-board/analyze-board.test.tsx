@@ -381,12 +381,12 @@ it("names what a model board's statistics compare and the tasks they cover, and 
   serve({ board: { ...stored, group: { ...stored.group, kind: "model" }, configurations: stored.configurations.map((c) => ({ ...c, complete: false, compared: true })) } });
   mount([row(A)]);
   expect(await screen.findByText("Needs three or more model groups with attempts on two or more shared tasks.")).toBeTruthy();
-  expect(screen.getAllByText(new RegExp(`Over the ${shared} tasks every model group with attempts ran\\.`))).toHaveLength(2);
+  expect(screen.getAllByText(new RegExp(`Over the ${shared} tasks on which every model group with attempts has a reward\\.`))).toHaveLength(2);
   cleanup();
   serve();
   mount([row(A)]);
   expect(await screen.findByText("Needs three or more complete run groups on two or more shared tasks.")).toBeTruthy();
-  expect(screen.queryByText(/every model group with attempts ran/)).toBeNull();
+  expect(screen.queryByText(/every model group with attempts has a reward/)).toBeNull();
 });
 
 it("picks a model board's presets from the groups it compares, though none ran every task", async () => {
