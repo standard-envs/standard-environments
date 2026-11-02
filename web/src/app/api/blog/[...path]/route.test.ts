@@ -1,4 +1,5 @@
 // @vitest-environment node
+// Test callbacks take no docstring: the test title says what each does.
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DELETE, GET, POST } from "./route";
 
@@ -38,6 +39,14 @@ it("forwards a public comment post with no credential at all", async () => {
   expect((await POST(request, context("comments"))).status).toBe(200);
   const [url, init] = upstream.mock.calls[0] as unknown as [URL, RequestInit];
   expect(String(url)).toBe("http://127.0.0.1:8001/blog/comments");
+  expect((init.headers as Headers).get("authorization")).toBeNull();
+});
+
+it("forwards the landing's counts read with no credential", async () => {
+  const response = await GET(new Request("https://dev.example/api/blog/site-counts"), context("site-counts"));
+  expect(response.status).toBe(200);
+  const [url, init] = upstream.mock.calls[0] as unknown as [URL, RequestInit];
+  expect(String(url)).toBe("http://127.0.0.1:8001/blog/site-counts");
   expect((init.headers as Headers).get("authorization")).toBeNull();
 });
 
