@@ -1603,7 +1603,7 @@ async def test_the_list_shows_filling_then_running_then_history(
 async def test_the_list_puts_the_newest_added_campaign_first(
     client, session, users, fake_catalogs
 ) -> None:
-    """History lists by when a campaign was added, not by when it finished or ended."""
+    """History puts the newest-added first, though an older campaign finished later."""
     dataset_id, _ = await _bench(client, session, fake_catalogs)
     now = datetime.now(UTC)
     setup = {
