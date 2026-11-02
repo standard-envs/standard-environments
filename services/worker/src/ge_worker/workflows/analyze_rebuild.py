@@ -7,6 +7,7 @@ from datetime import timedelta
 
 from temporalio import workflow
 from temporalio.common import RetryPolicy
+from temporalio.exceptions import ActivityError
 
 #: Passes one execution runs before it continues as new, so its history stays short.
 PASSES_PER_EXECUTION = 100
@@ -40,14 +41,20 @@ class AnalyzeBoardRebuildWorkflow:
         """Rebuild the owner's marked boards until a pass saw no mark and no ask."""
         for _ in range(PASSES_PER_EXECUTION):
             self.asked = False
-            again = await workflow.execute_activity(
-                "analyze_rebuild_pass",
-                request,
-                start_to_close_timeout=timedelta(minutes=30),
-                heartbeat_timeout=timedelta(seconds=request.heartbeat_seconds),
-                retry_policy=RetryPolicy(maximum_attempts=3),
-                result_type=bool,
-            )
+            try:
+                again = await workflow.execute_activity(
+                    "analyze_rebuild_pass",
+                    request,
+                    start_to_close_timeout=timedelta(minutes=30),
+                    heartbeat_timeout=timedelta(seconds=request.heartbeat_seconds),
+                    retry_policy=RetryPolicy(maximum_attempts=3),
+                    result_type=bool,
+                )
+            except ActivityError:
+                # A failed workflow reads no more signals: answer an ask first.
+                if self.asked:
+                    continue
+                raise
             if not (again or self.asked):
                 return
         workflow.continue_as_new(request)
