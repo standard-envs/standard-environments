@@ -105,3 +105,10 @@
   status: pass
   method: "Re-read the 'A failed attempt changes only the failure figures' rule against analyze_stats._selection, _admitted and _failed_attempts and store_model_setup's windows"
   details: "A model group's errors count on every sampled version its saved window admits, not only its own samples' versions"
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/feat/model-groups-stored"
+  at: "2026-11-02T04:56:55Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Model groups settings re-read sentence against the shownAt signal in leaderboard-model-groups.tsx"
+  details: "A refused REST read now counts as a change of the shown page, so a hidden saved task re-reads settings"

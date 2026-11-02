@@ -1,6 +1,7 @@
 """Model setup page grants follow the parent benchmark's and the dataset audience's
 read policies, and a marked page on a screen asks its owner's rebuild."""
 
+import json
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
@@ -15,6 +16,7 @@ from ge_api.db.tables import (
     LeaderboardModelSettings,
 )
 from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
+from ge_api.schemas import BenchmarkLeaderboardPage
 from ge_api.services import analyze_stats
 from ge_api.services.analyze_parts import mark_boards
 from ge_api.services.custom_benchmarks import CustomBenchmarkNotFound, load_owned
@@ -53,11 +55,24 @@ def _settings(**changes):
 async def _stored(session, row):
     """A built stored row for the setup that covers nothing, so only its parent's and
     audience's rules decide who may read it."""
+    owner_id = row.custom_benchmark_id or row.dataset_id
+    # An empty page as `store_model_setup` serializes it, so the fixture is a real row.
+    page = BenchmarkLeaderboardPage(
+        items=[],
+        total=0,
+        limit=50,
+        offset=0,
+        benchmark_id=owner_id,
+        revision=f"sha256:{'0' * 64}",
+        revisions=[],
+        incomplete=[],
+        unresolved_group_ids=[],
+    )
     common = {
         "settings_id": row.id,
         "trial_ids": [],
         "run_group_ids": [],
-        "page": {},
+        "page": json.loads(page.model_dump_json()),
         "page_id": uuid4(),
         "task_ids": [],
         "named_run_group_ids": [],

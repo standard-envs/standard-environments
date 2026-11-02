@@ -114,8 +114,9 @@ export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "cu
   );
   const query = pageReadResult(restQuery, live.page, live.freshAfter, live.updatedAt);
   // Another editor's save reaches the panel as Standard's group bar re-reads its summary: on each change of the shown page.
-  // A first answer for this owner is the page itself arriving, not a change to it (leaderboard-group-bar.tsx).
-  const shownAt = groupChangedAt(live.updatedAt, restQuery.dataUpdatedAt), shownOwner = JSON.stringify(ownerKey);
+  // A first answer for this owner is the page itself arriving, not a change to it (leaderboard-group-bar.tsx);
+  // a refused answer counts, since a hidden saved task reaches the panel as a 409 once Zero drops the row.
+  const shownAt = groupChangedAt(live.updatedAt, Math.max(restQuery.dataUpdatedAt, restQuery.errorUpdatedAt)), shownOwner = JSON.stringify(ownerKey);
   const [shown, setShown] = useState({ owner: "", seen: 0, changedAt: 0 });
   if (shownAt && (shown.owner !== shownOwner || shownAt !== shown.seen)) setShown({ owner: shownOwner, seen: shownAt, changedAt: shown.owner === shownOwner && shown.seen ? shownAt : 0 });
   const changedAt = shown.owner === shownOwner ? shown.changedAt : 0, refetchSettings = settingsQuery.refetch;

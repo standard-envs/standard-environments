@@ -496,6 +496,17 @@ it("reads the saved setup again when the shown page changes after another editor
   expect(await screen.findByRole("button", { name: "Edit Renamed elsewhere" })).toBeInTheDocument();
 });
 
+it("reads the saved setup again when the shown page is refused after a saved task is hidden", /** A refused read is a change too: it is how a lost task reaches the panel when Zero drops the row. */ async () => {
+  modelUrl(); let hidden = false;
+  const { fetch, client } = mount(/** Refuse the page with 409 once a saved task is hidden. */ (url) => url.includes("/settings") ? settings(hidden ? { unavailable: true } : {})
+    : hidden ? new Response(JSON.stringify({ detail: "saved tasks unavailable" }), { status: 409 }) : page());
+  await screen.findAllByText("0.4200");
+  const reads = () => setupReads(fetch).filter(/** Count settings reads, not writes. */ ([url, init]) => String(url).includes("/settings") && init?.method !== "PUT").length;
+  const before = reads(); hidden = true;
+  await act(/** Deliver only the page read, as Zero dropping the row does. */ async () => { await client.invalidateQueries({ queryKey: [...modelGroupKey("custom", "owner", ID, "custom"), "page"] }); });
+  await waitFor(/** Wait for the settings to be read again. */ () => expect(reads()).toBeGreaterThan(before));
+});
+
 it("keeps the editor's original token when live settings update beneath an unsaved draft", /** Submit an open draft with the token it originally read. */ async () => {
   modelUrl(); let version = "v1";
   const { fetch, client } = mount(/** Return settings and evidence for this scenario. */ (url) => url.includes("/settings") ? settings({ version }) : page());
