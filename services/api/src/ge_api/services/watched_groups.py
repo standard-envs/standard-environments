@@ -19,6 +19,7 @@ from ge_api.db.tables import (
     RunGroupAttemptCurrentExecution,
     RunGroupAttemptExecution,
     RunGroupAttemptSlot,
+    Trial,
     WatchedGroup,
 )
 from ge_api.services.analyses import target_spec
@@ -29,7 +30,16 @@ from ge_api.services.analyze_stats import (
     Family,
     family_owners,
 )
-from ge_api.services.custom_benchmarks import CustomBenchmarkNotFound
+from ge_api.services.custom_benchmarks import (
+    CustomBenchmarkConflict,
+    CustomBenchmarkNotFound,
+    load_owned,
+    require_live,
+)
+from ge_api.services.dataset_groups import (
+    DatasetGroupForbidden,
+    watchable_dataset_group,
+)
 from ge_api.services.plugin_runs import (
     PluginRunRefused,
     launch_plugin_run,
@@ -126,8 +136,9 @@ async def finished_watched_owners(
 async def _covered(
     session: AsyncSession, kind: BoardOwner, owner_id: UUID, group_id: UUID
 ) -> tuple[list[UUID], set[UUID]]:
-    """The trials and run groups a saved group's stored boards cover, one per partition;
-    the kind's first table, since the judge pairing is the owner's and not a group's."""
+    """A saved group's trials and run groups, from the kind's first table (the judge
+    pairing is the owner's); a dataset's board stores no runs, so its trials name them.
+    """
     table = kind.tables[0]
     trials: set[UUID] = set()
     runs: set[UUID] = set()
@@ -140,7 +151,37 @@ async def _covered(
     for board_trials, board_runs in rows:
         trials.update(board_trials)
         runs.update(board_runs)
+    if trials and not runs:
+        runs.update(
+            await session.scalars(
+                sa.select(RunGroupAttemptExecution.group_id)
+                .join(Trial, Trial.job_id == RunGroupAttemptExecution.job_id)
+                .where(Trial.trial_id == sa.any_(uuid_array(trials)))
+                .distinct()
+            )
+        )
     return sorted(trials), runs
+
+
+async def _may_watch(
+    session: AsyncSession, group: LeaderboardGroup, principal: Principal
+) -> bool:
+    """What the toggle's route asked, asked again: a share can be revoked since, and an
+    archived benchmark takes no new work."""
+    try:
+        if group.custom_benchmark_id is not None:
+            require_live(
+                await load_owned(
+                    session, principal, group.custom_benchmark_id, edit=True
+                )
+            )
+        elif group.dataset_id is not None:
+            await watchable_dataset_group(
+                session, group.dataset_id, group.group_id, principal
+            )
+    except (CustomBenchmarkNotFound, CustomBenchmarkConflict, DatasetGroupForbidden):
+        return False
+    return True
 
 
 async def _launch_group(
@@ -151,9 +192,9 @@ async def _launch_group(
     kind: BoardOwner,
     owner_id: UUID,
     row_id: UUID,
-) -> bool:
-    """Start the analysis of one watched group's new trials as its watcher, and say so,
-    unless a run is going, no trial is theirs to send or the set already launched."""
+) -> None:
+    """Start the analysis of one watched group's new trials as its watcher, unless they
+    may no longer watch it, a run is going, no trial is theirs or the set launched."""
     watch = await session.get(WatchedGroup, row_id, with_for_update=True)
     group = await session.get(LeaderboardGroup, row_id)
     # A route's sign-in refuses an inactive account; a launch from a worker has none.
@@ -162,17 +203,19 @@ async def _launch_group(
         or group is None
         or not await parties_active(session, watch.watched_by)
     ):
-        return False
+        return
+    principal: Principal = await owner_principal(session, watch.watched_by)
+    if not await _may_watch(session, group, principal):
+        return
     covered, runs = await _covered(session, kind, owner_id, group.group_id)
     if await _runs_running(session, runs):
-        return False
-    principal: Principal = await owner_principal(session, watch.watched_by)
+        return
     fresh = await new_trials(session, principal, covered)
     trials = fresh["launch_trial_ids"]
     joined = ",".join(map(str, trials))
     digest = f"sha256:{hashlib.sha256(joined.encode()).hexdigest()}"
     if not trials or digest == watch.launched_digest:
-        return False
+        return
     spec = target_spec(
         round_id=None,
         group_id=None,
@@ -184,7 +227,6 @@ async def _launch_group(
         session, services, api, spec, principal, ANALYZE_PLUGIN, catalogs=catalogs
     )
     watch.launched_digest = digest
-    return True
 
 
 async def launch_watched_groups(
@@ -194,9 +236,9 @@ async def launch_watched_groups(
     catalogs: ModelCatalogService | None,
     kind_name: str,
     owner_id: UUID,
-) -> bool:
-    """Check each of an owner's watched groups in its own commit after a rebuild pass,
-    and say if one launched; a refusal stores no digest, so the next event retries."""
+) -> None:
+    """Check each of an owner's watched groups in its own commit after a rebuild pass;
+    a refusal stores no digest, so the next event retries."""
     [kind] = [row for row in BOARD_OWNERS if row.kind == kind_name]
     async with sessions() as session:
         watched = list(
@@ -208,15 +250,13 @@ async def launch_watched_groups(
                 .where(getattr(LeaderboardGroup, kind.saved_column) == owner_id)
             )
         )
-    launched = False
     for row_id in watched:
         try:
             async with sessions() as session:
-                started = await _launch_group(
+                await _launch_group(
                     session, services, api, catalogs, kind, owner_id, row_id
                 )
                 await session.commit()
-            launched = launched or started
         except PluginRunRefused as exc:
             logger.warning(
                 "watched group launch refused group=%s code=%s", row_id, exc.code
@@ -224,7 +264,6 @@ async def launch_watched_groups(
         except Exception:
             # No digest stored: the next event retries, and the other groups still run.
             logger.exception("watched group launch failed group=%s", row_id)
-    return launched
 
 
 async def benchmark_group(

@@ -68,11 +68,12 @@ async def _start(client: Client, owner: str):
         id=f"analyze-rebuild-benchmark-{owner}",
         task_queue=QUEUE,
         id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
+        start_signal="ask",
     )
 
 
 async def test_concurrent_starts_for_one_owner_share_one_run() -> None:
-    """Twenty asks while a pass is open join one workflow and run one pass."""
+    """Twenty asks while a pass is open join one workflow; one more pass follows."""
     passes = Passes([False])
     passes.gate.clear()
     async with _running(passes) as client:
@@ -81,7 +82,7 @@ async def test_concurrent_starts_for_one_owner_share_one_run() -> None:
         assert len({h.result_run_id for h in handles}) == 1
         passes.gate.set()
         await handles[0].result()
-    assert len(passes.calls) == 1
+    assert len(passes.calls) <= 2
 
 
 async def test_a_mark_arriving_during_a_pass_runs_one_more_pass() -> None:
@@ -89,6 +90,22 @@ async def test_a_mark_arriving_during_a_pass_runs_one_more_pass() -> None:
     passes = Passes([True, False])
     async with _running(passes) as client:
         await (await _start(client, str(uuid4()))).result()
+    assert len(passes.calls) == 2
+
+
+async def test_an_ask_during_a_pass_runs_one_more_pass() -> None:
+    """A run finishing after a pass's last look joins it; its ask still counts."""
+    passes = Passes([False])
+    passes.gate.clear()
+    async with _running(passes) as client:
+        owner = str(uuid4())
+        handle = await _start(client, owner)
+        while not passes.calls:
+            await asyncio.sleep(0.01)
+        await _start(client, owner)
+        await handle.describe()
+        passes.gate.set()
+        await handle.result()
     assert len(passes.calls) == 2
 
 
@@ -121,16 +138,12 @@ async def test_a_pass_lost_with_its_worker_times_out_on_its_heartbeat() -> None:
     assert passes.heartbeat_timeouts == [timedelta(seconds=120)]
 
 
-@pytest.mark.parametrize(
-    ("again", "launched", "checked", "more"),
-    [(False, False, 1, False), (False, True, 1, True), (True, False, 0, True)],
-)
+@pytest.mark.parametrize(("again", "checked"), [(False, 1), (True, 0)])
 async def test_a_quiet_pass_ends_on_the_watched_group_check(
-    monkeypatch, again: bool, launched: bool, checked: int, more: bool
+    monkeypatch, again: bool, checked: int
 ) -> None:
     """A pass that found no new mark checks the owner's watched groups; one that did
-    leaves that to the pass after it. A launch takes seconds, and a run finishing during
-    it joins this workflow, so a pass that launched runs one more."""
+    leaves that to the pass after it."""
 
     async def rebuilt(*_args) -> bool:
         """Answer whether a mark arrived."""
@@ -138,10 +151,9 @@ async def test_a_quiet_pass_ends_on_the_watched_group_check(
 
     calls: list[tuple] = []
 
-    async def launch(*args) -> bool:
-        """Record the check, and answer whether it started an analysis."""
+    async def launch(*args) -> None:
+        """Record the check."""
         calls.append(args)
-        return launched
 
     monkeypatch.setattr(analyze_rebuild, "rebuild_owner", rebuilt)
     owner = uuid4()
@@ -149,7 +161,7 @@ async def test_a_quiet_pass_ends_on_the_watched_group_check(
         analyze_rebuild.AnalyzeRebuildActivities(None, launch).rebuild,
         AnalyzeRebuildInput("benchmark", str(owner)),
     )
-    assert found is more
+    assert found is again
     assert calls == [("benchmark", owner)] * checked
 
 

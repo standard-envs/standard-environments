@@ -491,15 +491,17 @@ does not. A job in no run group has no run to wait for.
 A rebuild pass with no new mark ends on `launch_watched_groups`, in the worker because it holds the
 services and catalogs a launch needs. For each of the owner's watched groups, in its own commit, it
 takes the trials and runs of the group's stored boards (the judge pairing is the owner's, not a
-group's) and waits if a run is going. Otherwise it reads `new_trials` as the watcher and starts a
+group's) and waits if a run is going. A dataset's board stores no run ids, so its trials name the
+runs to wait for. Otherwise it reads `new_trials` as the watcher and starts a
 `jobs` analysis of the trials they may send, unless their digest matches the last one launched.
 The launch runs as the watcher under `launch_plugin_run`'s rules: the admin's saved pick, the
 launch switch, and only runs the watcher submitted, or any an admin may read. An inactive watcher
-starts nothing. A refusal, or a launch that breaks any other way, is logged and stores no digest, so
-the next event tries again and the owner's other groups are still checked. A pass that launched
-runs one more, because a run finishing during the launch asks of the workflow already
-running. Nothing polls, so a pass only runs when a run finishes, a removal asks for one, or a reader
-opens the board.
+starts nothing, and neither does a watcher who could no longer turn watching on, nor a group on an
+archived benchmark: the watch stays, so a new grant resumes it. A refusal, or a launch that breaks
+any other way, is logged and stores no digest, so the next event tries again and the owner's other
+groups are still checked. An ask while a pass runs is a signal to the running workflow, so a run
+finishing at any point of a pass gets one more. Nothing polls, so a pass only runs when a run
+finishes, a removal asks for one, or a reader opens the board.
 
 Rules on both lanes: watching is off by default. The same set of trials never launches twice, so a
 failed analysis does not start again by itself, and a new trial changes the set. Turning watching
@@ -525,8 +527,8 @@ summary) that sees a mark, once the viewer's read rule has passed, and the Zero 
 pass (`/sync/authorize`) for each marked board it allows, start one rebuild for the board's
 owner (`start_marked`, `request_rebuilds`) and answer at once with what is stored. The start
 is `AnalyzeBoardRebuildWorkflow` on the control queue, id `analyze-rebuild-{kind}-{owner}`
-with `USE_EXISTING`, so any number of asks share one run and a mark set during a pass runs
-one more. The pass heartbeats, so a worker killed mid-pass frees the owner's run on its
+with `USE_EXISTING` and an `ask` signal, so any number of asks share one run and a mark or an
+ask during a pass runs one more. The pass heartbeats, so a worker killed mid-pass frees the owner's run on its
 heartbeat timeout instead of holding every later ask for the 30-minute limit. A start that fails is logged and never fails the read; the mark stays for the
 next ask. The permission pass still writes nothing to Postgres and takes no writer lock; it
 may start that idempotent workflow. A watched group's finished run asks for the same workflow

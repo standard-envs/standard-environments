@@ -23,13 +23,23 @@ class AnalyzeRebuildInput:
 
 @workflow.defn(name="AnalyzeBoardRebuildWorkflow")
 class AnalyzeBoardRebuildWorkflow:
-    """Keyed by owner, so every ask while one runs joins it; a mark set during a pass
-    runs one more, and a board that fails keeps its mark for the next ask."""
+    """Keyed by owner, so every ask while one runs joins it; a mark or an ask during a
+    pass runs one more, and a board that fails keeps its mark for the next ask."""
+
+    def __init__(self) -> None:
+        """No ask has arrived yet."""
+        self.asked = False
+
+    @workflow.signal
+    def ask(self) -> None:
+        """Run one more pass: only this reaches a run closing as a job finishes."""
+        self.asked = True
 
     @workflow.run
     async def run(self, request: AnalyzeRebuildInput) -> None:
-        """Rebuild the owner's marked boards until no mark arrived during a pass."""
+        """Rebuild the owner's marked boards until a pass saw no mark and no ask."""
         for _ in range(PASSES_PER_EXECUTION):
+            self.asked = False
             again = await workflow.execute_activity(
                 "analyze_rebuild_pass",
                 request,
@@ -38,10 +48,7 @@ class AnalyzeBoardRebuildWorkflow:
                 retry_policy=RetryPolicy(maximum_attempts=3),
                 result_type=bool,
             )
-            # Review finding (a mark in a run's last milliseconds joins the closing run
-            # and gets no pass) is an edge case: the mark stays, and the permission pass
-            # of a board on screen asks again within 5 s.
-            if not again:
+            if not (again or self.asked):
                 return
         workflow.continue_as_new(request)
 

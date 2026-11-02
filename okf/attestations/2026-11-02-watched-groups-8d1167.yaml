@@ -152,3 +152,17 @@
   status: pass
   method: "Re-read the Watched groups paragraph against launch_watched_groups after adding its catch for a failed launch."
   details: "A launch that breaks without a refusal is logged, stores no digest, and leaves the owner's other groups checked."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/watched-groups"
+  at: "2026-11-02T03:29:24Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Watched groups and rebuild paragraphs against watched_groups.py, workflows/analyze_rebuild.py and temporal_control.start_analyze_rebuild."
+  details: "An ask is now a signal, a dataset group's trials name its runs, and a launch re-asks what the route asked."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/watched-groups"
+  at: "2026-11-02T03:29:24Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Watched groups and rebuild paragraphs against watched_groups.py, workflows/analyze_rebuild.py and temporal_control.start_analyze_rebuild."
+  details: "An ask is now a signal, a dataset group's trials name its runs, and a launch re-asks what the route asked."

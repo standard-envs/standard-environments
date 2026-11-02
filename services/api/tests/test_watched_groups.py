@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import timedelta
+from types import SimpleNamespace
 from uuid import UUID, uuid4
 
 import pytest
@@ -178,9 +179,9 @@ async def _watched_run(client, session):  # noqa: ANN001, ANN202
     return benchmark, tasks, launch, group
 
 
-async def _launch(api_app, session, kind: str, owner: UUID) -> bool:  # noqa: ANN001
-    """The check a rebuild pass ends with: whether it started an analysis."""
-    return await launch_watched_groups(
+async def _launch(api_app, session, kind: str, owner: UUID) -> None:  # noqa: ANN001
+    """The check a rebuild pass ends with."""
+    await launch_watched_groups(
         worker_sessions(session),
         api_app.state.services,
         get_api_settings(),
@@ -408,12 +409,12 @@ async def test_the_same_trials_never_launch_twice(client, session, users, api_ap
     await _set_up_plugin(client)
     benchmark, _, _, _ = await _watched_run(client, session)
 
-    assert await _launch(api_app, session, "benchmark", benchmark.benchmark_id)
+    await _launch(api_app, session, "benchmark", benchmark.benchmark_id)
     (first,) = await _analyses(session)
     first.status = "failed"
     await session.flush()
 
-    assert not await _launch(api_app, session, "benchmark", benchmark.benchmark_id)
+    await _launch(api_app, session, "benchmark", benchmark.benchmark_id)
     assert len(await _analyses(session)) == 1
 
 
@@ -448,6 +449,59 @@ async def test_a_group_with_a_job_still_running_waits(client, session, users, ap
     assert (await _row(session, group)).launched_digest is None
 
 
+async def test_a_dataset_group_waits_for_a_run_still_going(
+    client, session, users, api_app
+):
+    """A dataset's board stores no run ids, so its trials name the runs to wait for."""
+    await _set_up_plugin(client)
+    dataset, members, _ = await _dataset(session)
+    group = await _group(session, dataset, members, kind="custom", creator=READER)
+    ((_, scored), *_) = await _round(session, members)
+    await drain_score_queue(session)
+    await _watch(client, _dataset_url(dataset, group), READER)
+    benchmark, _ = await _benchmark(session, 1)
+    run = await _run_group(session, benchmark, members)
+    going = await _run(session, members[1], status=RunStatus.RUNNING)
+    for member, job in ((members[0], scored), (members[1], going.job_id)):
+        ids = {"group_id": run.group_id, "task_id": member.task_id, "job_id": job}
+        session.add(RunGroupJob(**ids))
+        await session.flush()
+        await _slot(session, run, member, SimpleNamespace(job_id=job))
+
+    await _launch(api_app, session, "dataset", dataset)
+
+    assert await _analyses(session) == []
+
+
+async def test_a_watcher_who_lost_the_benchmark_starts_nothing(
+    client, session, users, api_app
+):
+    """A launch asks what the toggle asked, so a revoked share ends an editor's."""
+    await _set_up_plugin(client)
+    benchmark, _, _, group = await _watched_run(client, session)
+    session.add(User(user_id="former-editor", role=Role.CONTRIBUTOR, is_active=True))
+    await session.flush()
+    (await _row(session, group)).watched_by = "former-editor"
+    await session.flush()
+    await session.execute(sa.update(JobSubmission).values(submitted_by="former-editor"))
+
+    await _launch(api_app, session, "benchmark", benchmark.benchmark_id)
+
+    assert await _analyses(session) == []
+
+
+async def test_an_archived_benchmark_starts_nothing(client, session, users, api_app):
+    """A benchmark being deleted waits as archived, and takes no new analysis."""
+    await _set_up_plugin(client)
+    benchmark, _, _, _ = await _watched_run(client, session)
+    benchmark.archived_at = FINISHED
+    await session.flush()
+
+    await _launch(api_app, session, "benchmark", benchmark.benchmark_id)
+
+    assert await _analyses(session) == []
+
+
 async def test_a_refusal_is_logged_and_stores_no_digest(
     client, session, users, api_app, caplog
 ):
@@ -471,16 +525,15 @@ async def test_one_groups_failed_launch_leaves_the_others_checked(
     assert (await _watch(client, url, OWNER)).status_code == 200
     checked: list[UUID] = []
 
-    async def flaky(*args) -> bool:  # noqa: ANN002
-        """The first group's launch breaks outright, and the next one starts."""
+    async def flaky(*args) -> None:  # noqa: ANN002
+        """The first group's launch breaks outright, and the next one is reached."""
         checked.append(args[-1])
         if len(checked) == 1:
             raise RuntimeError("temporal unavailable")
-        return True
 
     monkeypatch.setattr(watched_groups, "_launch_group", flaky)
 
-    assert await _launch(api_app, session, "benchmark", benchmark.benchmark_id)
+    await _launch(api_app, session, "benchmark", benchmark.benchmark_id)
     assert len(set(checked)) == 2
     assert "watched group launch failed" in caplog.text
 
