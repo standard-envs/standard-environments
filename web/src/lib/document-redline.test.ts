@@ -42,6 +42,7 @@ it("keeps marks visible when the page's own styles would hide ins or del", () =>
     frozen(`${hiding}<p>The cat sat down</p><p>End</p>`))!;
   const previous = document.replaceChild(document.importNode(parsed(result.html).documentElement, true), document.documentElement);
   try {
+    /** The computed style of the first element matching *selector*. */
     const style = (selector: string) => getComputedStyle(document.querySelector(selector)!);
     expect([style("ins.ge-redline").display, style("del.ge-redline").opacity, style("del.ge-redline").visibility])
       .toEqual(["inline", "1", "visible"]);
@@ -130,6 +131,15 @@ it("places a removed block where it stood when the next text sits directly in a 
   expect(removed.textContent).toBe("Old");
   expect(removed.parentElement!.tagName).toBe("DIV");
   expect(removed.previousElementSibling!.textContent).toBe("Keep");
+  expect(removed.nextSibling!.textContent).toBe("Tail");
+});
+
+it("places a removed block after earlier blocks when the next text is a container's first loose text", () => {
+  const result = markRedline(frozen("<div><p>Intro</p><p>Old</p>Tail</div>"), frozen("<div><p>Intro</p>Tail</div>"))!;
+  const removed = parsed(result.html).querySelector("del.ge-redline-block")!;
+
+  expect(removed.textContent).toBe("Old");
+  expect(removed.previousElementSibling!.textContent).toBe("Intro");
   expect(removed.nextSibling!.textContent).toBe("Tail");
 });
 

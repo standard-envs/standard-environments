@@ -32,6 +32,7 @@ function backtrack(trace: Int32Array[], n: number, m: number): DiffOp[] {
   const ops: DiffOp[] = [];
   let x = n, y = m;
   for (let d = trace.length - 1; d >= 0; d -= 1) {
+    /** The furthest x saved for diagonal *k* before step *d*. */
     const at = (k: number) => trace[d][k + d + 1];
     const k = x - y;
     const previous = k === -d || (k !== d && at(k - 1) < at(k + 1)) ? k + 1 : k - 1;
