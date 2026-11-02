@@ -1,7 +1,7 @@
 # An in-app plugin: the app reads this file (ge_core.run_plugins) and ships `src/`.
 name = "run-analysis"
 title = "Run analysis"
-version = "0.14.0"
+version = "0.15.0"
 description = "Explain why tasks in a run passed or failed: a report per task, per capability group and for the whole run, with a typed failure cause per attempt."
 # Which analysis targets the plugin reads: a leaderboard round, a run group, or chosen jobs.
 targets = ["round", "run_group", "jobs", "comparison"]
@@ -13,7 +13,7 @@ agent_timeout_sec = 21600
 name = "analyze-runs"
 entry = "src/plugin/skills/analyze-runs/SKILL.md"
 include = ["src/scripts", "src/config"]
-editable = ["SKILL.md", "scripts/templates/TASK-BRIEF.md.tmpl", "scripts/templates/GROUP-BRIEF.md.tmpl", "scripts/templates/MASTER-BRIEF.md.tmpl", "scripts/templates/SUGGESTION-RULES.md"]
+editable = ["SKILL.md", "scripts/templates/TASK-BRIEF.md.tmpl", "scripts/templates/GROUP-BRIEF.md.tmpl", "scripts/templates/MASTER-BRIEF.md.tmpl", "scripts/templates/SUGGESTION-RULES.md", "scripts/templates/SUGGESTION-CHECK-BRIEF.md.tmpl"]
 
 [inputs]
 # The folder in the run's HOME where the app stages its recorded responses and each trial's

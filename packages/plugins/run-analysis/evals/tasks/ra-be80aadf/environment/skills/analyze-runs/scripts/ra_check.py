@@ -160,6 +160,41 @@ def check_run_block(
     return problems
 
 
+def check_refusals(answers: Any, rows: list[dict[str, Any]], rules: dict[str, str]) -> dict[str, str]:
+    """Why each of *rows* is held back, by id: a rule the check named and a quote of the row's own
+    words that proves it. Any other row publishes, as every row did before the check existed."""
+    # Review (PR 1375), kept: an answer counts whatever its `built_from` says. The quote must still be
+    # in the words, and refusing on that hash is what let one stale file empty a whole report.
+    listed = answers.get("suggestions") if isinstance(answers, dict) else None
+    entries = [a for a in listed if isinstance(a, dict)] if isinstance(listed, list) else []
+    found = {a["id"]: a for a in entries if isinstance(a.get("id"), str)}
+    refused: dict[str, str] = {}
+    for row in rows:
+        answer = found.get(row["id"], {})
+        rule, quote = answer.get("rule"), answer.get("quote")
+        quote = ra_common.one_line(quote) if isinstance(quote, str) else ""
+        fields = ra_common.one_line(row["change"]), ra_common.one_line(row["expect"])
+        if isinstance(rule, str) and rule in rules and quote and any(quote in field for field in fields):
+            refused[row["id"]] = f"{rule}: {rules[rule]}"
+    return refused
+
+
+def held_words(row: dict[str, Any]) -> str:
+    """A digest of the words a hold was decided on, so it cannot outlive them; it holds no text."""
+    return ra_common.fingerprint(ra_common.one_line(row["change"]), ra_common.one_line(row["expect"]))
+
+
+def kept_refusals(recommendations: Any, rows: list[dict[str, Any]], rules: dict[str, str]) -> dict[str, str]:
+    """The holds of the check that a report's recommendations.json already lists, for *rows*
+    still in the report in the same words; a hold no rule names belongs to another check."""
+    listed = recommendations.get("held_back") if isinstance(recommendations, dict) else None
+    entries = [h for h in listed if isinstance(h, dict)] if isinstance(listed, list) else []
+    holds = {h.get("id"): h for h in entries if isinstance(h.get("id"), str)}
+    same = (holds[row["id"]] for row in rows if holds.get(row["id"], {}).get("words") == held_words(row))
+    reasons = {hold["id"]: hold.get("reason") for hold in same}
+    return {key: why for key, why in reasons.items() if isinstance(why, str) and why.split(": ")[0] in rules}
+
+
 def split_problems(problems: list[str]) -> tuple[list[str], dict[int, list[str]]]:
     """A block's problems split into the block's own and each suggestion's, by its number from 1."""
     own: list[str] = []

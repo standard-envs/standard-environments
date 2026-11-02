@@ -54,7 +54,7 @@ FIXED_MTIME = 946684800
 #: Where the skill runs its fetch and plan on a case's inputs; throwaway, outside the repository.
 PLAN_WORK = Path.home() / ".cache" / "run-analysis-evals" / "plans"
 #: The plan's agent counts and groups a case records; the rest of ra_plan's output is per run.
-PLAN_FIELDS = ("groups", "helpers", "helper_agents", "master_agents", "total_agents")
+PLAN_FIELDS = ("groups", "helpers", "helper_agents", "master_agents", "check_agents", "total_agents")
 
 
 async def _one(model, column, prefix: str):
@@ -138,7 +138,7 @@ def plan_facts(found: Plugin, case: dict, inputs: Path) -> dict:
         if fetched.get("mode") == "comparison":
             # The comparison step is one agent; the skill's plan never runs for it.
             return {"mode": "comparison", "groups": [], "helpers": [], "helper_agents": 0, "master_agents": 0,
-                    "total_agents": 1}  # fmt: skip
+                    "check_agents": 0, "total_agents": 1}  # fmt: skip
         if (inputs / "previous-recommendations.json").is_file():
             _script(skill, "ra_previous.py", "--file", str(inputs / "previous-recommendations.json"), "--out", out)
         planned = _script(skill, "ra_plan.py", "--out", out)

@@ -1,4 +1,5 @@
 {
+ "check_agents": 1,
  "groups": [
   "unclassified"
  ],
@@ -19,6 +20,6 @@
  "master_agents": 1,
  "mode": "groups",
  "plan_inputs": "sha256:cd69c3946192d0780562ef5c589a9937683fd8ab6f9fc3061be0c0f6ca8e696d",
- "plan_producer": "run-analysis@0.14.0",
- "total_agents": 2
+ "plan_producer": "run-analysis@0.15.0",
+ "total_agents": 3
 }
