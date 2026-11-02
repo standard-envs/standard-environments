@@ -1,13 +1,15 @@
-"""The landing's catalog counts, recounted when the catalog changes. The session never
-commits, so each test fires the deferred recount per statement."""
+"""The landing's catalog counts: catalog writes notify, and the API recounts and pushes.
+The session never commits, so each parity test runs the recount itself."""
 
 from __future__ import annotations
 
 import asyncio
+import json
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from uuid import UUID
 
+import httpx
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -21,14 +23,15 @@ from ge_api.services.dataset_filters import (
     matching_members,
 )
 from ge_api.services.dataset_reads import list_publications
+from ge_api.settings import ApiSettings
 from ge_core.models.task import TaskVisibility
 
 pytestmark = pytest.mark.usefixtures("users")
 
 
-async def _immediate(session: AsyncSession) -> None:
-    """Recount at the end of each statement instead of at commit."""
-    await session.execute(sa.text("SET CONSTRAINTS site_counts_recount IMMEDIATE"))
+async def _recount(session: AsyncSession) -> bool:
+    """Run the API's recount; True when it moved a count."""
+    return bool(await session.scalar(sa.text("SELECT refresh_site_counts()")))
 
 
 async def _stored(session: AsyncSession) -> tuple[int, int]:
@@ -54,7 +57,8 @@ async def _visitor_view(session: AsyncSession) -> tuple[int, int]:
 
 
 async def _assert_parity(session: AsyncSession) -> tuple[int, int]:
-    """The stored row equals the library's count for a signed-out visitor."""
+    """After a recount, the row equals the library's count for a signed-out visitor."""
+    await _recount(session)
     stored = await _stored(session)
     assert stored == await _visitor_view(session)
     return stored
@@ -88,7 +92,6 @@ async def _add_member(
 
 async def test_a_new_publication_adds_its_visible_tasks(session: AsyncSession) -> None:
     """A new publication adds one benchmark and its visible tasks."""
-    await _immediate(session)
     benchmarks, tasks = await _assert_parity(session)
     alpha = await _publication(session, name="sc-alpha", seed="sca", task_count=3)
     for ordinal in range(3):
@@ -100,7 +103,6 @@ async def test_a_task_leaving_benchmark_visibility_leaves_the_count(
     session: AsyncSession,
 ) -> None:
     """A member task leaving `benchmark` drops out of the count, and returns with it."""
-    await _immediate(session)
     benchmarks, tasks = await _assert_parity(session)
     beta = await _publication(session, name="sc-beta", seed="scb", task_count=2)
     await _member(session, beta, ordinal=0, seed="scb")
@@ -118,7 +120,6 @@ async def test_a_task_leaving_benchmark_visibility_leaves_the_count(
 
 async def test_a_task_in_two_benchmarks_counts_once(session: AsyncSession) -> None:
     """A task in two current publications is one task."""
-    await _immediate(session)
     benchmarks, tasks = await _assert_parity(session)
     first = await _publication(session, name="sc-first", seed="scf", task_count=1)
     shared = await _member(session, first, ordinal=0, seed="scf")
@@ -129,7 +130,6 @@ async def test_a_task_in_two_benchmarks_counts_once(session: AsyncSession) -> No
 
 async def test_a_newer_version_replaces_the_older_one(session: AsyncSession) -> None:
     """Only the newest publication per name counts, with its own members."""
-    await _immediate(session)
     benchmarks, tasks = await _assert_parity(session)
     old = await _publication(session, name="sc-gamma", seed="scg1", task_count=3)
     for ordinal in range(3):
@@ -149,30 +149,46 @@ async def test_a_newer_version_replaces_the_older_one(session: AsyncSession) -> 
     assert await _assert_parity(session) == (benchmarks + 1, tasks + 1)
 
 
-async def test_the_recount_waits_for_commit(session: AsyncSession) -> None:
-    """Catalog writes leave the row alone until the transaction commits."""
+async def test_catalog_writes_leave_the_row_to_the_api(session: AsyncSession) -> None:
+    """A catalog write no longer recounts in its own transaction."""
     before = await _stored(session)
     delta = await _publication(session, name="sc-delta", seed="scd", task_count=1)
     await _member(session, delta, ordinal=0, seed="scd")
     assert await _stored(session) == before
+    assert await _recount(session) is True
+    assert await _recount(session) is False
 
-    await _immediate(session)
-    assert await _assert_parity(session) == (before[0] + 1, before[1] + 1)
+
+async def test_no_lock_or_pending_table_remains(session: AsyncSession) -> None:
+    """The commit-time recount, its pending table and its advisory lock are gone."""
+    assert (
+        await session.scalar(sa.text("SELECT to_regclass('site_counts_pending')"))
+        is None
+    )
+    bodies = (
+        await session.scalars(
+            sa.text("SELECT prosrc FROM pg_proc WHERE proname LIKE '%site_counts%'")
+        )
+    ).all()
+    assert bodies and not any("advisory" in body for body in bodies)
 
 
-async def test_the_counts_route_is_public(client, session: AsyncSession) -> None:
-    """Anyone reads the stored counts with no credential, and nothing caches them."""
-    await _immediate(session)
-    alpha = await _publication(session, name="sc-route", seed="scr", task_count=1)
-    await _member(session, alpha, ordinal=0, seed="scr")
-    benchmarks, tasks = await _assert_parity(session)
-
-    response = await client.get("/blog/site-counts")
-    assert response.status_code == 200, response.text
-    assert response.headers["cache-control"] == "no-store"
-    body = response.json()
-    assert (body["benchmarks"], body["tasks"]) == (benchmarks, tasks)
-    assert "harnesses" in body and "updated_at" in body
+async def test_a_catalog_commit_notifies_the_api(isolated_engine) -> None:
+    """Committing a write to either catalog table sends one site counts notification."""
+    async with isolated_engine.connect() as listening:
+        raw = (await listening.get_raw_connection()).driver_connection
+        heard: asyncio.Queue[str] = asyncio.Queue()
+        await raw.add_listener(
+            site_counts_service.SITE_COUNTS_CHANNEL,
+            lambda *args: heard.put_nowait(args[2]),
+        )
+        for table in ("canonical_dataset_publications", "canonical_dataset_tasks"):
+            async with isolated_engine.begin() as writer:
+                # A statement trigger fires even when no row matches.
+                await writer.execute(sa.text(f"DELETE FROM {table} WHERE false"))
+            channel = await asyncio.wait_for(heard.get(), timeout=5)
+            assert channel == site_counts_service.SITE_COUNTS_CHANNEL
+        assert heard.empty()
 
 
 def _lending(session: AsyncSession):
@@ -186,49 +202,196 @@ def _lending(session: AsyncSession):
     return lend
 
 
-async def test_api_start_records_the_roster_size(
+class _Kv:
+    """Records each push, or raises when `broken`."""
+
+    def __init__(self, broken: bool = False) -> None:
+        """Start with no pushes."""
+        self.pushed: list[site_counts_service.SiteCountsOut] = []
+        self.broken = broken
+
+    async def put(self, counts: site_counts_service.SiteCountsOut) -> None:
+        """Keep the pushed counts."""
+        if self.broken:
+            raise RuntimeError("cloudflare unavailable")
+        self.pushed.append(counts)
+
+
+async def _settle(publisher: site_counts_service.SiteCountsPublisher) -> None:
+    """Wait for the publisher's running passes to finish."""
+    if publisher._task is not None:
+        await publisher._task
+
+
+async def test_api_start_records_the_roster_and_pushes_once(
     session: AsyncSession, monkeypatch
 ) -> None:
-    """An API start stores the installed roster's size."""
+    """An API start stores the roster's size and pushes the counts once."""
     monkeypatch.setattr(
         site_counts_service, "native_agent_definitions", lambda: ("a", "b", "c")
     )
-    await site_counts_service.record_harness_count(_lending(session))
+    kv = _Kv()
+    publisher = site_counts_service.SiteCountsPublisher(_lending(session), kv)
+    publisher.start()
+    await _settle(publisher)
     assert await session.scalar(sa.select(SiteCounts.harnesses)) == 3
+    assert [counts.harnesses for counts in kv.pushed] == [3]
+
+
+async def test_an_unchanged_recount_pushes_nothing(session: AsyncSession) -> None:
+    """A recount that moves no count writes nothing to KV; one that does, pushes."""
+    kv = _Kv()
+    publisher = site_counts_service.SiteCountsPublisher(_lending(session), kv)
+    await _recount(session)
+    publisher.receive(None, 0, site_counts_service.SITE_COUNTS_CHANNEL, "")
+    await _settle(publisher)
+    assert kv.pushed == []
+
+    alpha = await _publication(session, name="sc-push", seed="scp", task_count=1)
+    await _member(session, alpha, ordinal=0, seed="scp")
+    publisher.receive(None, 0, site_counts_service.SITE_COUNTS_CHANNEL, "")
+    await _settle(publisher)
+    assert [(c.benchmarks, c.tasks) for c in kv.pushed] == [await _stored(session)]
+
+
+async def test_a_burst_of_notifications_runs_one_more_recount(monkeypatch) -> None:
+    """Notifications that arrive during a recount cost exactly one more pass."""
+    release = asyncio.Event()
+    passes: list[bool] = []
+
+    async def blocked_pass(start: bool) -> None:
+        """Stands in for a recount that takes a while."""
+        passes.append(start)
+        await release.wait()
+
+    publisher = site_counts_service.SiteCountsPublisher(None, None)  # type: ignore[arg-type]
+    monkeypatch.setattr(publisher, "_pass", blocked_pass)
+    publisher.receive(None, 0, site_counts_service.SITE_COUNTS_CHANNEL, "")
+    await asyncio.sleep(0)
+    assert passes == [False]
+    # These land while the first pass runs; the one before it started is that pass's.
+    for _ in range(4):
+        publisher.receive(None, 0, site_counts_service.SITE_COUNTS_CHANNEL, "")
+    release.set()
+    await _settle(publisher)
+    assert passes == [False, False]
 
 
 async def test_a_roster_failure_keeps_the_last_count(
     session: AsyncSession, monkeypatch
 ) -> None:
-    """A roster that fails to load leaves the last stored count."""
+    """A roster that fails to load leaves the last stored count and still recounts."""
     monkeypatch.setattr(
         site_counts_service, "native_agent_definitions", lambda: ("a", "b")
     )
-    await site_counts_service.record_harness_count(_lending(session))
+    publisher = site_counts_service.SiteCountsPublisher(_lending(session), _Kv())
+    publisher.start()
+    await _settle(publisher)
 
     def broken() -> tuple[str, ...]:
         """Discovery failing at start."""
         raise RuntimeError("harbor import failed")
 
     monkeypatch.setattr(site_counts_service, "native_agent_definitions", broken)
-    await site_counts_service.record_harness_count(_lending(session))
+    kv = _Kv()
+    publisher = site_counts_service.SiteCountsPublisher(_lending(session), kv)
+    publisher.start()
+    await _settle(publisher)
     assert await session.scalar(sa.select(SiteCounts.harnesses)) == 2
+    assert [counts.harnesses for counts in kv.pushed] == [2]
 
 
-async def test_shutdown_waits_for_the_cancelled_roster_count() -> None:
-    """Shutdown waits for the cancelled count, so its session closes first."""
+async def test_a_failed_push_keeps_the_row(session: AsyncSession, caplog) -> None:
+    """Cloudflare refusing the write is logged; the recounted row stays committed."""
+    alpha = await _publication(session, name="sc-refused", seed="scx", task_count=1)
+    await _member(session, alpha, ordinal=0, seed="scx")
+    publisher = site_counts_service.SiteCountsPublisher(
+        _lending(session), _Kv(broken=True)
+    )
+    publisher.receive(None, 0, site_counts_service.SITE_COUNTS_CHANNEL, "")
+    await _settle(publisher)
+    assert await _recount(session) is False
+    assert "could not refresh the site counts" in caplog.text
+
+
+async def test_shutdown_waits_for_a_running_pass(monkeypatch) -> None:
+    """Shutdown waits for the cancelled pass, so its session closes first."""
     started = asyncio.Event()
     closed: list[bool] = []
 
-    async def holding_a_session() -> None:
-        """Stands in for a count still holding its session at shutdown."""
+    async def holding_a_session(start: bool) -> None:
+        """Stands in for a pass still holding its session at shutdown."""
         started.set()
         try:
             await asyncio.Event().wait()
         finally:
             closed.append(True)
 
-    task = asyncio.create_task(holding_a_session())
+    publisher = site_counts_service.SiteCountsPublisher(None, None)  # type: ignore[arg-type]
+    monkeypatch.setattr(publisher, "_pass", holding_a_session)
+    publisher.start()
     await started.wait()
-    await site_counts_service.cancel_harness_count(task)
-    assert task.done() and closed == [True]
+    await publisher.close()
+    assert publisher._task is not None and publisher._task.done() and closed == [True]
+
+
+# Cloudflare's answer to a real PUT of this key, recorded 2026-11-02
+# (.notes/plans/probes/2026-11-02-landing-counts-push/put-response.json).
+_PUT_OK = {"result": None, "errors": [], "messages": [], "success": True}
+
+
+async def test_the_kv_write_is_the_one_cloudflare_accepts() -> None:
+    """The push is one PUT of the counts' JSON to the namespace's `site-counts` key."""
+    seen: list[httpx.Request] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        """Cloudflare's recorded answer."""
+        seen.append(request)
+        return httpx.Response(200, json=_PUT_OK)
+
+    kv = site_counts_service.LandingKv(
+        "acct", "ns", "kv-test-token", transport=httpx.MockTransport(answer)
+    )
+    counts = site_counts_service.SiteCountsOut(
+        benchmarks=271, tasks=140046, harnesses=57, updated_at="2026-11-02T19:29:17Z"
+    )
+    await kv.put(counts)
+    (request,) = seen
+    assert request.method == "PUT"
+    assert str(request.url) == (
+        "https://api.cloudflare.com/client/v4/accounts/acct"
+        "/storage/kv/namespaces/ns/values/site-counts"
+    )
+    assert request.headers["authorization"] == "Bearer kv-test-token"
+    assert json.loads(request.content)["tasks"] == 140046
+
+
+async def test_a_refused_kv_write_raises() -> None:
+    """A 200 that says `success: false` is a failed push, not a silent one."""
+    refused = {**_PUT_OK, "success": False, "errors": [{"code": 10000}]}
+    kv = site_counts_service.LandingKv(
+        "acct",
+        "ns",
+        "kv-test-token",
+        transport=httpx.MockTransport(lambda _r: httpx.Response(200, json=refused)),
+    )
+    counts = site_counts_service.SiteCountsOut(
+        benchmarks=1, tasks=1, harnesses=None, updated_at="2026-11-02T19:29:17Z"
+    )
+    with pytest.raises(RuntimeError):
+        await kv.put(counts)
+
+
+def test_no_push_without_all_three_settings() -> None:
+    """The push is off until the account, namespace and token are all set."""
+    full = {
+        "landing_kv_account_id": "acct",
+        "landing_kv_namespace_id": "ns",
+        "landing_kv_token": "kv-test-token",
+    }
+    assert site_counts_service.landing_kv(ApiSettings(**full)) is not None
+    for unset in full:
+        settings = ApiSettings(
+            **{**full, unset: "" if unset != "landing_kv_token" else None}
+        )
+        assert site_counts_service.landing_kv(settings) is None

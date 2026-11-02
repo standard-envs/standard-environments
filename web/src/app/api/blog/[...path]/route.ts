@@ -3,7 +3,7 @@ import { authConfiguration } from "@/lib/auth-config";
 
 export const dynamic = "force-dynamic";
 /** The API routes the public site may reach: reviewer, author, public comments and the landing counts. */
-const ROUTES = new Set(["review", "reviews", "comments", "site-counts"]);
+const ROUTES = new Set(["review", "reviews", "comments"]);
 const BEARER = /^Bearer ([A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)$/;
 
 /** Forwards the landing Worker's call to `/blog/<path>` with its token unchanged, or none. */

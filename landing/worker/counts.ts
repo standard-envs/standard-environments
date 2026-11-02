@@ -1,12 +1,13 @@
-// The landing page's catalog counts: read from the app's ledger row on every page request and written
-// into the built page, which ships them hidden and empty so a failed read shows no number at all.
+// The landing page's catalog counts: read from the KV key the API writes after each catalog change, and
+// written into the built page, which ships them hidden and empty until a first value is stored.
 
 export interface CountsEnv {
-  APP_ORIGIN?: string;
   ASSETS: { fetch(request: Request): Promise<Response> };
+  /** The `ge-landing-counts` KV namespace; the API rewrites `site-counts` when a count moves. */
+  COUNTS?: { get(key: string, type: "json"): Promise<unknown> };
 }
 
-/** The counts the page has slots for, as `GET /blog/site-counts` names them. */
+/** The counts the page has slots for, as the API's `site-counts` value names them. */
 const KEYS = ["benchmarks", "tasks", "harnesses"] as const;
 type Counts = Record<(typeof KEYS)[number], number>;
 /** One empty slot, as index.astro renders it: `<strong data-count="tasks"></strong>`. */
@@ -14,16 +15,12 @@ const SLOT = new RegExp(`(<(\\w+)\\b[^>]*\\bdata-count="(${KEYS.join("|")})"[^>]
 /** The strip's `hidden`, removed once every slot has a number. */
 const HIDDEN_STRIP = /(<[^>]*\bdata-counts\b[^>]*?)\s+hidden(?=[\s>])/;
 
-/** The app's counts, or null when the read fails or a count is missing (an API start not done yet). */
-export async function readCounts(env: CountsEnv, api: typeof fetch): Promise<Counts | null> {
-  if (!env.APP_ORIGIN) return null;
+/** The last counts the API stored, or null before its first push or when a count is missing. */
+export async function readCounts(env: CountsEnv): Promise<Counts | null> {
+  if (!env.COUNTS) return null;
   try {
-    const response = await api(new URL("/api/blog/site-counts", env.APP_ORIGIN), { redirect: "manual" });
-    if (!response.ok) {
-      await response.body?.cancel();
-      return null;
-    }
-    const body = (await response.json()) as Record<string, unknown>;
+    const body = (await env.COUNTS.get("site-counts", "json")) as Record<string, unknown> | null;
+    if (!body) return null;
     const counts = Object.fromEntries(KEYS.map(/** Pairs a key with its value from the body. */ (key) => [key, body[key]]));
     return KEYS.every(/** A count is a whole number of things. */ (key) => Number.isInteger(counts[key]) && (counts[key] as number) >= 0)
       ? (counts as Counts) : null;
@@ -40,12 +37,12 @@ export function fillCounts(html: string, counts: Counts): string {
     .replace(HIDDEN_STRIP, "$1");
 }
 
-/** The landing page with live counts, or as built (strip hidden) when the app cannot answer. */
-export async function landingPage(request: Request, env: CountsEnv, api: typeof fetch): Promise<Response> {
+/** The landing page with the stored counts, or as built (strip hidden) before any are stored. */
+export async function landingPage(request: Request, env: CountsEnv): Promise<Response> {
   // No conditional headers: a 304 would let the browser keep yesterday's numbers.
   const asset = await env.ASSETS.fetch(new Request(request.url, { method: request.method }));
   if (!asset.ok || !(asset.headers.get("content-type") ?? "").startsWith("text/html")) return asset;
-  const counts = await readCounts(env, api);
+  const counts = await readCounts(env);
   if (!counts) return asset;
   const headers = new Headers(asset.headers);
   for (const name of ["content-length", "etag", "last-modified"]) headers.delete(name);

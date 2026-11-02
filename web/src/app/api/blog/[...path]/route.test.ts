@@ -42,14 +42,6 @@ it("forwards a public comment post with no credential at all", async () => {
   expect((init.headers as Headers).get("authorization")).toBeNull();
 });
 
-it("forwards the landing's counts read with no credential", async () => {
-  const response = await GET(new Request("https://dev.example/api/blog/site-counts"), context("site-counts"));
-  expect(response.status).toBe(200);
-  const [url, init] = upstream.mock.calls[0] as unknown as [URL, RequestInit];
-  expect(String(url)).toBe("http://127.0.0.1:8001/blog/site-counts");
-  expect((init.headers as Headers).get("authorization")).toBeNull();
-});
-
 it("forwards an author delete with the query string kept", async () => {
   const request = new Request("https://dev.example/api/blog/reviews/reviewers/r1?x=1", {
     method: "DELETE", headers: { Authorization: `Bearer ${TOKEN}` },
@@ -62,6 +54,7 @@ it.each([
   ["a malformed bearer", { Authorization: "Bearer not-a-jwt" }, ["review", "session"], 401],
   ["a non-bearer scheme", { Authorization: `Basic ${TOKEN}` }, ["review", "session"], 401],
   ["another API route", { Authorization: `Bearer ${TOKEN}` }, ["draft-access"], 404],
+  ["the retired counts read", {}, ["site-counts"], 404],
   ["the API root", {}, ["..", "tasks"], 404],
 ])("refuses %s without calling the API", async (_, headers, path, status) => {
   const response = await GET(new Request(`https://dev.example/api/blog/${path.join("/")}`, { headers }), context(...path));

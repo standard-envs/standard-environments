@@ -483,6 +483,7 @@ async def test_lifespan_closes_the_secret_store(monkeypatch, tmp_path) -> None:
 
 async def test_lifespan_listens_for_task_qa_events(monkeypatch) -> None:
     """Unwired streams still work on the shared timer, so only this catches it."""
+    from ge_api.services.site_counts import SITE_COUNTS_CHANNEL, SiteCountsPublisher
     from ge_api.services.task_qa_wakes import TASK_QA_EVENT_CHANNEL, task_qa_wakes
 
     seen: dict[str, Any] = {}
@@ -512,7 +513,11 @@ async def test_lifespan_listens_for_task_qa_events(monkeypatch) -> None:
     async with lifespan(create_app(ApiSettings())):
         pass
 
-    assert seen["channels"] == {TASK_QA_EVENT_CHANNEL: task_qa_wakes.receive}
+    channels = seen["channels"]
+    assert set(channels) == {TASK_QA_EVENT_CHANNEL, SITE_COUNTS_CHANNEL}
+    assert channels[TASK_QA_EVENT_CHANNEL] == task_qa_wakes.receive
+    # The landing's counts recount on catalog notifications through the same connection.
+    assert channels[SITE_COUNTS_CHANNEL].__func__ is SiteCountsPublisher.receive
 
 
 @pytest.mark.parametrize("api_key", [None, "startup-workos-key"])
