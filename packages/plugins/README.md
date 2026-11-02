@@ -1,6 +1,7 @@
 # In-app plugins
 
-Each folder here is one plugin the app ships. A run plugin runs as one Cloud Run job execution
+Each folder here with a `plugin.toml` is one plugin the app ships; `code-review/` has none, because it is
+the pull-request review action and its evals, which the app never loads. A run plugin runs as one Cloud Run job execution
 (`ge_core.adapters.cloud_run_jobs`, started by `services/worker/src/ge_worker/plugin_runs.py`), and a
 conversational one holds chats instead (2026-11-02: `task-qa` and `benchmark-builder` are the
 conversational plugins, `conversational = true` in their `plugin.toml`). The app reads
