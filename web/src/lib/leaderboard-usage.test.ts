@@ -16,6 +16,7 @@ it("labels tokens, completion time and cost with no partial suffix when some att
   const cells = leaderboardRoundUsageCells({ completed_rounds: 1, covered_tasks: 254, task_count: 254 }, usage);
   expect([cells.tokens, cells.duration, cells.cost]).toEqual(["10,000", "1:00:00", "$12.50 estimated"]);
   expect(cells.title).toContain("Input: 248/254 complete attempts");
+  expect(cells.title).toContain("divided by rounds");
   expect(leaderboardCostLabel(usage, usage.cost_usd)).toBe("$12.50 estimated");
 });
 
@@ -26,4 +27,6 @@ it("fills an unfinished row's cells with its figures so far", /** A row with att
     "10,000 · over 252 of 254 tasks", "1:00:00 · over 252 of 254 tasks", "$12.50 estimated · over 252 of 254 tasks",
   ]);
   expect(cells.title).toMatch(/^No complete round: tokens, completion time and cost sum the means of the 252 covered tasks; 2 of 254 tasks have no counted attempt\./);
+  expect(cells.title).not.toContain("divided by rounds");
+  expect(cells.title).toContain("Completion time includes setup and grading; queue time and earlier retries are excluded.");
 });

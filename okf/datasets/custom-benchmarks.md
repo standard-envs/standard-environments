@@ -1287,7 +1287,8 @@ and cost, labelled `over N of T tasks` and shown in the lighter font an unfinish
 (evidence `task_key`), so versions a group combines give one mean. This holds on every lane: Model groups shows it in the
 table cells, and Standard's `In progress · unranked` list on a line under the row
 (`leaderboardCoveredUsageLine`). Its title names how many selected tasks have no
-counted attempt (`task_count - covered_tasks`): a run can finish with one task's attempts
+counted attempt (`task_count - covered_tasks`) and, with no round to divide by, says completion
+time includes setup and grading instead of the per-round sentence: a run can finish with one task's attempts
 excluded, for example ungraded, so no round completes. A row with nothing counted still shows
 `—`, and `Not recorded` stays for usage an attempt did not record. Pages stored before this
 change are marked once at the score worker's start (`mark_roundless_pages`, 9 of 14 Standard

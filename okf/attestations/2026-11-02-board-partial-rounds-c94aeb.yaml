@@ -25,3 +25,10 @@
   status: pass
   method: "Read the saved-comparison usage paragraph and the no-complete-round paragraph against covered_usage and aggregate_usage in leaderboard_usage.py (the row.usage choice on completed_rounds). Did not re-read the rest of the note."
   details: "Review fix (PR 1404, Codex): the usage paragraph no longer says an unfinished row counts its first attempts; a row with a complete round adds nothing for later attempts, a row with none sums each covered task's mean over all its attempts."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/board-partial-rounds"
+  at: "2026-11-02T20:10:24Z"
+  kind: reread
+  status: pass
+  method: "Read the no-complete-round paragraph against leaderboardRoundUsageCells and leaderboardUsageTitle in web/src/lib/leaderboard-usage.ts and its two tests. Did not re-read the rest of the note."
+  details: "Review fix (PR 1404, custom reviewer and Codex): a row with no complete round no longer has a hover saying completion time is divided by rounds."

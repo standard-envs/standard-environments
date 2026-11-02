@@ -83,6 +83,8 @@ export function leaderboardUsageTitle(usage?: LeaderboardUsage | null): string {
     `Cost: ${usage.cost_covered_attempts}/${usage.scored_attempts} attempts with known cost; ${usage.cost_complete_attempts}/${usage.scored_attempts} complete.`,
     usage.retained_metrics?.pricing_basis,
     `Agent execution: ${usage.agent_duration_covered_attempts}/${usage.scored_attempts} attempts. Trial completion: ${usage.completion_duration_covered_attempts}/${usage.scored_attempts}.`,
-    "Completion time per round sums each scored attempt's measured duration, including setup and grading, divided by rounds. Parallel tasks each contribute their duration. Queue time and earlier retries are excluded.",
+    usage.rounds
+      ? "Completion time per round sums each scored attempt's measured duration, including setup and grading, divided by rounds. Parallel tasks each contribute their duration. Queue time and earlier retries are excluded."
+      : "Completion time includes setup and grading; queue time and earlier retries are excluded.",
   ].filter(Boolean).join(" ");
 }
