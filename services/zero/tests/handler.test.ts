@@ -362,15 +362,18 @@ test('issue rows take the endpoint\'s list, and a denied issue selects nothing',
   requireAuthorization(ast, 'issue_id', 'improvement_issue');
 });
 
-test('model-group freshness metadata requires its live settings grant', /** Enforce both granted and denied metadata reads. */ async () => {
-  const response = await handleRequest(request('modelGroupSettings.get', {settingsId: taskId}),
-    'https://api.example.test', authorize([{kind: 'model_group_settings', id: taskId}]));
-  assert.equal(response.status, 200);
-  const ast: QueryAST = (await response.json()).queries[0].ast;
-  assert.equal(ast.table, 'leaderboard_model_settings');
-  requireScalar(ast, 'id', '=', taskId);
-  requireAuthorization(ast, 'id', 'model_group_settings');
-  const denied = await handleRequest(request('modelGroupSettings.get', {settingsId: taskId}),
-    'https://api.example.test', authorize([]));
-  requireScalar((await denied.json()).queries[0].ast, 'id', 'IN', []);
-});
+for (const [query, owner, table] of [['leaderboards.modelPage', 'benchmark', 'analyze_model_stats'], ['leaderboards.datasetModelPage', 'dataset', 'analyze_dataset_model_stats']] as const) {
+  test(`${query} reads its owner kind's stored setup page under the endpoint's page allow list`, /** Allow the named setup's page, and nothing for another. */ async () => {
+    const response = await handleRequest(request(query, {settingsId: taskId}), 'https://api.example.test', async (_url, init) => {
+      assert.deepEqual(JSON.parse(String(init?.body)).pages, [{settingsId: taskId, owner}]);
+      return Response.json({user_id: 'verified-account', allowed: [], pages: [{settingsId: taskId, owner, page_id: pageId}]});
+    });
+    const ast: QueryAST = (await response.json()).queries[0].ast;
+    assert.equal(ast.table, table);
+    requireScalar(ast, 'settings_id', '=', taskId);
+    requireScalar(ast, 'page_id', 'IN', [pageId]);
+    const other = await handleRequest(request(query, {settingsId: taskId}), 'https://api.example.test',
+      async () => Response.json({user_id: 'verified-account', allowed: [], pages: [{settingsId: deniedId, owner, page_id: pageId}]}));
+    requireScalar((await other.json()).queries[0].ast, 'page_id', 'IN', []);
+  });
+}

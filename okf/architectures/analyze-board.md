@@ -54,39 +54,46 @@ report) is separate and unchanged.
 
 ## Model-group leaderboard refresh
 
-The optional Model groups leaderboard stores its own aggregate page on
-`leaderboard_model_settings`; it does not add groups or boards to Standard or Analyze.
-The page follows the owner events Standard already uses: `mark_family_boards` (each
-score-family change the native score triggers project), `mark_member_boards` and
-`mark_dataset_boards` mark the owner's setups through
-`leaderboard_model_refresh.mark_model_group_settings`. No trigger watches sources for
-this feature; its one trigger deletes a personal setup with its creator.
+Each saved model setup is stored on Standard's stored-page path (2026-11-02), one row per
+setup keyed by `settings_id`: a benchmark's in `analyze_model_stats`, a dataset's (public
+or personal) in `analyze_dataset_model_stats` (`analyze_stats.store_model_setup`). The row
+holds the setup's whole Model groups page with `page_orders`, `page_id` and the coverage
+columns Standard's rows carry, and the setup's Analyze board. The board keys each row by
+its model group (`group:<hex>`), so two groups of one model keep two rows. `BOARD_OWNERS`
+lists both tables, so marks, the permission pass and the owner workflow treat them as
+boards, and the stored page flag triggers keep their `scores_updating` and `scores_stale`
+current from the score queue and the board's mark. Deleting the setup, its benchmark or
+its dataset deletes the row, and the row's trigger deletes its parts. The setup's old
+`aggregate_page` and `aggregate_fingerprint` columns are gone.
 
-Marks follow Standard's lazy rule. A score change only marks. A removal, a definition
-save, a dirty REST read or a permission pass asks for the owner workflow, which prepares
-shared pages beside its boards, even when no Standard group exists.
+The owner events Standard uses mark every setup of the owner, personal ones too:
+`mark_family_boards` (each score-family change), `mark_member_boards`, and
+`mark_dataset_boards` (a publish, by definition) call
+`leaderboard_model_refresh.mark_model_group_settings`. A save marks its own setup by
+definition. A mark sets `dirty`, inserts a row holding only the board for a setup not
+built yet, and marks the board. The owner workflow (`rebuild_model_group_settings`)
+rebuilds each marked setup in its own commit and clears only the marks it read before
+the build. A benchmark setup is built as the benchmark's current owner, never the
+account that saved it. A public dataset setup is built from community evidence with no
+account, and a personal one as its creator. A setup with no active owner or creator, or
+whose saved tasks are unavailable, keeps no row. The score worker's start runs
+`backfill_model_setups` once, which marks each setup holding a group but no row (saved
+before rows were stored).
 
-Only shared pages are prepared. A benchmark page is prepared as the benchmark's current
-owner, never the account that saved the setup, and a public page from community evidence
-with no account. A personal dataset setup keeps no page: each read scores live under
-request admission, and a mark only moves its `updated_at` so an open page refetches.
+A REST read serves the stored page when the reader may read everything it covers
+(`leaderboard_model_groups.reads_stored_setup`): on a benchmark by Standard's rule
+(`viewer_may_read_stored_page`), on a dataset every covered trial. Otherwise, or while a
+definition mark is on the board, it scores live. A read that finds no built page marks
+the setup and asks for the rebuild; previews do not.
 
-REST checks a saved page against the reader's own current eligible evidence and visible
-task families before reusing it. PostgreSQL hashes the ordered evidence into one
-64-character SHA-256 digest; Python combines it with the task families and definitions.
-A reader with a different digest scores live, as Standard does for a viewer whose scope
-differs, so a share, privacy or membership change is right on the next read whether or
-not anything marked the page. A reader in the page's own scope (the benchmark owner, or
-anyone on a public page) who finds it stale marks it for rebuild, which covers a change
-no event marked. Reading a dirty shared setup serves the live result and requests the rebuild;
-previews do not.
-
-Zero exposes only the setup id, dirty flag and update/computation times
-to an authorized viewer, so a mounted Model groups view can invalidate its REST page.
-A mark reaches an open tab that way. A share or privacy change marks nothing, so that tab
-updates on its next fetch.
-The metadata contains no model definitions or trial evidence. Without a connected
-replica, one shared reconcile timer refreshes all waiting owners' displayed pages.
+Zero serves the page through `leaderboards.modelPage` (benchmark) or
+`leaderboards.datasetModelPage` (dataset) under Standard's page allow list. The
+permission endpoint grants a `{settingsId, owner}` page by the REST read's rule
+(`allowed_setup_page_ids`). It serves a benchmark setup's board to the benchmark owner
+alone, as Standard's, and a dataset setup's board to every reader when public or to its
+creator when personal. The `modelGroupSettings` metadata query and its shared 30-second
+reconcile timer are gone; while Zero does not show the page, the REST page refetches
+every 30 seconds, as Standard's does.
 
 ## When a board is marked and when it is calculated
 

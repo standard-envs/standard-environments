@@ -6,13 +6,26 @@ const taskId = z.object({taskId: z.uuid()});
 const trialId = z.object({trialId: z.uuid()});
 const taskIds = z.object({taskIds: z.array(z.uuid()).min(1).max(100)});
 const trialIds = z.object({trialIds: z.array(z.uuid()).min(1).max(100)});
-/** The stored page a leaderboard read names: the benchmark, and a group and partition (the first group and its default partition when null). */
+/** The Standard page a leaderboard read names: the benchmark, and a group and partition (the first group and its default partition when null). */
 export const leaderboardPageArgs = z.object({
   benchmarkId: z.uuid(), groupId: z.uuid().nullable().default(null), partitionId: z.string().max(256).nullable().default(null),
 }).strict();
-type PageSelection = {benchmarkId: string; groupId: string | null; partitionId: string | null};
+/** A model setup's page, which `leaderboards.modelPage` or `leaderboards.datasetModelPage` reads by its owner kind's table. */
+export const modelPageArgs = z.object({settingsId: z.uuid()}).strict();
+/** Every stored page the permission endpoint answers: a Standard group's, or a model setup's with the owner kind storing it. */
+export const pageSelection = z.union([leaderboardPageArgs,
+  z.object({settingsId: z.uuid(), owner: z.enum(['benchmark', 'dataset'])}).strict()]);
+/** Each page query and the owner kind its model page belongs to; null for Standard's. */
+export const PAGE_QUERIES: Record<string, 'benchmark' | 'dataset' | null> = {
+  'leaderboards.page': null, 'leaderboards.modelPage': 'benchmark', 'leaderboards.datasetModelPage': 'dataset',
+};
+type StandardSelection = {benchmarkId: string; groupId: string | null; partitionId: string | null};
+type ModelSelection = {settingsId: string; owner: 'benchmark' | 'dataset'};
+type PageSelection = StandardSelection | ModelSelection;
 /** A page selection with its ids lower-cased, the form Zero queries and the permission endpoint compare. */
-export const normalizedPage = (page: PageSelection): PageSelection => ({benchmarkId: page.benchmarkId.toLowerCase(), groupId: page.groupId?.toLowerCase() ?? null, partitionId: page.partitionId});
+export const normalizedPage = (page: PageSelection): PageSelection => 'settingsId' in page
+  ? {settingsId: page.settingsId.toLowerCase(), owner: page.owner}
+  : {benchmarkId: page.benchmarkId.toLowerCase(), groupId: page.groupId?.toLowerCase() ?? null, partitionId: page.partitionId};
 /** The one key that identifies a stored page selection, whatever case its ids were written in. */
 export const pageKey = (page: PageSelection): string => JSON.stringify(Object.values(normalizedPage(page)));
 const analysisPage = z.object({analysisId: z.uuid(), after: z.string().min(1).max(4096).optional()});
@@ -36,10 +49,6 @@ export const queries = defineQueries({
     parts: defineQuery(z.object({boardId: z.uuid()}), ({args, ctx}) => zql.analyzeBoardParts.where('boardId', args.boardId)
       .where('boardId', 'IN', ctx.allowedBoards ?? [args.boardId])),
   },
-  modelGroupSettings: {
-    get: defineQuery(z.object({settingsId: z.uuid()}), /** Restrict freshness metadata to the live settings grants. */ ({args, ctx}) => zql.modelGroupSettings.where('id', args.settingsId)
-      .where('id', 'IN', ctx.allowedModelGroupSettings ?? [args.settingsId]).one()),
-  },
   campaigns: {
     get: defineQuery(z.object({campaignId: z.uuid()}), ({args, ctx}) => zql.campaigns.where('campaignId', args.campaignId)
       .where('campaignId', 'IN', ctx.allowedCampaigns ?? [args.campaignId]).one()),
@@ -56,6 +65,15 @@ export const queries = defineQueries({
   },
   leaderboards: {
     // One stored page, shared by every viewer the endpoint allowed it to; a viewer's order and offset apply in the client.
+    // A benchmark's and a dataset's model setup page, under Standard's allow list; one query each, as each reads its own table.
+    modelPage: defineQuery(modelPageArgs, ({args, ctx}) => {
+      const page = zql.modelLeaderboardPages.where('settingsId', args.settingsId);
+      return (ctx.allowedLeaderboardPages ? page.where('pageId', 'IN', ctx.allowedLeaderboardPages) : page).one();
+    }),
+    datasetModelPage: defineQuery(modelPageArgs, ({args, ctx}) => {
+      const page = zql.datasetModelLeaderboardPages.where('settingsId', args.settingsId);
+      return (ctx.allowedLeaderboardPages ? page.where('pageId', 'IN', ctx.allowedLeaderboardPages) : page).one();
+    }),
     page: defineQuery(leaderboardPageArgs, ({args, ctx}) => {
       const page = zql.leaderboardPages.where('benchmarkId', args.benchmarkId)
         .where(({cmp}) => args.groupId === null ? cmp('groupPosition', 0) : cmp('groupId', args.groupId))

@@ -9,7 +9,7 @@ from typing import Any, cast
 from uuid import UUID
 
 import sqlalchemy as sa
-from sqlalchemy.dialects.postgresql import aggregate_order_by
+from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
@@ -63,8 +63,14 @@ from ge_api.services.leaderboard_scoring import (
     score_samples,
 )
 from ge_api.services.leaderboard_sort import SortKey, order_page, sort_rows
+from ge_api.services.observability import trial_set_readable
 from ge_api.services.run_groups import canonical_run_group_digest
 from ge_api.services.score_state import scores_state
+from ge_api.services.stored_leaderboard import (
+    COVERAGE_COLUMNS,
+    coverage_of,
+    viewer_may_read_stored_page,
+)
 from ge_api.services.visibility import public_task_clause, visible_to
 from ge_core.ports.identity import Principal
 
@@ -78,19 +84,6 @@ class ModelGroupOwner:
     benchmark: CustomBenchmark | None = None
     kind: str = "custom"
     can_edit: bool = True
-
-    def personal(self) -> bool:
-        """Whether this is one creator's dataset setup, which always scores live."""
-        return self.benchmark is None and self.kind == "custom"
-
-    def prepares(self) -> bool:
-        """Whether this reader's evidence scope is the one a shared page is built in."""
-        if self.benchmark is None:
-            return self.kind == "public"
-        return (
-            self.principal is not None
-            and self.principal.user_id == self.benchmark.owner_id
-        )
 
     def holds(self) -> sa.ColumnElement[bool]:
         """The settings row this reader may see."""
@@ -402,8 +395,6 @@ async def write_model_settings(
         session.add(row)
         await session.flush()
     row.definition = definition
-    row.dirty = not context.owner.personal()
-    row.aggregate_page = None
     row.updated_at = datetime.now(UTC)
     existing = {
         group.group_id: group
@@ -429,55 +420,19 @@ async def write_model_settings(
     for removed in existing.values():
         await session.delete(removed)
     await session.flush()
+    from ge_api.services.analyze_parts import DEFINITION
     from ge_api.services.analyze_rebuild import request_rebuilds
+    from ge_api.services.leaderboard_model_refresh import mark_setups, setup_kind
 
-    if not context.owner.personal():
-        request_rebuilds(
-            session,
-            [
-                (
-                    "benchmark" if context.owner.benchmark else "dataset",
-                    context.owner.owner_id,
-                )
-            ],
-        )
+    # A changed definition: the stored page is the old setup's until the rebuild.
+    await mark_setups(session, setup_kind(row), [row.id], DEFINITION)
+    request_rebuilds(session, [(setup_kind(row), context.owner.owner_id)])
     return ModelGroupContext(
         context.owner, context.evidence, context.tasks, row, body.groups
     )
 
 
-async def _fingerprint(session: AsyncSession, context: ModelGroupContext) -> str:
-    """Prove a prepared page has exactly this viewer's current evidence and tasks."""
-    document = sa.cast(sa.func.to_jsonb(context.evidence.table_valued()), sa.Text())
-    row_digest = sa.func.encode(
-        sa.func.sha256(sa.func.convert_to(document, "UTF8")), "hex"
-    )
-    ordered = sa.func.string_agg(
-        row_digest, aggregate_order_by(sa.literal(""), context.evidence.c.trial_id)
-    )
-    evidence_digest = await session.scalar(
-        sa.select(
-            sa.func.encode(
-                sa.func.sha256(
-                    sa.func.convert_to(sa.func.coalesce(ordered, ""), "UTF8")
-                ),
-                "hex",
-            )
-        )
-    )
-    return canonical_run_group_digest(
-        {
-            "definition": _definition(context),
-            "tasks": sorted(
-                (str(task.task_id), task.org, task.name, task.version)
-                for task in context.tasks
-            ),
-            "evidence": evidence_digest,
-        }
-    )
-
-
-async def _prepared_model_page(
+async def _stored_model_page(
     session: AsyncSession,
     context: ModelGroupContext,
     task_keys: Sequence[str],
@@ -486,30 +441,132 @@ async def _prepared_model_page(
     offset: int,
     sort: Sequence[SortKey],
 ) -> LeaderboardModelPage | None:
-    """Reuse a shared page only when it holds this reader's exact evidence; a stale page
-    read in its own scope is marked, which covers a change no event marked."""
-    stored = context.row
-    if stored is None or stored.dirty:
+    """The setup's stored page sorted and cut for this read; None when the live
+    computation must answer (no built page, a changed definition, or a reader who
+    cannot see everything it covers)."""
+    from ge_api.services.analyze_parts import marks_of, serves_stored_page
+    from ge_api.services.analyze_rebuild import start_rebuilds
+    from ge_api.services.leaderboard_model_refresh import SETUP_TABLES, setup_kind
+
+    if context.row is None:
         return None
+    kind = setup_kind(context.row)
+    table, _ = SETUP_TABLES[kind]
+    stored = (
+        await session.execute(
+            sa.select(
+                table.page,
+                table.computed_at,
+                table.board_id,
+                *(getattr(table, c.key) for c in COVERAGE_COLUMNS),
+            ).where(table.settings_id == context.row.id, table.page.is_not(None))
+        )
+    ).first()
+    principal = context.owner.principal
     if (
-        stored.aggregate_page is None
-        or stored.aggregate_fingerprint != await _fingerprint(session, context)
+        stored is None
+        or principal is None
+        or not await reads_stored_setup(
+            session, principal, context.owner.benchmark, stored
+        )
     ):
-        stored.dirty = context.owner.prepares()
         return None
-    prepared = LeaderboardModelPage.model_validate(stored.aggregate_page)
-    prepared.items = cast(
-        list[LeaderboardModelRow],
-        sort_rows(cast(list[BenchmarkLeaderboardRow], prepared.items), sort)[
-            offset : offset + limit
-        ],
+    marks = await marks_of(session, [stored.board_id])
+    if marks:
+        start_rebuilds([(kind, context.owner.owner_id)])
+        if not serves_stored_page(marks[stored.board_id][1]):
+            return None
+    try:
+        page = LeaderboardModelPage.model_validate(stored.page)
+    except ValidationError:
+        # A page stored before a schema change reads live until its next build.
+        return None
+    updating, stale = await scores_state(session, [UUID(key) for key in task_keys])
+    return page.model_copy(
+        update={
+            "items": sort_rows(cast(list[BenchmarkLeaderboardRow], page.items), sort)[
+                offset : offset + limit
+            ],
+            "limit": limit,
+            "offset": offset,
+            "scores_updating": updating or bool(marks),
+            "scores_stale": stale,
+            "computed_at": stored.computed_at,
+        }
     )
-    prepared.limit, prepared.offset = limit, offset
-    prepared.computed_at = stored.computed_at
-    prepared.scores_updating, prepared.scores_stale = await scores_state(
-        session, [UUID(key) for key in task_keys]
+
+
+async def reads_stored_setup(
+    session: AsyncSession,
+    principal: Principal,
+    benchmark: CustomBenchmark | None,
+    stored: Any,
+) -> bool:
+    """Whether this reader may have a setup's stored page: on a benchmark by Standard's
+    rule (exactly its runs and every trial and task), on a dataset every trial."""
+    coverage = coverage_of(stored)
+    if coverage is None:
+        return False
+    if benchmark is not None:
+        return await viewer_may_read_stored_page(
+            session, principal, benchmark, coverage
+        )
+    return await trial_set_readable(
+        session, principal, frozenset(coverage.page_trial_ids or coverage.trial_ids)
     )
-    return prepared
+
+
+async def allowed_setup_page_ids(
+    session: AsyncSession, principal: Principal, settings_id: UUID, owner: str
+) -> list[UUID]:
+    """The id of a model setup's stored page when the viewer may read it by the REST
+    read's rule, else none. Nothing is written."""
+    from ge_api.services.analyze_parts import marks_of, serves_stored_page
+    from ge_api.services.dataset_reads import publication_exists
+    from ge_api.services.leaderboard_model_refresh import SETUP_TABLES, setup_kind
+
+    settings = await session.get(LeaderboardModelSettings, settings_id)
+    if settings is None or setup_kind(settings) != owner:
+        return []
+    benchmark = None
+    if settings.custom_benchmark_id is not None:
+        try:
+            benchmark = await load_owned(
+                session, principal, settings.custom_benchmark_id, edit=False
+            )
+        except CustomBenchmarkNotFound:
+            return []
+        if benchmark.deletion_started_at is not None:
+            return []
+    elif (
+        settings.dataset_id is None
+        or not await publication_exists(session, settings.dataset_id)
+        or settings.kind != "public"
+        and settings.created_by != principal.user_id
+    ):
+        return []
+    table, _ = SETUP_TABLES[owner]
+    stored = (
+        await session.execute(
+            sa.select(
+                table.page_id,
+                table.board_id,
+                *(getattr(table, c.key) for c in COVERAGE_COLUMNS),
+            ).where(
+                table.settings_id == settings_id,
+                table.page.is_not(None),
+                table.page_id.is_not(None),
+            )
+        )
+    ).first()
+    if stored is None or not await reads_stored_setup(
+        session, principal, benchmark, stored
+    ):
+        return []
+    marks = await marks_of(session, [stored.board_id])
+    if any(not serves_stored_page(why) for _, why in marks.values()):
+        return []
+    return [stored.page_id]
 
 
 def _model_rows(
@@ -592,23 +649,31 @@ async def model_group_page(
     families = _families(context, definition)
     task_keys = list(families.values())
     if body is None and use_prepared:
-        prepared = await _prepared_model_page(
+        stored = await _stored_model_page(
             session, context, task_keys, limit=limit, offset=offset, sort=sort
         )
-        if prepared is not None:
-            return prepared
-        if context.row is not None and context.row.dirty:
+        if stored is not None:
+            return stored
+        if context.row is not None and context.groups:
             from ge_api.services.analyze_rebuild import request_rebuilds
-
-            request_rebuilds(
-                session,
-                [
-                    (
-                        "benchmark" if context.owner.benchmark else "dataset",
-                        context.owner.owner_id,
-                    )
-                ],
+            from ge_api.services.leaderboard_model_refresh import (
+                SETUP_TABLES,
+                mark_setups,
+                setup_kind,
             )
+
+            kind = setup_kind(context.row)
+            table, _ = SETUP_TABLES[kind]
+            # A cold read marks a setup with no stored page, as Standard's read does.
+            built = await session.scalar(
+                sa.select(table.page.is_not(None)).where(
+                    table.settings_id == context.row.id
+                )
+            )
+            if not built and not context.row.dirty:
+                await mark_setups(session, kind, [context.row.id])
+            if context.row.dirty or not built:
+                request_rebuilds(session, [(kind, context.owner.owner_id)])
     evidence = context.evidence
     family_rows = sa.select(selected_family_rows(families)).cte("model_group_families")
     task_ids = [UUID(key) for key in task_keys]
@@ -696,10 +761,14 @@ async def model_group_page(
 async def refresh_model_group_settings(
     session: AsyncSession, settings_row: LeaderboardModelSettings
 ) -> None:
-    """Prepare a shared page: a dataset's community output, or a benchmark's as its
-    current owner, whoever saved the setup and whatever became of their access."""
+    """Store a setup's page and board: a benchmark's as its current owner, a public
+    dataset setup's over the community output, a personal one's as its creator; a setup
+    with no viewer or no available revision keeps no row."""
+    from ge_api.services.analyze_stats import store_model_setup
+
     principal: Principal | None = None
     benchmark = None
+    available = True
     if settings_row.custom_benchmark_id is not None:
         benchmark = await session.get(CustomBenchmark, settings_row.custom_benchmark_id)
         assert benchmark is not None
@@ -713,23 +782,32 @@ async def refresh_model_group_settings(
                 session, principal, settings_row.custom_benchmark_id, edit=False
             )
         except CustomBenchmarkNotFound:
-            settings_row.aggregate_page = None
-            settings_row.aggregate_fingerprint = None
-            settings_row.dirty = False
-            return
-    owner_id = settings_row.custom_benchmark_id or settings_row.dataset_id
-    assert owner_id is not None
-    owner = ModelGroupOwner(owner_id, principal, benchmark, settings_row.kind)
-    context = await model_group_context(session, owner)
-    try:
-        page = await model_group_page(
-            session, context, limit=max(1, len(context.groups)), use_prepared=False
+            available = False
+    elif settings_row.kind == "custom":
+        principal = await DatabasePrincipalRepository.read_principal(
+            session, settings_row.created_by or ""
         )
-    except BenchmarkRevisionNotFound:
-        settings_row.aggregate_page = None
-        settings_row.aggregate_fingerprint = None
-    else:
-        settings_row.aggregate_page = page.model_dump(mode="json")
-        settings_row.aggregate_fingerprint = await _fingerprint(session, context)
+        available = principal is not None
+    page = None
+    compared: list[UUID] = []
+    if available:
+        owner_id = settings_row.custom_benchmark_id or settings_row.dataset_id
+        assert owner_id is not None
+        owner = ModelGroupOwner(owner_id, principal, benchmark, settings_row.kind)
+        context = await model_group_context(session, owner)
+        if context.groups:
+            try:
+                # `_families` raises, as the page does, for an unavailable saved task.
+                families = _families(context, _definition(context))
+                compared = [UUID(key) for key in families.values()]
+                page = await model_group_page(
+                    session,
+                    context,
+                    limit=max(1, len(context.groups)),
+                    use_prepared=False,
+                )
+            except BenchmarkRevisionNotFound:
+                page = None
+    await store_model_setup(session, settings_row, principal, page, compared)
     settings_row.computed_at = datetime.now(UTC)
     settings_row.dirty = False

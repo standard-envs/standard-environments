@@ -26,6 +26,7 @@ from ge_api.services import analyze_rebuild
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.sync_reads import issue_token
 from ge_api.settings import ApiSettings
+from ge_api.testing import setup_page, stored_setup
 from ge_core.models.trial import RewardStatus
 from ge_core.ports.identity import Role
 
@@ -114,16 +115,19 @@ async def test_nonpreparer_evidence_signals_shared_metadata_without_leaking_scor
         benchmark, settings, control, trial = await _seed(seed, change)
         await seed.commit()
     await analyze_rebuild.rebuild_all_marked(factory)
+
+    async def kept(session, setup):
+        """The setup's rebuild signal and its stored row's page, build time and id."""
+        row = await stored_setup(session, setup)
+        return setup.updated_at, row.page, row.computed_at, row.page_id
+
     async with factory() as before:
         prepared = await before.get(LeaderboardModelSettings, settings.id)
         untouched = await before.get(LeaderboardModelSettings, control.id)
-        assert prepared.aggregate_page["items"][0]["mean_score"] == pytest.approx(0.2)
+        page = await setup_page(before, prepared)
+        assert page["items"][0]["mean_score"] == pytest.approx(0.2)
         previous = prepared.updated_at
-        snapshot = (
-            untouched.updated_at,
-            untouched.aggregate_page,
-            untouched.aggregate_fingerprint,
-        )
+        snapshot = await kept(before, untouched)
     async with factory() as writer:
         if change == "regrade":
             await writer.execute(
@@ -146,16 +150,13 @@ async def test_nonpreparer_evidence_signals_shared_metadata_without_leaking_scor
         untouched = await check.get(LeaderboardModelSettings, control.id)
         assert prepared.dirty and prepared.updated_at > previous
         assert not untouched.dirty
-        assert (
-            untouched.updated_at,
-            untouched.aggregate_page,
-            untouched.aggregate_fingerprint,
-        ) == snapshot
+        assert await kept(check, untouched) == snapshot
     await analyze_rebuild.rebuild_all_marked(factory)
     async with factory() as check:
         prepared = await check.get(LeaderboardModelSettings, settings.id)
         assert not prepared.dirty
-        assert prepared.aggregate_page["items"][0]["mean_score"] == pytest.approx(0.2)
+        page = await setup_page(check, prepared)
+        assert page["items"][0]["mean_score"] == pytest.approx(0.2)
     app = _app(factory)
     transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
@@ -174,29 +175,33 @@ async def test_nonpreparer_evidence_signals_shared_metadata_without_leaking_scor
 async def test_unshared_operator_revocation_reauthorizes_existing_sync_token(
     isolated_engine, change
 ):
-    """A token retains no operator role or revoked model metadata grants."""
+    """A token retains no operator role or revoked model page grant."""
     factory = async_sessionmaker(
         isolated_engine, expire_on_commit=False, autoflush=False
     )
     async with factory() as seed:
-        benchmark, settings, control, _ = await _seed(seed, "score")
+        _, _, control, _ = await _seed(seed, "score")
         await seed.commit()
     await analyze_rebuild.rebuild_all_marked(factory)
+    async with factory() as read:
+        stored = await stored_setup(read, control)
     app = _app(factory)
     identity = app.state.services.identity
     principal = await identity.principal_for(OPERATOR)
     token = issue_token(principal, app.state.api_settings)["token"]
     headers = {"authorization": f"Bearer {token}"}
-    request = {"resources": [{"kind": "model_group_settings", "id": str(settings.id)}]}
+    # The control benchmark holds no run, so only the role decides an unshared reader.
+    selection = {"settingsId": str(control.id), "owner": "benchmark"}
+    request = {"pages": [selection]}
     transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
         url = (
-            f"/custom-benchmarks/{benchmark.benchmark_id}"
+            f"/custom-benchmarks/{control.custom_benchmark_id}"
             "/leaderboard/model-groups/settings"
         )
         before = await client.post("/sync/authorize", headers=headers, json=request)
         assert before.status_code == 200, before.text
-        assert before.json()["allowed"] == request["resources"]
+        assert before.json()["pages"] == [{**selection, "page_id": str(stored.page_id)}]
         before_rest = await client.get(url, headers={"X-Dev-User": OPERATOR})
         assert before_rest.status_code == 200, before_rest.text
         async with factory() as writer:
@@ -209,7 +214,7 @@ async def test_unshared_operator_revocation_reauthorizes_existing_sync_token(
         after = await client.post("/sync/authorize", headers=headers, json=request)
         assert after.status_code == (200 if change == "role" else 401), after.text
         if change == "role":
-            assert after.json()["allowed"] == []
+            assert after.json()["pages"] == []
         after_rest = await client.get(url, headers={"X-Dev-User": OPERATOR})
         assert after_rest.status_code == (404 if change == "role" else 401), (
             after_rest.text

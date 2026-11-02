@@ -3102,7 +3102,7 @@ async def test_category_b_tables_have_no_jsonb(session) -> None:
             )
         )
     )
-    # Derived transcript, metric and record documents are read whole, never queried into.
+    # Derived transcript, metric and record documents are read whole, not queried into.
 
     # Studio options are a validated upstream request, stored and replayed whole;
     # SQL never queries its fields. Observed facts remain typed columns.
@@ -3110,11 +3110,15 @@ async def test_category_b_tables_have_no_jsonb(session) -> None:
         # Derived Analyze board parts are read whole; SQL reads the relational board
         # id and part name beside them, never the JSON.
         ("analyze_board_parts", "value"),
-        # The stored leaderboard page, its sort orders and its groups-summary entry
-        # are read whole; SQL reads the relational ids and flags beside them.
+        # Stored leaderboard pages (Standard's and each model setup's), their sort
+        # orders and the groups-summary entry are read whole, beside relational ids.
+        ("analyze_dataset_model_stats", "page"),
+        ("analyze_dataset_model_stats", "page_orders"),
         ("analyze_group_stats", "group_summary"),
         ("analyze_group_stats", "page"),
         ("analyze_group_stats", "page_orders"),
+        ("analyze_model_stats", "page"),
+        ("analyze_model_stats", "page_orders"),
         # Immutable full-membership document, captured and hashed whole;
         # selected slots remain relational and SQL never queries this JSON.
         ("benchmark_membership_snapshots", "members"),
@@ -3131,10 +3135,8 @@ async def test_category_b_tables_have_no_jsonb(session) -> None:
         # A saved group's validated definition is replaced whole by its owner's save;
         # SQL reads the relational owner, kind and position, never this JSON.
         ("leaderboard_groups", "definition"),
-        # Model-group definitions and cached pages are read whole; SQL never queries
-        # into them.
+        # Model-group definitions are read whole; SQL never queries into them.
         ("leaderboard_model_groups", "definition"),
-        ("leaderboard_model_settings", "aggregate_page"),
         ("leaderboard_model_settings", "definition"),
         ("plugin_settings", "agent_options"),
         ("repo_import_tasks", "review_snapshot"),

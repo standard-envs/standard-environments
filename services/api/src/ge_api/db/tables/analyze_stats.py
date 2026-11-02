@@ -111,9 +111,54 @@ class AnalyzeDatasetJudgeStats(StoredBoard, Base):
     )
 
 
+class StoredModelPage(StoredBoard):
+    """A saved model setup's stored row: its Model groups page and the board over its
+    groups, with the coverage a viewer must have to read the page."""
+
+    settings_id: Mapped[UUID] = mapped_column(
+        sa.ForeignKey("leaderboard_model_settings.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    #: The setup's whole Model groups page, usage summed; None until its first build.
+    page: Mapped[dict[str, Any] | None] = mapped_column(JSONB, deferred=True)
+    #: The tasks the page compares: who may read it, and their score state.
+    task_ids: Mapped[list[UUID] | None] = mapped_column(ARRAY(sa.Uuid))
+    #: The runs the page names: a viewer gets it only when they see all of them.
+    named_run_group_ids: Mapped[list[UUID] | None] = mapped_column(ARRAY(sa.Uuid))
+    #: Every trial the page's evidence carries, counted or not.
+    page_trial_ids: Mapped[list[UUID] | None] = mapped_column(ARRAY(sa.Uuid))
+    #: Derived from what the page covers, as `AnalyzeGroupStats.page_id` is.
+    page_id: Mapped[UUID | None] = mapped_column(sa.Uuid, index=True)
+    #: `"<column>:asc|desc"` to the page's row indexes in that order.
+    page_orders: Mapped[dict[str, list[int]] | None] = mapped_column(
+        JSONB, deferred=True
+    )
+    scores_updating: Mapped[bool] = mapped_column(sa.Boolean, server_default=sa.false())
+    scores_stale: Mapped[bool] = mapped_column(sa.Boolean, server_default=sa.false())
+
+
+class AnalyzeModelStats(StoredModelPage, Base):
+    """A custom benchmark's model setup, as its benchmark owner sees the groups."""
+
+    __tablename__ = "analyze_model_stats"
+    benchmark_id: Mapped[UUID] = mapped_column(
+        sa.ForeignKey("custom_benchmarks.benchmark_id", ondelete="CASCADE"), index=True
+    )
+
+
+class AnalyzeDatasetModelStats(StoredModelPage, Base):
+    """A public dataset's model setup, shared or personal, as its preparer sees it."""
+
+    __tablename__ = "analyze_dataset_model_stats"
+    dataset_id: Mapped[UUID] = mapped_column(
+        sa.ForeignKey("canonical_dataset_publications.dataset_id", ondelete="CASCADE"),
+        index=True,
+    )
+
+
 class AnalyzeBoardPart(Base):
     """One part of a stored board's document (`services/analyze_parts.py`); a board
-    row's delete trigger removes its parts, as `board_id` names a row in four tables."""
+    row's delete trigger removes its parts, as `board_id` names a row in six tables."""
 
     __tablename__ = "analyze_board_parts"
     board_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)

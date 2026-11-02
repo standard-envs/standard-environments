@@ -178,6 +178,7 @@ async def test_largest_legal_version_bound_previews_saves_and_scores(
     assert await _settings(client, url, user, **params) == saved.json()
     page = await client.get(url, headers=as_user(user), params=params)
     assert page.status_code == 200, page.text
-    assert (page.json()["computed_at"] is None) == (audience == "custom")
+    # Every audience's saved setup is stored, personal ones too.
+    assert page.json()["computed_at"] is not None
     assert preview.json()["computed_at"] is None
     assert {**page.json(), "computed_at": None} == preview.json()

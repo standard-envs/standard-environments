@@ -10,6 +10,8 @@ from test_custom_benchmark_rounds_api import OWNER, _benchmark, _group
 from test_leaderboard_model_consistency import _save
 
 from ge_api.db.tables import (
+    AnalyzeDatasetModelStats,
+    AnalyzeModelStats,
     CanonicalDatasetPublication,
     CustomBenchmark,
     LeaderboardModelGroup,
@@ -20,8 +22,8 @@ from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
 from ge_api.services import leaderboard_model_groups as groups
 from ge_api.services import leaderboard_model_refresh
 from ge_api.services.identity import DatabasePrincipalRepository
-from ge_api.services.sync_reads import SyncResource, readable_resources
-from ge_api.testing import drain_score_queue
+from ge_api.services.sync_reads import ModelPageSelection, readable_pages
+from ge_api.testing import drain_score_queue, setup_page, stored_setup
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal, Role
 
@@ -75,9 +77,21 @@ async def _setup(session, audience, *, evidence=False):
     await drain_score_queue(session)
     assert context.row is not None
     await session.refresh(context.row)
-    if audience != "custom":
-        assert context.row.aggregate_page is not None
+    # A personal setup is built as its creator, as shared ones are.
+    assert await setup_page(session, context.row) is not None
     return actor, context
+
+
+async def _stored_rows(session, settings_id):
+    """How many stored rows (page and board) the setup keeps, in either table."""
+    return sum(
+        [
+            await session.scalar(
+                sa.select(sa.func.count()).where(table.settings_id == settings_id)
+            )
+            for table in (AnalyzeModelStats, AnalyzeDatasetModelStats)
+        ]
+    )
 
 
 async def _stored_groups(session, settings_id):
@@ -102,8 +116,7 @@ async def test_account_delete_preserves_shared_setup_and_cleans_personal_setup(
 ):
     """Actual user deletion leaves shared pages valid; none used the saver's access."""
     actor, context = await _setup(session, audience, evidence=True)
-    if audience == "custom":
-        assert not context.row.dirty and context.row.aggregate_page is None
+    assert not context.row.dirty
     row = context.row
     saved_id, definition = row.id, row.definition
     stored = await _stored_groups(session, saved_id)
@@ -123,18 +136,20 @@ async def test_account_delete_preserves_shared_setup_and_cleans_personal_setup(
     if audience == "custom":
         assert surviving is None
         assert await _stored_groups(session, saved_id) == []
+        assert await _stored_rows(session, saved_id) == 0
         return
     assert surviving is not None
     assert surviving.created_by is None
     assert surviving.definition == definition
     assert await _stored_groups(session, saved_id) == stored
     assert not surviving.dirty and surviving.updated_at == before
-    assert surviving.aggregate_page is not None
-    assert [item["model_group_name"] for item in surviving.aggregate_page["items"]] == [
+    page = await setup_page(session, surviving)
+    assert page is not None
+    assert [item["model_group_name"] for item in page["items"]] == [
         "First model",
         "Second model",
     ]
-    assert surviving.aggregate_page["items"][0]["mean_score"] == pytest.approx(
+    assert page["items"][0]["mean_score"] == pytest.approx(
         0.6 if audience == "benchmark" else 0.7
     )
     reader = groups.ModelGroupOwner(
@@ -145,8 +160,14 @@ async def test_account_delete_preserves_shared_setup_and_cleans_personal_setup(
     )
     current = await groups.model_group_context(session, reader)
     assert (await groups.read_model_settings(session, current)).groups == context.groups
-    resource = SyncResource(kind="model_group_settings", id=saved_id)
-    assert await readable_resources(session, reader.principal, [resource]) == [resource]
+    stored_row = await stored_setup(session, surviving)
+    selection = ModelPageSelection(
+        settings_id=saved_id,
+        owner="benchmark" if audience == "benchmark" else "dataset",
+    )
+    assert await readable_pages(session, reader.principal, [selection]) == [
+        {**selection.key(), "page_id": str(stored_row.page_id)}
+    ]
 
     async def forbidden(*args, **kwargs):
         """Require a prepared read after the surviving shared setup rebuilds."""
@@ -168,7 +189,9 @@ async def test_parent_delete_cascades_settings_and_all_groups(session, users, au
     else:
         parent = CanonicalDatasetPublication
         key = CanonicalDatasetPublication.dataset_id
+    assert await _stored_rows(session, settings_id) == 1
     await session.execute(sa.delete(parent).where(key == context.owner.owner_id))
+    assert await _stored_rows(session, settings_id) == 0
     assert (
         await session.scalar(
             sa.select(LeaderboardModelSettings.id).where(
@@ -192,11 +215,12 @@ async def test_public_refresh_does_not_resolve_a_preparer_principal(
 
     monkeypatch.setattr(DatabasePrincipalRepository, "read_principal", forbidden)
     await groups.refresh_model_group_settings(session, context.row)
-    assert context.row.aggregate_page["items"][0]["mean_score"] == pytest.approx(0.7)
+    page = await setup_page(session, context.row)
+    assert page["items"][0]["mean_score"] == pytest.approx(0.7)
 
 
 async def test_inactive_owner_fails_closed_and_keeps_the_saved_rules(session, users):
-    """With no active owner to prepare as, the page clears and the rules survive."""
+    """With no active owner to prepare as, the stored row goes and the rules survive."""
     _, context = await _setup(session, "benchmark", evidence=True)
     stored = await _stored_groups(session, context.row.id)
     await session.execute(
@@ -207,7 +231,8 @@ async def test_inactive_owner_fails_closed_and_keeps_the_saved_rules(session, us
     )
     await drain_score_queue(session)
     await session.refresh(context.row)
-    assert not context.row.dirty and context.row.aggregate_page is None
+    assert not context.row.dirty
+    assert await stored_setup(session, context.row) is None
     assert await _stored_groups(session, context.row.id) == stored
 
 
@@ -251,5 +276,8 @@ async def test_reader_demotion_changes_that_readers_next_read(session, users):
     )
     assert private_tasks[0].task_id not in await choices(Role.CONTRIBUTOR)
     principal = Principal(user_id=reader.user_id, role=Role.CONTRIBUTOR)
-    resource = SyncResource(kind="model_group_settings", id=context.row.id)
-    assert await readable_resources(session, principal, [resource]) == [resource]
+    stored_row = await stored_setup(session, context.row)
+    selection = ModelPageSelection(settings_id=context.row.id, owner="benchmark")
+    assert await readable_pages(session, principal, [selection]) == [
+        {**selection.key(), "page_id": str(stored_row.page_id)}
+    ]

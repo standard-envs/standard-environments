@@ -1,6 +1,5 @@
 """Independent model groups preserve eligible pooling, permissions and identities."""
 
-from copy import deepcopy
 from datetime import timedelta
 from uuid import uuid4
 
@@ -22,9 +21,7 @@ from test_leaderboard_groups import _settings as _group_settings
 
 from ge_api.db.tables import LeaderboardModelSettings
 from ge_api.leaderboard_model_schemas import LeaderboardModelSettingsWrite
-from ge_api.services.analyze_stats import mark_untimed_pages
-from ge_api.services.leaderboard_model_groups import refresh_model_group_settings
-from ge_api.testing import as_user, worker_sessions
+from ge_api.testing import as_user, build_setup, setup_page
 
 
 def _url(benchmark):
@@ -243,8 +240,8 @@ async def test_retry_and_regrade_keep_one_root_sample(client, session, users, re
 async def test_prepared_page_reuses_scorer_and_checks_current_scope(
     client, session, users, monkeypatch
 ):
-    """Matching authorized evidence reuses prepared scoring with current permissions."""
-    import sqlalchemy as sa
+    """A reader who sees all a stored page covers reads it without scoring, under the
+    benchmark's current permissions."""
 
     from ge_api.services import leaderboard_model_groups
 
@@ -260,14 +257,11 @@ async def test_prepared_page_reuses_scorer_and_checks_current_scope(
             LeaderboardModelSettings.custom_benchmark_id == benchmark.benchmark_id
         )
     )
-    await refresh_model_group_settings(session, stored)
-    await session.flush()
-    assert (
-        stored.aggregate_page is not None and stored.aggregate_fingerprint is not None
-    )
+    await build_setup(session, stored)
+    assert await setup_page(session, stored) is not None
 
     async def forbidden(*args, **kwargs):
-        """Fail if a validated prepared page repeats the scoring query."""
+        """Fail if a stored page the reader may see repeats the scoring query."""
         raise AssertionError("prepared page should reuse scoring")
 
     monkeypatch.setattr(leaderboard_model_groups, "score_samples", forbidden)
@@ -445,53 +439,6 @@ async def test_in_progress_attempt_reports_its_stored_completion_time(
     assert row["usage"]["total_completion_seconds"] == 40
 
 
-async def test_a_model_page_stored_without_in_progress_times_is_marked_dirty(
-    client, session, users
-):
-    """The score worker's start dirties only a shared model page missing an in-progress
-    time, so its next read scores live and rebuilds it."""
-    benchmark, tasks = await _benchmark(session, 2)
-    run = await _launch(session, benchmark, tasks, tasks)
-    for task in tasks:
-        await _trial(session, run, task)
-    next_run = await _launch(session, benchmark, tasks[:1], tasks)
-    await _trial(session, next_run, tasks[0], finished_at=FINISHED + timedelta(days=1))
-    url = _url(benchmark)
-    settings = await _settings(client, url)
-    saved = await client.put(
-        f"{url}/settings", headers=as_user(OWNER), json=_body(settings, [_group()])
-    )
-    assert saved.status_code == 200, saved.text
-    stored = await session.scalar(
-        sa.select(LeaderboardModelSettings).where(
-            LeaderboardModelSettings.custom_benchmark_id == benchmark.benchmark_id
-        )
-    )
-    await refresh_model_group_settings(session, stored)
-    stored.dirty = False
-    await session.flush()
-    pending = [
-        e
-        for row in stored.aggregate_page["items"]
-        for e in row["evidence"]
-        if not e["included"]
-    ]
-    assert pending and all(e["completion_seconds"] is not None for e in pending)
-    await mark_untimed_pages(worker_sessions(session))
-    await session.refresh(stored)
-    assert stored.dirty is False
-    old = deepcopy(stored.aggregate_page)
-    for row in old["items"]:
-        for attempt in row["evidence"]:
-            if not attempt["included"]:
-                attempt["completion_seconds"] = None
-    stored.aggregate_page = old
-    await session.flush()
-    await mark_untimed_pages(worker_sessions(session))
-    await session.refresh(stored)
-    assert stored.dirty is True
-
-
 @pytest.mark.parametrize("mode", ["revision", "group", "model"])
 async def test_group_without_a_complete_round_reports_attempt_completion_times(
     client, session, users, mode
@@ -579,7 +526,6 @@ async def test_shared_viewer_cannot_reuse_owner_private_prepared_evidence(
     client, session, users, monkeypatch
 ):
     """A shared viewer scores its subset instead of reading an owner's private cache."""
-    import sqlalchemy as sa
 
     from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
     from ge_api.services import leaderboard_model_groups
@@ -618,10 +564,10 @@ async def test_shared_viewer_cannot_reuse_owner_private_prepared_evidence(
             LeaderboardModelSettings.custom_benchmark_id == benchmark.benchmark_id
         )
     )
-    await refresh_model_group_settings(session, stored)
-    await session.flush()
-    assert stored.aggregate_page["items"][0]["completed_rounds"] == 2
-    assert stored.aggregate_page["items"][0]["mean_score"] == pytest.approx(0.625)
+    await build_setup(session, stored)
+    page = await setup_page(session, stored)
+    assert page["items"][0]["completed_rounds"] == 2
+    assert page["items"][0]["mean_score"] == pytest.approx(0.625)
     scorer = leaderboard_model_groups.score_samples
     calls = []
 
@@ -653,7 +599,6 @@ async def test_unavailable_saved_scope_conflicts_without_hiding_benchmark(
     client, session, users
 ):
     """An unavailable model comparison preserves the accessible Standard benchmark."""
-    import sqlalchemy as sa
 
     from ge_api.db.tables import CustomBenchmarkTask
 

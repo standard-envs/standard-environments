@@ -1,7 +1,7 @@
 import {mustGetQuery} from '@rocicorp/zero';
 import {handleQueryRequest} from '@rocicorp/zero/server';
 import {z} from 'zod';
-import {leaderboardPageArgs, pageKey, queries} from './queries.ts';
+import {PAGE_QUERIES, leaderboardPageArgs, modelPageArgs, pageKey, pageSelection, queries} from './queries.ts';
 import {schema, type SyncContext} from './schema.ts';
 import {readRequestBody} from './body.ts';
 import {READ_KINDS, type ReadKind} from './kinds.ts';
@@ -15,7 +15,10 @@ function queryNames(tree: typeof queries): string[] {
 const wireRequest = (names: string[]) => z.tuple([z.literal('transform'), z.array(z.object({
   id: z.string().max(128), name: z.enum(names as [string, ...string[]]), args: z.tuple([z.unknown()]),
 })).max(100)]);
-const allowedPage = z.object({benchmarkId: z.uuid(), groupId: z.uuid().nullable(), partitionId: z.string().nullable(), page_id: z.uuid()});
+const allowedPage = z.union([
+  z.object({benchmarkId: z.uuid(), groupId: z.uuid().nullable(), partitionId: z.string().nullable(), page_id: z.uuid()}),
+  z.object({settingsId: z.uuid(), owner: z.enum(['benchmark', 'dataset']), page_id: z.uuid()}),
+]);
 const authorization = z.object({user_id: z.string().min(1),
   allowed: z.array(z.object({kind: z.string(), id: z.uuid()})).max(200), pages: z.array(allowedPage).max(8).default([])});
 
@@ -42,13 +45,15 @@ export async function handleRequest(request: Request, authorizationURL: string, 
   try {json = JSON.parse(text);} catch {return Response.json({error: 'Invalid JSON'}, {status: 400});}
   const body = wireRequest(queryNames(served.queries)).safeParse(json);
   if (!body.success) return Response.json({error: 'Invalid query request'}, {status: 400});
-  const pages = new Map<string, z.output<typeof leaderboardPageArgs>>();
+  const pages = new Map<string, z.output<typeof pageSelection>>();
   const resources = new Map<string, {kind: string; id: string}>();
   for (const query of body.data[1]) {
-    if (query.name === 'leaderboards.page') {
-      const selection = leaderboardPageArgs.safeParse(query.args[0]);
+    if (query.name in PAGE_QUERIES) {
+      const owner = PAGE_QUERIES[query.name];
+      const selection = owner === null ? leaderboardPageArgs.safeParse(query.args[0]) : modelPageArgs.safeParse(query.args[0]);
       if (!selection.success) return Response.json({error: 'Invalid leaderboard page arguments'}, {status: 400});
-      pages.set(pageKey(selection.data), selection.data);
+      const page = owner === null ? selection.data : {...selection.data, owner};
+      pages.set(pageKey(page as z.output<typeof pageSelection>), page as z.output<typeof pageSelection>);
       continue;
     }
     const row = served.kinds.find(candidate => candidate.prefix && query.name.startsWith(`${candidate.prefix}.`))!;

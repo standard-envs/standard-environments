@@ -64,8 +64,6 @@ class LeaderboardModelSettings(Base):
         sa.ForeignKey("users.user_id", ondelete="SET NULL")
     )
     definition: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
-    aggregate_page: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
-    aggregate_fingerprint: Mapped[str | None] = mapped_column(sa.Text)
     computed_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
     dirty: Mapped[bool] = mapped_column(
         sa.Boolean, nullable=False, server_default=sa.true()

@@ -27,9 +27,11 @@ from ge_api.db.tables.analyses import (
 from ge_api.db.tables.analyze_stats import (
     AnalyzeBoardPart,
     AnalyzeDatasetJudgeStats,
+    AnalyzeDatasetModelStats,
     AnalyzeDatasetStats,
     AnalyzeGroupStats,
     AnalyzeJudgeStats,
+    AnalyzeModelStats,
 )
 from ge_api.db.tables.authoring import (
     DRAFT_REVISION_APPEND_ONLY_TRIGGER,
@@ -261,9 +263,11 @@ __all__ = [
     "REPLACE_GRADING",
     "AnalyzeDatasetJudgeStats",
     "AnalyzeBoardPart",
+    "AnalyzeDatasetModelStats",
     "AnalyzeDatasetStats",
     "AnalyzeGroupStats",
     "AnalyzeJudgeStats",
+    "AnalyzeModelStats",
     "JobOutcome",
     "ScoreRefreshQueue",
     "TaskDisplayProjection",

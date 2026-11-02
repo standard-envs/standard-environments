@@ -14,7 +14,8 @@ from ge_api.db.tables import CustomBenchmark, LeaderboardModelSettings, RunGroup
 from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
 from ge_api.services import analyze_rebuild, custom_benchmarks
 from ge_api.services.identity import DatabasePrincipalRepository
-from ge_api.services.sync_reads import SyncResource, readable_resources
+from ge_api.services.sync_reads import ModelPageSelection, readable_pages
+from ge_api.testing import stored_setup
 from ge_core.ports.identity import Role
 
 
@@ -114,9 +115,14 @@ async def test_committed_benchmark_lifecycle_applies_on_the_next_read(
                     check, user
                 )
                 assert principal is not None
-                resource = SyncResource(kind="model_group_settings", id=settings.id)
-                assert await readable_resources(check, principal, [resource]) == (
-                    [resource] if change == "archive" else []
+                stored = await stored_setup(check, settings)
+                selection = ModelPageSelection(
+                    settings_id=settings.id, owner="benchmark"
+                )
+                assert await readable_pages(check, principal, [selection]) == (
+                    [{**selection.key(), "page_id": str(stored.page_id)}]
+                    if change == "archive"
+                    else []
                 )
         if change == "deletion":
             async with factory() as writer:

@@ -699,11 +699,13 @@ Both preview and save reject unknown fields. Empty setups and future identity an
 version allowlists remain valid.
 Public setups survive preparer deletion and rebuild from community evidence without
 that account; personal setups and their model groups are removed with their creator.
-A score change marks the dataset's setups. The owner workflow prepares only the public
-setup. A personal setup keeps no page and scores live on each read under request
-admission, so a mark only tells an open page to refetch. A public page is reused only
-after its fingerprint check, and reading a dirty public page serves the live result and
-requests the rebuild.
+A score change marks every setup of the dataset, and a publish marks them by definition.
+The owner workflow stores each in `analyze_dataset_model_stats` (2026-11-02): the public
+setup from community evidence, a personal one as its creator. A read is served the stored
+page when the reader may read every trial it covers, and scores live otherwise or while
+the page's definition is being rebuilt. Zero serves a public setup's page and board to
+every reader and a personal one's to its creator alone
+(`okf/architectures/analyze-board.md`, "Model-group leaderboard refresh").
 A late save from a closed audience editor cannot close a newer draft; its completed
 write still refreshes the original audience's data.
 Successful evidence refreshes clear retained or pending previews in both audiences,

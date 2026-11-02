@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { READ_KINDS } from "../../../../../../services/zero/src/kinds";
-import { leaderboardPageArgs } from "../../../../../../services/zero/src/queries";
+import { pageSelection } from "../../../../../../services/zero/src/queries";
 import { authConfiguration } from "@/lib/auth-config";
 
 export const dynamic = "force-dynamic";
@@ -8,7 +8,7 @@ const MAX_BODY_BYTES = 256 * 1024;
 const requestSchema = z.object({
   // The kinds a query names, from the registry the Zero handler fills its lists by.
   resources: z.array(z.object({ kind: z.enum(READ_KINDS.filter((row) => row.prefix).map((row) => row.kind) as [string, ...string[]]), id: z.uuid() }).strict()).max(100),
-  pages: z.array(leaderboardPageArgs).max(8).optional(),
+  pages: z.array(pageSelection).max(8).optional(),
 }).strict();
 const NO_STORE = { "Cache-Control": "no-store" };
 

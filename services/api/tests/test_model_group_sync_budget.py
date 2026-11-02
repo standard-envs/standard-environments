@@ -1,19 +1,24 @@
-"""Model setup sync batches the existing parent policy within a fixed SQL budget."""
+"""Model setup page grants follow the parent benchmark's and the dataset audience's
+read policies, and a marked page on a screen asks its owner's rebuild."""
 
 from datetime import UTC, datetime
-from time import perf_counter
 from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy.exc import IntegrityError
 from test_dataset_reads_api import _publication
 
-from ge_api.db.tables import CustomBenchmark, LeaderboardModelSettings
+from ge_api.db.tables import (
+    AnalyzeDatasetModelStats,
+    AnalyzeModelStats,
+    CustomBenchmark,
+    LeaderboardModelSettings,
+)
 from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
-from ge_api.services import sync_reads
+from ge_api.services import analyze_stats
+from ge_api.services.analyze_parts import mark_boards
 from ge_api.services.custom_benchmarks import CustomBenchmarkNotFound, load_owned
-from ge_api.services.sync_reads import SyncResource, readable_resources
-from ge_api.testing import statement_log
+from ge_api.services.sync_reads import ModelPageSelection, readable_pages
 from ge_core.ports.identity import Capability, Principal, Role
 
 OWNER = "dev-contributor"
@@ -45,37 +50,33 @@ def _settings(**changes):
     )
 
 
-async def test_one_hundred_model_sync_resources_use_two_queries(
-    session, users, monkeypatch
-):
-    """A maximum-size permission request has a fixed SQL count."""
-    benchmarks = [_benchmark() for _ in range(100)]
-    session.add_all(benchmarks)
+async def _stored(session, row):
+    """A built stored row for the setup that covers nothing, so only its parent's and
+    audience's rules decide who may read it."""
+    common = {
+        "settings_id": row.id,
+        "trial_ids": [],
+        "run_group_ids": [],
+        "page": {},
+        "page_id": uuid4(),
+        "task_ids": [],
+        "named_run_group_ids": [],
+        "page_trial_ids": [],
+    }
+    stored = (
+        AnalyzeModelStats(benchmark_id=row.custom_benchmark_id, **common)
+        if row.custom_benchmark_id is not None
+        else AnalyzeDatasetModelStats(dataset_id=row.dataset_id, **common)
+    )
+    session.add(stored)
     await session.flush()
-    rows = [
-        _settings(custom_benchmark_id=b.benchmark_id, kind="benchmark", dirty=False)
-        for b in benchmarks
-    ]
-    session.add_all(rows)
-    await session.flush()
-    principal = Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
-    resources = [SyncResource(kind="model_group_settings", id=row.id) for row in rows]
-    monkeypatch.setattr(sync_reads, "start_rebuilds", _ignore_rebuilds)
-    counts, timings = [], []
-    for _ in range(5):
-        with statement_log(session) as statements:
-            started = perf_counter()
-            allowed = await sync_reads._model_settings_loader(
-                session, principal, {resource.id for resource in resources}
-            )
-            timings.append(round((perf_counter() - started) * 1000, 3))
-        assert allowed == {"model_group_settings": {row.id for row in rows}}
-        assert all(
-            statement.lstrip().upper().startswith("SELECT") for statement in statements
-        )
-        counts.append(len(statements))
-    print(f"model-sync resources=100 queries={counts} milliseconds={timings}")
-    assert counts == [2] * 5
+    return stored
+
+
+def _selection(row):
+    """The page selection a Model groups table sends for this setup."""
+    owner = "benchmark" if row.custom_benchmark_id is not None else "dataset"
+    return ModelPageSelection(settings_id=row.id, owner=owner)
 
 
 @pytest.mark.parametrize(
@@ -150,18 +151,25 @@ async def test_sync_model_grants_match_parent_and_dataset_policies(
             assert name not in readable_benchmarks
         else:
             assert (parent.deletion_started_at is None) == (name in readable_benchmarks)
+    stored = {name: await _stored(session, row) for name, row in rows.items()}
+    # A setup marked for its owner's rebuild has its board marked too.
+    await mark_boards(
+        session, [stored[name].board_id for name, row in rows.items() if row.dirty]
+    )
     rebuilding: set[tuple[str, UUID]] = set()
-    monkeypatch.setattr(sync_reads, "start_rebuilds", rebuilding.update)
-    resources = [
-        SyncResource(kind="model_group_settings", id=row.id) for row in rows.values()
+    monkeypatch.setattr(analyze_stats, "start_rebuilds", rebuilding.update)
+    selections = [_selection(row) for row in rows.values()]
+    selections.append(ModelPageSelection(settings_id=uuid4(), owner="benchmark"))
+    # The owner kind a page names must be the one storing it.
+    selections.append(
+        ModelPageSelection(settings_id=rows["public"].id, owner="benchmark")
+    )
+    allowed = await readable_pages(session, principal, selections)
+    assert allowed == [
+        {**_selection(rows[name]).key(), "page_id": str(stored[name].page_id)}
+        for name in rows
+        if name in expected
     ]
-    resources.append(SyncResource(kind="model_group_settings", id=uuid4()))
-    with statement_log(session) as statements:
-        allowed = await sync_reads._model_settings_loader(
-            session, principal, {resource.id for resource in resources}
-        )
-    assert allowed == {"model_group_settings": {rows[name].id for name in expected}}
-    assert len(statements) <= 2
     assert rebuilding == {
         ("benchmark", benchmarks[name].benchmark_id) for name in readable_benchmarks
     } | {("dataset", dataset)}
@@ -182,18 +190,20 @@ async def test_sync_model_grants_recheck_share_and_parent_removal(
     )
     session.add_all([row, grant])
     await session.flush()
-    resource = SyncResource(kind="model_group_settings", id=row.id)
+    stored = await _stored(session, row)
+    selection = _selection(row)
+    page = [{**selection.key(), "page_id": str(stored.page_id)}]
     principal = Principal(user_id=READER, role=Role.CONTRIBUTOR)
-    monkeypatch.setattr(sync_reads, "start_rebuilds", _ignore_rebuilds)
-    assert await readable_resources(session, principal, [resource]) == [resource]
+    monkeypatch.setattr(analyze_stats, "start_rebuilds", _ignore_rebuilds)
+    assert await readable_pages(session, principal, [selection]) == page
     await session.delete(grant)
     await session.flush()
-    assert await readable_resources(session, principal, [resource]) == []
+    assert await readable_pages(session, principal, [selection]) == []
     owner = Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
-    assert await readable_resources(session, owner, [resource]) == [resource]
+    assert await readable_pages(session, owner, [selection]) == page
     await session.delete(benchmark)
     await session.flush()
-    assert await readable_resources(session, owner, [resource]) == []
+    assert await readable_pages(session, owner, [selection]) == []
 
 
 async def test_personal_dataset_setup_cannot_have_no_creator(session, users):

@@ -1,0 +1,58 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat/model-groups-stored"
+  at: "2026-11-02T03:08:32Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 'Model-group leaderboard refresh' section of analyze-board.md and the model-group, publication and page-grant paragraphs of zero-display-sync.md against store_model_setup, BOARD_OWNERS, mark_setups, rebuild_model_group_settings, backfill_model_setups, reads_stored_setup, allowed_setup_page_ids, zero_readable_boards, sync_reads.readable_pages, services/zero queries/handler/publication.json, the 20261102 migration's flag functions and useZeroLeaderboardPage; rewrote both. Other sections of each note were not re-read."
+  details: "Model setups are stored in analyze_model_stats / analyze_dataset_model_stats on Standard's stored-page path, keyed per model group on the board, marked personal ones too, granted by the REST rule, served by modelPage/datasetModelPage; the aggregate page, fingerprint, modelGroupSettings query and 30 s timer are gone."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/feat/model-groups-stored"
+  at: "2026-11-02T03:08:32Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 'Model-group leaderboard refresh' section of analyze-board.md and the model-group, publication and page-grant paragraphs of zero-display-sync.md against store_model_setup, BOARD_OWNERS, mark_setups, rebuild_model_group_settings, backfill_model_setups, reads_stored_setup, allowed_setup_page_ids, zero_readable_boards, sync_reads.readable_pages, services/zero queries/handler/publication.json, the 20261102 migration's flag functions and useZeroLeaderboardPage; rewrote both. Other sections of each note were not re-read."
+  details: "Model setups are stored in analyze_model_stats / analyze_dataset_model_stats on Standard's stored-page path, keyed per model group on the board, marked personal ones too, granted by the REST rule, served by modelPage/datasetModelPage; the aggregate page, fingerprint, modelGroupSettings query and 30 s timer are gone."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat/model-groups-stored"
+  at: "2026-11-02T03:08:33Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Model groups lifecycle paragraphs (custom-benchmarks.md around 'Shared setups and ordered groups', dataset-taxonomy-publication.md around 'Public setups survive preparer deletion') against refresh_model_group_settings, mark_model_group_settings, mark_dataset_boards and the REST stored read; swapped the deleted freshness file reference. The rest of each note was not re-read."
+  details: "Personal dataset setups are now built as their creator and stored; a publish marks setups by definition; reads serve the stored page under the coverage rule; pointers to analyze-board.md."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/feat/model-groups-stored"
+  at: "2026-11-02T03:08:33Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Model groups lifecycle paragraphs (custom-benchmarks.md around 'Shared setups and ordered groups', dataset-taxonomy-publication.md around 'Public setups survive preparer deletion') against refresh_model_group_settings, mark_model_group_settings, mark_dataset_boards and the REST stored read; swapped the deleted freshness file reference. The rest of each note was not re-read."
+  details: "Personal dataset setups are now built as their creator and stored; a publish marks setups by definition; reads serve the stored page under the coverage rule; pointers to analyze-board.md."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/feat/model-groups-stored"
+  at: "2026-11-02T03:08:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only through sync_reads.py, db/tables/__init__.py, test_migrations.py or a changed note's dependency. Searched each for model group, model setup, aggregate_page, model_group_settings and analyze_model_stats: no mention. Not otherwise read."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat/model-groups-stored"
+  at: "2026-11-02T03:08:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only through sync_reads.py, db/tables/__init__.py, test_migrations.py or a changed note's dependency. Searched each for model group, model setup, aggregate_page, model_group_settings and analyze_model_stats: no mention. Not otherwise read."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/feat/model-groups-stored"
+  at: "2026-11-02T03:08:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only through sync_reads.py, db/tables/__init__.py, test_migrations.py or a changed note's dependency. Searched each for model group, model setup, aggregate_page, model_group_settings and analyze_model_stats: no mention. Not otherwise read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/feat/model-groups-stored"
+  at: "2026-11-02T03:08:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only through sync_reads.py, db/tables/__init__.py, test_migrations.py or a changed note's dependency. Searched each for model group, model setup, aggregate_page, model_group_settings and analyze_model_stats: no mention. Not otherwise read."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/feat/model-groups-stored"
+  at: "2026-11-02T03:08:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only through sync_reads.py, db/tables/__init__.py, test_migrations.py or a changed note's dependency. Searched each for model group, model setup, aggregate_page, model_group_settings and analyze_model_stats: no mention. Not otherwise read."

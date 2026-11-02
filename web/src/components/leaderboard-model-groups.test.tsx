@@ -532,8 +532,8 @@ it.each(["settings", "page"] as const)("hides cached scores and previews when %s
       : new Response(JSON.stringify({ detail: "saved model-group tasks are unavailable; choose visible tasks" }), { status: 409 });
   });
   const ownerKey = modelGroupKey("custom", "owner", ID, "custom");
-  const currentPageKey = [...ownerKey, "page", { offset: 0, sort: "rounds:desc" }];
-  const previousPageKey = [...ownerKey, "page", { offset: 0, sort: "" }];
+  const currentPageKey = [...ownerKey, "page", { offset: 0, sort: "rounds:desc", freshAfter: 0 }];
+  const previousPageKey = [...ownerKey, "page", { offset: 0, sort: "", freshAfter: 0 }];
   const standardKey = [...ownerKey.slice(0, -2), "snapshot"];
   const standard = { scores: "Standard saved scores" };
   client.setQueryData(standardKey, standard);
@@ -590,7 +590,7 @@ it("hides a denied aggregate immediately while the production retry is waiting",
     : denied ? new Response(JSON.stringify({ detail: "saved model-group tasks are unavailable; choose visible tasks" }), { status: 409 }) : page(), "custom", false, true, 1);
   await screen.findByRole("table", { name: "Ranked configurations" });
   const ownerKey = modelGroupKey("custom", "owner", ID, "custom");
-  const pageKey = [...ownerKey, "page", { offset: 0, sort: "" }];
+  const pageKey = [...ownerKey, "page", { offset: 0, sort: "", freshAfter: 0 }];
   denied = true;
   let refresh!: Promise<void>;
   await act(/** Start a refresh whose first response schedules a delayed retry. */ async () => { refresh = client.invalidateQueries({ queryKey: ownerKey }); });

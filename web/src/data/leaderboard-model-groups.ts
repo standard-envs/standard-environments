@@ -13,9 +13,11 @@ const modelGroupRowSchema = rowSchema.extend({
   configuration: modelGroupConfigurationSchema.transform(leaderboardConfigurationFromWire),
 });
 export type ModelGroupLeaderboardRow = z.infer<typeof modelGroupRowSchema>;
-const modelGroupPageSchema = pageSchema.extend({
+/** A Model groups page, as the REST read answers and the stored row keeps it. */
+export const modelGroupPageSchema = pageSchema.extend({
   items: z.array(modelGroupRowSchema), incomplete: z.array(modelGroupRowSchema),
 });
+export type ModelGroupPage = z.infer<typeof modelGroupPageSchema>;
 
 const identitySchema = z.object({ model_provider: z.string(), model_name: z.string(), reasoning_effort: z.string().nullable() });
 export const modelGroupSchema = identitySchema.extend({
