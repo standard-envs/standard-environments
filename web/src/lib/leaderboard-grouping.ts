@@ -2,12 +2,14 @@
 
 import { useCallback, useSyncExternalStore } from "react";
 
+import { type GroupOwnerKind } from "@/data/leaderboard-group-owners";
+
 const EVENT = "ge-leaderboard-grouping";
 
 export type LeaderboardGroupingMode = "standard" | "models";
 
 /** One viewer's remembered grouping for one benchmark or dataset card, in this browser. */
-export function leaderboardGroupingKey(userId: string, ownerKind: string, ownerId: string) {
+export function leaderboardGroupingKey(userId: string, ownerKind: GroupOwnerKind, ownerId: string) {
   return `ge.leaderboard-grouping:${userId}:${ownerKind}:${ownerId}`;
 }
 
@@ -24,7 +26,7 @@ function serverSnapshot(): LeaderboardGroupingMode | null { return null; }
 
 /** The viewer's last grouping choice for this owner, kept in browser storage and never in
  * the URL, so a return or reload reopens it; null lets the saved setup decide. */
-export function useLeaderboardGrouping(userId: string, ownerKind: string, ownerId: string) {
+export function useLeaderboardGrouping(userId: string, ownerKind: GroupOwnerKind, ownerId: string) {
   const key = leaderboardGroupingKey(userId, ownerKind, ownerId);
   const subscribe = useCallback(/** Follow this key's choices from this tab and others. */ (listener: () => void) => {
     /** Re-read on this key's change; another tab's write supersedes an unstored choice. */

@@ -99,6 +99,7 @@ function StandardBenchmarkLeaderboard({ benchmarkId, devUserId, working = false,
                 {modelLabel(row.configuration)} · {row.configuration.harness} / {row.configuration.harnessVersion}
                 {" · "}{row.configuration.reasoningEffort} · {row.covered_tasks}/{row.task_count} tasks
                 {row.mean_score != null ? ` · mean ${row.mean_score.toFixed(4)}` : ""}
+                {row.pass_at_k["1"] != null ? ` · pass@1 ${(100 * row.pass_at_k["1"]).toFixed(2)}%` : ""}
                 {row.usage?.per_round ? ` · ${usage.tokens} tokens · ${usage.duration} · ${usage.cost}` : ""}
               </p>
               <Evidence row={row} benchmarkId={benchmarkId} />

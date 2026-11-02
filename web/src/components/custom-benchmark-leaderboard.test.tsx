@@ -97,6 +97,12 @@ it("shows an unfinished configuration's mean and usage so far in the lighter fon
   expect(line).not.toHaveTextContent(/partial/);
 });
 
+it("shows an unfinished configuration's pass@1 so far when its row carries one", async () => {
+  mount(() => page({ items: [], total: 0, incomplete: [row({ mean_score: 0.5, rank: null, completed_rounds: 0, covered_tasks: 9, pass_at_k: { "1": 1 / 3 }, unfinished: true })] }));
+  const line = (await screen.findByText(/9\/10 tasks/)).closest("p")!;
+  expect(line).toHaveTextContent("mean 0.5000 · pass@1 33.33%");
+});
+
 it.each([
   [{ scores_updating: true }, "Scores are still updating."],
   [{ scores_updating: true, scores_stale: true }, "Scores may be stale: their last update failed."],
