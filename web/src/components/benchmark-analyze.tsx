@@ -344,7 +344,7 @@ function modelFallbackReason(settings: { error: Error | null; data?: { groups: u
   if (!settings.data) return settings.error ? unavailable(settings.error.message) : null;
   if (!settings.data.groups.length) return `No model groups are saved for this ${owner} yet; showing Standard groups.`;
   if (settings.data.unavailable) return unavailable("its saved tasks include unavailable ones");
-  return boardNotFound(statusError) ? unavailable(statusError!.message) : null;
+  return statusError && boardNotFound(statusError) ? unavailable(statusError.message) : null;
 }
 
 /** A board run group's counted trials as Export reads them, compared under its model row, each
