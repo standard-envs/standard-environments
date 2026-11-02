@@ -42,7 +42,6 @@ export function useRunHumanReview(run: Run): { item: RowMenuItem | null; view: R
   const { identity } = useIdentity();
   const client = useQueryClient();
   const [opened, setOpened] = useState<HumanReview | null>(null);
-  const [failure, setFailure] = useState<string>();
   // The group whose read a shown notice reflects; its review events refetch that read.
   const [waiting, setWaiting] = useState<string | null>(null);
   const live = useQuery({
@@ -64,13 +63,13 @@ export function useRunHumanReview(run: Run): { item: RowMenuItem | null; view: R
       setWaiting(reads ? null : review.groupId);
       setOpened(reads ? review : null);
     },
-    onError: (error) => setFailure(error instanceof Error ? error.message : "Review failed to open"),
   });
   const item = run.taskId && !ACTIVE_RUN_STATUSES.has(run.status) ? {
     label: resolve.isPending ? "Opening review…" : "Review task outputs",
     disabled: resolve.isPending,
-    onSelect: () => { setFailure(undefined); setWaiting(null); resolve.mutate(); },
+    onSelect: () => { setWaiting(null); resolve.mutate(); },
   } : null;
+  const failure = resolve.error ? (resolve.error instanceof Error ? resolve.error.message : "Review failed to open") : undefined;
   const refetchFailure = live.error instanceof Error ? live.error.message : undefined;
   const notice = failure ?? refetchFailure ?? (waiting !== null && live.data ? reviewNotice(live.data) : undefined);
   const view = <>
