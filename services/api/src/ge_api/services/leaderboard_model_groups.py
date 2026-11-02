@@ -480,7 +480,10 @@ async def _stored_model_page(
     try:
         page = LeaderboardModelPage.model_validate(stored.page)
     except ValidationError:
-        # A page stored before a schema change reads live until its next build.
+        # Review finding (PR 1382, request a rebuild on an invalid page) is Standard's
+        # rule too (`stored_leaderboard.py`): the page models ignore unknown fields,
+        # so only a breaking page-schema change fails here, and the page reads live
+        # until its next build.
         return None
     updating, stale = await scores_state(session, [UUID(key) for key in task_keys])
     return page.model_copy(
