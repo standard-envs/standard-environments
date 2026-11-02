@@ -33,7 +33,12 @@ from ge_api.db.tables.human_reviews import (
     HumanReviewPresentation,
     HumanReviewSample,
 )
-from ge_api.db.tables.run_groups import RunGroupReviewEvent
+from ge_api.db.tables.run_groups import (
+    RunGroupAttemptCurrentExecution,
+    RunGroupAttemptExecution,
+    RunGroupAttemptSlot,
+    RunGroupReviewEvent,
+)
 from ge_api.services import human_review_reads as reads
 from ge_api.services.human_review_access import _inventory
 from ge_api.services.human_review_bindings import executed_review_snapshot
@@ -124,6 +129,61 @@ async def test_a_run_without_a_group_or_a_declared_review_says_so(
     [read] = await _run_reviews(client, session, groups)
 
     assert (read["task_id"], read["state"]) == (str(task.task_id), "unsupported")
+
+
+async def test_a_slot_replacement_run_opens_its_groups_review(
+    client, session, users, monkeypatch, bundle_storage, api_app
+):
+    """A replacement has no run_group_jobs row (run_group_retries writes only its
+    attempt execution), yet its run row opens the same review as the job it replaced."""
+    _, task, _, groups = await _groups(
+        client, session, monkeypatch, bundle_storage, api_app, "nop"
+    )
+    current, slot = (
+        await session.execute(
+            sa.select(RunGroupAttemptCurrentExecution, RunGroupAttemptSlot)
+            .join(
+                RunGroupAttemptSlot,
+                RunGroupAttemptSlot.slot_id == RunGroupAttemptCurrentExecution.slot_id,
+            )
+            .where(RunGroupAttemptSlot.group_id == groups[0])
+        )
+    ).one()
+    source = await session.get(JobSubmission, current.job_id)
+    replacement = JobSubmission(
+        job_id=uuid4(),
+        submitted_by=OWNER,
+        task_id=source.task_id,
+        status=source.status,
+        environment=source.environment,
+        harbor_job_config=source.harbor_job_config,
+    )
+    session.add(replacement)
+    await session.flush()
+    session.add(
+        RunGroupAttemptExecution(
+            slot_id=slot.slot_id,
+            group_id=slot.group_id,
+            task_id=slot.task_id,
+            attempt_number=1,
+            job_id=replacement.job_id,
+            predecessor_attempt_number=0,
+            predecessor_job_id=source.job_id,
+        )
+    )
+    await session.flush()
+    current.attempt_number, current.job_id = 1, replacement.job_id
+    await session.commit()
+
+    read = await client.get(
+        f"/runs/{replacement.job_id}/human-review", headers=as_user(OWNER)
+    )
+
+    assert read.status_code == 200, read.text
+    assert (read.json()["group_id"], read.json()["task_id"]) == (
+        str(groups[0]),
+        str(task.task_id),
+    )
 
 
 async def test_an_unchanged_task_is_not_rewritten_or_announced(

@@ -76,7 +76,7 @@ A review covers every version of one task (versions share its org and name) and 
 review-declared run group that ran any of them on the same benchmark (outside a
 benchmark, the launching user's own groups). A group is
 one launch of one or more models, and models launched separately are compared across
-their groups, so any graded run of the task opens the same review (see Opening a review). A group the benchmark's shares hide (`private_group`: private
+their groups, so any finished run of the task opens the same review (see Opening a review). A group the benchmark's shares hide (`private_group`: private
 credentials or a draft task revision) stays out of the shared comparison, which its
 collaborators read. It is compared only with the same owner's private groups on that
 benchmark. Groups compare only within the deployment that launched them
@@ -221,15 +221,18 @@ A review opens from **Review task outputs** in a run's ⋯ menu (`RunDeleteMenu`
 the benchmark's Runs list and the Runs page both mount. Any finished run with a task
 offers it, whoever launched it; a pending or running run does not.
 `GET /runs/{job_id}/human-review` finds the run's group through
-`run_group_jobs` (keyed by `job_id`, so a job has one group) and returns the task read;
+`group_job_membership`: its `run_group_jobs` row, or for a slot replacement (which has
+none) its `run_group_attempt_executions` row. It returns the task read, and
 its `group_id` names the routes the reader uses next. There is no group-level list.
 
 The menu opens the reader only for Edit on a `ready` round: it reuses the caller's
 presentation or creates one through open. Every other read result shows as a line beside
 the menu, never a dialog, on both pages:
 
-- `unsupported`: "This task declares no review." The read reports this for a launch that
-  captured no review contract or ran repeat attempts, where preparing or opening refuses.
+- `unsupported`: "This task declares no review." The read reports this only when the
+  task has no round in the run's scope and the run's launch captured no review contract
+  or ran repeat attempts; preparing or opening there refuses. Rounds are per task, so a
+  run whose own launch captured none still opens a round other launches prepared.
 - Any other state (collecting runs, waiting for artifacts, preparing, insufficient
   outputs): its label and eligible count.
 - View on a `ready` round, even with a presentation saved under Edit: read-only, pointing
