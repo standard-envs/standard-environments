@@ -3026,6 +3026,27 @@ def test_publication_analysis_accepts_successfully_graded_agent_timeout(tmp_path
     assert not _publication_inventory(catalog, jobs).issues
 
 
+@pytest.mark.parametrize("reward", [True, False])
+def test_publication_analysis_accepts_a_non_zero_agent_exit_harbor_graded(
+    tmp_path, reward
+):
+    """Harbor grades after a non-zero exit: its reward, or a 0 when it left none."""
+    catalog, jobs, _, _ = _publication_evidence(tmp_path)
+    paths = list(jobs.glob("**/analysis-0/result.json"))
+    assert paths
+    for path in paths:
+        result = json.loads(path.read_text())
+        result["exception_info"] = {"exception_type": "NonZeroAgentExitCodeError"}
+        if not reward:
+            result["verifier_result"] = None
+            result["verifier"] = {
+                "started_at": "2026-10-08T13:29:57Z",
+                "finished_at": "2026-10-08T13:30:06Z",
+            }
+        path.write_text(json.dumps(result))
+    assert not _publication_inventory(catalog, jobs).issues
+
+
 def test_publication_analysis_accepts_an_agent_timeout_with_no_reward(tmp_path):
     """An analyzer that ran out of time before any reward is a finished 0."""
     catalog, jobs, _, _ = _publication_evidence(tmp_path)

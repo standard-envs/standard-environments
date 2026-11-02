@@ -32,9 +32,9 @@ from ge_core.harbor.attempt_outcome import (
     classify_grader_attestation,
     classify_step_failures,
     classify_verifier_phase,
-    graded_agent_timeout,
-    scored_agent_timeout,
-    timeout_scoring_view,
+    graded_agent_error,
+    graded_error_scoring_view,
+    scored_agent_error,
 )
 from ge_core.harbor.reward_dimensions import collect_reward_dimensions
 from ge_core.harbor.reward_errors import normalize_reward_error_kind
@@ -864,7 +864,7 @@ def _newest_non_errored_candidate(
     for core, trial_name, candidate in candidates:
         if not isinstance(candidate.result, Mapping):
             raise ValueError("analysis trial result is invalid")
-        scored_timeout = scored_agent_timeout(
+        scored_timeout = scored_agent_error(
             candidate.result,
             agent_record=candidate.evidence.agent_record,
             reward_errors=candidate.evidence.reward_errors,
@@ -878,7 +878,7 @@ def _newest_non_errored_candidate(
         if scored_timeout:
             if not timeout_grade_evidence(
                 candidate.evidence.authority
-            ) or _completed_grade_attempt_failure(candidate, graded_timeout=True):
+            ) or _completed_grade_attempt_failure(candidate, graded_error=True):
                 continue
             if existing_publication_evidence:
                 try:
@@ -1246,7 +1246,7 @@ def _inventory_dataset(
 def _scored_result(candidate: _TrialCandidate) -> Mapping[str, Any]:
     """The candidate as ingestion scores it: an agent timeout with no reward is a 0."""
     evidence = candidate.evidence
-    return timeout_scoring_view(
+    return graded_error_scoring_view(
         cast(Mapping[str, Any], candidate.result),
         agent_record=evidence.agent_record,
         reward_errors=evidence.reward_errors,
@@ -1254,13 +1254,13 @@ def _scored_result(candidate: _TrialCandidate) -> Mapping[str, Any]:
 
 
 def _completed_grade_attempt_failure(
-    candidate: _TrialCandidate, *, graded_timeout: bool
+    candidate: _TrialCandidate, *, graded_error: bool
 ) -> AttemptFailure | None:
     """Share retained agent and grader failure checks for completed grade admission."""
     payload = cast(Mapping[str, Any], candidate.result)
     evidence = candidate.evidence
     return (
-        (None if graded_timeout else classify_agent_record(evidence.agent_record))
+        (None if graded_error else classify_agent_record(evidence.agent_record))
         or classify_step_failures(payload, agent_record=evidence.agent_record)
         or classify_agent_phase(
             evidence.agent_record if evidence.agent_record is not None else payload,
@@ -1268,7 +1268,7 @@ def _completed_grade_attempt_failure(
             # Explicit admin ingestion binds retained typed ATIF bytes before
             # admitting the same model-call count used by this inventory.
             trajectory_model_calls=evidence.agent_model_calls,
-            graded_timeout=graded_timeout,
+            graded_error=graded_error,
         )
         or classify_verifier_phase(payload, evidence.verifier_stdout)
         or classify_grader_attestation(evidence.reason)
@@ -1281,7 +1281,7 @@ def _validate_completed_grade(candidate: _TrialCandidate) -> None:
         raise ValueError("trial failed or has no result")
     payload = _scored_result(candidate)
     evidence = candidate.evidence
-    scored_timeout = graded_agent_timeout(
+    scored_timeout = graded_agent_error(
         payload,
         agent_record=evidence.agent_record,
         reward_errors=evidence.reward_errors,
@@ -1296,7 +1296,7 @@ def _validate_completed_grade(candidate: _TrialCandidate) -> None:
     # still sees it; it labels a score, it does not hide one.
     if not timeout_grade_evidence(candidate.evidence.authority):
         raise ValueError("trial evidence is unavailable: the trial was cancelled")
-    if _completed_grade_attempt_failure(candidate, graded_timeout=scored_timeout):
+    if _completed_grade_attempt_failure(candidate, graded_error=scored_timeout):
         raise ValueError("trial is a failed attempt")
     verifier = payload.get("verifier_result")
     rewards = verifier.get("rewards") if isinstance(verifier, Mapping) else None

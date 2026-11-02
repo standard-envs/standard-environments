@@ -1543,6 +1543,33 @@ async def test_graded_agent_timeout_has_no_effective_error(
         assert trial.harbor_payload["exception_info"] == timeout
 
 
+@pytest.mark.parametrize("split_batch", [False, True])
+async def test_a_non_zero_agent_exit_keeps_its_earned_grade(
+    session, users, split_batch
+):
+    """Harbor grades after a non-zero exit (sortie, job 763014f3: codex exit 1 after
+    model calls); its reward is the attempt's grade, not an agent_environment_error."""
+    from ge_api.services.results import _TrialEvidence
+
+    trial_id = uuid4()
+    result = _trial_result(trial_id, usage=412, rewards={"reward": 0.0})
+    exited = {
+        "exception_type": "NonZeroAgentExitCodeError",
+        "exception_message": "Command failed (exit 1): codex exec ... disconnected",
+    }
+    result["exception_info"] = None if split_batch else exited
+    evidence = _TrialEvidence(
+        authority="batch_attested" if split_batch else "host_attested",
+        agent_record={"exception_info": exited} if split_batch else None,
+    )
+    await ingest_trial_result(
+        session, result, submitted_by="dev-admin", _evidence=evidence
+    )
+    trial = await session.get(Trial, trial_id)
+    assert ATTEMPT_OUTCOME_KEY not in trial.harbor_payload
+    assert await _rows(session, trial_id) == [("reward", 0.0, "scored", None)]
+
+
 @pytest.mark.parametrize(
     "exception_type", ["VerifierTimeoutError", "RuntimeError", "CancelledError"]
 )

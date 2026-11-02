@@ -1,0 +1,27 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/grade-agent-exit"
+  at: "2026-11-02T16:53:51Z"
+  kind: reread
+  status: pass
+  method: "Read the graded/ungraded agent error rows, the void row, the graded-errors paragraph and the backfill paragraph against GRADED_AGENT_ERROR_TYPES, _finished_graded_agent_error, ungraded_agent_error, zero_reward_view and classify_agent_record/exception_detail in attempt_outcome.py, the error_zero/scored_error block in results.py, _promote_graded_agent_errors in ge_worker/service.py, and _graded_failure_record, _locked_submissions, _promote_graded_jobs, _rescore_failed_graded_agent_errors and _backfill_graded_agent_errors in attempt_outcome_backfill.py with their tests. Did not re-read the note's other sections."
+  details: "Graded agent errors (2026-11-02): the outcome rows and paragraph now name Harbor's GRADED_AGENT_ERRORS (timeout and non-zero exit) as the rule, keep a step's timeout-only rule, and the backfill paragraph describes _rescore_failed_graded_agent_errors, its job flip and lock order, replacing the sentence that the repair never reads failure messages."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/grade-agent-exit"
+  at: "2026-11-02T16:53:52Z"
+  kind: reread
+  status: pass
+  method: "Read that paragraph against _promote_graded_agent_errors in ge_worker/service.py and graded_agent_error/ungraded_agent_error in attempt_outcome.py. Did not re-read the rest of the note."
+  details: "Graded agent errors (2026-11-02): the graded-timeout paragraph now covers Harbor's non-zero agent exit too and names _promote_graded_agent_errors."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/grade-agent-exit"
+  at: "2026-11-02T16:53:53Z"
+  kind: reread
+  status: pass
+  method: "Read that paragraph against scored_agent_error/graded_agent_error in attempt_outcome.py and their callers in cli_run_import.py and cli_run_artifacts.py. Did not re-read the rest of the note."
+  details: "Graded agent errors (2026-11-02): the import-eligibility paragraph now covers NonZeroAgentExitCodeError and names scored_agent_error."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/grade-agent-exit"
+  at: "2026-11-02T16:53:54Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because temporal-orchestration.md changed. Searched capacity-model.md for timeout, non-zero, graded, exit code and agent_environment; its only timeout mention is beast's registry-check timing, unrelated to graded agent errors. Did not read the note in full."

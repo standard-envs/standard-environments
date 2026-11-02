@@ -4106,7 +4106,7 @@ class JobService:
                 )
 
         # The gateway records the job's outcome, so a timeout 0 is promoted first.
-        current = await self._promote_graded_timeouts(session, job, current)
+        current = await self._promote_graded_agent_errors(session, job, current)
         try:
             await self._reconcile_model_usage(
                 session,
@@ -4218,11 +4218,11 @@ class JobService:
                     "could not retain evidence digest for trial %s", trial.trial_id
                 )
 
-    async def _promote_graded_timeouts(
+    async def _promote_graded_agent_errors(
         self, session: AsyncSession, job: JobSubmission, current: RunHandle
     ) -> RunHandle:
-        """Harbor exits non-zero when a timed-out agent left no reward; once ingestion
-        scored every trial (a timeout's 0 too), it finished as graded timeouts do."""
+        """Harbor exits non-zero when an agent error it grades left no reward; once
+        ingestion scored every trial (that error's 0 too), it finished as graded."""
         if (
             current.status is not RunStatus.FAILED
             or current.failure_reason is not None

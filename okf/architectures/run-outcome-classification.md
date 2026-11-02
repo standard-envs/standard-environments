@@ -237,9 +237,9 @@ file creates no execution, trial evidence, grading event, or outcome projection.
 | failed launch (task secret) | the task requires a registry variable such as `HF_TOKEN` and the submitter has no usable saved token (`task_secret_missing`, not retried by the platform; save the token in Settings and run it again); refused before any VM boots on the Docker and Batch lanes alike | job `failed`, `last_error` names the Settings entry |
 | failed attempt (verifier) | the judge could not grade (`verifier_not_scored`, retryable as-is; `judge_credential_unusable` and `judge_model_unsupported`, not retryable as submitted: the credential or the model must change) | same, phase `verifier` |
 | failed attempt (step) | a multi-step trial in which any step raised an exception other than an agent timeout or a cancellation (`classify_step_failures`, which reads a split Batch run's agent-phase record as well as its grader's result; the backfill has only the stored result): the step's own agent or grader failure is named, its message prefixed `step <name>:`; a step grader image that did not build (`steps/<name>/tests:`) is phase `verifier`, and so is a grading exception from `retry_policy` (`RETRYABLE_GRADING_EXCEPTIONS` retryable, `NONRETRYABLE_GRADING_EXCEPTIONS` not: `verifier_not_scored`, except Harbor's `RegradeError`, which is `source_evidence_invalid`); anything else is phase `agent`, non-retryable for `retry_policy`'s `NONRETRYABLE_AGENT_EXCEPTIONS`. With several failed steps the attempt is phase `agent` if any step's agent failed, retryable only if every failed step is, and its message counts them | same as the failed attempt it maps to |
-| graded agent timeout | Harbor recorded `AgentTimeoutError`, the trial finished, and grading produced finite rewards without reward errors | earned rewards remain `scored`; effective `exception_type` is null; raw Harbor timeout evidence is retained |
-| ungraded agent timeout | Harbor recorded `AgentTimeoutError`, the trial finished, its verifier started (`verifier.started_at`, root or a step), and no reward (root or step) and no reward error exists | ingestion scores `reward` 0 (`scored`) and sets `_ge_timeout_zero`; otherwise as a graded timeout |
-| void | Harbor raised an exception other than a successfully graded agent timeout, or a reward dimension is `errored`, and the attempt is not a failed attempt; decided by the trial-outcome query in `run_groups.py`, not by `attempt_outcome.py` | `exception_type` set or an `errored` reward row |
+| graded agent error | Harbor recorded an agent error it still grades after, from its own `GRADED_AGENT_ERRORS` (`AgentTimeoutError`, and since 2026-11-02 `NonZeroAgentExitCodeError`; read as `GRADED_AGENT_ERROR_TYPES`), the trial finished, and grading produced finite rewards without reward errors; a step's error must be the timeout | earned rewards remain `scored`; effective `exception_type` is null; raw Harbor exception evidence is retained |
+| ungraded agent error | a graded agent error whose trial finished, whose verifier started (`verifier.started_at`, root or a step), and no reward (root or step) and no reward error exists | ingestion scores `reward` 0 (`scored`) and sets `_ge_timeout_zero`; otherwise as a graded agent error |
+| void | Harbor raised an exception other than a successfully graded agent error, or a reward dimension is `errored`, and the attempt is not a failed attempt; decided by the trial-outcome query in `run_groups.py`, not by `attempt_outcome.py` | `exception_type` set or an `errored` reward row |
 
 A step failure fails the whole attempt (principal, 2026-10-14): Harbor keeps running the
 later steps and grades the failed one, so before this rule a step whose agent crashed in
@@ -273,23 +273,30 @@ failed command's stderr after the command, and an agent command carries the whol
 so a head-only cut never kept the cause. The agent's own final message keeps its first 500
 characters.
 
-Graded agent timeouts count as completed across Local Docker, split GCP Batch,
-and CLI task-run imports, including protected publication evidence. Proven zero-model-call
-attempts and incomplete grader evidence still fail. The agent time limit does not force a zero: Harbor's
-grade, including credit for partial output, is retained. Grader timeouts,
-infrastructure exceptions, cancellation, and incomplete evidence keep their
+Graded agent errors count as completed across Local Docker, split GCP Batch,
+and CLI task-run imports, including protected publication evidence. They are Harbor's own
+list, `GRADED_AGENT_ERRORS` in `harbor/trial/verification.py`: an agent timeout and, since
+2026-11-02, a non-zero agent exit (principal: "we should certainly follow harbor"). Before
+that a split Batch run whose agent exited non-zero after model calls was stored as a failed
+`agent_environment_error` although its grader had scored it (17 attempts in production,
+GameASG sortie among them); a one-machine run was already graded. A multi-step trial keeps
+the 2026-10-14 rule: only a step's timeout is graded, and a step that exited non-zero fails
+the attempt, although Harbor's own multi-step trial grades after any agent exception.
+Proven zero-model-call attempts and incomplete grader evidence still fail. The agent's error
+does not force a zero: Harbor's grade, including credit for partial output, is retained.
+Grader timeouts, infrastructure exceptions, cancellation, and incomplete evidence keep their
 existing handling. The transcript and run list use the effective exception
-column; operators can still inspect the raw Harbor timeout record.
-An agent timeout the verifier left with no reward at all (`ungraded_agent_timeout`)
-is a finished attempt that scores 0: ingestion reads `timeout_zero_view`, which
+column; operators can still inspect the raw Harbor record.
+A graded agent error the verifier left with no reward at all (`ungraded_agent_error`)
+is a finished attempt that scores 0: ingestion reads `zero_reward_view`, which
 adds `reward: 0.0`, and stores Harbor's payload unchanged beside `_ge_timeout_zero`.
 A verifier that never started (teardown failed after the timeout), a judge that
 printed NOT SCORED, a reward error, or a timeout with no model calls still fails;
 unknown usage does not, so a hung agent also scores 0. Harbor exits non-zero for such a job, so the worker's
-`_promote_graded_timeouts` ends a `harbor_run` job `succeeded` once a trial carries
+`_promote_graded_agent_errors` ends a `harbor_run` job `succeeded` once a trial carries
 `_ge_timeout_zero` and every trial has a complete grade (`completed_graded_run(every_trial=True)`).
 `attempt-outcome-backfill --include-graded-timeouts` writes the same 0 for
-timeouts ingested before this rule and flips their jobs.
+graded agent errors ingested before this rule and flips their jobs.
 Evidence refused for any reason other than `verifier_isolation_unproven` cannot
 clear a timeout; attested evidence and existing legacy compatibility retain their
 policy. Completion also requires a parseable finished timestamp and finite primary
@@ -319,9 +326,21 @@ With `--limit`, repairs use exactly the trial IDs in the reported outcome page;
 non-timeout rows consume that page and its cursor before later timeouts are repaired.
 A rerun may reconsider a previously cleared timeout's job after its inventory or
 separate error is corrected, without reporting that trial as newly repaired again.
-Historical split Batch attempts classified as agent failures require retained
-source evidence and re-ingestion; this database-only repair does not infer
-source exceptions from failure messages.
+The same flag rescores split Batch attempts ingest stored as failed
+`agent_environment_error` on an agent error Harbor grades
+(`_rescore_failed_graded_agent_errors`). Their grader trial keeps no agent record, so the
+pass reads the exception type from the failure message ingestion wrote
+(`classify_agent_record` writes `<type>: <message>` and `bounded_message` keeps its head),
+the usage from the stored `agent_result`, and the grade from the retained
+`verifier_result`. It restores the rewards ingestion had set to `errored` /
+`agent_failed`, or writes the 0 when the grader left none, and requires the same finished
+timestamp, evidence and model-call proof as the timeout repair. It is not paged by
+`--limit`: the outcome cursor never visits failed attempts. A job flips to succeeded only
+when every trial counts and its `last_error` and `terminal_error` are empty or repeat a
+rescored attempt's own failure message; both passes lock submissions in job UUID order
+before trial rows. The timeout repair also clears a one-machine trial's stored
+`NonZeroAgentExitCodeError` column. Other split Batch agent failures still need retained
+source evidence and re-ingestion.
 
 Rules that keep it honest:
 
@@ -335,7 +354,7 @@ Rules that keep it honest:
   ATIF step with `source = agent` and a nonempty `model_name` proves a model
   call. Free-form text and tool steps do not. An explicit gateway count of zero
   remains stronger evidence and still classifies the agent phase as failed.
-  For graded timeouts, positive job-wide gateway counts cannot rescue proven
+  For graded agent errors, positive job-wide gateway counts cannot rescue proven
   zero agent usage: the calls may belong to a verifier or sibling trial. Unknown
   usage remains inconclusive; trusted agent ATIF calls can still refute zero usage.
   The reader uses the platform's 64 MiB ATIF bound. For split Batch regrades it
@@ -1012,7 +1031,7 @@ no stamp all count. Only `absent` (a cancelled trial) is left out. The stamp is
 still recorded at ingest and the Grades panel still marks invalid evidence, but it
 no longer hides a run from the graded-runs table, the task and benchmark run
 counts, the leaderboards or run-group cohorts, on any lane. `timeout_grade_evidence`
-applies the same rule to a graded agent timeout. The principal removed the gate
+applies the same rule to a graded agent error. The principal removed the gate
 after every GCP Batch regrade was stamped `invalid / batch_phase_not_succeeded`
 (its handle carries a stand-in agent record with no Batch state), which hid the
 regrade and, because it replaced the original, the whole run. Analysis projections

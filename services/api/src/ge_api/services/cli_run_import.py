@@ -68,7 +68,7 @@ from ge_core.harbor.attempt_outcome import (
     classify_grader_attestation,
     classify_step_failures,
     classify_verifier_phase,
-    scored_agent_timeout,
+    scored_agent_error,
 )
 from ge_core.harbor.harness_releases import harness_release, pinned_version
 from ge_core.harbor.trajectory_metrics import RETAINED_METRICS_KEY
@@ -369,7 +369,7 @@ def _status(payload: dict, *, evidence: _TrialEvidence | None = None) -> RunStat
     reward_errors = evidence.reward_errors if evidence else None
     if classify_step_failures(payload, agent_record=agent_record) is not None:
         return RunStatus.FAILED
-    scored_timeout = scored_agent_timeout(
+    scored_timeout = scored_agent_error(
         payload, agent_record=agent_record, reward_errors=reward_errors
     )
     if scored_timeout:
@@ -380,7 +380,7 @@ def _status(payload: dict, *, evidence: _TrialEvidence | None = None) -> RunStat
             # All callers follow immutable admin import validation, which also
             # authorizes these retained typed calls for trial ingestion.
             trajectory_model_calls=evidence.agent_model_calls if evidence else None,
-            graded_timeout=True,
+            graded_error=True,
         )
         if evidence:
             failure = (
@@ -638,7 +638,7 @@ def _typed_calls_rescue_usage(candidate) -> bool:
         and isinstance(payload, Mapping)
         and classify_agent_phase(
             payload,
-            graded_timeout=scored_agent_timeout(
+            graded_error=scored_agent_error(
                 candidate.result,
                 agent_record=evidence.agent_record,
                 reward_errors=evidence.reward_errors,
@@ -1142,7 +1142,7 @@ async def _ingest_run(
     if (
         status is RunStatus.SUCCEEDED
         and submission.status is RunStatus.FAILED
-        and scored_agent_timeout(
+        and scored_agent_error(
             payload,
             agent_record=artifact.trial_candidate.evidence.agent_record,
             reward_errors=artifact.trial_candidate.evidence.reward_errors,
@@ -1230,7 +1230,7 @@ async def _ingest_analysis(session: AsyncSession, item: _PlannedTrial) -> None:
     if (
         status is RunStatus.SUCCEEDED
         and submission.status is RunStatus.FAILED
-        and scored_agent_timeout(
+        and scored_agent_error(
             payload,
             agent_record=artifact.trial_candidate.evidence.agent_record,
             reward_errors=artifact.trial_candidate.evidence.reward_errors,

@@ -2588,7 +2588,7 @@ def test_grade_admission_refuses_a_multi_step_run_whose_step_crashed():
     candidate = SimpleNamespace(
         result=_crashed_step_payload(), evidence=_TrialEvidence()
     )
-    failure = _completed_grade_attempt_failure(candidate, graded_timeout=False)
+    failure = _completed_grade_attempt_failure(candidate, graded_error=False)
 
     assert failure is not None and failure.message.startswith("step tests:")
 
@@ -2617,5 +2617,5 @@ def test_a_split_runs_failed_agent_step_fails_import_and_admission():
 
     assert cli_run_import._status(grader, evidence=evidence) == RunStatus.FAILED
     candidate = SimpleNamespace(result=grader, evidence=evidence)
-    failure = _completed_grade_attempt_failure(candidate, graded_timeout=False)
+    failure = _completed_grade_attempt_failure(candidate, graded_error=False)
     assert failure is not None and failure.message.startswith("step tests:")
