@@ -220,8 +220,8 @@ it("shows an unfinished group's figures so far in the lighter font, with no rank
   expect(within(line).getAllByRole("cell")[0]).toHaveTextContent("—");
   expect(within(line).getByText("0.6840")).toBeInTheDocument();
   expect(within(line).getByText("52.38%")).toBeInTheDocument();
-  expect(within(line).getByText("350")).toBeInTheDocument();
-  expect(within(line).getByText("$0.40")).toBeInTheDocument();
+  expect(within(line).getByText("350 · over 1 of 2 tasks")).toBeInTheDocument();
+  expect(within(line).getByText("$0.40 · over 1 of 2 tasks")).toBeInTheDocument();
   expect(within(line).queryByText(/partial|Unfinished|Next/)).not.toBeInTheDocument();
 });
 
