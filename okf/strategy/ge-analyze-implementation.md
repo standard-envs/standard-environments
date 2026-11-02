@@ -224,8 +224,11 @@ eval rubric, so the next rule is one row. Only `answer-leak` is a row today, bec
 rule the plan set; `weaken-grader` and `overfit-suggestion` stay rubric hazards.
 
 The reason says which rule and never repeats the words, and the answer file is not in the
-manifest's `report.files`, so a quoted leak is never filed. A run with no hidden criteria staged
-has nothing to give away, so nothing is checked and every suggestion goes out, as before.
+manifest's `report.files`. A held run suggestion's own words stay in `SUMMARY.md`, in its json
+block and in the master's prose, which no script can clean: the hold keeps the advice out of
+`recommendations.json`, so it never becomes an issue or reaches a prompt. A run with no hidden
+criteria staged has nothing to give away, so nothing is checked and every suggestion goes out,
+as before.
 
 Rules this sets for users, on every lane: a suggestion the reader quotes as a leak is held back,
 listed by id and reason in `SUMMARY.md` and `recommendations.json`, and never becomes an issue. An

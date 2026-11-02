@@ -612,6 +612,9 @@ class Run:
         verdicts on the earlier ones; an app run also lists the run suggestions it held back."""
         found = self.task_recommendations()
         suggestions, verdicts, held = self.run_recommendations(partial)
+        # Review (PR 1375), kept: a held run suggestion's words stay in SUMMARY.md, in its block and in
+        # the master's prose under "Where and how to improve", which no script can clean. The hold is
+        # what stops the advice: only this file's rows become issues and reach a prompt.
         refused = self.check_refusals()
         kept = [s for s in found["suggestions"] + suggestions if s["id"] not in refused]
         merged = {**found, "suggestions": kept, "verdicts": found["verdicts"] + verdicts}
