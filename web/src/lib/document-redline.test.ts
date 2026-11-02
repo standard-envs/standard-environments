@@ -145,6 +145,15 @@ it("places a removed block after earlier blocks when the next text is a containe
   expect(removed.nextSibling!.textContent).toBe("Tail");
 });
 
+it("places a removed heading before the next block when only hidden text precedes that block's text", () => {
+  const result = markRedline(frozen("<h2>Title</h2><p><span hidden>Skip</span>Body text</p>"),
+    frozen("<p><span hidden>Skip</span>Body text</p>"))!;
+  const removed = parsed(result.html).querySelector("del.ge-redline-block")!;
+
+  expect(removed.textContent).toBe("Title");
+  expect(removed.parentElement!.tagName).toBe("BODY");
+});
+
 it("returns null when a document has no page text to mark", () => {
   expect(markRedline(frozen('<img alt="" src="data:image/png;base64,AA==">'), frozen("<p>Text</p>"))).toBeNull();
 });

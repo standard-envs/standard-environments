@@ -22,14 +22,27 @@ export type MarkedRedline = { html: string; added: number; removed: number };
 /** One block element's visible text: its text nodes and its words, each with its node. */
 type Block = { element: Element; nodes: Text[]; words: { word: string; node: Text }[] };
 
+/** Whether *node* is page copy a reader sees: not blank, hidden, or svg text. */
+function seen(node: Text): boolean {
+  const parent = node.parentElement;
+  return !!node.nodeValue?.trim() && !!parent && !HIDDEN.has(parent.tagName) && !parent.closest(UNMARKED);
+}
+
+/** Whether *node* is, or holds, page copy a reader sees. */
+function showsText(node: Node): boolean {
+  if (node.nodeType === Node.TEXT_NODE) return seen(node as Text);
+  const walker = node.ownerDocument!.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+  for (let text = walker.nextNode(); text; text = walker.nextNode()) if (seen(text as Text)) return true;
+  return false;
+}
+
 /** Group the text a reader sees as page copy by block element, in document order. */
 function textBlocks(page: Document): Block[] {
   const walker = page.createTreeWalker(page.body, NodeFilter.SHOW_TEXT);
   const blocks: Block[] = [];
   for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
-    const parent = node.parentElement;
-    if (!node.nodeValue?.trim() || !parent || HIDDEN.has(parent.tagName) || parent.closest(UNMARKED)) continue;
-    const element = parent.closest(BLOCKS) ?? page.body;
+    if (!seen(node)) continue;
+    const element = node.parentElement!.closest(BLOCKS) ?? page.body;
     if (blocks.at(-1)?.element !== element) blocks.push({ element, nodes: [], words: [] });
     const block = blocks.at(-1)!;
     block.nodes.push(node);
@@ -133,7 +146,7 @@ export function markRedline(original: string, revised: string): MarkedRedline | 
     let top: Node = anchor.nodes[0];
     while (top.parentNode && top.parentNode !== anchor.element) top = top.parentNode;
     let leading = true;
-    for (let sibling = top.previousSibling; sibling && leading; sibling = sibling.previousSibling) leading = !sibling.textContent?.trim();
+    for (let sibling = top.previousSibling; sibling && leading; sibling = sibling.previousSibling) leading = !showsText(sibling);
     if (leading && anchor.element !== after.body && !CONTAINED.has(anchor.element.tagName)) {
       anchor.element.before(removed);
       return;
