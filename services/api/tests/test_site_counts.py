@@ -66,7 +66,7 @@ async def _assert_parity(session: AsyncSession) -> tuple[int, int]:
 async def _add_member(
     session: AsyncSession, dataset_id: UUID, task: Task, ordinal: int
 ) -> None:
-    """Pin an existing task into another publication, as the publisher writes membership."""
+    """Pin an existing task into another publication, as the publisher does."""
     seed = f"{dataset_id}-{ordinal}"
     session.add(
         CanonicalDatasetTask(
