@@ -243,3 +243,24 @@
   status: warning
   method: "Read the Settings and harness paragraph (Codex, Claude Code or Antigravity CLI; antigravity-cli resolves to the pinned agy binary) against ge_core/conversation.py CONVERSATION_HARNESSES (codex, claude-code, agy). The rest of the 1,287-line note was not re-read, hence warning."
   details: "No change: the note already names the three conversation harnesses the task-qa README now lists."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/okf-readme-refresh"
+  at: "2026-11-02T23:22:54Z"
+  kind: reread
+  status: pass
+  method: "Completes the earlier re-read: counted the table entries in services/zero/publication.json (sixteen, including analyze_board_parts, campaigns, campaign_tasks and improvement_issues) and confirmed campaigns publishes fired_at there. No claim the earlier record left unverified remains."
+  details: "The publication count is sixteen tables, not thirteen; the note now names the count with its date."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/okf-readme-refresh"
+  at: "2026-11-02T23:22:54Z"
+  kind: reread
+  status: pass
+  method: "Completes the earlier re-read: the 50 GiB scratch disk is main_vm_scratch_disk_gb's default (infra/control-plane/dev/variables.tf:108, main_vm.tf:181-186); no service in infra/main-vm/compose.yaml binds /mnt/ge-data, and the only writable mount is the /run/ge tmpfs (compose.yaml:24-25). No claim the earlier record left unverified remains."
+  details: "Re-read complete, no body change."
+- note: "okf/runbooks/cloud-sql-database-cutover.md"
+  by: "claude/okf-readme-refresh"
+  at: "2026-11-02T23:22:55Z"
+  kind: reread
+  status: pass
+  method: "Completes the earlier re-read: infra/control-plane/scripts/print_database_env.sh accepts GE_DB_ENV_MODE all, migrator or runtime and, for runtime, prints GE_API_DATABASE_URL as a socket-style postgresql+asyncpg URL with host set to the socket directory, as the runbook says."
+  details: "Re-read complete, no body change."
