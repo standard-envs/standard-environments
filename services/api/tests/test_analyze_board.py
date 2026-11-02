@@ -91,14 +91,23 @@ from ge_core.ports.runner import RunStatus
 REWARDS = {"model-a": (1.0, 0.6, 0.2), "model-b": (0.4, 0.4, 0.0)}
 #: Three complete run groups, the fewest that give a task correlation matrix.
 THREE = {**REWARDS, "model-c": (0.9, 0.1, 0.5)}
+#: Four tasks of which model-a and model-b skipped the last: one complete run group.
+SAMPLED = {
+    "model-a": (1.0, 0.6, 0.2, None),
+    "model-b": (0.4, 0.4, 0.0, None),
+    "model-c": (0.9, 0.1, 0.5, 0.3),
+}
 
 
 async def _scored(session, rewards=REWARDS):
-    """A benchmark whose one launch ran every task once per model, scored."""
-    benchmark, tasks = await _benchmark(session, 3)
+    """A benchmark whose one launch ran every task once per model, scored; a `None`
+    reward is a task that model never ran."""
+    benchmark, tasks = await _benchmark(session, len(next(iter(rewards.values()))))
     group = await _launch(session, benchmark, tasks, tasks)
     for model, values in rewards.items():
         for index, (task, reward) in enumerate(zip(tasks, values, strict=True)):
+            if reward is None:
+                continue
             await _trial(
                 session,
                 group,
@@ -800,6 +809,28 @@ async def test_a_configuration_without_a_cost_is_on_no_cost_frontier(session, us
     board = await _rebuilt(session, benchmark)
     [b] = [f for f in board["frontier"] if f["config"] == _key(board, "model-b")]
     assert b["cost"] is None and b["cost_frontier"] is False
+
+
+async def test_a_board_without_three_complete_run_groups_compares_its_shared_tasks(
+    session, users
+):
+    """Only model-c ran every task: the three run groups on the three tasks all ran get
+    the omnibus, ranks, field and frontier, and the board names that set."""
+    benchmark, _, _ = await _scored(session, SAMPLED)
+    await drain_score_queue(session)
+    board = await _rebuilt(session, benchmark)
+    a, b, c = (_key(board, m) for m in SAMPLED)
+    assert sorted(board["compared"]["configs"]) == sorted([a, b, c])
+    assert board["compared"]["tasks"] == 3
+    omnibus = board["stats"]["omnibus"]
+    assert (omnibus["configs"], omnibus["tasks"]) == (3, 3)
+    assert set(board["stats"]["ranks"]) == {a, b, c}
+    reward = [r for r in board["task_field"] if r["key"] == "reward"]
+    assert len(reward) == 3 and all(r["n"] == 3 for r in reward)
+    assert next(r for r in board["metric_field"] if r["key"] == "reward")["n"] == 3
+    # Same cost per trial; on the shared tasks model-a's reward (0.6) beats c's (0.5).
+    marks = {f["config"]: f["cost_frontier"] for f in board["frontier"]}
+    assert marks == {a: True, b: False, c: False}
 
 
 async def test_a_configuration_with_cost_on_some_tasks_takes_no_frontier(

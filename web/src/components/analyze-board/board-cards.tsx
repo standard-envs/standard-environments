@@ -23,12 +23,18 @@ export interface Card {
 /** A ranked card's subtitle: the measure per trial, then how the registry combines its tasks. */
 const perTrial = (v: View, k: string) => `${whatWhy(v.m, k).label}, per trial, ${v.m.reg[k]?.config_aggregate ?? "mean"} over tasks.${bySize(v, k)}`;
 /** A by-task card's subtitle; the field's range and median order are named only where the board stores
-    them (a group with no complete run group has none). */
+    them (a group with no compared set has none, and one sharing some tasks has them there). */
 const byTask = (v: View, k: string, single: string, many: string) => {
   const field = v.m.d.task_field.some((r) => r.key === k);
+  const rest = field && partial(v, k) ? ", then the tasks outside the compared set by the lineup's own median" : "";
   return one(v) ? `${v.m.label[v.lineup[0]]}, tasks ${single}${field ? ", against the field's range" : ""}.`
-    : `One line per run group, tasks ${field ? many : "from the lowest median across them to the highest"}. Hover a task to compare.`;
+    : `One line per run group, tasks ${field ? many + rest : "from the lowest median across them to the highest"}. Hover a task to compare.`;
 };
+/** Whether the field of *k* leaves out some of the board's tasks, as a compared set sharing only some does. */
+const partial = (v: View, k: string) => v.m.tasks.some((t) => !v.m.taskField(k, t));
+/** The set the field statistics compare, as a caption opens it; nothing below three run groups. */
+const overSet = (v: View) => (v.m.compared.length < 3 ? "" : `Over ${v.m.compared.length} run groups on ${v.m.shared ?? "their"} shared tasks${
+  v.m.compared.every((id) => v.m.cfg[id].complete) ? "" : ", those covering the most tasks, as fewer than three ran every task"}. `);
 /** A ranking's note for a measure with no better direction: its order is by size alone. */
 const bySize = (v: View, k: string) => (meta(v.m, k).direction === "neutral" ? " Neither direction is better, so the order is by size alone." : "");
 
@@ -169,18 +175,18 @@ export const CARDS: Card[] = [
     build: (v, c) => { const rows = metricRows(v, c.metric, c.scope); return ranked(v, rows, c.metric, { log: logScale(v, c.metric, rows.map((r) => r.value)) }); } },
 
   { sector: "significance", id: "s-omnibus", wide: true, info: "omnibus", title: "Is any run group different?",
-    sub: () => "Run before any pairwise claim (Reyes 2026, following Demšar 2006).",
+    sub: (v) => `${overSet(v)}Run before any pairwise claim (Reyes 2026, following Demšar 2006).`,
     why: ["Two tests, read together.", "The rank-based Friedman test does not assume normal scores; the ANOVA does. The verdict says when they disagree and which pairs hold."], table: (v) => <Omnibus v={v} /> },
   { sector: "significance", id: "s-gap", wide: true, info: "gap", title: "Gap on shared tasks",
     sub: (v) => (one(v) ? `${v.m.label[v.lineup[0]]} minus each run group. Whisker: 95% paired t interval. Grey band: smaller gaps than these tasks can detect at 80% power. Filled dot: Holm p < 0.05.`
-      : "Row minus column on shared tasks, with the Holm-adjusted p (* marks a raw p for a pair outside the complete set)."),
+      : "Row minus column on shared tasks, with the Holm-adjusted p (* marks a raw p for a pair outside the compared set)."),
     why: ["Forest of gaps for one, matrix for several.", "A gap inside the grey band cannot be told apart from noise with these tasks."],
     build: (v) => headToHead(v) },
   { sector: "significance", id: "s-tests", wide: true, info: "tests", title: "Every test, for the lineup",
     sub: (v) => (one(v) ? `${v.m.label[v.lineup[0]]} against every other run group.` : "Each pair in the lineup, larger mean first."),
     why: ["Table.", "Exact values belong in a table; agreement across tests is what makes a claim safe."], table: (v) => <Tests v={v} /> },
   { sector: "significance", id: "s-ranks", wide: true, info: "ranks", title: "Rank intervals and tiers",
-    sub: () => "Point: rank on the full task set. Bar: 95% interval of the rank over 4,000 resamples of tasks. Tier: not significantly worse than the tier's leader (Holm).",
+    sub: (v) => `${overSet(v)}Point: rank on the shared tasks. Bar: 95% interval of the rank over 4,000 resamples of tasks. Tier: not significantly worse than the tier's leader (Holm).`,
     why: ["Range bars on a rank axis.", "Shows which leaderboard places are earned and which are a coin toss."], build: (v) => rankChart(v) },
 
   { sector: "cost", id: "c-round", scope: true, list: usageKeys, title: "Per round",
@@ -259,15 +265,16 @@ export const CARDS: Card[] = [
 
   { sector: "tasks", id: "k-grid", wide: true, info: "reward", title: "Every task, every run group",
     sub: (v) => `Mean reward per task and run group. Run groups from highest mean reward to lowest; ${v.m.d.task_field.some((r) => r.key === "reward")
-      ? "tasks from highest field mean to lowest" : "tasks from the highest mean across the run groups that ran them, since no run group is complete to give a field mean"}.`,
+      ? `tasks from highest field mean to lowest${partial(v, "reward") ? ", then the tasks outside the compared set by their mean across the run groups that ran them" : ""}`
+      : "tasks from the highest mean across the run groups that ran them, since no compared set gives a field mean"}.`,
     why: ["Heatmap with values.", "The full matrix at once."], build: (v) => taskGrid(v, "reward") },
   { sector: "tasks", id: "k-disc", info: "discrimination", title: "Task discrimination",
-    sub: () => "How well each task agrees with the rest at ranking run groups. Amber: saturated. Orange: below 0.2.",
+    sub: (v) => `${overSet(v)}How well each task agrees with the rest at ranking run groups. Amber: saturated. Orange: below 0.2.`,
     why: ["Sorted bar.", "The weakest tasks sit at the top, where they are easy to act on."], build: (v) => taskQuality(v) },
   { sector: "tasks", id: "k-diff", info: "difficulty", title: "Difficulty against discrimination",
     sub: () => "Rasch difficulty of each task against its discrimination.", why: ["Scatter.", "Good tasks sit in the upper middle; the corners need fixing."], build: (v) => taskDifficulty(v) },
   { sector: "tasks", id: "k-corr", wide: true, info: "task_corr", title: "Task correlation",
-    sub: () => "Correlation of task scores across complete run groups. Pairs at 0.9 or above behave like duplicates.",
+    sub: (v) => `${overSet(v)}Correlation of task scores across these run groups. Pairs at 0.9 or above behave like duplicates.`,
     why: ["Correlation heatmap.", "Duplicate tasks count the same signal twice."], build: (v) => taskCorr(v) },
 ];
 
@@ -300,7 +307,7 @@ function verdict(v: View, o: NonNullable<View["m"]["d"]["stats"]["omnibus"]>) {
   // Review finding (PR 1220, a Holm-held pair hidden when both tests miss) does not apply: none of
   // the six stored omnibus boards has a held pair without a significant omnibus test (2026-10-26).
   if (!ranks && !means) return head;
-  const done = v.m.complete;
+  const done = v.m.compared;
   const held = done.flatMap((a, i) => done.slice(i + 1).flatMap((b) => {
     const r = v.m.statPair(a, b);
     return r && (r.p_holm ?? 1) < 0.05 ? [r.delta >= 0 ? r : v.m.statPair(b, a) ?? r] : [];
@@ -310,10 +317,10 @@ function verdict(v: View, o: NonNullable<View["m"]["d"]["stats"]["omnibus"]>) {
   return `${head} ${held.length} of the ${o.holm_family} pairs hold after the Holm adjustment: ${named}${held.length > 3 ? `; and ${held.length - 3} more` : ""}.`;
 }
 
-/** The omnibus tests across complete run groups, or why they cannot run. */
+/** The omnibus tests across the compared run groups, or why they cannot run. */
 function Omnibus({ v }: { v: View }) {
   const o = v.m.d.stats.omnibus;
-  if (!o) return <p className="text-sm text-muted">Needs three or more complete run groups on two or more shared tasks.</p>;
+  if (!o) return <p className="text-sm text-muted">Needs three or more run groups sharing two or more tasks.</p>;
   return <div className="space-y-3">
     <p className="text-sm">{verdict(v, o)}</p>
     <div className="grid gap-2 sm:grid-cols-2">

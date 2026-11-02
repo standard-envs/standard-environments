@@ -63,6 +63,7 @@ from ge_api.services.analyze_rebuild import request_rebuilds, start_rebuilds
 from ge_api.services.analyze_statistics import (
     TrialValue,
     clean,
+    compared_set,
     group_statistics,
     judge_agreement,
     mean_interval,
@@ -371,6 +372,17 @@ def usage_totals(
     return {"rounds": rounds, "shared": shared}
 
 
+def _compared(
+    cells: Sequence[dict[str, Any]], complete: Sequence[str]
+) -> tuple[list[str], list[str]]:
+    """The board's compared configurations and shared tasks, from its reward cells."""
+    coverage: dict[str, set[str]] = {}
+    for cell in cells:
+        if cell["key"] == "reward":
+            coverage.setdefault(cell["config"], set()).add(cell["task"])
+    return compared_set(coverage, complete)
+
+
 async def _document(
     session: AsyncSession,
     source: BoardSource,
@@ -406,7 +418,6 @@ async def _document(
         "configs": chosen["configs"],
         "trials": trials,
         "fclasses": [classes.get(t) for t in trials],
-        "complete": chosen["complete"],
         "medians": [m.key for m in STORED_METRICS if m.config_aggregate == "median"],
         "lower": [m.key for m in STORED_METRICS if m.direction == "lower"],
         "run_keys": [m.key for m in STORED_METRICS if not m.graded],
@@ -423,6 +434,11 @@ async def _document(
     for name, sql in q.DESCRIPTIVE:
         result = await session.execute(sa.text(sql), params)
         document[name] = [dict(row._mapping) for row in result]
+        # The field queries after `cells` read the set its reward cells give.
+        if name == "cells":
+            compared, shared = _compared(document["cells"], chosen["complete"])
+            params |= {"compared": compared, "shared": shared}
+            document["compared"] = {"configs": compared, "tasks": len(shared)}
     for row in document["configs"]:
         # A t interval is of a mean, so a median-aggregated metric's value has none.
         median = row["key"] in params["medians"]
@@ -474,7 +490,7 @@ async def _document(
     # Review finding (PR 1174, repeat pairs grow as R squared) stands without a cap:
     # none without a measured reason, and the largest stored cell holds 5 attempts.
     # Up to a second of numpy work per group: off the event loop, so requests move.
-    stats = await asyncio.to_thread(group_statistics, values, ids, chosen["complete"])
+    stats = await asyncio.to_thread(group_statistics, values, ids, params["compared"])
     document["stats"] = stats
     runs = chosen["runs"] if source.runs else []
     return [UUID(t) for t in trials], runs, clean(document)
@@ -1123,7 +1139,7 @@ async def backfill_stored_pages(sessions: async_sessionmaker[AsyncSession]) -> i
 
 #: The sections the current build writes into every board document; a built board stored
 #: without one predates it, and `backfill_board_sections` has it rebuilt once.
-BOARD_SECTIONS = ("usage",)
+BOARD_SECTIONS = ("usage", "compared")
 
 
 async def backfill_board_sections(sessions: async_sessionmaker[AsyncSession]) -> int:

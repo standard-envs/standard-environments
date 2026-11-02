@@ -196,7 +196,7 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
   const familyName = (ids: string[]) => `${familyNames.get(ids)}, every effort`;
   const presets: [string, string[]][] = [
     [`Every run group${m.ids.length > limit ? ` (first ${limit})` : ` (${m.ids.length})`}`, m.order],
-    ["Top 3 by reward", m.order.filter((id) => m.cfg[id].complete).slice(0, 3)],
+    ["Top 3 by reward", m.order.filter((id) => m.compared.includes(id)).slice(0, 3)],
     ...families.map((ids): [string, string[]] => [familyName(ids), [...ids].sort((a, b) => EFFORTS.indexOf(m.cfg[a].effort ?? "") - EFFORTS.indexOf(m.cfg[b].effort ?? ""))]),
     [`All complete (${m.complete.length})`, m.order.filter((id) => m.cfg[id].complete)],
     ["Clear", []],

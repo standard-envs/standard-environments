@@ -1,0 +1,13 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-analyze-compared-set"
+  at: "2026-11-02T00:33:09Z"
+  kind: reread
+  status: pass
+  method: "Read the new compared-set rule, the stored-document sentence (compared), the rebuild sentence (BOARD_SECTIONS), the By task / heatmap order sentences and the task-correlation rule against analyze_statistics.py (compared_set, group_statistics), analyze_stats.py (_compared, _document, BOARD_SECTIONS), analyze_queries.py (TASK_FIELD, FRONTIER, METRIC_FIELD), board-model.ts (compared, shared), board-cards.tsx (overSet, verdict, byTask, k-grid) and analyze-board.tsx (Top 3 preset). Counts from probe.py (read-only production). 173 API tests and 132 web tests pass. The rest of the note was not re-read."
+  details: "The field statistics run over the compared set: complete run groups when three or more, else the leading run groups by coverage on their shared tasks; the board stores compared and rebuilds once."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/feat-analyze-compared-set"
+  at: "2026-11-02T00:33:10Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze-board.md changed. Searched its body for analyze, statistic, compared and complete run: it names the Analyze board only as what a published campaign marks for rebuild, nothing about which run groups the statistics compare. The note was not re-read."

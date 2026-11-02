@@ -58,9 +58,9 @@ export const INFO: Record<string, [label: string | null, what: string | null, wh
   icc: ["Intraclass correlation", "Share of reward variance explained by which task it is rather than by run-to-run noise (one-way random effects).", "High ICC means scores are driven by tasks, so more tasks beat more reruns."],
   effective_attempts: ["Effective attempts per task", "k / (1 + (k − 1)·ICC): how many independent attempts the reruns are worth.", "Tells you whether another rerun adds information or just repeats it."],
   ability: ["Rasch ability", "Ability θ from a fractional-response Rasch model: P(score) = sigmoid(θ − difficulty), fitted over every run group and task, ±1.96 standard errors.", "Puts run groups on one scale that accounts for which tasks each one ran, so partial coverage compares fairly."],
-  omnibus: ["Omnibus tests", "Friedman rank test and repeated-measures ANOVA across all complete run groups on their shared tasks; Kendall's W is the effect size.", "One test of whether any run group differs, before any pairwise claim; it controls false positives across many models."],
+  omnibus: ["Omnibus tests", "Friedman rank test and repeated-measures ANOVA across the compared run groups on the tasks they all share: the complete ones, or with fewer than three, the leading ones by tasks covered. Kendall's W is the effect size.", "One test of whether any run group differs, before any pairwise claim; it controls false positives across many models."],
   gap: ["Paired gap on shared tasks", "Mean per-task difference between two run groups, 95% paired t interval, Holm-adjusted paired t p-value, and the smallest gap a paired t test detects at 80% power (Miller 2024).", "Pairing removes task difficulty; the adjusted p and the detectable gap say whether a difference is real or noise."],
-  tests: ["Significance tests", "Paired t, Wilcoxon signed-rank, sign test, McNemar on passing the 0.5 line, paired t interval, Holm adjustment over all pairs of complete run groups, minimum detectable effect, normalized gain.", "Different tests make different assumptions; agreement across them is what makes a claim safe to publish."],
+  tests: ["Significance tests", "Paired t, Wilcoxon signed-rank, sign test, McNemar on passing the 0.5 line, paired t interval, Holm adjustment over all pairs of compared run groups, minimum detectable effect, normalized gain.", "Different tests make different assumptions; agreement across them is what makes a claim safe to publish."],
   ranks: ["Rank intervals and tiers", "Each run group's rank in 4,000 bootstrap resamples of tasks (2.5th to 97.5th percentile), and tiers of run groups not significantly different from the tier leader after Holm adjustment.", "Ranks look precise but are not; the interval shows which places in a leaderboard are actually earned."],
   judge_dumbbell: ["Two graders, side by side", "Per run group: its mean reward from each of two graders, on the cases both graded, paired across this benchmark's groups by each task's case.", "Where two graders agree, either can stand in for the other; a long line marks a run group they score differently."],
   judge_stats: ["Grader agreement", "Pearson, Spearman and Kendall correlations between two graders' rewards, across run groups and across individual cases, and their mean absolute gap.", "Rank agreement says whether the two graders would order run groups the same way."],
@@ -68,7 +68,7 @@ export const INFO: Record<string, [label: string | null, what: string | null, wh
   length_bias: ["Length bias", "Spearman correlation between a trial's output tokens and its reward, in this group.", "A grader that rewards volume more than quality is grading length."],
   discrimination: ["Task discrimination", "Item-rest correlation: how well a task's scores across run groups agree with their scores on all other tasks. Saturated tasks have a field mean ≥ 0.9 or ≤ 0.1, or almost no spread.", "Low-discrimination and saturated tasks add noise or nothing to a ranking."],
   difficulty: ["Task difficulty and discrimination", "Rasch difficulty of each task against its discrimination.", "The best tasks are moderately hard and discriminating; the corners show tasks to fix or drop."],
-  task_corr: ["Task correlation", "Pearson correlation of task scores across complete run groups. Pairs at 0.9 or above behave like duplicates.", "Near-duplicate tasks count the same signal twice and overstate certainty."],
+  task_corr: ["Task correlation", "Pearson correlation of task scores across the compared run groups. Pairs at 0.9 or above behave like duplicates.", "Near-duplicate tasks count the same signal twice and overstate certainty."],
   snr: ["Signal-to-noise per task", "Spread of task means across run groups divided by the mean spread across reruns of that task.", "Below 1, reruns of one run group vary more than run groups differ: the task cannot rank them."],
 };
 
@@ -131,6 +131,10 @@ export interface Model {
   ids: string[];
   cfg: Record<string, BoardConfiguration>;
   complete: string[];
+  /** The run groups the field statistics compare (`compared_set`): the complete ones on a board stored before it. */
+  compared: string[];
+  /** How many tasks the compared run groups all share, when the board stores it. */
+  shared: number | null;
   tasks: string[];
   label: Record<string, string>;
   byLabel: Record<string, string>;
@@ -198,6 +202,8 @@ export function buildModel(d: Board): Model {
   return {
     d, ids, cfg, tasks, label,
     complete: ids.filter((id) => cfg[id].complete),
+    compared: d.compared?.configs ?? ids.filter((id) => cfg[id].complete),
+    shared: d.compared?.tasks ?? null,
     byLabel: Object.fromEntries(ids.map((id) => [label[id], id])),
     reg: Object.fromEntries(d.metrics.map((m) => [m.key, m])),
     cell: (key, id, task) => cellIdx.get(`${key}|${id}`)?.get(task),
@@ -231,7 +237,7 @@ export function graderName(key: string): string | null {
 export function meta(m: Model, key: string): { label: string; unit: string; direction: "higher" | "lower" | "neutral" } {
   const r = m.reg[key], i = INFO[key], own = graderName(key);
   if (r) return { label: r.label, unit: r.unit, direction: r.direction };
-  // The field holds complete run groups only, so the cells speak for a group with none.
+  // The field holds the compared run groups only, so the cells speak for a group with none.
   if (own) return Math.max(m.metricField(key)?.hi ?? 0, m.peak(key)) > 1 ? { label: own, unit: "count", direction: "neutral" } : { label: own, unit: "fraction", direction: "higher" };
   return { label: i?.[0] ?? key, unit: "fraction", direction: DIRECTION[key] ?? "higher" };
 }

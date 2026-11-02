@@ -776,7 +776,7 @@ it("explains cost per 0.1 reward in its own (i), not as the cost of a trial", ()
   expect(whatWhy(patched({}).m, "cost_per_tenth").what).toMatch(/divided by its mean reward/);
 });
 
-/** The `split` board with a field stored on the model's first two tasks only, as a field missing some tasks stores it. */
+/** The `split` board with a field stored on the model's first two tasks only, as a compared set that shares them stores it. */
 const partlyFielded = () => {
   const v = split(), [t0, t1] = modelTasks();
   /** A reward field row on *task* with every quantile at *mean*. */
@@ -784,7 +784,7 @@ const partlyFielded = () => {
   return patched({ ...v.m.d, task_field: [row(t0, 0.1), row(t1, 0.9)] });
 };
 
-it("orders By task by the field where it holds a task, and by the lineup's own median elsewhere", () => {
+it("orders By task by the field where the compared set shares a task, and by the lineup's own median elsewhere", () => {
   // Field medians 0.1 and 0.9 on tasks 0 and 1; task 2 has only the lineup's median, 0.2.
   const v = partlyFielded();
   expect((linesByTask(v, "reward").opt.xAxis as { data: string[] }).data).toEqual([0, 2, 1].map((i) => v.m.taskShort(modelTasks()[i])));
@@ -818,4 +818,20 @@ it("prints a complete run group's task count where its measure covers fewer task
   const rows = metricRows(v, "cost_usd", "all");
   expect(rows.find((r) => r.config === "c0")!.note).toBe("2 tasks");
   expect(rows.find((r) => r.config === "c1")!.note).toBeUndefined();
+});
+
+it("reads the verdict's held pairs from the compared set when no run group is complete", () => {
+  const omnibus = { tasks: 3, configs: 3, holm_family: 3, friedman_chi2: 13.72, friedman_df: 2, friedman_p: 0.0329, kendall_w: 0.457, anova_f: 2.09, anova_df: [2, 4], anova_p: 0.092 };
+  const d = threeGroups(omnibus, 2).m.d;
+  const v = patched({ ...d, configurations: d.configurations.map((c) => ({ ...c, complete: false })), compared: { configs: ["c0", "c1", "c2"], tasks: 3 } });
+  render(createElement(Fragment, null, CARDS.find((c) => c.id === "s-omnibus")!.table!(v, {} as never, null)));
+  expect(screen.getByText((text) => text.includes(`2 of the 3 pairs hold after the Holm adjustment: ${v.m.label.c0} over ${v.m.label.c1}`))).toBeTruthy();
+});
+
+it("names the compared set in the significance captions, and takes the complete run groups for a board stored before it", () => {
+  const d = threeGroups({ tasks: 2, configs: 3, holm_family: 3, friedman_chi2: 1, friedman_df: 2, friedman_p: 0.6, kendall_w: 0.25, anova_f: 1, anova_df: [2, 2], anova_p: 0.5 }, 0).m.d;
+  const v = patched({ ...d, configurations: d.configurations.map((c) => ({ ...c, complete: false })), compared: { configs: ["c0", "c1", "c2"], tasks: 2 } });
+  expect(v.m.compared).toEqual(["c0", "c1", "c2"]);
+  expect(CARDS.find((c) => c.id === "s-omnibus")!.sub(v, "", "0.5")).toMatch(/^Over 3 run groups on 2 shared tasks, those covering the most tasks, as fewer than three ran every task\./);
+  expect(patched({}).m.compared).toEqual(patched({}).m.complete);
 });

@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import math
 from collections import defaultdict
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from decimal import Decimal
 from itertools import combinations
 from typing import Any, NamedTuple
@@ -316,6 +316,31 @@ def pair(
     return row
 
 
+def compared_set(
+    coverage: Mapping[str, Collection[str]], complete: Sequence[str]
+) -> tuple[list[str], list[str]]:
+    """The compared configurations and shared tasks: three or more complete ones, else
+    the leading ones by tasks covered whose count x shared tasks is largest."""
+
+    def shared(keys: Sequence[str]) -> list[str]:
+        """The tasks every configuration in *keys* has a reward on."""
+        sets = [set(coverage.get(k, ())) for k in keys]
+        return sorted(set.intersection(*sets)) if sets else []
+
+    if len(complete) >= 3:
+        return list(complete), shared(complete)
+    order = sorted(coverage, key=lambda c: (-len(coverage[c]), c))
+    best: list[str] = []
+    common: set[str] = set()
+    score = 0
+    for size, key in enumerate(order, 1):
+        common = set(coverage[key]) if size == 1 else common & set(coverage[key])
+        # A tie keeps the smaller set, on more shared tasks.
+        if size >= 3 and len(common) >= 2 and size * len(common) > score:
+            best, score = order[:size], size * len(common)
+    return (best, shared(best)) if best else (list(complete), shared(complete))
+
+
 def _field(
     complete: Sequence[str],
     means: Mapping[str, Mapping[str, float]],
@@ -323,12 +348,12 @@ def _field(
     holm_family: int,
     rng: np.random.Generator,
 ) -> dict[str, Any]:
-    """Omnibus tests, bootstrap rank intervals and Holm tiers over the complete
+    """Omnibus tests, bootstrap rank intervals and Holm tiers over the compared
     configurations on the tasks they all ran."""
     shared = (
         sorted(set.intersection(*[set(means[c]) for c in complete])) if complete else []
     )
-    # Ranks and tiers start at three complete configurations; for two, their row in
+    # Ranks and tiers start at three compared configurations; for two, their row in
     # `pairs` already holds the gap, its t interval and p.
     if len(complete) < 3 or len(shared) < 2:
         return {"omnibus": None, "ranks": {}, "tiers": {}, "shared": shared}
@@ -383,7 +408,7 @@ def _task_quality(
     rewards: Mapping[str, Any],
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Per-task discrimination, spread, noise and saturation, and task-by-task
-    correlation, over the complete configurations."""
+    correlation, over the compared configurations."""
     if len(complete) < 3 or len(shared) < 2:
         return [], []
     x = np.array([[means[c][t] for c in complete] for t in shared])
@@ -518,10 +543,10 @@ def judge_agreement(values: Sequence[TrialValue]) -> dict[str, Any]:
 
 
 def group_statistics(
-    values: Iterable[TrialValue], ids: Sequence[str], complete: Sequence[str]
+    values: Iterable[TrialValue], ids: Sequence[str], compared: Sequence[str]
 ) -> dict[str, Any]:
     """Every inferential statistic for one group, as rows keyed by configuration, pair
-    or task; `complete` names the configurations that ran every task."""
+    or task; `compared` names the configurations the field compares (`compared_set`)."""
     rng = np.random.default_rng(SEED)
     values = list(values)
     by_key = _by_key(values)
@@ -541,7 +566,7 @@ def group_statistics(
         for b in ids
         if a != b and means[a] and means[b] and (row := pair(a, b, means))
     ]
-    finished = [c for c in ids if c in complete and c in per_config]
+    finished = [c for c in ids if c in compared and c in per_config]
     lookup = {(r["a"], r["b"]): r for r in pairs}
     family = [p for p in combinations(finished, 2) if p in lookup]
     adjusted_p = holm([lookup[p]["p_t"] for p in family])
