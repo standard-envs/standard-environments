@@ -70,6 +70,40 @@ def test_the_brief_sets_each_suggestion_beside_the_criteria(suggested, out):
     assert suggested in text and LEAK in text and CRITERION in text and "answer-leak" in text
 
 
+def test_a_criterion_with_no_score_still_reaches_the_reader(analyzed, out):
+    """A judge that errored on a criterion still recorded its words, which a suggestion can leak."""
+    errored = {"id": "c1", "name": "c1", "description": CRITERION, "value": 1, "error": "timeout"}
+    unscoped = {"id": "c2", "name": "The unscoped ask", "value": 1}
+    details = [{"review": {"score": None, "criteria": [errored]}}, {"criteria": [unscoped]}]
+    for execution in analyzed["executions"]:
+        for result in (out / execution["files"]["dir"]).rglob("result.json"):
+            (result.parent / "verifier").mkdir(exist_ok=True)
+            (result.parent / "verifier" / "reward-details.json").write_text(json.dumps(details))
+    _suggested(out, analyzed)
+
+    text = Path(_brief(out)).read_text()
+
+    assert CRITERION in text and "The unscoped ask" in text
+
+
+def test_a_changed_rule_asks_for_a_new_read(suggested, out, monkeypatch):
+    """An answer filed before a rule was added or reworded never put that rule to the reader."""
+    _answer(out, [{"id": suggested, "rule": None}])
+    assert _brief(out) is None
+    load = ra_common.load_config
+
+    def with_new_rule(name: str) -> dict:
+        """The rule registry with one more row, as an updated skill ships it."""
+        config = load(name)
+        if name != "suggestion-rules.toml":
+            return config
+        return {"rule": [*config["rule"], {"id": "new-rule", "ask": "Is it new?", "reason": "new"}]}
+
+    monkeypatch.setattr(ra_common, "load_config", with_new_rule)
+
+    assert _brief(out) is not None
+
+
 def test_no_criteria_means_nothing_to_check(analyzed, out):
     """A run with no hidden criteria staged has nothing a suggestion could leak."""
     _suggested(out, analyzed)

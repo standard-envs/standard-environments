@@ -350,6 +350,27 @@ def criterion_scores(details: Any) -> list[dict[str, Any]]:
     return [row for row in rows if (row["dimension"], row["criterion_id"]) not in ambiguous]
 
 
+def criterion_texts(details: Any) -> list[str]:
+    """Every criterion's own words the details hold, scored or not, in a dimension or not:
+    the grader asked it either way, and `criterion_scores` keeps only what it can compare."""
+    found: list[str] = []
+
+    def visit(value: Any, depth: int = 0) -> None:
+        """Walk any nesting a grader writes; only a `criteria` list names a criterion."""
+        if depth > 16:
+            return
+        if isinstance(value, dict):
+            for criterion in objects(value.get("criteria")):
+                text = criterion.get("description") or criterion.get("name") or criterion.get("id")
+                if isinstance(text, str) and text:
+                    found.append(text)
+        for child in value.values() if isinstance(value, dict) else value if isinstance(value, list) else ():
+            visit(child, depth + 1)
+
+    visit(details)
+    return found
+
+
 def execution(out: Path, entry: dict[str, Any]) -> dict[str, Any]:
     """Read only this execution's primary artifacts, never duplicate nested traces."""
     folder = out / (entry["files"].get("dir") or "raw/missing")

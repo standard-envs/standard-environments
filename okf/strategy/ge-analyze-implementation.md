@@ -210,12 +210,14 @@ read, the rule and why the card stores nothing.
 Run-analysis 0.15.0 adds one reader after the master summary (`ra_report.py check`, step 7). It
 wrote none of the report: it gets every suggestion the report would publish, the task analyses'
 and the master's, beside the grading criteria the staged runs recorded, and writes
-`suggestion-check.json`. Each row clears a suggestion or names a rule and quotes the words that
-break it. `finish` checks the quote against the suggestion, then moves a refused one to
-`held_back`, the same list the habit check uses. Nothing else holds a suggestion back: one the
-reader did not reach, a broken answer file or a quote that is not in the words all publish, as
-every suggestion did before this check, so a reader that fails cannot empty a report. The
-`built_from` marker only decides whether `check` writes a new brief.
+`suggestion-check.json`. The criteria come from each trial's `reward-details.json`, so one that
+errored or sits outside a dimension is read too, though the metrics keep only scored rows. Each
+row clears a suggestion or names a rule and quotes the words that break it. `finish` checks the
+quote against the suggestion, then moves a refused one to `held_back`, the same list the habit
+check uses. Nothing else holds a suggestion back: one the reader did not reach, a broken answer
+file or a quote that is not in the words all publish, as every suggestion did before this check,
+so a reader that fails cannot empty a report. The `built_from` marker only decides whether
+`check` writes a new brief, and it changes with a suggestion, a criterion or a rule row.
 
 The rule rows are `config/suggestion-rules.toml`, and a test holds each `id` to a hazard in the
 eval rubric, so the next rule is one row. Only `answer-leak` is a row today, because that is the

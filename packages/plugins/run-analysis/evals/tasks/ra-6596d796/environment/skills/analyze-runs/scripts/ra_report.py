@@ -537,14 +537,21 @@ class Run:
 
     @functools.cached_property
     def criteria(self) -> list[str]:
-        """Each distinct grading criterion the staged runs recorded, in its own words."""
-        rows = (c.get("description") or c["name"] for e in self.metrics["executions"] for c in e["criteria"])
-        return list(dict.fromkeys(rows))
+        """Each distinct grading criterion the staged runs recorded, in its own words, read
+        from the grader's files because the metrics keep only the scored ones."""
+        folders = (self.out / (e["files"].get("dir") or "raw/missing") for e in self.index["executions"])
+        paths = (path for folder in folders for path in sorted(folder.rglob("reward-details.json")))
+        return list(
+            dict.fromkeys(
+                text for path in paths for text in ra_metrics.criterion_texts(ra_metrics.read(path, self.out)[0])
+            )
+        )
 
     def check_fingerprint(self) -> str:
-        """What the suggestion check reads: a changed suggestion or criterion needs a new read."""
+        """What the suggestion check reads: a changed suggestion, criterion or rule needs a new read."""
         rows = [[s[k] for k in ("id", "where", "change", "expect")] for s in self.checked_suggestions()]
-        return ra_common.fingerprint(json.dumps(rows), *self.criteria)
+        rules = ra_common.load_config("suggestion-rules.toml")["rule"]
+        return ra_common.fingerprint(json.dumps(rows), json.dumps(rules, sort_keys=True), *self.criteria)
 
     def agent_json(self, name: str) -> Any:
         """A file an agent wrote as JSON, or None when it is missing or holds none."""
