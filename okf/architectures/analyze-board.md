@@ -479,9 +479,10 @@ launched. It is a table, not a flag in `definition`, because a toggle must mark 
 a group deletes its row. A custom benchmark's default group has no `leaderboard_groups` row until
 someone saves one, so it cannot be watched.
 
-`drain` asks for no rebuild on a plain scored change. It asks when an owner it marked has a watched
-group and a job in this change finished with nothing else in its run still going
-(`finished_watched_owners`), so a 258-job run asks once at the end. Two last jobs can commit
+`drain` asks for no rebuild on a plain scored change. It asks when an owner holding the changed
+task has a watched group and a job in this change finished with nothing else in its run still going
+(`finished_watched_owners`), so a 258-job run asks once at the end. Every job asks, marked or not,
+because a run's last job may hold no trial (79 of 356 production runs on 2026-11-01). Two last jobs can commit
 together, and each would read the other as running, so the check takes a transaction advisory lock
 per run first: the second waits for the first commit and then reads that job finished. "Still
 going" reads each slot's current execution, so a retry's replacement counts and the job it replaced
@@ -494,8 +495,10 @@ group's) and waits if a run is going. Otherwise it reads `new_trials` as the wat
 `jobs` analysis of the trials they may send, unless their digest matches the last one launched.
 The launch runs as the watcher under `launch_plugin_run`'s rules: the admin's saved pick, the
 launch switch, and only runs the watcher submitted, or any an admin may read. An inactive watcher
-starts nothing. A refusal is logged and stores no digest, so the next event tries again. Nothing
-polls, so a pass only runs when a run finishes, a removal asks for one, or a reader opens the board.
+starts nothing. A refusal is logged and stores no digest, so the next event tries again. A pass that
+launched runs one more, because a run finishing during the launch asks of the workflow already
+running. Nothing polls, so a pass only runs when a run finishes, a removal asks for one, or a reader
+opens the board.
 
 Rules on both lanes: watching is off by default. The same set of trials never launches twice, so a
 failed analysis does not start again by itself, and a new trial changes the set. Turning watching

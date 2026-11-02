@@ -23,7 +23,12 @@ from ge_api.db.tables import (
 )
 from ge_api.services.analyses import target_spec
 from ge_api.services.analyze_new_trials import new_trials
-from ge_api.services.analyze_stats import BOARD_OWNERS, BoardOwner
+from ge_api.services.analyze_stats import (
+    BOARD_OWNERS,
+    BoardOwner,
+    Family,
+    family_owners,
+)
 from ge_api.services.custom_benchmarks import CustomBenchmarkNotFound
 from ge_api.services.plugin_runs import (
     PluginRunRefused,
@@ -87,13 +92,12 @@ async def _watched_owners(session: AsyncSession) -> set[tuple[str, UUID]]:
 
 
 async def finished_watched_owners(
-    session: AsyncSession, owners: Iterable[tuple[str, UUID]], jobs: Collection[UUID]
+    session: AsyncSession, families: Iterable[Family], jobs: Collection[UUID]
 ) -> list[tuple[str, UUID]]:
-    """The *owners* with a watched group, once a run these *jobs* belong to has no job
-    left going, so a long run asks for its rebuild once and not once per job."""
-    marked = set(owners)
-    watched = marked & await _watched_owners(session) if marked else set()
-    if not watched:
+    """The owners of *families* with a watched group, once a run of these *jobs* has
+    nothing going; every job asks, since a run's last job may hold no trial to mark."""
+    watched = await _watched_owners(session)
+    if not watched or not jobs:
         return []
     finished = (
         await session.execute(
@@ -114,7 +118,9 @@ async def finished_watched_owners(
             sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:scope, 0))"),
             {"scope": f"watched-run:{run}"},
         )
-    return [] if await _runs_running(session, runs) else sorted(watched)
+    if await _runs_running(session, runs):
+        return []
+    return sorted(watched & await family_owners(session, families))
 
 
 async def _covered(
@@ -145,9 +151,9 @@ async def _launch_group(
     kind: BoardOwner,
     owner_id: UUID,
     row_id: UUID,
-) -> None:
-    """Start the analysis of one watched group's new trials as its watcher, unless a
-    run is still going, no trial is theirs to send or the set already launched."""
+) -> bool:
+    """Start the analysis of one watched group's new trials as its watcher, and say so,
+    unless a run is going, no trial is theirs to send or the set already launched."""
     watch = await session.get(WatchedGroup, row_id, with_for_update=True)
     group = await session.get(LeaderboardGroup, row_id)
     # A route's sign-in refuses an inactive account; a launch from a worker has none.
@@ -156,17 +162,17 @@ async def _launch_group(
         or group is None
         or not await parties_active(session, watch.watched_by)
     ):
-        return
+        return False
     covered, runs = await _covered(session, kind, owner_id, group.group_id)
     if await _runs_running(session, runs):
-        return
+        return False
     principal: Principal = await owner_principal(session, watch.watched_by)
     fresh = await new_trials(session, principal, covered)
     trials = fresh["launch_trial_ids"]
     joined = ",".join(map(str, trials))
     digest = f"sha256:{hashlib.sha256(joined.encode()).hexdigest()}"
     if not trials or digest == watch.launched_digest:
-        return
+        return False
     spec = target_spec(
         round_id=None,
         group_id=None,
@@ -178,6 +184,7 @@ async def _launch_group(
         session, services, api, spec, principal, ANALYZE_PLUGIN, catalogs=catalogs
     )
     watch.launched_digest = digest
+    return True
 
 
 async def launch_watched_groups(
@@ -187,9 +194,9 @@ async def launch_watched_groups(
     catalogs: ModelCatalogService | None,
     kind_name: str,
     owner_id: UUID,
-) -> None:
-    """Check each of an owner's watched groups in its own commit, at the end of a
-    rebuild pass; a refusal is logged with no digest, so the next event retries."""
+) -> bool:
+    """Check each of an owner's watched groups in its own commit after a rebuild pass,
+    and say if one launched; a refusal stores no digest, so the next event retries."""
     [kind] = [row for row in BOARD_OWNERS if row.kind == kind_name]
     async with sessions() as session:
         watched = list(
@@ -201,17 +208,20 @@ async def launch_watched_groups(
                 .where(getattr(LeaderboardGroup, kind.saved_column) == owner_id)
             )
         )
+    launched = False
     for row_id in watched:
         try:
             async with sessions() as session:
-                await _launch_group(
+                started = await _launch_group(
                     session, services, api, catalogs, kind, owner_id, row_id
                 )
                 await session.commit()
+            launched = launched or started
         except PluginRunRefused as exc:
             logger.warning(
                 "watched group launch refused group=%s code=%s", row_id, exc.code
             )
+    return launched
 
 
 async def benchmark_group(

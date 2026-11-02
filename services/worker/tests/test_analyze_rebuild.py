@@ -121,12 +121,16 @@ async def test_a_pass_lost_with_its_worker_times_out_on_its_heartbeat() -> None:
     assert passes.heartbeat_timeouts == [timedelta(seconds=120)]
 
 
-@pytest.mark.parametrize(("again", "checked"), [(False, 1), (True, 0)])
+@pytest.mark.parametrize(
+    ("again", "launched", "checked", "more"),
+    [(False, False, 1, False), (False, True, 1, True), (True, False, 0, True)],
+)
 async def test_a_quiet_pass_ends_on_the_watched_group_check(
-    monkeypatch, again: bool, checked: int
+    monkeypatch, again: bool, launched: bool, checked: int, more: bool
 ) -> None:
     """A pass that found no new mark checks the owner's watched groups; one that did
-    leaves that to the pass after it, so the boards it reads are current."""
+    leaves that to the pass after it. A launch takes seconds, and a run finishing during
+    it joins this workflow, so a pass that launched runs one more."""
 
     async def rebuilt(*_args) -> bool:
         """Answer whether a mark arrived."""
@@ -134,9 +138,10 @@ async def test_a_quiet_pass_ends_on_the_watched_group_check(
 
     calls: list[tuple] = []
 
-    async def launch(*args) -> None:
-        """Record the check."""
+    async def launch(*args) -> bool:
+        """Record the check, and answer whether it started an analysis."""
         calls.append(args)
+        return launched
 
     monkeypatch.setattr(analyze_rebuild, "rebuild_owner", rebuilt)
     owner = uuid4()
@@ -144,7 +149,7 @@ async def test_a_quiet_pass_ends_on_the_watched_group_check(
         analyze_rebuild.AnalyzeRebuildActivities(None, launch).rebuild,
         AnalyzeRebuildInput("benchmark", str(owner)),
     )
-    assert found is again
+    assert found is more
     assert calls == [("benchmark", owner)] * checked
 
 

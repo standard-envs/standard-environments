@@ -40,6 +40,7 @@ from ge_api.db.tables import (
     RunGroupAttemptExecution,
     RunGroupAttemptInitialJob,
     RunGroupAttemptSlot,
+    RunGroupJob,
     RunGroupSampleOrdinal,
     RunGroupTarget,
     ScoreRefreshQueue,
@@ -177,9 +178,9 @@ async def _watched_run(client, session):  # noqa: ANN001, ANN202
     return benchmark, tasks, launch, group
 
 
-async def _launch(api_app, session, kind: str, owner: UUID) -> None:  # noqa: ANN001
-    """The check a rebuild pass ends with."""
-    await launch_watched_groups(
+async def _launch(api_app, session, kind: str, owner: UUID) -> bool:  # noqa: ANN001
+    """The check a rebuild pass ends with: whether it started an analysis."""
+    return await launch_watched_groups(
         worker_sessions(session),
         api_app.state.services,
         get_api_settings(),
@@ -301,6 +302,23 @@ async def test_only_the_last_job_of_a_watched_run_asks_for_a_rebuild(
     assert await _asked(session, second) == {("benchmark", benchmark.benchmark_id)}
 
 
+async def test_a_run_ending_on_a_job_with_no_trial_still_asks(client, session, users):
+    """79 of 356 production runs end on a job with no trial; each finished all the same."""
+    benchmark, tasks, launch, _ = await _watched_run(client, session)
+    job = await _run(session, tasks[0], status=RunStatus.RUNNING, submitted_by=OWNER)
+    session.add(
+        RunGroupJob(
+            group_id=launch.group_id, task_id=tasks[0].task_id, job_id=job.job_id
+        )
+    )
+    await session.flush()
+    await _slot(session, launch, tasks[0], job)
+    job.status = RunStatus.CANCELLED
+    await session.flush()
+
+    assert await _asked(session, job) == {("benchmark", benchmark.benchmark_id)}
+
+
 async def test_a_run_no_one_watches_asks_for_nothing(client, session, users):
     """A finished job with no watched group leaves the rebuild to its reader."""
     benchmark, tasks, launch = await _scored(session)
@@ -390,12 +408,12 @@ async def test_the_same_trials_never_launch_twice(client, session, users, api_ap
     await _set_up_plugin(client)
     benchmark, _, _, _ = await _watched_run(client, session)
 
-    await _launch(api_app, session, "benchmark", benchmark.benchmark_id)
+    assert await _launch(api_app, session, "benchmark", benchmark.benchmark_id)
     (first,) = await _analyses(session)
     first.status = "failed"
     await session.flush()
-    await _launch(api_app, session, "benchmark", benchmark.benchmark_id)
 
+    assert not await _launch(api_app, session, "benchmark", benchmark.benchmark_id)
     assert len(await _analyses(session)) == 1
 
 
@@ -551,6 +569,7 @@ async def test_two_last_jobs_committing_together_ask_once(isolated_engine) -> No
             await _slot(session, run, task, job)
             jobs.append(job)
     owner = ("benchmark", benchmark.benchmark_id)
+    families = {(task.org, task.name) for task in tasks}
 
     async def finish(job_session, job):  # noqa: ANN001, ANN202
         """Finish *job* and ask, leaving the transaction open as a drain does."""
@@ -559,7 +578,7 @@ async def test_two_last_jobs_committing_together_ask_once(isolated_engine) -> No
             .where(JobSubmission.job_id == job.job_id)
             .values(status=RunStatus.SUCCEEDED)
         )
-        return await finished_watched_owners(job_session, [owner], {job.job_id})
+        return await finished_watched_owners(job_session, families, {job.job_id})
 
     async with sessions() as first, sessions() as second:
         assert await finish(first, jobs[0]) == []

@@ -39196,7 +39196,7 @@
     "/datasets/{dataset_id}/leaderboard/groups/{group_id}/watch": {
       "get": {
         "description": "Whether a group is watched, for those who may change it.",
-        "operationId": "readGroupWatch",
+        "operationId": "readDatasetGroupWatch",
         "parameters": [
           {
             "in": "path",
@@ -39241,14 +39241,14 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Read Group Watch",
+        "summary": "Read Dataset Group Watch",
         "tags": [
           "datasets"
         ]
       },
       "put": {
         "description": "Turn watching a group on or off; each analysis runs as whoever turned it on.",
-        "operationId": "writeGroupWatch",
+        "operationId": "writeDatasetGroupWatch",
         "parameters": [
           {
             "in": "path",
@@ -39303,7 +39303,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Write Group Watch",
+        "summary": "Write Dataset Group Watch",
         "tags": [
           "datasets"
         ]

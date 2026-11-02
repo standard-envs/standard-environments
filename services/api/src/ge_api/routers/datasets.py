@@ -888,7 +888,7 @@ async def update_leaderboard_group(
 @router.get(
     "/{dataset_id}/leaderboard/groups/{group_id}/watch", response_model=GroupWatch
 )
-async def read_group_watch(
+async def read_dataset_group_watch(
     principal: CurrentUser, session: DbSession, dataset_id: UUID, group_id: UUID
 ) -> GroupWatch:
     """Whether a group is watched, for those who may change it."""
@@ -904,7 +904,7 @@ async def read_group_watch(
 @router.put(
     "/{dataset_id}/leaderboard/groups/{group_id}/watch", response_model=GroupWatch
 )
-async def write_group_watch(
+async def write_dataset_group_watch(
     principal: CurrentUser,
     session: DbSession,
     dataset_id: UUID,

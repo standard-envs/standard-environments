@@ -1682,6 +1682,18 @@ def owner_of(row: StoredBoard) -> tuple[str, UUID]:
     raise TypeError(f"not a stored board: {type(row).__name__}")
 
 
+async def family_owners(
+    session: AsyncSession, families: Iterable[Family]
+) -> set[tuple[str, UUID]]:
+    """The (kind, owner) of every owner holding one of these families; marks nothing."""
+    changed = set(families)
+    return {
+        (kind.kind, owner_id)
+        for kind in BOARD_OWNERS
+        for owner_id in await kind.holdings(session, changed, None)
+    }
+
+
 async def mark_family_boards(
     session: AsyncSession, families: Iterable[Family], why: str = DATA
 ) -> list[tuple[str, UUID]]:

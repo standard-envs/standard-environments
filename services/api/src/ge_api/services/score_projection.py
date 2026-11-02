@@ -714,19 +714,22 @@ async def drain(session: AsyncSession, queued: Sequence[Any]) -> int:
                         session, [(org, name, row.job_id) for row in rows]
                     )
                     removes = await _removes(session, rows)
-                    if removes or await _holds_a_trial(session, rows):
-                        owners = await mark_family_boards(session, {(org, name)})
-                        asked = (
-                            owners
-                            if removes
-                            else await finished_watched_owners(
-                                session,
-                                owners,
-                                {row.job_id for row in rows if row.job_id},
-                            )
+                    owners = (
+                        await mark_family_boards(session, {(org, name)})
+                        if removes or await _holds_a_trial(session, rows)
+                        else []
+                    )
+                    asked = (
+                        owners
+                        if removes
+                        else await finished_watched_owners(
+                            session,
+                            {(org, name)},
+                            {row.job_id for row in rows if row.job_id},
                         )
-                        if asked:
-                            request_rebuilds(session, asked)
+                    )
+                    if asked:
+                        request_rebuilds(session, asked)
                     await _dequeue(session, ids)
                 error = None
                 projected |= {row.job_id for row in rows if row.job_id is not None}
