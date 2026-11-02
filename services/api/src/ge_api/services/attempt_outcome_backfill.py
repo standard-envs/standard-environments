@@ -32,14 +32,15 @@ from ge_core.harbor.attempt_outcome import (
     ATTEMPT_FAILURE_KEY,
     ATTEMPT_OUTCOME_KEY,
     GRADED_AGENT_ERROR_TYPES,
+    GRADED_ZERO_KEYS,
     NO_ANSWER,
     SCORE_REASON_KEY,
-    TIMEOUT_ZERO_KEY,
     classify_agent_phase,
     classify_grader_attestation,
     classify_score_reason,
     classify_step_failures,
     graded_agent_error,
+    graded_zero_key,
     scored_agent_error,
     ungraded_agent_error,
 )
@@ -59,7 +60,7 @@ GATEWAY_USAGE_KEY = "_ge_gateway_usage"
 class AttemptOutcomeBackfillReport:
     """What one attempt-outcome backfill pass found and changed."""
 
-    graded_timeout_trial_ids: list[UUID] = field(default_factory=list)
+    graded_agent_error_trial_ids: list[UUID] = field(default_factory=list)
     rescored_agent_exit_trial_ids: list[UUID] = field(default_factory=list)
     repaired_job_ids: list[UUID] = field(default_factory=list)
     considered: int = 0
@@ -128,6 +129,9 @@ async def backfill_attempt_outcomes(
         if include_graded_timeouts
         else ([], [])
     )
+    # Review (dry run, a job holding both kinds): a job runs one lane, so a stored
+    # graded exception (one machine) and a failed split exit never share one; 0 jobs
+    # held both on 2026-11-02, so each pass previews its own jobs exactly.
     rescored, rescored_jobs = (
         await _rescore_failed_graded_agent_errors(
             session, job_id=job_id, dry_run=dry_run
@@ -218,7 +222,7 @@ async def backfill_attempt_outcomes(
     if not dry_run:
         await session.flush()
     return AttemptOutcomeBackfillReport(
-        graded_timeout_trial_ids=timeout_trials,
+        graded_agent_error_trial_ids=timeout_trials,
         rescored_agent_exit_trial_ids=rescored,
         repaired_job_ids=repaired_jobs,
         considered=len(trials),
@@ -555,7 +559,7 @@ async def _backfill_graded_agent_errors(
             payload = dict(trial.harbor_payload or {})
             # Ingestion's mark is trusted; a fresh 0 needs a null result (ingestion
             # failed a NOT SCORED one). Review: a stored failed attempt isn't re-read.
-            zero = payload.get(TIMEOUT_ZERO_KEY) is True or (
+            zero = any(payload.get(key) is True for key in GRADED_ZERO_KEYS) or (
                 payload.get("verifier_result") is None and ungraded_agent_error(payload)
             )
             if (
@@ -587,7 +591,7 @@ async def _backfill_graded_agent_errors(
                         status=RewardStatus.SCORED,
                     )
                 )
-                payload[TIMEOUT_ZERO_KEY] = True
+                payload[graded_zero_key(payload)] = True
                 trial.harbor_payload = payload
             elif (
                 not rewards

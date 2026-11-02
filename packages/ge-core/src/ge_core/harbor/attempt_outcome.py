@@ -215,7 +215,28 @@ NON_ZERO_AGENT_EXIT = NonZeroAgentExitCodeError.__name__
 GRADED_AGENT_ERROR_TYPES = frozenset(error.__name__ for error in GRADED_AGENT_ERRORS)
 
 #: Marks a trial ingestion scored 0: a graded agent error ended it before any reward.
+#: A timeout keeps its own key, which the timeout counts read; other errors share one.
 TIMEOUT_ZERO_KEY = "_ge_timeout_zero"
+AGENT_ERROR_ZERO_KEY = "_ge_agent_error_zero"
+GRADED_ZERO_KEYS = (TIMEOUT_ZERO_KEY, AGENT_ERROR_ZERO_KEY)
+
+
+def graded_zero_key(
+    trial_result: Mapping[str, Any], agent_record: Mapping[str, Any] | None = None
+) -> str:
+    """The mark for a graded 0: the timeout key when any record timed out."""
+    for record in (trial_result, agent_record):
+        if not isinstance(record, Mapping):
+            continue
+        steps = record.get("step_results")
+        for item in (record, *(steps if isinstance(steps, list) else [])):
+            info = item.get("exception_info") if isinstance(item, Mapping) else None
+            if (
+                isinstance(info, Mapping)
+                and info.get("exception_type") == AGENT_TIMEOUT
+            ):
+                return TIMEOUT_ZERO_KEY
+    return AGENT_ERROR_ZERO_KEY
 
 
 def _finished_graded_agent_error(
@@ -261,6 +282,8 @@ def _finished_graded_agent_error(
 def _left_work(record: Mapping[str, Any]) -> bool:
     """A non-zero exit's record shows the agent ran (Harbor grades only errors raised in
     `_run_agent`, not an install in setup) and recorded at least one model token."""
+    # Review (a boolean counter as model work): Harbor writes these as `int | None`
+    # through pydantic; all 22,000 stored counters were numbers or null (2026-11-02).
     execution = record.get("agent_execution")
     usage = record.get("agent_result")
     return (

@@ -526,7 +526,7 @@ async def test_graded_timeout_backfill_repairs_job_and_preserves_cancellation(
     report = await backfill_attempt_outcomes(
         session, job_id=job_id, dry_run=dry_run, include_graded_timeouts=True
     )
-    assert report.graded_timeout_trial_ids == [trial_id]
+    assert report.graded_agent_error_trial_ids == [trial_id]
     assert report.repaired_job_ids == [job_id]
     trial = await session.get(Trial, trial_id)
     submission = await session.get(JobSubmission, job_id)
@@ -553,7 +553,7 @@ async def test_graded_timeout_backfill_repairs_job_and_preserves_cancellation(
         again = await backfill_attempt_outcomes(
             session, job_id=job_id, include_graded_timeouts=True
         )
-        assert again.graded_timeout_trial_ids == []
+        assert again.graded_agent_error_trial_ids == []
         assert again.repaired_job_ids == []
 
 
@@ -736,7 +736,7 @@ async def test_a_stored_one_machine_non_zero_exit_is_cleared_like_a_timeout(
         session, job_id=job_id, include_graded_timeouts=True
     )
 
-    assert report.graded_timeout_trial_ids == [trial.trial_id]
+    assert report.graded_agent_error_trial_ids == [trial.trial_id]
     assert report.repaired_job_ids == []
     assert (await session.get(Trial, trial.trial_id)).exception_type is None
     assert (await session.get(JobSubmission, job_id)).status == RunStatus.FAILED
@@ -874,7 +874,7 @@ async def test_the_outcome_backfill_command_restores_rescored_trials_criteria(
         """One rescored non-zero exit and one graded timeout."""
         return AttemptOutcomeBackfillReport(
             rescored_agent_exit_trial_ids=[rescored],
-            graded_timeout_trial_ids=[timed_out],
+            graded_agent_error_trial_ids=[timed_out],
         )
 
     async def details(_session, _resolve, **kwargs):
@@ -904,6 +904,9 @@ async def test_the_outcome_backfill_command_restores_rescored_trials_criteria(
     assert [call["trial_ids"] for call in calls] == [[timed_out, rescored]]
     out = capsys.readouterr().out
     assert "criteria_restored=1" in out
+    # A one-machine non-zero exit is repaired here too, so it is not called a timeout.
+    assert f"  graded_agent_error: {timed_out}" in out
+    assert "graded_timeout" not in out
 
 
 async def test_a_rescored_agent_exit_leaves_a_job_whose_other_trial_failed(
@@ -1043,7 +1046,7 @@ async def test_an_empty_verifier_result_gets_no_backfilled_zero(session, users):
 
     report = await backfill_attempt_outcomes(session, include_graded_timeouts=True)
 
-    assert report.graded_timeout_trial_ids == []
+    assert report.graded_agent_error_trial_ids == []
     assert trial.exception_type == "AgentTimeoutError"
     assert await _reward_rows(session, trial.trial_id) == []
 
@@ -1102,7 +1105,7 @@ async def test_an_ungraded_timeout_backfills_to_a_finished_zero(
         session, job_id=job_id, dry_run=dry_run, include_graded_timeouts=True
     )
 
-    assert report.graded_timeout_trial_ids == [trial_id]
+    assert report.graded_agent_error_trial_ids == [trial_id]
     assert report.repaired_job_ids == [job_id]
     trial = await session.get(Trial, trial_id)
     submission = await session.get(JobSubmission, job_id)
@@ -1205,7 +1208,7 @@ async def test_timeout_backfill_never_repairs_missing_or_errored_grades(
         )
         await session.flush()
     report = await backfill_attempt_outcomes(session, include_graded_timeouts=True)
-    assert report.graded_timeout_trial_ids == []
+    assert report.graded_agent_error_trial_ids == []
     assert trial.exception_type == "AgentTimeoutError"
 
 
@@ -1255,7 +1258,7 @@ async def test_timeout_repair_pagination_skips_preclassified_attempt_failures(
     report = await backfill_attempt_outcomes(
         session, include_graded_timeouts=True, limit=1
     )
-    assert report.graded_timeout_trial_ids == [eligible.trial_id]
+    assert report.graded_agent_error_trial_ids == [eligible.trial_id]
     assert eligible.exception_type is None
     assert failed.exception_type == "AgentTimeoutError"
 
@@ -1363,7 +1366,7 @@ async def test_timeout_repair_does_not_restore_no_answer_label(session, users):
         include_score_reasons=True,
         resolve=resolve,
     )
-    assert report.graded_timeout_trial_ids == [trial.trial_id]
+    assert report.graded_agent_error_trial_ids == [trial.trial_id]
     assert report.score_reasons_backfilled == 0
     assert SCORE_REASON_KEY not in trial.harbor_payload
 
@@ -1393,13 +1396,13 @@ async def test_timeout_repair_pages_past_unrepairable_grades(session, users):
     first = await backfill_attempt_outcomes(
         session, include_graded_timeouts=True, limit=1
     )
-    assert first.graded_timeout_trial_ids == []
+    assert first.graded_agent_error_trial_ids == []
     assert first.last_trial_id == UUID(int=201)
     assert not first.page_exhausted
     second = await backfill_attempt_outcomes(
         session, include_graded_timeouts=True, limit=1, after=first.last_trial_id
     )
-    assert second.graded_timeout_trial_ids == [UUID(int=202)]
+    assert second.graded_agent_error_trial_ids == [UUID(int=202)]
     assert second.last_trial_id == UUID(int=202)
 
 
@@ -1449,7 +1452,7 @@ async def test_timeout_repairs_stay_within_interleaved_outcome_pages(
         )
         assert report.considered == 1
         assert report.last_trial_id == UUID(int=identifier)
-        assert report.graded_timeout_trial_ids == (
+        assert report.graded_agent_error_trial_ids == (
             [UUID(int=identifier)] if identifier % 2 == 0 else []
         )
         assert not report.page_exhausted
@@ -1505,7 +1508,9 @@ async def test_timeout_repair_requires_counted_evidence(
     )
     await session.flush()
     report = await backfill_attempt_outcomes(session, include_graded_timeouts=True)
-    assert report.graded_timeout_trial_ids == ([trial.trial_id] if repairable else [])
+    assert report.graded_agent_error_trial_ids == (
+        [trial.trial_id] if repairable else []
+    )
     assert trial.exception_type == (None if repairable else "AgentTimeoutError")
     assert await _reward_rows(session, trial.trial_id) == [(0.0, "scored", None)]
 
@@ -1559,7 +1564,7 @@ async def test_timeout_repair_reconsiders_jobs_after_independent_correction(
     first = await backfill_attempt_outcomes(
         session, job_id=job_id, include_graded_timeouts=True
     )
-    assert first.graded_timeout_trial_ids == [trial_id]
+    assert first.graded_agent_error_trial_ids == [trial_id]
     assert first.repaired_job_ids == []
     assert trial.exception_type is None
     assert submission.status == RunStatus.FAILED
@@ -1572,7 +1577,7 @@ async def test_timeout_repair_reconsiders_jobs_after_independent_correction(
     again = await backfill_attempt_outcomes(
         session, job_id=job_id, include_graded_timeouts=True, dry_run=dry_run
     )
-    assert again.graded_timeout_trial_ids == []
+    assert again.graded_agent_error_trial_ids == []
     assert again.repaired_job_ids == [job_id]
     submission = await session.get(JobSubmission, job_id)
     assert submission.status == (RunStatus.FAILED if dry_run else RunStatus.SUCCEEDED)
@@ -1581,7 +1586,7 @@ async def test_timeout_repair_reconsiders_jobs_after_independent_correction(
     final = await backfill_attempt_outcomes(
         session, job_id=job_id, include_graded_timeouts=True
     )
-    assert final.graded_timeout_trial_ids == []
+    assert final.graded_agent_error_trial_ids == []
     assert final.repaired_job_ids == ([job_id] if dry_run else [])
     assert submission.status == RunStatus.SUCCEEDED
 
@@ -1610,7 +1615,7 @@ async def test_timeout_repair_cannot_use_job_gateway_calls_as_trial_evidence(
     )
     await session.flush()
     report = await backfill_attempt_outcomes(session, include_graded_timeouts=True)
-    assert report.graded_timeout_trial_ids == []
+    assert report.graded_agent_error_trial_ids == []
     await session.refresh(trial)
     assert trial.exception_type == "AgentTimeoutError"
 
@@ -1771,7 +1776,7 @@ async def test_timeout_backfill_locks_submissions_before_concurrent_ingest_trial
     assert summary.n_trials == 1
     assert report.considered == 2
     assert report.last_trial_id == trial_ids[1]
-    assert report.graded_timeout_trial_ids == [trial_ids[1]]
+    assert report.graded_agent_error_trial_ids == [trial_ids[1]]
     assert report.repaired_job_ids == job_ids
     assert [submission.status for submission in cached_submissions] == [
         "succeeded",

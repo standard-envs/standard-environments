@@ -42,7 +42,7 @@ sequenceDiagram
     end
     IJ->>DB: project_retained_job_metrics :1449
     IJ-->>FT: IngestSummary(n_trials, n_rewards, quarantined)
-    FT->>FT: _promote_graded_timeouts :3652
+    FT->>FT: _promote_graded_agent_errors :4109
     FT->>FT: _reconcile_model_usage :3654
     FT->>FT: _demote_failed_attempts :3671
     FT->>FT: _record_terminal_failure :3686
@@ -76,7 +76,7 @@ See Step 2.
 
 ### Worker finishes
 
-`_promote_graded_timeouts`, `_reconcile_model_usage`, `_demote_failed_attempts`, then **one commit** (`:3696`), and only then irreversible cleanup and `ack`.
+`_promote_graded_agent_errors`, `_reconcile_model_usage`, `_demote_failed_attempts`, then **one commit** (`:3696`), and only then irreversible cleanup and `ack`.
 
 </Steps>
 

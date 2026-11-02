@@ -183,7 +183,6 @@ from ge_core.harbor.attempt_outcome import (
     ATTEMPT_FAILURE_KEY,
     ATTEMPT_OUTCOME_KEY,
     SCORE_REASON_KEY,
-    TIMEOUT_ZERO_KEY,
     AttemptFailure,
     classify_agent_phase,
     classify_agent_record,
@@ -195,6 +194,7 @@ from ge_core.harbor.attempt_outcome import (
     collect_agent_model_call_evidence,
     collect_verifier_stdout,
     graded_agent_error,
+    graded_zero_key,
     ungraded_agent_error,
     zero_reward_view,
 )
@@ -1814,7 +1814,9 @@ async def ingest_trial_result(
         harbor_payload[ATTEMPT_FAILURE_KEY] = attempt_failure.projection()
     else:
         if error_zero:
-            harbor_payload[TIMEOUT_ZERO_KEY] = True
+            harbor_payload[graded_zero_key(scrubbed_trial, evidence.agent_record)] = (
+                True
+            )
         # Review (PR 765, a no-answer timeout counted as a scored zero): by design. A
         # graded timeout made model calls and its empty answer is the agent running out
         # of time, so it earns 0; a `no_answer` also earns 0 after agent output

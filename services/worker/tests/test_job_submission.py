@@ -7549,6 +7549,7 @@ async def test_ingested_graded_timeout_is_not_demoted(
     [
         ("AgentTimeoutError", False, True),
         ("AgentTimeoutError", True, True),
+        ("NonZeroAgentExitCodeError", False, True),
         ("RewardFileNotFoundError", False, False),
     ],
 )
@@ -7585,7 +7586,10 @@ async def test_a_harbor_failed_timeout_job_finishes_once_its_zero_is_scored(
             "n_cache_tokens": 0,
             "n_output_tokens": 2855,
         },
-        "agent_execution": {"finished_at": "2026-10-08T13:29:57Z"},
+        "agent_execution": {
+            "started_at": "2026-10-08T13:25:10Z",
+            "finished_at": "2026-10-08T13:29:57Z",
+        },
         "exception_info": {"exception_type": exception_type},
         "verifier": {
             "started_at": "2026-10-08T13:29:57Z",

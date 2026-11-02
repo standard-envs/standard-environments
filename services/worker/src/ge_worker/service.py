@@ -207,8 +207,8 @@ from ge_core.gcp_batch.placement import (
 )
 from ge_core.harbor.attempt_outcome import (
     ATTEMPT_FAILURE_KEY,
+    GRADED_ZERO_KEYS,
     SOURCE_EVIDENCE_INVALID,
-    TIMEOUT_ZERO_KEY,
     classify_agent_record,
     exception_detail,
     grading_exception_reason,
@@ -4229,12 +4229,20 @@ class JobService:
             or job.kind != HARBOR_RUN_KIND
         ):
             return current
+        # Review (P1, a graded exit that kept its reward): Harbor exits 0 then; 25
+        # graded timeouts with rewards all have succeeded jobs and no mark (2026-11-02),
+        # and Harbor grades both errors alike, so only a synthesized 0 needs promoting.
         # Ingestion's own mark, which a regrade's grader-result trial carries too.
         timed_out = (
             sa.exists()
             .where(
                 Trial.job_id == JobSubmission.job_id,
-                Trial.harbor_payload[TIMEOUT_ZERO_KEY].as_boolean(),
+                sa.or_(
+                    *(
+                        Trial.harbor_payload[key].as_boolean()
+                        for key in GRADED_ZERO_KEYS
+                    )
+                ),
             )
             .correlate(JobSubmission)
         )

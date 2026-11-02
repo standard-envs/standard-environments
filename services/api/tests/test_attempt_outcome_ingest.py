@@ -23,9 +23,11 @@ from ge_api.db.tables import (
 from ge_api.services import results as results_service
 from ge_api.services.results import ingest_job_result, ingest_trial_result
 from ge_core.harbor.attempt_outcome import (
+    AGENT_ERROR_ZERO_KEY,
     AGENT_NO_MODEL_CALLS,
     ATTEMPT_FAILURE_KEY,
     ATTEMPT_OUTCOME_KEY,
+    GRADED_ZERO_KEYS,
     NOT_SCORED_MARK,
     TIMEOUT_ZERO_KEY,
 )
@@ -1647,17 +1649,25 @@ async def test_a_timeout_with_errored_grading_keeps_its_error(session, users):
     assert trial.exception_type == "AgentTimeoutError"
 
 
+@pytest.mark.parametrize(
+    ("error", "marker"),
+    [
+        ("AgentTimeoutError", TIMEOUT_ZERO_KEY),
+        ("NonZeroAgentExitCodeError", AGENT_ERROR_ZERO_KEY),
+    ],
+)
 @pytest.mark.parametrize("verifier_result", [None, {"rewards": {}}])
 async def test_an_agent_timeout_with_no_reward_is_a_finished_zero(
-    session, users, verifier_result
+    session, users, verifier_result, error, marker
 ):
     """PinchBench gh-issue-triage: the agent ran out of time and the grader wrote no
-    reward, so the attempt is finished and scores 0; the raw timeout is kept."""
+    reward, so the attempt is finished and scores 0; the raw timeout is kept. A graded
+    non-zero exit's 0 takes its own mark, which the timeout counts do not read."""
     from ge_api.services.results import _TrialEvidence
 
     trial_id = uuid4()
     result = _trial_result(trial_id, usage=412, rewards={})
-    timeout = {"exception_type": "AgentTimeoutError", "exception_message": "300.0 s"}
+    timeout = {"exception_type": error, "exception_message": "300.0 s"}
     result["exception_info"] = timeout
     result["verifier_result"] = verifier_result
     result["verifier"] = {
@@ -1675,7 +1685,8 @@ async def test_an_agent_timeout_with_no_reward_is_a_finished_zero(
     trial = await session.get(Trial, trial_id)
     assert trial.exception_type is None
     assert ATTEMPT_OUTCOME_KEY not in trial.harbor_payload
-    assert trial.harbor_payload[TIMEOUT_ZERO_KEY] is True
+    assert trial.harbor_payload[marker] is True
+    assert {*GRADED_ZERO_KEYS} & {*trial.harbor_payload} == {marker}
     assert trial.harbor_payload["exception_info"] == timeout
     assert trial.harbor_payload["verifier_result"] == verifier_result
     assert await _rows(session, trial_id) == [("reward", 0.0, "scored", None)]

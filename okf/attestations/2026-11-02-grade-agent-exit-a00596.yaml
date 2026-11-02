@@ -32,3 +32,29 @@
   status: pass
   method: "Read the graded agent error row and the two changed paragraphs against _finished_graded_agent_error and _left_work in attempt_outcome.py, classify_grader_attestation, and _rescore_failed_graded_agent_errors in attempt_outcome_backfill.py with their new tests; the 31/122/17 split is from the read-only query in .notes/scratch/2026-11-01-astra-failures/execution-split.py. Did not re-read the note's other sections."
   details: "Review fixes (2026-11-02): the graded-errors paragraph and table row say a non-zero exit counts only when its record shows the agent ran and made a model call (_left_work), naming the 31 setup and 122 unmetered stored attempts that stay failed; the backfill paragraph says the rescore leaves a grader-attested-incomplete attempt and never writes a 0."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/grade-agent-exit"
+  at: "2026-11-02T17:41:34Z"
+  kind: reread
+  status: pass
+  method: "Read the ungraded agent error row, the zero paragraph and the backfill paragraph against graded_zero_key and GRADED_ZERO_KEYS in attempt_outcome.py, the error_zero write in results.py, the zero read and write in _backfill_graded_agent_errors, _promote_graded_agent_errors in ge_worker/service.py, and the criteria restore in _run_attempt_outcome_backfill (cli.py) with backfill_verifier_details(trial_ids=...). Did not re-read the note's other sections."
+  details: "Review round 1 (2026-11-02): a non-zero exit's graded 0 is marked _ge_agent_error_zero and a timeout's keeps _ge_timeout_zero, the worker promotes on either, and an applied backfill reads rescored trials' criteria back from their retained trees."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/grade-agent-exit"
+  at: "2026-11-02T17:41:35Z"
+  kind: reread
+  status: pass
+  method: "Read the run-scores sentence on timeout rate against timeout_trials in custom_benchmark_run_scores.py and the timeout_zero column in dataset_leaderboard.py, which read _ge_timeout_zero only. Did not re-read the rest of the note."
+  details: "Timeout rate counts scored timeouts only; a non-zero exit's graded 0 carries _ge_agent_error_zero and is not counted (2026-11-02)."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/grade-agent-exit"
+  at: "2026-11-02T17:41:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because custom-benchmarks.md changed. Searched both notes for timeout_zero, _ge_timeout, timeout rate and graded 0 with no hits; neither describes the run-scores timeout rate. Did not read either note in full."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/grade-agent-exit"
+  at: "2026-11-02T17:41:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because custom-benchmarks.md changed. Searched both notes for timeout_zero, _ge_timeout, timeout rate and graded 0 with no hits; neither describes the run-scores timeout rate. Did not read either note in full."

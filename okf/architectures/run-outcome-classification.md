@@ -238,7 +238,7 @@ file creates no execution, trial evidence, grading event, or outcome projection.
 | failed attempt (verifier) | the judge could not grade (`verifier_not_scored`, retryable as-is; `judge_credential_unusable` and `judge_model_unsupported`, not retryable as submitted: the credential or the model must change) | same, phase `verifier` |
 | failed attempt (step) | a multi-step trial in which any step raised an exception other than an agent timeout or a cancellation (`classify_step_failures`, which reads a split Batch run's agent-phase record as well as its grader's result; the backfill has only the stored result): the step's own agent or grader failure is named, its message prefixed `step <name>:`; a step grader image that did not build (`steps/<name>/tests:`) is phase `verifier`, and so is a grading exception from `retry_policy` (`RETRYABLE_GRADING_EXCEPTIONS` retryable, `NONRETRYABLE_GRADING_EXCEPTIONS` not: `verifier_not_scored`, except Harbor's `RegradeError`, which is `source_evidence_invalid`); anything else is phase `agent`, non-retryable for `retry_policy`'s `NONRETRYABLE_AGENT_EXCEPTIONS`. With several failed steps the attempt is phase `agent` if any step's agent failed, retryable only if every failed step is, and its message counts them | same as the failed attempt it maps to |
 | graded agent error | Harbor recorded an agent error it still grades after, from its own `GRADED_AGENT_ERRORS` (`AgentTimeoutError`, and since 2026-11-02 `NonZeroAgentExitCodeError`; read as `GRADED_AGENT_ERROR_TYPES`), the trial finished, and grading produced finite rewards without reward errors; a non-zero exit also needs its record to show the agent ran and made a model call, and a step's error must be the timeout | earned rewards remain `scored`; effective `exception_type` is null; raw Harbor exception evidence is retained |
-| ungraded agent error | a graded agent error whose trial finished, whose verifier started (`verifier.started_at`, root or a step), and no reward (root or step) and no reward error exists | ingestion scores `reward` 0 (`scored`) and sets `_ge_timeout_zero`; otherwise as a graded agent error |
+| ungraded agent error | a graded agent error whose trial finished, whose verifier started (`verifier.started_at`, root or a step), and no reward (root or step) and no reward error exists | ingestion scores `reward` 0 (`scored`) and sets `_ge_timeout_zero` for a timeout or `_ge_agent_error_zero` for a non-zero exit (`graded_zero_key`); otherwise as a graded agent error |
 | void | Harbor raised an exception other than a successfully graded agent error, or a reward dimension is `errored`, and the attempt is not a failed attempt; decided by the trial-outcome query in `run_groups.py`, not by `attempt_outcome.py` | `exception_type` set or an `errored` reward row |
 
 A step failure fails the whole attempt (principal, 2026-10-14): Harbor keeps running the
@@ -294,12 +294,14 @@ existing handling. The transcript and run list use the effective exception
 column; operators can still inspect the raw Harbor record.
 A graded agent error the verifier left with no reward at all (`ungraded_agent_error`)
 is a finished attempt that scores 0: ingestion reads `zero_reward_view`, which
-adds `reward: 0.0`, and stores Harbor's payload unchanged beside `_ge_timeout_zero`.
+adds `reward: 0.0`, and stores Harbor's payload unchanged beside the error's mark:
+`_ge_timeout_zero` for a timeout, `_ge_agent_error_zero` for a non-zero exit, so the
+timeout counts below read timeouts only.
 A verifier that never started (teardown failed after the timeout), a judge that
 printed NOT SCORED, a reward error, or a timeout with no model calls still fails;
 unknown usage does not, so a hung agent also scores 0. Harbor exits non-zero for such a job, so the worker's
 `_promote_graded_agent_errors` ends a `harbor_run` job `succeeded` once a trial carries
-`_ge_timeout_zero` and every trial has a complete grade (`completed_graded_run(every_trial=True)`).
+either mark (`GRADED_ZERO_KEYS`) and every trial has a complete grade (`completed_graded_run(every_trial=True)`).
 `attempt-outcome-backfill --include-graded-timeouts` writes the same 0 for
 graded agent errors ingested before this rule and flips their jobs.
 Evidence refused for any reason other than `verifier_isolation_unproven` cannot
