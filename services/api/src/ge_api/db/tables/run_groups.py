@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from decimal import Decimal
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
@@ -457,8 +457,14 @@ class RunGroupAttemptSlot(Base):
         sa.CheckConstraint("sample_ordinal >= 0", name="sample_ordinal_nonnegative"),
     )
 
+    # A client-made sentinel key lets a launch's slots go in as one INSERT returning
+    # their rows, not one INSERT per slot (254 INSERTs for one launch on 2026-11-01).
     slot_id: Mapped[UUID] = mapped_column(
-        sa.Uuid, primary_key=True, server_default=sa.func.gen_random_uuid()
+        sa.Uuid,
+        primary_key=True,
+        default=uuid4,
+        server_default=sa.func.gen_random_uuid(),
+        insert_sentinel=True,
     )
     group_id: Mapped[UUID] = mapped_column(sa.Uuid, nullable=False, index=True)
     task_id: Mapped[UUID] = mapped_column(sa.Uuid, nullable=False)
