@@ -13268,11 +13268,22 @@
             },
             "title": "Notices",
             "type": "array"
+          },
+          "task_id": {
+            "format": "uuid",
+            "title": "Task Id",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
           }
         },
         "required": [
           "candidate_id",
-          "label"
+          "label",
+          "task_id",
+          "version"
         ],
         "title": "HumanReviewCandidateRead",
         "type": "object"
@@ -13309,6 +13320,14 @@
               "type": "string"
             },
             "title": "Selected Candidate Ids",
+            "type": "array"
+          },
+          "shown_task_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Shown Task Ids",
             "type": "array"
           }
         },
@@ -13481,6 +13500,21 @@
             },
             "title": "Selected Candidate Ids",
             "type": "array"
+          },
+          "shown_task_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shown Task Ids"
           }
         },
         "required": [

@@ -15,12 +15,13 @@ from ge_api.db.tables import (
     RunGroup,
     RunGroupAttemptExecution,
     RunGroupTask,
+    Task,
 )
 from ge_api.db.tables.custom_benchmarks import CustomBenchmark
 from ge_api.db.tables.human_reviews import HumanReviewCollection
 from ge_api.human_review_schemas import HumanReviewRead
 from ge_api.services.benchmark_access import private_group
-from ge_api.services.human_review_access import scope_key
+from ge_api.services.human_review_access import TaskFamily, scope_key, task_versions
 from ge_api.services.human_reviews import (
     HumanReviewNotFound,
     HumanReviewReadOnly,
@@ -36,6 +37,8 @@ logger = logging.getLogger(__name__)
 
 #: Prepare one group's task as its submitter: (session, group, task, submitter).
 _Prepare = Callable[[AsyncSession, UUID, UUID, str], Awaitable[HumanReviewRead]]
+#: A group able to prepare a task's round: (group, the version it ran, submitter).
+_Candidate = tuple[UUID, UUID, str]
 
 
 async def prepare_reviews(
@@ -77,23 +80,22 @@ async def prepare_reviews(
                 JobSubmission.deployment == deployment,
             ),
         )
+    # A round spans every version of a task, so its rows match by org and name.
+    same_task = sa.and_(
+        HumanReviewCollection.task_org == Task.org,
+        HumanReviewCollection.task_name == Task.name,
+        HumanReviewCollection.scope_key == scope_key(),
+    )
     publishing = sa.and_(
         deployed,
-        sa.exists().where(
-            HumanReviewCollection.task_id == RunGroupTask.task_id,
-            HumanReviewCollection.artifacts_pending,
-            HumanReviewCollection.scope_key == scope_key(),
-        ),
+        sa.exists().where(same_task, HumanReviewCollection.artifacts_pending),
     )
     # A launch joining a scope that already has a round has no finish yet, but moves
     # that round's intended count; preparing stamps the scope, so it is taken once.
     joining = sa.and_(
         deployed,
         RunGroupTask.review_prepared_at.is_(None),
-        sa.exists().where(
-            HumanReviewCollection.task_id == RunGroupTask.task_id,
-            HumanReviewCollection.scope_key == scope_key(),
-        ),
+        sa.exists().where(same_task),
     )
     async with sessions() as session:
         stamped_at = (await session.execute(sa.select(sa.func.now()))).scalar_one()
@@ -104,8 +106,11 @@ async def prepare_reviews(
                     RunGroupTask.task_id,
                     RunGroup.submitted_by,
                     scope_key(),
+                    Task.org,
+                    Task.name,
                 )
                 .join(RunGroupTask, RunGroupTask.group_id == RunGroup.group_id)
+                .join(Task, Task.task_id == RunGroupTask.task_id)
                 .where(
                     RunGroupTask.review_snapshot.is_not(None),
                     finished if job_id else sa.or_(finished, publishing, joining),
@@ -126,17 +131,17 @@ async def prepare_reviews(
                 sa.update(RunGroupTask)
                 .where(
                     sa.tuple_(RunGroupTask.group_id, RunGroupTask.task_id).in_(
-                        [(group_id, task_id) for group_id, task_id, _, _ in selected]
+                        [(row.group_id, row.task_id) for row in selected]
                     )
                 )
                 .values(review_last_attempted_at=sa.func.now())
             )
             await session.commit()
-    # Groups in one scope share each task's comparison, so prepare it once, as the
-    # first selected submitter who still has Edit access.
-    pending: dict[tuple[str, UUID], list[tuple[UUID, str]]] = {}
-    for group_id, task_id, owner, key in selected:
-        pending.setdefault((key, task_id), []).append((group_id, owner))
+    # Groups in one scope share each task's comparison across its versions, so prepare
+    # it once, as the first selected submitter who still has Edit access.
+    pending: dict[tuple[str, TaskFamily], list[_Candidate]] = {}
+    for group_id, task_id, owner, key, org, name in selected:
+        pending.setdefault((key, (org, name)), []).append((group_id, task_id, owner))
 
     async def prepare(
         session: AsyncSession, group_id: UUID, task_id: UUID, owner: str
@@ -154,9 +159,9 @@ async def prepare_reviews(
         )
 
     prepared = 0
-    for (key, task_id), candidates in pending.items():
+    for (key, family), candidates in pending.items():
         prepared += await _prepare_scope(
-            sessions, prepare, key, task_id, candidates, stamped_at
+            sessions, prepare, key, family, candidates, stamped_at
         )
     return prepared
 
@@ -165,8 +170,8 @@ async def _prepare_scope(
     sessions: async_sessionmaker[AsyncSession],
     prepare: _Prepare,
     key: str,
-    task_id: UUID,
-    candidates: list[tuple[UUID, str]],
+    family: TaskFamily,
+    candidates: list[_Candidate],
     stamped_at: datetime,
 ) -> bool:
     """Prepare one scope's task as the first submitter allowed to, then mark it settled,
@@ -174,9 +179,9 @@ async def _prepare_scope(
     settled: list[UUID] | None = None
     ready = False
     queue, widened = list(candidates), False
-    seen = [group for group, _ in candidates]
+    seen = [group for group, _, _ in candidates]
     while queue:
-        group_id, owner = queue.pop(0)
+        group_id, task_id, owner = queue.pop(0)
         try:
             async with sessions() as session:
                 result = await prepare(session, group_id, task_id, owner)
@@ -196,10 +201,10 @@ async def _prepare_scope(
             if not queue and not widened:
                 # The scope's other submitters, then a shared scope's benchmark owner,
                 # so revoked grants strand no run.
-                tried = {submitter for _, submitter in candidates}
-                others = await _other_submitters(sessions, key, task_id)
-                queue = [row for row in others if row[1] not in tried]
-                seen += [group for group, _ in others]
+                tried = {submitter for _, _, submitter in candidates}
+                others = await _other_submitters(sessions, key, family)
+                queue = [row for row in others if row[2] not in tried]
+                seen += [group for group, _, _ in others]
                 widened = True
         except Exception as exc:  # noqa: BLE001 -- a display failure cannot fail the run
             # A multi-attempt group never reaches here: launch refuses repeated attempts
@@ -215,22 +220,23 @@ async def _prepare_scope(
             break
     async with sessions() as session:
         if settled is not None:
-            await _mark_prepared(session, key, task_id, stamped_at, settled, seen)
+            await _mark_prepared(session, key, family, stamped_at, settled, seen)
         else:
-            await _mark_due(session, task_id, [group for group, _ in candidates])
+            await _mark_due(session, [(group, task) for group, task, _ in candidates])
     return ready
 
 
 async def _other_submitters(
-    sessions: async_sessionmaker[AsyncSession], key: str, task_id: UUID
-) -> list[tuple[UUID, str]]:
-    """Every in-scope group with the task, newest first, one per submitter, then the
-    benchmark's owner for a shared scope, who keeps Edit without launching a group."""
+    sessions: async_sessionmaker[AsyncSession], key: str, family: TaskFamily
+) -> list[_Candidate]:
+    """Every in-scope group with a version of the task, newest first, one per submitter,
+    then a shared scope's benchmark owner, who keeps Edit without launching a group."""
     async with sessions() as session:
         rows = (
             await session.execute(
                 sa.select(
                     RunGroup.group_id,
+                    RunGroupTask.task_id,
                     RunGroup.submitted_by,
                     CustomBenchmark.owner_id,
                     private_group().label("private"),
@@ -241,26 +247,26 @@ async def _other_submitters(
                     CustomBenchmark.benchmark_id == RunGroup.custom_benchmark_id,
                 )
                 .where(
-                    RunGroupTask.task_id == task_id,
+                    RunGroupTask.task_id.in_(task_versions(family)),
                     RunGroupTask.review_snapshot.is_not(None),
                     scope_key() == key,
                 )
                 .order_by(RunGroup.created_at.desc())
             )
         ).all()
-    seen: dict[str, UUID] = {}
-    for group_id, submitter, _, _ in rows:
-        seen.setdefault(submitter, group_id)
+    seen: dict[str, tuple[UUID, UUID]] = {}
+    for group_id, task_id, submitter, _, _ in rows:
+        seen.setdefault(submitter, (group_id, task_id))
     # One scope shares one benchmark and privacy, so the newest row speaks for all.
     if rows and rows[0].owner_id is not None and not rows[0].private:
-        seen.setdefault(rows[0].owner_id, rows[0].group_id)
-    return [(group_id, owner) for owner, group_id in seen.items()]
+        seen.setdefault(rows[0].owner_id, (rows[0].group_id, rows[0].task_id))
+    return [(group_id, task_id, owner) for owner, (group_id, task_id) in seen.items()]
 
 
 async def _mark_prepared(
     session: AsyncSession,
     key: str,
-    task_id: UUID,
+    family: TaskFamily,
     stamped_at: datetime,
     refused: list[UUID],
     seen: list[UUID],
@@ -274,7 +280,7 @@ async def _mark_prepared(
     await session.execute(
         sa.update(RunGroupTask)
         .where(
-            RunGroupTask.task_id == task_id,
+            RunGroupTask.task_id.in_(task_versions(family)),
             RunGroupTask.group_id.in_(refused or groups),
             # A launch that joined during this pass has no finish yet: a group never
             # prepared stays due for the sweep unless this pass saw it.
@@ -288,12 +294,12 @@ async def _mark_prepared(
     await session.commit()
 
 
-async def _mark_due(session: AsyncSession, task_id: UUID, groups: list[UUID]) -> None:
-    """Leave a failed preparation's groups to the sweep: another preparation may have
-    stamped past a finish whose transaction had not committed when it looked."""
+async def _mark_due(session: AsyncSession, launches: list[tuple[UUID, UUID]]) -> None:
+    """Leave a failed preparation's (group, task) launches to the sweep: another
+    preparation may have stamped past a finish uncommitted when it looked."""
     await session.execute(
         sa.update(RunGroupTask)
-        .where(RunGroupTask.task_id == task_id, RunGroupTask.group_id.in_(groups))
+        .where(sa.tuple_(RunGroupTask.group_id, RunGroupTask.task_id).in_(launches))
         .values(review_prepared_at=None)
     )
     await session.commit()

@@ -26,8 +26,8 @@ const SECOND = "4990fc52-2a51-4a02-9a8a-0b4f4f3e2c10";
 function review(canReview = true): HumanReview {
   return { groupId: GROUP, taskId: TASK, state: "ready", intendedCount: 2, eligibleCount: 2,
     unavailableCount: 0, coverage: [], collectionId: GROUP, roundNumber: 1, presentationId: TASK, revision: 1, revealed: true, canReview,
-    candidates: [{ candidateId: SECOND, label: "A", notices: [], identity: null }],
-    decision: { revision: 1, outcome: "skip", selectedCandidateIds: [], notes: "Saved notes", createdAt: "2026-10-30T12:00:00Z" } };
+    candidates: [{ candidateId: SECOND, label: "A", taskId: TASK, version: 1, notices: [], identity: null }],
+    decision: { revision: 1, outcome: "skip", selectedCandidateIds: [], notes: "Saved notes", shownTaskIds: [], createdAt: "2026-10-30T12:00:00Z" } };
 }
 
 /** Project both a removable reviewed task and a remaining sibling in one read. */

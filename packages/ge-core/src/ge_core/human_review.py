@@ -67,11 +67,21 @@ class _ReviewModel(BaseModel):
 
     def canonical_json(self) -> str:
         """Serialize the snapshot independently of input key order and formatting."""
-        return json.dumps(self.normalized_json(), sort_keys=True, separators=(",", ":"))
+        return _canonical(self.normalized_json())
 
     def digest(self) -> str:
         """Address the normalized snapshot using the shared SHA-256 digest spelling."""
-        return "sha256:" + hashlib.sha256(self.canonical_json().encode()).hexdigest()
+        return _address(self.normalized_json())
+
+
+def _canonical(snapshot: dict[str, Any]) -> str:
+    """Serialize a JSON snapshot independently of key order and formatting."""
+    return json.dumps(snapshot, sort_keys=True, separators=(",", ":"))
+
+
+def _address(snapshot: dict[str, Any]) -> str:
+    """Hash a JSON snapshot's canonical form, spelled `sha256:<hex>`."""
+    return "sha256:" + hashlib.sha256(_canonical(snapshot).encode()).hexdigest()
 
 
 class ReviewDescriptor(_ReviewModel):
@@ -79,7 +89,9 @@ class ReviewDescriptor(_ReviewModel):
 
     version: _VersionOne
     method: Literal["n_way_preference"]
-    group_by: Literal["task_version"]
+    # A round compares every version of one task; `task_version` is the earlier
+    # spelling, kept so contracts captured under it still validate and compare.
+    group_by: Literal["task", "task_version"] = "task"
     candidates: Literal["selected_trials"]
     min_candidates: _MinimumCandidates
     reveal: Literal["after_selection"]
@@ -154,6 +166,13 @@ class EffectiveHumanReview(_ReviewModel):
     machine_result_role: MachineResultRole
     origin: ReviewOrigin
     machine_result_role_origin: ResultRoleOrigin
+
+    def comparison_digest(self) -> str:
+        """Address what candidates are rendered and judged under, without `group_by`,
+        which only spells how rounds group and so never separates two launches."""
+        snapshot = self.normalized_json()
+        del snapshot["descriptor"]["group_by"]
+        return _address(snapshot)
 
 
 class _TaskReviewSettings(BaseModel):

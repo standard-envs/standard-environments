@@ -19,7 +19,7 @@ const IDS = ["3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10", "4990fc52-2a51-4a02-9a8a-0b
 function review(overrides: Partial<HumanReview> = {}): HumanReview {
   return { groupId: GROUP, taskId: TASK, state: "ready", intendedCount: 3, eligibleCount: 3,
     unavailableCount: 0, coverage: [], collectionId: GROUP, roundNumber: 1, presentationId: GROUP, revision: 0, revealed: false, canReview: true,
-    candidates: IDS.map((candidateId, index) => ({ candidateId, label: ["C", "A", "B"][index], notices: [],
+    candidates: IDS.map((candidateId, index) => ({ candidateId, label: ["C", "A", "B"][index], taskId: TASK, version: 1, notices: [],
       identity: { trial_id: candidateId, job_id: GROUP, slot_id: candidateId, attempt_number: 1,
         configuration: { harness: "codex", harness_version: "0.147.0", model_name: "secret-model", model_provider: "openai",
           resolved_model_name: "secret-model", evaluation_config: { reasoning_effort: "high", judge: { model: "secret-judge" } },
@@ -74,7 +74,7 @@ it("keeps identities and explanations hidden before a vote and uses an opaque pa
 
 it("saves a tied subset and notes, then restores the saved revision and selection on reload", async () => {
   const saved = review({ revealed: true, revision: 1, decision: { revision: 1, outcome: "tie",
-    selectedCandidateIds: IDS.slice(0, 2), notes: "Clearer introductions", createdAt: "2026-10-30T12:00:00Z" } });
+    selectedCandidateIds: IDS.slice(0, 2), notes: "Clearer introductions", shownTaskIds: [], createdAt: "2026-10-30T12:00:00Z" } });
   vi.mocked(saveHumanReview).mockResolvedValue(saved);
   const view = show();
   fireEvent.click(screen.getByRole("checkbox", { name: "Candidate C" }));
@@ -82,7 +82,8 @@ it("saves a tied subset and notes, then restores the saved revision and selectio
   fireEvent.change(screen.getByLabelText("Notes (optional)"), { target: { value: "Clearer introductions" } });
   fireEvent.click(screen.getByRole("button", { name: "Save decision and reveal identities" }));
   await waitFor(() => expect(saveHumanReview).toHaveBeenCalledWith(GROUP, TASK, { presentationId: GROUP, expectedRevision: 0,
-    idempotencyKey: expect.any(String), outcome: "tie", selectedCandidateIds: IDS.slice(0, 2), notes: "Clearer introductions" }));
+    idempotencyKey: expect.any(String), outcome: "tie", selectedCandidateIds: IDS.slice(0, 2), notes: "Clearer introductions",
+    shownTaskIds: [TASK] }));
   await screen.findByText("Saved tie · revision 1");
   expect(screen.getAllByText("Model: openai/secret-model")).toHaveLength(3);
   view.unmount(); show(saved);
@@ -92,9 +93,29 @@ it("saves a tied subset and notes, then restores the saved revision and selectio
   expect(screen.getByLabelText("Notes (optional)")).toHaveValue("Clearer introductions");
 });
 
+it("shows any set of task versions and saves only the picks it showed", async () => {
+  const later = "238920ac-ccea-4887-b7f7-d8e53cd0d2f3";
+  const twoVersions = review({ candidates: review().candidates.map((item, index) =>
+    index === 2 ? { ...item, taskId: later, version: 2 } : item) });
+  vi.mocked(saveHumanReview).mockResolvedValue({ ...twoVersions, revealed: true, revision: 1, decision: { revision: 1,
+    outcome: "favorite", selectedCandidateIds: [IDS[2]], notes: "", shownTaskIds: [later], createdAt: "2026-11-01T12:00:00Z" } });
+  show(twoVersions);
+  expect(screen.getAllByRole("option").map((item) => item.textContent)).toEqual(["Candidate C · v1", "Candidate A · v1", "Candidate B · v2"]);
+  fireEvent.click(screen.getByRole("checkbox", { name: "Candidate C · v1" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "v1 (2 outputs)" }));
+  // The last version shown stays shown, and a hidden version's pick is kept but not saved.
+  expect(screen.getByRole("checkbox", { name: "v2 (1 output)" })).toBeDisabled();
+  expect(screen.queryByRole("checkbox", { name: "Candidate C · v1" })).toBeNull();
+  expect(screen.getAllByRole("option").map((item) => item.textContent)).toEqual(["Candidate B · v2"]);
+  fireEvent.click(screen.getByRole("checkbox", { name: "Candidate B · v2" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save decision and reveal identities" }));
+  await waitFor(() => expect(saveHumanReview).toHaveBeenCalledWith(GROUP, TASK, expect.objectContaining({
+    outcome: "favorite", selectedCandidateIds: [IDS[2]], shownTaskIds: [later] })));
+});
+
 it("shows compact harness and model identity while keeping the complete identity in collapsed details", async () => {
   const saved = review({ revealed: true, revision: 1, decision: { revision: 1, outcome: "skip",
-    selectedCandidateIds: [], notes: "Human editorial note", createdAt: "2026-10-30T12:00:00Z" } });
+    selectedCandidateIds: [], notes: "Human editorial note", shownTaskIds: [], createdAt: "2026-10-30T12:00:00Z" } });
   show(saved);
   expect(await screen.findAllByText("Harness: codex (0.147.0)")).toHaveLength(3);
   expect(screen.getAllByText("Model: openai/secret-model")).toHaveLength(3);
@@ -110,7 +131,7 @@ it("shows compact harness and model identity while keeping the complete identity
 
 it("keeps explanation and provenance JSON inspectable without replacing reviewer notes", async () => {
   const saved = review({ revealed: true, revision: 1, decision: { revision: 1, outcome: "skip",
-    selectedCandidateIds: [], notes: "Human editorial note", createdAt: "2026-10-30T12:00:00Z" } });
+    selectedCandidateIds: [], notes: "Human editorial note", shownTaskIds: [], createdAt: "2026-10-30T12:00:00Z" } });
   const evidence = { changes: { explanation: "Artifact explanation" }, provenance: { source: "retained" }, completion: { state: "finished" } };
   vi.mocked(fetchHumanReviewCandidateEvidence).mockResolvedValue(evidence);
   show(saved);
@@ -137,12 +158,12 @@ it("keeps exported review JSON alive through the browser download handoff", asyn
     contract_snapshot: {}, contract_digest: "contract", membership_digest: "membership", coverage: [],
     presentation: { group_id: GROUP, task_id: TASK, state: "ready", intended_count: 3, eligible_count: 3,
       unavailable_count: 0, coverage: [], collection_id: GROUP, round_number: 1, presentation_id: GROUP, revision: 1, revealed: true, can_review: true,
-      candidates: IDS.map((candidateId, index) => ({ candidate_id: candidateId, label: ["C", "A", "B"][index], notices: [], identity: null })),
-      decision: { revision: 1, outcome: "skip", selected_candidate_ids: [], notes: "", created_at: "2026-10-30T12:00:00Z" } },
+      candidates: IDS.map((candidateId, index) => ({ candidate_id: candidateId, label: ["C", "A", "B"][index], task_id: TASK, version: 1, notices: [], identity: null })),
+      decision: { revision: 1, outcome: "skip", selected_candidate_ids: [], notes: "", shown_task_ids: [], created_at: "2026-10-30T12:00:00Z" } },
     revisions: [], machine_measures: [],
   });
   show(review({ revealed: true, revision: 1, decision: { revision: 1, outcome: "skip",
-    selectedCandidateIds: [], notes: "", createdAt: "2026-10-30T12:00:00Z" } }));
+    selectedCandidateIds: [], notes: "", shownTaskIds: [], createdAt: "2026-10-30T12:00:00Z" } }));
   fireEvent.click(await screen.findByRole("button", { name: "Export review JSON" }));
   // The export names the round this reader holds, which may no longer be the newest.
   await waitFor(() => expect(fetchHumanReviewEvidence).toHaveBeenCalledWith(GROUP, TASK, "export", GROUP));
@@ -156,7 +177,7 @@ it("keeps exported review JSON alive through the browser download handoff", asyn
 it.each(["Skip", "None acceptable"])("clears candidates for %s and reveals only after persistence", async (choice) => {
   const outcome = choice === "Skip" ? "skip" : "none";
   vi.mocked(saveHumanReview).mockResolvedValue(review({ revealed: true, revision: 1, decision: {
-    revision: 1, outcome, selectedCandidateIds: [], notes: "", createdAt: "2026-10-30T12:00:00Z" } }));
+    revision: 1, outcome, selectedCandidateIds: [], notes: "", shownTaskIds: [], createdAt: "2026-10-30T12:00:00Z" } }));
   show(); fireEvent.click(screen.getByRole("checkbox", { name: "Candidate C" }));
   fireEvent.click(screen.getByRole("radio", { name: choice }));
   expect(screen.getByRole("checkbox", { name: "Candidate C" })).not.toBeChecked();
@@ -169,7 +190,7 @@ it.each(["Skip", "None acceptable"])("clears candidates for %s and reveals only 
 it("preserves edits on conflict until the reviewer explicitly loads the remote saved revision", async () => {
   vi.mocked(saveHumanReview).mockRejectedValue(new ApiRequestError("stale", 409));
   vi.mocked(openHumanReview).mockResolvedValue(review({ revision: 2, revealed: true, decision: { revision: 2,
-    outcome: "none", selectedCandidateIds: [], notes: "Saved in another tab", createdAt: "2026-10-30T12:00:00Z" } }));
+    outcome: "none", selectedCandidateIds: [], notes: "Saved in another tab", shownTaskIds: [], createdAt: "2026-10-30T12:00:00Z" } }));
   show(); fireEvent.click(screen.getByRole("radio", { name: "Skip" }));
   fireEvent.change(screen.getByLabelText("Notes (optional)"), { target: { value: "My unsaved notes" } });
   fireEvent.click(screen.getByRole("button", { name: "Save decision and reveal identities" }));
@@ -261,7 +282,7 @@ it("does not download a pending export after the review closes", async () => {
   let finish: (payload: { collection_id: string }) => void = () => {};
   vi.mocked(fetchHumanReviewEvidence).mockReturnValue(new Promise((resolve) => { finish = resolve as typeof finish; }));
   const view = show(review({ revealed: true, revision: 1, decision: { revision: 1, outcome: "skip",
-    selectedCandidateIds: [], notes: "", createdAt: "2026-10-30T12:00:00Z" } }));
+    selectedCandidateIds: [], notes: "", shownTaskIds: [], createdAt: "2026-10-30T12:00:00Z" } }));
   fireEvent.click(await screen.findByRole("button", { name: "Export review JSON" }));
   await waitFor(() => expect(fetchHumanReviewEvidence).toHaveBeenCalledOnce());
   view.unmount();
@@ -271,7 +292,7 @@ it("does not download a pending export after the review closes", async () => {
 
 it("retries a save whose reply was lost after a newer round forms, replaying it from its round", async () => {
   vi.mocked(saveHumanReview).mockRejectedValueOnce(new Error("Network interrupted")).mockResolvedValueOnce(review({
-    revision: 1, revealed: true, decision: { revision: 1, outcome: "skip", selectedCandidateIds: [], notes: "", createdAt: "2026-11-01T00:00:00Z" } }));
+    revision: 1, revealed: true, decision: { revision: 1, outcome: "skip", selectedCandidateIds: [], notes: "", shownTaskIds: [], createdAt: "2026-11-01T00:00:00Z" } }));
   const { client } = show(); fireEvent.click(screen.getByRole("radio", { name: "Skip" }));
   fireEvent.click(screen.getByRole("button", { name: "Save decision and reveal identities" }));
   expect(await screen.findByText("Network interrupted")).toBeVisible();

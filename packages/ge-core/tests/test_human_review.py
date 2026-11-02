@@ -276,6 +276,23 @@ def test_immutable_json_snapshots_preserve_order_independent_identity() -> None:
     assert changed is not None and changed.digest() != effective.digest()
 
 
+def test_group_by_defaults_to_task_and_never_separates_two_launches() -> None:
+    """Both spellings compare under one digest; any rendering field still splits."""
+    legacy = resolve_human_review(task(human_review=deepcopy(DESCRIPTOR)))
+    omitted = {key: value for key, value in DESCRIPTOR.items() if key != "group_by"}
+    current = resolve_human_review(task(human_review=omitted))
+    changed = resolve_human_review(
+        task(human_review={**omitted, "completion_values": ["done"]})
+    )
+    assert legacy is not None and current is not None and changed is not None
+    assert current.descriptor.group_by == "task"
+    assert legacy.descriptor.group_by == "task_version"
+    # The stored digest still binds the spelling a launch captured.
+    assert legacy.digest() != current.digest()
+    assert legacy.comparison_digest() == current.comparison_digest()
+    assert changed.comparison_digest() != current.comparison_digest()
+
+
 @pytest.mark.parametrize(
     "changes",
     [

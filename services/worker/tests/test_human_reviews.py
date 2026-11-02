@@ -152,6 +152,8 @@ def _round(
         collection_id=uuid4(),
         custom_benchmark_id=benchmark.benchmark_id,
         scope_key=f"benchmark:{benchmark.benchmark_id}:deployment:{deployment}",
+        task_org=task.org,
+        task_name=task.name,
         task_id=task.task_id,
         round_number=1,
         task_digest=task.digest,
@@ -562,8 +564,8 @@ async def test_a_launch_the_preparation_did_not_see_stays_due(session, users):
         _sessions(session),
         prepare,
         key,
-        task.task_id,
-        [(group.group_id, OWNER)],
+        (task.org, task.name),
+        [(group.group_id, task.task_id, OWNER)],
         datetime.now(UTC),
     )
 
@@ -926,4 +928,35 @@ async def test_a_task_the_old_sweep_stamped_is_prepared_once(
         )
     assert [call.args[2:4] for call in prepare.await_args_list] == [
         (group.group_id, task.task_id)
+    ]
+
+
+async def test_a_new_version_joining_a_task_with_a_round_is_taken_once(
+    session, users, monkeypatch
+):
+    """A round spans a task's versions, so a launch of version 2 into a scope whose
+    round holds version 1 moves that round and is prepared, once."""
+    group, task, _ = await _group(session, age=10, states=[(POLICY, "ready")])
+    second = Task(
+        org=task.org,
+        name=task.name,
+        version=2,
+        digest="sha256:" + "b" * 64,
+        contributor_id=OWNER,
+        title="Synthetic worker selection",
+        domain="testing",
+    )
+    session.add(second)
+    await session.flush()
+    joining = await _joining(session, group, second)
+    prepare = AsyncMock(return_value=SimpleNamespace(state="ready"))
+    monkeypatch.setattr(human_reviews, "prepare_human_review", prepare)
+
+    for _ in range(2):
+        await human_reviews.prepare_reviews(
+            _sessions(session), object(), object(), deployment="reviews"
+        )
+
+    assert [call.args[2:4] for call in prepare.await_args_list] == [
+        (joining.group_id, second.task_id)
     ]

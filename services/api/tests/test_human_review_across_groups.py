@@ -6,7 +6,16 @@ from uuid import UUID, uuid4
 import pytest
 import sqlalchemy as sa
 from human_review_artifact_fixtures import prepare_as_worker
-from test_human_reviews import OWNER, _benchmark, _finish, _launch, _stub_preparation
+from test_benchmark_sharing_custom_run_access import _custom
+from test_human_reviews import (
+    DESCRIPTOR,
+    EDITOR,
+    OWNER,
+    _benchmark,
+    _finish,
+    _launch,
+    _stub_preparation,
+)
 
 from ge_api.db.tables import (
     DraftRevision,
@@ -686,4 +695,132 @@ async def test_a_job_retag_keeps_a_saved_review_reachable(
         opened["collection_id"],
         opened["presentation_id"],
         1,
+    )
+
+
+async def _versions(client, session, monkeypatch, bundle_storage, api_app):
+    """Versions 1 and 2 of one review-declared task, each run by its own group: version
+    1 captured the older `group_by` spelling, version 2 leaves the field out."""
+    _, (first, second), body = await _custom(session, EDITOR, count=2)
+    second.name, second.version = first.name, 2
+    current = {key: value for key, value in DESCRIPTOR.items() if key != "group_by"}
+    first.review_metadata = {"metadata": {"human_review": DESCRIPTOR}}
+    second.review_metadata = {"metadata": {"human_review": current}}
+    await session.commit()
+    _stub_preparation(monkeypatch, bundle_storage, api_app)
+    groups = []
+    for task, agent in ((first, "nop"), (second, "oracle")):
+        selection = {"mode": "subset", "task_ids": [str(task.task_id)]}
+        group_id, _rows = await _launch(
+            client, session, dict(body, selection=selection), [agent]
+        )
+        groups.append(group_id)
+    return first.task_id, second.task_id, groups
+
+
+async def test_every_version_of_a_task_compares_in_one_round(
+    client, session, users, monkeypatch, bundle_storage, api_app
+):
+    """Runs of versions 1 and 2 form one review whichever group opens it, and each
+    candidate names the version it ran."""
+    first, second, groups = await _versions(
+        client, session, monkeypatch, bundle_storage, api_app
+    )
+
+    prepared = await prepare_as_worker(client, groups[0], first, OWNER)
+
+    assert (prepared["state"], prepared["eligible_count"]) == ("ready", 2)
+    opened = [
+        (
+            await client.post(
+                f"/run-groups/{group_id}/human-review/{task_id}/open",
+                headers=as_user(OWNER),
+            )
+        ).json()
+        for group_id, task_id in zip(groups, (first, second), strict=True)
+    ]
+    assert opened[0]["collection_id"] == opened[1]["collection_id"]
+    assert opened[0]["presentation_id"] == opened[1]["presentation_id"]
+    assert sorted(
+        (candidate["task_id"], candidate["version"])
+        for candidate in opened[0]["candidates"]
+    ) == sorted([(str(first), 1), (str(second), 2)])
+    panel = await client.get(
+        f"/run-groups/{groups[1]}/human-review", headers=as_user(OWNER)
+    )
+    [row] = panel.json()["tasks"]
+    assert (row["state"], row["eligible_count"]) == ("ready", 2)
+
+
+async def test_a_version_that_changed_the_input_compares_with_its_own_original(
+    client, session, users, monkeypatch, bundle_storage, api_app
+):
+    """Originals must match within a version, not across versions: version 2's run
+    revising another input still joins the round with its own Original."""
+    from ge_api.services import human_review_artifacts
+
+    first, second, groups = await _versions(
+        client, session, monkeypatch, bundle_storage, api_app
+    )
+    stub = human_review_artifacts.prepare_trial_review_artifacts
+
+    async def prepare(own_session, principal, trial_id, descriptor, **options):
+        """Give version 2's run a different raw and rendered Original."""
+        prepared = await stub(own_session, principal, trial_id, descriptor, **options)
+        if (await own_session.get(Trial, trial_id)).task_id != second:
+            return prepared
+        return prepared.model_copy(
+            update={
+                "baseline_sha256": "9" * 64,
+                "document_sha256": {**prepared.document_sha256, "original": "8" * 64},
+            }
+        )
+
+    monkeypatch.setattr(
+        human_review_artifacts, "prepare_trial_review_artifacts", prepare
+    )
+
+    prepared = await prepare_as_worker(client, groups[0], first, OWNER)
+
+    assert (prepared["state"], prepared["eligible_count"]) == ("ready", 2)
+
+
+async def test_a_decision_records_the_versions_shown(
+    client, session, users, monkeypatch, bundle_storage, api_app
+):
+    """A save stores the versions the reviewer had shown, every version when it names
+    none, and refuses a pick from a version it says was hidden."""
+    first, second, groups = await _versions(
+        client, session, monkeypatch, bundle_storage, api_app
+    )
+    await prepare_as_worker(client, groups[0], first, OWNER)
+    path = f"/run-groups/{groups[0]}/human-review/{first}"
+    opened = (await client.post(path + "/open", headers=as_user(OWNER))).json()
+    by_version = {
+        item["version"]: item["candidate_id"] for item in opened["candidates"]
+    }
+
+    async def save(key, revision, **fields):
+        """Save one decision on the opened presentation."""
+        return await client.put(
+            path + "/decision",
+            json=dict(
+                presentation_id=opened["presentation_id"],
+                expected_revision=revision,
+                idempotency_key=key,
+                **fields,
+            ),
+            headers=as_user(OWNER),
+        )
+
+    favorite = dict(outcome="favorite", selected_candidate_ids=[by_version[1]])
+    hidden = await save("hidden", 0, shown_task_ids=[str(second)], **favorite)
+    assert hidden.status_code == 409, hidden.text
+    shown = await save("shown", 0, shown_task_ids=[str(first)], **favorite)
+    assert shown.status_code == 200, shown.text
+    assert shown.json()["decision"]["shown_task_ids"] == [str(first)]
+    every = await save("every", 1, outcome="skip", selected_candidate_ids=[])
+    assert every.status_code == 200, every.text
+    assert sorted(every.json()["decision"]["shown_task_ids"]) == sorted(
+        [str(first), str(second)]
     )

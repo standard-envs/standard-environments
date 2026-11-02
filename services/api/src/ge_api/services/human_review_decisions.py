@@ -14,7 +14,9 @@ from ge_api.db.tables.human_reviews import (
     HumanReviewCollection,
     HumanReviewDecision,
     HumanReviewPresentation,
+    HumanReviewSample,
 )
+from ge_api.db.tables.run_groups import RunGroupAttemptSlot
 from ge_api.human_review_schemas import (
     HumanReviewRead,
     HumanReviewSave,
@@ -28,9 +30,11 @@ from ge_api.services.human_review_access import (
     _label,
     _lock_scope,
     _rounds_in,
+    _rounds_of,
     _samples,
     _samples_allowed,
     _scope,
+    _task_family,
     _touch_review_events,
 )
 from ge_api.services.human_review_reads import read_human_review
@@ -46,9 +50,11 @@ async def open_human_review(
     """Randomize once per reviewer and reuse that immutable opaque mapping forever."""
     group, _ = await _authorize(session, principal, group_id, task_id, write=True)
     scope = await _scope(session, group)
-    # Opens from any group in the scope reuse the first mapping under this lock.
-    await _lock_scope(session, scope, task_id)
-    collection = await _collection(session, scope, task_id)
+    family = await _task_family(session, task_id)
+    # Opens from any group or version in the scope reuse the first mapping under this
+    # lock.
+    await _lock_scope(session, scope, family)
+    collection = await _collection(session, scope, family)
     if collection is None or collection.state != "ready":
         raise HumanReviewConflict("this comparison is still being prepared")
     samples = await _samples(session, collection.collection_id)
@@ -82,7 +88,7 @@ async def open_human_review(
             for index, sample in enumerate(samples)
         )
         await session.flush()
-        await _touch_review_events(session, scope, task_id)
+        await _touch_review_events(session, scope, family)
     return await read_human_review(session, principal, group_id, task_id)
 
 
@@ -96,9 +102,11 @@ async def save_human_review(
     """Append a revision atomically, rejecting stale edits and changed-body replays."""
     group, _ = await _authorize(session, principal, group_id, task_id, write=True)
     scope = await _scope(session, group)
+    family = await _task_family(session, task_id)
     # A round committed mid-save would take the decision for an older round.
-    await _lock_scope(session, scope, task_id)
-    request_digest = _digest(body.model_dump(mode="json"))
+    await _lock_scope(session, scope, family)
+    # An omitted field keeps the digest a save made before versions were recorded.
+    request_digest = _digest(body.model_dump(mode="json", exclude_none=True))
     # A retry replays from the round it saved on, which a newer round may now follow.
     replay = (
         await session.execute(
@@ -121,7 +129,7 @@ async def save_human_review(
                 HumanReviewDecision.idempotency_key == body.idempotency_key,
                 HumanReviewPresentation.reviewer_id == principal.user_id,
                 _rounds_in(scope),
-                HumanReviewCollection.task_id == task_id,
+                _rounds_of(family),
             )
         )
     ).first()
@@ -133,7 +141,7 @@ async def save_human_review(
         return await read_human_review(
             session, principal, group_id, task_id, replay.collection_id
         )
-    collection = await _collection(session, scope, task_id)
+    collection = await _collection(session, scope, family)
     if collection is None:
         raise HumanReviewConflict("no prepared comparison")
     await _samples_allowed(
@@ -154,15 +162,29 @@ async def save_human_review(
         raise HumanReviewConflict("display presentation changed; reload before saving")
     if presentation.revision != body.expected_revision:
         raise HumanReviewConflict("review revision changed; reload before saving")
-    members = set(
-        await session.scalars(
-            sa.select(HumanReviewCandidate.candidate_id).where(
-                HumanReviewCandidate.presentation_id == presentation.presentation_id
+    rows = (
+        await session.execute(
+            sa.select(HumanReviewCandidate.candidate_id, RunGroupAttemptSlot.task_id)
+            .join(
+                HumanReviewSample,
+                HumanReviewSample.sample_id == HumanReviewCandidate.sample_id,
             )
+            .join(
+                RunGroupAttemptSlot,
+                RunGroupAttemptSlot.slot_id == HumanReviewSample.slot_id,
+            )
+            .where(HumanReviewCandidate.presentation_id == presentation.presentation_id)
         )
-    )
-    if not set(body.selected_candidate_ids) <= members:
+    ).tuples()
+    members = {candidate: version for candidate, version in rows}
+    if not set(body.selected_candidate_ids) <= members.keys():
         raise HumanReviewConflict("a selected candidate is outside this presentation")
+    versions = set(members.values())
+    shown = body.shown_task_ids or sorted(versions)
+    if not set(shown) <= versions:
+        raise HumanReviewConflict("a shown version is outside this comparison")
+    if any(members[selected] not in shown for selected in body.selected_candidate_ids):
+        raise HumanReviewConflict("a selected candidate's version was not shown")
     presentation.revision += 1
     presentation.revealed_at = presentation.revealed_at or datetime.now(UTC)
     session.add(
@@ -172,10 +194,11 @@ async def save_human_review(
             outcome=body.outcome,
             selected_candidate_ids=body.selected_candidate_ids,
             notes=body.notes,
+            shown_task_ids=shown,
             idempotency_key=body.idempotency_key,
             request_digest=request_digest,
         )
     )
     await session.flush()
-    await _touch_review_events(session, scope, task_id)
+    await _touch_review_events(session, scope, family)
     return await read_human_review(session, principal, group_id, task_id)

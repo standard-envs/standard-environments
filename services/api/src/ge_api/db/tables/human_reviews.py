@@ -14,14 +14,16 @@ from ge_api.db.base import Base, created_at, digest_check
 
 
 class HumanReviewCollection(Base):
-    """One round of a task's comparison across every run group in its scope."""
+    """One round of a task's comparison across its versions and every run group in its
+    scope."""
 
     __tablename__ = "human_review_collections"
     __table_args__ = (
         sa.Index(
-            "uq_human_review_collections_scope_task_round",
+            "uq_human_review_collections_scope_task_name_round",
             "scope_key",
-            "task_id",
+            "task_org",
+            "task_name",
             "round_number",
             unique=True,
         ),
@@ -51,6 +53,10 @@ class HumanReviewCollection(Base):
     )
     #: `_Scope.key`: a benchmark's shared groups, or one owner's groups on it or alone.
     scope_key: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    #: The task a round compares: every version sharing its org and name.
+    task_org: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    task_name: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    #: The version the newest launch ran, whose captured contract the round renders under.
     task_id: Mapped[UUID] = mapped_column(
         sa.Uuid, sa.ForeignKey("tasks.task_id", ondelete="CASCADE"), nullable=False
     )
@@ -199,6 +205,10 @@ class HumanReviewDecision(Base):
         ARRAY(sa.Uuid), nullable=False
     )
     notes: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    #: The task versions the reviewer had shown; empty on decisions saved before this.
+    shown_task_ids: Mapped[list[UUID]] = mapped_column(
+        ARRAY(sa.Uuid), nullable=False, server_default="{}"
+    )
     idempotency_key: Mapped[str] = mapped_column(sa.Text, nullable=False)
     request_digest: Mapped[str] = mapped_column(sa.Text, nullable=False)
     created_at: Mapped[datetime] = created_at()

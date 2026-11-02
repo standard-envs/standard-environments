@@ -19,6 +19,8 @@ class HumanReviewSave(BaseModel):
     outcome: Literal["favorite", "tie", "none", "skip"]
     selected_candidate_ids: list[UUID] = Field(default_factory=list)
     notes: str = ""
+    #: Task versions the reviewer had shown; omitted means every version in the round.
+    shown_task_ids: list[UUID] | None = None
 
     @field_validator("notes")
     @classmethod
@@ -33,6 +35,9 @@ class HumanReviewSave(BaseModel):
         count = len(self.selected_candidate_ids)
         if count != len(set(self.selected_candidate_ids)):
             raise ValueError("selected candidates must be distinct")
+        shown = self.shown_task_ids
+        if shown is not None and (not shown or len(shown) != len(set(shown))):
+            raise ValueError("shown versions must be distinct, and at least one")
         if (
             (self.outcome == "favorite" and count != 1)
             or (self.outcome == "tie" and count < 2)
@@ -50,6 +55,7 @@ class HumanReviewDecisionRead(BaseModel):
     outcome: Literal["favorite", "tie", "none", "skip"]
     selected_candidate_ids: list[UUID]
     notes: str
+    shown_task_ids: list[UUID] = Field(default_factory=list)
     created_at: datetime
 
 
@@ -58,6 +64,9 @@ class HumanReviewCandidateRead(BaseModel):
 
     candidate_id: UUID
     label: str
+    #: The task version the candidate ran; task-level, so it names no model.
+    task_id: UUID
+    version: int
     notices: list[str] = Field(default_factory=list)
     identity: dict[str, Any] | None = None
 

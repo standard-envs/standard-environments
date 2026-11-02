@@ -1,0 +1,77 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/feat-review-across-versions"
+  at: "2026-11-02T01:54:57Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because openapi.json, schema_revision.py or test_migrations.py changed. Searched each body for human review, human_review, group_by, task_version, shown_task, ALEMBIC_HEAD, schema_revision and openapi: run-submission.md's human-review paragraph (review documents are CAS objects named on human_review_samples; run files only read) still holds, and the other matches describe run listings, run versions and auth routes this PR does not touch. The rest of each note was not read."
+  details: "Attestation only: human review rounds now key by task org and name across versions, decisions record shown_task_ids, candidates carry their task version, and migration c5f2a8e91d36 moves the schema head; no run file location, run listing, auth or roster behavior changes."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat-review-across-versions"
+  at: "2026-11-02T01:54:57Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because openapi.json, schema_revision.py or test_migrations.py changed. Searched each body for human review, human_review, group_by, task_version, shown_task, ALEMBIC_HEAD, schema_revision and openapi: run-submission.md's human-review paragraph (review documents are CAS objects named on human_review_samples; run files only read) still holds, and the other matches describe run listings, run versions and auth routes this PR does not touch. The rest of each note was not read."
+  details: "Attestation only: human review rounds now key by task org and name across versions, decisions record shown_task_ids, candidates carry their task version, and migration c5f2a8e91d36 moves the schema head; no run file location, run listing, auth or roster behavior changes."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/feat-review-across-versions"
+  at: "2026-11-02T01:54:57Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because openapi.json, schema_revision.py or test_migrations.py changed. Searched each body for human review, human_review, group_by, task_version, shown_task, ALEMBIC_HEAD, schema_revision and openapi: run-submission.md's human-review paragraph (review documents are CAS objects named on human_review_samples; run files only read) still holds, and the other matches describe run listings, run versions and auth routes this PR does not touch. The rest of each note was not read."
+  details: "Attestation only: human review rounds now key by task org and name across versions, decisions record shown_task_ids, candidates carry their task version, and migration c5f2a8e91d36 moves the schema head; no run file location, run listing, auth or roster behavior changes."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/feat-review-across-versions"
+  at: "2026-11-02T01:54:57Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because openapi.json, schema_revision.py or test_migrations.py changed. Searched each body for human review, human_review, group_by, task_version, shown_task, ALEMBIC_HEAD, schema_revision and openapi: run-submission.md's human-review paragraph (review documents are CAS objects named on human_review_samples; run files only read) still holds, and the other matches describe run listings, run versions and auth routes this PR does not touch. The rest of each note was not read."
+  details: "Attestation only: human review rounds now key by task org and name across versions, decisions record shown_task_ids, candidates carry their task version, and migration c5f2a8e91d36 moves the schema head; no run file location, run listing, auth or roster behavior changes."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/feat-review-across-versions"
+  at: "2026-11-02T01:54:57Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because openapi.json, schema_revision.py or test_migrations.py changed. Searched each body for human review, human_review, group_by, task_version, shown_task, ALEMBIC_HEAD, schema_revision and openapi: run-submission.md's human-review paragraph (review documents are CAS objects named on human_review_samples; run files only read) still holds, and the other matches describe run listings, run versions and auth routes this PR does not touch. The rest of each note was not read."
+  details: "Attestation only: human review rounds now key by task org and name across versions, decisions record shown_task_ids, candidates carry their task version, and migration c5f2a8e91d36 moves the schema head; no run file location, run listing, auth or roster behavior changes."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/feat-review-across-versions"
+  at: "2026-11-02T01:54:57Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because openapi.json, schema_revision.py or test_migrations.py changed. Searched each body for human review, human_review, group_by, task_version, shown_task, ALEMBIC_HEAD, schema_revision and openapi: run-submission.md's human-review paragraph (review documents are CAS objects named on human_review_samples; run files only read) still holds, and the other matches describe run listings, run versions and auth routes this PR does not touch. The rest of each note was not read."
+  details: "Attestation only: human review rounds now key by task org and name across versions, decisions record shown_task_ids, candidates carry their task version, and migration c5f2a8e91d36 moves the schema head; no run file location, run listing, auth or roster behavior changes."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/feat-review-across-versions"
+  at: "2026-11-02T01:54:57Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because openapi.json, schema_revision.py or test_migrations.py changed. Searched each body for human review, human_review, group_by, task_version, shown_task, ALEMBIC_HEAD, schema_revision and openapi: run-submission.md's human-review paragraph (review documents are CAS objects named on human_review_samples; run files only read) still holds, and the other matches describe run listings, run versions and auth routes this PR does not touch. The rest of each note was not read."
+  details: "Attestation only: human review rounds now key by task org and name across versions, decisions record shown_task_ids, candidates carry their task version, and migration c5f2a8e91d36 moves the schema head; no run file location, run listing, auth or roster behavior changes."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "claude/feat-review-across-versions"
+  at: "2026-11-02T01:54:57Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because openapi.json, schema_revision.py or test_migrations.py changed. Searched each body for human review, human_review, group_by, task_version, shown_task, ALEMBIC_HEAD, schema_revision and openapi: run-submission.md's human-review paragraph (review documents are CAS objects named on human_review_samples; run files only read) still holds, and the other matches describe run listings, run versions and auth routes this PR does not touch. The rest of each note was not read."
+  details: "Attestation only: human review rounds now key by task org and name across versions, decisions record shown_task_ids, candidates carry their task version, and migration c5f2a8e91d36 moves the schema head; no run file location, run listing, auth or roster behavior changes."
+- note: "okf/architectures/repository-human-review.md"
+  by: "claude/feat-review-across-versions"
+  at: "2026-11-02T01:54:58Z"
+  kind: reread
+  status: pass
+  method: "Re-read the review scope, rounds, readiness, presentations, export and deletion sections of both notes against human_review_access.py (_task_family, task_versions, _rounds_of, _inventory_rows, _newest_revisions), human_review_preparation.py (_comparison_digest, _check_cohort_original, _new_round), human_review_reads.py, human_review_decisions.py, the worker sweep, ge_core ReviewDescriptor and migration c5f2a8e91d36, and rewrote them; sections on artifact reading, access predicates and document serving were checked for task-version wording only."
+  details: "One review per task across its versions; rounds key by scope, task org and name; settings compare without group_by; Originals must match within a version; only each version's newest draft revision compares; candidates carry their version; saves record shown_task_ids; the migration renumbers rounds per task and marks every declared launch due."
+- note: "okf/runbooks/repository-human-review.md"
+  by: "claude/feat-review-across-versions"
+  at: "2026-11-02T01:54:58Z"
+  kind: reread
+  status: pass
+  method: "Re-read the review scope, rounds, readiness, presentations, export and deletion sections of both notes against human_review_access.py (_task_family, task_versions, _rounds_of, _inventory_rows, _newest_revisions), human_review_preparation.py (_comparison_digest, _check_cohort_original, _new_round), human_review_reads.py, human_review_decisions.py, the worker sweep, ge_core ReviewDescriptor and migration c5f2a8e91d36, and rewrote them; sections on artifact reading, access predicates and document serving were checked for task-version wording only."
+  details: "One review per task across its versions; rounds key by scope, task org and name; settings compare without group_by; Originals must match within a version; only each version's newest draft revision compares; candidates carry their version; saves record shown_task_ids; the migration renumbers rounds per task and marks every declared launch due."
+- note: "okf/schemas/task-toml.md"
+  by: "claude/feat-review-across-versions"
+  at: "2026-11-02T01:54:59Z"
+  kind: reread
+  status: pass
+  method: "Re-read the human review descriptor paragraphs against ge_core/human_review.py ReviewDescriptor; the rest of the note was not read."
+  details: "group_by is optional, task by default, with task_version kept as the earlier spelling; neither separates two launches."
