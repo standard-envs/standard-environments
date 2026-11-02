@@ -525,6 +525,8 @@ follows [approved migrations](approved-database-migrations.md) (a rerun of its f
 never starts Deploy, so dispatch Migrate), and a bad release is rolled back as described
 above.
 
+Build images and Deploy pass `GH_TOKEN` to `build_hosted_image.py`, because a build resolves its baked CLIs from GitHub's releases and an anonymous lookup shares 60 calls an hour per address. A failed build ending in `releases are unavailable` means that lookup failed; rerunning the failed Build images run restarts the chain.
+
 Localhost reads the shared Cloud SQL database unless it runs the isolated stack
 ([isolated worktree dev stack](isolated-worktree-dev-stack.md)), and a fast-forwarded
 local `main` can reload before its merge's migration finishes, so a missing column on

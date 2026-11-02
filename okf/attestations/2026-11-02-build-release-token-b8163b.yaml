@@ -1,0 +1,20 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/build-release-token"
+  at: "2026-11-02T19:16:12Z"
+  kind: reread
+  status: pass
+  method: "Re-read the release tracing section of main-vm.md and the refresh section of harness-release-catalog.md against build-images.yml, deploy.yml, build_hosted_image.py, baked_clis.py and github_releases.py; the rest of each note was not re-read."
+  details: "Image builds send GH_TOKEN on the GitHub releases lookup; the hourly sync stays anonymous."
+- note: "okf/architectures/harness-release-catalog.md"
+  by: "claude/build-release-token"
+  at: "2026-11-02T19:16:12Z"
+  kind: reread
+  status: pass
+  method: "Re-read the release tracing section of main-vm.md and the refresh section of harness-release-catalog.md against build-images.yml, deploy.yml, build_hosted_image.py, baked_clis.py and github_releases.py; the rest of each note was not re-read."
+  details: "Image builds send GH_TOKEN on the GitHub releases lookup; the hourly sync stays anonymous."
+- note: "okf/adrs/adr-0011-main-vm-hosting.md"
+  by: "claude/build-release-token"
+  at: "2026-11-02T19:16:13Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the ADR for GH_TOKEN, build_hosted_image and releases; none names this lookup, and this change moves no hosting decision. The ADR was not otherwise read."
