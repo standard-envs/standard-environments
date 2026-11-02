@@ -16,6 +16,7 @@ export const INFO: Record<string, [label: string | null, what: string | null, wh
   truncated_turns: [null, null, "Turns cut by an output or context limit lose work and often derail the run."],
   gateway_failed_requests: [null, null, "Provider-side failures that slow or break a run; separates flaky providers from weak agents."],
   cost_usd: [null, null, "What a run costs; read against reward to get cost per point of quality."],
+  cost_per_tenth: ["Cost per 0.1 reward", "A run group's mean cost per trial divided by its mean reward in tenths, from the stored frontier row.", "What a tenth of a point of quality costs, the figure to compare at a fixed budget."],
   input_tokens: [null, null, "Context the agent reads each turn; the main driver of price for long agentic runs."],
   uncached_input_tokens: [null, null, "Uncached input is billed at full price; it explains most cost gaps between run groups with similar totals."],
   cached_tokens: [null, null, "Cached input is billed at a fraction of the price; more caching means cheaper long runs."],
@@ -108,10 +109,20 @@ export function distinguish<T>(items: readonly T[], base: (item: T) => string, p
   return name;
 }
 
+/** The effort a run group stores when it left the choice to the provider (`PROVIDER_DEFAULT` in evaluation_config.py). */
+const PROVIDER_DEFAULT = "provider_default";
+
 /** Model and effort, the name a run group goes by on the board. */
 export function labelFor(c: { model: string; effort: string | null }): string {
-  const effort = c.effort && EFFORTS.includes(c.effort) ? c.effort : c.effort ? `thinking ${c.effort}` : "";
-  return [modelShort(c.model), effort].filter(Boolean).join(" ");
+  return [modelShort(c.model), effortLabel(c.effort)].filter(Boolean).join(" ");
+}
+
+/** An effort as the board names it: a known level as is, the provider's default by that name, any other as thinking. */
+function effortLabel(effort: string | null): string {
+  if (!effort) return "";
+  if (EFFORTS.includes(effort)) return effort;
+  if (effort === PROVIDER_DEFAULT) return "default effort";
+  return `thinking ${effort.replaceAll("_", " ")}`;
 }
 
 /** Who an outcome row's failure falls to, or null when the row did not fail. */
@@ -139,6 +150,9 @@ export interface Model {
   peak: (key: string) => number;
   /** The lowest value any run group's cell holds for a metric, complete or not. */
   floor: (key: string) => number;
+  /** Whether a metric has two or more cells and every one holds one value, so it says nothing a run group or task
+      differs on; a model group's lone row counts too. */
+  flat: (key: string) => boolean;
   pair: (key: string, a: string, b: string) => Board["pairs"][number] | undefined;
   frontier: (id: string) => Board["frontier"][number] | undefined;
   repeat: (key: string, id: string) => Board["repeats"][number] | undefined;
@@ -154,9 +168,11 @@ export function buildModel(d: Board): Model {
   const cfg = Object.fromEntries(d.configurations.map((c) => [c.key, c]));
   const ids = d.configurations.map((c) => c.key);
   const cellIdx = new Map<string, Map<string, Cell>>(), peaks = new Map<string, number>(), floors = new Map<string, number>();
+  const counts = new Map<string, number>();
   for (const c of d.cells) {
     peaks.set(c.key, Math.max(peaks.get(c.key) ?? -Infinity, c.hi ?? c.mean));
     floors.set(c.key, Math.min(floors.get(c.key) ?? Infinity, c.lo ?? c.mean));
+    counts.set(c.key, (counts.get(c.key) ?? 0) + 1);
     const k = `${c.key}|${c.config}`;
     if (!cellIdx.has(k)) cellIdx.set(k, new Map());
     cellIdx.get(k)!.set(c.task, c);
@@ -197,6 +213,9 @@ export function buildModel(d: Board): Model {
     metricField: (key) => mfIdx.get(key),
     peak: (key) => peaks.get(key) ?? 0,
     floor: (key) => floors.get(key) ?? 0,
+    // Review finding (PR 1376, equal task means whose trials vary stay offered) does not hold: of 825
+    // stored measures (production, 2026-11-01), none has one mean with varying trials, so trial range suffices.
+    flat: (key) => (counts.get(key) ?? 0) >= 2 && peaks.get(key) === floors.get(key),
     pair: (key, a, b) => pairIdx.get(`${key}|${a}|${b}`),
     frontier: (id) => frontierIdx.get(id),
     repeat: (key, id) => repIdx.get(`${key}|${id}`),
@@ -238,7 +257,12 @@ export function whatWhy(m: Model, key: string): { label: string; what: string; w
 /** A value in its unit: money, durations, token counts, fractions and p-values. */
 export function fmt(unit: string, v: number | null | undefined): string {
   if (v === null || v === undefined || Number.isNaN(v)) return "–";
-  if (unit === "fraction") return Math.abs(v) < 10 ? v.toFixed(2) : v.toFixed(0);
+  // A rate under 0.01 (an agent failure rate of 0.005) keeps a third decimal, and one under 0.001 (an edit
+  // share of 0.0006) a significant digit, so none prints as zero or rounds up to 0.001.
+  if (unit === "fraction") {
+    if (v !== 0 && Math.abs(v) < 0.001) return v.toPrecision(1);
+    return v !== 0 && Math.abs(v) < 0.01 ? v.toFixed(3) : Math.abs(v) < 10 ? v.toFixed(2) : v.toFixed(0);
+  }
   if (unit === "usd") return v === 0 ? "$0" : v < 0.1 ? `$${v.toFixed(3)}` : v < 100 ? `$${v.toFixed(2)}` : `$${v.toFixed(0)}`;
   if (unit === "seconds") return v < 90 ? `${v.toFixed(0)} s` : v < 5400 ? `${(v / 60).toFixed(1)} min` : `${(v / 3600).toFixed(1)} h`;
   if (unit === "tokens") return v >= 1e6 ? `${(v / 1e6).toFixed(1)}M` : v >= 1e3 ? `${(v / 1e3).toFixed(0)}k` : v.toFixed(0);

@@ -29,7 +29,8 @@ export function EChart({ built, hub, configOf, labelOf, onPick, label }: {
   const pick = useRef(onPick);
   const resolve = useRef(configOf);
   const named = useRef(labelOf);
-  useEffect(() => { pick.current = onPick; resolve.current = configOf; named.current = labelOf; });
+  const series = useRef(built.opt.series);
+  useEffect(() => { pick.current = onPick; resolve.current = configOf; named.current = labelOf; series.current = built.opt.series; });
 
   useEffect(() => {
     const el = box.current;
@@ -53,6 +54,16 @@ export function EChart({ built, hub, configOf, labelOf, onPick, label }: {
     /** Run *fn* on every other chart in the board's hub, in every sector. */
     const others = (fn: (c: echarts.ECharts) => void) => { for (const c of hub) if (c !== instance) fn(c); };
     instance.on("click", (p) => { const key = keyOf(p as EventParams); if (key) pick.current(key); });
+    // A legend click fires no click event: a run group's line, known by its series id, picks it and stays drawn; any other
+    // entry toggles as ECharts does, so a part named like a run group never picks one.
+    instance.on("legendselectchanged", (p) => {
+      const { name } = p as { name: string };
+      const same = ([] as { id?: unknown; name?: unknown }[]).concat((series.current as never) ?? []).filter((x) => x.name === name);
+      const key = same.map((x) => (typeof x.id === "string" ? resolve.current(undefined, x.id, undefined) : null)).find(Boolean) ?? null;
+      if (!key) return;
+      instance.dispatchAction({ type: "legendSelect", name });
+      pick.current(key);
+    });
     // A point's own name can be its task or x value, so the run group is named from its key.
     instance.on("mouseover", (p) => {
       const key = keyOf(p as EventParams);
