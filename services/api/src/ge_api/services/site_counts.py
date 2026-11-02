@@ -122,6 +122,10 @@ class SiteCountsPublisher:
         self._kv = kv
         self._task: asyncio.Task[None] | None = None
         self._again = False
+        #: An API start not yet served by a pass (roster count and forced push).
+        self._starting = False
+        #: A push Cloudflare refused; the next pass retries it even if nothing moved.
+        self._owed = False
 
     def start(self) -> None:
         """API start: count the roster, recount, and push once whatever changed."""
@@ -135,17 +139,18 @@ class SiteCountsPublisher:
 
     def _wake(self, *, start: bool) -> None:
         """Start a pass, or mark the running one to repeat once when it ends."""
+        self._starting = self._starting or start
         if self._task is not None and not self._task.done():
             self._again = True
             return
-        self._task = asyncio.create_task(self._run(start))
+        self._task = asyncio.create_task(self._run())
 
-    async def _run(self, start: bool) -> None:
+    async def _run(self) -> None:
         """Repeat passes until no notification arrived during the last one."""
         while True:
             self._again = False
+            start, self._starting = self._starting, False
             await self._pass(start)
-            start = False
             if not self._again:
                 return
 
@@ -158,8 +163,10 @@ class SiteCountsPublisher:
                 changed = await session.scalar(sa.text("SELECT refresh_site_counts()"))
                 counts = await read_site_counts(session)
                 await session.commit()
-            if self._kv is not None and (changed or start):
+            if self._kv is not None and (changed or start or self._owed):
+                self._owed = True
                 await self._kv.put(counts)
+                self._owed = False
         except Exception:
             # The landing keeps its last values; the next change or start retries.
             logger.warning("could not refresh the site counts", exc_info=True)

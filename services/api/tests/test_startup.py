@@ -520,6 +520,46 @@ async def test_lifespan_listens_for_task_qa_events(monkeypatch) -> None:
     assert channels[SITE_COUNTS_CHANNEL].__func__ is SiteCountsPublisher.receive
 
 
+async def test_lifespan_counts_only_while_listening(monkeypatch, tmp_path):
+    """The boot recount starts once LISTEN is up, and stops only after it is closed."""
+    monkeypatch.setenv("GE_DATA_DIR", str(tmp_path / "data"))
+    order: list[str] = []
+
+    class Listener:
+        """Record when lifespan listens and stops listening."""
+
+        def __init__(self, *_args, **_kwargs) -> None:
+            """Connect to nothing."""
+
+        async def start(self) -> None:
+            """Record the subscription."""
+            order.append("listen")
+
+        async def close(self) -> None:
+            """Record the unsubscription."""
+            order.append("unlisten")
+
+    async def dispose_engine() -> None:
+        """Dispose of nothing."""
+        return None
+
+    async def stop(_self) -> None:
+        """Record the publisher's shutdown."""
+        order.append("stop")
+
+    publisher = main_module.SiteCountsPublisher
+    monkeypatch.setattr(publisher, "start", lambda _self: order.append("count"))
+    monkeypatch.setattr(publisher, "close", stop)
+    monkeypatch.setattr(main_module, "TaskShareAuthorizationListener", Listener)
+    monkeypatch.setattr(main_module, "dispose_engine", dispose_engine)
+
+    async with lifespan(create_app(ApiSettings())):
+        pass
+
+    # A commit between a count and LISTEN, or a pass after it, would go unrecounted.
+    assert order == ["listen", "count", "unlisten", "stop"]
+
+
 @pytest.mark.parametrize("api_key", [None, "startup-workos-key"])
 async def test_lifespan_wires_workos_recovery_into_oidc_authentication(
     monkeypatch, tmp_path, api_key

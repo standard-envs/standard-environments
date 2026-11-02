@@ -395,3 +395,41 @@ def test_no_push_without_all_three_settings() -> None:
             **{**full, unset: "" if unset != "landing_kv_token" else None}
         )
         assert site_counts_service.landing_kv(settings) is None
+
+
+async def test_a_failed_push_is_retried_on_the_next_notification(
+    session: AsyncSession,
+) -> None:
+    """A refused push is owed: the next pass pushes even when no count moved."""
+    kv = _Kv(broken=True)
+    publisher = site_counts_service.SiteCountsPublisher(_lending(session), kv)
+    alpha = await _publication(session, name="sc-owed", seed="sco", task_count=1)
+    await _member(session, alpha, ordinal=0, seed="sco")
+    publisher.receive(None, 0, site_counts_service.SITE_COUNTS_CHANNEL, "")
+    await _settle(publisher)
+    assert kv.pushed == []
+
+    kv.broken = False
+    publisher.receive(None, 0, site_counts_service.SITE_COUNTS_CHANNEL, "")
+    await _settle(publisher)
+    assert [(c.benchmarks, c.tasks) for c in kv.pushed] == [await _stored(session)]
+
+
+async def test_a_start_during_a_notified_pass_still_runs(monkeypatch) -> None:
+    """An API start that lands while a notified pass runs gets its own start pass."""
+    release = asyncio.Event()
+    passes: list[bool] = []
+
+    async def blocked_pass(start: bool) -> None:
+        """Stands in for a recount that takes a while."""
+        passes.append(start)
+        await release.wait()
+
+    publisher = site_counts_service.SiteCountsPublisher(None, None)  # type: ignore[arg-type]
+    monkeypatch.setattr(publisher, "_pass", blocked_pass)
+    publisher.receive(None, 0, site_counts_service.SITE_COUNTS_CHANNEL, "")
+    await asyncio.sleep(0)
+    publisher.start()
+    release.set()
+    await _settle(publisher)
+    assert passes == [False, True]

@@ -2,7 +2,7 @@ import { forwardBearerRequest } from "@/lib/api-transport";
 import { authConfiguration } from "@/lib/auth-config";
 
 export const dynamic = "force-dynamic";
-/** The API routes the public site may reach: reviewer, author, public comments and the landing counts. */
+/** The API routes the public site may reach: reviewer, author and public comments. */
 const ROUTES = new Set(["review", "reviews", "comments"]);
 const BEARER = /^Bearer ([A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)$/;
 

@@ -268,7 +268,6 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         site_counts = SiteCountsPublisher(
             app.state.sessionmaker, landing_kv(api_settings)
         )
-        site_counts.start()
         cache = TrialStreamAuthorizationCache()
         listener = TaskShareAuthorizationListener(
             api_settings.required_database_url(),
@@ -283,6 +282,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         app.state.trial_stream_authorization_cache = cache
         app.state.trial_stream_authorization_listener = listener
         await listener.start()
+        # Review (pre-push): a notice sent while LISTEN reconnects is lost. Accepted:
+        # the count may lag until the next catalog change or API start (every deploy).
+        site_counts.start()
 
         set_dispatcher_waker(
             TemporalDatasetWorkflowClient(core_settings.job_temporal).wake_dispatcher
@@ -317,12 +319,12 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         set_score_drain_starter(None)
         await cancel_live_report(live_tasks)
         await cancel_platform_catalog_warm(warm_tasks)
-        if site_counts is not None:
-            await site_counts.close()
         try:
             if listener is not None:
                 await listener.close()
         finally:
+            if site_counts is not None:
+                await site_counts.close()
             try:
                 first_error: Exception | None = None
                 storages = (
