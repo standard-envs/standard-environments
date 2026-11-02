@@ -72,6 +72,13 @@ it("shows Standard, saying why, when Model groups is chosen but no group is save
   expect(statusSources().every((source) => !("settingsId" in source))).toBe(true);
 });
 
+it("names the dataset, not a benchmark, when Model groups is chosen but no group is saved", async () => {
+  window.history.replaceState(null, "", "/?view=analyze&leaderboard_grouping=models&leaderboard_models_audience=public");
+  withSetup({ audience: "public", settings: settings({ groups: [] }) });
+  mount("dataset");
+  expect(await screen.findByText("No model groups are saved for this dataset yet; showing Standard groups.")).toBeInTheDocument();
+});
+
 it("follows the dataset audience the Leaderboard chose", async () => {
   window.history.replaceState(null, "", "/?view=analyze&leaderboard_grouping=models&leaderboard_models_audience=public");
   withSetup({ audience: "custom" });

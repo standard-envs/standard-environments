@@ -335,13 +335,14 @@ function AnalysisWorkspace({ chosen, reports, hasPrompts, openRecommendations, p
   })}</div>;
 }
 
-/** Why Metrics shows Standard though Model groups is chosen, or null while the setup's board shows. */
-function modelFallbackReason(settings: { error: Error | null; data?: { groups: unknown[]; unavailable: boolean } }, statusError: Error | null): string | null {
+/** Why Metrics shows Standard though Model groups is chosen, or null while the setup's board shows;
+    *owner* names the page's benchmark or dataset. */
+function modelFallbackReason(settings: { error: Error | null; data?: { groups: unknown[]; unavailable: boolean } }, statusError: Error | null, owner: "benchmark" | "dataset"): string | null {
   /** The note for a setup this page cannot draw, naming why. */
   const unavailable = (why: string) => `Model group statistics are unavailable here (${why}); showing Standard groups.`;
   // A failed refetch keeps the last answer (an access failure purges it), so only no answer falls back.
   if (!settings.data) return settings.error ? unavailable(settings.error.message) : null;
-  if (!settings.data.groups.length) return "No model groups are saved for this benchmark yet; showing Standard groups.";
+  if (!settings.data.groups.length) return `No model groups are saved for this ${owner} yet; showing Standard groups.`;
   if (settings.data.unavailable) return unavailable("its saved tasks include unavailable ones");
   return boardNotFound(statusError) ? unavailable(statusError!.message) : null;
 }
@@ -502,7 +503,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
   const settingsId = shownSetup?.settings_id ?? null;
   const modelSource: BoardSource = { kind: ownerKind, id: source.id, settingsId: settingsId ?? "" };
   const modelStatus = useAnalyzeBoardStatus(modelSource, identity.userId ?? "", undefined, undefined, modelMetrics && !!settingsId);
-  const modelFallback = !modelMetrics || modelSettings.isPending ? null : modelFallbackReason(modelSettings, modelStatus.error);
+  const modelFallback = !modelMetrics || modelSettings.isPending ? null : modelFallbackReason(modelSettings, modelStatus.error, custom ? "benchmark" : "dataset");
   const modelDeciding = workspace === "metrics" && (grouping.waiting || (modelMetrics && modelSettings.isPending));
   const modelBoard = modelMetrics && !!settingsId && !modelFallback && !modelDeciding;
   const runList = useQuery({ queryKey: ["analyze-candidates", identity.userId, source, capabilities.isAdmin], queryFn: ({ signal }) => candidates(source, signal, identity.userId, capabilities.isAdmin), enabled: !custom && workspace === "analysis" });
