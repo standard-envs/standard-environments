@@ -194,29 +194,19 @@ async def test_fetch_sends_the_token_a_build_carries(
     assert seen == ["Bearer build-token"]
 
 
-async def test_fetch_stays_anonymous_without_a_token(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize(
+    "shell_login", [None, "someone-elses-login"], ids=["no-token", "gh-login-in-shell"]
+)
+async def test_fetch_stays_anonymous_without_its_own_token(
+    monkeypatch: pytest.MonkeyPatch, shell_login: str | None
 ) -> None:
-    """The worker's hourly release sync carries no token and still reads the listing."""
+    """The hourly sync carries no token, and a shell's GH_TOKEN belongs to `gh` and
+    git's logins, so neither is sent and the listing is still read."""
     monkeypatch.delenv("GE_RELEASES_TOKEN", raising=False)
-    seen: list[str | None] = []
-
-    def respond(request: httpx.Request) -> httpx.Response:
-        seen.append(request.headers.get("authorization"))
-        return httpx.Response(200, json=[])
-
-    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
-        await fetch_github_releases("google-antigravity/antigravity-cli", http=http)
-
-    assert seen == [None]
-
-
-async def test_fetch_ignores_a_gh_login_in_the_shell(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """GH_TOKEN belongs to `gh` and git's logins, so the lookup never reads it."""
-    monkeypatch.delenv("GE_RELEASES_TOKEN", raising=False)
-    monkeypatch.setenv("GH_TOKEN", "someone-elses-login")
+    if shell_login is None:
+        monkeypatch.delenv("GH_TOKEN", raising=False)
+    else:
+        monkeypatch.setenv("GH_TOKEN", shell_login)
     seen: list[str | None] = []
 
     def respond(request: httpx.Request) -> httpx.Response:
