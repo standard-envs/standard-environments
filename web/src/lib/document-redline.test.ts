@@ -37,9 +37,9 @@ it("keeps a space between a removed word and the kept word after it", () => {
 });
 
 it("keeps marks visible when the page's own styles would hide ins or del", () => {
-  const hiding = "<style>ins{display:none}del{opacity:0;visibility:hidden}</style>";
-  const result = markRedline(frozen("<p>The quick cat sat</p><p>Gone now</p><p>End</p>"),
-    frozen(`${hiding}<p>The cat sat down</p><p>End</p>`))!;
+  const hiding = "<style>ins{display:none}del{opacity:0;visibility:hidden}.menu{visibility:hidden}</style>";
+  const result = markRedline(frozen('<p>The quick cat sat</p><p>Gone now</p><p>End</p><div class="menu"><p>Menu old item</p></div>'),
+    frozen(`${hiding}<p>The cat sat down</p><p>End</p><div class="menu"><p>Menu new item</p></div>`))!;
   const previous = document.replaceChild(document.importNode(parsed(result.html).documentElement, true), document.documentElement);
   try {
     /** The computed style of the first element matching *selector*. */
@@ -47,6 +47,8 @@ it("keeps marks visible when the page's own styles would hide ins or del", () =>
     expect([style("ins.ge-redline").display, style("del.ge-redline").opacity, style("del.ge-redline").visibility])
       .toEqual(["inline", "1", "visible"]);
     expect(style("del.ge-redline-block").display).toBe("block");
+    // A mark inside a part the page hides stays hidden with it, rather than floating alone.
+    expect(style(".menu ins.ge-redline").visibility).toBe("hidden");
   } finally {
     document.replaceChild(previous, document.documentElement);
   }

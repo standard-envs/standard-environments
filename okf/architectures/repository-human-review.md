@@ -270,8 +270,9 @@ shared-word count bounds that first, so a rewritten block is never diffed word b
 If marking throws, Redline shows the frozen text redline and says the page could not be
 marked. The result keeps the
 document's CSP meta, adds one inline `<style>` that forces the marks' colours and keeps
-them shown over the page's own `display`, `visibility` and `opacity` rules, and shows in
-the same `sandbox=""` iframe. Marks cover text only: a changed image, chart or diagram
+them shown over the page's own `display`, `visibility` and `opacity` rules for `ins` and
+`del` (a mark inside a part the page hides with `visibility` stays hidden with it), and
+shows in the same `sandbox=""` iframe. Marks cover text only: a changed image, chart or diagram
 label (SVG text), link target or style is not marked, which the view says, and text in
 `style`, `title`, `svg` or under a `hidden` element is ignored. When either document has
 no page text, Redline shows the frozen text redline instead and says so.

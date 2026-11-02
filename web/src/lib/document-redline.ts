@@ -9,8 +9,9 @@ const BLOCKS = "address,article,aside,blockquote,caption,dd,details,div,dl,dt,fi
 // A removed block goes inside these, since a sibling of a cell or item breaks its table or list.
 const CONTAINED = new Set(["LI", "TD", "TH", "TR", "DT", "DD", "TBODY", "THEAD", "TFOOT", "CAPTION", "SUMMARY"]);
 const MARK = "ge-redline";
-// GitHub's word-highlight colours, forced so a page's own styles cannot hide a mark.
-const SHOWN = "display:inline!important;visibility:visible!important;opacity:1!important;border-radius:2px";
+// GitHub's word-highlight colours, forced so a page's own styles cannot hide a mark; `inherit`
+// keeps a mark hidden along with a part of the page the page itself hides.
+const SHOWN = "display:inline!important;visibility:inherit!important;opacity:1!important;border-radius:2px";
 const STYLE = `ins.${MARK}{background:#aceebb!important;color:#1f2328!important;text-decoration:none!important;${SHOWN}}`
   + `del.${MARK}{background:#ffcecb!important;color:#1f2328!important;text-decoration:line-through!important;${SHOWN}}`
   + `del.${MARK}+ins.${MARK}{margin-left:2px}del.${MARK}-block{display:block!important}`;
