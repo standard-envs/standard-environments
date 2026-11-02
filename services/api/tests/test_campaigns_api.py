@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from uuid import UUID, uuid4
 
@@ -1597,4 +1597,47 @@ async def test_the_list_shows_filling_then_running_then_history(
         filling.json()["campaign_id"],
         running["campaign_id"],
         str(finished.campaign_id),
+    ]
+
+
+async def test_the_list_puts_the_newest_added_campaign_first(
+    client, session, users, fake_catalogs
+) -> None:
+    """History lists by when a campaign was added, not by when it finished or ended."""
+    dataset_id, _ = await _bench(client, session, fake_catalogs)
+    now = datetime.now(UTC)
+    setup = {
+        "dataset_id": dataset_id,
+        "started_by": USER,
+        "setup": {},
+        "harness": "codex",
+        "provider": "openai",
+        "model": "gpt-5.4-mini",
+        "task_total": 6,
+    }
+    older = Campaign(
+        **setup,
+        status="complete",
+        harness_version="0.154.0",
+        created_at=now - timedelta(days=2),
+        fired_at=now - timedelta(days=2),
+        completed_at=now,
+    )
+    newer = Campaign(
+        **setup,
+        status="ended",
+        harness_version="0.155.0",
+        created_at=now - timedelta(days=1),
+        fired_at=now - timedelta(days=1),
+        ended_at=now - timedelta(hours=12),
+    )
+    session.add_all([older, newer])
+    await session.commit()
+
+    listed = await client.get("/campaigns", headers=as_user(OTHER))
+
+    assert listed.status_code == 200, listed.text
+    assert [row["campaign_id"] for row in listed.json()["items"]] == [
+        str(newer.campaign_id),
+        str(older.campaign_id),
     ]
