@@ -14,7 +14,9 @@ def benchmark_read(row: OwnedBenchmark, principal: Principal) -> CustomBenchmark
         can_edit=edit_grant_applies(principal, benchmark)
         and (can_share or row.edit_granted),
         can_share=can_share,
-        # This read took `benchmark_access`, the check every Prompts read makes.
+        # This read took `benchmark_access`, the check every Prompts read makes. An
+        # unapproved generated member stays fenced by `shared_task`: Prompts serves
+        # repository files, not that task, and no kept benchmark held one on 2026-11-02.
         has_prompts=row.kept_by_repository,
         benchmark_id=benchmark.benchmark_id,
         owner_id=benchmark.owner_id,

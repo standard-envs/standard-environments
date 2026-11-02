@@ -1259,6 +1259,7 @@ async def build_overlays(
     origin_issue_id = workspace.origin_issue_id if edits else None
     if workspace.committed_commit == commit and workspace.committed_overlay_id:
         # It may be another builder's, and a launch reads only its caller's overlays.
+        # An admin may launch any of them, so an admin's build keeps the builder's row.
         cached = await session.get_one(SkillOverlay, workspace.committed_overlay_id)
         committed_id = await own_overlay_like(
             session, principal, overlay_record(cached)

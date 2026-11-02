@@ -87,8 +87,8 @@ async def load_base(
     try:
         # A share reaches the benchmark's prompts, never the rest of the repository.
         # Picks count: they replace the manifest's and only the owner or an admin sets
-        # them. Existing grants get this with no new consent, by the principal's call
-        # on #1407, and the share dialog says so. Reviews raising either: both decided.
+        # them. Existing grants get this with no new consent, by the principal's call,
+        # and the share dialog says so.
         edit = None if whole_repository else writable
         benchmark = await load_owned(session, principal, benchmark_id, edit=edit)
         if writable:
