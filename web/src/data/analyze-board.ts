@@ -10,7 +10,7 @@ const configurationSchema = z.object({
   // A model group's saved name, on a model setup's board only.
   name: z.string().optional(),
   harness_version: z.string().nullable(), effort: z.string().nullable(),
-  complete: z.boolean(), rank: z.number().nullable(), tasks: z.number(), task_count: z.number(),
+  complete: z.boolean(), compared: z.boolean().optional(), rank: z.number().nullable(), tasks: z.number(), task_count: z.number(),
   // What Export writes for the run group: the trials the board counts, and on a custom board each one's run and job.
   trial_ids: z.array(z.string()).optional(), trial_runs: z.record(z.string(), z.tuple([z.string(), z.string()])).optional(),
 });

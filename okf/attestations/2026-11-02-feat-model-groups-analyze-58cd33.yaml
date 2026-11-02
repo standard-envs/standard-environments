@@ -1,0 +1,13 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat/model-groups-analyze"
+  at: "2026-11-02T04:47:35Z"
+  kind: reread
+  status: pass
+  method: "Re-read the document paragraph, the new cohort paragraph and the task-name rule against _selection, analyze_queries TASK_FIELD/METRIC_FIELD/FRONTIER, analyze_statistics._field, the Reading a board section and the judge rule against _checked_setup, and benchmark-analyze.tsx's grouping wiring"
+  details: "Model setup boards read with settings_id under the setup's rule and no judge pairing; Analyze follows the Leaderboard grouping; model boards compare every group with attempts over shared tasks"
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/feat/model-groups-analyze"
+  at: "2026-11-02T04:47:54Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for leaderboard-model-groups.tsx's Zero reads (useZeroLeaderboardPage, settings re-read); PR4 only moves the grouping choice into the exported useGroupingChoice and GroupingControl, which make no Zero read. The rest of the note was not re-read."

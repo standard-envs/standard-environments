@@ -133,16 +133,23 @@ SELECT config, outcome_class, coalesce(fclass, '') AS fclass, no_answer,
 """
 )
 
-#: Task × metric across the complete configurations: quartiles and range.
+#: Task × metric across the compared configurations, on the tasks all of them ran (on a
+#: Standard board, complete rows ran every task): quartiles and range.
 TASK_FIELD = (
     BASE
     + """
+, shared AS (
+  SELECT task FROM cells
+   WHERE key = 'reward' AND config = ANY(CAST(:complete AS text[]))
+   GROUP BY task
+  HAVING count(DISTINCT config) = cardinality(CAST(:complete AS text[])))
 SELECT task, key, count(*) AS n, avg(mean) AS mean, stddev_samp(mean) AS sd,
        min(mean) AS lo,
        percentile_cont(0.25) WITHIN GROUP (ORDER BY mean) AS q1,
        percentile_cont(0.5) WITHIN GROUP (ORDER BY mean) AS median,
        percentile_cont(0.75) WITHIN GROUP (ORDER BY mean) AS q3, max(mean) AS hi
   FROM cells WHERE config = ANY(CAST(:complete AS text[]))
+   AND task IN (SELECT task FROM shared)
  GROUP BY task, key ORDER BY key, task
 """
 )
@@ -185,16 +192,23 @@ SELECT p.*, p.cost / nullif(p.reward / 0.1, 0) AS cost_per_tenth,
 """
 )
 
-#: Metric across the complete configurations' values: quartiles and range.
+#: Metric across the compared configurations' values on the tasks all of them ran:
+#: quartiles and range.
 METRIC_FIELD = (
     BASE
     + """
-, cm AS (
+, shared AS (
+  SELECT task FROM cells
+   WHERE key = 'reward' AND config = ANY(CAST(:complete AS text[]))
+   GROUP BY task
+  HAVING count(DISTINCT config) = cardinality(CAST(:complete AS text[]))),
+cm AS (
   SELECT config, key,
          CASE WHEN key = ANY(CAST(:medians AS text[]))
               THEN percentile_cont(0.5) WITHIN GROUP (ORDER BY mean)
               ELSE avg(mean) END AS mean FROM cells
-   WHERE config = ANY(CAST(:complete AS text[])) GROUP BY config, key)
+   WHERE config = ANY(CAST(:complete AS text[]))
+     AND task IN (SELECT task FROM shared) GROUP BY config, key)
 SELECT key, count(*) AS n, min(mean) AS lo,
        percentile_cont(0.25) WITHIN GROUP (ORDER BY mean) AS q1,
        percentile_cont(0.5) WITHIN GROUP (ORDER BY mean) AS median,

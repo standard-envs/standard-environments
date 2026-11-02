@@ -251,6 +251,9 @@ def _selection(
     keys = _config_keys([_row_id(row) for row, _ in rows])
     for row, finished in rows:
         key, cfg = keys[_row_id(row)], row.configuration
+        # A model board compares every group with attempts, over the tasks all of them
+        # ran (`_field`, the field queries); a Standard board only its complete rows.
+        compared = finished or (_row_group(row) is not None and bool(row.evidence))
         meta.append(
             {
                 "key": key,
@@ -266,12 +269,13 @@ def _selection(
                 "harness_version": cfg.harness_version,
                 "effort": cfg.reasoning_effort,
                 "complete": finished,
+                "compared": compared,
                 "rank": row.rank,
                 "tasks": row.covered_tasks,
                 "task_count": row.task_count,
             }
         )
-        if finished:
+        if compared:
             complete.append(key)
         compares[key] = _row_group(row)
         for evidence in row.evidence:

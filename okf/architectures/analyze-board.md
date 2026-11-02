@@ -340,6 +340,16 @@ an omnibus test (the card's verdict says whether the Friedman test and the ANOVA
 names up to three pairs that hold after the Holm adjustment, or says none does), rank intervals and tiers, task discrimination and correlation, a Rasch
 fit and length bias (Spearman of reward against the trial's output tokens, from five
 trials).
+The statistics that need a balanced set (the omnibus test, rank intervals and tiers, task
+quality, and the task and metric fields) compare a cohort over the tasks every member of it
+ran (`shared` in `_field`; the `shared` CTE in `TASK_FIELD` and `METRIC_FIELD`). On a
+Standard board the cohort is the complete configurations, which ran every task, so the
+restriction changes nothing there. On a model setup's board it is every model group with
+attempts, complete or not (2026-11-02), so three groups covering 253, 254 and 255 of 256
+tasks are compared over the tasks all three ran; a group with no attempts is left out.
+Each configuration carries `compared`, the web's cohort (a board stored before carries
+none and reads `complete`), and on a model board the omnibus and rank cards name the shared
+task count. The frontier's marking reads the same cohort, each member over its own tasks.
 Each configuration also lists `trial_ids`, every trial the board counts for that run
 group, its errored attempts included. A custom board adds `trial_runs`, the run and job of
 each of those trials, since a trial-set read returns no lineage; a public board has none.
@@ -674,8 +684,9 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
 - **A task shows its name; where two orgs' tasks share one, it shows `org/name`.** The
   board lists every task the stored task list holds, complete configuration or not, and
   the "By task" charts draw every task some configuration has a value for; the field's
-  bands and median come from complete configurations, so a group of only incomplete
-  ones shows its lines without them.
+  bands and median come from the compared cohort (complete configurations on Standard,
+  every model group with attempts on a model board), so a Standard group of only
+  incomplete ones shows its lines without them.
 - **A recorded zero cannot sit on a log axis**, so a log ranking leaves it off and names
   it under the chart in its own unit ("$0, self-hosted" for cost, "0 s" for time), as
   the cost frontier does for a $0 run group; a "By task" log chart names each configuration's zeros the same way

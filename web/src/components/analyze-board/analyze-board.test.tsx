@@ -375,3 +375,16 @@ it("names the counts and thresholds of a judge criterion too small for either ag
   mount(stored.configurations.map((c) => c.key));
   expect(await screen.findByText(/1 run group and 2 cases/)).toBeInTheDocument();
 });
+
+it("names what a model board's statistics compare and the tasks they cover, and leaves Standard's wording", async () => {
+  const shared = new Set(stored.task_field.filter((r) => r.key === "reward").map((r) => r.task)).size;
+  serve({ board: { ...stored, group: { ...stored.group, kind: "model" }, configurations: stored.configurations.map((c) => ({ ...c, complete: false, compared: true })) } });
+  mount([row(A)]);
+  expect(await screen.findByText("Needs three or more model groups with attempts on two or more shared tasks.")).toBeTruthy();
+  expect(screen.getAllByText(new RegExp(`Over the ${shared} tasks every model group with attempts ran\\.`))).toHaveLength(2);
+  cleanup();
+  serve();
+  mount([row(A)]);
+  expect(await screen.findByText("Needs three or more complete run groups on two or more shared tasks.")).toBeTruthy();
+  expect(screen.queryByText(/every model group with attempts ran/)).toBeNull();
+});

@@ -126,6 +126,10 @@ export interface Model {
   ids: string[];
   cfg: Record<string, BoardConfiguration>;
   complete: string[];
+  /** The run groups the statistics compare: a model board's groups with attempts, else the complete ones. */
+  cohort: string[];
+  /** How many tasks every compared run group ran, which the field statistics cover. */
+  sharedTasks: number;
   tasks: string[];
   label: Record<string, string>;
   byLabel: Record<string, string>;
@@ -189,6 +193,8 @@ export function buildModel(d: Board): Model {
   return {
     d, ids, cfg, tasks, label,
     complete: ids.filter((id) => cfg[id].complete),
+    cohort: ids.filter((id) => cfg[id].compared ?? cfg[id].complete),
+    sharedTasks: new Set(d.task_field.filter((r) => r.key === "reward").map((r) => r.task)).size,
     byLabel: Object.fromEntries(ids.map((id) => [label[id], id])),
     reg: Object.fromEntries(d.metrics.map((m) => [m.key, m])),
     cell: (key, id, task) => cellIdx.get(`${key}|${id}`)?.get(task),

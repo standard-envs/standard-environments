@@ -154,12 +154,12 @@ export const CARDS: Card[] = [
     why: ["Stacked count.", "Failures and voids show up as coloured segments next to the scored ones."],
     build: (v, c) => outcomes(v, c.scope) },
   { sector: "reliability", id: "r-fail", scope: true, list: (v) => avail(v, FAIL), title: "Failure signals",
-    sub: (v, k) => `${whatWhy(v.m, k).label}. Recorded for ${v.m.metricField(k)?.n ?? 0} of ${v.m.complete.length} complete run groups.`,
+    sub: (v, k) => `${whatWhy(v.m, k).label}. Recorded for ${v.m.metricField(k)?.n ?? 0} of ${v.m.cohort.length} ${compared(v)}.`,
     why: ["Sorted bar with coverage.", "Rare events; the count of run groups that record them is stated."],
     build: (v, c) => ranked(v, metricRows(v, c.metric, c.scope), c.metric) },
 
   { sector: "significance", id: "s-omnibus", wide: true, info: "omnibus", title: "Is any run group different?",
-    sub: () => "Run before any pairwise claim (Reyes 2026, following Demšar 2006).",
+    sub: (v) => `Run before any pairwise claim (Reyes 2026, following Demšar 2006).${overShared(v)}`,
     why: ["Two tests, read together.", "The rank-based Friedman test does not assume normal scores; the ANOVA does. The verdict says when they disagree and which pairs hold."], table: (v) => <Omnibus v={v} /> },
   { sector: "significance", id: "s-gap", wide: true, info: "gap", title: "Gap on shared tasks",
     sub: (v) => (one(v) ? `${v.m.label[v.lineup[0]]} minus each run group. Whisker: 95% paired t interval. Grey band: smaller gaps than these tasks can detect at 80% power. Filled dot: Holm p < 0.05.`
@@ -170,7 +170,7 @@ export const CARDS: Card[] = [
     sub: (v) => (one(v) ? `${v.m.label[v.lineup[0]]} against every other run group.` : "Each pair in the lineup, larger mean first."),
     why: ["Table.", "Exact values belong in a table; agreement across tests is what makes a claim safe."], table: (v) => <Tests v={v} /> },
   { sector: "significance", id: "s-ranks", wide: true, info: "ranks", title: "Rank intervals and tiers",
-    sub: () => "Point: rank on the full task set. Bar: 95% interval of the rank over 4,000 resamples of tasks. Tier: not significantly worse than the tier's leader (Holm).",
+    sub: (v) => `Point: rank on the full task set. Bar: 95% interval of the rank over 4,000 resamples of tasks. Tier: not significantly worse than the tier's leader (Holm).${overShared(v)}`,
     why: ["Range bars on a rank axis.", "Shows which leaderboard places are earned and which are a coin toss."], build: (v) => rankChart(v) },
 
   { sector: "cost", id: "c-round", scope: true, list: usageKeys, title: "Per round",
@@ -289,7 +289,7 @@ function verdict(v: View, o: NonNullable<View["m"]["d"]["stats"]["omnibus"]>) {
   // Review finding (PR 1220, a Holm-held pair hidden when both tests miss) does not apply: none of
   // the six stored omnibus boards has a held pair without a significant omnibus test (2026-10-26).
   if (!ranks && !means) return head;
-  const done = v.m.complete;
+  const done = v.m.cohort;
   const held = done.flatMap((a, i) => done.slice(i + 1).flatMap((b) => {
     const r = v.m.statPair(a, b);
     return r && (r.p_holm ?? 1) < 0.05 ? [r.delta >= 0 ? r : v.m.statPair(b, a) ?? r] : [];
@@ -299,10 +299,15 @@ function verdict(v: View, o: NonNullable<View["m"]["d"]["stats"]["omnibus"]>) {
   return `${head} ${held.length} of the ${o.holm_family} pairs hold after the Holm adjustment: ${named}${held.length > 3 ? `; and ${held.length - 3} more` : ""}.`;
 }
 
-/** The omnibus tests across complete run groups, or why they cannot run. */
+/** What the statistics compare: a model board's groups with attempts, else the complete run groups. */
+const compared = (v: View) => (v.m.d.group.kind === "model" ? "model groups with attempts" : "complete run groups");
+/** On a model board, the task count the statistics cover: those every compared group ran. */
+const overShared = (v: View) => (v.m.d.group.kind === "model" ? ` Over the ${v.m.sharedTasks} tasks every model group with attempts ran.` : "");
+
+/** The omnibus tests across the compared run groups, or why they cannot run. */
 function Omnibus({ v }: { v: View }) {
   const o = v.m.d.stats.omnibus;
-  if (!o) return <p className="text-sm text-muted">Needs three or more complete run groups on two or more shared tasks.</p>;
+  if (!o) return <p className="text-sm text-muted">Needs three or more {compared(v)} on two or more shared tasks.</p>;
   return <div className="space-y-3">
     <p className="text-sm">{verdict(v, o)}</p>
     <div className="grid gap-2 sm:grid-cols-2">

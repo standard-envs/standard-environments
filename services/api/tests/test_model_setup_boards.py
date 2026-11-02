@@ -6,7 +6,7 @@ from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
-from test_analyze_board import _scored
+from test_analyze_board import THREE, _scored
 from test_analyze_board_public import _dataset, _round
 from test_custom_benchmark_rounds_api import FINISHED, OWNER, STRANGER, _trial
 from test_dataset_reads_api import _digest, _run, _score
@@ -527,3 +527,58 @@ async def test_an_analyze_read_names_exactly_one_board_source(client, session, u
     for params in (both, {}):
         response = await client.get(path, params=params, headers=as_user(OWNER))
         assert response.status_code == 422, response.text
+
+
+async def test_a_model_board_compares_every_group_with_attempts_on_shared_tasks(
+    session, users
+):
+    """Model groups that each miss tasks still get the omnibus test and the task and
+    metric fields, over the tasks every group with attempts ran; one without is out."""
+    rewards = {**THREE, "model-c": (0.9, 0.1, None)}
+    benchmark, tasks, _ = await _scored(session, rewards)
+    owner = groups.ModelGroupOwner(
+        benchmark.benchmark_id,
+        Principal(user_id=OWNER, role=Role.CONTRIBUTOR),
+        benchmark,
+    )
+    context = await groups.model_group_context(session, owner)
+    current = await groups.read_model_settings(session, context)
+    window = {
+        "model_provider": "openai",
+        "reasoning_effort": "high",
+        "task_version_from": 1,
+        "task_version_to": 1,
+        "harness_versions": {"codex": ["1.0.0"]},
+    }
+    context = await groups.write_model_settings(
+        session,
+        context,
+        LeaderboardModelSettingsWrite(
+            version=current.version,
+            task_ids=[t.task_id for t in tasks],
+            groups=[
+                LeaderboardModelGroupDefinition(
+                    group_id=uuid4(), name=name, model_name=name, **window
+                )
+                for name in ("model-a", "model-b", "model-c", "model-z")
+            ],
+        ),
+    )
+    await drain_score_queue(session)
+    stored = await stored_setup(session, context.row)
+    board = await analyze_parts.read_document(session, stored.board_id)
+    compared = {c["name"]: c["compared"] for c in board["configurations"]}
+    assert compared == {
+        "model-a": True,
+        "model-b": True,
+        "model-c": True,
+        "model-z": False,
+    }
+    omnibus = board["stats"]["omnibus"]
+    assert omnibus is not None
+    assert (omnibus["configs"], omnibus["tasks"]) == (3, 2)
+    reward_tasks = {r["task"] for r in board["task_field"] if r["key"] == "reward"}
+    assert len(reward_tasks) == 2
+    assert all(r["n"] == 3 for r in board["task_field"] if r["key"] == "reward")
+    [field] = [r for r in board["metric_field"] if r["key"] == "reward"]
+    assert field["n"] == 3
