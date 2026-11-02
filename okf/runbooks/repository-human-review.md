@@ -122,7 +122,8 @@ Refresh, retries, late artifacts and repository edits cannot replace the candida
 a round already shown; they start the next round. Task/context history is copied into
 the saved review, so unlinking the source does not reinterpret it. Deleting the
 benchmark removes its review history; deleting a task version removes every round holding
-one of its runs, whichever version that round renders under.
+one of its runs, whichever version that round renders under, with the decisions the
+benchmark's Edit recipients saved on it. A fork is its own task, so its rounds stay.
 
 A renderer change affects new rounds only, so a frozen round keeps its documents.
 
