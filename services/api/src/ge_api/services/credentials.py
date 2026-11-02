@@ -1094,8 +1094,8 @@ class CredentialPreflight:
     ) -> None:
         """Refresh then probe each named credential once; a longer *run_seconds* than
         its last refresh covered refreshes it again."""
-        # A refresh commits on its own connection and locks the credential row, which
-        # a job row this request wrote holds: a later refresh would wait on itself.
+        # A refresh locks the credential row from its own connection. A job row this
+        # request already wrote holds that row too, so a later refresh would deadlock.
         run_seconds = max(run_seconds, self._floor)
         # The routers check named ids with no run length before submit declares the
         # task's run, so a longer run refreshes an id again.

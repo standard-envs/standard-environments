@@ -442,7 +442,7 @@ class RunGroupAttemptSlot(Base):
     )
 
     # A client-made sentinel key lets a launch's slots go in as one INSERT returning
-    # their rows, not one INSERT per slot (254 on 2026-11-01).
+    # their rows, not one INSERT per slot (254 INSERTs for one launch on 2026-11-01).
     slot_id: Mapped[UUID] = mapped_column(
         sa.Uuid,
         primary_key=True,

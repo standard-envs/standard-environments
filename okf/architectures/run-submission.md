@@ -2115,6 +2115,17 @@ Capacity and startup refusals stay typed retryable system failures through the s
 retry-policy registry (`capacity_unavailable`, `grader_capacity_unavailable`,
 `startup_timeout`), bounded by the group's frozen automatic-retry budget.
 
+A launch's fan-out does per-launch work once (2026-11-01). `_cover_longest_run` reads
+every task's `task.toml` facts in one batch, before the credential preflight, and covers
+the preflight for the longest run any task declares. No credential is then refreshed after
+the launch wrote a job row naming it (ADR-0008 says why that deadlocked). A per-request
+`ModelAdmission` checks the models against the bound credential's lists once per distinct
+input, not once per task, and the slots go in as one INSERT (`RunGroupAttemptSlot.slot_id`
+is an insert sentinel). Each added task now costs only its job, credential and env rows:
+a production-shaped codex launch went from 8 statements per task to 3
+(`test_each_added_task_adds_only_its_job_and_credential_rows`). Comparisons share the same
+cover and admission across their versions.
+
 The `docker` row is ready when a worker serves the lane and `docker info`, run by
 `require_local_docker`, exits zero with nonempty output within 5 seconds (it asks for
 the server version and does not parse the answer). It names

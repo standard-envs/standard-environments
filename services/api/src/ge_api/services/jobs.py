@@ -308,8 +308,8 @@ def longest_declared_run(
     models: Sequence[str] | None,
     targets: Sequence[ModelTarget],
 ) -> float:
-    """The longest run any of these tasks declares under one launch's settings, at
-    least what `submit_task_job` asks its credential preflight to cover for each."""
+    """The longest run any of these tasks declares under one launch's settings, never
+    less than the run `submit_task_job` asks its credential preflight to cover."""
     waves = _lead_waves(n_attempts, targets, agents, models)
     return max((_declared_run_seconds(c, waves) for c in continuations), default=0.0)
 
