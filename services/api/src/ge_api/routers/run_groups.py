@@ -7,7 +7,7 @@ import binascii
 import json
 import logging
 import struct
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from typing import Annotated, Any
@@ -63,7 +63,11 @@ from ge_api.services.credentials import (
     read_credential,
 )
 from ge_api.services.harness_releases import freeze_launch_versions
-from ge_api.services.jobs import JobSubmissionRefused, submit_task_job
+from ge_api.services.jobs import (
+    JobSubmissionRefused,
+    longest_declared_run,
+    submit_task_job,
+)
 from ge_api.services.platform_spend import may_spend_platform
 from ge_api.services.run_group_lanes import (
     lane_for,
@@ -111,6 +115,7 @@ from ge_api.settings import ApiSettings
 from ge_core.adapters.factory import Services
 from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.config import RunnerEnvironment
+from ge_core.harbor.continuation import TaskContinuation
 from ge_core.harbor.harness_registry import HarnessRegistryView
 from ge_core.ports.identity import Principal
 from ge_core.ports.meter import SpendRefused, enforce_ceiling
@@ -313,6 +318,45 @@ async def _resolve_sandboxes(
     return list(resolved_sandboxes)
 
 
+async def _cover_longest_run(
+    services: Services,
+    credential_preflight: CredentialPreflight,
+    arms: Sequence[tuple[RunGroupLaunchRequest, PreparedRunGroup]],
+) -> dict[str | None, TaskContinuation]:
+    """Read every arm's task.toml facts once and cover the preflight for the longest
+    run any task declares, before a job row naming a credential is written."""
+    try:
+        continuations = await read_task_continuations(
+            services.storage,
+            {
+                selected.ran.archive_digest
+                for _, entry in arms
+                for selected in entry.tasks
+            },
+        )
+    except ValueError as exc:
+        raise RunGroupRefused(str(exc)) from exc
+    credential_preflight.cover(
+        max(
+            longest_declared_run(
+                (
+                    continuations[selected.ran.archive_digest]
+                    for selected in entry.tasks
+                ),
+                n_attempts=run.n_attempts,
+                agents=run.agents,
+                models=run.models,
+                targets=[
+                    ModelTarget(target.harness, target.provider_model_id)
+                    for target in run.targets or ()
+                ],
+            )
+            for run, entry in arms
+        )
+    )
+    return continuations
+
+
 async def _fan_out_group(
     *,
     session: AsyncSession,
@@ -327,6 +371,7 @@ async def _fan_out_group(
     comparison_id: UUID | None,
     resolved_sandboxes: list[ResolvedSandbox],
     credential_preflight: CredentialPreflight,
+    continuations: Mapping[str | None, TaskContinuation],
     campaign_id: UUID | None = None,
 ) -> tuple[RunGroup, list[JobSubmission]]:
     """Create one prepared group's child jobs and persist the group."""
@@ -335,13 +380,6 @@ async def _fan_out_group(
         session, principal, launch.skill_overlay_id
     )
     jobs = []
-    try:
-        continuations = await read_task_continuations(
-            services.storage,
-            (selected.ran.archive_digest for selected in prepared.tasks),
-        )
-    except ValueError as exc:
-        raise RunGroupRefused(str(exc)) from exc
     for selected, resolved in zip(prepared.tasks, resolved_sandboxes, strict=True):
         pending: ImagePublishPending | None = None
         preflight_pending = False
@@ -495,6 +533,9 @@ async def submit_group(
         user_id=principal.user_id,
         enabled=services.settings.secrets.live_probe,
     )
+    continuations = await _cover_longest_run(
+        services, credential_preflight, [(body.run, prepared)]
+    )
     await credential_preflight([body.run.credential_id, body.run.judge_credential_id])
     resolved = await _resolve_sandboxes(
         session=session,
@@ -518,6 +559,7 @@ async def submit_group(
         comparison_id=None,
         resolved_sandboxes=resolved,
         credential_preflight=credential_preflight,
+        continuations=continuations,
         campaign_id=campaign_id,
     )
     if rerun_of is not None:
@@ -739,6 +781,14 @@ async def submit_comparison(
         user_id=principal.user_id,
         enabled=services.settings.secrets.live_probe,
     )
+    continuations = await _cover_longest_run(
+        services,
+        credential_preflight,
+        [
+            (sibling.run, entry)
+            for sibling, entry in zip(siblings, prepared, strict=True)
+        ],
+    )
     await credential_preflight(
         [
             credential_id
@@ -801,6 +851,7 @@ async def submit_comparison(
                 comparison_id=comparison_id,
                 resolved_sandboxes=resolved,
                 credential_preflight=credential_preflight,
+                continuations=continuations,
             )
         # Run again replays the comparison from its totals, not each sibling's share.
         group.launch_request = launch_record(

@@ -300,6 +300,20 @@ def _lead_waves(
     return trial_waves({"n_attempts": n_attempts, "agents": entries}, 1)
 
 
+def longest_declared_run(
+    continuations: Iterable[TaskContinuation | None],
+    *,
+    n_attempts: int,
+    agents: Sequence[str],
+    models: Sequence[str] | None,
+    targets: Sequence[ModelTarget],
+) -> float:
+    """The longest run any of these tasks declares under one launch's settings, at
+    least what `submit_task_job` asks its credential preflight to cover for each."""
+    waves = _lead_waves(n_attempts, targets, agents, models)
+    return max((_declared_run_seconds(c, waves) for c in continuations), default=0.0)
+
+
 def _agent_entries(
     agents: Sequence[str],
     models: Sequence[str] | None = None,
