@@ -221,7 +221,7 @@ A review opens from **Review task outputs** in a run's ⋯ menu (`RunDeleteMenu`
 the benchmark's Runs list and the Runs page both mount. Any finished run with a task
 offers it, whoever launched it; a pending or running run does not.
 `GET /runs/{job_id}/human-review` finds the run's group through
-`run_group_jobs`, the newest group when a job is in several, and returns the task read;
+`run_group_jobs` (keyed by `job_id`, so a job has one group) and returns the task read;
 its `group_id` names the routes the reader uses next. There is no group-level list.
 
 The menu opens the reader only for Edit on a `ready` round: it reuses the caller's
@@ -230,7 +230,8 @@ the menu, never a dialog, on both pages:
 
 - `unsupported`: "This task declares no review." The read reports this for a launch that
   captured no review contract or ran repeat attempts, where preparing or opening refuses.
-- Any other state (collecting, preparing, insufficient, failed): its label and eligible count.
+- Any other state (collecting runs, waiting for artifacts, preparing, insufficient
+  outputs): its label and eligible count.
 - View on a `ready` round, even with a presentation saved under Edit: read-only, pointing
   at the trial Outputs view.
 - A run in no group: the 404 `this run belongs to no run group`.

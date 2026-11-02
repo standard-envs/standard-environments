@@ -9,7 +9,6 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
-    RunGroup,
     RunGroupJob,
     TrialReward,
 )
@@ -148,15 +147,8 @@ async def read_run_human_review(
 ) -> HumanReviewRead:
     """Read the review of the task *job_id* ran, through the run group that launched it;
     any run of a task opens the same round."""
-    entry = (
-        await session.execute(
-            sa.select(RunGroupJob.group_id, RunGroupJob.task_id)
-            .join(RunGroup, RunGroup.group_id == RunGroupJob.group_id)
-            .where(RunGroupJob.job_id == job_id)
-            .order_by(RunGroup.created_at.desc())
-            .limit(1)
-        )
-    ).first()
+    # A job belongs to one group: job_id is run_group_jobs' primary key.
+    entry = await session.get(RunGroupJob, job_id)
     if entry is None:
         raise HumanReviewNotFound("this run belongs to no run group")
     return await read_human_review(session, principal, entry.group_id, entry.task_id)

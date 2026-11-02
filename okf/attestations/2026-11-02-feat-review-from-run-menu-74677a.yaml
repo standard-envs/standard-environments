@@ -53,18 +53,18 @@
   kind: reread
   status: pass
   method: "Read the Opening a review section, the scope, Rounds, Access and purge paragraphs of the architecture note, step 3 and the rounds paragraph of the runbook, and run-submission.md's human-preference paragraph against read_run_human_review and read_human_review (human_review_reads.py), runs_router (routers/human_reviews.py), useRunHumanReview (web/src/components/human-review-run.tsx) and RunDeleteMenu (run-delete.tsx); confirmed in a browser on worktree servers (web 3090, API 8090) that both the benchmark Runs list and the Runs page offer Review task outputs above Delete run and open the one round across both groups."
-  details: "The review entry moves from the run-group panel to a finished run's \u22ef menu; the note gains Opening a review (route, newest-group resolution, Edit-only reader, the inline notices), the unsupported read for a launch with no contract or repeat attempts, and drops the group panel's DISTINCT ON read."
+  details: "The review entry moves from the run-group panel to a finished run's \u22ef menu; the note gains Opening a review (route, its one-group resolution through run_group_jobs, Edit-only reader, the inline notices), the unsupported read for a launch with no contract or repeat attempts, and drops the group panel's DISTINCT ON read."
 - note: "okf/runbooks/repository-human-review.md"
   by: "claude/feat-review-from-run-menu"
   at: "2026-11-02T18:51:31Z"
   kind: reread
   status: pass
   method: "Read the Opening a review section, the scope, Rounds, Access and purge paragraphs of the architecture note, step 3 and the rounds paragraph of the runbook, and run-submission.md's human-preference paragraph against read_run_human_review and read_human_review (human_review_reads.py), runs_router (routers/human_reviews.py), useRunHumanReview (web/src/components/human-review-run.tsx) and RunDeleteMenu (run-delete.tsx); confirmed in a browser on worktree servers (web 3090, API 8090) that both the benchmark Runs list and the Runs page offer Review task outputs above Delete run and open the one round across both groups."
-  details: "The review entry moves from the run-group panel to a finished run's \u22ef menu; the note gains Opening a review (route, newest-group resolution, Edit-only reader, the inline notices), the unsupported read for a launch with no contract or repeat attempts, and drops the group panel's DISTINCT ON read."
+  details: "The review entry moves from the run-group panel to a finished run's \u22ef menu; the note gains Opening a review (route, its one-group resolution through run_group_jobs, Edit-only reader, the inline notices), the unsupported read for a launch with no contract or repeat attempts, and drops the group panel's DISTINCT ON read."
 - note: "okf/architectures/run-submission.md"
   by: "claude/feat-review-from-run-menu"
   at: "2026-11-02T18:51:31Z"
   kind: reread
   status: pass
   method: "Read the Opening a review section, the scope, Rounds, Access and purge paragraphs of the architecture note, step 3 and the rounds paragraph of the runbook, and run-submission.md's human-preference paragraph against read_run_human_review and read_human_review (human_review_reads.py), runs_router (routers/human_reviews.py), useRunHumanReview (web/src/components/human-review-run.tsx) and RunDeleteMenu (run-delete.tsx); confirmed in a browser on worktree servers (web 3090, API 8090) that both the benchmark Runs list and the Runs page offer Review task outputs above Delete run and open the one round across both groups."
-  details: "The review entry moves from the run-group panel to a finished run's \u22ef menu; the note gains Opening a review (route, newest-group resolution, Edit-only reader, the inline notices), the unsupported read for a launch with no contract or repeat attempts, and drops the group panel's DISTINCT ON read."
+  details: "The review entry moves from the run-group panel to a finished run's \u22ef menu; the note gains Opening a review (route, its one-group resolution through run_group_jobs, Edit-only reader, the inline notices), the unsupported read for a launch with no contract or repeat attempts, and drops the group panel's DISTINCT ON read."

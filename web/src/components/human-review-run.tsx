@@ -13,11 +13,10 @@ import { useHumanReviewEvents } from "@/lib/use-human-review-events";
 
 import { HumanReviewReader } from "./human-review-reader";
 
+// The read's states short of ready: a round's own, plus awaiting_preparation before one exists.
 const STATE_LABELS: Record<string, string> = {
   collecting_runs: "Collecting runs", waiting_for_artifacts: "Waiting for retained artifacts",
-  awaiting_preparation: "Preparing documents", preparing: "Preparing documents",
-  insufficient_eligible_outputs: "Insufficient eligible outputs", invalid_evidence: "Invalid evidence",
-  failed_preparation: "Preparation failed", unavailable: "Evidence unavailable",
+  awaiting_preparation: "Preparing documents", insufficient_eligible_outputs: "Insufficient eligible outputs",
 };
 
 /** Say why a review did not open: no review declared, not ready, or read-only access. */
