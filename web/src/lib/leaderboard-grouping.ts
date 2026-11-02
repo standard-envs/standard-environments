@@ -38,6 +38,9 @@ export function useLeaderboardGrouping(userId: string, ownerKind: GroupOwnerKind
     window.addEventListener("storage", changed); window.addEventListener(EVENT, changed);
     return /** Remove the choice observers. */ () => { window.removeEventListener("storage", changed); window.removeEventListener(EVENT, changed); };
   }, [key]);
+  // Review (`?leaderboard_grouping=` no longer selects the view, PR 1404): by decision. The
+  // principal's Q3 answer keeps the choice per viewer, not in the URL, since a link's
+  // `standard` sticking across tabs was the bug; an old link opens the remembered view.
   const read = useCallback(/** Read this tab's unstored choice, then browser storage. */ () => {
     try { return unstored.get(key) ?? mode(localStorage.getItem(key)); } catch { return unstored.get(key) ?? null; }
   }, [key]);
