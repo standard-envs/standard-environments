@@ -704,7 +704,8 @@ The owner workflow stores each in `analyze_dataset_model_stats` (2026-11-02): th
 setup from community evidence, a personal one as its creator. A read is served the stored
 page when the reader may read every trial it covers, and scores live otherwise or while
 the page's definition is being rebuilt. Zero serves a public setup's page and board to
-every reader and a personal one's to its creator alone
+every reader who may read all its trials and see all its tasks (`reads_stored_setup`),
+and a personal one's to its creator alone
 (`okf/architectures/analyze-board.md`, "Model-group leaderboard refresh").
 A late save from a closed audience editor cannot close a newer draft; its completed
 write still refreshes the original audience's data.
