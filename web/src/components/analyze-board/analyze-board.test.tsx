@@ -349,6 +349,15 @@ it("draws a measure the registry adds to a group with no board list to edit", as
   expect(within(behaviour).getAllByText(/Brand new count, per trial, mean over tasks/).length).toBeGreaterThan(0);
 });
 
+it("keeps a card whose every measure holds one value, naming them instead of dropping the card", async () => {
+  // The stored board's agent failure rate is 0 on every task for both run groups, and it is Failure signals' only measure.
+  serve();
+  mount(stored.configurations.map((c) => row(c)));
+  const section = await screen.findByRole("region", { name: "Consistency and reruns" });
+  expect(within(section).getByText("Failure signals")).toBeTruthy();
+  expect(within(section).getByText(/Not offered, the same value wherever measured: Agent failure rate \(0\.00\)/)).toBeTruthy();
+});
+
 it("explains a grader-pair card in its (i), since the pair it shows has no description of its own", async () => {
   const [first] = stored.configurations;
   serve({ judge: { pairs: [{ a: "recall", b: "review", configs: [{ config: first.id, a: 0.8, b: 0.7 }], cases: [[0.8, 0.7]], config_level: null, case_level: null }] } });

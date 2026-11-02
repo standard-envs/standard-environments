@@ -18,3 +18,10 @@
   status: pass
   method: "Re-read the 'one value everywhere' bullet against board-model.ts flat (two or more cells, one value) and board-cards.tsx dropped/avail/flatOf (reward always offered); board-charts.test.ts passes (122 tests). The rest of the note was not re-read."
   details: "The one-value rule now counts cells, so a model group's lone row hides a constant measure too, and the headline reward is always offered."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix-analyze-chart-audit"
+  at: "2026-11-02T00:00:18Z"
+  kind: reread
+  status: pass
+  method: "Re-read the log-scale paragraph and the one-value bullet against board-cards.tsx r-fail (logScale), analyze-board.tsx (cards filter and the note-only card) and lengthBias in board-charts.ts; board tests pass (124). The rest of the note was not re-read."
+  details: "Review fixes: Failure signals follows the count log rule; a card whose every measure holds one value keeps its title and note; Length bias names trials with no output tokens."

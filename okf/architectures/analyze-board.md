@@ -516,8 +516,9 @@ task both ran with a value"), a summary that opens to name them; on RandomBench,
 pairs of its 8 run groups have no cost row (computed read-only from its stored cells, 2026-11-01).
 Money, tokens and time draw on a log axis; a count does when every drawn value is above 0 and
 the largest is ten or more times the smallest (`logScale`), so RandomBench's turns, 11 to 1,411
-per trial, draw as dots and skills used, 0 to 3, as bars. Wall time per trial and Length bias's
-output tokens are log axes too. Where the tokens go and Where the time goes draw each part as
+per trial, draw as dots and skills used, 0 to 3, as bars; Failure signals follows the same rule.
+Wall time per trial and Length bias's output tokens are log axes too; a trial with no output tokens
+is left off Length bias's axis and counted under the chart. Where the tokens go and Where the time goes draw each part as
 its share of the run group's total, with the total per trial printed at the bar's end, so a
 run group whose trials ran 290M tokens or 5.6 hours no longer flattens the rest.
 A run group is named by its model and effort. Where two share that name, each gains the
@@ -621,7 +622,8 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   ones shows its lines without them.
 - **A measure with one value everywhere is not offered.** Where a measure has two or more cells
   and every cell holds one value, the measure buttons of Ranked, By task and Failure signals
-  leave it out, and the card names it with its value under the chart. A model group's lone row
+  leave it out, and the card names it with its value under the chart ("the same value wherever
+  measured"); a card whose every measure is such keeps its title and that note. A model group's lone row
   counts the same way, so a single cell is the only case kept. The headline reward is always
   offered, so its cards stay when every run group scored alike. On
   RandomBench (2026-11-01) that is cache write tokens (0), models used (1), a grader's

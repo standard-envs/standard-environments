@@ -614,6 +614,14 @@ const modelTasks = () => patched({}).m.tasks;
 /** The board with every reward cell replaced: run groups c0 and c1 both at *means[i]* on the model's task i. */
 const rewards = (means: number[], patch: Record<string, unknown> = {}) => patched({ ...patch,
   cells: [...stored.cells.filter((c) => c.key !== "reward"), ...modelTasks().flatMap((t, i) => ["c0", "c1"].map((c) => taskCell("reward", c, t, means[i])))] });
+/** Three run groups' rewards per task whose medians, means and lowest values each order the tasks differently. */
+const SPLIT = [[0, 0.6, 0.6], [0.5, 0.5, 0.5], [0.1, 0.2, 0.3]];
+/** The board with a third run group c2 and every reward cell from `SPLIT`, with no field stored. */
+const split = () => {
+  const [, b] = stored.configurations;
+  return patched({ task_field: [], configurations: [...stored.configurations, { ...b, id: "sha256:third", key: "c2", model: "model-c" }],
+    cells: [...stored.cells.filter((c) => c.key !== "reward"), ...modelTasks().flatMap((t, i) => ["c0", "c1", "c2"].map((c, j) => taskCell("reward", c, t, SPLIT[i][j])))] });
+};
 
 it("draws a count spanning ten times or more on a log axis, and one that does not, or holds a zero, linear", () => {
   const card = CARDS.find((c) => c.id === "b-rank")!;
@@ -623,6 +631,12 @@ it("draws a count spanning ten times or more on a log axis, and one that does no
   expect(axis("turns", 11, 1411)).toBe("log");
   expect(axis("skills_used", 1, 3)).toBe("value");
   expect(axis("mcp_calls", 0, 66)).toBe("value");
+});
+
+it("draws a failure count spanning ten times or more on a log axis, as the other rankings do", () => {
+  const card = CARDS.find((c) => c.id === "r-fail")!;
+  const v = patched({ configs: [...stored.configs, configRow("tool_errors", "c0", 1), configRow("tool_errors", "c1", 50)] });
+  expect((card.build!(v, { scope: "all", metric: "tool_errors", tau: "0.5" }, null).opt.xAxis as { type: string }).type).toBe("log");
 });
 
 it("draws wall time per trial on a log axis, as times are skewed", () => {
@@ -642,8 +656,9 @@ it("draws where the tokens go as each part's share, with the total per trial at 
 });
 
 it("orders tasks by the lineup's own median when no run group is complete to give a field median", () => {
-  const v = rewards([0.9, 0.1, 0.5], { task_field: [] });
-  expect((linesByTask(v, "reward").opt.xAxis as { data: string[] }).data).toEqual([1, 2, 0].map((i) => v.m.taskShort(modelTasks()[i])));
+  // Medians 0.6, 0.5, 0.2: by mean (0.4, 0.5, 0.2) or by lowest value (0, 0.5, 0.1) the order would differ.
+  const v = split();
+  expect((linesByTask(v, "reward").opt.xAxis as { data: string[] }).data).toEqual([2, 1, 0].map((i) => v.m.taskShort(modelTasks()[i])));
 });
 
 it("lays out the frontier scatter's names on each series, where ECharts reads a label layout", () => {
@@ -701,10 +716,11 @@ it("says pass@k needs every task rerun when none of the lineup did", () => {
 });
 
 it("heads the task heatmap with run group names, and orders tasks by their mean across run groups when no field mean is stored", () => {
-  const v = rewards([0.1, 0.9, 0.5], { task_field: [] });
+  // Means 0.4, 0.5, 0.2 put task 1 first; by median (0.6, 0.5, 0.2) task 0 would lead.
+  const v = split();
   const { xAxis, yAxis } = taskGrid(v, "reward").opt as { xAxis: { position: string }; yAxis: { data: string[] } };
   expect(xAxis.position).toBe("top");
-  expect(yAxis.data).toEqual([1, 2, 0].map((i) => v.m.taskShort(modelTasks()[i])));
+  expect(yAxis.data).toEqual([1, 0, 2].map((i) => v.m.taskShort(modelTasks()[i])));
 });
 
 it("draws length bias on a log axis of output tokens and names the trials with none", () => {

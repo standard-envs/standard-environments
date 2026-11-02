@@ -53,7 +53,11 @@ function BoardCard({ card, v, judge, hub, toggle, tau, setTau }: {
   const flat = card.flat?.(v) ?? [];
   const metric = chosen && list.includes(chosen) ? chosen : list[0] ?? card.info ?? "";
   const state = { scope, metric, tau };
-  const built = useMemo(() => card.build?.(v, state, judge), [card, v, judge, scope, metric, tau]); // eslint-disable-line react-hooks/exhaustive-deps
+  /** The note naming measures left out for holding one value wherever they were measured. */
+  const flatNote = flat.length ? <p className="text-xs text-muted">Not offered, the same value wherever measured: {flat.map((k) => `${whatWhy(v.m, k).label} (${fmt(meta(v.m, k).unit, v.m.peak(k))})`).join(", ")}.</p> : null;
+  const built = useMemo(() => (card.list && !list.length ? undefined : card.build?.(v, state, judge)), [card, v, judge, scope, metric, tau]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Every measure the card lists holds one value, so it keeps its title and says so instead of drawing.
+  if (card.list && !list.length) return <article className="min-w-0 space-y-2 rounded border border-border-soft bg-panel p-4"><h3 className="font-medium">{card.title}</h3>{flatNote}</article>;
   /** A toggle chip's classes, pressed or not. */
   const chip = (on: boolean) => `rounded border px-2 py-0.5 text-xs ${on ? "border-accent bg-accent-dim text-text" : "border-border-soft text-muted"}`;
   return <article className={`min-w-0 space-y-2 rounded border border-border-soft bg-panel p-4 ${card.wide ? "xl:col-span-2" : ""}`}>
@@ -76,7 +80,7 @@ function BoardCard({ card, v, judge, hub, toggle, tau, setTau }: {
       {built.missing?.length ? <p className="text-xs text-muted">No value here for: {built.missing.map((id) => v.m.label[id]).join(", ")}.</p> : null}
       {built.note ? <p className="text-xs text-muted">{built.note}</p> : null}
     </> : null}
-    {flat.length ? <p className="text-xs text-muted">Not offered, one value for every run group on every task: {flat.map((k) => `${whatWhy(v.m, k).label} (${fmt(meta(v.m, k).unit, v.m.peak(k))})`).join(", ")}.</p> : null}
+    {flatNote}
     <p className="text-xs text-muted"><b className="text-text">{card.why[0]}</b> {card.why[1]}</p>
   </article>;
 }
@@ -200,7 +204,8 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
   const judge = read.data.judge;
   // A card that picks among measures is left out when none of them has a value here.
   /** The cards a sector draws: those its board and judge pairing have something to show for. */
-  const cards = (sector: string) => CARDS.filter((c) => c.sector === sector && (!c.show || c.show(v, judge)) && (!c.list || c.list(v, judge).length > 0));
+  const cards = (sector: string) => CARDS.filter((c) => c.sector === sector && (!c.show || c.show(v, judge))
+    && (!c.list || c.list(v, judge).length > 0 || (c.flat?.(v).length ?? 0) > 0));
   return <div className="space-y-5">
     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted">
       <span><b className="font-mono text-text">{m.tasks.length}</b> tasks</span>

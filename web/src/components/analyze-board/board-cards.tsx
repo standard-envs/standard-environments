@@ -166,7 +166,7 @@ export const CARDS: Card[] = [
   { sector: "reliability", id: "r-fail", scope: true, list: (v) => avail(v, FAIL), flat: (v) => flatOf(v, FAIL), title: "Failure signals",
     sub: (v, k) => `${whatWhy(v.m, k).label}. Recorded for ${v.m.ids.filter((id) => v.m.row(k, id)).length} of ${v.m.ids.length} run groups.`,
     why: ["Sorted bar with coverage.", "Rare events; the count of run groups that record them is stated."],
-    build: (v, c) => ranked(v, metricRows(v, c.metric, c.scope), c.metric) },
+    build: (v, c) => { const rows = metricRows(v, c.metric, c.scope); return ranked(v, rows, c.metric, { log: logScale(v, c.metric, rows.map((r) => r.value)) }); } },
 
   { sector: "significance", id: "s-omnibus", wide: true, info: "omnibus", title: "Is any run group different?",
     sub: () => "Run before any pairwise claim (Reyes 2026, following Demšar 2006).",
