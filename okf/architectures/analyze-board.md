@@ -495,8 +495,9 @@ group's) and waits if a run is going. Otherwise it reads `new_trials` as the wat
 `jobs` analysis of the trials they may send, unless their digest matches the last one launched.
 The launch runs as the watcher under `launch_plugin_run`'s rules: the admin's saved pick, the
 launch switch, and only runs the watcher submitted, or any an admin may read. An inactive watcher
-starts nothing. A refusal is logged and stores no digest, so the next event tries again. A pass that
-launched runs one more, because a run finishing during the launch asks of the workflow already
+starts nothing. A refusal, or a launch that breaks any other way, is logged and stores no digest, so
+the next event tries again and the owner's other groups are still checked. A pass that launched
+runs one more, because a run finishing during the launch asks of the workflow already
 running. Nothing polls, so a pass only runs when a run finishes, a removal asks for one, or a reader
 opens the board.
 

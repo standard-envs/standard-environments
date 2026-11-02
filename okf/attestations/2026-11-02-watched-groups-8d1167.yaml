@@ -145,3 +145,10 @@
   status: unknown
   method: "Dependency-only: Named through db/schema_revision.py, db/tables/__init__.py, schemas.py, worker main.py and service.py, or the group bar. Searched each body for AnalyzeRebuildActivities, analyze_rebuild_pass, leaderboard/groups, leaderboard_groups, model_catalogs, ALEMBIC_HEAD and leaderboard-group-bar: only attestation history and resource lists match. The bodies were not re-read."
   details: "ALEMBIC_HEAD moves to c5e81d7f2a64, WatchedGroup and GroupWatch are added, the worker's rebuild activity takes a launch callable, and the group bar gains a toggle read over REST; no note body states any of these."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/watched-groups"
+  at: "2026-11-02T03:12:50Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Watched groups paragraph against launch_watched_groups after adding its catch for a failed launch."
+  details: "A launch that breaks without a refusal is logged, stores no digest, and leaves the owner's other groups checked."

@@ -221,6 +221,9 @@ async def launch_watched_groups(
             logger.warning(
                 "watched group launch refused group=%s code=%s", row_id, exc.code
             )
+        except Exception:
+            # No digest stored: the next event retries, and the other groups still run.
+            logger.exception("watched group launch failed group=%s", row_id)
     return launched
 
 

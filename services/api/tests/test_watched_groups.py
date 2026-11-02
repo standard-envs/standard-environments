@@ -47,7 +47,7 @@ from ge_api.db.tables import (
     User,
     WatchedGroup,
 )
-from ge_api.services import plugin_runs
+from ge_api.services import plugin_runs, watched_groups
 from ge_api.services.analyze_rebuild import REBUILD_KEY
 from ge_api.services.leaderboard_groups import LEGACY_GROUP_ID
 from ge_api.services.score_projection import QUEUE_COLUMNS, drain
@@ -96,11 +96,11 @@ async def _watch(client, url: str, user: str, watched: bool = True):  # noqa: AN
     return await client.put(url, json={"watched": watched}, headers=as_user(user))
 
 
-async def _saved_group(client, session, benchmark) -> str:  # noqa: ANN001
+async def _saved_group(client, session, benchmark, name: str = "Group 2") -> str:  # noqa: ANN001
     """Save a comparison group over every member, as the editor does: its id."""
     settings = await _settings(client, benchmark)
     group = comparison_document(
-        settings, task_version_to=1, harness_versions={"codex": ["1.0.0"]}
+        settings, name=name, task_version_to=1, harness_versions={"codex": ["1.0.0"]}
     )
     assert (await _save(client, benchmark, settings, group)).status_code == 200
     await drain_score_queue(session)
@@ -303,7 +303,7 @@ async def test_only_the_last_job_of_a_watched_run_asks_for_a_rebuild(
 
 
 async def test_a_run_ending_on_a_job_with_no_trial_still_asks(client, session, users):
-    """79 of 356 production runs end on a job with no trial; each finished all the same."""
+    """79 of 356 production runs end on a job with no trial; each still finished."""
     benchmark, tasks, launch, _ = await _watched_run(client, session)
     job = await _run(session, tasks[0], status=RunStatus.RUNNING, submitted_by=OWNER)
     session.add(
@@ -459,6 +459,30 @@ async def test_a_refusal_is_logged_and_stores_no_digest(
     assert await _analyses(session) == []
     assert (await _row(session, group)).launched_digest is None
     assert "watched group launch refused" in caplog.text
+
+
+async def test_one_groups_failed_launch_leaves_the_others_checked(
+    client, session, users, api_app, caplog, monkeypatch
+):
+    """A launch that breaks without a refusal leaves the owner's next group to run."""
+    benchmark, _, _, _ = await _watched_run(client, session)
+    second = await _saved_group(client, session, benchmark, name="Group 3")
+    url = _benchmark_url(benchmark, second)
+    assert (await _watch(client, url, OWNER)).status_code == 200
+    checked: list[UUID] = []
+
+    async def flaky(*args) -> bool:  # noqa: ANN002
+        """The first group's launch breaks outright, and the next one starts."""
+        checked.append(args[-1])
+        if len(checked) == 1:
+            raise RuntimeError("temporal unavailable")
+        return True
+
+    monkeypatch.setattr(watched_groups, "_launch_group", flaky)
+
+    assert await _launch(api_app, session, "benchmark", benchmark.benchmark_id)
+    assert len(set(checked)) == 2
+    assert "watched group launch failed" in caplog.text
 
 
 async def test_a_launch_the_watcher_may_not_start_is_refused(
