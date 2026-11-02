@@ -378,7 +378,8 @@ it("names the counts and thresholds of a judge criterion too small for either ag
 
 it("names what a model board's statistics compare and the tasks they cover, and leaves Standard's wording", async () => {
   const shared = new Set(stored.task_field.filter((r) => r.key === "reward").map((r) => r.task)).size;
-  serve({ board: { ...stored, group: { ...stored.group, kind: "model" }, configurations: stored.configurations.map((c) => ({ ...c, complete: false, compared: true })) } });
+  // A model board names each row by its saved group, as the builder writes it.
+  serve({ board: { ...stored, group: { ...stored.group, kind: "model" }, configurations: stored.configurations.map((c, i) => ({ ...c, name: `Model group ${i + 1}`, complete: false, compared: true })) } });
   mount([row(A)]);
   expect(await screen.findByText("Needs three or more model groups with attempts on two or more shared tasks.")).toBeTruthy();
   expect(screen.getAllByText(new RegExp(`Over the ${shared} tasks on which every model group with attempts has a reward\\.`))).toHaveLength(2);
@@ -390,7 +391,8 @@ it("names what a model board's statistics compare and the tasks they cover, and 
 });
 
 it("picks a model board's presets from the groups it compares, though none ran every task", async () => {
-  serve({ board: { ...stored, group: { ...stored.group, kind: "model" }, configurations: stored.configurations.map((c) => ({ ...c, complete: false, compared: true })) } });
+  // A model board names each row by its saved group, as the builder writes it.
+  serve({ board: { ...stored, group: { ...stored.group, kind: "model" }, configurations: stored.configurations.map((c, i) => ({ ...c, name: `Model group ${i + 1}`, complete: false, compared: true })) } });
   const select = mount([]);
   fireEvent.click(await screen.findByRole("button", { name: "+ Add run group" }));
   const every = stored.configurations.map((c) => `group:${c.key}`);

@@ -21,7 +21,7 @@ export interface Card {
 /** A ranked card's subtitle: the measure per trial, then how the registry combines its tasks. */
 const perTrial = (v: View, k: string) => `${whatWhy(v.m, k).label}, per trial, ${v.m.reg[k]?.config_aggregate ?? "mean"} over tasks.${bySize(v, k)}`;
 /** A by-task card's subtitle; the field's range and median order are named only where the board stores
-    them (a group with no complete run group has none). */
+    them (a group with no compared run group has none). */
 const byTask = (v: View, k: string, single: string, many: string) => {
   const field = v.m.d.task_field.some((r) => r.key === k);
   return one(v) ? `${v.m.label[v.lineup[0]]}, tasks ${single}${field ? ", against the field's range" : ""}.`

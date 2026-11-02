@@ -174,7 +174,7 @@ export function buildModel(d: Board): Model {
   const frontierIdx = index(d.frontier, (r) => r.config);
   const repIdx = index(d.repeats, (r) => `${r.key}|${r.config}`);
   const spIdx = index(d.stats.pairs, (r) => `${r.a}|${r.b}`);
-  // Every scored task, from the stored task list, so a group of incomplete run groups has its
+  // Every scored task, from the stored task list, so run groups outside the cohort have their
   // tasks too; each shows its name, or `org/name` where two orgs' tasks share one.
   const tasks = [...new Set([...d.tasks.map((t) => t.task), ...d.cells.map((c) => c.task)])].sort();
   const sharing = new Map<string, number>();
@@ -225,7 +225,7 @@ export function graderName(key: string): string | null {
 export function meta(m: Model, key: string): { label: string; unit: string; direction: "higher" | "lower" | "neutral" } {
   const r = m.reg[key], i = INFO[key], own = graderName(key);
   if (r) return { label: r.label, unit: r.unit, direction: r.direction };
-  // The field holds complete run groups only, so the cells speak for a group with none.
+  // The field holds the compared cohort only, so the cells speak for a group outside it.
   if (own) return Math.max(m.metricField(key)?.hi ?? 0, m.peak(key)) > 1 ? { label: own, unit: "count", direction: "neutral" } : { label: own, unit: "fraction", direction: "higher" };
   return { label: i?.[0] ?? key, unit: "fraction", direction: DIRECTION[key] ?? "higher" };
 }
@@ -242,6 +242,12 @@ export function whatWhy(m: Model, key: string): { label: string; what: string; w
   const what = (r?.method || i?.[1] || j?.[0] || "").replaceAll("complete run groups", cohortName(m));
   return { label: meta(m, key).label, what, why: i?.[2] ?? j?.[1] ?? "" };
 }
+
+/** A board row's selection and Export id: a model group's key (two groups of one model share a
+    configuration), else its run group's configuration. */
+// Review finding (PR 1383, model boards stored before `name`) does not hold: model boards are first
+// stored by #1382, whose builder writes each group's name, so every model board row carries one.
+export const boardRowId = (c: BoardConfiguration) => (c.name ? `group:${c.key}` : `row:${c.id}`);
 
 /** What a board's balanced statistics compare, as its text names them (`one` for a single member). */
 export const cohortName = (m: Model, one = false) => (m.d.group.kind === "model"

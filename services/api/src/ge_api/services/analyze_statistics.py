@@ -323,8 +323,8 @@ def _field(
     holm_family: int,
     rng: np.random.Generator,
 ) -> dict[str, Any]:
-    """Omnibus tests, bootstrap rank intervals and Holm tiers over the complete
-    configurations on the tasks they all ran."""
+    """Omnibus tests, bootstrap rank intervals and Holm tiers over the compared
+    configurations (complete ones on Standard) on the tasks they all ran."""
     shared = (
         sorted(set.intersection(*[set(means[c]) for c in complete])) if complete else []
     )
@@ -383,7 +383,7 @@ def _task_quality(
     rewards: Mapping[str, Any],
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Per-task discrimination, spread, noise and saturation, and task-by-task
-    correlation, over the complete configurations."""
+    correlation, over the compared configurations (complete ones on Standard)."""
     if len(complete) < 3 or len(shared) < 2:
         return [], []
     x = np.array([[means[c][t] for c in complete] for t in shared])

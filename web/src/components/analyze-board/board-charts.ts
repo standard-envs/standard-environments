@@ -203,7 +203,7 @@ export function roundTotals(v: View, key: string, scope: string): Built {
 }
 
 /** Every metric by task: one line per lineup run group over the field's range, where the
-    complete run groups give one; a group of incomplete ones draws its lines alone. */
+    compared cohort gives one; a group with none draws its lines alone. */
 export function linesByTask(v: View, key: string): Built {
   const log = logUnit(v, key), unit = unitOf(v, key);
   const tasks = v.m.tasks.filter((t) => v.m.taskField(key, t) || v.m.ids.some((id) => v.m.cell(key, id, t)));
@@ -492,7 +492,7 @@ export function taskGrid(v: View, key: string): Built {
 /** How well each task agrees with the rest at ranking run groups. */
 export function taskQuality(v: View): Built {
   const rows = v.m.d.stats.tasks.filter((t) => !bad(t.discrimination)).sort((a, b) => a.discrimination! - b.discrimination!);
-  // A task every complete run group scored alike has no discrimination; it is named, not dropped.
+  // A task the whole compared cohort scored alike has no discrimination; it is named, not dropped.
   // Review finding (PR 1175, unsaturated tasks with no discrimination drop out) does not apply: no
   // stored task has a null discrimination (2026-10-26).
   const flat = v.m.d.stats.tasks.filter((t) => bad(t.discrimination) && t.saturated).map((t) => v.m.taskShort(t.task));
@@ -523,7 +523,7 @@ export function taskDifficulty(v: View): Built {
       label: { show: true, position: "right", color: v.T.ink, fontFamily: v.T.mono, fontSize: 10.5, formatter: (p: Params) => v.m.taskShort(item(p).task!) } }] } };
 }
 
-/** Correlation of task scores across complete run groups. */
+/** Correlation of task scores across the compared cohort (`cohortName`: complete ones on Standard). */
 export function taskCorr(v: View): Built {
   const s = v.m.d.stats, tasks = [...new Set(s.task_corr.map((r) => r.a))];
   if (!tasks.length) return empty(v, `Needs three or more ${cohortName(v.m)} on two or more shared tasks`);

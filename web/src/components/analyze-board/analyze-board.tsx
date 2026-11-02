@@ -7,7 +7,7 @@ import { CustomBenchmarkRequestError } from "@/data/custom-benchmarks-client";
 import { DatasetRequestError } from "@/data/dataset-client";
 import { CARDS, SECTORS, type Card } from "./board-cards";
 import type { View } from "./board-charts";
-import { buildModel, distinguish, EFFORTS, fmt, modelShort, whatWhy, type Model } from "./board-model";
+import { boardRowId, buildModel, distinguish, EFFORTS, fmt, modelShort, whatWhy, type Model } from "./board-model";
 import { PALETTE, readTheme, type Theme } from "./board-theme";
 import { EChart, type ChartHub } from "./echart";
 import { useZeroBoardParts, useZeroReadClient } from "@/lib/zero-reads";
@@ -111,7 +111,7 @@ export function useAnalyzeBoardStatus(source: BoardSource, userId: string, revis
 /** Whether a board read was refused as not found: no board stored yet, or not this viewer's to read. */
 export const boardNotFound = (error: unknown) => failedStatus(error) === 404;
 
-/** The Analyze board for a custom leaderboard group or a public dataset: every statistic was calculated
+/** The Analyze board for a custom leaderboard group, a public dataset or a saved model setup: every statistic was calculated
     and stored when its scores changed, so the page only sorts and draws. The lineup is the page's
     selection; `actions` draws controls (Export) for the lineup's stored run groups. `scores` are the shown
     page's flags, which a queued or failed refresh changes without a new calculation. */
@@ -175,9 +175,8 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
   const [picking, setPicking] = useState(false);
   const stored = shown?.board;
   const m = useMemo(() => (stored ? buildModel(stored) : null), [stored]);
-  /** The selection id the page's URL carries for a row key: its run group's configuration, or on a
-      model setup's board its group's key, since two groups of one model share a configuration. */
-  const rowId = useCallback((key: string) => (m!.d.group.kind === "model" ? `group:${key}` : `row:${m!.cfg[key].id}`), [m]);
+  /** The selection id the page's URL carries for a row key. */
+  const rowId = useCallback((key: string) => boardRowId(m!.cfg[key]), [m]);
   // A restored or shared selection may name more rows than the limit; the first ones count.
   const lineup = useMemo(() => (m ? selected.flatMap((id) => m.ids.find((k) => rowId(k) === id) ?? []).slice(0, limit) : []), [m, selected, limit, rowId]);
   const v = useMemo<View | null>(() => (m && theme ? {

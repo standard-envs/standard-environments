@@ -6,6 +6,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { GEAnalysisResults } from "@/components/ge-analysis-results";
 import { AnalyzeBoard, boardNotFound, useAnalyzeBoardStatus } from "@/components/analyze-board/analyze-board";
+import { boardRowId } from "@/components/analyze-board/board-model";
 import { GroupingControl, useGroupingChoice } from "@/components/leaderboard-model-groups";
 import { fetchModelGroupSettings, modelGroupKey } from "@/data/leaderboard-model-groups";
 import { useBenchmarkQuery } from "@/lib/benchmark-cache/provider";
@@ -334,11 +335,6 @@ function AnalysisWorkspace({ chosen, reports, hasPrompts, openRecommendations, p
   })}</div>;
 }
 
-/** The id Export reads a board row's trials under: its model group on a model board, else its configuration. */
-// Review finding (PR 1383, model boards stored before `name`) does not hold: model boards are first
-// stored by #1382, whose builder writes each group's name, so every model board row carries one.
-const exportRowId = (c: BoardConfiguration) => (c.name ? `group:${c.key}` : `row:${c.id}`);
-
 /** Why Metrics shows Standard though Model groups is chosen, or null while the setup's board shows. */
 function modelFallbackReason(settings: { error: Error | null; data?: { groups: unknown[]; unavailable: boolean } }, statusError: Error | null): string | null {
   /** The note for a setup this page cannot draw, naming why. */
@@ -353,7 +349,7 @@ function modelFallbackReason(settings: { error: Error | null; data?: { groups: u
 /** A board run group's counted trials as Export reads them, compared under its model row, each
     trial under its run and job on a custom board; *computedAt* re-reads them after a recalculation. */
 function boardTrials(userId: string | null, c: BoardConfiguration, computedAt: string) {
-  const id = exportRowId(c), trialIds = [...(c.trial_ids ?? [])].sort();
+  const id = boardRowId(c), trialIds = [...(c.trial_ids ?? [])].sort();
   // Two groups of one model share every other field, so a model group's name keeps them apart.
   const comparison = { model: c.model, model_provider: c.provider, reasoning_effort: c.effort, harness: c.harness, harness_version: c.harness_version, ...(c.name ? { model_group: c.name } : {}) };
   // Review (2026-10-27), no board kind in the key: a custom and a public row alias only with one
@@ -385,7 +381,7 @@ function ExportControl({ lineup, userId, computedAt }: { lineup: BoardConfigurat
         const report = await client.fetchQuery(query);
         // The revision the dashboard keys this live report by, so both read one trace load.
         const revision = client.getQueryState(query.queryKey)?.dataUpdatedAt;
-        return client.fetchQuery(runTracesQuery(userId, exportRowId(c), revision, report));
+        return client.fetchQuery(runTracesQuery(userId, boardRowId(c), revision, report));
       }));
       const now = new Date();
       const bytes = zipStore(buildExport(reports, { exportedAt: now.toISOString(), runIds: ids, filter: "", includeCriterionText: includeText, passLine: parsePassLine(passLine) }), now);
