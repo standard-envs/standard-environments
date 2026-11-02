@@ -244,7 +244,10 @@ counted or not (2026-11-01). The score worker's start-up pass (`project_queued`,
 stored page holds an attempt with no time while its run's root has stored usage, and dirties
 each such model-group page, so the next read rebuilds it. A migration would let the older
 release take those marks between Migrate and Deploy; a rebuilt page no longer matches, so each
-is marked once. Since
+is marked once. The same pass then runs `mark_roundless_pages` (2026-11-02), through the same
+marking helper (`_mark_pages`): it marks every board, and dirties each model-group page, whose
+stored page holds a row with attempts, no complete round and usage counting no attempt, as pages
+were stored before such a row summed each covered task's mean. Since
 2026-10-28 the row also stores what Zero and the REST reader need without a computation:
 `page_orders` (the row order of every sortable column, both directions, built by
 `leaderboard_sort.sort_rows`), `named_run_group_ids` (the owner's runs the page names in

@@ -692,6 +692,19 @@ it("shows no per-round usage for an in-progress row with no complete round", asy
 });
 
 
+it("shows an in-progress row's usage over the tasks it covered, as Model groups does", async () => {
+  mount(() => page({ items: [], total: 0, incomplete: [row({ mean_score: null, rank: null, completed_rounds: 0, covered_tasks: 3, pass_at_k: {}, usage: {
+    scored_attempts: 3, rounds: 0, per_round: { input_tokens: 400, output_tokens: 100, cached_input_tokens: 0, total_tokens: 500, cost_usd: 0.6, completion_seconds: 110 },
+    retained_metrics: null, input_tokens: 1200, input_covered_attempts: 3, output_tokens: 300, output_covered_attempts: 3,
+    cached_input_tokens: 0, cached_input_covered_attempts: 3, total_tokens: 1500, total_tokens_covered_attempts: 3,
+    cost_usd: 1.8, cost_covered_attempts: 3, cost_complete_attempts: 3, cost_is_estimated: false,
+    average_agent_seconds: null, agent_duration_covered_attempts: 0,
+    total_completion_seconds: 330, average_completion_seconds: 110, completion_duration_covered_attempts: 3,
+  } })] }));
+  expect(await screen.findByText("tokens 500 · completion 1:50 · cost $0.60, over 3 of 10 tasks")).toHaveAttribute("title", expect.stringMatching(/^No complete round: tokens, completion time and cost sum the means of the 3 covered tasks/));
+});
+
+
 it("refreshes edited inactive group evidence before sharing its selection", async () => {
   let settings = groupSettings();
   const fetch = mount((url, init) => {

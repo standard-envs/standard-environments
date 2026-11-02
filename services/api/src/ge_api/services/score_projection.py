@@ -803,12 +803,22 @@ async def project_queued(sessions: async_sessionmaker[AsyncSession]) -> int:
     logger.info("queued stale sentinel families families=%d", sentinels)
     done = await _project_families(sessions, retry_failed=True)
     # Boards stored before leaderboard pages gain theirs, once, without a score change;
-    # pages stored before every attempt was timed are marked for the same rebuild.
-    from ge_api.services.analyze_stats import backfill_stored_pages, mark_untimed_pages
+    # pages stored before attempt times or roundless-row usage get the same rebuild.
+    from ge_api.services.analyze_stats import (
+        backfill_stored_pages,
+        mark_roundless_pages,
+        mark_untimed_pages,
+    )
 
     backfilled = await backfill_stored_pages(sessions)
     untimed = await mark_untimed_pages(sessions)
-    logger.info("backfilled stored pages pages=%d untimed=%d", backfilled, untimed)
+    roundless = await mark_roundless_pages(sessions)
+    logger.info(
+        "backfilled stored pages pages=%d untimed=%d roundless=%d",
+        backfilled,
+        untimed,
+        roundless,
+    )
     # Boards stored before a section the build now writes are rebuilt with it, once.
     from ge_api.services.analyze_stats import backfill_board_sections
 

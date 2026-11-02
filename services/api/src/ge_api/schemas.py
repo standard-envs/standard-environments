@@ -4016,7 +4016,8 @@ class BenchmarkLeaderboardRevision(BaseModel):
 
 
 class LeaderboardRoundUsage(BaseModel):
-    """Sample usage divided by complete rounds, so multi-round rows compare evenly."""
+    """Sample usage divided by complete rounds, so multi-round rows compare evenly; with
+    none complete, the sum of each covered task's mean."""
 
     input_tokens: float | None = None
     output_tokens: float | None = None
