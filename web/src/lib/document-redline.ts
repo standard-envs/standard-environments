@@ -2,6 +2,11 @@ import { diffSequence, tokens } from "./text-diff";
 
 // Text a reader never sees as page copy; svg text cannot hold HTML marks.
 const HIDDEN = new Set(["STYLE", "SCRIPT", "NOSCRIPT", "TEMPLATE", "TEXTAREA", "TITLE"]);
+// Elements whose text reads as one unit, so inline markup inside them never splits words.
+const BLOCKS = "address,article,aside,blockquote,caption,dd,details,div,dl,dt,figcaption,figure,footer,form,"
+  + "h1,h2,h3,h4,h5,h6,header,li,main,nav,ol,p,pre,section,summary,table,tbody,td,tfoot,th,thead,tr,ul";
+// A removed block goes inside these, since a sibling of a cell or item breaks its table or list.
+const CONTAINED = new Set(["LI", "TD", "TH", "TR", "DT", "DD", "TBODY", "THEAD", "TFOOT", "CAPTION", "SUMMARY"]);
 const MARK = "ge-redline";
 // GitHub's word-highlight colours, forced so a page's own styles cannot hide a mark.
 const STYLE = `ins.${MARK}{background:#aceebb!important;color:#1f2328!important;text-decoration:none!important;border-radius:2px}`
@@ -11,34 +16,47 @@ const STYLE = `ins.${MARK}{background:#aceebb!important;color:#1f2328!important;
 /** A revised document with its changes marked, and how many words each side changed. */
 export type MarkedRedline = { html: string; added: number; removed: number };
 
-/** Collect the text nodes a reader sees as page copy, in document order. */
-function textBlocks(page: Document): Text[] {
+/** One block element's visible text: its text nodes and its words, each word with its node. */
+type Block = { element: Element; nodes: Text[]; words: { word: string; node: Text }[] };
+
+/** Group the text a reader sees as page copy by block element, in document order. */
+function textBlocks(page: Document): Block[] {
   const walker = page.createTreeWalker(page.body, NodeFilter.SHOW_TEXT);
-  const blocks: Text[] = [];
-  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+  const blocks: Block[] = [];
+  for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
     const parent = node.parentElement;
     if (!node.nodeValue?.trim() || !parent || HIDDEN.has(parent.tagName) || parent.closest("svg")) continue;
-    blocks.push(node as Text);
+    const element = parent.closest(BLOCKS) ?? page.body;
+    if (blocks.at(-1)?.element !== element) blocks.push({ element, nodes: [], words: [] });
+    const block = blocks.at(-1)!;
+    block.nodes.push(node);
+    for (const word of tokens(node.nodeValue)) if (word.trim()) block.words.push({ word, node });
   }
   return blocks;
 }
 
-/** Compare blocks by their words, so reflowed whitespace is not a change. */
-function normalized(node: Text): string {
-  return (node.nodeValue ?? "").replace(/\s+/g, " ").trim();
+/** Say a block by its words, so reflowed whitespace and inline markup are not changes. */
+function said(block: Block): string {
+  return block.words.map((item) => item.word).join(" ");
 }
 
-/** Count the words in *parts*. */
-function words(parts: readonly string[]): number {
-  return parts.filter((part) => part.trim()).length;
+/** Count the words two lists share in any order: an upper bound on what a diff keeps. */
+function overlap(a: readonly string[], b: readonly string[]): number {
+  const counts = new Map<string, number>();
+  for (const word of a) counts.set(word, (counts.get(word) ?? 0) + 1);
+  let shared = 0;
+  for (const word of b) {
+    const left = counts.get(word) ?? 0;
+    if (left > 0) { shared += 1; counts.set(word, left - 1); }
+  }
+  return shared;
 }
 
 /** Mark *original*'s text changes on *revised*, or null when either has no page text. */
 export function markRedline(original: string, revised: string): MarkedRedline | null {
   const parser = new DOMParser();
-  const before = parser.parseFromString(original, "text/html");
   const after = parser.parseFromString(revised, "text/html");
-  const old = textBlocks(before), next = textBlocks(after);
+  const old = textBlocks(parser.parseFromString(original, "text/html")), next = textBlocks(after);
   if (!old.length || !next.length) return null;
   const counts = { added: 0, removed: 0 };
   /** Make a mark element in the revised document holding *text*. */
@@ -48,54 +66,84 @@ export function markRedline(original: string, revised: string): MarkedRedline | 
     element.textContent = text;
     return element;
   };
+  /** Mark every text node of a block as added. */
+  const added = (block: Block) => {
+    counts.added += block.words.length;
+    for (const node of block.nodes) node.replaceWith(mark("ins", node.nodeValue ?? ""));
+  };
 
   /** Mark one changed block against the block it replaced, word by word. */
-  function markPair(previous: Text, node: Text) {
-    const a = tokens(previous.nodeValue ?? ""), b = tokens(node.nodeValue ?? "");
-    const ops = diffSequence(a, b);
-    const shared = ops.filter((op) => op.kind === "equal" && a[op.a].trim()).length;
-    if (shared * 2 < Math.max(words(a), words(b))) {
+  function markPair(previous: Block, block: Block) {
+    const a = previous.words.map((item) => item.word), b = block.words.map((item) => item.word);
+    const longest = Math.max(a.length, b.length);
+    const ops = overlap(a, b) * 2 < longest ? [] : diffSequence(a, b);
+    if (ops.filter((op) => op.kind === "equal").length * 2 < longest) {
       // Mostly rewritten: old text struck whole, then the new text, so words never interleave.
-      counts.removed += words(a); counts.added += words(b);
-      node.replaceWith(mark("del", (previous.nodeValue ?? "").trim()), after.createTextNode(" "), mark("ins", node.nodeValue ?? ""));
+      counts.removed += a.length;
+      block.nodes[0].before(mark("del", a.join(" ")), after.createTextNode(" "));
+      added(block);
       return;
     }
-    const parts: { kind: "equal" | "insert" | "delete"; text: string }[] = [];
+    // Each kept or added word's status, and the removed words that sit just before it.
+    const status = new Array<"equal" | "insert">(b.length);
+    const removedBefore: string[][] = Array.from({ length: b.length + 1 }, () => []);
+    let at = 0;
     for (const op of ops) {
-      const text = op.kind === "insert" ? b[op.b] : a[op.a];
-      const last = parts.at(-1);
-      if (last?.kind === op.kind) last.text += text; else parts.push({ kind: op.kind, text });
+      if (op.kind === "delete") { removedBefore[at].push(a[op.a]); counts.removed += 1; continue; }
+      status[op.b] = op.kind; at = op.b + 1;
+      if (op.kind === "insert") counts.added += 1;
     }
-    node.replaceWith(...parts.map((part) => {
-      if (part.kind === "equal") return after.createTextNode(part.text);
-      counts[part.kind === "insert" ? "added" : "removed"] += words(tokens(part.text));
-      return mark(part.kind === "insert" ? "ins" : "del", part.text);
-    }));
+    let index = 0;
+    for (const node of block.nodes) {
+      const parts: { kind: "equal" | "insert" | "delete"; text: string }[] = [];
+      let space = "";
+      /** Append *text* as *kind*, joining a run of one kind across the space between words. */
+      const push = (kind: "equal" | "insert" | "delete", text: string) => {
+        const last = parts.at(-1);
+        if (last && last.kind === kind) { last.text += space + text; space = ""; return; }
+        if (space) { if (last?.kind === "equal") last.text += space; else parts.push({ kind: "equal", text: space }); space = ""; }
+        parts.push({ kind, text });
+      };
+      for (const token of tokens(node.nodeValue ?? "")) {
+        if (!token.trim()) { space += token; continue; }
+        if (removedBefore[index].length) push("delete", removedBefore[index].join(" "));
+        push(status[index], token);
+        index += 1;
+      }
+      if (node === block.nodes.at(-1) && removedBefore[b.length].length) push("delete", removedBefore[b.length].join(" "));
+      if (space) {
+        const last = parts.at(-1);
+        if (last?.kind === "equal") last.text += space; else parts.push({ kind: "equal", text: space });
+      }
+      node.replaceWith(...parts.map((part) => part.kind === "equal" ? after.createTextNode(part.text)
+        : mark(part.kind === "insert" ? "ins" : "del", part.text)));
+    }
   }
 
+  /** Place a removed block before the next unchanged block, or at the end of the page. */
+  function placeRemoved(block: Block, anchor: Block | undefined) {
+    counts.removed += block.words.length;
+    const removed = mark("del", said(block), true);
+    if (!anchor) after.body.append(removed);
+    else if (anchor.element === after.body || CONTAINED.has(anchor.element.tagName)) anchor.nodes[0].before(removed);
+    else anchor.element.before(removed);
+  }
+
+  let deleted: Block[] = [], inserted: Block[] = [];
   /** Mark one run of changed blocks: pairs word by word, then whole added or removed blocks. */
-  function flush(deleted: Text[], inserted: Text[], anchor: Text | undefined) {
+  const flush = (anchor: Block | undefined) => {
     const paired = Math.min(deleted.length, inserted.length);
     for (let index = 0; index < paired; index += 1) markPair(deleted[index], inserted[index]);
-    for (const node of inserted.slice(paired)) {
-      counts.added += words(tokens(node.nodeValue ?? ""));
-      node.replaceWith(mark("ins", node.nodeValue ?? ""));
-    }
-    for (const node of deleted.slice(paired)) {
-      counts.removed += words(tokens(node.nodeValue ?? ""));
-      const removed = mark("del", (node.nodeValue ?? "").trim(), true);
-      // Where the block stood: before the next unchanged text, else at the end of the page.
-      if (anchor?.parentNode) anchor.parentNode.insertBefore(removed, anchor); else after.body.append(removed);
-    }
-  }
-
-  let deleted: Text[] = [], inserted: Text[] = [];
-  for (const op of diffSequence(old.map(normalized), next.map(normalized))) {
+    for (const block of inserted.slice(paired)) added(block);
+    for (const block of deleted.slice(paired)) placeRemoved(block, anchor);
+    deleted = []; inserted = [];
+  };
+  for (const op of diffSequence(old.map(said), next.map(said))) {
     if (op.kind === "delete") deleted.push(old[op.a]);
     else if (op.kind === "insert") inserted.push(next[op.b]);
-    else { flush(deleted, inserted, next[op.b]); deleted = []; inserted = []; }
+    else flush(next[op.b]);
   }
-  flush(deleted, inserted, undefined);
+  flush(undefined);
   const style = after.createElement("style");
   style.textContent = STYLE;
   after.head.append(style);

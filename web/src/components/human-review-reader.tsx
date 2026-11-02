@@ -3,7 +3,7 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ApiRequestError } from "@/data/client";
-import { markRedline } from "@/lib/document-redline";
+import { markRedline, type MarkedRedline } from "@/lib/document-redline";
 import {
   fetchHumanReview, fetchHumanReviewDocument, fetchHumanReviewEvidence, fetchHumanReviewCandidateEvidence, openHumanReview,
   saveHumanReview,
@@ -118,8 +118,12 @@ export function HumanReviewReader({ initialReview, devUserId, onSaved, onClose }
   const redline = view === "redline";
   const page = useQuery(documentQuery(redline ? "revised" : view, true));
   const before = useQuery(documentQuery("original", redline));
-  const marked = useMemo(() => redline && page.data !== undefined && before.data !== undefined
-    ? markRedline(before.data, page.data) : undefined, [redline, page.data, before.data]);
+  const marking = useMemo((): { marked?: MarkedRedline | null; failed?: boolean } => {
+    if (!redline || page.data === undefined || before.data === undefined) return {};
+    // A page too large to mark in this browser falls back like one with no text.
+    try { return { marked: markRedline(before.data, page.data) }; } catch { return { marked: null, failed: true }; }
+  }, [redline, page.data, before.data]);
+  const marked = marking.marked;
   const textRedline = useQuery(documentQuery("redline", marked === null));
   const displayed = redline ? marked?.html ?? textRedline.data : page.data;
   const documentError = page.error ?? (redline ? before.error ?? textRedline.error : null);
@@ -207,7 +211,9 @@ export function HumanReviewReader({ initialReview, devUserId, onSaved, onClose }
       Changes from the original, on the revised page: <ins className="rounded bg-[#aceebb] px-0.5 text-[#1f2328] no-underline">added</ins> and <del className="rounded bg-[#ffcecb] px-0.5 text-[#1f2328]">removed</del> text
       ({wordCount(marked.added)} added, {wordCount(marked.removed)} removed). Text only: a changed image, link target or style is not marked.
     </p> : null}
-    {redline && marked === null ? <p className="text-xs text-muted">A document has no page text to mark, so this is the text redline.</p> : null}
+    {redline && marked === null ? <p className="text-xs text-muted">{marking.failed
+      ? "This page could not be marked, so this is the text redline."
+      : "A document has no page text to mark, so this is the text redline."}</p> : null}
     {documentPending ? <p role="status">Loading complete document…</p> : null}
     {current.error ? <p role="alert" className="text-err">{current.error.message}</p> : null}
     {documentError ? <p role="alert" className="text-err">{documentError.message}</p> : null}

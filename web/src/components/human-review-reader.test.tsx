@@ -82,10 +82,23 @@ it("shows Redline as the revised page with its changes marked, in the same passi
 
   const frame = await screen.findByTitle("Candidate C redline document");
   expect(frame).toHaveAttribute("sandbox", "");
-  expect(frame.getAttribute("srcdoc")).toContain('<ins class="ge-redline">big </ins>');
+  expect(frame.getAttribute("srcdoc")).toContain('<p>The <ins class="ge-redline">big</ins> cat sat</p>');
   expect(frame.getAttribute("srcdoc")).toContain("Content-Security-Policy");
   expect(screen.getByText(/1 word added, 0 words removed/)).toBeInTheDocument();
   expect(fetchHumanReviewDocument).not.toHaveBeenCalledWith(GROUP, TASK, IDS[2], "redline", expect.any(AbortSignal));
+});
+
+it("falls back to the text redline when marking the page fails", async () => {
+  const marking = await import("@/lib/document-redline");
+  const failing = vi.spyOn(marking, "markRedline").mockImplementation(() => { throw new RangeError("Array buffer allocation failed"); });
+  vi.mocked(fetchHumanReviewDocument).mockImplementation(async (_group, _task, _id, kind) =>
+    kind === "redline" ? "<!doctype html><pre>--- Original</pre>" : "<!doctype html><p>Text</p>");
+  show();
+  fireEvent.click(await screen.findByRole("tab", { name: "Redline" }));
+
+  expect(await screen.findByText("This page could not be marked, so this is the text redline.")).toBeInTheDocument();
+  await waitFor(() => expect(screen.getByTitle("Candidate C redline document")).toHaveAttribute("srcdoc", "<!doctype html><pre>--- Original</pre>"));
+  failing.mockRestore();
 });
 
 it("falls back to the text redline when a document has no page text to mark", async () => {

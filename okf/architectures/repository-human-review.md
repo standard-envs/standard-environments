@@ -260,10 +260,15 @@ The reader's three views are Original, Full revised output and Redline. Redline 
 revised page with its text changes marked, computed in the browser
 (`web/src/lib/document-redline.ts`) from the two frozen documents, so every prepared round
 gets it without re-preparing. `DOMParser` reads both documents without running anything.
-Their visible text nodes are diffed (Myers, `web/src/lib/text-diff.ts`) as blocks, then
-word by word inside each changed pair. Added words are wrapped in `<ins>` and removed ones
-placed as `<del>` where they stood. A paired block keeping under half its words shows
-the old block struck through, then the new one highlighted. The result keeps the
+Their visible text is grouped by block element (paragraph, heading, list item, cell) and
+diffed by words (Myers, `web/src/lib/text-diff.ts`), block by block and then inside each
+changed pair, so inline markup added around unchanged words marks nothing. Added words
+are wrapped in `<ins>` and removed ones placed as `<del>` where they stood; a removed
+block sits on its own line before the next unchanged block. A paired block keeping under
+half its words shows the old block struck through, then the new one highlighted; a
+shared-word count bounds that first, so a rewritten block is never diffed word by word.
+If marking throws, Redline shows the frozen text redline and says the page could not be
+marked. The result keeps the
 document's CSP meta, adds one inline `<style>`, and shows in the same `sandbox=""` iframe.
 Marks cover text only: a changed image, link target or style is not marked, which the
 view says, and text in `style`, `title` or `svg` is ignored. When either document has no

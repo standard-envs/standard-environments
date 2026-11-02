@@ -67,6 +67,31 @@ it("marks nothing when only whitespace moved, and ignores text a reader never se
   expect({ added: result.added, removed: result.removed }).toEqual({ added: 0, removed: 0 });
 });
 
+it("marks nothing when the revision only wraps unchanged words in inline markup", () => {
+  const result = markRedline(frozen("<p>See the docs now</p>"), frozen('<p>See the <a href="x">docs</a> now</p>'))!;
+
+  expect(parsed(result.html).querySelectorAll(".ge-redline")).toHaveLength(0);
+  expect({ added: result.added, removed: result.removed }).toEqual({ added: 0, removed: 0 });
+});
+
+it("marks only the added word when it arrives in its own inline element", () => {
+  const result = markRedline(frozen("<p>Hello world today</p>"), frozen("<p>Hello <b>big</b> world today</p>"))!;
+  const page = parsed(result.html);
+
+  expect([...page.querySelectorAll(".ge-redline")].map((node) => [node.tagName, node.textContent])).toEqual([["INS", "big"]]);
+  expect(page.querySelector("p b")!.textContent).toBe("big");
+  expect({ added: result.added, removed: result.removed }).toEqual({ added: 1, removed: 0 });
+});
+
+it("places a removed heading on its own line before the next block, not inside it", () => {
+  const result = markRedline(frozen("<h2>Title</h2><p>Body text</p>"), frozen("<p>Body text</p>"))!;
+  const removed = parsed(result.html).querySelector("del.ge-redline-block")!;
+
+  expect(removed.textContent).toBe("Title");
+  expect(removed.parentElement!.tagName).toBe("BODY");
+  expect(removed.nextElementSibling!.tagName).toBe("P");
+});
+
 it("returns null when a document has no page text to mark", () => {
   expect(markRedline(frozen('<img alt="" src="data:image/png;base64,AA==">'), frozen("<p>Text</p>"))).toBeNull();
 });
