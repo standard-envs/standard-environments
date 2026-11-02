@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import re
 from datetime import datetime
 from typing import Any
@@ -27,6 +28,14 @@ FETCH_DEADLINE_SECONDS = 120.0
 _SHA256 = re.compile(r"sha256:[0-9a-f]{64}")
 
 
+def _headers() -> dict[str, str]:
+    """GitHub's JSON type, plus an image build's token: anonymous calls share 60 an hour
+    per address, and a build fails on the lookup that finds them spent."""
+    token = os.environ.get("GH_TOKEN")
+    authorization = {"Authorization": f"Bearer {token}"} if token else {}
+    return {"Accept": "application/vnd.github+json", **authorization}
+
+
 async def _page(repo: str, page: int, *, http: httpx.AsyncClient) -> list[Any]:
     """One page of `repo`'s releases, size-capped while streaming."""
     body = bytearray()
@@ -34,7 +43,7 @@ async def _page(repo: str, page: int, *, http: httpx.AsyncClient) -> list[Any]:
         "GET",
         f"https://api.github.com/repos/{repo}/releases",
         params={"per_page": _PER_PAGE, "page": page},
-        headers={"Accept": "application/vnd.github+json"},
+        headers=_headers(),
     ) as response:
         response.raise_for_status()
         async for chunk in response.aiter_bytes():

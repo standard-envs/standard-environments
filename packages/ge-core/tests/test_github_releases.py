@@ -177,6 +177,40 @@ async def test_fetch_follows_pages_until_a_short_one() -> None:
     ]
 
 
+async def test_fetch_sends_the_token_a_build_carries(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An image build authenticates, so it spends no anonymous quota at its address."""
+    monkeypatch.setenv("GH_TOKEN", "build-token")
+    seen: list[str | None] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        seen.append(request.headers.get("authorization"))
+        return httpx.Response(200, json=[])
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        await fetch_github_releases("google-antigravity/antigravity-cli", http=http)
+
+    assert seen == ["Bearer build-token"]
+
+
+async def test_fetch_stays_anonymous_without_a_token(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The worker's hourly release sync carries no token and still reads the listing."""
+    monkeypatch.delenv("GH_TOKEN", raising=False)
+    seen: list[str | None] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        seen.append(request.headers.get("authorization"))
+        return httpx.Response(200, json=[])
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        await fetch_github_releases("google-antigravity/antigravity-cli", http=http)
+
+    assert seen == [None]
+
+
 async def test_fetch_rejects_an_http_error() -> None:
     def respond(request: httpx.Request) -> httpx.Response:
         return httpx.Response(403)

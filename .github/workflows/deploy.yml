@@ -88,6 +88,8 @@ jobs:
           ref: ${{ needs.pending.outputs.commit }}
           persist-credentials: false
       - name: Name the release images by digest, reusing what Build images pushed on merge
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           for image in control-plane web plugin-run; do

@@ -54,6 +54,8 @@ jobs:
           ref: ${{ github.event.workflow_run.head_sha }}
           persist-credentials: false
       - name: Build and push the release images for this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           # plugin-run builds on control-plane's image of this commit, so it comes after.
