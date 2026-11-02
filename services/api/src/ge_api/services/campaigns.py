@@ -792,7 +792,7 @@ def _read(
 async def list_campaigns(
     session: AsyncSession, *, limit: int, offset: int
 ) -> Page[CampaignRead]:
-    """Filling campaigns, then running ones, then history, newest first in each."""
+    """Filling campaigns, then running ones, then history, each newest added first."""
     listed = campaign_readable()
     total = await session.scalar(
         sa.select(sa.func.count()).select_from(Campaign).where(listed)
@@ -807,9 +807,7 @@ async def list_campaigns(
                 (Campaign.status == "open", 1),
                 else_=2,
             ),
-            sa.func.coalesce(
-                Campaign.completed_at, Campaign.ended_at, Campaign.created_at
-            ).desc(),
+            Campaign.created_at.desc(),
             Campaign.campaign_id,
         )
         .limit(limit)

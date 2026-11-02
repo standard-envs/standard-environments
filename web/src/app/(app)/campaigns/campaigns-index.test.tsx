@@ -8,6 +8,7 @@ import * as campaignsApi from "@/data/campaigns-client";
 import type { Campaign } from "@/data/campaigns-client";
 import * as identityStore from "@/lib/identity-store";
 import { visibleNav } from "@/lib/nav";
+import { formatViewerTimestamp } from "@/lib/utils";
 
 import CampaignsPage from "./page";
 
@@ -170,6 +171,30 @@ describe("Campaigns tab", () => {
       `/campaigns/${newer.campaignId}`,
       `/campaigns/${older.campaignId}`,
     ]);
+  });
+
+  it("lists History newest added first, whatever finished last", async () => {
+    const older = campaign({ campaignId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", status: "complete", createdAt: 1, completedAt: 10, publishedAt: 10 });
+    const newer = campaign({ campaignId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", status: "ended", createdAt: 2, endedAt: 5 });
+    renderPage([older, newer]);
+
+    const history = within(await screen.findByRole("region", { name: "History" }));
+    expect(history.getAllByRole("article").map((tile) => within(tile).getAllByRole("link")[0].getAttribute("href"))).toEqual([
+      `/campaigns/${newer.campaignId}`,
+      `/campaigns/${older.campaignId}`,
+    ]);
+  });
+
+  it("dates every tile by when the campaign was added", async () => {
+    const added = Date.parse("2026-10-28T12:00:00Z");
+    renderPage([campaign({ createdAt: added }), campaign({ campaignId: "44444444-4444-4444-8444-444444444444", status: "filling", firedAt: null, createdAt: added })]);
+
+    const stamps = await screen.findAllByText(formatViewerTimestamp("2026-10-28T12:00:00.000Z"));
+    expect(stamps).toHaveLength(2);
+    for (const stamp of stamps) {
+      expect(stamp.closest("time")).toHaveAttribute("dateTime", "2026-10-28T12:00:00.000Z");
+      expect(within(stamp.closest("article") as HTMLElement).getByText("Added")).toBeInTheDocument();
+    }
   });
 
   it("keeps Previous after a later page fails, so the reader can go back", async () => {

@@ -1,0 +1,7 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/campaign-added-dates"
+  at: "2026-11-02T23:00:34Z"
+  kind: reread
+  status: pass
+  method: "Read the List bullet against list_campaigns in services/api/src/ge_api/services/campaigns.py and CampaignsIndex and AddedAt in web/src/app/(app)/campaigns/campaigns-index.tsx; the rest of the note was not re-read."
+  details: "The List bullet now says each section is newest added first by created_at and each tile shows when it was added, replacing 'newest finish first'."
