@@ -3220,7 +3220,7 @@
           },
           "unfinished": {
             "default": false,
-            "description": "No complete round yet: its mean, pass@1 and usage are so far.",
+            "description": "No complete round yet: its mean and usage, and pass@1 where the page carries one, are so far.",
             "title": "Unfinished",
             "type": "boolean"
           },
@@ -15671,7 +15671,7 @@
           },
           "unfinished": {
             "default": false,
-            "description": "No complete round yet: its mean, pass@1 and usage are so far.",
+            "description": "No complete round yet: its mean and usage, and pass@1 where the page carries one, are so far.",
             "title": "Unfinished",
             "type": "boolean"
           },

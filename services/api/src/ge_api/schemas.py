@@ -4109,7 +4109,10 @@ class BenchmarkLeaderboardRow(BaseModel):
     # build's pass@k and so-far figures, so `mark_pages_missing_row_fields` rebuilds it.
     unfinished: bool = Field(
         default=False,
-        description="No complete round yet: its mean, pass@1 and usage are so far.",
+        description=(
+            "No complete round yet: its mean and usage, and pass@1 where the page "
+            "carries one, are so far."
+        ),
     )
     evidence: list[BenchmarkLeaderboardEvidence]
     original_configurations: list[dict[str, Any]] = Field(default_factory=list)
