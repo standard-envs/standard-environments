@@ -497,7 +497,9 @@ runs to wait for. Otherwise it reads `new_trials` as the watcher and starts a
 The launch runs as the watcher under `launch_plugin_run`'s rules: the admin's saved pick, the
 launch switch, and only runs the watcher submitted, or any an admin may read. An inactive watcher
 starts nothing, and neither does a watcher who could no longer turn watching on, nor a group on an
-archived benchmark: the watch stays, so a new grant resumes it. A refusal, or a launch that breaks
+archived benchmark: the watch stays, so a new grant resumes it. Unless the switch lets everyone
+launch, the analysis sends only the watcher's own runs, because TM-30 accepts another person's run
+files reaching the admin's credential only under that setting. A refusal, or a launch that breaks
 any other way, is logged and stores no digest, so the next event tries again and the owner's other
 groups are still checked. An ask while a pass runs is a signal to the running workflow, so a run
 finishing at any point of a pass gets one more. Nothing polls, so a pass only runs when a run

@@ -11,11 +11,12 @@ from uuid import UUID
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from ge_api.analysis_targets import ANALYZE_PLUGIN
+from ge_api.analysis_targets import ANALYZE_PLUGIN, PluginLaunch
 from ge_api.db.base import uuid_array
 from ge_api.db.tables import (
     JobSubmission,
     LeaderboardGroup,
+    PluginSettings,
     RunGroupAttemptCurrentExecution,
     RunGroupAttemptExecution,
     RunGroupAttemptSlot,
@@ -210,7 +211,11 @@ async def _launch_group(
     covered, runs = await _covered(session, kind, owner_id, group.group_id)
     if await _runs_running(session, runs):
         return
-    fresh = await new_trials(session, principal, covered)
+    # TM-30 accepts a planted run reaching the admin's credential only when the admin
+    # lets everyone launch; otherwise no one else's run files go without their click.
+    plugin = await session.get(PluginSettings, ANALYZE_PLUGIN)
+    own_only = plugin is None or plugin.launch != PluginLaunch.EVERYONE
+    fresh = await new_trials(session, principal, covered, own_only=own_only)
     trials = fresh["launch_trial_ids"]
     joined = ",".join(map(str, trials))
     digest = f"sha256:{hashlib.sha256(joined.encode()).hexdigest()}"

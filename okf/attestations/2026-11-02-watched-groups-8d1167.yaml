@@ -166,3 +166,17 @@
   status: pass
   method: "Re-read the Watched groups and rebuild paragraphs against watched_groups.py, workflows/analyze_rebuild.py and temporal_control.start_analyze_rebuild."
   details: "An ask is now a signal, a dataset group's trials name its runs, and a launch re-asks what the route asked."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/watched-groups"
+  at: "2026-11-02T03:36:28Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Watched groups paragraph and the TM-30 row against _launch_group and new_trials after adding own_only."
+  details: "Unless the launch switch is at everyone, a watched group's automatic launch sends only the watcher's own runs."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/watched-groups"
+  at: "2026-11-02T03:36:28Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Watched groups paragraph and the TM-30 row against _launch_group and new_trials after adding own_only."
+  details: "Unless the launch switch is at everyone, a watched group's automatic launch sends only the watcher's own runs."

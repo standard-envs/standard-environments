@@ -835,6 +835,8 @@ async def write_group_watch(
     """Turn watching a saved group on or off; analyses run as whoever turned it on."""
     try:
         benchmark = await load_owned(session, principal, benchmark_id, edit=True)
+        # Review (PR 1381), kept: a watch cannot be turned off once its benchmark is
+        # archived, and need not be: `watched_groups._may_watch` starts nothing then.
         require_live(benchmark)
         row = await benchmark_group(session, benchmark_id, group_id)
     except (CustomBenchmarkNotFound, CustomBenchmarkConflict) as exc:

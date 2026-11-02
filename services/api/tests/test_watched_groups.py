@@ -538,6 +538,29 @@ async def test_one_groups_failed_launch_leaves_the_others_checked(
     assert "watched group launch failed" in caplog.text
 
 
+@pytest.mark.parametrize("own", [False, True])
+async def test_admins_only_sends_only_the_watchers_own_runs(
+    client, session, users, api_app, own: bool
+):
+    """Nobody else's run files reach the admin's credential unasked (TM-30), since the
+    switch says only an admin chooses what it reads; an admin's own runs still go."""
+    await _set_up_plugin(client)
+    settings = await session.get(PluginSettings, "run-analysis")
+    settings.launch = PluginLaunch.ADMINS
+    await session.flush()
+    dataset, members, _ = await _dataset(session)
+    group = await _group(session, dataset, members)
+    await _round(session, members)
+    if own:
+        await session.execute(sa.update(JobSubmission).values(submitted_by=ADMIN))
+    await drain_score_queue(session)
+    await _watch(client, _dataset_url(dataset, group), ADMIN)
+
+    await _launch(api_app, session, "dataset", dataset)
+
+    assert len(await _analyses(session)) == int(own)
+
+
 async def test_a_launch_the_watcher_may_not_start_is_refused(
     client, session, users, api_app, caplog
 ):
