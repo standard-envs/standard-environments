@@ -262,10 +262,9 @@ async def sample_versions(
 
 def _rounds_of(family: TaskFamily) -> sa.ColumnElement[bool]:
     """Filter collection rounds to *family*'s comparison."""
-    # Review note (PR 1380): a round spans versions, but every content read (open, save,
-    # document, export) passes `_samples_allowed`, the trial routes' own check; the
-    # group panel shows counts only, marking a round with a hidden run unavailable, so
-    # a version left out of a benchmark shows no more here than on the trial routes.
+    # Review note (PR 1380): a round spans versions, but every read of it (read, open,
+    # save, document, export) passes `_samples_allowed`, the trial routes' own check,
+    # so a version left out of a benchmark shows no more here than on the trial routes.
     return sa.and_(
         HumanReviewCollection.task_org == family[0],
         HumanReviewCollection.task_name == family[1],

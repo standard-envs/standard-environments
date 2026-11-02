@@ -314,8 +314,8 @@ describe("run row menu", () => {
     expect(screen.queryByRole("button", { name: "Actions for run ccccdddd" })).toBeNull();
   });
 
-  /** Each owned job offers its menu on its first trial row. */
-  it("keeps real job menus on the first owned child and leaves grouped summaries clear", async () => {
+  /** Each job offers its menu on its first trial row; only the owned one can delete. */
+  it("keeps real job menus on each job's first child and leaves grouped summaries clear", async () => {
     const config = { digest: "same", modelProvider: "openai", modelName: "gpt-6.1", modelQuantization: null, harness: "codex", harnessVersion: "1.0", reasoningEffort: "high", agentOptions: {}, judge: { backend: "none", model: "", effort: "", modelQuantization: null } };
     const group = [own, theirs].map((member, index) => ({ ...member, taskId: "task", taskVersion: 1, evaluationConfigurations: [config], trialIds: index === 0 ? ["own-first", "own-second"] : ["other"] }));
     const preview = vi.spyOn(skill2env, "previewOwnerRunDeletion").mockResolvedValue({ preview_token: "tok", job_ids: [own.jobId], expires_at: "2099-01-01T00:00:00Z" });
@@ -327,7 +327,10 @@ describe("run row menu", () => {
     const children = screen.getByRole("table").querySelectorAll<HTMLElement>("[data-trial-row]");
     expect(within(children[0]).getByRole("button", { name: "Actions for run aaaabbbb" })).toBeInTheDocument();
     expect(within(children[1]).queryByRole("button", { name: /Actions for run/ })).not.toBeInTheDocument();
-    expect(within(children[2]).queryByRole("button", { name: /Actions for run/ })).not.toBeInTheDocument();
+    // Another user's graded run of the task still opens its review, and nothing else.
+    await user.click(within(children[2]).getByRole("button", { name: "Actions for run ccccdddd" }));
+    expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Review task outputs"]);
+    await user.keyboard("{Escape}");
     expect(within(toggle.closest("tr")!).queryByRole("button", { name: /Actions for run/ })).not.toBeInTheDocument();
     await openDelete(user);
     expect(preview).toHaveBeenCalledWith([own.jobId]);

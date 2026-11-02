@@ -22,6 +22,7 @@ covers:
   - "services/api/migrations/versions/20261101_review_across_groups.py"
   - "services/worker/src/ge_worker/human_reviews.py"
   - "web/src/components/human-review*"
+  - "web/src/components/run-delete.tsx"
   - "web/src/data/human-reviews*"
   - "web/src/lib/use-human-review-events*"
 related:
@@ -75,7 +76,7 @@ A review covers every version of one task (versions share its org and name) and 
 review-declared run group that ran any of them on the same benchmark (outside a
 benchmark, the launching user's own groups). A group is
 one launch of one or more models, and models launched separately are compared across
-their groups, so any group's panel opens the same review. A group the benchmark's shares hide (`private_group`: private
+their groups, so any graded run of the task opens the same review (see Opening a review). A group the benchmark's shares hide (`private_group`: private
 credentials or a draft task revision) stays out of the shared comparison, which its
 collaborators read. It is compared only with the same owner's private groups on that
 benchmark. Groups compare only within the deployment that launched them
@@ -106,8 +107,8 @@ Collections are keyed by `scope_key` (`benchmark:<id>`, `benchmark:<id>:owner:<i
 for private groups, or `owner:<id>`, each ending `:deployment:<name>`), task
 (`task_org`, `task_name`) and `round_number`; a round's `task_id` is the version the
 newest launch ran, whose contract it renders under. Inventory reads every in-scope
-group's current slots for every version of the task in one query, with no cap. The group panel reads each task's newest round with
-`DISTINCT ON`. A slot is final
+group's current slots for every version of the task in one query, with no cap. A read
+takes the task's newest round, or the round named by `collection_id`. A slot is final
 once its job is terminal and no automatic retry decision is pending; running slots do
 not hold the review. `inventory_digest` hashes the final slots, their trials, each
 running slot's id and the newest launch's contract digest, so a launch that joins the
@@ -191,14 +192,15 @@ keeps its error and attempts, the same fields the trial rewards route returns.
 Benchmark owner, Edit recipient or operator is required to create a presentation or
 decision, through the same `benchmark_access` predicate launches use. A group with no
 benchmark is reviewed by its submitter alone. View is read-only. Archived benchmarks and benchmarks being deleted report read-only
-in group and task reads, including for owners and Edit recipients.
+in run and task reads, including for owners and Edit recipients.
 
 Every read intersects the entry group, task and every sample of the round through
 `trial_visible_to`, the same predicate as the trial lists. That is narrower than the
 download route's `trial_readable_to`, so losing access to one contributing trial
 closes the review for that reader. That predicate lets an operator read a purged run, so
 reviews also refuse any sample whose job is purged, and a purged run closes the review
-for everyone. The group panel marks only that task `unavailable`. Nothing prepares the
+for everyone: its reads refuse with `review evidence is unavailable`, which the run menu
+shows. Nothing prepares the
 task again until another run on it finishes. Review documents stay in the CAS after that, and after a group delete too, because the
 content-store sweep reclaims only purged runs and deleted analyses. An open reader is not
 pushed closed when access is revoked; its next request refuses.
@@ -212,6 +214,26 @@ renders under, other versions' candidates and saved decisions included; the dele
 other declared launches due, and the sweep prepares a new round from what remains.
 Deleting a run group with its version or benchmark takes its rounds the same way.
 Unlinking a source leaves copied history intact.
+
+## Opening a review
+
+A review opens from **Review task outputs** in a run's ⋯ menu (`RunDeleteMenu`), which
+the benchmark's Runs list and the Runs page both mount. Any finished run with a task
+offers it, whoever launched it; a pending or running run does not.
+`GET /runs/{job_id}/human-review` finds the run's group through
+`run_group_jobs`, the newest group when a job is in several, and returns the task read;
+its `group_id` names the routes the reader uses next. There is no group-level list.
+
+The menu opens the reader only for Edit on a `ready` round: it reuses the caller's
+presentation or creates one through open. Every other read result shows as a line beside
+the menu, never a dialog, on both pages:
+
+- `unsupported`: "This task declares no review." The read reports this for a launch that
+  captured no review contract or ran repeat attempts, where preparing or opening refuses.
+- Any other state (collecting, preparing, insufficient, failed): its label and eligible count.
+- View on a `ready` round, even with a presentation saved under Edit: read-only, pointing
+  at the trial Outputs view.
+- A run in no group: the 404 `this run belongs to no run group`.
 
 ## Reading documents
 

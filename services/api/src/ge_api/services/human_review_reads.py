@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections import Counter
 from typing import Any
 from uuid import UUID
 
@@ -10,8 +9,8 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
-    RunGroupTask,
-    Task,
+    RunGroup,
+    RunGroupJob,
     TrialReward,
 )
 from ge_api.db.tables.human_reviews import (
@@ -29,14 +28,11 @@ from ge_api.human_review_schemas import (
 from ge_api.services.human_review_access import (
     HumanReviewConflict,
     HumanReviewNotFound,
-    TaskFamily,
     _authorize,
     _blind_coverage,
     _collection,
     _intended,
     _inventory,
-    _inventory_rows,
-    _InventoryRow,
     _rounds_in,
     _rounds_of,
     _samples,
@@ -44,7 +40,6 @@ from ge_api.services.human_review_access import (
     _scope,
     _task_family,
     _unavailable_count,
-    _visible_trial_ids,
     _waiting_state,
     sample_versions,
 )
@@ -68,7 +63,20 @@ async def read_human_review(
         collection_id,
     )
     if collection is None:
-        _, _, rows, _ = await _inventory(session, group, task_id)
+        try:
+            _, _, rows, _ = await _inventory(session, group, task_id)
+        except HumanReviewConflict:
+            # The launch captured no review contract or ran repeat attempts: a read
+            # says so, where preparing or opening one refuses.
+            return HumanReviewRead(
+                group_id=group_id,
+                task_id=task_id,
+                state="unsupported",
+                intended_count=0,
+                eligible_count=0,
+                unavailable_count=0,
+                can_review=writable,
+            )
         return HumanReviewRead(
             group_id=group_id,
             task_id=task_id,
@@ -133,6 +141,25 @@ async def read_human_review(
         )
         result.decision = HumanReviewDecisionRead.model_validate(decision)
     return result
+
+
+async def read_run_human_review(
+    session: AsyncSession, principal: Principal, job_id: UUID
+) -> HumanReviewRead:
+    """Read the review of the task *job_id* ran, through the run group that launched it;
+    any run of a task opens the same round."""
+    entry = (
+        await session.execute(
+            sa.select(RunGroupJob.group_id, RunGroupJob.task_id)
+            .join(RunGroup, RunGroup.group_id == RunGroupJob.group_id)
+            .where(RunGroupJob.job_id == job_id)
+            .order_by(RunGroup.created_at.desc())
+            .limit(1)
+        )
+    ).first()
+    if entry is None:
+        raise HumanReviewNotFound("this run belongs to no run group")
+    return await read_human_review(session, principal, entry.group_id, entry.task_id)
 
 
 def _revealed_evidence(evidence: dict[str, Any]) -> dict[str, Any]:
@@ -284,133 +311,4 @@ async def export_human_review(
             HumanReviewDecisionRead.model_validate(row).model_dump(mode="json")
             for row in revisions
         ],
-    )
-
-
-async def read_group_human_reviews(
-    session: AsyncSession,
-    principal: Principal,
-    group_id: UUID,
-) -> dict[str, Any]:
-    """Batch each task's newest round across the group's scope, in one request."""
-    group, writable = await _authorize(session, principal, group_id, None)
-    scope = await _scope(session, group)
-    group_tasks = list(
-        await session.scalars(
-            sa.select(RunGroupTask)
-            .where(RunGroupTask.group_id == group_id)
-            .order_by(RunGroupTask.ordinal)
-        )
-    )
-    # Review note (PR 1380): a version delete committing between these two reads fails
-    # that one request; it writes nothing, and the next read sees the version gone.
-    families: dict[UUID, TaskFamily] = {
-        task_id: (org, name)
-        for task_id, org, name in await session.execute(
-            sa.select(Task.task_id, Task.org, Task.name).where(
-                Task.task_id.in_([task.task_id for task in group_tasks])
-            )
-        )
-    }
-    declared = {families[task.task_id] for task in group_tasks if task.review_snapshot}
-    newest = {
-        (collection.task_org, collection.task_name): collection
-        for collection in await session.scalars(
-            sa.select(HumanReviewCollection)
-            .where(
-                _rounds_in(scope),
-                sa.tuple_(
-                    HumanReviewCollection.task_org, HumanReviewCollection.task_name
-                ).in_(list(declared)),
-            )
-            .distinct(HumanReviewCollection.task_org, HumanReviewCollection.task_name)
-            .order_by(
-                HumanReviewCollection.task_org,
-                HumanReviewCollection.task_name,
-                HumanReviewCollection.round_number.desc(),
-            )
-        )
-    }
-    ids = [collection.collection_id for collection in newest.values()]
-    samples = list(
-        await session.scalars(
-            sa.select(HumanReviewSample).where(HumanReviewSample.collection_id.in_(ids))
-        )
-    )
-    visible = await _visible_trial_ids(
-        session, principal, {sample.trial_id for sample in samples}
-    )
-    # A run another user purged closes only the comparisons that include it.
-    closed = {
-        sample.collection_id for sample in samples if sample.trial_id not in visible
-    }
-    sample_counts = Counter(sample.collection_id for sample in samples)
-    reviewed = set(
-        await session.scalars(
-            sa.select(HumanReviewPresentation.collection_id).where(
-                HumanReviewPresentation.collection_id.in_(ids),
-                HumanReviewPresentation.reviewer_id == principal.user_id,
-                HumanReviewPresentation.revision > 0,
-            )
-        )
-    )
-    unprepared = [family for family in declared if family not in newest]
-    rows: dict[TaskFamily, list[_InventoryRow]] = {family: [] for family in unprepared}
-    if unprepared:
-        for row in await _inventory_rows(session, scope, unprepared):
-            rows[row.family].append(row)
-    tasks = []
-    listed: set[TaskFamily] = set()
-    for task in group_tasks:
-        family = families[task.task_id]
-        if task.review_snapshot is not None:
-            # The group's declared versions of a task share one review: list it once.
-            if family in listed:
-                continue
-            listed.add(family)
-        collection = newest.get(family) if task.review_snapshot is not None else None
-        if task.review_snapshot is None:
-            state, intended, eligible_count = "unsupported", 0, 0
-        elif collection is None:
-            task_rows = rows[family]
-            state, intended, eligible_count = (
-                _waiting_state(task_rows),
-                _intended(task_rows),
-                0,
-            )
-        else:
-            # A closed round keeps its counts, runs a share hides included: counts carry
-            # no run's output, identity or evidence, which is all the review contract
-            # guards, and this reader's reads of the round itself refuse.
-            state = (
-                "unavailable"
-                if collection.collection_id in closed
-                else collection.state
-            )
-            intended = collection.intended_count
-            eligible_count = (
-                sample_counts[collection.collection_id]
-                if collection.state == "ready"
-                else sum(item["state"] == "eligible" for item in collection.coverage)
-            )
-        tasks.append(
-            dict(
-                task_id=str(task.task_id),
-                supported=task.review_snapshot is not None,
-                state=state,
-                round_number=collection.round_number if collection else None,
-                intended_count=intended,
-                eligible_count=eligible_count,
-                unavailable_count=_unavailable_count(collection.coverage)
-                if collection
-                else 0,
-                reviewed=collection is not None
-                and collection.collection_id in reviewed,
-                coverage=_blind_coverage(collection.coverage) if collection else [],
-            )
-        )
-    return dict(
-        group_id=str(group_id),
-        can_review=writable,
-        tasks=tasks,
     )

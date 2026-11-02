@@ -11,11 +11,13 @@ import { deleteOwnerRuns, previewOwnerRunDeletion } from "@/data/skill2env-clien
 import { useIdentity } from "@/lib/identity";
 
 import { errorText } from "./delete-notes";
+import { useRunHumanReview } from "./human-review-run";
 
-/** Render optional row actions; only writable, owned, finished runs offer deletion.
- * Deletion is previewed and confirmed in place. */
+/** Render the run row's actions: any finished run of a task opens that task's review, and
+ * only writable, owned, finished runs offer deletion, previewed and confirmed in place. */
 export function RunDeleteMenu({ run }: { run: Run }) {
   const { identity, capabilities } = useIdentity();
+  const review = useRunHumanReview(run);
   const queryClient = useQueryClient();
   const [token, setToken] = useState<string | null>(null);
   const [error, setError] = useState<string>();
@@ -74,9 +76,13 @@ export function RunDeleteMenu({ run }: { run: Run }) {
         <RowMenu
           label={`Actions for run ${run.jobId.slice(0, 8)}`}
           disabled={busy}
-          items={canDelete ? [{ label: "Delete run…", tone: "danger", onSelect: () => void start() }] : []}
+          items={[
+            ...(review.item ? [review.item] : []),
+            ...(canDelete ? [{ label: "Delete run…", tone: "danger" as const, onSelect: () => void start() }] : []),
+          ]}
         />
       )}
+      {review.view}
       {error ? (
         <span role="alert" className="text-[11px] text-err">
           {error}
