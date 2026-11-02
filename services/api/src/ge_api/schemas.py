@@ -3868,7 +3868,7 @@ class AnalyzeBoardQuery(BaseModel):
 
 
 class AnalyzeBoardRead(BaseModel):
-    """A group's stored Analyze board and the benchmark's judge pairing, as stored; the
+    """A group's or model setup's stored Analyze board and a group's judge pairing; its
     documents are keyed by the metric registry, so they stay open mappings."""
 
     #: The ids the board's and the judge pairing's parts carry, which Zero serves.

@@ -89,7 +89,7 @@ const boardKey = (userId: string, source: BoardSource) => [...analyzeBoardKey(us
 /** Keep the same board's previous read drawn while a newer one arrives. */
 const keepSameBoard = (board: readonly unknown[]) => <T,>(previous: T | undefined, query?: { queryKey: readonly unknown[] }) =>
   (query?.queryKey.slice(0, board.length).every((part, i) => part === board[i]) ? previous : undefined);
-// A refusal (no board stored yet, no access) reads the same on a retry.
+/** Retry a board read once on a server error; a refusal (no board stored yet, no access) reads the same again. */
 const boardRetry = (count: number, error: Error) => (failedStatus(error) ?? 500) >= 500 && count < 1;
 
 /** One board's status read; Analyze reads it before drawing a model setup's board, under the board's own key. */
