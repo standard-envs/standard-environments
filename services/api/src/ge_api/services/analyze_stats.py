@@ -253,6 +253,9 @@ def _selection(
         key, cfg = keys[_row_id(row)], row.configuration
         # A model board compares every group with attempts, over the tasks all of them
         # ran (`_field`, the field queries); a Standard board only its complete rows.
+        # Review finding (PR 1383, a group with only failed attempts drops out of the
+        # failure field): main's `_selection` also takes digests and runs from evidence,
+        # so a row with none adds no failures on either board kind, as on Standard.
         compared = finished or (_row_group(row) is not None and bool(row.evidence))
         meta.append(
             {

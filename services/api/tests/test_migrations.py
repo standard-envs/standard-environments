@@ -6150,3 +6150,67 @@ def test_review_version_rekey_keeps_saved_rounds_numbered_per_task(
                 ).all()
             ) == sorted([(ids["second"], 1), (ids["first"], 2)])
         engine.dispose()
+
+
+def test_model_setup_boards_stored_before_the_compared_cohort_are_marked(
+    database_url: str,
+) -> None:
+    """A model setup board stored before boards compared every group with attempts
+    gets a data mark, so its next read rebuilds it; a definition mark stays one."""
+    with temporary_migrated_database(database_url, purpose="model-cohort") as url:
+        config = _alembic_config(url)
+        command.downgrade(config, "b8c2d4e6f1a3")
+        engine = sa.create_engine(url.replace("+asyncpg", "+psycopg"))
+        boards = {}
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text("INSERT INTO users (user_id, role) VALUES ('o', 'contributor')")
+            )
+            for name in ("plain", "redefined"):
+                benchmark = uuid4()
+                connection.execute(
+                    sa.text(
+                        "INSERT INTO custom_benchmarks (benchmark_id, owner_id, name, "
+                        "domain_keys, capability_keys, taxonomy_version) VALUES (:b, "
+                        "'o', :name, '{software_computing}', "
+                        "'{coding_software_maintenance}', 'v1')"
+                    ),
+                    {"b": benchmark, "name": name},
+                )
+                settings = connection.execute(
+                    sa.text(
+                        "INSERT INTO leaderboard_model_settings (custom_benchmark_id, "
+                        "kind, definition) VALUES (:b, 'benchmark', '{}') RETURNING id"
+                    ),
+                    {"b": benchmark},
+                ).scalar()
+                boards[name] = connection.execute(
+                    sa.text(
+                        "INSERT INTO analyze_model_stats (settings_id, benchmark_id, "
+                        "trial_ids, run_group_ids) VALUES (:s, :b, '{}', '{}') "
+                        "RETURNING board_id"
+                    ),
+                    {"s": settings, "b": benchmark},
+                ).scalar()
+            connection.execute(
+                sa.text(
+                    "INSERT INTO analyze_board_parts (board_id, part, digest, value) "
+                    "VALUES (:board, '[\"stale\"]', 'then', "
+                    '\'{"why": "definition"}\')'
+                ),
+                {"board": boards["redefined"]},
+            )
+        engine.dispose()
+        command.upgrade(config, "head")
+        engine = sa.create_engine(url.replace("+asyncpg", "+psycopg"))
+        with engine.connect() as connection:
+            marks = dict(
+                connection.execute(
+                    sa.text(
+                        "SELECT board_id, value ->> 'why' FROM analyze_board_parts "
+                        "WHERE part = '[\"stale\"]'"
+                    )
+                ).all()
+            )
+        engine.dispose()
+        assert marks == {boards["plain"]: "data", boards["redefined"]: "definition"}
