@@ -347,9 +347,9 @@ Standard board the cohort is the complete configurations, which ran every task, 
 restriction changes nothing there. On a model setup's board it is every model group with
 attempts, complete or not (2026-11-02), so three groups covering 253, 254 and 255 of 256
 tasks are compared over the tasks all three ran; a group with no attempts is left out.
-Each configuration carries `compared`, the web's cohort (a board stored before carries
-none and reads `complete`), and on a model board the omnibus and rank cards name the shared
-task count. The frontier's marking reads the same cohort, each member over its own tasks.
+Each configuration carries `compared`, which the web reads as the cohort; a board stored
+before 2026-11-02 has no `compared`, and the web reads `complete` instead. On a model board
+the omnibus and rank cards name the shared task count. The frontier's marking reads the same cohort, each member over its own tasks.
 Each configuration also lists `trial_ids`, every trial the board counts for that run
 group, its errored attempts included. A custom board adds `trial_runs`, the run and job of
 each of those trials, since a trial-set read returns no lineage; a public board has none.
@@ -671,9 +671,9 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   The run rule matters for a run with one private job, whose other jobs' trials stay
   readable.
 - **A model setup's board shows no judge pairing.** The pairing is built per
-  configuration over all its runs, and model groups of one model share a configuration,
-  so it would land on one of them arbitrarily and cover runs the group's rules leave out;
-  `_checked_setup` returns none, on benchmark and dataset setups alike.
+  configuration over all its runs, and model groups of one model share a configuration.
+  It would land on one of those groups arbitrarily and cover runs the group's rules leave
+  out, so `_checked_setup` returns none, on benchmark and dataset setups alike.
 - **A covered task the viewer cannot see is named "hidden task N", with no org.** Its
   `org/name` key and name become the alias wherever the board names them, and its case
   becomes "hidden case N" in the tasks' `case` fields only, since a case is any author's

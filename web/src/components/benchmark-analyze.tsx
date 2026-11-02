@@ -40,7 +40,7 @@ import { runGroupsQuery } from "@/data/run-groups-hooks";
 // Metrics is the stored Analyze board on both kinds, which compares up to this many run groups.
 const BOARD_LINEUP = 20;
 // A public board's lineup is `lineup`: GE Analyze there picks runs in `compare`, not run groups.
-// A model setup's board keeps its own lineup of model groups, `model_lineup`, on both kinds.
+// A model setup's board keeps its own lineup of model groups, `model_lineup`, on benchmarks and datasets alike.
 const SELECTION_FIELDS = ["compare", "lineup", "model_lineup", "baseline", "analysis"] as const;
 
 interface Candidate {
@@ -488,9 +488,9 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
   const modelStatus = useAnalyzeBoardStatus(modelSource, identity.userId ?? "", undefined, undefined, modelMetrics && !!settingsId);
   // A setup with no saved group, no stored board yet or none this viewer may read shows Standard, saying why.
   const modelFallback = !modelMetrics || modelSettings.isPending ? null
-    : modelSettings.error ? `Model groups are unavailable here (${modelSettings.error.message}); showing Standard groups.`
+    : modelSettings.error ? `Model group statistics are unavailable here (${modelSettings.error.message}); showing Standard groups.`
     : !settingsId ? "No model groups are saved for this benchmark yet; showing Standard groups."
-    : boardNotFound(modelStatus.error) ? `Model groups have no stored statistics here yet (${modelStatus.error?.message}); showing Standard groups.` : null;
+    : boardNotFound(modelStatus.error) ? `Model group statistics are unavailable here (${modelStatus.error?.message}); showing Standard groups.` : null;
   const modelBoard = modelMetrics && !!settingsId && !modelFallback;
   const modelDeciding = workspace === "metrics" && (grouping.waiting || (modelMetrics && modelSettings.isPending));
   const runList = useQuery({ queryKey: ["analyze-candidates", identity.userId, source, capabilities.isAdmin], queryFn: ({ signal }) => candidates(source, signal, identity.userId, capabilities.isAdmin), enabled: !custom && workspace === "analysis" });

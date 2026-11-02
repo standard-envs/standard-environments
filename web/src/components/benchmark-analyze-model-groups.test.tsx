@@ -55,7 +55,7 @@ it("shows Standard, saying why, when the setup has no stored board yet", async (
   // The shared mock keeps its implementation across tests; later tests read stored boards again.
   onTestFinished(() => { vi.mocked(fetchAnalyzeBoardStatus).mockImplementation(async () => BOARD_STATUS as never); });
   mount("custom");
-  expect(await screen.findByText(/Model groups have no stored statistics here yet \(no statistics stored for this setup yet\); showing Standard groups\./)).toBeInTheDocument();
+  expect(await screen.findByText("Model group statistics are unavailable here (no statistics stored for this setup yet); showing Standard groups.")).toBeInTheDocument();
   expect(await screen.findByLabelText("Leaderboard group")).toBeInTheDocument();
   await waitFor(() => expect(statusSources()).toContainEqual(expect.objectContaining({ groupId: groupsSummary.groups[0].group_id })));
 });
