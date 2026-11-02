@@ -129,7 +129,8 @@ open. Some terminal paths skip the ack: a launch that runs out of attempts in
 `store.nack`, `fail_pending`, `fail_unstarted_launch`. For those, the worker's
 `usage-close` sweep runs `close_terminal_attempts` every 6 hours, which closes every
 open attempt of a finished job at the job's `finished_at`. A report still unreadable there falls back as above,
-marked `report_unavailable` too.
+marked `report_unavailable` too. The sweep is scheduled only where `GE_WORKER_USAGE_CLOSE_ENABLED` is true
+(`settings.usage_close_enabled`, default false; `schedules.py`), which the main VM's worker sets.
 
 ## Who pays
 

@@ -96,4 +96,4 @@ No new topic or per-task timer exists. While a campaign fills, `claim_readiness_
 
 The launcher takes a `campaign` prop; while the campaign fills its action reads "Pledge tasks" and its notice says pledged tasks wait until every task is pledged and the last pledge starts them all. On a join it seeds its card from `setup`, hides what the setup owns, and leaves the credential, spend limit and concurrency. A snapshot stores option values as `str(value)`, so `lockedTarget` gives each back the kind its launch option declares. The server compares what the launch resolved and refuses a mismatch, so the form is a convenience, not the lock.
 
-"Give back" cancels the viewer's groups: started tasks finish and count, and the rest return to open.
+"Give them back" (`campaign-join.tsx`) cancels the viewer's groups: started tasks finish and count, and the rest return to open.

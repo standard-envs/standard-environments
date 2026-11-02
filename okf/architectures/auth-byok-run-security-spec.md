@@ -94,6 +94,21 @@ Success means a user can add a supported credential, select it for a run, unders
 which account pays for agent and judge calls, and revoke its future use. No other user,
 run, or role can obtain access by supplying an identifier or changing a default.
 
+### Implementation status (2026-11-02)
+
+Checked against the code on `main` at `6ec76e209b`. Sections 4-11 are the design; this list says what the code has today.
+
+Implemented:
+- WorkOS OIDC token validation: `packages/ge-core/src/ge_core/adapters/oidc_identity.py` (JWKS from `api.workos.com/sso/jwks/<client id>`, one 5-second fetch deadline); account mapping in `services/api/src/ge_api/services/identity.py`.
+- Dev header identity exists for local use only: `packages/ge-core/src/ge_core/adapters/dev_identity.py`.
+- KMS-wrapped secret store: `packages/ge-core/src/ge_core/adapters/kms_secrets.py`.
+- Run-group retries keep the original credential binding and refuse when it is unusable: `reresolve_for_retry` and `CredentialUnusable` in `services/api/src/ge_api/services/credentials.py`.
+- Per-request credential replacement on a single-job retry: `AgentRetryRequest.credential_id` and `judge_credential_id` in `services/api/src/ge_api/schemas.py`, applied by `retry_agent_job` in `services/api/src/ge_api/services/jobs.py`.
+- Platform or BYO funding route per agent: `funding_route` in `services/api/src/ge_api/services/agents.py`.
+- Credential use is recorded by the worker: `record_credential_use` in `services/worker/src/ge_worker/plugin_runs.py` and `task_qa.py`.
+
+Planned, not in the code (no matching symbol found on 2026-11-02): the replacement receipt and its ten-minute preview (D06, section 7), the fresh-authentication check with a five-minute window on credential actions (ID-04), and credential-version or consent evidence tables (section 5).
+
 ## 2. Current baseline and required changes
 
 Code baseline first inspected at `09b9b264cdcf318b1ebda2ec6a3e2adebb2492f1`; the
