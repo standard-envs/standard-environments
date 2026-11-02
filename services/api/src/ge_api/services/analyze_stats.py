@@ -23,15 +23,18 @@ from ge_api.db.base import uuid_array
 from ge_api.db.tables import (
     AnalyzeBoardPart,
     AnalyzeDatasetJudgeStats,
+    AnalyzeDatasetModelStats,
     AnalyzeDatasetStats,
     AnalyzeGroupStats,
     AnalyzeJudgeStats,
+    AnalyzeModelStats,
     CanonicalDatasetPublication,
     CanonicalDatasetTask,
     CustomBenchmark,
     CustomBenchmarkTask,
     JobSubmission,
     LeaderboardGroup,
+    LeaderboardModelGroup,
     LeaderboardModelSettings,
     RunGroup,
     RunGroupTask,
@@ -91,6 +94,7 @@ from ge_api.services.leaderboard_groups import (
 )
 from ge_api.services.leaderboard_model_refresh import (
     mark_model_group_settings,
+    mark_setups,
     marked_model_group_owners,
     rebuild_model_group_settings,
 )
@@ -104,6 +108,7 @@ from ge_api.services.metric_registry import (
     MetricRow,
     metric_row,
 )
+from ge_api.services.model_setup_tables import SETUP_KINDS, setup_kind
 from ge_api.services.observability import authorize_trial_set, trial_set_readable
 from ge_api.services.run_visibility import job_visible_to
 from ge_api.services.score_state import scores_state
@@ -112,6 +117,7 @@ from ge_api.services.stored_leaderboard import (
     page_id_for,
     page_orders,
     viewer_reads_all,
+    viewer_sees_every_task,
 )
 from ge_api.services.visibility import (
     trial_visible_to,
@@ -200,24 +206,63 @@ def _config_keys(ids: Sequence[str]) -> dict[str, str]:
     return {i: f"c{d[:width]}" for i, d in digests.items()}
 
 
+def _row_group(row: BenchmarkLeaderboardRow) -> UUID | None:
+    """The model group a Model groups row stands for; None for a Standard row."""
+    # Review finding (PR 1382, a model row could lose `model_group_id` and pass as
+    # Standard) does not hold: `LeaderboardModelRow` requires the field, and the
+    # builder also takes Standard rows, which have none, so this reads it where present.
+    return getattr(row, "model_group_id", None)
+
+
+def _row_id(row: BenchmarkLeaderboardRow) -> str:
+    """A row's board identity: its model group, since two groups of one model share a
+    configuration id, else its configuration."""
+    group = _row_group(row)
+    return row.configuration_id if group is None else f"group:{group.hex}"
+
+
+def _admitted(
+    sampled: set[tuple[UUID, int | None]], window: tuple[int, int] | None
+) -> set[tuple[UUID, int | None]] | None:
+    """The sampled (task, version) pairs a model group's window admits; None for a
+    Standard row, whose errors count on every version of a task the page sampled."""
+    if window is None:
+        return None
+    return {
+        (task, version)
+        for task, version in sampled
+        if version is None or window[0] <= version <= window[1]
+    }
+
+
 def _selection(
     items: Sequence[BenchmarkLeaderboardRow],
     incomplete: Sequence[BenchmarkLeaderboardRow],
+    windows: Mapping[UUID, tuple[int, int]] | None = None,
 ) -> dict[str, Any]:
     """The configurations and trials leaderboard rows count, under short keys: a
     complete row's included attempts, and every attempt of an incomplete one."""
     configs, trials, trial_runs, complete, meta = [], [], [], [], []
     runs: set[UUID] = set()
-    digests: dict[str, str] = {}
+    digests: dict[str, list[str]] = {}
     tasks: set[UUID] = set()
+    # Every task version some row sampled; a row's errors count on the ones its
+    # window admits, as a Standard row's count on every one the page sampled.
+    sampled: set[tuple[UUID, int | None]] = set()
+    compares: dict[str, UUID | None] = {}
     rows = [(row, True) for row in items] + [(row, False) for row in incomplete]
-    keys = _config_keys([row.configuration_id for row, _ in rows])
+    keys = _config_keys([_row_id(row) for row, _ in rows])
     for row, finished in rows:
-        key, cfg = keys[row.configuration_id], row.configuration
+        key, cfg = keys[_row_id(row)], row.configuration
         meta.append(
             {
                 "key": key,
                 "id": row.configuration_id,
+                **(
+                    {"name": getattr(row, "model_group_name", None)}
+                    if _row_group(row)
+                    else {}
+                ),
                 "model": cfg.model_name,
                 "provider": cfg.model_provider,
                 "harness": cfg.harness,
@@ -231,9 +276,16 @@ def _selection(
         )
         if finished:
             complete.append(key)
+        compares[key] = _row_group(row)
         for evidence in row.evidence:
-            digests.setdefault(evidence.configuration_id or row.configuration_id, key)
+            # Two model groups may admit one configuration: each counts its errors.
+            owners = digests.setdefault(
+                evidence.configuration_id or row.configuration_id, []
+            )
+            if key not in owners:
+                owners.append(key)
             tasks.add(evidence.task_id)
+            sampled.add((evidence.task_id, evidence.task_version))
             # Review finding (PR 1174, values from runs a viewer cannot see) does not
             # hold: a skipped attempt adds no value, and every attempt that adds one is
             # in `runs`, which the read checks against the viewer's own run scope.
@@ -252,6 +304,10 @@ def _selection(
         "meta": meta,
         "digests": digests,
         "tasks": tasks,
+        "versions": {
+            key: _admitted(sampled, (windows or {}).get(group) if group else None)
+            for key, group in compares.items()
+        },
     }
 
 
@@ -269,10 +325,17 @@ async def _failed_attempts(
     # Errors only: a failed job's scored sibling, which it also left out, is none.
     query = (
         sa.select(
-            failed.c.config_digest, failed.c.trial_id, failed.c.round_pool, Trial.job_id
+            failed.c.config_digest,
+            failed.c.task_id,
+            Task.version,
+            failed.c.trial_id,
+            failed.c.round_pool,
+            Trial.job_id,
         )
         .join(TrialOutcome, TrialOutcome.trial_id == failed.c.trial_id)
         .join(Trial, Trial.trial_id == failed.c.trial_id)
+        # The version the attempt ran: a dataset names every version by the pinned task.
+        .outerjoin(Task, Task.task_id == Trial.task_id)
         .where(
             failed.c.config_digest.in_(list(chosen["digests"])),
             failed.c.task_id == sa.any_(uuid_array(list(chosen["tasks"]))),
@@ -286,8 +349,10 @@ async def _failed_attempts(
         )
     rows = await session.execute(query)
     return [
-        (chosen["digests"][digest], str(trial), [pool, str(job)])
-        for digest, trial, pool, job in rows
+        (key, str(trial), [pool, str(job)])
+        for digest, task, version, trial, pool, job in rows
+        for key in chosen["digests"][digest]
+        if chosen["versions"][key] is None or (task, version) in chosen["versions"][key]
     ]
 
 
@@ -391,10 +456,11 @@ async def _document(
     items: Sequence[BenchmarkLeaderboardRow],
     incomplete: Sequence[BenchmarkLeaderboardRow],
     group: dict[str, Any],
+    windows: Mapping[UUID, tuple[int, int]] | None = None,
 ) -> tuple[list[UUID], list[UUID], dict[str, Any]]:
     """One board's counted trials and runs, and its document from the stored rows its
     leaderboard rows count and their configurations' errored attempts."""
-    chosen = _selection(items, incomplete)
+    chosen = _selection(items, incomplete, windows)
     # The leaderboard samples only graded attempts; the outcome tables count failures.
     for key, trial, pool in await _failed_attempts(session, source, chosen):
         chosen["configs"].append(key)
@@ -990,6 +1056,87 @@ async def _refresh_dataset_group(
     await _store_board(session, row, trials, runs, document)
 
 
+async def store_model_setup(
+    session: AsyncSession,
+    settings: LeaderboardModelSettings,
+    viewer: Principal | None,
+    page: BenchmarkLeaderboardPage | None,
+    compared: Sequence[UUID] = (),
+) -> None:
+    """Store a model setup's page over its *compared* tasks and the board over its
+    groups, as *viewer* (the benchmark's owner, the creator, or None for a public setup)
+    sees them; no page drops the row, whose delete trigger drops its parts."""
+    kind = setup_kind(settings)
+    table, column = SETUP_KINDS[kind].table, SETUP_KINDS[kind].owner_column
+    owner_id = settings.custom_benchmark_id or settings.dataset_id
+    assert owner_id is not None
+    kept: AnalyzeModelStats | AnalyzeDatasetModelStats | None = await session.get(
+        table, settings.id
+    )
+    if page is None:
+        if kept is not None:
+            await session.delete(kept)
+        return
+    if kind == "benchmark":
+        assert viewer is not None
+        benchmark = await session.get(CustomBenchmark, owner_id)
+        assert benchmark is not None
+        source = BoardSource(
+            private_group_scope(owner_id, benchmark.owner_id, viewer), runs=True
+        )
+    else:
+        scope = (
+            community_scope(owner_id)
+            if viewer is None
+            else creator_scope(owner_id, viewer.user_id)
+        )
+        source = BoardSource(scope, runs=False)
+    # Model groups lists an unranked group among its items too: it counts once.
+    ranked = [row for row in page.items if row.mean_score is not None]
+    windows = {
+        saved.group_id: (
+            saved.definition["task_version_from"],
+            saved.definition["task_version_to"],
+        )
+        for saved in await session.scalars(
+            sa.select(LeaderboardModelGroup).where(
+                LeaderboardModelGroup.settings_id == settings.id
+            )
+        )
+    }
+    trials, runs, document = await _document(
+        session,
+        source,
+        ranked,
+        [row for row in page.items if row.mean_score is None],
+        {
+            "id": str(settings.id),
+            "name": "Model groups",
+            "partition_id": "",
+            "revision": page.revision,
+            "default": True,
+            "kind": "model",
+        },
+        windows,
+    )
+    rows = [*page.items]
+    covered = sorted({*trials} | {e.trial_id for row in rows for e in row.evidence})
+    named = sorted({e.group_id for row in rows for e in row.evidence})
+    tasks = sorted({*await _trial_tasks(session, covered)} | set(compared))
+    row = kept or table(settings_id=settings.id)
+    setattr(row, column, owner_id)
+    row.page = json.loads(page.model_dump_json())
+    row.page_trial_ids = covered
+    row.named_run_group_ids = named
+    row.task_ids = tasks
+    row.page_id = page_id_for(owner_id, settings.id, "", covered, runs, named, tasks)
+    row.page_orders = page_orders(page.items)
+    updating, row.scores_stale = await scores_state(session, tasks)
+    marked = row.board_id and await marks_of(session, [row.board_id])
+    row.scores_updating = updating or bool(marked)
+    await _store_board(session, row, trials, runs if source.runs else [], document)
+
+
 async def _lock_dataset(session: AsyncSession, dataset_id: UUID) -> None:
     """Take the dataset's board lock, so two rebuilds or a save take turns."""
     await session.execute(
@@ -1058,7 +1205,9 @@ async def mark_dataset_boards(
     """A group save or a publish changed what a dataset's groups compare: mark their
     boards stale by definition and ask for the rebuild once the save commits."""
     await _lock_dataset(session, dataset_id)
-    await mark_model_group_settings(session, "dataset", dataset_id)
+    # A publish can change a model setup's members; a Standard group save cannot.
+    if group_ids is None:
+        await mark_model_group_settings(session, "dataset", dataset_id, DEFINITION)
     publication = await session.get(CanonicalDatasetPublication, dataset_id)
     groups = [] if publication is None else await _dataset_groups(session, dataset_id)
     await _drop_unsaved_dataset_boards(session, dataset_id, groups, publication is None)
@@ -1164,8 +1313,8 @@ async def _mark_pages(
     find: Callable[[str, str, str], str],
     what: str,
 ) -> int:
-    """Mark each board, and dirty each model-group page, that `find(table, key, page)`
-    selects; returns how many."""
+    """Mark each board whose stored page `find(table, key, page)` selects, dirtying a
+    model setup's own row for its owner's rebuild; returns how many boards."""
     try:
         async with sessions() as session, session.begin():
             boards = set(
@@ -1188,33 +1337,32 @@ async def _mark_pages(
             )
             await mark_boards(session, boards, DATA)
             request_rebuilds(session, [("benchmark", b) for b in benchmarks])
-            models = set(
-                (
-                    await session.execute(
-                        sa.text(
-                            find("leaderboard_model_settings", "id", "aggregate_page")
-                        )
+            marked = len(boards)
+            # A model setup's page is stored as a Standard board's is: checked alike.
+            for kind, setup in SETUP_KINDS.items():
+                found = sa.text(find(setup.table.__tablename__, "settings_id", "page"))
+                ids = set((await session.execute(found)).scalars().all())
+                if not ids:
+                    continue
+                owners = await session.scalars(
+                    sa.select(getattr(setup.table, setup.owner_column)).where(
+                        setup.table.settings_id.in_(ids)
                     )
                 )
-                .scalars()
-                .all()
-            )
-            await session.execute(
-                sa.update(LeaderboardModelSettings)
-                .where(LeaderboardModelSettings.id.in_(models))
-                .values(dirty=True)
-            )
+                request_rebuilds(session, [(kind, owner) for owner in set(owners)])
+                await mark_setups(session, kind, ids)
+                marked += len(ids)
     except Exception as exc:
         logger.warning(
             "%s page repair failed type=%s error=%s", what, type(exc).__name__, exc
         )
         return 0
-    return len(boards) + len(models)
+    return marked
 
 
 async def mark_untimed_pages(sessions: async_sessionmaker[AsyncSession]) -> int:
-    """Mark each board, and dirty each model-group page, whose stored page lacks a time
-    its run's usage gives; the score worker's start runs it. Returns how many."""
+    """Mark each board, a model setup's too, whose stored page lacks a time its run's
+    usage gives; the score worker's start runs it. Returns how many."""
     # Review (#1362, a migration's marks taken by the older release mid-deploy): only
     # the new code's start-up pass runs this, and a rebuilt page no longer matches, so
     # each such page is marked once (8 boards, 1 model page, 37-75 ms, 2026-11-01).
@@ -1235,8 +1383,8 @@ def _roundless(table: str, key: str, page: str) -> str:
 
 
 async def mark_roundless_pages(sessions: async_sessionmaker[AsyncSession]) -> int:
-    """Mark each board, and dirty each model-group page, whose stored roundless row has
-    no usage; the score worker's start runs it. Returns how many."""
+    """Mark each board, a model setup's too, whose stored roundless row has no usage;
+    the score worker's start runs it. Returns how many."""
     # A rebuilt row counts its attempts, so each page is marked once (9 of 14 Standard
     # pages, 0 of 1 model page, 26 ms warm on production, 2026-11-02).
     return await _mark_pages(sessions, _roundless, "roundless")
@@ -1328,9 +1476,11 @@ async def mark_member_boards(
     benchmark: CustomBenchmark,
     changed: Mapping[UUID, Family] | None = None,
 ) -> None:
-    """Mark the legacy group and each saved group naming a `changed` (added or dropped)
-    member version or comparing its family, as the leaderboard resolves it."""
-    if await mark_model_group_settings(session, "benchmark", benchmark.benchmark_id):
+    """Mark the legacy group, each saved group naming a `changed` (added or dropped)
+    member version or comparing its family, and every model setup, by definition."""
+    if await mark_model_group_settings(
+        session, "benchmark", benchmark.benchmark_id, DEFINITION
+    ):
         request_rebuilds(session, [("benchmark", benchmark.benchmark_id)])
     changed = changed or {}
     families = set(changed.values())
@@ -1665,7 +1815,7 @@ BOARD_OWNERS = (
         _holdings,
         _benchmark_boards,
         rebuild_benchmark,
-        (AnalyzeGroupStats, AnalyzeJudgeStats),
+        (AnalyzeGroupStats, AnalyzeJudgeStats, AnalyzeModelStats),
         "benchmark_id",
         "custom_benchmark_id",
     ),
@@ -1674,7 +1824,7 @@ BOARD_OWNERS = (
         _dataset_holdings,
         _dataset_boards,
         rebuild_dataset,
-        (AnalyzeDatasetStats, AnalyzeDatasetJudgeStats),
+        (AnalyzeDatasetStats, AnalyzeDatasetJudgeStats, AnalyzeDatasetModelStats),
         "dataset_id",
         "dataset_id",
     ),
@@ -1711,11 +1861,15 @@ async def start_marked(session: AsyncSession, board_ids: Iterable[UUID]) -> None
 
 async def start_marked_pages(session: AsyncSession, page_ids: Iterable[UUID]) -> None:
     """As `start_marked`, for the boards of these stored leaderboard pages."""
-    boards = await session.scalars(
-        sa.select(AnalyzeGroupStats.board_id).where(
-            AnalyzeGroupStats.page_id.in_(list(page_ids))
+    ids = list(page_ids)
+    tables = (AnalyzeGroupStats, *(setup.table for setup in SETUP_KINDS.values()))
+    boards = [
+        board
+        for table in tables
+        for board in await session.scalars(
+            sa.select(table.board_id).where(table.page_id.in_(ids))
         )
-    )
+    ]
     await start_marked(session, boards)
 
 
@@ -1852,12 +2006,27 @@ async def zero_readable_boards(
                 AnalyzeDatasetJudgeStats.board_id.in_(ids)
             )
         ),
+        # A dataset's model setup under its group rule: public, or the viewer's own.
+        *await session.scalars(
+            sa.select(AnalyzeDatasetModelStats)
+            .join(
+                LeaderboardModelSettings,
+                LeaderboardModelSettings.id == AnalyzeDatasetModelStats.settings_id,
+            )
+            .where(
+                AnalyzeDatasetModelStats.board_id.in_(ids),
+                sa.or_(
+                    LeaderboardModelSettings.kind == "public",
+                    LeaderboardModelSettings.created_by == principal.user_id,
+                ),
+            )
+        ),
     ]
     rows: list[tuple[StoredBoard, CustomBenchmark | None]] = [
         (row, None) for row in datasets
     ]
     # The owner alone: an admin may not read the owner's owner-only runs, so reads REST.
-    for table in (AnalyzeGroupStats, AnalyzeJudgeStats):
+    for table in (AnalyzeGroupStats, AnalyzeJudgeStats, AnalyzeModelStats):
         rows += [
             (row, benchmark)
             for row, benchmark in await session.execute(
@@ -1885,6 +2054,11 @@ async def zero_readable_boards(
             if benchmark
             else await trial_set_readable(session, principal, frozenset(row.trial_ids))
         )
+        # A dataset setup's board follows its page's rule: every selected task too.
+        if readable and isinstance(row, AnalyzeDatasetModelStats):
+            readable = await viewer_sees_every_task(
+                session, principal, row.task_ids or []
+            )
         if readable:
             granted.add(row.board_id)
     return granted

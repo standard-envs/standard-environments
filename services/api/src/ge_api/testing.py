@@ -802,6 +802,41 @@ def worker_sessions(session: AsyncSession) -> async_sessionmaker[AsyncSession]:
     )
 
 
+async def stored_setup(session: AsyncSession, settings: Any) -> Any:
+    """A model setup's stored row (its page and board), read fresh; None until built."""
+    from sqlalchemy.orm import undefer
+
+    from ge_api.services.model_setup_tables import SETUP_KINDS, setup_kind
+
+    table = SETUP_KINDS[setup_kind(settings)].table
+    return await session.scalar(
+        sa.select(table)
+        .options(undefer(table.page), undefer(table.page_orders))
+        .execution_options(populate_existing=True)
+        .where(table.settings_id == settings.id)
+    )
+
+
+async def setup_page(session: AsyncSession, settings: Any) -> dict[str, Any] | None:
+    """A model setup's stored page, as the last rebuild wrote it; None until built."""
+    row = await stored_setup(session, settings)
+    return None if row is None else row.page
+
+
+async def build_setup(session: AsyncSession, settings: Any) -> None:
+    """Build a model setup's stored row as its owner's rebuild does, clearing the marks
+    it saw; for tests that need the row without a worker."""
+    from ge_api.services.analyze_parts import clear_mark, marks_of
+    from ge_api.services.leaderboard_model_groups import refresh_model_group_settings
+
+    row = await stored_setup(session, settings)
+    marks = await marks_of(session, [row.board_id]) if row is not None else {}
+    await refresh_model_group_settings(session, settings)
+    for board, (digest, _why) in marks.items():
+        await clear_mark(session, board, digest)
+    await session.flush()
+
+
 async def build_benchmark_boards(session: AsyncSession, benchmark: Any) -> None:
     """Build every saved group's board of a benchmark as the lazy rebuild does: mark
     them all, then rebuild; for tests that need a board without a scored change."""

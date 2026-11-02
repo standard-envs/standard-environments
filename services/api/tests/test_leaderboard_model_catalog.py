@@ -31,6 +31,7 @@ from ge_api.db.tables import (
 from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
 from ge_api.services import analyze_rebuild
 from ge_api.services import leaderboard_model_groups as groups
+from ge_api.testing import setup_page
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunStatus
@@ -61,7 +62,7 @@ async def _seed(factory):
 
 
 async def _snapshots(factory, ids):
-    """Read prepared rows past identity maps, keeping their exact cache contents."""
+    """Read each setup's rebuild signal past identity maps."""
     async with factory() as session:
         rows = (
             await session.scalars(
@@ -70,15 +71,7 @@ async def _snapshots(factory, ids):
                 )
             )
         ).all()
-        return {
-            row.id: (
-                row.dirty,
-                row.updated_at,
-                row.aggregate_page,
-                row.aggregate_fingerprint,
-            )
-            for row in rows
-        }
+        return {row.id: (row.dirty, row.updated_at) for row in rows}
 
 
 async def test_new_public_model_updates_every_audiences_catalog(isolated_engine):
@@ -93,8 +86,8 @@ async def test_new_public_model_updates_every_audiences_catalog(isolated_engine)
         await _score(session, job, task, seed=uuid4().hex, config_version="1.0.0")
         await session.commit()
     marked = await _snapshots(factory, ids)
-    assert marked[ids[ADMIN]][0]
-    assert not any(marked[ids[user]][0] for user in PEOPLE[1:])
+    # Every audience's page counts public evidence, personal ones too.
+    assert all(marked[ids[user]][0] for user in PEOPLE)
     await analyze_rebuild.rebuild_all_marked(factory)
     async with factory() as session:
         for user in PEOPLE:
@@ -113,7 +106,7 @@ async def test_new_public_model_updates_every_audiences_catalog(isolated_engine)
             }
             assert context.row is not None
             assert not context.row.dirty
-            assert (context.row.aggregate_page is None) == (user != ADMIN)
+            assert await setup_page(session, context.row) is not None
             page = await groups.model_group_page(session, context)
             assert page.items[0].mean_score == pytest.approx(0.75)
 

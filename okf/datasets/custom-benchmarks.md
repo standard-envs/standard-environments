@@ -34,7 +34,7 @@ sources:
   - "web/src/components/leaderboard-table.tsx"
   - "web/src/data/leaderboard-model-groups.ts"
   - "web/src/lib/leaderboard-grouping.ts"
-  - "web/src/lib/leaderboard-model-group-freshness.ts"
+  - "web/src/lib/zero-leaderboard-page.ts"
   - "services/api/src/ge_api/services/leaderboard_scoring.py"
   - "services/api/src/ge_api/services/leaderboard_usage.py"
   - "services/api/src/ge_api/services/leaderboard_sort.py"
@@ -935,9 +935,10 @@ First saves serialize on the database owner/audience lock; a request whose initi
 definition token became outdated after the winner committed returns 409.
 A revoked reader's next REST request returns 404. Reading a dirty saved page requests its
 owner rebuild, so a failed preparation recovers through the REST fallback. Each reader's
-scores use their own visibility rules: a prepared page is reused only when it holds that
-reader's exact evidence (`okf/architectures/analyze-board.md`), so a share or run-privacy
-change is right on the next read.
+scores use their own visibility rules: the setup's stored page is served only to a reader
+who may see every trial, run and task it covers, and anyone else is scored live
+(`okf/architectures/analyze-board.md`), so a share or run-privacy change is right on the
+next read.
 Preview and save requests reject unknown fields in the setup and each group, and group
 names must be unique within a setup, compared trimmed and case-insensitively. Duplicate
 group opens its draft on an unused name within the 200-character limit.
@@ -949,7 +950,9 @@ trial admission contract; this mode does not broaden Standard's admission rules.
 Shared setups and ordered groups survive deletion of their preparer. Only personal
 dataset setups follow their creator's lifetime; deleting a parent still removes its setup.
 Public preparation uses community evidence without an account; benchmark preparation
-always uses the benchmark's current owner, whoever saved the setup.
+always uses the benchmark's current owner, whoever saved the setup. Each setup's page and
+board are stored in `analyze_model_stats` and read through Zero like Standard's group pages
+(`okf/architectures/analyze-board.md`, "Model-group leaderboard refresh").
 Migration `f34c1d9e7a62` follows the repository-import migration `e41c7d2a9b03`, keeping one head.
 Model-group navigation, sorting and caches are separate from Standard and Analyze.
 An unavailable saved model-group task scope returns 409 while its benchmark still

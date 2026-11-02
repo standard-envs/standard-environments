@@ -16156,6 +16156,31 @@
         "title": "ModelIdentity",
         "type": "object"
       },
+      "ModelPageSelection": {
+        "additionalProperties": false,
+        "description": "A model setup's stored page a viewer asks to read, with the owner kind whose\ntable stores it.",
+        "properties": {
+          "owner": {
+            "enum": [
+              "benchmark",
+              "dataset"
+            ],
+            "title": "Owner",
+            "type": "string"
+          },
+          "settingsId": {
+            "format": "uuid",
+            "title": "Settingsid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "settingsId",
+          "owner"
+        ],
+        "title": "ModelPageSelection",
+        "type": "object"
+      },
       "ModelSetMemberRead": {
         "properties": {
           "member_id": {
@@ -27012,7 +27037,14 @@
         "properties": {
           "pages": {
             "items": {
-              "$ref": "#/components/schemas/PageSelection"
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/PageSelection"
+                },
+                {
+                  "$ref": "#/components/schemas/ModelPageSelection"
+                }
+              ]
             },
             "maxItems": 8,
             "title": "Pages",
@@ -27048,8 +27080,7 @@
               "analysis_evidence",
               "analyze_board",
               "campaign",
-              "improvement_issue",
-              "model_group_settings"
+              "improvement_issue"
             ],
             "title": "Kind",
             "type": "string"

@@ -59,7 +59,7 @@ async def test_retry_and_regrade_invalidate_prepared_model_evidence(
     from test_custom_benchmark_rounds_api import FINISHED, _benchmark, _trial
     from test_leaderboard_model_refresh import _settings
 
-    from ge_api.testing import drain_score_queue, worker_sessions
+    from ge_api.testing import drain_score_queue, setup_page, worker_sessions
 
     benchmark, tasks = await _benchmark(session, 1)
     run = await _launch(session, benchmark, tasks, tasks)
@@ -89,7 +89,7 @@ async def test_retry_and_regrade_invalidate_prepared_model_evidence(
     await analyze_rebuild.rebuild_all_marked(worker_sessions(session))
     await session.refresh(settings)
     assert not settings.dirty
-    item = settings.aggregate_page["items"][0]
+    item = (await setup_page(session, settings))["items"][0]
     assert item["mean_score"] == pytest.approx(0.6)
     assert item["completed_rounds"] == 1
     assert [e["trial_id"] for e in item["evidence"]] == [str(final.trial_id)]

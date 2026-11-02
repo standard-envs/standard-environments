@@ -177,10 +177,18 @@ async def viewer_may_read_stored_page(
         return False
     if not await viewer_sees_no_extra_run(session, principal, benchmark):
         return False
+    return await viewer_sees_every_task(session, principal, coverage.task_ids)
+
+
+async def viewer_sees_every_task(
+    session: AsyncSession, principal: Principal, task_ids: Iterable[UUID]
+) -> bool:
+    """Whether the viewer may see every task a stored page covers; a page over one
+    they cannot is aliased in the live computation instead."""
     hidden = await session.scalar(
         sa.select(
             sa.exists().where(
-                Task.task_id == sa.any_(uuid_array(list(coverage.task_ids))),
+                Task.task_id == sa.any_(uuid_array(list(task_ids))),
                 ~visible_to(principal),
             )
         )

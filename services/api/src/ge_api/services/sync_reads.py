@@ -19,9 +19,7 @@ from ge_api.db.tables import (
     Analysis,
     AnalysisFile,
     Campaign,
-    CustomBenchmark,
     JobSubmission,
-    LeaderboardModelSettings,
     RunGroup,
     Task,
     Trial,
@@ -31,15 +29,14 @@ from ge_api.services.analyses import (
     analysis_facts,
     may_read_analysis_metrics,
 )
-from ge_api.services.analyze_rebuild import start_rebuilds
 from ge_api.services.analyze_stats import (
     start_marked,
     start_marked_pages,
     zero_readable_boards,
 )
-from ge_api.services.benchmark_access import benchmark_access
 from ge_api.services.custom_benchmarks import CustomBenchmarkNotFound, load_owned
 from ge_api.services.improvement_issues import readable_issue_ids
+from ge_api.services.leaderboard_model_groups import allowed_setup_page_ids
 from ge_api.services.run_groups import evidence_readable_group_ids
 from ge_api.services.run_visibility import job_visible_to
 from ge_api.services.stored_leaderboard import PageRequest, allowed_page_ids
@@ -61,7 +58,6 @@ ResourceKind = Literal[
     "analyze_board",
     "campaign",
     "improvement_issue",
-    "model_group_settings",
 ]
 
 
@@ -92,11 +88,28 @@ class PageSelection(BaseModel):
         }
 
 
+class ModelPageSelection(BaseModel):
+    """A model setup's stored page a viewer asks to read, with the owner kind whose
+    table stores it."""
+
+    model_config = ConfigDict(
+        alias_generator=to_camel, populate_by_name=True, extra="forbid"
+    )
+    settings_id: UUID
+    owner: Literal["benchmark", "dataset"]
+
+    def key(self) -> dict[str, str | None]:
+        """The selection as the endpoint answers it, so Zero can match it back."""
+        return {"settingsId": str(self.settings_id), "owner": self.owner}
+
+
 class SyncAuthorizationRequest(BaseModel):
     """A bounded set; empty requests still revalidate the caller's identity."""
 
     resources: list[SyncResource] = Field(default_factory=list, max_length=100)
-    pages: list[PageSelection] = Field(default_factory=list, max_length=8)
+    pages: list[PageSelection | ModelPageSelection] = Field(
+        default_factory=list, max_length=8
+    )
 
 
 def signing_key(settings: ApiSettings) -> str:
@@ -211,55 +224,6 @@ async def _issue_loader(
     return {"improvement_issue": await readable_issue_ids(session, principal, ids)}
 
 
-async def _model_settings_loader(
-    session: AsyncSession,
-    principal: Principal,
-    ids: set[UUID],
-) -> dict[ResourceKind, set[UUID]]:
-    """Authorize metadata through each setup's parent owner and audience rules."""
-    rows = list(
-        await session.scalars(
-            sa.select(LeaderboardModelSettings).where(
-                LeaderboardModelSettings.id.in_(ids)
-            )
-        )
-    )
-    benchmark_ids = {
-        row.custom_benchmark_id for row in rows if row.custom_benchmark_id is not None
-    }
-    readable_benchmarks = (
-        set(
-            await session.scalars(
-                sa.select(CustomBenchmark.benchmark_id).where(
-                    CustomBenchmark.benchmark_id.in_(benchmark_ids),
-                    benchmark_access(principal),
-                    CustomBenchmark.deletion_started_at.is_(None),
-                )
-            )
-        )
-        if benchmark_ids
-        else set()
-    )
-    allowed: set[UUID] = set()
-    rebuilding: set[tuple[str, UUID]] = set()
-    for settings in rows:
-        if settings.custom_benchmark_id is not None:
-            if settings.custom_benchmark_id not in readable_benchmarks:
-                continue
-            owner = ("benchmark", settings.custom_benchmark_id)
-        elif settings.dataset_id is not None and (
-            settings.kind == "public" or settings.created_by == principal.user_id
-        ):
-            owner = ("dataset", settings.dataset_id)
-        else:
-            continue
-        allowed.add(settings.id)
-        if settings.dirty:
-            rebuilding.add(owner)
-    start_rebuilds(rebuilding)
-    return {"model_group_settings": allowed}
-
-
 READ_KINDS: tuple[ReadKind, ...] = (
     ReadKind("task", ("task",), _policy_loader("task", Task.task_id, visible_to)),
     ReadKind(
@@ -276,7 +240,6 @@ READ_KINDS: tuple[ReadKind, ...] = (
     ReadKind("analysis", ("analysis", "analysis_evidence"), _analysis_loader),
     ReadKind("analyze_board", ("analyze_board",), _board_loader),
     ReadKind("improvement_issue", ("improvement_issue",), _issue_loader),
-    ReadKind("model_group_settings", ("model_group_settings",), _model_settings_loader),
     ReadKind(
         "campaign",
         ("campaign",),
@@ -317,12 +280,22 @@ async def readable_resources(
 
 
 async def readable_pages(
-    session: AsyncSession, principal: Principal, pages: list[PageSelection]
+    session: AsyncSession,
+    principal: Principal,
+    pages: list[PageSelection | ModelPageSelection],
 ) -> list[dict[str, str | None]]:
     """The stored leaderboard pages the viewer may read: the id of each requested page
     when the viewer sees everything it covers, else nothing."""
     allowed: list[dict[str, str | None]] = []
+    # Review finding (PR 1382, serial reads per page) has no measurement behind it:
+    # Standard's pages take this same loop, and a request names at most eight pages.
     for selection in pages:
+        if isinstance(selection, ModelPageSelection):
+            ids = await allowed_setup_page_ids(
+                session, principal, selection.settings_id, selection.owner
+            )
+            allowed.extend({**selection.key(), "page_id": str(i)} for i in ids)
+            continue
         try:
             benchmark = await load_owned(
                 session, principal, selection.benchmark_id, edit=False

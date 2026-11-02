@@ -3,7 +3,6 @@
 from uuid import uuid4
 
 import pytest
-import sqlalchemy as sa
 from leaderboard_groups_support import seed_comparison_evidence
 from test_analyze_board_public import _dataset, _round
 from test_custom_benchmark_rounds_api import ADMIN, OWNER, STRANGER, _digest
@@ -166,52 +165,28 @@ async def test_model_task_version_range_excludes_otherwise_matching_evidence(
     assert {e["task_version"] for e in rows["Only v2"]["evidence"]} == {2}
 
 
-async def test_evidence_fingerprint_is_compact_and_tracks_live_authorized_changes(
-    session, users, monkeypatch
-):
-    """A bounded SQL digest changes for regrades, new evidence and viewer privacy."""
+async def test_stored_page_id_tracks_coverage_and_who_may_read_it(session, users):
+    """A newly covered trial moves the stored page's id, and a reader who cannot see
+    every covered trial is not granted the page."""
     from test_analyze_board import _scored
     from test_custom_benchmark_leaderboard import _launch
     from test_custom_benchmark_rounds_api import _trial
     from test_leaderboard_model_refresh import _settings as store_settings
 
-    from ge_api.db.tables import Trial, TrialReward
     from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
-    from ge_api.services import leaderboard_model_groups as groups
-    from ge_api.testing import drain_score_queue
+    from ge_api.services.sync_reads import ModelPageSelection, readable_pages
+    from ge_api.testing import drain_score_queue, stored_setup
     from ge_core.ports.identity import Principal, Role
 
     benchmark, tasks, _ = await _scored(session)
-    await drain_score_queue(session, rebuild=False)
-    _, context = await store_settings(session, benchmark, tasks)
-    scalar = session.scalar
-    returned = []
-
-    async def compact(statement, *args, **kwargs):
-        """Record the scalar crossing the database boundary for the evidence digest."""
-        result = await scalar(statement, *args, **kwargs)
-        if "sha256" in str(statement):
-            returned.append(result)
-        return result
-
-    monkeypatch.setattr(session, "scalar", compact)
-    first = await groups._fingerprint(session, context)
-    assert len(returned) == 1 and len(returned[0]) == 64
-    assert isinstance(returned[0], str)
-    trial = await session.scalar(sa.select(Trial).limit(1))
-    await session.execute(
-        sa.update(TrialReward)
-        .where(TrialReward.trial_id == trial.trial_id)
-        .values(value=0.17)
-    )
-    await drain_score_queue(session, rebuild=False)
-    regraded = await groups._fingerprint(session, context)
-    assert regraded != first
+    settings, _ = await store_settings(session, benchmark, tasks)
+    await drain_score_queue(session)
+    first = (await stored_setup(session, settings)).page_id
     run = await _launch(session, benchmark, tasks, tasks)
     _, added = await _trial(session, run, tasks[0], reward=0.35)
-    await drain_score_queue(session, rebuild=False)
-    new_evidence = await groups._fingerprint(session, context)
-    assert new_evidence != regraded
+    await drain_score_queue(session)
+    current = (await stored_setup(session, settings)).page_id
+    assert first is not None and current != first
     session.add(
         CustomBenchmarkShare(
             benchmark_id=benchmark.benchmark_id,
@@ -221,15 +196,12 @@ async def test_evidence_fingerprint_is_compact_and_tracks_live_authorized_change
         )
     )
     await session.flush()
-    reader = groups.ModelGroupOwner(
-        benchmark.benchmark_id,
-        Principal(user_id=STRANGER, role=Role.CONTRIBUTOR),
-        benchmark,
-        can_edit=False,
-    )
-    shared = await groups.model_group_context(session, reader)
-    assert await groups._fingerprint(session, shared) == new_evidence
+    selection = ModelPageSelection(settings_id=settings.id, owner="benchmark")
+    granted = [{**selection.key(), "page_id": str(current)}]
+    stranger = Principal(user_id=STRANGER, role=Role.CONTRIBUTOR)
+    owner = Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
+    assert await readable_pages(session, stranger, [selection]) == granted
     added.owner_only = True
     await session.flush()
-    assert await groups._fingerprint(session, shared) == regraded
-    assert await groups._fingerprint(session, context) == new_evidence
+    assert await readable_pages(session, stranger, [selection]) == []
+    assert await readable_pages(session, owner, [selection]) == granted

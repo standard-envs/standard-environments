@@ -1,0 +1,135 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat/model-groups-stored"
+  at: "2026-11-02T03:08:32Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 'Model-group leaderboard refresh' section of analyze-board.md and the model-group, publication and page-grant paragraphs of zero-display-sync.md against store_model_setup, BOARD_OWNERS, mark_setups, rebuild_model_group_settings, backfill_model_setups, reads_stored_setup, allowed_setup_page_ids, zero_readable_boards, sync_reads.readable_pages, services/zero queries/handler/publication.json, the 20261102 migration's flag functions and useZeroLeaderboardPage; rewrote both. Other sections of each note were not re-read."
+  details: "Model setups are stored in analyze_model_stats / analyze_dataset_model_stats on Standard's stored-page path, keyed per model group on the board, marked personal ones too, granted by the REST rule, served by modelPage/datasetModelPage; the aggregate page, fingerprint, modelGroupSettings query and 30 s timer are gone."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/feat/model-groups-stored"
+  at: "2026-11-02T03:08:32Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 'Model-group leaderboard refresh' section of analyze-board.md and the model-group, publication and page-grant paragraphs of zero-display-sync.md against store_model_setup, BOARD_OWNERS, mark_setups, rebuild_model_group_settings, backfill_model_setups, reads_stored_setup, allowed_setup_page_ids, zero_readable_boards, sync_reads.readable_pages, services/zero queries/handler/publication.json, the 20261102 migration's flag functions and useZeroLeaderboardPage; rewrote both. Other sections of each note were not re-read."
+  details: "Model setups are stored in analyze_model_stats / analyze_dataset_model_stats on Standard's stored-page path, keyed per model group on the board, marked personal ones too, granted by the REST rule, served by modelPage/datasetModelPage; the aggregate page, fingerprint, modelGroupSettings query and 30 s timer are gone."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat/model-groups-stored"
+  at: "2026-11-02T03:08:33Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Model groups lifecycle paragraphs (custom-benchmarks.md around 'Shared setups and ordered groups', dataset-taxonomy-publication.md around 'Public setups survive preparer deletion') against refresh_model_group_settings, mark_model_group_settings, mark_dataset_boards and the REST stored read; swapped the deleted freshness file reference. The rest of each note was not re-read."
+  details: "Personal dataset setups are now built as their creator and stored; a publish marks setups by definition; reads serve the stored page under the coverage rule; pointers to analyze-board.md."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/feat/model-groups-stored"
+  at: "2026-11-02T03:08:33Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Model groups lifecycle paragraphs (custom-benchmarks.md around 'Shared setups and ordered groups', dataset-taxonomy-publication.md around 'Public setups survive preparer deletion') against refresh_model_group_settings, mark_model_group_settings, mark_dataset_boards and the REST stored read; swapped the deleted freshness file reference. The rest of each note was not re-read."
+  details: "Personal dataset setups are now built as their creator and stored; a publish marks setups by definition; reads serve the stored page under the coverage rule; pointers to analyze-board.md."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/feat/model-groups-stored"
+  at: "2026-11-02T03:08:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only through sync_reads.py, db/tables/__init__.py, test_migrations.py or a changed note's dependency. Searched each for model group, model setup, aggregate_page, model_group_settings and analyze_model_stats: no mention. Not otherwise read."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat/model-groups-stored"
+  at: "2026-11-02T03:08:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only through sync_reads.py, db/tables/__init__.py, test_migrations.py or a changed note's dependency. Searched each for model group, model setup, aggregate_page, model_group_settings and analyze_model_stats: no mention. Not otherwise read."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/feat/model-groups-stored"
+  at: "2026-11-02T03:08:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only through sync_reads.py, db/tables/__init__.py, test_migrations.py or a changed note's dependency. Searched each for model group, model setup, aggregate_page, model_group_settings and analyze_model_stats: no mention. Not otherwise read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/feat/model-groups-stored"
+  at: "2026-11-02T03:08:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only through sync_reads.py, db/tables/__init__.py, test_migrations.py or a changed note's dependency. Searched each for model group, model setup, aggregate_page, model_group_settings and analyze_model_stats: no mention. Not otherwise read."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/feat/model-groups-stored"
+  at: "2026-11-02T03:08:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only through sync_reads.py, db/tables/__init__.py, test_migrations.py or a changed note's dependency. Searched each for model group, model setup, aggregate_page, model_group_settings and analyze_model_stats: no mention. Not otherwise read."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat/model-groups-stored"
+  at: "2026-11-02T03:25:11Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Model groups reader-visibility paragraph of custom-benchmarks.md (the 'Each reader's scores use their own visibility rules' sentence) against reads_stored_setup, viewer_may_read_stored_page and viewer_sees_every_task, after the pre-push review found it still described the removed exact-evidence reuse. The rest of the note was not re-read."
+  details: "The stored page is served only to a reader who may see every trial, run and task it covers; anyone else is scored live."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/feat/model-groups-stored"
+  at: "2026-11-02T03:25:12Z"
+  kind: reread
+  status: pass
+  method: "Re-read only the Model groups paragraph of the web cache section against cacheableKey (benchmark-cache/protocol.ts), the Model groups save's invalidateQueries(ownerKey) and useZeroLeaderboardPage, after the deleted freshness hook stopped sending owner metadata invalidations. The rest of the note was not re-read."
+  details: "Model groups keeps its settings and page in memory; a save invalidates the owner's queries and the stored page arrives through Zero."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat/model-groups-stored"
+  at: "2026-11-02T04:08:48Z"
+  kind: reread
+  status: pass
+  method: "Re-read only the 'The owner events Standard uses mark every setup' sentence of the Model-group leaderboard refresh section against mark_member_boards (now DEFINITION) and mark_saved_groups, after the Codex review found member changes marked setups by DATA. The rest of the note was not re-read."
+  details: "A member or settings change marks a benchmark's model setups by definition, as it marks Standard's saved groups."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat/model-groups-stored"
+  at: "2026-11-02T04:14:49Z"
+  kind: reread
+  status: pass
+  method: "Re-read the score worker start-up paragraph against analyze_stats.mark_untimed_pages, which selects analyze_group_stats only"
+  details: "mark_untimed_pages repairs Standard pages only; model pages are built with times"
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/feat/model-groups-stored"
+  at: "2026-11-02T04:14:50Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Model groups paragraph against leaderboard-model-groups.tsx and leaderboard-group-bar.tsx groupChangedAt effects"
+  details: "Model groups re-reads the saved setup on each change of the shown page, as Standard re-reads its groups summary"
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/feat/model-groups-stored"
+  at: "2026-11-02T04:23:33Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Model groups paragraph against the shown-page guard in leaderboard-model-groups.tsx and leaderboard-group-bar.tsx's rest.seen guard"
+  details: "The first shown-page answer per owner reads nothing; later ones re-read the saved setup"
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat/model-groups-stored"
+  at: "2026-11-02T04:43:58Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 'A failed attempt changes only the failure figures' rule against analyze_stats._selection, _admitted and _failed_attempts and store_model_setup's windows"
+  details: "A model group's errors count on every sampled version its saved window admits, not only its own samples' versions"
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/feat/model-groups-stored"
+  at: "2026-11-02T04:56:55Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Model groups settings re-read sentence against the shownAt signal in leaderboard-model-groups.tsx"
+  details: "A refused REST read now counts as a change of the shown page, so a hidden saved task re-reads settings"
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat/model-groups-stored"
+  at: "2026-11-02T05:15:02Z"
+  kind: reread
+  status: pass
+  method: "Re-read the REST read paragraph against leaderboard_model_groups.reads_stored_setup and model_group_page's cold-read branch, and the failure-figure rule against analyze_stats._admitted, _selection and _failed_attempts; other sections not re-read."
+  details: "Dataset stored reads also require every covered task; a cold read marks only a never-built setup and asks for a rebuild when marked; a model group's errors are matched on the version the attempt ran."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat/model-groups-stored"
+  at: "2026-11-02T05:34:20Z"
+  kind: reread
+  status: pass
+  method: "Re-read the model setup marking paragraph against analyze_stats.mark_dataset_boards and its three callers (harbor_dataset_publish, campaign_reconcile, the datasets router's group save); other sections not re-read."
+  details: "A Standard dataset group save no longer marks the dataset's model setups; only a publish does."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat/model-groups-stored"
+  at: "2026-11-02T05:54:41Z"
+  kind: reread
+  status: pass
+  method: "Re-read the backfill sentence against leaderboard_model_refresh.backfill_model_setups and the migration's upgrade; other sections not re-read."
+  details: "The startup backfill marks only never-built setups; the migration clears computed_at so every setup saved before is one."
