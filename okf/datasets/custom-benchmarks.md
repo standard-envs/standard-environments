@@ -1251,9 +1251,9 @@ number only (`next_round_covered_tasks` stays in the API). Incomplete configurat
 unranked. This applies to every execution lane.
 
 Saved comparisons and the legacy overall leaderboard expose `usage` for exactly the
-balanced, deduplicated scored attempts (an unfinished row, its first attempts so far, as one
-round's worth). Attempts beyond the complete rounds and excluded evidence add
-no tokens or cost. Input, output and cached-input subtotals preserve unknown values;
+balanced, deduplicated scored attempts. In a row with a complete round, attempts beyond the
+complete rounds and excluded evidence add no tokens or cost; a row with no complete round
+instead sums each covered task's mean over all of its attempts (below). Input, output and cached-input subtotals preserve unknown values;
 total tokens sums input and output, with cached input already included in input.
 Retained usage includes underlying agent retries, using the existing recorded and
 estimated costs and pricing basis. A predecessor job (agent retry source or replaced

@@ -671,6 +671,10 @@ async def model_group_page(
     # Review (unfinished rows interleave under a column sort): by design. Rule 6, which
     # the principal confirmed, keeps them after ranked rows in rank order while a column
     # sort places them by their value.
+    # Review (off-page unfinished rows keep no usage, PR 1404): stands. Only a live call
+    # with more groups than its limit leaves one off the page; the stored page holds
+    # every group (limit=len(groups)), production's one page has 4, and the model view
+    # never reads `incomplete`.
     page = await order_page(
         session,
         ranked + incomplete,

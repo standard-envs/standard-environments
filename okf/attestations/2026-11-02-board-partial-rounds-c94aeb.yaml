@@ -18,3 +18,10 @@
   status: pass
   method: "Read the explicit-groups pass@1 paragraph, the pass@k ladder paragraph, the no-complete-round usage sentence and the pass@k-secondary paragraph against binary_pass_at_k and leaderboard_row in leaderboard_scoring.py, its three include_pass_at_1 callers (run_totals, leaderboard_groups, leaderboard_model_groups) and the Standard caller in custom_benchmark_leaderboard.py, and leaderboardRoundUsageCells in the web table. Did not re-read the rest of the note."
   details: "Review fix (2026-11-02): pass@1 counts every kept attempt once a task has one, k includes the fewest attempts any task has, the Standard revision page shows k >= 2 only, and an unfinished row shows usage so far instead of a dash."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/board-partial-rounds"
+  at: "2026-11-02T19:50:04Z"
+  kind: reread
+  status: pass
+  method: "Read the saved-comparison usage paragraph and the no-complete-round paragraph against covered_usage and aggregate_usage in leaderboard_usage.py (the row.usage choice on completed_rounds). Did not re-read the rest of the note."
+  details: "Review fix (PR 1404, Codex): the usage paragraph no longer says an unfinished row counts its first attempts; a row with a complete round adds nothing for later attempts, a row with none sums each covered task's mean over all its attempts."
