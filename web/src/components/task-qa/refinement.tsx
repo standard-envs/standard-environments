@@ -584,7 +584,9 @@ function RevisionCard({
       ? [await fetchCustomBenchmark(targetBenchmark, signal)]
       : fetchCustomBenchmarks(signal),
   });
-  const eligibleBenchmarks = benchmarks.data?.filter((item) => item.visibility === "private");
+  const eligibleBenchmarks = benchmarks.data?.filter(
+    (item) => item.visibility === "private" && !item.archivedAt,
+  );
   const selectedBenchmark = eligibleBenchmarks?.some((item) => item.benchmarkId === evaluationBenchmark)
     ? evaluationBenchmark : "";
   const members = useQuery({

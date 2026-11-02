@@ -468,6 +468,29 @@ it("offers a target benchmark absent from the caller's own list", async () => {
   expect(fetchCustomBenchmark).toHaveBeenCalledWith("benchmark", expect.any(AbortSignal));
 });
 
+it("offers no archived target benchmark", async () => {
+  vi.mocked(fetchCustomBenchmarks).mockResolvedValue([]);
+  const archived = {
+    benchmarkId: "benchmark", name: "Retired cases", visibility: "private", archivedAt: "2026-11-01T12:00:00Z",
+  } as CustomBenchmark;
+  vi.mocked(fetchCustomBenchmark).mockReset();
+  vi.mocked(fetchCustomBenchmark).mockResolvedValue(archived);
+  vi.mocked(qaRequest).mockImplementation(async (path) => {
+    if (path.endsWith("refinement-targets")) return [];
+    return [{ refinement_id: "eval", objective: "Evaluate in place", status: "proposed",
+      candidate: {}, diffs: [], feedback: [], experiment: null, evaluation: {},
+      target: { key: "benchmark:benchmark", benchmark_id: "benchmark" },
+    }];
+  });
+  mount();
+  await userEvent.click(screen.getByText("Refine a skill"));
+  await waitFor(() => expect(fetchCustomBenchmark).toHaveBeenCalled());
+  await act(async () => {
+    await vi.mocked(fetchCustomBenchmark).mock.results[0]?.value;
+  });
+  expect(screen.queryByRole("option", { name: "Retired cases" })).not.toBeInTheDocument();
+});
+
 
 it("pages evaluation tasks and retains at most 200 selections across pages", async () => {
   vi.mocked(fetchCustomBenchmarks).mockResolvedValue([
