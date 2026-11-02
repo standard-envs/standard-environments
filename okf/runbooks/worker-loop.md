@@ -527,7 +527,8 @@ stages, `acquiring_capacity` and `booting`, replacing the old single
 - A dead worker's step moves to another process after its heartbeat timeout
   (`GE_WORKER_ACTIVITY_HEARTBEAT_SECONDS`, default 120). SIGTERM stops polling
   and gives a step in flight one heartbeat timeout to finish (on the main VM, the three
-  Temporal worker containers get `stop_grace_period: 150s` so Docker waits that long); Harbor children and
+  Temporal worker containers get `stop_grace_period: 150s` so Docker waits that long, and a
+  process serving several queues drains them together, `main.drain`); Harbor children and
   Batch VMs keep running, and the next worker's workflow
   adopts them. A launch interrupted before its handle is recorded goes through
   `job_recover_launch`: it adopts the runner's recorded handle (for a remote

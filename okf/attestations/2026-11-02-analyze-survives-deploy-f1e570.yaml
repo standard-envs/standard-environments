@@ -67,3 +67,10 @@
   status: unknown
   method: "Dependency-only: named because plugin_inputs.py or trial_artifacts.py changed (a stored tree's directory listings now share one manifest read, run_file_pages). Searched the note for list_run_files, _manifest_run_rows, _whole_listing, run_file_pages, MAX_RUN_FILES, listing and directory page: no passage describes how a listing walk reads a stored manifest. Did not read the note in full."
   details: "No change: the note states nothing about the listing walk."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/analyze-survives-deploy"
+  at: "2026-11-02T20:17:21Z"
+  kind: reread
+  status: pass
+  method: "Read the SIGTERM paragraph against main.drain and its call in the worker's stop path, temporalio Worker.shutdown (safe to repeat), and the stop_grace_period lines in infra/main-vm/compose.yaml. Did not re-read the rest of the note."
+  details: "Review fix: a process serving several queues drains them together (main.drain), so each drain fits the one 150 s stop grace."

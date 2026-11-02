@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import ast
+import asyncio
+import time
 from pathlib import Path
 
 from ge_worker.workflows import retry
@@ -75,3 +77,25 @@ def test_every_workflow_activity_is_restart_safe_or_exempt_with_a_reason() -> No
     assert unnamed == [], "a capped activity needs a RESTART_EXEMPT reason"
     assert set(RESTART_EXEMPT) == used, "an exemption no activity uses"
     assert all(reason.strip() for reason in RESTART_EXEMPT.values())
+
+
+async def test_a_stop_drains_every_worker_at_once() -> None:
+    """The main worker serves three queues; their drains overlap, so each fits the one
+    stop grace compose gives the container instead of waiting on the one before."""
+    from ge_worker.main import drain
+
+    started: list[float] = []
+
+    class Draining:
+        """A Worker whose drain takes a while."""
+
+        async def shutdown(self) -> None:
+            """Record when the drain began, then take 0.2 s."""
+            started.append(time.monotonic())
+            await asyncio.sleep(0.2)
+
+    begun = time.monotonic()
+    await drain([Draining(), Draining(), Draining()])
+    assert len(started) == 3
+    assert max(started) - min(started) < 0.05
+    assert time.monotonic() - begun < 0.4

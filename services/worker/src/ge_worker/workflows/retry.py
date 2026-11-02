@@ -1,8 +1,5 @@
-"""Activity retry policies: a worker restart is never a step's failure.
-
-A capped policy lives here only, and every activity that uses one is named in
-`RESTART_EXEMPT` with the reason a restart may cost it an attempt.
-"""
+"""Activity retry policies: a worker restart is never a step's failure. A capped policy
+lives here only, and `RESTART_EXEMPT` names each activity using one, with the reason."""
 
 from __future__ import annotations
 

@@ -380,6 +380,7 @@ async def serve(settings: WorkerSettings) -> None:
                 stopped.cancel()
                 failed.cancel()
                 await asyncio.gather(stopped, failed, return_exceptions=True)
+                await drain(workers)
             for outcome in outcomes:
                 if isinstance(outcome, Exception):
                     raise outcome
@@ -451,6 +452,12 @@ def host_queue_for(
     if "host" not in settings.serves:
         return None
     return host_task_queue(temporal, work_dir)
+
+
+async def drain(workers: Sequence[Worker]) -> None:
+    """Shut every Worker down at once, so their drains overlap inside the container's
+    one stop grace; the exit stack's later shutdown of each is then a no-op."""
+    await asyncio.gather(*(worker.shutdown() for worker in workers))
 
 
 def served_queues(

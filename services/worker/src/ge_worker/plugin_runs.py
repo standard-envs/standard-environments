@@ -75,6 +75,7 @@ from ge_core.ports.secrets import SecretNotFound, SecretStore
 from ge_core.ports.storage import ObjectStorage
 from ge_core.run_plugins import Plugin, plugin, plugin_run_workflow_id, plugins_root
 from ge_core.scrubber import scrub
+from ge_core.storage_stream import CorruptObject
 from ge_worker.activity_heartbeat import heartbeating
 from ge_worker.metering import (
     close_cloud_run,
@@ -734,11 +735,17 @@ async def build_plugin_run_deps(
     )
 
 
+# Review (a non-refusal error retries until cancelled, analyze-survives-deploy): by
+# decision; the principal kept staging uncapped as JobWorkflow is. Its example cannot
+# occur: `analyses.skill_overlay_id` has no ON DELETE and no overlay delete path
+# exists, so `SkillOverlayNotFound` never reaches a queued run.
 def _refusal(exc: Exception) -> bool:
     """An error staging repeats on every attempt: a refusal, a bad input or a client
-    error from a route; a database, storage or 5xx fault is not one."""
+    error from a route; a database, storage (even a short read) or 5xx fault is not."""
     if isinstance(exc, HTTPException):
         return exc.status_code < 500
+    if isinstance(exc, CorruptObject):
+        return False
     return isinstance(exc, PluginRunUnavailable | ValueError)
 
 

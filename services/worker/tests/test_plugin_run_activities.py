@@ -53,6 +53,7 @@ from ge_core.plugin_exec import (
 )
 from ge_core.ports.runner import RunStatus
 from ge_core.run_plugins import plugin
+from ge_core.storage_stream import CorruptObject
 from ge_worker.plugin_runs import (
     Launched,
     PluginRunActivities,
@@ -1596,8 +1597,16 @@ async def test_round_staging_keeps_private_previous_recommendations_private(
         (lambda: HTTPException(status_code=403, detail="trial is not readable"), True),
         (lambda: HTTPException(status_code=503, detail="storage unavailable"), False),
         (lambda: ConnectionError("connection reset by peer"), False),
+        (lambda: CorruptObject("object ended early for sha256:ab"), False),
     ],
-    ids=["refusal", "bad-input", "client-error", "server-error", "connection"],
+    ids=[
+        "refusal",
+        "bad-input",
+        "client-error",
+        "server-error",
+        "connection",
+        "short-read",
+    ],
 )
 async def test_a_stage_refusal_is_not_retried_and_a_fault_is(
     monkeypatch, store, tmp_path, error, refused
