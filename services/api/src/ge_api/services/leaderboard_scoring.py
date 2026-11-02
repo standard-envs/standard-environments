@@ -240,6 +240,7 @@ def leaderboard_row(
                 task_version=row.get("executed_version", row.get("task_version"))
                 or None,
                 task_name=row["task_name"],
+                task_key=row.get("task_key"),
                 trial_id=row["trial_id"],
                 job_id=row["job_id"],
                 group_id=round_group or UUID(row["round_pool"]),

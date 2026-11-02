@@ -248,11 +248,14 @@ counted or not (2026-11-01). The score worker's start-up pass (`project_queued`,
 stored page holds an attempt with no time while its run's root has stored usage, and dirties
 each such model-group page, so the next read rebuilds it. A migration would let the older
 release take those marks between Migrate and Deploy; a rebuilt page no longer matches, so each
-is marked once. The same pass then runs `mark_pages_missing_row_fields` through the shared
-`_mark_stored_pages`: a board or model-group page whose stored rows lack a field
-`analyze_stats.PAGE_ROW_FIELDS` names (now `unfinished`, 2026-11-02, written with the change
-that counts every attempt in pass@k) is marked or dirtied once; the next field is one more
-entry in that tuple. Before the pages, `project_queued` also runs
+is marked once. The same pass then runs `mark_roundless_pages` (2026-11-02), through the same
+marking helper (`_mark_pages`): it marks every board, and dirties each model-group page, whose
+stored page holds a row with attempts, no complete round and usage counting no attempt, as pages
+were stored before such a row summed each covered task's mean. It then runs
+`mark_pages_missing_row_fields` through `_mark_pages` too: a board or model-group page whose
+stored rows lack a field `analyze_stats.PAGE_ROW_FIELDS` names (now `unfinished`, 2026-11-02,
+written with the change that counts every attempt in pass@k) is marked or dirtied once; the next
+field is one more entry in that tuple. Before the pages, `project_queued` also runs
 `score_projection.queue_unstarted_receipts`, queueing once each family whose stored usage
 still lists a receipt from an execution that never started its agent. Since
 2026-10-28 the row also stores what Zero and the REST reader need without a computation:

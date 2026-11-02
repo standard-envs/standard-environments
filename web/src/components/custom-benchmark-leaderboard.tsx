@@ -3,8 +3,8 @@
 import { accessFailure } from "@/lib/benchmark-cache/provider";
 import { BenchmarkFreshness } from "@/components/benchmark-freshness";
 import { LeaderboardTable, Evidence, modelLabel } from "@/components/leaderboard-table";
-import { leaderboardRoundUsageCells } from "@/lib/leaderboard-usage";
 import { LeaderboardGrouping } from "@/components/leaderboard-model-groups";
+import { leaderboardCoveredUsageLine, leaderboardRoundUsageCells } from "@/lib/leaderboard-usage";
 
 import Link from "next/link";
 
@@ -91,21 +91,18 @@ function StandardBenchmarkLeaderboard({ benchmarkId, devUserId, working = false,
       {data.incomplete.length > 0 ? (
         <div>
           <h3>In progress · unranked</h3>
-          {data.incomplete.map(/** Render an incomplete configuration, its coverage and its figures so far. */ (row) => {
-            const usage = leaderboardRoundUsageCells(row, row.usage);
-            return (
+          {data.incomplete.map(/** Render an incomplete configuration, its coverage and its figures so far. */ (row) => (
             <div key={row.configuration_id} className="my-3 font-mono text-xs">
-              <p className={row.unfinished ? "text-muted" : undefined} title={row.usage?.per_round ? usage.title : undefined}>
+              <p className={row.unfinished ? "text-muted" : undefined}>
                 {modelLabel(row.configuration)} · {row.configuration.harness} / {row.configuration.harnessVersion}
                 {" · "}{row.configuration.reasoningEffort} · {row.covered_tasks}/{row.task_count} tasks
                 {row.mean_score != null ? ` · mean ${row.mean_score.toFixed(4)}` : ""}
                 {row.pass_at_k["1"] != null ? ` · pass@1 ${(100 * row.pass_at_k["1"]).toFixed(2)}%` : ""}
-                {row.usage?.per_round ? ` · ${usage.tokens} tokens · ${usage.duration} · ${usage.cost}` : ""}
               </p>
+              {leaderboardCoveredUsageLine(row, row.usage) ? <p className={row.unfinished ? "text-muted" : undefined} title={leaderboardRoundUsageCells(row, row.usage).title}>{leaderboardCoveredUsageLine(row, row.usage)}</p> : null}
               <Evidence row={row} benchmarkId={benchmarkId} />
             </div>
-            );
-          })}
+          ))}
         </div>
       ) : null}
     </section>

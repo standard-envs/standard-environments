@@ -22,6 +22,8 @@ it("labels tokens, completion time and cost with no partial suffix when some att
 it("fills an unfinished row's cells with its figures so far", /** A row with attempts but no complete round shows what it has, explained in its title. */ () => {
   const sofar = { ...usage, rounds: 0, scored_attempts: 252 };
   const cells = leaderboardRoundUsageCells({ completed_rounds: 0, covered_tasks: 252, task_count: 254 }, sofar);
-  expect([cells.tokens, cells.duration, cells.cost]).toEqual(["10,000", "1:00:00", "$12.50 estimated"]);
-  expect(cells.title).toMatch(/^Figures so far over 252 scored attempts at 252 of 254 tasks; no complete round yet\./);
+  expect([cells.tokens, cells.duration, cells.cost]).toEqual([
+    "10,000 · over 252 of 254 tasks", "1:00:00 · over 252 of 254 tasks", "$12.50 estimated · over 252 of 254 tasks",
+  ]);
+  expect(cells.title).toMatch(/^No complete round: tokens, completion time and cost sum the means of the 252 covered tasks; 2 of 254 tasks have no counted attempt\./);
 });
