@@ -57,7 +57,7 @@ function useOpeningAudience({ benchmarkId, devUserId, ownerKind = "custom" }: Pr
 
 /** Keep the original leaderboard mounted only in Standard mode, with independent model settings and sort. */
 export function LeaderboardGrouping({ standard, ...props }: Props & { standard: ReactNode }) {
-  const { grouping, chooseGrouping } = useLeaderboardGrouping();
+  const { grouping, chooseGrouping } = useLeaderboardGrouping(props.devUserId, props.ownerKind ?? "custom", props.benchmarkId);
   const audience = useSyncExternalStore(subscribeAudience, readAudience, serverAudience);
   const opening = useOpeningAudience(props, !grouping || (grouping === "models" && props.ownerKind === "dataset" && !audience));
   const models = grouping ? grouping === "models" : opening === undefined ? undefined : opening !== null;

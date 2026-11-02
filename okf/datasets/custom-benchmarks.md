@@ -889,23 +889,33 @@ benchmark lock: it updates kept rows, adds new ones and deletes the rest. SQL ne
 a definition's fields, an explicit category-B JSONB exception alongside the existing
 validated configuration documents.
 
-The Leaderboard tab has `Grouping: Standard | Model groups`. With no `leaderboard_grouping`
-in the URL it opens on Model groups once the benchmark's setup holds a saved group, and on
+The Leaderboard tab has `Grouping: Standard | Model groups`. Choosing a button remembers
+it for that viewer and benchmark in the browser's storage
+(`ge.leaderboard-grouping:<user>:<owner kind>:<owner id>`, `web/src/lib/leaderboard-grouping.ts`),
+and every later visit or reload opens that view. The URL neither carries nor overrides the
+choice: an old link's `leaderboard_grouping` is ignored, and Back and Forward no longer switch
+it. The trade-off of browser storage over a database row: the choice does not follow the
+viewer to another browser or device, where the leaderboard opens on the saved setup's default
+until they choose again. With no remembered choice it opens on Model groups once the
+benchmark's setup holds a saved group, and on
 Standard otherwise. `GET /custom-benchmarks/{id}/leaderboard/model-groups/default` answers
 which (`audience` `custom`, or null for Standard) with one indexed read under the benchmark's
 read access, skipping the settings read's task, harness and model scans (on production
 2026-11-01: 14–31 ms against 0.51–0.79 s on a 258-task benchmark). The page asks once per
-visit, so a later save never swaps the open view; a failed read opens Standard. Choosing a
-button writes `leaderboard_grouping=standard` or `models`, and a link carrying either opens
-that view. Standard's comparison groups, URLs, ranks, sorts and evidence keep their existing behavior.
+visit, so a later save never swaps the open view; a failed read opens Standard. Standard's
+comparison groups, URLs, ranks, sorts and evidence keep their existing behavior.
 
 Model groups saves a separate shared task-family list and ordered named groups.
 Each group names one exact provider/model/reasoning identity, an inclusive task-version
 range and allowed harness versions. Matching runs contribute across days and allowed
 versions; new versions outside the saved boundaries remain excluded. Each group appears
 once, including groups with no eligible attempts, whose row names the whole allowed
-harness and version set, marked `Mixed (...)` when it holds more than one. Only complete
-balanced rounds receive a rank, mean score and pass@k; partial coverage remains unranked. Details retains each
+harness and version set, marked `Mixed (...)` when it holds more than one. Only a row with a
+complete balanced round receives a rank. A row with attempts but no complete round is
+unfinished (`unfinished: true`): it takes no rank (the Rank cell shows "—"), follows the ranked
+rows, and shows its mean, pass@1, tokens, completion time and cost over the attempts so far in a
+lighter font with no other label; a column sort still places it by its value. This holds on
+Standard (its `In progress · unranked` list) and Model groups alike. Details retains each
 attempt's executed version, original configuration and retry/regrade evidence.
 In the Model groups view, setup sits behind one `Manage model groups` button that shows the
 group count. Its panel holds the explanation, the shared-task count, `Create model group`,
@@ -1228,12 +1238,20 @@ Model, harness/version, reasoning, sampling, quantization, load settings and oth
 retained evaluation identity fields stay distinct. Judges are disclosed separately,
 as in Run scores. Retry replacements and regrades retain their root sample identity.
 A configuration qualifies when each selected task has one eligible grade. Its nth eligible
-sample per task forms round n, in the shared eligible-trial ordering. Incomplete
-configurations appear unranked, and extra samples in an unfinished round are shown
-in evidence but excluded from both metrics. This applies to every execution lane.
+sample per task forms round n, in the shared eligible-trial ordering; a re-run from a later
+or subset run group is simply a further sample. The mean counts complete rounds only (an
+unfinished row, each covered task's first attempt). Pass@k counts every kept attempt at each
+task with Harbor's own estimator and k ladder, as `_compute_pass_at_k_for_trials` does:
+each task's own attempts n and solved c, k from the fewest attempts any selected task has (a
+task with none holds k >= 2 back), plus pass@1 and pass@n. So a one-round row shows pass@1
+only, the mean over tasks of each task's success rate. The table shows no "Next: N/M" marker
+for attempts beyond the complete rounds, and Details shows those attempts with their round
+number only (`next_round_covered_tasks` stays in the API). Incomplete configurations appear
+unranked. This applies to every execution lane.
 
 Saved comparisons and the legacy overall leaderboard expose `usage` for exactly the
-balanced, deduplicated scored attempts. In-progress samples and excluded evidence add
+balanced, deduplicated scored attempts (an unfinished row, its first attempts so far, as one
+round's worth). Attempts beyond the complete rounds and excluded evidence add
 no tokens or cost. Input, output and cached-input subtotals preserve unknown values;
 total tokens sums input and output, with cached input already included in input.
 Retained usage includes underlying agent retries, using the existing recorded and
@@ -1241,9 +1259,16 @@ estimated costs and pricing basis. A predecessor job (agent retry source or repl
 slot execution) that left no trial and never started, or failed at the agent stage with a
 reason the retry registry classes as `capacity_unavailable` (never placed, such as
 `placement_no_capacity`; a grader-stage one already ran its agent), ran no agent, so it adds no usage; any other started job without a trial keeps its attempt
-partial on every lane (2026-10-25).
+partial on every lane (2026-10-25). A predecessor whose trial records no agent start (no
+`agent_execution.started_at` on the trial or a step), no tokens, no cost and no observed
+trajectory failed before its agent ran (environment or image) and adds no receipt either
+(`agent_receipts.agent_spent_sql`, 2026-11-02); the root's own receipt always stays. The score
+worker's start re-projects, once, each family whose stored usage still lists such a receipt
+(`score_projection.queue_unstarted_receipts`).
 Each category reports complete-attempt coverage;
-cost also reports attempts with any known subtotal. Partial estimates remain labeled.
+cost also reports attempts with any known subtotal. The table and Details print tokens, times
+and costs with no "partial" suffix (an estimate stays labeled `estimated`); each usage cell's
+hover title keeps the coverage counts and pricing basis.
 The API sums each scored attempt's measured trial completion duration, including
 parallel attempts independently, and computes average agent and trial durations
 from observed original-execution timestamps, retaining separate coverage counts.
@@ -1251,11 +1276,12 @@ Agent time uses its parent phase or every multistep agent phase; a missing or in
 step leaves that attempt unknown. Regrades use the original trial's timestamps.
 Trial completion includes setup and grading; both durations exclude queue time and
 earlier retries. `usage.per_round` divides each sample total (tokens, cost, completion
-time) by `usage.rounds`, the row's complete rounds, so a three-round row reads like a
-one-round row; the table shows these per-round means, Details also shows the sample
+time) by `usage.rounds`, the row's complete rounds (an unfinished row's by 1, its figures so
+far), so a three-round row reads like a one-round row; the table shows these per-round means, Details also shows the sample
 totals, and evidence shows each attempt's duration and Details its average. An attempt
-outside a complete round still shows its stored duration in evidence but adds to no total,
-in a ranked row and in Standard's `In progress · unranked` rows alike (`order_page` times both).
+beyond a row's complete rounds (in an unfinished row, beyond each task's first attempt) still
+shows its stored duration in evidence but adds to no total, in a ranked row and in Standard's
+`In progress · unranked` rows alike (`order_page` times both).
 A row with no complete round shows `—` for per-round tokens, completion time and cost, on
 every lane, in place of `Not recorded`, which stays for usage a completed round did not record.
 Its title names how many selected tasks have no counted attempt (`task_count - covered_tasks`):

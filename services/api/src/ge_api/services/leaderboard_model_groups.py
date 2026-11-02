@@ -664,7 +664,7 @@ async def model_group_page(
         round_group=None if context.owner.benchmark else context.owner.owner_id,
     )
     ranked = rank_rows(aggregated)
-    incomplete = [row for row in aggregated if row.mean_score is None]
+    incomplete = [row for row in aggregated if not row.completed_rounds]
     page = await order_page(
         session,
         ranked + incomplete,

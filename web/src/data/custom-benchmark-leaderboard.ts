@@ -13,6 +13,7 @@ export const rowSchema = z.object({
   task_count: z.number(),
   next_round_covered_tasks: z.number(),
   pass_at_k: z.record(z.string(), z.number()),
+  unfinished: z.boolean().default(false),
   usage: leaderboardUsageSchema.nullable().default(null),
   original_configurations: z.array(z.record(z.string(), z.unknown())).default([]),
   evidence: z.array(z.object({

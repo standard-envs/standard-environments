@@ -14,13 +14,14 @@ function settings(existing: boolean) {
     task_versions: [1], harness_versions: {}, models: [] };
 }
 
-afterEach(/** Release mounted queries and restore request and navigation fixtures. */ () => { cleanup(); vi.unstubAllGlobals(); window.history.replaceState(null, "", "/"); });
+afterEach(/** Release mounted queries and restore request and navigation fixtures. */ () => { cleanup(); vi.unstubAllGlobals(); localStorage.clear(); window.history.replaceState(null, "", "/"); });
 
 it.each([
   ["custom", "custom", true], ["dataset", "custom", true], ["dataset", "public", true],
   ["custom", "custom", false], ["dataset", "custom", false], ["dataset", "public", false],
 ] as const)("preserves %s/%s empty membership until explicit repair, existing=%s", /** Repair persisted empty membership explicitly while retaining first-save defaults for unsaved settings. */ async (ownerKind, audience, existing) => {
-  window.history.replaceState(null, "", `/?leaderboard_grouping=models&leaderboard_models_audience=${audience}`);
+  localStorage.setItem(`ge.leaderboard-grouping:owner:${ownerKind}:${ID}`, "models");
+  window.history.replaceState(null, "", `/?leaderboard_models_audience=${audience}`);
   let live = settings(existing);
   const writes: Array<{ version: string; task_ids: string[]; groups: unknown[] }> = [];
   const fetch = vi.fn(/** Return production-shaped settings and retain each explicit membership write. */ async (url: string, init?: RequestInit) => {

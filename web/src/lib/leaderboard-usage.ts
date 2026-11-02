@@ -24,34 +24,34 @@ export const leaderboardUsageSchema = z.object({
 });
 export type LeaderboardUsage = z.infer<typeof leaderboardUsageSchema>;
 
-/** Label a known subtotal without presenting missing attempts as zero usage. */
-export function leaderboardTokenLabel(value: number | null | undefined, covered: number, expected: number): string {
-  return value == null ? "Not recorded" : `${Math.round(value).toLocaleString("en-US")}${covered < expected ? " · partial" : ""}`;
+/** Label a known subtotal without presenting missing attempts as zero usage; coverage is in the title. */
+export function leaderboardTokenLabel(value: number | null | undefined): string {
+  return value == null ? "Not recorded" : Math.round(value).toLocaleString("en-US");
 }
 
-/** Preserve recorded, estimated and partial provenance; defaults to the per-round cost. */
+/** Preserve recorded and estimated provenance; defaults to the per-round cost. */
 export function leaderboardCostLabel(usage?: LeaderboardUsage | null, cost = usage?.per_round?.cost_usd): string {
   if (!usage || cost == null) return "Not recorded";
-  const partial = usage.cost_complete_attempts < usage.scored_attempts;
-  return `$${cost.toFixed(cost >= 0.01 ? 2 : 4)}${usage.cost_is_estimated ? " estimated" : ""}${partial ? " · partial" : ""}`;
+  return `$${cost.toFixed(cost >= 0.01 ? 2 : 4)}${usage.cost_is_estimated ? " estimated" : ""}`;
 }
 
-/** Average only observed execution windows and show incomplete attempt coverage. */
-export function leaderboardDurationLabel(seconds: number | null | undefined, covered: number, expected: number): string {
-  return seconds == null ? "Not recorded" : `${formatDuration(seconds * 1000)}${covered < expected ? " · partial" : ""}`;
+/** Format an average of observed execution windows; coverage is in the title. */
+export function leaderboardDurationLabel(seconds: number | null | undefined): string {
+  return seconds == null ? "Not recorded" : formatDuration(seconds * 1000);
 }
 
-/** Label the per-round tokens, completion time and cost cells; a row with no complete round has no mean, so its title counts the uncovered tasks. */
+/** Label the per-round tokens, completion time and cost cells; a row with no complete round shows its figures so far, or dashes when it has none. */
 export function leaderboardRoundUsageCells(
   row: { completed_rounds: number; covered_tasks: number; task_count: number },
   usage?: LeaderboardUsage | null,
 ) {
   const missing = row.task_count - row.covered_tasks;
-  if (!row.completed_rounds) return { title: `No complete round: ${missing} of ${row.task_count} ${row.task_count === 1 ? "task" : "tasks"} ${missing === 1 ? "has" : "have"} no counted attempt. Tokens, completion time and cost are means per complete round.`, tokens: "—", duration: "—", cost: "—" };
+  if (!row.completed_rounds && !usage?.per_round) return { title: `No complete round: ${missing} of ${row.task_count} ${row.task_count === 1 ? "task" : "tasks"} ${missing === 1 ? "has" : "have"} no counted attempt. Tokens, completion time and cost are means per complete round.`, tokens: "—", duration: "—", cost: "—" };
+  const sofar = row.completed_rounds ? "" : `Figures so far over ${usage?.scored_attempts} scored attempts at ${row.covered_tasks} of ${row.task_count} tasks; no complete round yet. `;
   return {
-    title: leaderboardUsageTitle(usage),
-    tokens: usage ? leaderboardTokenLabel(usage.per_round?.total_tokens, usage.total_tokens_covered_attempts, usage.scored_attempts) : "Not recorded",
-    duration: usage ? leaderboardDurationLabel(usage.per_round?.completion_seconds, usage.completion_duration_covered_attempts, usage.scored_attempts) : "Not recorded",
+    title: `${sofar}${leaderboardUsageTitle(usage)}`,
+    tokens: usage ? leaderboardTokenLabel(usage.per_round?.total_tokens) : "Not recorded",
+    duration: usage ? leaderboardDurationLabel(usage.per_round?.completion_seconds) : "Not recorded",
     cost: leaderboardCostLabel(usage),
   };
 }
@@ -60,7 +60,7 @@ export function leaderboardRoundUsageCells(
 export function leaderboardUsageTitle(usage?: LeaderboardUsage | null): string {
   if (!usage) return "Usage not recorded";
   return [
-    `Tokens, completion time and cost are means per complete round over ${usage.rounds} ${usage.rounds === 1 ? "round" : "rounds"} (${usage.scored_attempts} scored attempts, including underlying agent retries).`,
+    usage.rounds ? `Tokens, completion time and cost are means per complete round over ${usage.rounds} ${usage.rounds === 1 ? "round" : "rounds"} (${usage.scored_attempts} scored attempts, including underlying agent retries).` : "",
     `Input: ${usage.input_covered_attempts}/${usage.scored_attempts} complete attempts; output: ${usage.output_covered_attempts}/${usage.scored_attempts}; cached input: ${usage.cached_input_covered_attempts}/${usage.scored_attempts}.`,
     "Total tokens = input + output. Cached input is included in input.",
     `Cost: ${usage.cost_covered_attempts}/${usage.scored_attempts} attempts with known cost; ${usage.cost_complete_attempts}/${usage.scored_attempts} complete.`,

@@ -39,14 +39,15 @@ function page(trialId = ID, score = 0.42) {
     total: 1, limit: 50, offset: 0, revision: "sha256:tasks", revisions: [], incomplete: [], unresolved_group_ids: [] };
 }
 
-afterEach(/** Release mounted owner subscriptions and fixture globals. */ () => { cleanup(); vi.unstubAllGlobals(); replica.listener = undefined; window.history.replaceState(null, "", "/"); });
+afterEach(/** Release mounted owner subscriptions and fixture globals. */ () => { cleanup(); vi.unstubAllGlobals(); localStorage.clear(); replica.listener = undefined; window.history.replaceState(null, "", "/"); });
 
 it.each([
   ["custom", "custom", false, true], ["custom", "custom", true, true], ["custom", "custom", true, false],
   ["dataset", "custom", false, true], ["dataset", "custom", true, true], ["dataset", "custom", true, false],
   ["dataset", "public", false, true], ["dataset", "public", true, true], ["dataset", "public", true, false],
 ] as const)("refreshes %s/%s preview evidence with unchanged tasks and settings, pending=%s, changed saved evidence=%s", /** Discard private preview evidence after metadata refresh while preserving the editable draft. */ async (ownerKind, audience, pendingPreview, changedSavedEvidence) => {
-  window.history.replaceState(null, "", `/?leaderboard_grouping=models&leaderboard_models_audience=${audience}`);
+  localStorage.setItem(`ge.leaderboard-grouping:owner:${ownerKind}:${ID}`, "models");
+  window.history.replaceState(null, "", `/?leaderboard_models_audience=${audience}`);
   let revoked = false; let previewCalls = 0; let pageReads = 0; let release!: (value: object) => void;
   const pending = new Promise<object>(/** Hold the response authorized before evidence was revoked. */ (resolve) => { release = resolve; });
   const fetch = vi.fn(/** Serve unchanged settings and independently refreshed trial evidence. */ async (url: string, init?: RequestInit) => {

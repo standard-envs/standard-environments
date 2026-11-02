@@ -1,0 +1,13 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/board-partial-rounds"
+  at: "2026-11-02T16:33:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because its source okf/architectures/analyze-board.md changed (the start-up pass now also marks pages missing a row field and queues unstarted-receipt families). Searched campaigns.md for start-up, stored page, page_row, unfinished, pass@k and leaderboard row: no passage describes those; the rest of the note was not re-read."
+  details: "No change: campaigns.md describes no start-up repair or leaderboard row field."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/board-partial-rounds"
+  at: "2026-11-02T16:56:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze-board.md changed (project_queued now also runs queue_unstarted_receipts and mark_pages_missing_row_fields). Searched campaigns.md for project_queued, mark_pages, stored page, unfinished, pass@k, usage_receipt, queue_unstarted and row field: no matches, so it states nothing this change touches. Did not read the note in full."

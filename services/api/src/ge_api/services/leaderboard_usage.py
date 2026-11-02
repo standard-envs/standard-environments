@@ -245,10 +245,11 @@ def aggregate_usage(
         if completion_durations
         else None
     )
-    if rounds:
+    # With no complete round yet, a row's attempts so far count as its one round.
+    if rows:
         result.per_round = LeaderboardRoundUsage(
             **{
-                field: value / rounds if value is not None else None
+                field: value / (rounds or 1) if value is not None else None
                 for field, value in (
                     ("input_tokens", result.input_tokens),
                     ("output_tokens", result.output_tokens),

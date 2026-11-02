@@ -12,6 +12,7 @@ import { CustomBenchmarkLeaderboard } from "./custom-benchmark-leaderboard";
 const ID = "11111111-0000-4000-8000-0000000000aa";
 const CURRENT = `sha256:${"a".repeat(64)}`;
 const OLD = `sha256:${"b".repeat(64)}`;
+const EXTRA = "11111111-0000-4000-8000-0000000000ab";
 
 /** A ranked configuration with two complete rounds and retained fractional evidence. */
 function row(overrides: Record<string, unknown> = {}) {
@@ -53,14 +54,18 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); localS
 
 // Test titles document these callbacks, matching surrounding tests; repeated prose adds no contract.
 it("shows fractional mean, separate pass@k, settings and contributing evidence", async () => {
-  mount();
+  const extra = { task_id: ID, task_name: "ge-d02", trial_id: EXTRA, job_id: EXTRA, group_id: ID, round_number: 3, score: 0, included: false };
+  mount(() => page({ items: [row({ evidence: [...row().evidence, extra] })] }));
   expect(await screen.findAllByText("0.1400")).toHaveLength(2);
   expect(screen.getByText("pass@2")).toBeInTheDocument();
   expect(screen.getByText("10.00%")).toBeInTheDocument();
-  expect(screen.getByText("Next: 1/10")).toBeInTheDocument();
+  // A later attempt feeds pass@k; it is no round in progress.
+  expect(screen.queryByText(/Next:/)).not.toBeInTheDocument();
   fireEvent.click(screen.getByText("Details", { selector: "summary" }));
-  expect(screen.getByRole("link", { name: "Trial" })).toHaveAttribute("href", `/trials/${ID}`);
-  expect(screen.getByRole("link", { name: "Run" })).toHaveAttribute("href", `/benchmarks/custom/${ID}?view=runs&group=${ID}`);
+  expect(screen.getByRole("cell", { name: "3" })).toBeInTheDocument();
+  expect(screen.queryByText(/in progress/)).not.toBeInTheDocument();
+  expect(screen.getAllByRole("link", { name: "Trial" })[0]).toHaveAttribute("href", `/trials/${ID}`);
+  expect(screen.getAllByRole("link", { name: "Run" })[0]).toHaveAttribute("href", `/benchmarks/custom/${ID}?view=runs&group=${ID}`);
 });
 
 it("keeps a configuration's task grades in a four-row scroll region", async () => {
@@ -77,6 +82,19 @@ it("shows unranked coverage and excluded historical runs", async () => {
   expect(screen.getByText(/9\/10 tasks/)).toBeInTheDocument();
   expect(screen.getByText(/historical runs have no verifiable/)).toBeInTheDocument();
   expect(screen.queryByText("pass@2")).not.toBeInTheDocument();
+});
+
+it("shows an unfinished configuration's mean and usage so far in the lighter font", async () => {
+  const usage = { scored_attempts: 9, rounds: 0, retained_metrics: null,
+    per_round: { input_tokens: 300, output_tokens: 50, cached_input_tokens: 100, total_tokens: 350, cost_usd: 0.4, completion_seconds: 30 },
+    input_tokens: 300, input_covered_attempts: 9, output_tokens: 50, output_covered_attempts: 9, cached_input_tokens: 100, cached_input_covered_attempts: 9,
+    total_tokens: 350, total_tokens_covered_attempts: 9, cost_usd: 0.4, cost_covered_attempts: 9, cost_complete_attempts: 8, cost_is_estimated: false,
+    average_agent_seconds: null, agent_duration_covered_attempts: 0, total_completion_seconds: 30, average_completion_seconds: 3.3, completion_duration_covered_attempts: 9 };
+  mount(() => page({ items: [], total: 0, incomplete: [row({ mean_score: 0.684, rank: null, completed_rounds: 0, covered_tasks: 9, pass_at_k: {}, unfinished: true, usage })] }));
+  const line = (await screen.findByText(/9\/10 tasks/)).closest("p")!;
+  expect(line).toHaveClass("text-muted");
+  expect(line).toHaveTextContent("mean 0.6840 · 350 tokens · 30.0s · $0.40");
+  expect(line).not.toHaveTextContent(/partial/);
 });
 
 it.each([
@@ -635,7 +653,7 @@ it.each([null, SECOND])("loads scores after group metadata fails (%s)", async (g
 });
 
 
-it("shows per-round means, partial costs, independent timing coverage and cache inclusion", async () => {
+it("shows per-round means, estimated costs with no partial label, independent timing coverage and cache inclusion", async () => {
   mount(() => page({ items: [row({ completed_rounds: 2, usage: {
     scored_attempts: 20, rounds: 2, retained_metrics: null,
     per_round: { input_tokens: 100, output_tokens: 10, cached_input_tokens: 80, total_tokens: 110, cost_usd: 0.25, completion_seconds: 1200 },
@@ -650,11 +668,12 @@ it("shows per-round means, partial costs, independent timing coverage and cache 
   expect(await screen.findByRole("columnheader", { name: "Tokens / round" })).toBeInTheDocument();
   expect(screen.getByRole("cell", { name: "110" })).toBeInTheDocument();
   expect(screen.queryByRole("cell", { name: "220" })).not.toBeInTheDocument();
-  expect(screen.getByText("$0.25 estimated · partial")).toBeInTheDocument();
+  expect(screen.getByText("$0.25 estimated")).toBeInTheDocument();
+  expect(screen.queryByText(/· partial/)).not.toBeInTheDocument();
   expect(screen.getByText("20:00")).toBeInTheDocument();
   fireEvent.click(screen.getByText("Details", { selector: "summary" }));
   expect(screen.getByText(/cached input 80 \(included in input\)/)).toBeInTheDocument();
-  expect(screen.getByText(/Across all 20 scored attempts, including underlying agent retries: 220 tokens · \$0.50 estimated · partial/)).toBeInTheDocument();
+  expect(screen.getByText(/Across all 20 scored attempts, including underlying agent retries: 220 tokens · \$0.50 estimated\. Total tokens/)).toBeInTheDocument();
   expect(screen.getByText(/Average trial completion: 2:00/)).toBeInTheDocument();
   expect(screen.getAllByTitle(/Cost: 19\/20 attempts with known cost; 18\/20 complete/).length).toBeGreaterThan(0);
 });

@@ -1159,18 +1159,19 @@ def _untimed(table: str, key: str, page: str) -> str:
     )
 
 
-async def mark_untimed_pages(sessions: async_sessionmaker[AsyncSession]) -> int:
-    """Mark each board, and dirty each model-group page, whose stored page lacks a time
-    its run's usage gives; the score worker's start runs it. Returns how many."""
-    # Review (#1362, a migration's marks taken by the older release mid-deploy): only
-    # the new code's start-up pass runs this, and a rebuilt page no longer matches, so
-    # each such page is marked once (8 boards, 1 model page, 37-75 ms, 2026-11-01).
+async def _mark_stored_pages(
+    sessions: async_sessionmaker[AsyncSession],
+    query: Callable[[str, str, str], str],
+    repair: str,
+) -> int:
+    """Mark each board, and dirty each model-group page, whose stored page *query*
+    finds, in one commit; a failure is logged as *repair*. Returns how many."""
     try:
         async with sessions() as session, session.begin():
             boards = set(
                 (
                     await session.execute(
-                        sa.text(_untimed("analyze_group_stats", "board_id", "page"))
+                        sa.text(query("analyze_group_stats", "board_id", "page"))
                     )
                 )
                 .scalars()
@@ -1191,9 +1192,7 @@ async def mark_untimed_pages(sessions: async_sessionmaker[AsyncSession]) -> int:
                 (
                     await session.execute(
                         sa.text(
-                            _untimed(
-                                "leaderboard_model_settings", "id", "aggregate_page"
-                            )
+                            query("leaderboard_model_settings", "id", "aggregate_page")
                         )
                     )
                 )
@@ -1207,10 +1206,45 @@ async def mark_untimed_pages(sessions: async_sessionmaker[AsyncSession]) -> int:
             )
     except Exception as exc:
         logger.warning(
-            "untimed page repair failed type=%s error=%s", type(exc).__name__, exc
+            "%s page repair failed type=%s error=%s", repair, type(exc).__name__, exc
         )
         return 0
     return len(boards) + len(models)
+
+
+async def mark_untimed_pages(sessions: async_sessionmaker[AsyncSession]) -> int:
+    """Mark each board, and dirty each model-group page, whose stored page lacks a time
+    its run's usage gives; the score worker's start runs it. Returns how many."""
+    # Review (#1362, a migration's marks taken by the older release mid-deploy): only
+    # the new code's start-up pass runs this, and a rebuilt page no longer matches, so
+    # each such page is marked once (8 boards, 1 model page, 37-75 ms, 2026-11-01).
+    return await _mark_stored_pages(sessions, _untimed, "untimed")
+
+
+#: The fields the current build writes into every stored leaderboard row; a page stored
+#: without one predates it, and `mark_pages_missing_row_fields` has it rebuilt once.
+PAGE_ROW_FIELDS = ("unfinished",)
+
+
+def _missing_row_fields(table: str, key: str, page: str) -> str:
+    """Rows of *table* whose *page* holds a leaderboard row without a field
+    `PAGE_ROW_FIELDS` names."""
+    absent = " || ".join(f"!(exists(@.{field}))" for field in PAGE_ROW_FIELDS)
+    found = " OR ".join(
+        f"jsonb_path_exists(s.{page}, '{path}[*] ? ({absent})')"
+        for path in ("$.items", "$.incomplete")
+    )
+    return f"SELECT s.{key} AS id FROM {table} s WHERE {found}"
+
+
+async def mark_pages_missing_row_fields(
+    sessions: async_sessionmaker[AsyncSession],
+) -> int:
+    """Mark each board, and dirty each model-group page, whose stored rows lack a field
+    `PAGE_ROW_FIELDS` names; the score worker's start runs it. Returns how many."""
+    # Read-only on production (2026-11-02): 14 boards of 8 benchmarks and 1 model page,
+    # 0.06 s; a rebuilt page has every field, so each is marked once.
+    return await _mark_stored_pages(sessions, _missing_row_fields, "row field")
 
 
 #: The sections the current build writes into every board document; a built board stored

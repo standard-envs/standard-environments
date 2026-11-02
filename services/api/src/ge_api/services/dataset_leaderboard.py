@@ -1169,6 +1169,7 @@ async def dataset_leaderboard(
             nearest.c.covered_tasks.label("progress_covered_tasks"),
             nearest.c.older_version_task_count.label("progress_older_version_tasks"),
             nearest.c.completed_at.label("progress_completed_at"),
+            nearest.c.score.label("progress_score"),
             progress_contributors.c.contributors.label("progress_contributors"),
             missing_tasks.label("progress_missing_tasks"),
             (incomplete_round_total if section != "completed" else sa.literal(0)).label(
@@ -1250,6 +1251,7 @@ async def dataset_leaderboard(
             older_version_task_count=candidate["progress_older_version_tasks"],
             task_count=task_count,
             latest_completed_at=candidate["progress_completed_at"],
+            score_so_far=float(candidate["progress_score"]),
             missing_task_total=task_count - candidate["progress_covered_tasks"],
             missing_task_limit=missing_limit,
             missing_task_offset=missing_offset,

@@ -14,8 +14,9 @@ from test_custom_benchmark_rounds_api import (
 )
 from test_leaderboard_groups import _preview, _settings
 
-from ge_api.db.tables import JobSubmission, RunGroupAttemptExecution
+from ge_api.db.tables import JobSubmission, RunGroupAttemptExecution, Trial
 from ge_api.services.leaderboard_usage import agent_seconds, aggregate_usage
+from ge_core.harbor.attempt_outcome import AGENT_ENVIRONMENT_ERROR, ATTEMPT_FAILURE_KEY
 from ge_core.harbor.trajectory_metrics import (
     RETAINED_METRICS_KEY,
     summarize_trajectories,
@@ -298,6 +299,76 @@ async def test_a_launch_that_never_started_leaves_its_replacement_usage_complete
     assert usage["total_tokens"] == 220
     assert usage["cost_usd"] == 2
     covered = 0 if launch_state in ("started", "grader unplaced") else 1
+    assert usage["total_tokens_covered_attempts"] == covered
+    assert usage["cost_complete_attempts"] == covered
+
+
+def _failed_execution_payload(agent_execution):
+    """A failed execution's payload as the result writer stores it, its agent window
+    null when the environment failed first (production rows read 2026-11-02)."""
+    return {
+        "_ge_evidence_authority": "batch_attested",
+        "agent_setup": _window(5),
+        "agent_execution": agent_execution,
+        "environment_setup": None,
+        "step_results": None,
+        ATTEMPT_FAILURE_KEY: {
+            "phase": "agent",
+            "code": AGENT_ENVIRONMENT_ERROR,
+            "message": "RuntimeError: container exited before the agent started",
+            "retryable": True,
+        },
+        RETAINED_METRICS_KEY: {
+            "model_names": [],
+            "trajectories": [
+                {"name": "sha256-e77350107ec3a286762bd997d__5RmPAHK", "metrics": {}}
+            ],
+            "known_cost_usd": None,
+            "estimated_cost_usd": None,
+            "total_trajectories": 1,
+            "observed_trajectories": 0,
+            "estimated_trajectories": 0,
+            "known_prompt_tokens": None,
+            "known_completion_tokens": None,
+            "known_cached_tokens": None,
+            "prompt_tokens_covered_trajectories": 0,
+            "completion_tokens_covered_trajectories": 0,
+            "cached_tokens_covered_trajectories": 0,
+            "cost_usd_covered_trajectories": 0,
+        },
+    }
+
+
+@pytest.mark.parametrize("agent_started", [False, True])
+async def test_a_predecessor_whose_agent_never_started_leaves_usage_complete(
+    client, session, users, agent_started
+):
+    """A failed execution whose trial records no agent start spent no tokens, so its
+    replacement's usage stays complete; one whose agent started stays unknown."""
+    benchmark, tasks = await _benchmark(session, 1)
+    group = await _launch(session, benchmark, tasks, tasks)
+    await _replaced_slot(
+        session,
+        group,
+        tasks[0],
+        errored=True,
+        reward=0.5,
+        tokens=(200, 160, 20),
+        cost=2,
+    )
+    predecessor = await session.scalar(
+        sa.select(Trial)
+        .join(RunGroupAttemptExecution, RunGroupAttemptExecution.job_id == Trial.job_id)
+        .where(RunGroupAttemptExecution.attempt_number == 0)
+    )
+    predecessor.harbor_payload = _failed_execution_payload(
+        _window(40) if agent_started else None
+    )
+    await session.flush()
+    usage = (await _read(client, benchmark)).json()["items"][0]["usage"]
+    assert usage["scored_attempts"] == 1
+    assert usage["total_tokens"] == 220 and usage["cost_usd"] == 2
+    covered = 0 if agent_started else 1
     assert usage["total_tokens_covered_attempts"] == covered
     assert usage["cost_complete_attempts"] == covered
 

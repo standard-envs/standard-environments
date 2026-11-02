@@ -4079,6 +4079,10 @@ class BenchmarkLeaderboardRow(BaseModel):
     covered_tasks: int
     next_round_covered_tasks: int
     pass_at_k: dict[str, float]
+    unfinished: bool = Field(
+        default=False,
+        description="No complete round yet: its mean, pass@1 and usage are so far.",
+    )
     evidence: list[BenchmarkLeaderboardEvidence]
     original_configurations: list[dict[str, Any]] = Field(default_factory=list)
     usage: BenchmarkLeaderboardUsage = Field(default_factory=BenchmarkLeaderboardUsage)
@@ -4161,6 +4165,9 @@ class DatasetLeaderboardProgressRead(BaseModel):
     )
     task_count: int = Field(ge=1)
     latest_completed_at: datetime
+    score_so_far: float | None = Field(
+        default=None, description="Mean reward over the tasks covered so far."
+    )
     missing_task_total: int = Field(ge=1)
     missing_task_limit: int = Field(ge=1)
     missing_task_offset: int = Field(ge=0)

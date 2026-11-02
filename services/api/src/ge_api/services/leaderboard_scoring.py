@@ -28,32 +28,31 @@ class BenchmarkRevisionNotFound(LookupError):
 def binary_pass_at_k(
     samples: list[list[bool]], *, include_pass_at_1: bool = False
 ) -> dict[str, float]:
-    """Adapt balanced binary outcomes to the pinned Harbor pass@k implementation.
-
-    Harbor's k ladder skips counts such as 3, so pass@n for n rounds is added."""
-    rounds = min(map(len, samples), default=0)
+    """Harbor's pass@k over each task's outcomes, as `_compute_pass_at_k_for_trials`; an
+    untried task only holds k >= 2 back, and pass@n for the fewest attempts is added."""
+    fewest = min(map(len, samples), default=0)
+    tried = [task for task in samples if task]
     ks = sorted(
-        {*([1] if include_pass_at_1 and rounds else []), *_eligible_k_values(rounds)}
-        | ({rounds} if rounds >= 2 else set())
+        {*([1] if include_pass_at_1 and tried else []), *_eligible_k_values(fewest)}
+        | ({fewest} if fewest >= 2 else set())
     )
     return {
-        str(k): fsum(
-            _pass_at_k_for_task(rounds, sum(task[:rounds]), k) for task in samples
-        )
-        / len(samples)
+        str(k): fsum(_pass_at_k_for_task(len(task), sum(task), k) for task in tried)
+        / len(tried)
         for k in ks
     }
 
 
 @dataclass(frozen=True, slots=True)
 class ScoredConfiguration:
-    """One configuration's rounds as SQL counted them, with its kept samples in
-    member-task order and round order, each marked included or not."""
+    """One configuration's rounds as SQL counted them, each task's kept attempts and
+    solved ones, and its kept samples in task and round order, each included or not."""
 
     rounds: int
     covered_tasks: int
     next_round_covered_tasks: int
     mean_score: float | None
+    attempts: dict[str, int]
     successes: dict[str, int]
     judges: list[tuple[Any, int]]
     samples: list[dict[str, Any]]
@@ -120,8 +119,9 @@ async def score_samples(
         .group_by(per_task.c.config_key)
         .cte("leaderboard_next_round")
     )
-    included = indexed.c.sample_round <= per_config.c.rounds
-    full_marks = sa.and_(included, indexed.c.solved.is_(True))
+    # The mean counts complete rounds; with none yet, each covered task's first attempt.
+    included = indexed.c.sample_round <= sa.func.greatest(per_config.c.rounds, 1)
+    full_marks = indexed.c.solved.is_(True)
     # Review finding (unbounded samples, PR 1140) stands as decided: no row, byte or
     # response cap without a recorded incident (PR body "Rules this sets for users").
     # Every sample feeds pass@k and evidence; each read holds a per-principal admission
@@ -151,15 +151,10 @@ async def score_samples(
             )
         )
     ).all()
-    # The judges of the included samples, or of every sample when no round completed.
-    judged = sa.union_all(
-        sa.select(indexed.c.config_key, indexed.c.judge)
-        .join(per_config, per_config.c.config_key == indexed.c.config_key)
-        .where(per_config.c.rounds > 0, included),
-        sa.select(ranked.c.config_key, ranked.c.judge)
-        .join(per_config, per_config.c.config_key == ranked.c.config_key)
-        .where(per_config.c.rounds == 0),
-    ).subquery("leaderboard_judged")
+    # Every kept sample feeds pass@k, so the row discloses each one's judge.
+    judged = sa.select(indexed.c.config_key, indexed.c.judge).subquery(
+        "leaderboard_judged"
+    )
     # Review finding (PR 1140, a projection between the two reads raises KeyError) is
     # invalid: `judges` is a defaultdict, so a dropped key reads as no judges, and the
     # status read first already marks that read "updating" until the next poll.
@@ -180,10 +175,12 @@ async def score_samples(
                 covered_tasks=int(data["covered_tasks"]),
                 next_round_covered_tasks=int(data["next_round_covered_tasks"]),
                 mean_score=data["mean_score"],
+                attempts={},
                 successes={},
                 judges=judges[key],
                 samples=[],
             )
+        scored[key].attempts[data["task_key"]] = int(data["task_samples"])
         scored[key].successes[data["task_key"]] = int(data["task_successes"])
         scored[key].samples.append(data)
     return scored
@@ -197,8 +194,9 @@ def leaderboard_row(
     include_pass_at_1: bool = False,
     round_group: UUID | None = None,
 ) -> BenchmarkLeaderboardRow:
-    """Present SQL-counted rounds as one row; Harbor's estimator supplies pass@k. An
-    attempt's round group is its round pool's run, or `round_group` for a shared one."""
+    """Present SQL-counted rounds as one row; Harbor's estimator supplies pass@k over
+    every attempt at each covered task. An attempt's round group is its round pool's
+    run, or `round_group` for a shared one."""
     counts: Counter[str] = Counter()
     documents: dict[str, Any] = {}
     for judge, count in scored.judges:
@@ -224,11 +222,13 @@ def leaderboard_row(
         pass_at_k=binary_pass_at_k(
             [
                 [True] * scored.successes.get(task, 0)
-                + [False] * (rounds - scored.successes.get(task, 0))
+                + [False]
+                * (scored.attempts.get(task, 0) - scored.successes.get(task, 0))
                 for task in task_keys
             ],
             include_pass_at_1=include_pass_at_1,
         ),
+        unfinished=not rounds,
         evidence=[
             BenchmarkLeaderboardEvidence(
                 task_id=row["executed_task_id"],
@@ -267,17 +267,18 @@ def sample_roots(scored: dict[str, ScoredConfiguration]) -> dict[UUID, UUID]:
 def incomplete_rows(
     rows: Iterable[BenchmarkLeaderboardRow],
 ) -> list[BenchmarkLeaderboardRow]:
-    """The rows `rank_rows` leaves out (no mean score), most covered tasks first."""
+    """The rows `rank_rows` leaves out (no complete round), most covered tasks first."""
     return sorted(
-        (row for row in rows if row.mean_score is None),
+        (row for row in rows if not row.completed_rounds),
         key=lambda row: (-row.covered_tasks, row.configuration_id),
     )
 
 
 def rank_rows(rows: list[BenchmarkLeaderboardRow]) -> list[BenchmarkLeaderboardRow]:
-    """Rank fractional means with shared precision and competition ties."""
+    """Rank the fractional means of rows with a complete round, with shared precision
+    and competition ties; an unfinished row's mean so far takes no rank."""
     ranked = sorted(
-        (row for row in rows if row.mean_score is not None),
+        (row for row in rows if row.completed_rounds),
         key=lambda row: (
             -round(row.mean_score if row.mean_score is not None else 0.0, 12),
             row.configuration_id,

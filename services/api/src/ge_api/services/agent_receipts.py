@@ -4,6 +4,7 @@ import functools
 from typing import Any
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import JSONPATH
 
 from ge_api.db.tables import (
     JobSubmission,
@@ -21,6 +22,31 @@ UNPLACED_REASONS = sorted(
     for reason, row in RETRY_POLICY_REGISTRY.items()
     if row.kind is SystemErrorKind.CAPACITY_UNAVAILABLE
 )
+
+
+#: An agent that started, on the trial or a step, or left an observed trajectory.
+_AGENT_RAN = (
+    "$ ? (@.agent_execution.started_at != null"
+    " || @.step_results[*].agent_execution.started_at != null"
+    f" || @.{RETAINED_METRICS_KEY}.observed_trajectories > 0)"
+)
+
+
+def agent_spent_sql(trial: Any) -> sa.ColumnElement[bool]:
+    """Whether `trial` may have spent on its agent: an agent start, tokens, cost or a
+    trajectory. No production trial without an agent window had tokens (0 of 129)."""
+    return sa.or_(
+        sa.func.jsonb_path_exists(trial.harbor_payload, sa.cast(_AGENT_RAN, JSONPATH)),
+        *(
+            column.is_not(None)
+            for column in (
+                trial.n_input_tokens,
+                trial.n_output_tokens,
+                trial.n_cache_tokens,
+                trial.cost_usd,
+            )
+        ),
+    )
 
 
 def _parent_job(job: Any) -> sa.ColumnElement[Any]:
@@ -197,6 +223,14 @@ def agent_receipt_lineage(root_jobs: Any) -> tuple[Any, Any]:
                     ),
                 ),
             ),
+        )
+        # An earlier execution whose trial never started its agent adds no receipt.
+        .where(
+            sa.or_(
+                receipt.trial_id.is_(None),
+                receipt.trial_id == receipt_root.trial_id,
+                agent_spent_sql(receipt),
+            )
         )
         .cte("task_agent_receipts")
     )
