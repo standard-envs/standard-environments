@@ -84,7 +84,7 @@ it("shows unranked coverage and excluded historical runs", async () => {
   expect(screen.queryByText("pass@2")).not.toBeInTheDocument();
 });
 
-it("shows an unfinished configuration's mean and usage so far in the lighter font", async () => {
+it("shows an unfinished configuration's mean and usage so far in the lighter font", /** A row with no complete round shows its mean and covered usage, both muted. */ async () => {
   const usage = { scored_attempts: 9, rounds: 0, retained_metrics: null,
     per_round: { input_tokens: 300, output_tokens: 50, cached_input_tokens: 100, total_tokens: 350, cost_usd: 0.4, completion_seconds: 30 },
     input_tokens: 300, input_covered_attempts: 9, output_tokens: 50, output_covered_attempts: 9, cached_input_tokens: 100, cached_input_covered_attempts: 9,
@@ -100,7 +100,7 @@ it("shows an unfinished configuration's mean and usage so far in the lighter fon
   expect(spent).not.toHaveTextContent(/partial/);
 });
 
-it("shows an unfinished configuration's pass@1 so far when its row carries one", async () => {
+it("shows an unfinished configuration's pass@1 so far when its row carries one", /** pass@1 joins the mean on the unfinished line when the row has it. */ async () => {
   mount(() => page({ items: [], total: 0, incomplete: [row({ mean_score: 0.5, rank: null, completed_rounds: 0, covered_tasks: 9, pass_at_k: { "1": 1 / 3 }, unfinished: true })] }));
   const line = (await screen.findByText(/9\/10 tasks/)).closest("p")!;
   expect(line).toHaveTextContent("mean 0.5000 · pass@1 33.33%");
