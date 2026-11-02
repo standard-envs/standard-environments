@@ -4,8 +4,19 @@ The public site for `general-environments.ai`: the landing page with its early-a
 form, the About page, the blog and the contact page. It has no application runtime or account signup. Developer
 sign-in links to `https://dev.general-environments.ai/auth/sign-in`. Astro builds it
 from `src/` into `dist/`, which the `ge-coming-soon` Worker serves as static assets;
-the Worker script itself answers `POST /api/contact` and `/api/blog-comments`, and gates
-`/blog/drafts/`.
+the Worker script itself answers `POST /api/contact` and `/api/blog-comments`, gates
+`/blog/drafts/`, and fills the landing page's counts on `/` (see Counts below).
+
+## Counts
+
+The landing's three counts (open benchmarks, tasks you can fork, harnesses) are never in the
+build. `index.astro` ships the strip hidden with empty `data-count` slots; on every request
+for `/` the Worker reads the app's `GET /api/blog/site-counts` and writes the numbers in
+(`worker/counts.ts`). That route returns one database row (`site_counts`) which Postgres
+triggers recount at commit whenever a publication, a membership or a task's `benchmark`
+visibility changes, and which each API start updates with Harbor's harness roster size. When
+the read fails or a count is missing, the page is served as built: no strip, and the Create
+step's sentence has no figure.
 
 ## Preview
 

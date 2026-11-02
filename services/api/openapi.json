@@ -25687,6 +25687,43 @@
         "title": "SharingRequest",
         "type": "object"
       },
+      "SiteCountsOut": {
+        "description": "The landing's three counts; `harnesses` is null until an API start counts it.",
+        "properties": {
+          "benchmarks": {
+            "title": "Benchmarks",
+            "type": "integer"
+          },
+          "harnesses": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Harnesses"
+          },
+          "tasks": {
+            "title": "Tasks",
+            "type": "integer"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "benchmarks",
+          "tasks",
+          "harnesses",
+          "updated_at"
+        ],
+        "title": "SiteCountsOut",
+        "type": "object"
+      },
       "SkillConfigurationRead": {
         "description": "Operator enablement and converter choices without private configuration.",
         "properties": {
@@ -34436,6 +34473,28 @@
           }
         },
         "summary": "Store Version",
+        "tags": [
+          "blog"
+        ]
+      }
+    },
+    "/blog/site-counts": {
+      "get": {
+        "description": "One row read; the database recounts at commit whenever the catalog changes.",
+        "operationId": "getSiteCounts",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SiteCountsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Site Counts",
         "tags": [
           "blog"
         ]
