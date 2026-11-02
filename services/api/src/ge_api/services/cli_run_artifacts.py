@@ -1245,12 +1245,13 @@ def _inventory_dataset(
 
 
 def _scored_result(candidate: _TrialCandidate) -> Mapping[str, Any]:
-    """The candidate as ingestion scores it: an agent timeout with no reward is a 0."""
+    """The candidate as ingestion scores it: a rewardless graded agent error is a 0."""
     evidence = candidate.evidence
     return graded_error_scoring_view(
         cast(Mapping[str, Any], candidate.result),
         agent_record=evidence.agent_record,
         reward_errors=evidence.reward_errors,
+        model_calls=evidence.agent_model_calls,
     )
 
 
