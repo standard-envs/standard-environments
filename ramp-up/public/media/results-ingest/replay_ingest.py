@@ -184,34 +184,34 @@ def classify(trial_dir: Path, trial: dict):
     reward_details = reward_details or None
 
     timeout_zero = ungraded_agent_error(trial, agent_record=None, reward_errors=None)
-    scored_timeout = graded_agent_error(
+    scored_error = graded_agent_error(
         zero_reward_view(trial) if timeout_zero else trial,
         agent_record=None,
         reward_errors=None,
     )
     failure = (
-        (None if scored_timeout else classify_agent_record(None))
+        (None if scored_error else classify_agent_record(None))
         or classify_step_failures(trial, agent_record=None)
         or classify_agent_phase(
             trial,
             final_message=None,
             gateway_requests=None,
             gateway_requests_scope="job",
-            graded_error=scored_timeout,
+            graded_error=scored_error,
             trajectory_model_calls=None,
         )  # untrusted off the Batch lane
         or classify_verifier_phase(trial, stdout)
         or classify_grader_attestation(None, verifier_stdout=stdout)
     )
     score_reason = None
-    if failure is None and not scored_timeout:
+    if failure is None and not scored_error:
         score_reason = classify_score_reason(reward_details)
     return dict(
         stdout=stdout,
         atif_calls=calls,
         reward_details=reward_details,
         timeout_zero=timeout_zero,
-        scored_timeout=scored_timeout,
+        scored_error=scored_error,
         failure=failure,
         score_reason=score_reason,
     )
@@ -315,7 +315,7 @@ def main() -> None:
                 if verdict["score_reason"]:
                     payload[SCORE_REASON_KEY] = verdict["score_reason"]
             exception_type = (trial.get("exception_info") or {}).get("exception_type")
-            if verdict["scored_timeout"] and failure is None:
+            if verdict["scored_error"] and failure is None:
                 exception_type = None  # results.py:1707-1709
             rewards, criteria = shape_rows(trial_id, trial, verdict)
 
@@ -366,7 +366,7 @@ def main() -> None:
                     failure=failure.projection() if failure else None,
                     score_reason=verdict["score_reason"],
                     timeout_zero=verdict["timeout_zero"],
-                    scored_timeout=verdict["scored_timeout"],
+                    scored_error=verdict["scored_error"],
                     exception_type=exception_type,
                     atif_agent_calls=verdict["atif_calls"],
                     rewards=[

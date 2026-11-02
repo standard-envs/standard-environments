@@ -281,10 +281,11 @@ that a split Batch run whose agent exited non-zero after model calls was stored 
 `agent_environment_error` although its grader had scored it (17 attempts in production,
 GameASG sortie among them); a one-machine run was already graded. Harbor grades only an error
 raised while the agent ran (`SingleStepTrial._run_agent`), so a non-zero exit counts only when
-its record shows the agent's execution started and at least one model token
-(`_left_work`): an install that failed in agent setup (31 stored attempts) or a run that
+its record shows the agent's execution started and a model call (`_left_work`): at least one
+model token, or at ingest a batch-attested trajectory's call count when Harbor left the
+counters null. An install that failed in agent setup (31 stored attempts) or a run that
 recorded no usage (122, mostly missing binaries and blocked downloads) stays a failed
-attempt. A multi-step trial keeps
+attempt; the stored-trial rescore reads no trees, so it counts tokens only. A multi-step trial keeps
 the 2026-10-14 rule: only a step's timeout is graded, and a step that exited non-zero fails
 the attempt, although Harbor's own multi-step trial grades after any agent exception.
 Proven zero-model-call attempts and incomplete grader evidence still fail. The agent's error
@@ -351,7 +352,10 @@ before trial rows. The timeout repair also clears a one-machine trial's stored
 `NonZeroAgentExitCodeError` column. Ingest deleted the criterion rows of every attempt it
 failed, so an applied run then runs the verifier-details backfill on exactly the trials
 both passes rescored (`backfill_verifier_details(trial_ids=...)`), reading the criteria back
-from each retained tree, and prints `criteria_restored=`. A dry run restores none: its trials
+from each retained tree, and prints `criteria_restored=`; a trial it could not read is named
+as `criteria_failed` and exits 1. Re-running the outcome command finds nothing left to rescore,
+so a run that stopped after its repair commits is finished with `verifier-details-backfill`,
+which selects every attested, scored trial still lacking criteria. A dry run restores none: its trials
 are still failed. Other split Batch agent failures still need retained source evidence and
 re-ingestion.
 

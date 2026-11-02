@@ -1581,6 +1581,41 @@ async def test_a_non_zero_agent_exit_keeps_its_earned_grade(
     assert await _rows(session, trial_id) == [("reward", 0.0, "scored", None)]
 
 
+@pytest.mark.parametrize(("calls", "scored"), [(2, True), (0, False), (None, False)])
+async def test_a_non_zero_exit_with_null_counters_counts_a_trusted_trajectory_call(
+    session, users, calls, scored
+):
+    """Harbor left the agent's counters null, but its attested trajectory shows model
+    calls: the run left a trace, so the grader's score stands; with none it fails."""
+    from ge_api.services.results import _TrialEvidence
+
+    trial_id = uuid4()
+    result = _trial_result(trial_id, usage=412, rewards={"reward": 0.5})
+    result["exception_info"] = None
+    exited = {
+        "exception_type": "NonZeroAgentExitCodeError",
+        "exception_message": "Command failed (exit 1): claude --print ...",
+    }
+    unmetered = {key: None for key in result["agent_result"]}
+    evidence = _TrialEvidence(
+        authority="batch_attested",
+        agent_record={
+            "exception_info": exited,
+            "agent_execution": result["agent_execution"],
+            "agent_result": unmetered,
+        },
+        agent_model_calls=calls,
+        agent_model_calls_trusted=calls is not None,
+    )
+    await ingest_trial_result(
+        session, result, submitted_by="dev-admin", _evidence=evidence
+    )
+    trial = await session.get(Trial, trial_id)
+    assert (ATTEMPT_OUTCOME_KEY not in trial.harbor_payload) is scored
+    if scored:
+        assert await _rows(session, trial_id) == [("reward", 0.5, "scored", None)]
+
+
 @pytest.mark.parametrize(
     "exception_type", ["VerifierTimeoutError", "RuntimeError", "CancelledError"]
 )

@@ -1677,17 +1677,22 @@ async def ingest_trial_result(
     # On a regrade, scrubbed_trial is the grader result, not the source agent
     # execution, so classify_agent_phase reads the agent record when present.
     error_evidence = timeout_grade_evidence(evidence.authority)
+    trusted_calls = (
+        evidence.agent_model_calls if evidence.agent_model_calls_trusted else None
+    )
     # A graded agent error (Harbor's timeout or non-zero exit) the verifier left with no
     # reward is a finished 0; the stored payload keeps Harbor's raw result.
     error_zero = error_evidence and ungraded_agent_error(
         scrubbed_trial,
         agent_record=evidence.agent_record,
         reward_errors=reward_errors,
+        model_calls=trusted_calls,
     )
     scored_error = error_evidence and graded_agent_error(
         zero_reward_view(scrubbed_trial) if error_zero else scrubbed_trial,
         agent_record=evidence.agent_record,
         reward_errors=reward_errors,
+        model_calls=trusted_calls,
     )
     attempt_failure = (
         (None if scored_error else classify_agent_record(evidence.agent_record))
@@ -1704,11 +1709,7 @@ async def ingest_trial_result(
             gateway_requests=_successful_gateway_requests(_gateway_usage),
             gateway_requests_scope="job",
             graded_error=scored_error,
-            trajectory_model_calls=(
-                evidence.agent_model_calls
-                if evidence.agent_model_calls_trusted
-                else None
-            ),
+            trajectory_model_calls=trusted_calls,
         )
         or classify_verifier_phase(
             scrubbed_trial,

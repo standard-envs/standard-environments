@@ -58,3 +58,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: named because custom-benchmarks.md changed. Searched both notes for timeout_zero, _ge_timeout, timeout rate and graded 0 with no hits; neither describes the run-scores timeout rate. Did not read either note in full."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/grade-agent-exit"
+  at: "2026-11-02T17:51:14Z"
+  kind: reread
+  status: pass
+  method: "Read the import-eligibility paragraph against _status in cli_run_import.py, where only the local scored_timeout became scored_error (no behavior change), and scored_agent_error in attempt_outcome.py. Did not re-read the rest of the note."
+  details: "Review round 2 (2026-11-02): no text change needed; the paragraph already names scored_agent_error for both graded errors."

@@ -864,18 +864,18 @@ def _newest_non_errored_candidate(
     for core, trial_name, candidate in candidates:
         if not isinstance(candidate.result, Mapping):
             raise ValueError("analysis trial result is invalid")
-        scored_timeout = scored_agent_error(
+        scored_error = scored_agent_error(
             candidate.result,
             agent_record=candidate.evidence.agent_record,
             reward_errors=candidate.evidence.reward_errors,
         )
-        if candidate.result.get("exception_info") and not scored_timeout:
+        if candidate.result.get("exception_info") and not scored_error:
             continue
         if classify_step_failures(
             candidate.result, agent_record=candidate.evidence.agent_record
         ):
             continue
-        if scored_timeout:
+        if scored_error:
             if not timeout_grade_evidence(
                 candidate.evidence.authority
             ) or _completed_grade_attempt_failure(candidate, graded_error=True):
@@ -1281,12 +1281,12 @@ def _validate_completed_grade(candidate: _TrialCandidate) -> None:
         raise ValueError("trial failed or has no result")
     payload = _scored_result(candidate)
     evidence = candidate.evidence
-    scored_timeout = graded_agent_error(
+    scored_error = graded_agent_error(
         payload,
         agent_record=evidence.agent_record,
         reward_errors=evidence.reward_errors,
     )
-    if payload.get("exception_info") and not scored_timeout:
+    if payload.get("exception_info") and not scored_error:
         raise ValueError("trial failed or has no result")
     if _analysis_finished_at(candidate) is None:
         raise ValueError("trial has no valid completion timestamp")
@@ -1296,7 +1296,7 @@ def _validate_completed_grade(candidate: _TrialCandidate) -> None:
     # still sees it; it labels a score, it does not hide one.
     if not timeout_grade_evidence(candidate.evidence.authority):
         raise ValueError("trial evidence is unavailable: the trial was cancelled")
-    if _completed_grade_attempt_failure(candidate, graded_error=scored_timeout):
+    if _completed_grade_attempt_failure(candidate, graded_error=scored_error):
         raise ValueError("trial is a failed attempt")
     verifier = payload.get("verifier_result")
     rewards = verifier.get("rewards") if isinstance(verifier, Mapping) else None

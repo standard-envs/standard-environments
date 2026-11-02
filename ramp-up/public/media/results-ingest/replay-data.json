@@ -11,7 +11,7 @@
    "failure": null,
    "score_reason": null,
    "timeout_zero": false,
-   "scored_timeout": false,
+   "scored_error": false,
    "exception_type": null,
    "atif_agent_calls": 5,
    "rewards": [
@@ -38,7 +38,7 @@
    "failure": null,
    "score_reason": "no_answer",
    "timeout_zero": false,
-   "scored_timeout": false,
+   "scored_error": false,
    "exception_type": null,
    "atif_agent_calls": 5,
    "rewards": [
@@ -69,7 +69,7 @@
    },
    "score_reason": null,
    "timeout_zero": false,
-   "scored_timeout": false,
+   "scored_error": false,
    "exception_type": null,
    "atif_agent_calls": null,
    "rewards": [
@@ -101,7 +101,7 @@
    },
    "score_reason": null,
    "timeout_zero": false,
-   "scored_timeout": false,
+   "scored_error": false,
    "exception_type": null,
    "atif_agent_calls": 5,
    "rewards": [],
@@ -119,7 +119,7 @@
    "failure": null,
    "score_reason": null,
    "timeout_zero": false,
-   "scored_timeout": false,
+   "scored_error": false,
    "exception_type": "RuntimeError",
    "atif_agent_calls": 5,
    "rewards": [],
@@ -137,7 +137,7 @@
    "failure": null,
    "score_reason": null,
    "timeout_zero": true,
-   "scored_timeout": true,
+   "scored_error": true,
    "exception_type": null,
    "atif_agent_calls": 5,
    "rewards": [

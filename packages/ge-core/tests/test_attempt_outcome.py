@@ -820,6 +820,16 @@ def test_a_non_zero_exit_with_no_recorded_model_call_is_not_graded():
     assert not graded_agent_error(_SPLIT_GRADE, agent_record=_UNMETERED_EXIT)
     one_machine = {**_SPLIT_GRADE, **_UNMETERED_EXIT}
     assert not graded_agent_error(one_machine)
+    assert not graded_agent_error(one_machine, model_calls=0)
+
+
+def test_a_non_zero_exit_whose_trusted_trajectory_called_a_model_is_graded():
+    """Harbor left the counters null, but the attested trajectory shows model calls:
+    the agent left a trace, so its grade stands, as ingestion's phase check reads it."""
+    from ge_core.harbor.attempt_outcome import graded_agent_error
+
+    assert graded_agent_error(_SPLIT_GRADE, agent_record=_UNMETERED_EXIT, model_calls=3)
+    assert graded_agent_error({**_SPLIT_GRADE, **_UNMETERED_EXIT}, model_calls=3)
 
 
 def test_a_step_that_exited_non_zero_is_not_a_graded_agent_error():
