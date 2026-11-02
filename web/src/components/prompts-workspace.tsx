@@ -42,6 +42,8 @@ interface PromptsWorkspaceProps {
   readonly onLaunched: (groups: readonly RunGroup[]) => void;
   /** An archived benchmark, or a caller without write access: prompts read only. */
   readonly readOnly?: boolean;
+  /** Picking reads the whole repository, which a benchmark share does not reach. */
+  readonly canPick?: boolean;
 }
 
 /** A repository benchmark's prompts: tick files to edit them side by side, edit many
@@ -58,6 +60,7 @@ function BenchmarkPromptsWorkspace({
   devUserId,
   onLaunched,
   readOnly = false,
+  canPick = true,
 }: PromptsWorkspaceProps) {
   const listing = usePromptListing(devUserId, benchmarkId);
   const conflict = listing.data?.rebaseConflict;
@@ -182,9 +185,11 @@ function BenchmarkPromptsWorkspace({
         </span>
         {readOnly ? null : (
           <>
-            <button type="button" className={BUTTON} onClick={() => setPicking((open) => !open)}>
-              Pick prompts
-            </button>
+            {canPick ? (
+              <button type="button" className={BUTTON} onClick={() => setPicking((open) => !open)}>
+                Pick prompts
+              </button>
+            ) : null}
             <PullRequestButton benchmarkId={benchmarkId} listing={data} unsaved={dirty.size > 0} />
           </>
         )}

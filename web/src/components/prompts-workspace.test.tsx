@@ -103,6 +103,19 @@ it("opens a ticked skill file in an editor and saves it", async () => {
   );
 });
 
+it("offers no picking to an account the whole repository is not shared with", async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  fixture.state.listing = listingWire({ picked: true });
+  render(
+    <QueryClientProvider client={client}>
+      <PromptsWorkspace benchmarkId={BENCHMARK} devUserId="dev-contributor" onLaunched={vi.fn()} canPick={false} />
+    </QueryClientProvider>,
+  );
+
+  expect(await screen.findByRole("button", { name: /Open pull request|Push edits to GitHub/ })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Pick prompts" })).not.toBeInTheDocument();
+});
+
 it("refreshes mounted refinement targets after prompt picks are saved or reset", async () => {
   const user = userEvent.setup();
   const calls: number[] = [];

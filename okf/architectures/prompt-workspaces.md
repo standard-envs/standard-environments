@@ -90,10 +90,24 @@ as one linked comparison, then opens a pull request that carries them to the
 repository under the owner's GitHub account. Edits stay on the platform until then.
 
 The tab follows `has_prompts` on the benchmark read, which says a repository keeps the
-benchmark and the caller is its owner or an admin, the callers `load_owned` lets through.
-It does not read the caller's own repository sources, since `/repo-sources` lists only the
-sources they own and an admin would lose the tab on every other account's benchmark. An
-Edit grantee has no tab, because the Prompts routes answer them 404.
+benchmark and the caller holds a write role. Reaching that read takes `benchmark_access`,
+and `load_base` makes the same check for every Prompts route, so shared accounts open the
+tab with the owner and admins. A View share reads the committed prompts on a read-only
+page, and its writes answer 404: `_workspace` shows it no workspace, because authoring
+keeps drafts from a View share. An Edit share works the owner's drafts, since a benchmark
+has one workspace and only the ticks are per user. The tab does not
+read the caller's own repository sources, since `/repo-sources` lists only the sources
+they own and every non-owner would lose it.
+
+Overlays belong to whoever builds them, because a launch loads only its caller's. So
+`build_overlays` reuses the workspace's committed overlay through `own_overlay_like` and
+otherwise stores the caller's own copy. Task QA keeps its own owner-or-admin gates, so a
+shared account refines in Prompts by hand; a pull request still needs the GitHub account
+that connected the repository.
+
+A share reaches only the prompts the repository declares. `/prompts/tree` and the picks
+routes read the whole repository, so they stay with the owner and admins
+(`load_base(whole_repository=True)`) and the page hides **Pick prompts** from a share.
 
 Task QA's Apply to Prompts action saves reviewed benchmark skill candidates into
 these same drafts, preserving support files and requiring the frozen full bundle,

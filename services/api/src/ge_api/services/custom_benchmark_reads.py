@@ -9,14 +9,16 @@ def benchmark_read(row: OwnedBenchmark, principal: Principal) -> CustomBenchmark
     """Serialize caller edit/share authority and benchmark lifecycle."""
     benchmark = row.benchmark
     can_share = principal.is_admin or benchmark.owner_id == principal.user_id
+    can_write = principal.is_admin or principal.role is Role.CONTRIBUTOR
     return CustomBenchmarkRead(
-        can_edit=(principal.is_admin or principal.role is Role.CONTRIBUTOR)
+        can_edit=can_write
         and (can_share or row.edit_granted)
         and benchmark.archived_at is None
         and benchmark.deletion_started_at is None,
         can_share=can_share,
-        # `load_owned` decides who opens Prompts, whoever owns the repository source.
-        has_prompts=row.kept_by_repository and can_share,
+        # Reaching this read took `benchmark_access`, the check the Prompts routes make
+        # (Edit decides what they may change); those routes also take a write role.
+        has_prompts=row.kept_by_repository and can_write,
         benchmark_id=benchmark.benchmark_id,
         owner_id=benchmark.owner_id,
         name=benchmark.name,

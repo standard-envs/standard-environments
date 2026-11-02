@@ -105,7 +105,11 @@ from ge_api.services.prompt_task_listing import inspect_task_draft as inspect_ta
 from ge_api.services.repo_blobs import blob_sha as _blob_sha
 from ge_api.services.repo_blobs import committed_blob, kept_blobs
 from ge_api.services.repo_imports import name_import
-from ge_api.services.skill_overlays import store_skill_overlay
+from ge_api.services.skill_overlays import (
+    overlay_record,
+    own_overlay_like,
+    store_skill_overlay,
+)
 from ge_api.services.task_tree import (
     MAX_CONCURRENT_MANIFEST_READS,
     ManifestReadBudget,
@@ -306,6 +310,9 @@ async def _workspace(
     session: AsyncSession, base: WorkspaceBase, *, create: bool
 ) -> PromptWorkspace | None:
     """The benchmark's workspace, locked; made first when *create* and it has none."""
+    if not base.can_edit:
+        # Authoring keeps drafts from a View share, so it reads as if none were started.
+        return None
     query = (
         sa.select(PromptWorkspace)
         .where(PromptWorkspace.benchmark_id == base.benchmark.benchmark_id)
@@ -1239,7 +1246,7 @@ async def build_overlays(
         for path, edit in (await _edited_files(session, workspace)).items()
         if path in in_skills
     }
-    owner_id, name = base.benchmark.owner_id, base.benchmark.name
+    owner_id, name = principal.user_id, base.benchmark.name
     full_name, commit = base.source.full_name, base.imported.commit_sha
     kept = await kept_blobs(
         session,
@@ -1248,8 +1255,12 @@ async def build_overlays(
     )
     workspace_id, committed_id = workspace.workspace_id, None
     origin_issue_id = workspace.origin_issue_id if edits else None
-    if workspace.committed_commit == commit:
-        committed_id = workspace.committed_overlay_id
+    if workspace.committed_commit == commit and workspace.committed_overlay_id:
+        # It may be another builder's, and a launch reads only its caller's overlays.
+        cached = await session.get_one(SkillOverlay, workspace.committed_overlay_id)
+        committed_id = await own_overlay_like(
+            session, principal, overlay_record(cached)
+        )
     if committed_id is None:
         members = _skill_members(github, repo, storage, full_name, folders, {}, kept)
         row = await _build_overlay(
@@ -1431,7 +1442,7 @@ async def prompt_tree(
     session: AsyncSession, principal: Principal, benchmark_id: UUID, github: GithubApp
 ) -> PromptTreeRead:
     """The repository's folders and files at the imported commit, to pick from."""
-    base = await load_base(session, principal, benchmark_id)
+    base = await load_base(session, principal, benchmark_id, whole_repository=True)
     repo = await open_repo(session, base, github, principal)
     return PromptTreeRead(
         commit=base.imported.commit_sha,
@@ -1481,7 +1492,12 @@ async def set_picks(
     await lock_source(session, benchmark_id)
     await lock_source_import(session, benchmark_id)
     base = await load_base(
-        session, principal, benchmark_id, writable=True, refresh=True
+        session,
+        principal,
+        benchmark_id,
+        writable=True,
+        refresh=True,
+        whole_repository=True,
     )
     repo = await open_repo(session, base, github, principal, prepared=prepared)
     chosen = _checked_picks(repo.tree, picks)
@@ -1508,10 +1524,17 @@ async def clear_picks(
 ) -> None:
     """Forget the owner's picks, so the manifest's `[prompts]` applies again."""
     await lock_source(session, benchmark_id)
-    await load_base(session, principal, benchmark_id, writable=True)
+    await load_base(
+        session, principal, benchmark_id, writable=True, whole_repository=True
+    )
     await lock_source_import(session, benchmark_id)
     base = await load_base(
-        session, principal, benchmark_id, writable=True, refresh=True
+        session,
+        principal,
+        benchmark_id,
+        writable=True,
+        refresh=True,
+        whole_repository=True,
     )
     workspace = await _workspace(session, base, create=False)
     if workspace is not None:

@@ -1,0 +1,52 @@
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "claude/prompts-for-shared"
+  at: "2026-11-02T18:32:53Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Prompts tab and pull request sections of prompt-workspaces.md and the sharing paragraphs of custom-benchmarks.md against load_base, _workspace, build_overlays, load_skill_overlay, get_draft and benchmark_read; the rest of each note was not re-read."
+  details: "Shared accounts open Prompts: View reads the committed prompts, Edit works the owner's drafts, and overlays belong to whoever builds them."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/prompts-for-shared"
+  at: "2026-11-02T18:32:53Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Prompts tab and pull request sections of prompt-workspaces.md and the sharing paragraphs of custom-benchmarks.md against load_base, _workspace, build_overlays, load_skill_overlay, get_draft and benchmark_read; the rest of each note was not re-read."
+  details: "Shared accounts open Prompts: View reads the committed prompts, Edit works the owner's drafts, and overlays belong to whoever builds them."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "claude/prompts-for-shared"
+  at: "2026-11-02T18:32:54Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for has_prompts, load_base, build_overlays, overlay ownership, Edit share, View share and grantee; the only hits are an unrelated edit share figure and refinement overlays, which this change leaves alone. The notes were not otherwise read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/prompts-for-shared"
+  at: "2026-11-02T18:32:54Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for has_prompts, load_base, build_overlays, overlay ownership, Edit share, View share and grantee; the only hits are an unrelated edit share figure and refinement overlays, which this change leaves alone. The notes were not otherwise read."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/prompts-for-shared"
+  at: "2026-11-02T18:32:54Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for has_prompts, load_base, build_overlays, overlay ownership, Edit share, View share and grantee; the only hits are an unrelated edit share figure and refinement overlays, which this change leaves alone. The notes were not otherwise read."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/prompts-for-shared"
+  at: "2026-11-02T18:32:54Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for has_prompts, load_base, build_overlays, overlay ownership, Edit share, View share and grantee; the only hits are an unrelated edit share figure and refinement overlays, which this change leaves alone. The notes were not otherwise read."
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "claude/prompts-for-shared"
+  at: "2026-11-02T18:45:10Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Prompts tab and pull request sections of prompt-workspaces.md and the sharing paragraphs of custom-benchmarks.md against load_base, _workspace, build_overlays, load_skill_overlay, get_draft, prompt_tree, set_picks, read_prompt_file and benchmark_read; the rest of each note was not re-read."
+  details: "Shared accounts open Prompts for declared prompts only: View reads them committed, Edit works the owner's drafts, overlays belong to their builder, and the tree and picks stay with the owner and admins."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/prompts-for-shared"
+  at: "2026-11-02T18:45:10Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Prompts tab and pull request sections of prompt-workspaces.md and the sharing paragraphs of custom-benchmarks.md against load_base, _workspace, build_overlays, load_skill_overlay, get_draft, prompt_tree, set_picks, read_prompt_file and benchmark_read; the rest of each note was not re-read."
+  details: "Shared accounts open Prompts for declared prompts only: View reads them committed, Edit works the owner's drafts, overlays belong to their builder, and the tree and picks stay with the owner and admins."

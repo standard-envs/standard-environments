@@ -270,8 +270,8 @@ async def post_overlays(
     services: CoreServices,
     _slot: UploadSlot,
 ) -> PromptOverlaysRead:
-    """Whole skill folders for both arms of a comparison, each overlay the benchmark
-    owner's; the edited arm is the committed overlay when no skill file is edited."""
+    """Whole skill folders for both arms of a comparison, each overlay the caller's;
+    the edited arm is the committed overlay when no skill file is edited."""
     try:
         overlays = await build_overlays(
             session,
