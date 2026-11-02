@@ -655,6 +655,21 @@ it("draws where the tokens go as each part's share, with the total per trial at 
   expect(series[0].label!.formatter({ dataIndex: at })).toBe("");
 });
 
+it("names a token bar's end the sum of its parts' medians, and a time bar's the total of their means", () => {
+  /** The hover text of card *id*'s first bar, as ECharts passes its parts. */
+  const phases = ["setup_seconds", "agent_setup_seconds", "agent_execution_seconds", "verifier_seconds"];
+  const v = patched({ configs: [...stored.configs, ...phases.map((k, i) => configRow(k, "c0", 10 * (i + 1)))] });
+  const hover = (id: string) => {
+    const { opt } = CARDS.find((c) => c.id === id)!.build!(v, { scope: "all", metric: "", tau: "0.5" }, null);
+    const series = opt.series as { name: string; data: { value: number }[] }[], label = (opt.yAxis as { data: string[] }).data[0];
+    return (opt.tooltip as { formatter: (ps: unknown[]) => string }).formatter(series.map((s) => ({ seriesName: s.name, value: s.data[0].value, axisValue: label })));
+  };
+  expect(hover("c-tokens")).toMatch(/Sum of medians/);
+  expect(hover("c-tokens")).not.toMatch(/Total/);
+  expect(hover("c-tokens")).toMatch(/Cached input[\s\S]*· \d+%/);
+  expect(hover("t-split")).toMatch(/Total/);
+});
+
 it("orders tasks by the lineup's own median when no run group is complete to give a field median", () => {
   // Medians 0.6, 0.5, 0.2: by mean (0.4, 0.5, 0.2) or by lowest value (0, 0.5, 0.1) the order would differ.
   const v = split();

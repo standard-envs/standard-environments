@@ -25,3 +25,10 @@
   status: pass
   method: "Re-read the log-scale paragraph and the one-value bullet against board-cards.tsx r-fail (logScale), analyze-board.tsx (cards filter and the note-only card) and lengthBias in board-charts.ts; board tests pass (124). The rest of the note was not re-read."
   details: "Review fixes: Failure signals follows the count log rule; a card whose every measure holds one value keeps its title and note; Length bias names trials with no output tokens."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix-analyze-chart-audit"
+  at: "2026-11-02T00:10:59Z"
+  kind: reread
+  status: pass
+  method: "Re-read the share-bar paragraph against board-charts.ts stacked (sumName from each part's registry config_aggregate) and board-cards.tsx c-tokens/t-split; the 6% figure is from a read-only probe of RandomBench's stored cells (token_totals.py). board-charts.test.ts passes (125 tests). The rest of the note was not re-read."
+  details: "A token bar's end is the sum of its parts' medians and its hover says so; time parts are means, so theirs stays Total."

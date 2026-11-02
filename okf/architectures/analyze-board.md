@@ -519,8 +519,11 @@ the largest is ten or more times the smallest (`logScale`), so RandomBench's tur
 per trial, draw as dots and skills used, 0 to 3, as bars; Failure signals follows the same rule.
 Wall time per trial and Length bias's output tokens are log axes too; a trial with no output tokens
 is left off Length bias's axis and counted under the chart. Where the tokens go and Where the time goes draw each part as
-its share of the run group's total, with the total per trial printed at the bar's end, so a
-run group whose trials ran 290M tokens or 5.6 hours no longer flattens the rest.
+its share of the run group's total, with that total printed at the bar's end, so a
+run group whose trials ran 290M tokens or 5.6 hours no longer flattens the rest. A token part is
+its median across tasks, and medians do not add up to a median total, so the hover names its bar's end
+"Sum of medians"; on RandomBench that sum is within 6% of the median per-task total. The time
+parts are means, so their end is the total.
 A run group is named by its model and effort. Where two share that name, each gains the
 next part that tells them apart: harness, provider, harness version, full model name,
 then its key. A part every same-named run group shares is skipped, so

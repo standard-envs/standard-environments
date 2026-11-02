@@ -337,6 +337,8 @@ export function stacked(v: View, parts: Part[], o: { scope: string; sortKey?: st
   const last = (id: string) => parts.reduce((k, p, j) => (bad(val(p, id)) ? k : j), -1);
   /** A share as a whole percent. */
   const pct = (x: number) => `${Math.round(x * 100)}%`;
+  // Medians do not add up to a median total, so a sum of median parts is named for what it is.
+  const sumName = parts.some((p) => !p.get && v.m.reg[p.key]?.config_aggregate === "median") ? "Sum of medians" : "Total";
   return { h: rowsHeight(ids.length) + 20, missing, opt: { ...base(v),
     grid: { left: 18, right: o.share ? 70 : 30, top: 34, bottom: 28, containLabel: true },
     legend: { top: 0, left: 0, itemWidth: 10, itemHeight: 10, icon: "roundRect", textStyle: { color: v.T.ink, fontSize: 12 } },
@@ -348,7 +350,7 @@ export function stacked(v: View, parts: Part[], o: { scope: string; sortKey?: st
         const id = v.m.byLabel[ps[0].axisValue!];
         if (!o.share) return tip(v, id, ps.map((p) => [p.seriesName!, fmt(o.unit, p.value as number)]), o.infoKey);
         return tip(v, id, [...ps.map((p): [string, string] => [p.seriesName!, bad(p.value as number) ? "–"
-          : `${fmt(o.unit, val(parts.find((x) => x.label === p.seriesName)!, id))} · ${pct(p.value as number)}`]), ["Total", fmt(o.unit, total(id))]], o.infoKey);
+          : `${fmt(o.unit, val(parts.find((x) => x.label === p.seriesName)!, id))} · ${pct(p.value as number)}`]), [sumName, fmt(o.unit, total(id))]], o.infoKey);
       } }),
     series: parts.map((p, j) => ({
       type: "bar", stack: "s", name: p.label, barWidth: "62%", itemStyle: { color: p.color }, emphasis: { focus: "series" },

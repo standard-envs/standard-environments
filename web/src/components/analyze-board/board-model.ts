@@ -114,9 +114,15 @@ const PROVIDER_DEFAULT = "provider_default";
 
 /** Model and effort, the name a run group goes by on the board. */
 export function labelFor(c: { model: string; effort: string | null }): string {
-  const effort = !c.effort ? "" : EFFORTS.includes(c.effort) ? c.effort
-    : c.effort === PROVIDER_DEFAULT ? "default effort" : `thinking ${c.effort.replaceAll("_", " ")}`;
-  return [modelShort(c.model), effort].filter(Boolean).join(" ");
+  return [modelShort(c.model), effortLabel(c.effort)].filter(Boolean).join(" ");
+}
+
+/** An effort as the board names it: a known level as is, the provider's default by that name, any other as thinking. */
+function effortLabel(effort: string | null): string {
+  if (!effort) return "";
+  if (EFFORTS.includes(effort)) return effort;
+  if (effort === PROVIDER_DEFAULT) return "default effort";
+  return `thinking ${effort.replaceAll("_", " ")}`;
 }
 
 /** Every lookup the charts make, as indexes over the stored document's rows. */

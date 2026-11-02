@@ -209,7 +209,7 @@ export const CARDS: Card[] = [
     sub: (v, k) => byTask(v, k, "from its lowest to its highest value", "from the lowest field median to the highest"),
     why: ["Interaction plot.", "Shows whether a measure is spread evenly or driven by a few tasks."], build: (v, c) => linesByTask(v, c.metric) },
   { sector: "cost", id: "c-tokens", scope: true, info: "uncached_input_tokens", title: "Where the tokens go",
-    sub: () => "Share of tokens per trial, the median across tasks: uncached input, cached input, output. The total per trial ends each bar.",
+    sub: () => "Share of tokens per trial: uncached input, cached input and output, each its median across tasks. The sum of those medians ends each bar.",
     why: ["Stacked share.", "Every bar is the same length, so run groups of any size compare; the cached share explains most of the price gap."],
     build: (v, c) => stacked(v, [{ key: "uncached_input_tokens", label: "Uncached input", color: "#3fa7d6" }, { key: "cached_tokens", label: "Cached input", color: "#a9d8ee" },
       { key: "output_tokens", label: "Output", color: "#ef9a5f" }], { scope: c.scope, sortKey: "input_tokens", unit: "tokens", infoKey: "uncached_input_tokens", share: true }) },
