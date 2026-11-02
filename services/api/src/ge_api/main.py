@@ -122,7 +122,7 @@ from ge_api.services.model_catalogs import (
 from ge_api.services.run_outputs import LaneOutputUnavailable
 from ge_api.services.runner_handles import PostgresHandleStore
 from ge_api.services.score_drain import set_score_drain_starter
-from ge_api.services.site_counts import record_harness_count
+from ge_api.services.site_counts import cancel_harness_count, record_harness_count
 from ge_api.services.task_qa_wakes import TASK_QA_EVENT_CHANNEL, task_qa_wakes
 from ge_api.services.task_share_invalidation import TaskShareAuthorizationListener
 from ge_api.services.task_storage import TaskStorageUnreachable
@@ -311,8 +311,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         set_score_drain_starter(None)
         await cancel_live_report(live_tasks)
         await cancel_platform_catalog_warm(warm_tasks)
-        if harness_count is not None:
-            harness_count.cancel()
+        await cancel_harness_count(harness_count)
         try:
             if listener is not None:
                 await listener.close()

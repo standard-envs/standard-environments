@@ -6,6 +6,7 @@ statement with `SET CONSTRAINTS site_counts_recount IMMEDIATE`.
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from uuid import UUID
@@ -207,3 +208,21 @@ async def test_a_roster_failure_keeps_the_last_count(
     monkeypatch.setattr(site_counts_service, "native_agent_definitions", broken)
     await site_counts_service.record_harness_count(_lending(session))
     assert await session.scalar(sa.select(SiteCounts.harnesses)) == 2
+
+
+async def test_shutdown_waits_for_the_cancelled_roster_count() -> None:
+    started = asyncio.Event()
+    closed: list[bool] = []
+
+    async def holding_a_session() -> None:
+        """Stands in for a count still holding its session at shutdown."""
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            closed.append(True)
+
+    task = asyncio.create_task(holding_a_session())
+    await started.wait()
+    await site_counts_service.cancel_harness_count(task)
+    assert task.done() and closed == [True]
