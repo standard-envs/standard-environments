@@ -120,7 +120,8 @@ const rightValues = (v: View, texts: string[]): Option => ({
 const sortBest = <T,>(rows: T[], dir: string, val: (r: T) => number) => [...rows].sort((a, b) => (dir === "lower" ? val(a) - val(b) : val(b) - val(a)));
 /** Money, tokens and time span orders of magnitude, so they draw on a log axis; a count does when every
     drawn value is above 0 and the largest is ten or more times the smallest. */
-// Measured on RandomBench's all-runs board (2026-11-01): turns 11 to 1,411 per trial; skills used 0 to 3 stays linear.
+// The 10x line's measured reason, kept beside it as repo rules ask of every threshold: RandomBench's
+// all-runs board (2026-11-01) runs turns 11 to 1,411 per trial, while skills used, 0 to 3, stays linear.
 export function logScale(v: View, key: string, values: (number | null | undefined)[]): boolean {
   const unit = unitOf(v, key);
   if (["usd", "tokens", "seconds"].includes(unit)) return true;

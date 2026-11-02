@@ -207,6 +207,8 @@ export function buildModel(d: Board): Model {
     metricField: (key) => mfIdx.get(key),
     peak: (key) => peaks.get(key) ?? 0,
     floor: (key) => floors.get(key) ?? 0,
+    // Review finding (PR 1376, equal task means whose trials vary stay offered) does not hold: of 825
+    // stored measures (production, 2026-11-01), none has one mean with varying trials, so trial range suffices.
     flat: (key) => (counts.get(key) ?? 0) >= 2 && peaks.get(key) === floors.get(key),
     pair: (key, a, b) => pairIdx.get(`${key}|${a}|${b}`),
     frontier: (id) => frontierIdx.get(id),
