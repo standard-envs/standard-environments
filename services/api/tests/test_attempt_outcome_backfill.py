@@ -846,6 +846,66 @@ async def test_the_outcome_backfill_command_names_rescored_trials(
     assert f"  rescored_agent_exit: {rescored}" in out
 
 
+async def test_the_outcome_backfill_command_restores_rescored_trials_criteria(
+    monkeypatch, capsys
+) -> None:
+    """Ingest deleted the criteria of every attempt it failed: an applied run reads
+    them back for exactly the attempts it rescored, and only then."""
+    import contextlib
+    from argparse import Namespace
+
+    from ge_api import cli
+    from ge_api.services.attempt_outcome_backfill import (
+        AttemptOutcomeBackfillReport,
+    )
+    from ge_api.services.verifier_details_backfill import (
+        VerifierDetailsBackfillReport,
+    )
+
+    rescored, timed_out = uuid4(), uuid4()
+    calls: list[dict] = []
+
+    @contextlib.asynccontextmanager
+    async def session_scope():
+        """No database: both backfills below are stand-ins."""
+        yield object()
+
+    async def backfill(_session, **_kwargs):
+        """One rescored non-zero exit and one graded timeout."""
+        return AttemptOutcomeBackfillReport(
+            rescored_agent_exit_trial_ids=[rescored],
+            graded_timeout_trial_ids=[timed_out],
+        )
+
+    async def details(_session, _resolve, **kwargs):
+        """Record which trials the criteria pass was asked to read."""
+        calls.append(kwargs)
+        return VerifierDetailsBackfillReport(
+            considered=2, backfilled_trial_ids=[rescored]
+        )
+
+    monkeypatch.setattr(cli, "session_scope", session_scope)
+    monkeypatch.setattr(cli, "backfill_attempt_outcomes", backfill)
+    monkeypatch.setattr(cli, "backfill_verifier_details", details)
+    monkeypatch.setattr(cli, "_admin_trial_resolver", lambda _name: object())
+    monkeypatch.setattr(cli, "build_object_storage", lambda _settings: None)
+
+    for dry_run in (True, False):
+        args = Namespace(
+            limit=None,
+            job_id=None,
+            dry_run=dry_run,
+            after=None,
+            include_score_reasons=False,
+            include_graded_timeouts=True,
+        )
+        assert await cli._run_attempt_outcome_backfill(args) == 0
+
+    assert [call["trial_ids"] for call in calls] == [[timed_out, rescored]]
+    out = capsys.readouterr().out
+    assert "criteria_restored=1" in out
+
+
 async def test_a_rescored_agent_exit_leaves_a_job_whose_other_trial_failed(
     session, users
 ):

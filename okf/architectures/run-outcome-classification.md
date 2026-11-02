@@ -346,8 +346,12 @@ rewardless split grade always carries that reason, so this pass never writes a 0
 when every trial counts and its `last_error` and `terminal_error` are empty or repeat a
 rescored attempt's own failure message; both passes lock submissions in job UUID order
 before trial rows. The timeout repair also clears a one-machine trial's stored
-`NonZeroAgentExitCodeError` column. Other split Batch agent failures still need retained
-source evidence and re-ingestion.
+`NonZeroAgentExitCodeError` column. Ingest deleted the criterion rows of every attempt it
+failed, so an applied run then runs the verifier-details backfill on exactly the trials
+both passes rescored (`backfill_verifier_details(trial_ids=...)`), reading the criteria back
+from each retained tree, and prints `criteria_restored=`. A dry run restores none: its trials
+are still failed. Other split Batch agent failures still need retained source evidence and
+re-ingestion.
 
 Rules that keep it honest:
 

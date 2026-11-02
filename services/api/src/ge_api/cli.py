@@ -4372,7 +4372,28 @@ async def _run_attempt_outcome_backfill(args: argparse.Namespace) -> int:
         print(f"  no_answer: {trial_id}")
     if report.last_trial_id is not None and not report.page_exhausted:
         print(f"next page: --after {report.last_trial_id}")
-    return 0
+    rescored = [
+        *report.graded_timeout_trial_ids,
+        *report.rescored_agent_exit_trial_ids,
+    ]
+    if args.dry_run or not rescored:
+        return 0
+    # Ingest deleted these attempts' criteria when it failed them; read them back.
+    async with session_scope() as session:
+        criteria = await backfill_verifier_details(
+            session,
+            resolve or _admin_trial_resolver("attempt-outcome-backfill"),
+            task_bundle_root=get_settings().bundle_root,
+            task_storage=build_object_storage(get_settings()),
+            trial_ids=rescored,
+        )
+    print(
+        f"criteria_restored={len(criteria.backfilled_trial_ids)} "
+        f"failed={len(criteria.failed_trial_ids)}"
+    )
+    for trial_id in criteria.failed_trial_ids[:50]:
+        print(f"  criteria_failed: {trial_id}")
+    return 1 if criteria.failed_trial_ids else 0
 
 
 async def _run_evaluation_config_backfill(args: argparse.Namespace) -> int:
