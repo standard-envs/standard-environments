@@ -1023,6 +1023,7 @@ async def group_page(
         merge_original_configurations(row, merged[key])
         aggregated.append(row)
     ranked = rank_rows(aggregated)
+    progress = incomplete_rows(aggregated)
     page = await order_page(
         session,
         ranked,
@@ -1031,6 +1032,7 @@ async def group_page(
         offset=offset,
         limit=limit,
         include_usage=include_usage,
+        incomplete=progress,
     )
     # Review finding (each statement re-reads the stored CTE) answered by measurement:
     # on Cloud SQL, c01beb85's three group pages read 1.65/0.91/1.14 s against main's
@@ -1056,7 +1058,7 @@ async def group_page(
         exclusions=dict(exclusions),
         revision=canonical_run_group_digest(group.model_dump(mode="json")),
         revisions=[],
-        incomplete=incomplete_rows(aggregated),
+        incomplete=progress,
         unresolved_group_ids=[],
         ignore_task_versions=group.task_versions == "combine",
         scores_updating=updating,

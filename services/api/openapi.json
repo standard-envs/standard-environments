@@ -1743,6 +1743,42 @@
         "title": "AnalyzeBoardStatus",
         "type": "object"
       },
+      "AnalyzeNewTrials": {
+        "description": "A board's trials no report this viewer reads has read, and which a launch of\ntheirs may name; a public board's other runs stay unnamed.",
+        "properties": {
+          "launch_job_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Launch Job Ids",
+            "type": "array"
+          },
+          "launch_trial_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Launch Trial Ids",
+            "type": "array"
+          },
+          "trial_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Trial Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "trial_ids",
+          "launch_job_ids",
+          "launch_trial_ids"
+        ],
+        "title": "AnalyzeNewTrials",
+        "type": "object"
+      },
       "ApiKeyCreate": {
         "description": "A key the caller makes for themselves; the name is how they tell keys apart.",
         "properties": {
@@ -13402,6 +13438,17 @@
             "title": "Revision",
             "type": "integer"
           },
+          "round_number": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Round Number"
+          },
           "state": {
             "title": "State",
             "type": "string"
@@ -15223,6 +15270,31 @@
           "groups"
         ],
         "title": "LeaderboardGroupsWrite",
+        "type": "object"
+      },
+      "LeaderboardModelDefault": {
+        "description": "The model-group audience a leaderboard opens on; None opens Standard.",
+        "properties": {
+          "audience": {
+            "anyOf": [
+              {
+                "enum": [
+                  "custom",
+                  "public"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Audience"
+          }
+        },
+        "required": [
+          "audience"
+        ],
+        "title": "LeaderboardModelDefault",
         "type": "object"
       },
       "LeaderboardModelGroupDefinition": {
@@ -35467,6 +35539,75 @@
         ]
       }
     },
+    "/custom-benchmarks/{benchmark_id}/analyze/new-trials": {
+      "get": {
+        "description": "A group partition's trials no report this viewer reads has read, under the board\nread's rule, and which of them a launch of theirs may name.",
+        "operationId": "readAnalyzeNewTrials",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "benchmark_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Benchmark Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "group_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Group Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "partition_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Partition Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalyzeNewTrials"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "No board stored for the group yet"
+          },
+          "409": {
+            "description": "The benchmark is archived or the change conflicts"
+          },
+          "422": {
+            "description": "A field names a value the benchmark cannot hold"
+          }
+        },
+        "summary": "Read Analyze New Trials",
+        "tags": [
+          "custom-benchmarks"
+        ]
+      }
+    },
     "/custom-benchmarks/{benchmark_id}/analyze/status": {
       "get": {
         "description": "A group partition's board ids, score flags and this viewer's regrade counts,\nunder the board read's rule, for a page that has the board from elsewhere.",
@@ -37379,6 +37520,50 @@
         ]
       }
     },
+    "/custom-benchmarks/{owner_id}/leaderboard/model-groups/default": {
+      "get": {
+        "description": "Open on the benchmark's model groups once one is saved, else on Standard.",
+        "operationId": "benchmarkDefault",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "owner_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Owner Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LeaderboardModelDefault"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Benchmark Default",
+        "tags": [
+          "leaderboard-model-groups"
+        ]
+      }
+    },
     "/custom-benchmarks/{owner_id}/leaderboard/model-groups/preview": {
       "post": {
         "description": "Score a proposed setup without saving it.",
@@ -38141,6 +38326,79 @@
           }
         },
         "summary": "Read Dataset Analyze Board",
+        "tags": [
+          "datasets"
+        ]
+      }
+    },
+    "/datasets/{dataset_id}/analyze/new-trials": {
+      "get": {
+        "description": "A dataset group's trials no report this viewer reads has read, under the board\nread's rule, and which of them a launch of theirs may name.",
+        "operationId": "readDatasetAnalyzeNewTrials",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Dataset Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "group_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Group Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "partition_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Partition Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalyzeNewTrials"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Unknown dataset or group, or no board stored yet"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read Dataset Analyze New Trials",
         "tags": [
           "datasets"
         ]
@@ -39006,6 +39264,50 @@
           }
         },
         "summary": "Dataset Page",
+        "tags": [
+          "leaderboard-model-groups"
+        ]
+      }
+    },
+    "/datasets/{owner_id}/leaderboard/model-groups/default": {
+      "get": {
+        "description": "Open on the viewer's own model groups, then the public ones, else on Standard.",
+        "operationId": "datasetDefault",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "owner_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Owner Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LeaderboardModelDefault"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Dataset Default",
         "tags": [
           "leaderboard-model-groups"
         ]
@@ -44899,7 +45201,7 @@
     },
     "/run-groups/{group_id}/human-review/{task_id}/export": {
       "get": {
-        "description": "Reveal/export the caller's decisions with frozen execution identities.",
+        "description": "Reveal/export the caller's decisions with frozen execution identities, on the\nnewest round or the round `collection_id` names.",
         "operationId": "exportHumanReview",
         "parameters": [
           {
@@ -44920,6 +45222,23 @@
               "format": "uuid",
               "title": "Task Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "collection_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Collection Id"
             }
           }
         ],
@@ -45009,7 +45328,7 @@
     },
     "/run-groups/{group_id}/human-review/{task_id}/reveal": {
       "get": {
-        "description": "Reveal/export the caller's decisions with frozen execution identities.",
+        "description": "Reveal/export the caller's decisions with frozen execution identities, on the\nnewest round or the round `collection_id` names.",
         "operationId": "revealHumanReview",
         "parameters": [
           {
@@ -45030,6 +45349,23 @@
               "format": "uuid",
               "title": "Task Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "collection_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Collection Id"
             }
           }
         ],

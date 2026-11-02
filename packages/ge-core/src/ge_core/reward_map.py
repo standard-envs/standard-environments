@@ -18,7 +18,7 @@ SOLVED_AT = 1.0
 @dataclass(frozen=True, slots=True)
 class RewardMapRow:
     """One dataset's contract: the score dimension, the pass dimension, and an optional
-    sentinel score that means "not scored" and never counts as a score."""
+    sentinel score, read as 0 after agent output and as not scored without it."""
 
     score: str = PREFERRED_REWARD_DIMENSION
     passed: str = PREFERRED_REWARD_DIMENSION
@@ -27,12 +27,13 @@ class RewardMapRow:
 
 @dataclass(frozen=True, slots=True)
 class ProjectedReward:
-    """What one trial's recorded dimensions say: its score, whether it is solved, and
-    whether its grader reported "not scored"."""
+    """What one trial's recorded dimensions say: its score, whether it is solved,
+    whether its grader wrote the row's sentinel, and whether that left it unscored."""
 
     score: float | None
     solved: bool | None
     unscored: bool = False
+    sentinel: bool = False
 
 
 #: Today's behavior: `reward` is the score and `reward >= 1` is solved.
@@ -55,7 +56,8 @@ REWARD_MAP_BY_DATASET: Mapping[str, RewardMapRow] = {
     "aniriswu/officeeditbench": RewardMapRow(score="composite"),
     # check.py: reward is upstream's task_completed_correctly; partial_credit beside.
     "automationbench/automationbench": RewardMapRow(score="partial_credit"),
-    # Both graders write -1 for a run they could not score.
+    # Both graders write -1 for the agent's failure: sldbench when no law.py was
+    # submitted, SCALER's grade.py for a wrong or missing answer (1 if right, else -1).
     "sldbench/sldbench": RewardMapRow(sentinel=-1.0),
     "repo2rlenv-scaler/repo2rlenv-scaler": RewardMapRow(sentinel=-1.0),
     # Plugin templates on a shared family: reward is the mean, all_pass the verdict.
@@ -96,6 +98,12 @@ REWARD_MAP_BY_FAMILY: Mapping[str, RewardMapRow] = {
 }
 
 
+def sentinel_scores() -> frozenset[float]:
+    """Every sentinel score a row declares, dataset and family rows alike."""
+    rows = (*REWARD_MAP_BY_DATASET.values(), *REWARD_MAP_BY_FAMILY.values())
+    return frozenset(row.sentinel for row in rows if row.sentinel is not None)
+
+
 def matching_reward_key(
     datasets: Iterable[str], families: Iterable[str] = ()
 ) -> str | None:
@@ -129,13 +137,17 @@ def resolve_reward_row(
     return reward_row_for_key(matching_reward_key(datasets, families))
 
 
-def project_reward(scored: Mapping[str, float], row: RewardMapRow) -> ProjectedReward:
+def project_reward(
+    scored: Mapping[str, float], row: RewardMapRow, *, worked: bool
+) -> ProjectedReward:
     """Read one trial's scored dimensions through *row*; a dimension the trial lacks
-    falls back to `reward`, and the row's sentinel score is "not scored"."""
+    falls back to `reward`; the sentinel is 0 if the agent *worked*, else not scored."""
     fallback = scored.get(PREFERRED_REWARD_DIMENSION)
     score = scored.get(row.score, fallback)
     if row.sentinel is not None and score == row.sentinel:
-        return ProjectedReward(score=None, solved=None, unscored=True)
+        if worked:
+            return ProjectedReward(score=0.0, solved=False, sentinel=True)
+        return ProjectedReward(score=None, solved=None, unscored=True, sentinel=True)
     passed = scored.get(row.passed, fallback)
     return ProjectedReward(
         score=score, solved=None if passed is None else passed >= SOLVED_AT

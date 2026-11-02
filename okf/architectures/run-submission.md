@@ -3411,6 +3411,6 @@ replica read grants. Retained run evidence stays in its existing storage.
 The group page mounts **Review outputs** when the launch captured supported review
 tasks. Each authorized editor gets a private presentation and can save a categorical
 choice with notes; this launches no work and changes no machine grade. Prepared review
-documents live where "Where run files live" says. The review contract and same-launch
-scope are in
+documents live where "Where run files live" says. The review contract and its scope
+(every shared run group on the benchmark, in rounds) are in
 [repository human review](repository-human-review.md).

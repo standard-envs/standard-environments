@@ -73,6 +73,7 @@ class HumanReviewRead(BaseModel):
     unavailable_count: int
     coverage: list[dict[str, Any]] = Field(default_factory=list)
     collection_id: UUID | None = None
+    round_number: int | None = None
     presentation_id: UUID | None = None
     revision: int = 0
     revealed: bool = False

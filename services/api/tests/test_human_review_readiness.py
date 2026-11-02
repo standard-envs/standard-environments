@@ -87,7 +87,7 @@ async def test_unprepared_group_and_task_share_settled_inventory(
     projected = response.json()["tasks"]
     assert len(projected) == 2 and all(task["supported"] for task in projected)
     assert len(inventory_calls) == 1
-    assert len(inventory_calls[0][0]) == 2 and not inventory_calls[0][1]
+    assert len(inventory_calls[0][0]) == 3 and not inventory_calls[0][1]
     for task in projected:
         response = await client.get(
             f"/run-groups/{group_id}/human-review/{task['task_id']}",

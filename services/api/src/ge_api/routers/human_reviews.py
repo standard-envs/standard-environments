@@ -209,10 +209,14 @@ async def reveal_review(
     principal: CurrentUser,
     session: DbSession,
     response: Response,
+    collection_id: UUID | None = None,
 ) -> dict[str, Any]:
-    """Reveal/export the caller's decisions with frozen execution identities."""
+    """Reveal/export the caller's decisions with frozen execution identities, on the
+    newest round or the round `collection_id` names."""
     with _refusals():
-        result = await export_human_review(session, principal, group_id, task_id)
+        result = await export_human_review(
+            session, principal, group_id, task_id, collection_id
+        )
     _private(response)
     return result
 

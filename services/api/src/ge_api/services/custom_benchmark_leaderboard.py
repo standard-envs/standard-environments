@@ -470,6 +470,7 @@ async def benchmark_leaderboard(
         for key, configuration in scored.items()
     ]
     ranked = rank_rows(rows)
+    progress = incomplete_rows(rows)
     page = await order_page(
         session,
         ranked,
@@ -478,8 +479,8 @@ async def benchmark_leaderboard(
         offset=offset,
         limit=limit,
         include_usage=include_usage,
+        incomplete=progress,
     )
-    progress = incomplete_rows(rows)
     return BenchmarkLeaderboardPage(
         items=page,
         total=len(ranked),

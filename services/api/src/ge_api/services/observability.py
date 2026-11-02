@@ -62,6 +62,7 @@ from ge_api.services.trace_metrics import (
     source_revision,
 )
 from ge_api.services.trial_artifacts import trial_traces_visible_to
+from ge_api.services.trial_policy import agent_worked
 from ge_api.services.trial_projection import trial_read
 from ge_api.services.visibility import (
     trial_plainly_visible_to,
@@ -434,11 +435,12 @@ def _project_trial(
     detail = TrialDetail.model_validate(trial_read(trial, principal))
     detail.rewards = rewards
     detail.criterion_results = criteria
+    worked = agent_worked(trial.harbor_payload, trial.n_output_tokens)
     detail.reward_dimension, detail.reward = display_reward(
-        ((r.dimension, r.value) for r in detail.rewards), rule
+        ((r.dimension, r.value) for r in detail.rewards), rule, worked=worked
     )
     detail.solved = display_solved(
-        ((r.dimension, r.value) for r in detail.rewards), rule
+        ((r.dimension, r.value) for r in detail.rewards), rule, worked=worked
     )
     detail.judge = judge
     # Unlike trial detail, this snapshot keeps only chart timing and step fields.

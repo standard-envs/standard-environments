@@ -3878,6 +3878,15 @@ class AnalyzeBoardStatus(BaseModel):
     building: bool = False
 
 
+class AnalyzeNewTrials(BaseModel):
+    """A board's trials no report this viewer reads has read, and which a launch of
+    theirs may name; a public board's other runs stay unnamed."""
+
+    trial_ids: list[UUID]
+    launch_job_ids: list[UUID]
+    launch_trial_ids: list[UUID]
+
+
 class LeaderboardGroupPartition(BaseModel):
     """An independent comparison partition and its eligible task coverage."""
 

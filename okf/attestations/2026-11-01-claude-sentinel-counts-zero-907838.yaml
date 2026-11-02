@@ -1,0 +1,28 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sentinel-counts-zero"
+  at: "2026-11-01T19:28:43Z"
+  kind: reread
+  status: pass
+  method: "Read the rewritten reward map paragraph and the trial-read sentence against ge_core reward_map.project_reward (worked sentinel -> 0.0 unsolved, else unscored), trial_policy.agent_worked/agent_worked_sql (the output test answered_or_worked and no_answer_counts now share), score_projection.compute_family, reward_rules.display_reward/display_solved and their five callers; the sldbench and SCALER failure meanings against the production grader outputs (law.py missing; grade.py score = 1 if accuracy else -1). test_reward_map_projection's sentinel tests fail on origin/main and pass. The rest of the note was not re-read."
+  details: "Sentinel rule (2026-11-01): a reward map sentinel (-1) after agent output is a scored 0, unsolved; without output the run stays ungraded, as a no-answer with no output does. Trial reads show 0.00 or no grade by the same test."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sentinel-counts-zero"
+  at: "2026-11-01T19:28:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because score_projection.compute_family changed. Searched the note for sentinel, display_reward, unscored, ungraded and no-answer; read the failed-attempt paragraph (outcome breakdown, reward from scored attempts), which a worked sentinel now meets as a scored 0. The rest was not read."
+  details: "Dependency-only: the sentinel branch of the projection moved; the board's text names no sentinel rule."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sentinel-counts-zero"
+  at: "2026-11-01T19:28:46Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because trial_projection changed. Searched the note for sentinel, display_reward, reward map and no-answer; none describes the changed line (detail's display_reward now passes the agent-worked flag). The rest was not read."
+  details: "Dependency-only: trial detail's grade display moved."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sentinel-counts-zero"
+  at: "2026-11-01T19:53:25Z"
+  kind: reread
+  status: pass
+  method: "Read the added start-up sentence against score_projection.queue_stale_sentinels (ungraded outcome, sentinel reward from ge_core.reward_map.sentinel_scores, counted_trial, agent_worked_sql) and project_queued's order (queue, then _project_families); the production query (2 families, 16-83 ms) by a read-only run. test_the_start_up_pass_repairs_sentinel_rows_the_old_rule_stored fails with the queue step skipped and passes. The rest was not re-read."
+  details: "The stored-state repair moves from a data migration to the score worker's start-up pass, so the older release cannot drain its queue rows between Migrate and Deploy."

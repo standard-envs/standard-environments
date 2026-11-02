@@ -241,15 +241,13 @@ async def test_slot_preparation_rejects_incompatible_cohort_without_freezing(
     assert not list(await session.scalars(sa.select(HumanReviewSample)))
 
 
-@pytest.mark.parametrize("first_unavailable", [False, True])
-async def test_slot_configuration_deduplication_precedes_later_artifact_work(
-    client, session, users, monkeypatch, bundle_storage, api_app, first_unavailable
+async def test_identical_configurations_stay_separate_candidates(
+    client, session, users, monkeypatch, bundle_storage, api_app
 ):
-    """Secret-bearing launch entries cannot form duplicate review candidates."""
+    """Two runs whose scrubbed launch entries match are two blind candidates."""
     from copy import deepcopy
 
     from ge_api.db.tables import JobSubmission, Trial
-    from ge_api.services.human_review_artifacts import ReviewArtifactError
 
     _, group_id, task_id, rows = await _cohort(
         client, session, users, monkeypatch, bundle_storage, api_app
@@ -269,26 +267,13 @@ async def test_slot_configuration_deduplication_precedes_later_artifact_work(
         trial.harbor_payload = {**trial.harbor_payload, "config": {"agent": native}}
     job.harbor_job_config = config
     await session.commit()
-    calls = 0
 
-    async def prepare(*_args, **_kwargs):
-        """Keep failed candidate configurations in the cohort deduplication set."""
-        nonlocal calls
-        calls += 1
-        if first_unavailable:
-            raise ReviewArtifactError("missing_artifacts", "synthetic publication wait")
-        return _prepared()
-
-    monkeypatch.setattr(
-        "ge_api.services.human_review_artifacts.prepare_trial_review_artifacts", prepare
-    )
     prepared = await prepare_as_worker(client, group_id, task_id, OWNER)
-    assert prepared["state"] == "insufficient_eligible_outputs"
-    assert prepared["coverage"] == [
-        {"state": "unavailable", "reason": "duplicate_configuration", "count": 2}
-    ]
-    assert calls == 1
-    assert not list(await session.scalars(sa.select(HumanReviewSample)))
+
+    assert (prepared["state"], prepared["eligible_count"]) == ("ready", 2)
+    samples = list(await session.scalars(sa.select(HumanReviewSample)))
+    assert len({sample.trial_id for sample in samples}) == 2
+    assert len({sample.configuration_digest for sample in samples}) == 1
 
 
 async def test_concurrent_preparation_settles_on_one_collection(

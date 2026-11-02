@@ -177,15 +177,39 @@ _REPORTED_OUTPUT = (
 )
 
 
+def agent_worked_sql(trial: type[Trial] = Trial) -> sa.ColumnElement[bool]:
+    """Whether the agent produced output tokens, on the trial or a step: the work a
+    no-answer and a reward map sentinel need to count as a scored 0."""
+    return sa.or_(
+        sa.func.coalesce(trial.n_output_tokens, 0) > 0,
+        sa.func.jsonb_path_exists(
+            trial.harbor_payload, sa.cast(_REPORTED_OUTPUT, JSONPATH)
+        ),
+    )
+
+
 def answered_or_worked(trial: type[Trial] = Trial) -> sa.ColumnElement[bool]:
     """Not a no-answer, or one whose agent produced output tokens: an empty answer after
     real work is the agent's failure and scores 0; one with no output is not counted."""
     return sa.or_(
         trial.harbor_payload[SCORE_REASON_KEY].astext.is_distinct_from(NO_ANSWER),
-        sa.func.coalesce(trial.n_output_tokens, 0) > 0,
-        sa.func.jsonb_path_exists(
-            trial.harbor_payload, sa.cast(_REPORTED_OUTPUT, JSONPATH)
-        ),
+        agent_worked_sql(trial),
+    )
+
+
+def agent_worked(payload: object, n_output_tokens: int | None) -> bool:
+    """`agent_worked_sql` for a loaded trial: output tokens on the trial or a step."""
+    if (n_output_tokens or 0) > 0:
+        return True
+    if not isinstance(payload, dict):
+        return False
+    steps = payload.get("step_results")
+    contexts = [payload, *(steps if isinstance(steps, list) else [])]
+    return any(
+        isinstance(context, dict)
+        and isinstance(agent := context.get("agent_result"), dict)
+        and (metric_number(agent.get("n_output_tokens")) or 0) > 0
+        for context in contexts
     )
 
 
@@ -194,14 +218,7 @@ def no_answer_counts(payload: object, n_output_tokens: int | None) -> bool:
     grade a board counts stays `counted_trial`'s, not this flag's."""
     if not isinstance(payload, dict) or payload.get(SCORE_REASON_KEY) != NO_ANSWER:
         return False
-    steps = payload.get("step_results")
-    contexts = [payload, *(steps if isinstance(steps, list) else [])]
-    return (n_output_tokens or 0) > 0 or any(
-        isinstance(context, dict)
-        and isinstance(agent := context.get("agent_result"), dict)
-        and (metric_number(agent.get("n_output_tokens")) or 0) > 0
-        for context in contexts
-    )
+    return agent_worked(payload, n_output_tokens)
 
 
 def counted_trial(trial: type[Trial] = Trial) -> sa.ColumnElement[bool]:
