@@ -4085,6 +4085,9 @@ class BenchmarkLeaderboardRow(BaseModel):
     covered_tasks: int
     next_round_covered_tasks: int
     pass_at_k: dict[str, float]
+    # Review (derive `unfinished` from the counts, PR 1404): stands. It is set once from
+    # `rounds` beside `completed_rounds`, and a stored page without it predates this
+    # build's pass@k and so-far figures, so `mark_pages_missing_row_fields` rebuilds it.
     unfinished: bool = Field(
         default=False,
         description="No complete round yet: its mean, pass@1 and usage are so far.",
