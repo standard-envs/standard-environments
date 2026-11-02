@@ -11,6 +11,7 @@ from typing import Any, Protocol, TypeGuard
 from uuid import UUID
 
 import sqlalchemy as sa
+from fastapi import HTTPException
 from google.api_core.exceptions import NotFound
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -283,6 +284,18 @@ class PluginRunActivities:
 
     @activity.defn(name="plugin_run_stage")
     async def stage(self, analysis_id: str, deadline: str | None = None) -> str:
+        """`_stage`, with a refusal raised as non-retryable: the run fails on its first
+        attempt with the refusal's own message, while a fault retries."""
+        try:
+            return await self._stage(analysis_id, deadline)
+        except Exception as exc:
+            if _refusal(exc):
+                raise ApplicationError(
+                    str(exc), type=type(exc).__name__, non_retryable=True
+                ) from exc
+            raise
+
+    async def _stage(self, analysis_id: str, deadline: str | None) -> str:
         """Record the target's inputs and publish the skill with them; "" when the
         analysis is no longer queued. A comparison still waiting on its sources
         records *deadline* as its look, unless an earlier one is already set."""
@@ -719,6 +732,14 @@ async def build_plugin_run_deps(
         cas_project=cas_project,
         secret_project=project,
     )
+
+
+def _refusal(exc: Exception) -> bool:
+    """An error staging repeats on every attempt: a refusal, a bad input or a client
+    error from a route; a database, storage or 5xx fault is not one."""
+    if isinstance(exc, HTTPException):
+        return exc.status_code < 500
+    return isinstance(exc, PluginRunUnavailable | ValueError)
 
 
 class PluginRunUnavailable(RuntimeError):

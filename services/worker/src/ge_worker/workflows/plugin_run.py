@@ -7,7 +7,6 @@ import asyncio
 from datetime import timedelta
 
 from temporalio import workflow
-from temporalio.common import RetryPolicy
 from temporalio.exceptions import ActivityError, ApplicationError, CancelledError
 
 with workflow.unsafe.imports_passed_through():
@@ -19,6 +18,7 @@ with workflow.unsafe.imports_passed_through():
         Launched,
         Seen,
     )
+    from ge_worker.workflows.retry import ONE_ATTEMPT, RESTART_SAFE
 
 #: Staging authorizes and lists every trial; a run of a whole round takes minutes.
 _STAGE_TIMEOUT = timedelta(hours=1)
@@ -26,13 +26,8 @@ _STEP_TIMEOUT = timedelta(minutes=5)
 _LOOK_EVERY = timedelta(seconds=30)
 #: Waits hold no timer: the row's `look_at` and a `wake` signal replace the 30 s looks.
 TIMERLESS_WAITS = "plugin-run-timerless-v1"
-#: A step that keeps failing ends the run failed rather than retrying for ever.
-_RETRY = RetryPolicy(maximum_attempts=3)
 #: A look at a long run outlasts a short Cloud Run API outage; half an hour of failed
 #: looks ends it, and finish then stops the execution.
-_POLL_RETRY = RetryPolicy(
-    initial_interval=timedelta(seconds=5), maximum_interval=timedelta(minutes=2)
-)
 _POLL_OUTAGE = timedelta(minutes=30)
 _SOURCE_WAIT_LIMIT = timedelta(hours=24)
 
@@ -70,7 +65,7 @@ class PluginRunWorkflow:
                     else [analysis_id],
                     start_to_close_timeout=_STAGE_TIMEOUT,
                     heartbeat_timeout=timedelta(minutes=1),
-                    retry_policy=_RETRY,
+                    retry_policy=RESTART_SAFE,
                     result_type=str,
                 )
                 if skill == STAGE_WAIT:
@@ -92,7 +87,7 @@ class PluginRunWorkflow:
                 "plugin_run_launch",
                 args=[analysis_id, skill],
                 start_to_close_timeout=_STEP_TIMEOUT,
-                retry_policy=RetryPolicy(maximum_attempts=1),
+                retry_policy=ONE_ATTEMPT,
                 cancellation_type=(
                     workflow.ActivityCancellationType.WAIT_CANCELLATION_COMPLETED
                     if recover_launch
@@ -115,7 +110,7 @@ class PluginRunWorkflow:
                     args=[analysis_id, launched.execution],
                     start_to_close_timeout=_STEP_TIMEOUT,
                     schedule_to_close_timeout=_POLL_OUTAGE,
-                    retry_policy=_POLL_RETRY,
+                    retry_policy=RESTART_SAFE,
                     result_type=Seen,
                 )
                 if seen.state is not ExecutionState.RUNNING:

@@ -448,6 +448,60 @@ async def test_staging_detects_a_lost_worker_within_one_minute() -> None:
     assert timeouts == [timedelta(minutes=1)]
 
 
+async def test_a_stage_cut_more_often_than_the_old_cap_still_completes() -> None:
+    """Each worker restart mid-stage costs the stage one attempt; four in a row (one
+    more than the old three-attempt cap) still end in a launched, filed run."""
+
+    class CutStage(FakeRun):
+        """A stage whose first four attempts end as a restarted worker's do."""
+
+        @activity.defn(name="plugin_run_stage")
+        async def stage(self, analysis_id: str, deadline: str | None = None) -> str:
+            """Fail attempts 1 to 4 as interrupted, then return the skill."""
+            self.calls.append(("stage", activity.info().attempt))
+            if activity.info().attempt < 5:
+                raise RuntimeError("worker shut down mid-stage")
+            return self.skill
+
+    calls = await _run(CutStage())
+
+    assert [call for call in calls if call[0] == "stage"] == [
+        ("stage", attempt) for attempt in range(1, 6)
+    ]
+    assert calls[-1] == ("finish", (ExecutionState.SUCCEEDED, LAUNCHED))
+
+
+async def test_a_refused_stage_fails_on_its_first_attempt_with_its_message() -> None:
+    """A stage refusal is filed at once, with the text the activity raised."""
+
+    class RefusedStage(FakeRun):
+        """A stage that refuses as `PluginRunActivities.stage` types a refusal."""
+
+        @activity.defn(name="plugin_run_stage")
+        async def stage(self, analysis_id: str, deadline: str | None = None) -> str:
+            """Refuse with a non-retryable error."""
+            self.calls.append(("stage", activity.info().attempt))
+            raise ApplicationError(
+                "the plugin's credential is not usable",
+                type="PluginRunUnavailable",
+                non_retryable=True,
+            )
+
+        @activity.defn(name="plugin_run_finish")
+        async def finish(
+            self, analysis_id: str, seen: Seen, launched: Launched | None = None
+        ) -> None:
+            """Record the filed state and its message."""
+            self.calls.append(("finish", (seen.state, seen.message)))
+
+    calls = await _run(RefusedStage())
+
+    assert calls == [
+        ("stage", 1),
+        ("finish", (ExecutionState.FAILED, "the plugin's credential is not usable")),
+    ]
+
+
 def _timers(history) -> int:
     """How many timers a workflow history started."""
     return sum(

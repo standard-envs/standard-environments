@@ -4,11 +4,11 @@ import asyncio
 from datetime import timedelta
 
 from temporalio import workflow
-from temporalio.common import RetryPolicy
 
 with workflow.unsafe.imports_passed_through():
     from ge_core.adapters.cloud_run_jobs import ExecutionState
     from ge_worker.plugin_runs import Seen
+    from ge_worker.workflows.retry import ONE_ATTEMPT
 
 
 #: Waits hold no timer: the row's `look_at` and a `wake` signal replace the 30 s looks.
@@ -42,7 +42,7 @@ class TaskQaWorkflow:
                 "task_qa_launch",
                 args=[session_id, generation],
                 start_to_close_timeout=timedelta(minutes=5),
-                retry_policy=RetryPolicy(maximum_attempts=1),
+                retry_policy=ONE_ATTEMPT,
                 result_type=str,
             )
             if not execution:

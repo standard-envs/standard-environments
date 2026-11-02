@@ -226,8 +226,15 @@ succeed, before deleting the secret (`okf/architectures/run-submission.md`). Sta
 heartbeats across both database transactions and its recording of inputs, with a one-minute
 heartbeat timeout and a one-hour deadline per attempt. Since 2026-10-31 (#1320) it opens no
 stored run file: the job reads and scrubs those, so a large selection no longer shares a GIL
-with this worker's workflows, which is what stalled dispatch. Up to three attempts plus
-retry delays are allowed; no schedule-to-close deadline bounds the whole activity.
+with this worker's workflows, which is what stalled dispatch. Since 2026-11-02 staging has no
+attempt cap (`RESTART_SAFE`, 5 s doubling to 2 min), so the worker restart each release brings
+delays a run instead of failing it on the third cut; a refusal (`PluginRunUnavailable`, a
+`ValueError` or a client-error `HTTPException`) is raised non-retryable by `stage` and fails the
+run on its first attempt with its own message. No schedule-to-close deadline bounds the whole
+activity. Every capped policy on this worker lives in `ge_worker.workflows.retry`, and each
+activity on one is named in `RESTART_EXEMPT` with why a lost attempt is safe;
+`test_workflow_restart_policy.py` fails a cap written anywhere else. The orchestrator's workflows
+on beast keep their own caps (open question in the plan for this change).
 Job and plugin activities share the independent `activity_heartbeat` helper; plugin
 imports do not initialize the job service stack.
 Already scheduled activities retain the timeouts recorded in their history. Launch

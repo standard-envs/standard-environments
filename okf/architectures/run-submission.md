@@ -3243,7 +3243,10 @@ on 2026-10-12). It records the target as the launcher and stages the inputs
 (`plugin_inputs.stage_plugin_run`): the routes' bodies and each file the plugin would
 download, scrubbed, inside the published skill folder. Each task's whole file tree is recorded
 as one `/tasks/{id}/tree` body, read page by page, which run-analysis hashes to tell a task's
-grader variant from different work; a tree that answers 404 or 409 is not recorded. It writes the admin's credential to a
+grader variant from different work; a tree that answers 404 or 409 is not recorded. Staging
+retries through worker restarts with no attempt cap, so a run staged across several releases
+is delayed, not failed; a refusal fails it at once with its own message (2026-11-02,
+[temporal-orchestration](temporal-orchestration.md)). It writes the admin's credential to a
 per-run secret `ge-plugin-<analysis_id>` that names only the plugin job's account as reader,
 and starts one execution of the Cloud Run job `ge-plugin-run` with the run's order as its
 only env (`plugin_exec.PluginOrder`). It looks at the execution each time its

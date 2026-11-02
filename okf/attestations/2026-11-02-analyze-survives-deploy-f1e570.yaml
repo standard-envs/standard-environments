@@ -1,0 +1,34 @@
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/analyze-survives-deploy"
+  at: "2026-11-02T18:32:18Z"
+  kind: reread
+  status: pass
+  method: "Re-read the PluginRunWorkflow staging paragraph against workflows/plugin_run.py (RESTART_SAFE on plugin_run_stage, ONE_ATTEMPT on launch), workflows/retry.py (RESTART_EXEMPT), plugin_runs.PluginRunActivities.stage (_refusal) and test_workflow_restart_policy.py; the orchestrator's caps against services/orchestrator dataset_workflow.py, image_workflow.py and runner_image_workflow.py. The rest of the note was not re-read."
+  details: "Staging has no attempt cap; refusals fail on the first attempt; capped policies live in retry.py with reasons; the orchestrator keeps its own caps."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/analyze-survives-deploy"
+  at: "2026-11-02T18:32:19Z"
+  kind: reread
+  status: pass
+  method: "Re-read the added staging sentence in 'In-app plugin runs' against workflows/plugin_run.py and plugin_runs.stage; the rest of the section was not re-read."
+  details: "Staging retries through restarts with no attempt cap; a refusal fails at once."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/analyze-survives-deploy"
+  at: "2026-11-02T18:32:20Z"
+  kind: reread
+  status: pass
+  method: "Re-read the new release paragraph against infra/main-vm/compose.yaml (stop_grace_period on worker, score-worker, finish-worker), services/worker settings.activity_heartbeat_seconds (120) and main.py graceful_shutdown_timeout; test_the_temporal_workers_get_the_grace_they_ask_for failed before and passes after. The rest of the runbook was not re-read."
+  details: "Release paragraph: the three Temporal worker containers get a 150 s stop grace."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/analyze-survives-deploy"
+  at: "2026-11-02T18:32:21Z"
+  kind: reread
+  status: pass
+  method: "Re-read the SIGTERM sentence against compose.yaml and main.py's grace; the rest of the runbook was not re-read."
+  details: "The SIGTERM sentence names the main VM's 150 s stop grace."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/analyze-survives-deploy"
+  at: "2026-11-02T18:32:22Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check through temporal-orchestration.md. Searched it for PluginRun, plugin_run, restart, retry and attempt: its only retry mention is Batch job retry gaps, which this change does not touch. Not re-read."

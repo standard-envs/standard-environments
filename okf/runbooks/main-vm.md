@@ -130,6 +130,13 @@ and so does a changed compose file. Releases never go through metadata: the depl
 write the release bucket and read the VM's guest attributes, nothing else, so it cannot
 change `startup-script`. The VM's own account only reads the bucket.
 
+Every release recreates the containers built from the control-plane image, because its digest
+carries the commit. The compose file gives the three Temporal worker containers
+(`worker`, `score-worker`, `finish-worker`) `stop_grace_period: 150s`, the worker's 120 s activity
+drain plus its shutdown, so a step in flight can finish instead of being killed at Docker's 10 s
+default (2026-11-02). A stage cut anyway retries: `plugin_run_stage` has no attempt cap
+([temporal-orchestration](../architectures/temporal-orchestration.md)).
+
 ## 1. Apply the VM
 
 `main_vm_enabled = true` is already set in `infra/control-plane/dev/dev.auto.tfvars`; run

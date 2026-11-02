@@ -1,0 +1,55 @@
+"""Activity retry policies: a worker restart is never a step's failure.
+
+A capped policy lives here only, and every activity that uses one is named in
+`RESTART_EXEMPT` with the reason a restart may cost it an attempt.
+"""
+
+from __future__ import annotations
+
+from datetime import timedelta
+
+from temporalio.common import RetryPolicy
+
+#: Retries through restarts and transient faults until the step succeeds or the
+#: workflow is cancelled; a refusal ends it by raising a non-retryable error.
+RESTART_SAFE = RetryPolicy(
+    initial_interval=timedelta(seconds=5),
+    backoff_coefficient=2.0,
+    maximum_interval=timedelta(minutes=2),
+)
+#: One attempt: a retry would start a second execution or skip a recovery path.
+ONE_ATTEMPT = RetryPolicy(maximum_attempts=1)
+#: Three attempts for passes and reads whose failure the next run or ask repairs.
+THREE_ATTEMPTS = RetryPolicy(maximum_attempts=3)
+
+_FOLDER = (
+    "a folder's read is idempotent, and one that keeps failing is left for finish "
+    "to mark unread"
+)
+#: Activities on a capped policy, each with why losing an attempt to a restart is safe.
+RESTART_EXEMPT: dict[str, str] = {
+    "plugin_run_launch": (
+        "a blind retry could start a second paid execution; a launch that started "
+        "is recovered from its STARTED_FAILURE details"
+    ),
+    "task_qa_launch": (
+        "a blind retry could start a second paid execution; task_qa_finish files "
+        "the failed launch on the session"
+    ),
+    "job_launch": (
+        "a failed launch goes through the job's own recovery, never a blind retry"
+    ),
+    "housekeeping": "the next scheduled run of the same sweep is the retry",
+    "analyze_rebuild_pass": (
+        "a board that fails keeps its rebuild mark, and the next ask runs it again"
+    ),
+    "score_drain_pass": (
+        "a failed family keeps its queued row, and the next score change asks for "
+        "a drain again"
+    ),
+    "repo_import_pending": _FOLDER,
+    "repo_import_blobs": _FOLDER,
+    "repo_import_task": _FOLDER,
+}
+
+__all__ = ["ONE_ATTEMPT", "RESTART_EXEMPT", "RESTART_SAFE", "THREE_ATTEMPTS"]

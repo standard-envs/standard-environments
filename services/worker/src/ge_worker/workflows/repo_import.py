@@ -8,12 +8,11 @@ import contextlib
 from datetime import timedelta
 
 from temporalio import workflow
-from temporalio.common import RetryPolicy
 from temporalio.exceptions import ActivityError
 
-#: A folder's read is idempotent (content-addressed store, digest identity), so a
-#: crashed attempt retries; three attempts then leave it for `finish` to mark unread.
-_FOLDER_RETRY = RetryPolicy(maximum_attempts=3)
+with workflow.unsafe.imports_passed_through():
+    from ge_worker.workflows.retry import THREE_ATTEMPTS
+
 #: Folders one run reads before it continues as new: each folder is several history
 #: events, and Temporal ends a run at 51,200.
 FOLDERS_PER_RUN = 1000
@@ -39,7 +38,7 @@ class RepoImportWorkflow:
                 "repo_import_pending",
                 args=[import_id, after, per_run],
                 start_to_close_timeout=timedelta(minutes=1),
-                retry_policy=_FOLDER_RETRY,
+                retry_policy=THREE_ATTEMPTS,
                 result_type=list[str],
             )
         except ActivityError:
@@ -52,7 +51,7 @@ class RepoImportWorkflow:
                     "repo_import_blobs",
                     args=[import_id, after, per_run],
                     start_to_close_timeout=timedelta(minutes=15),
-                    retry_policy=_FOLDER_RETRY,
+                    retry_policy=THREE_ATTEMPTS,
                 )
         # Review note (PR 838): no pre-split control-queue run reaches this unpatched;
         # imports moved queues on 2026-10-10 (#818), and one still running an hour
@@ -87,7 +86,7 @@ class RepoImportWorkflow:
                     "repo_import_task",
                     args=[import_id, path],
                     start_to_close_timeout=timedelta(minutes=15),
-                    retry_policy=_FOLDER_RETRY,
+                    retry_policy=THREE_ATTEMPTS,
                 )
             except ActivityError:
                 return

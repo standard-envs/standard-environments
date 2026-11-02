@@ -6,8 +6,10 @@ from dataclasses import dataclass
 from datetime import timedelta
 
 from temporalio import workflow
-from temporalio.common import RetryPolicy
 from temporalio.exceptions import ActivityError
+
+with workflow.unsafe.imports_passed_through():
+    from ge_worker.workflows.retry import THREE_ATTEMPTS
 
 #: Passes one execution runs before it continues as new, so its history stays short.
 PASSES_PER_EXECUTION = 100
@@ -47,7 +49,7 @@ class AnalyzeBoardRebuildWorkflow:
                     request,
                     start_to_close_timeout=timedelta(minutes=30),
                     heartbeat_timeout=timedelta(seconds=request.heartbeat_seconds),
-                    retry_policy=RetryPolicy(maximum_attempts=3),
+                    retry_policy=THREE_ATTEMPTS,
                     result_type=bool,
                 )
             except ActivityError:
