@@ -576,11 +576,12 @@ the projector classes `unscored`. A pair of graders too small for either agreeme
 (fewer than three run groups and five cases) gets a row naming its counts, and a pair with
 only one level gets a row naming what the other needs. Each "By task"
 line is named in a legend on the right with its run group, its stored median and, only where it
-measured fewer of its tasks than it ran, a count such as "3/5 measured"; an end label sat at a
-line's last task, mid-plot for a run group that ran only some, and collided. Clicking a legend
-name picks that run group, as clicking its line does, instead of hiding the line. A task with a
-field median sits by it; one without sits by the median of the lineup's own values, and a task
-with neither is left off, a lineup of one run group included. Output speed is
+measured fewer of its tasks than it ran, a count such as "3/5 measured"; an end label at a line's
+last task would sit mid-plot for a run group that ran only some, and collide. Clicking a legend
+name picks that run group, as clicking its line does, instead of hiding the line. Tasks run by
+their field median, and one without a field median by the median of the lineup's own values; a
+lineup of one run group runs by that run group's own values instead, the tasks it did not
+measure last. A task neither the field nor the lineup measured is left off. Output speed is
 drawn in the Time and speed sector. The task
 heatmap of a group with no graded trials says so instead of drawing an empty grid; with no
 complete run group it has no field mean, so it orders tasks by their mean across the run groups

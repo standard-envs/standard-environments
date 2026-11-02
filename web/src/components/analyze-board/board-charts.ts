@@ -219,8 +219,8 @@ export function roundTotals(v: View, key: string, scope: string): Built {
   return ranked(v, rows, key, { log: true, unit: key === "cost_usd" ? "usd" : "tokens", dir: v.m.reg[key]?.direction ?? "lower", label: `${whatWhy(v.m, key).label}, one round` });
 }
 
-/** Every metric by task: one line per lineup run group over the field's range, where the complete run
-    groups give one; elsewhere its tasks run by the median of the lineup's own values. */
+/** Every metric by task: one line per lineup run group over the field's band, tasks by field median or else the
+    lineup's own median; a lone run group runs by its own values, its unmeasured tasks last. */
 export function linesByTask(v: View, key: string): Built {
   const log = logScale(v, key, v.lineup.flatMap((id) => v.m.cells(key, id).map((c) => c.mean))), unit = unitOf(v, key);
   const tasks = v.m.tasks.filter((t) => v.m.taskField(key, t) || v.m.ids.some((id) => v.m.cell(key, id, t)));

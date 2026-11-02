@@ -53,3 +53,10 @@
   status: pass
   method: "Re-read the Ranked task-count sentence and the By task order sentence against board-charts.ts (metricRows note, linesByTask drawn) and the round-5 tests; the 368 count is from r5_probe.py (read-only production). 132 web tests pass. The rest of the note was not re-read."
   details: "A complete run group's measure on fewer tasks prints its count; a one-run-group By task drops tasks neither the field nor it measured."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix-analyze-chart-audit"
+  at: "2026-11-02T00:53:21Z"
+  kind: reread
+  status: pass
+  method: "Re-read the By task legend and order sentences against board-charts.ts linesByTask (the one-run-group order branch, unchanged since #1175 on main, and the field-then-own-median order). Docstring and note text only; 126 web tests pass. The rest of the note was not re-read."
+  details: "A one-run-group By task runs by that run group's own values, its unmeasured tasks last; the end-label reason reads in the present."
