@@ -2094,7 +2094,7 @@ async def _checked_setup(
         )
     ):
         raise AnalyzeStatsUnavailable("no such model setup")
-    table, _ = SETUP_TABLES[kind]
+    table = SETUP_KINDS[kind].table
     stored: AnalyzeModelStats | AnalyzeDatasetModelStats | None = await session.get(
         table, settings_id
     )

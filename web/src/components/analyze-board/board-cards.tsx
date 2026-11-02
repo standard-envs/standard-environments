@@ -300,6 +300,8 @@ function verdict(v: View, o: NonNullable<View["m"]["d"]["stats"]["omnibus"]>) {
 }
 
 /** On a model board, the task count the statistics cover: those every compared group has a reward on. */
+// Review finding (PR 1383, a compared group with no reward) does not hold: a group is compared only
+// with leaderboard evidence, and every evidence item carries a score (its reward).
 const overShared = (v: View) => (v.m.d.group.kind === "model" ? ` Over the ${v.m.sharedTasks} tasks on which every model group with attempts has a reward.` : "");
 
 /** The omnibus tests across the compared run groups, or why they cannot run. */
