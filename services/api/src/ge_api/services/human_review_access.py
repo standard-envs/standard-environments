@@ -254,11 +254,18 @@ async def sample_versions(
         .where(RunGroupAttemptSlot.slot_id.in_({sample.slot_id for sample in samples}))
     )
     by_slot = {slot_id: (task_id, version) for slot_id, task_id, version in rows}
+    # Review note (PR 1380): a version delete committing between the sample read and
+    # this one fails that one request; it writes nothing, and the next read finds the
+    # round gone.
     return {sample.sample_id: by_slot[sample.slot_id] for sample in samples}
 
 
 def _rounds_of(family: TaskFamily) -> sa.ColumnElement[bool]:
     """Filter collection rounds to *family*'s comparison."""
+    # Review note (PR 1380): a round spans versions, but every read, open, save,
+    # document and export passes `_samples_allowed`, which admits only trials that
+    # `trial_visible_to` already opens on the trial routes; a version left out of a
+    # benchmark shows no more here than there.
     return sa.and_(
         HumanReviewCollection.task_org == family[0],
         HumanReviewCollection.task_name == family[1],
