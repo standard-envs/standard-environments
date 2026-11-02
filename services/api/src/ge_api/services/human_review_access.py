@@ -343,7 +343,7 @@ async def _samples(
 
 @dataclass(frozen=True)
 class _InventoryRow:
-    """Keep a slot's group, task, current execution, job, target and version named."""
+    """Name a slot's group, task, current execution, job, target and version."""
 
     group: RunGroup
     task: RunGroupTask

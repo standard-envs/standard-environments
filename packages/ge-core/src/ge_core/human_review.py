@@ -168,8 +168,8 @@ class EffectiveHumanReview(_ReviewModel):
     machine_result_role_origin: ResultRoleOrigin
 
     def comparison_digest(self) -> str:
-        """Address what candidates are rendered and judged under, without `group_by`,
-        which only spells how rounds group and so never separates two launches."""
+        """Address the settings candidates render under, leaving out `group_by`: it
+        names how rounds group, so it never separates two launches."""
         snapshot = self.normalized_json()
         del snapshot["descriptor"]["group_by"]
         return _address(snapshot)

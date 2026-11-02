@@ -106,7 +106,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    """Return to one round sequence per task version; numbers stay unique per one."""
+    """Return to one round sequence per task version; numbers stay unique in each."""
     op.drop_column("human_review_decisions", "shown_task_ids")
     _freeze(_WORKING)
     op.drop_index(op.f(_INDEX), table_name=_TABLE)

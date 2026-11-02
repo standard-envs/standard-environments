@@ -51,8 +51,7 @@ async def open_human_review(
     group, _ = await _authorize(session, principal, group_id, task_id, write=True)
     scope = await _scope(session, group)
     family = await _task_family(session, task_id)
-    # Opens from any group or version in the scope reuse the first mapping under this
-    # lock.
+    # Opens from any group or version in the scope reuse one mapping under this lock.
     await _lock_scope(session, scope, family)
     collection = await _collection(session, scope, family)
     if collection is None or collection.state != "ready":

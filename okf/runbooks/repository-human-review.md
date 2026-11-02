@@ -104,7 +104,7 @@ tasks stay separate. A round needs at least two eligible outputs; failed or miss
 outputs appear as coverage, without a quality zero. The same model from two groups is
 two blind candidates, each labeled with the task version it ran. A run whose captured
 review settings render differently from the newest launch's, or an earlier draft
-revision of a version, is left out as `contract_changed`; `group_by` (`task`, or the earlier `task_version`) does not count.
+revision of a version, is left out as `contract_changed`; `group_by` (`task`, or the earlier `task_version`) is not compared.
 Originals must match within a version, and across versions each candidate shows its
 own. A saved decision records the versions shown. Outside a benchmark, a review covers the
 launching user's own groups.

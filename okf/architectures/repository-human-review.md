@@ -155,9 +155,10 @@ Each reviewer gets one presentation per round with randomized opaque labels, cre
 under the scope's advisory lock so competing opens from any group reuse one mapping.
 Each candidate carries the task version it ran (`task_id`, `version`); that is task-level
 and names no model. The reader's version selector shows any set of versions, every one
-by default, and keeps the last shown version shown. A save records the versions shown
-(`shown_task_ids`; every version in the round when the field is omitted) and refuses
-with 409 a pick from a version it says was hidden or a version outside the round.
+by default, and never hides the last shown version. A save records the versions shown
+(`shown_task_ids`; every version in the round when the field is omitted). It refuses
+with 409 a pick from a version it says was hidden, and a shown version outside the
+round.
 Saves take the same lock before reading the newest round, and an export reads the
 round its reveal check read, so a round committed meanwhile is never exported. Host controls save favorite, tied
 subset, none or skip with authenticated identity, expected revision and idempotency
