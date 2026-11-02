@@ -277,21 +277,21 @@ def steps(plan: dict) -> list[dict]:
     return found
 
 
-def _described(details: dict[str, Any]) -> list[str]:
-    """The reward-details criteria with wording; a bare id gives a case nothing to key on."""
-    return [c["description"] for dim in details.values() if isinstance(dim, dict)
-            for c in dim.get("criteria", []) if isinstance(c, dict) and c.get("description")]  # fmt: skip
-
-
 def _criterion_readers() -> dict[str, Callable[[Any], list[str]]]:
     """How each grader detail file keeps its wording: the suggestion check's own rows, so a
-    format the check reads keys a case too, with `_described` for reward details."""
+    format the check reads keys a case too, with `described` for reward details."""
     scripts = str(PACKAGE / "src" / "scripts")
     sys.path.insert(0, scripts)
     try:
-        return {**importlib.import_module("ra_metrics").CRITERION_FILES, "reward-details.json": _described}
+        metrics = importlib.import_module("ra_metrics")
     finally:
         sys.path.remove(scripts)
+
+    def described(details: Any) -> list[str]:
+        """The reward-details criteria with wording; a bare id gives a case nothing to key on."""
+        return [c["description"] for c in metrics.criteria_of(details) if c.get("description")]
+
+    return {**metrics.CRITERION_FILES, "reward-details.json": described}
 
 
 def scan_files(files: Iterable[tuple[str, int, Callable[[], IO[bytes]]]]) -> tuple[dict[str, list[str]], bool]:
@@ -486,9 +486,11 @@ def step_instruction(b: dict, found: Plugin, case: dict, step: dict, *, last: bo
         lines = [f"Check a benchmark run's suggestions {where}. Its report is in `{out}`.", "",
                  f"1. If `{out}/briefs/suggestion-check.md` exists, read it and do exactly what it says.",
                  f"2. Run `{finish}`, which writes the final report. If any of its `problems` start with",
-                 "   `suggestion-check.json:`, rewrite that suggestion without the leak, run",
-                 f"   `python3 {s}/ra_report.py check --out {out} --json`, follow its brief as in step 1",
-                 "   and run the finish command again, once."]  # fmt: skip
+                 "   `suggestion-check.json:`, rewrite that suggestion without the leak. The reports above",
+                 f"   it are built from its words, so run `python3 {s}/ra_report.py groups --out {out} --json`,",
+                 f"   `python3 {s}/ra_report.py master --out {out} --json` and",
+                 f"   `python3 {s}/ra_report.py check --out {out} --json` in turn, follow each brief they",
+                 "   return as in step 1 and run the finish command again, once."]  # fmt: skip
     elif step["kind"] == "master":
         lines = [f"Write the master summary of a benchmark run {where}. Its capability groups are",
                  f"analyzed in `{out}`.", "",

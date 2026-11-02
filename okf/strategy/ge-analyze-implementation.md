@@ -222,7 +222,9 @@ file or a quote that is not in the words all publish, as every suggestion did be
 so a reader that fails cannot empty a report. The `built_from` marker only decides whether
 `check` writes a new brief, and it changes with a suggestion, a criterion or a rule row. The app's
 final check has no answer file in its copy, so it keeps a hold from `recommendations.json` only
-while the suggestion's words match the digest the hold carries. `ra_plan` counts the reader only
+while the suggestion's words match the digest the hold carries. A rewritten task suggestion changes
+the analysis its capability group's reports are hashed from, so skill step 8 sends those reports and
+the master summary back to an agent before the check reads again. `ra_plan` counts the reader only
 when criteria are staged.
 
 The rule rows are `config/suggestion-rules.toml`, and a test holds each `id` to a hazard in the

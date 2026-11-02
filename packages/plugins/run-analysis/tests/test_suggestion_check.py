@@ -21,6 +21,7 @@ from ge_core.harbor.verifier_details import VERIFIER_DETAIL_FORMATS
 CRITERION = "The review names the off-by-one in pagination.py"
 LEAK = "check pagination.py for an off-by-one"
 RUBRIC = Path(__file__).parents[1] / "evals" / "generator" / "rubric" / "criteria.toml"
+SKILL = Path(__file__).parents[1] / "src" / "plugin" / "skills" / "analyze-runs" / "SKILL.md"
 
 
 def _staged_criteria(out: Path, index: dict) -> None:
@@ -340,6 +341,21 @@ def test_a_run_suggestion_is_checked_like_a_task_suggestion(analyzed, out, capsy
     assert not [row for row in found["suggestions"] if row["id"] == "run:1"]
     assert [row["id"] for row in found["held_back"]] == ["run:1"]
     assert "run:1" in (out / "SUMMARY.md").read_text()
+
+
+def test_a_rewritten_task_suggestion_sends_its_reports_back_to_an_agent(analyzed, out, capsys):
+    """A group's reports hash its analyses, so a rewrite makes them stale; the commands skill step 8
+    runs next each return the brief that rebuilds them, or the app's final check fails."""
+    _staged_criteria(out, analyzed)
+    _suggested(out, analyzed)
+    _reports(out, capsys, {"suggestions": [], "verdicts": []})
+    _suggested(out, analyzed, change="Compare the grader's bar with the rubric it states.")
+
+    run = ra_report.Run(out)
+    step = re.search(r"^8\. \*\*Finish\.\*\*.*$", SKILL.read_text(), re.M).group(0)
+
+    assert ra_report.write_group_briefs(run)["briefs"]
+    assert step.index("ra_report.py groups --out <out> --json") < step.index("go back to step 7")
 
 
 def test_the_check_file_stays_out_of_the_filed_report():

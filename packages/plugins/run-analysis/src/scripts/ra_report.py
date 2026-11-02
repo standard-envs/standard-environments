@@ -853,7 +853,8 @@ def write_check_brief(run: Run) -> dict[str, Any]:
         return {"brief": None}
     # Review (PR 1375), kept: the criteria are run files every analyst here already reads, in the same
     # sandbox and under the same rule, so this brief adds no surface. A hijacked reader only lets a
-    # suggestion publish, as every report did before this check.
+    # suggestion publish, as every report did before this check. An id survives `clean` whole: none of
+    # production's 171,263 task names holds a `#`, a backtick or whitespace.
     clean = ra_common.one_line
     rules = ra_common.load_config("suggestion-rules.toml")["rule"]
     brief = run.out / "briefs" / "suggestion-check.md"

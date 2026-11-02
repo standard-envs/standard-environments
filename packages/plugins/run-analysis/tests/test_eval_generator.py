@@ -116,6 +116,16 @@ def test_a_case_graded_through_another_detail_file_is_keyed() -> None:
     assert criteria == {name: ["names_the_off_by_one"]}
 
 
+def test_a_criterion_nested_under_a_group_component_keys_the_case() -> None:
+    """RewardKit 0.2 nests a dimension's criteria under components[].detail; the check reads them."""
+    criterion = {"name": "c1", "description": "The health check reads one hard-coded model", "value": 0.5}
+    component = {"name": "content", "detail": {"kind": "llm", "criteria": [criterion]}}
+    body = json.dumps({"quality": {"kind": "group", "score": 0.5, "components": [component]}}).encode()
+    name = f"files/{TRIAL}/sha256-122c5fbbb4a5e4f27d70197b3__Ebb4nut/verifier/reward-details.json"
+    criteria, _ = generate.scan_files([(name, len(body), lambda: io.BytesIO(body))])
+    assert criteria == {name: [criterion["description"]]}
+
+
 def test_the_shipped_criteria_subtract_only_as_hazards() -> None:
     """Every shipped hazard has a negative weight and no other row does."""
     hazards = {n for n, r in ROWS.items() if r["dimension"] == generate.HAZARDS}
@@ -514,11 +524,13 @@ def test_a_single_job_task_finishes_and_grades_at_the_check(tmp_path: Path) -> N
 
 
 def test_the_check_step_rewrites_a_refused_suggestion_as_the_skill_does(tmp_path: Path) -> None:
-    """Skill step 8 rewrites what the check refused and checks it again, once; the eval does too."""
+    """Skill step 8 rewrites what the check refused, rebuilds the reports on it and checks again,
+    once; the eval does too."""
     case = _case(tmp_path / "cases", plan=_plan(["unclassified"], master=False, mode="job"))
     assert generate.main(["--cases", str(case.parent), "--out", str(tmp_path / "tasks")]) == 0
     text = (tmp_path / "tasks/c/steps/suggestion-check/instruction.md").read_text()
-    assert "`suggestion-check.json:`" in text and "ra_report.py check --out" in text
+    rebuilds = [text.index(f"ra_report.py {step} --out") for step in ("groups", "master", "check")]
+    assert "`suggestion-check.json:`" in text and rebuilds == sorted(rebuilds)
 
 
 def test_a_report_an_older_skill_wrote_is_the_baseline_not_the_oracle(tmp_path: Path) -> None:
