@@ -775,3 +775,32 @@ it("explains cost per 0.1 reward in its own (i), not as the cost of a trial", ()
   expect(CARDS.find((c) => c.id === "c-tenth")!.info).toBe("cost_per_tenth");
   expect(whatWhy(patched({}).m, "cost_per_tenth").what).toMatch(/divided by its mean reward/);
 });
+
+/** The `split` board with a field stored on the model's first two tasks only, as a field missing some tasks stores it. */
+const partlyFielded = () => {
+  const v = split(), [t0, t1] = modelTasks();
+  const row = (task: string, mean: number) => ({ key: "reward", task, n: 3, mean, sd: null, lo: mean, q1: mean, median: mean, q3: mean, hi: mean });
+  return patched({ ...v.m.d, task_field: [row(t0, 0.1), row(t1, 0.9)] });
+};
+
+it("orders By task by the field where it holds a task, and by the lineup's own median elsewhere", () => {
+  // Field medians 0.1 and 0.9 on tasks 0 and 1; task 2 has only the lineup's median, 0.2.
+  const v = partlyFielded();
+  expect((linesByTask(v, "reward").opt.xAxis as { data: string[] }).data).toEqual([0, 2, 1].map((i) => v.m.taskShort(modelTasks()[i])));
+});
+
+it("orders the heatmap by the field mean where stored, and by the mean across run groups elsewhere", () => {
+  // Field means 0.1 and 0.9 on tasks 0 and 1; task 2's mean across its run groups is 0.2.
+  const v = partlyFielded();
+  expect((taskGrid(v, "reward").opt as { yAxis: { data: string[] } }).yAxis.data).toEqual([1, 2, 0].map((i) => v.m.taskShort(modelTasks()[i])));
+});
+
+it("names a share part measured on fewer tasks than the run group's other parts", () => {
+  // Production (2026-11-01): seven run groups time environment setup on 2 to 7 tasks and the rest on 23 to 256.
+  const phases = ["setup_seconds", "agent_setup_seconds", "agent_execution_seconds", "verifier_seconds"];
+  const configs = [...stored.configs, ...phases.map((k, i) => configRow(k, "c0", 10 * (i + 1), i ? 225 : 5)), ...phases.map((k, i) => configRow(k, "c1", 10 * (i + 1), 3))];
+  const built = CARDS.find((c) => c.id === "t-split")!.build!(patched({ configs }), { scope: "all", metric: "", tau: "0.5" }, null);
+  const { label } = patched({}).m;
+  expect(built.note).toContain(`Environment setup for ${label.c0} (5 of 225 tasks)`);
+  expect(built.note).not.toContain(label.c1);
+});

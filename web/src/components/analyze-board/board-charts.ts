@@ -220,7 +220,7 @@ export function roundTotals(v: View, key: string, scope: string): Built {
 }
 
 /** Every metric by task: one line per lineup run group over the field's range, where the complete run
-    groups give one; with none, its tasks run from the lowest median of the lineup's own values up. */
+    groups give one; elsewhere its tasks run by the median of the lineup's own values. */
 export function linesByTask(v: View, key: string): Built {
   const log = logScale(v, key, v.lineup.flatMap((id) => v.m.cells(key, id).map((c) => c.mean))), unit = unitOf(v, key);
   const tasks = v.m.tasks.filter((t) => v.m.taskField(key, t) || v.m.ids.some((id) => v.m.cell(key, id, t)));
@@ -240,10 +240,11 @@ export function linesByTask(v: View, key: string): Built {
   const only = one(v) ? v.lineup[0] : null;
   /** The median of the lineup's own values on task *t*, which orders the tasks where no field is stored. */
   const own = (t: string) => median(v.lineup.flatMap((id) => { const x = v.m.cell(key, id, t)?.mean; return bad(x) ? [] : [x]; }));
-  // Without a field, name order zigzags across hundreds of tasks; a task the lineup did not run draws nothing.
-  const order = !tasks.some(field) ? tasks.filter((t) => own(t) !== null).sort((a, b) => own(a)! - own(b)!)
-    : only ? [...tasks].sort((a, b) => (v.m.cell(key, only, a)?.mean ?? Infinity) - (v.m.cell(key, only, b)?.mean ?? Infinity))
-      : [...tasks].sort((a, b) => (field(a)?.median ?? 0) - (field(b)?.median ?? 0));
+  /** Where task *t* sits: the field's median where stored, else the lineup's own median. */
+  const at = (t: string) => field(t)?.median ?? own(t);
+  // Name order zigzags across hundreds of tasks; a task neither the field nor the lineup measured draws nothing.
+  const order = only && tasks.some(field) ? [...tasks].sort((a, b) => (v.m.cell(key, only, a)?.mean ?? Infinity) - (v.m.cell(key, only, b)?.mean ?? Infinity))
+    : tasks.filter((t) => !bad(at(t))).sort((a, b) => at(a)! - at(b)!);
   /** The field's band on each task, from *lo* to *hi* of its stored spread. */
   const band = (lo: "lo" | "q1", hi: "hi" | "q3", fill: string): Option => ({
     type: "custom", silent: true, z: 1, encode: { x: [0, 3], y: [1, 2, 4, 5] },
@@ -340,13 +341,20 @@ export function stacked(v: View, parts: Part[], o: { scope: string; sortKey?: st
   const pct = (x: number) => `${Math.round(x * 100)}%`;
   // Medians do not add up to a median total, so a sum of median parts is named for what it is.
   const sumName = parts.some((p) => !p.get && v.m.reg[p.key]?.config_aggregate === "median") ? "Sum of medians" : "Total";
-  // A part a run group did not record is unknown, not zero; its bar shares out the parts it has and says so.
-  const gaps = new Map<string, string[]>();
+  // A part a run group did not record is unknown, not zero, and one measured on fewer tasks is another sample; both are named.
+  const gaps = new Map<string, string[]>(), short = new Map<string, string[]>();
   for (const id of o.share ? ids : []) {
     const lacks = parts.filter((p) => bad(val(p, id))).map((p) => p.label).join(" and ");
     if (lacks) gaps.set(lacks, [...(gaps.get(lacks) ?? []), v.m.label[id]]);
+    const tasks = parts.flatMap((p) => { const n = p.get || bad(val(p, id)) ? undefined : v.m.row(p.key, id)?.n; return n === undefined ? [] : [[p.label, n] as const]; });
+    const most = Math.max(0, ...tasks.map(([, n]) => n));
+    for (const [part, n] of tasks) if (n < most) short.set(part, [...(short.get(part) ?? []), `${v.m.label[id]} (${n} of ${most} tasks)`]);
   }
-  return { h: rowsHeight(ids.length) + 20, missing, note: gaps.size ? `Not recorded, so these bars share out the other parts: ${[...gaps].map(([part, names]) => `${part} for ${names.join(", ")}`).join("; ")}.` : undefined, opt: { ...base(v),
+  /** Each part and the run groups it applies to, as a note lists them. */
+  const listed = (by: Map<string, string[]>) => [...by].map(([part, names]) => `${part} for ${names.join(", ")}`).join("; ");
+  const note = [gaps.size ? `Not recorded, so these bars share out the other parts: ${listed(gaps)}.` : "",
+    short.size ? `Measured on fewer tasks than the other parts, so its share mixes samples: ${listed(short)}.` : ""].filter(Boolean).join(" ");
+  return { h: rowsHeight(ids.length) + 20, missing, note: note || undefined, opt: { ...base(v),
     grid: { left: 18, right: o.share ? 70 : 30, top: 34, bottom: 28, containLabel: true },
     legend: { top: 0, left: 0, itemWidth: 10, itemHeight: 10, icon: "roundRect", textStyle: { color: v.T.ink, fontSize: 12 } },
     // Quarter steps end on 100%; four automatic splits put 90% against it.
@@ -531,8 +539,9 @@ export function taskGrid(v: View, key: string): Built {
     const xs = ids.flatMap((id) => { const x = v.m.cell(key, id, t)?.mean; return bad(x) ? [] : [x]; });
     return xs.length ? xs.reduce((s, x) => s + x, 0) / xs.length : -1;
   };
-  const fielded = v.m.d.task_field.some((r) => r.key === key);
-  const tasks = [...v.m.tasks].sort((a, b) => (fielded ? (v.m.taskField(key, b)?.mean ?? 0) - (v.m.taskField(key, a)?.mean ?? 0) : across(b) - across(a)));
+  /** Where task *t* sits: the field mean where stored, else its mean across the run groups that ran it. */
+  const place = (t: string) => v.m.taskField(key, t)?.mean ?? across(t);
+  const tasks = [...v.m.tasks].sort((a, b) => place(b) - place(a));
   const data = ids.flatMap((id, i) => tasks.flatMap((t, j) => { const c = v.m.cell(key, id, t); return c ? [{ value: [i, j, c.mean], cfg: id, name: v.m.label[id], task: t, n: c.n }] : []; }));
   if (!data.length) return empty(v, "No graded trials in this group");
   return { h: Math.max(320, tasks.length * 30 + 160), opt: { ...base(v),

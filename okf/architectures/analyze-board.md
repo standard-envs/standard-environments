@@ -525,7 +525,9 @@ its median across tasks, and medians do not add up to a median total, so the hov
 "Sum of medians"; on RandomBench that sum is within 6% of the median per-task total. The time
 parts are means, so their end is the total. A part a run group did not record is unknown, not
 zero: its bar shares out the parts it has, its hover reads "not recorded", and a note under the
-chart names it (on RandomBench, environment setup for three run groups). A fraction under 0.01 keeps
+chart names it (on RandomBench, environment setup for three run groups). A part measured on fewer
+tasks than the run group's other parts is a different sample, and the note names it with both
+counts (seven stored run groups time environment setup on 2 to 7 tasks and the rest on 23 to 256). A fraction under 0.01 keeps
 a third decimal and one under 0.0005 a significant digit, so a stored edit share of 0.0002 does not
 print as 0.000.
 A run group is named by its model and effort. Where two share that name, each gains the
@@ -574,13 +576,14 @@ the projector classes `unscored`. A pair of graders too small for either agreeme
 only one level gets a row naming what the other needs. Each "By task"
 line is named in a legend on the right with its run group, its stored median and, only where it
 measured fewer of its tasks than it ran, a count such as "3/5 measured"; an end label sat at a
-line's last task, mid-plot for a run group that ran only some, and collided. Where no complete
-run group gives a field median, the tasks run from the lowest median of the lineup's own values
-up, and a task no lineup run group ran is left off. Output speed is
+line's last task, mid-plot for a run group that ran only some, and collided. Clicking a legend
+name picks that run group, as clicking its line does, instead of hiding the line. A task with a
+field median sits by it; one without sits by the median of the lineup's own values, and a task
+with neither is left off. Output speed is
 drawn in the Time and speed sector. The task
 heatmap of a group with no graded trials says so instead of drawing an empty grid; with no
 complete run group it has no field mean, so it orders tasks by their mean across the run groups
-that ran them, and its caption says so. Run group names head its columns, since a grid of
+that ran them (a task the field leaves out sits the same way), and its caption says so. Run group names head its columns, since a grid of
 hundreds of tasks runs thousands of pixels.
 A grader criterion counts as a count, with no better direction, when any run group's cell
 holds a value above 1, complete or not. Each chart gives screen readers its data, or the

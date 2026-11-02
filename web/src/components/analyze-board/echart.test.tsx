@@ -37,3 +37,15 @@ it("gives screen readers each chart's data, or the reason it has none, under its
   expect(aria(0).label.general?.withoutTitle).toMatch(/^By task/);
   expect(aria(1).label.description).toBe("Every task. No graded trials in this group");
 });
+
+it("picks a run group named in a legend, as its line and axis names do, and keeps its line drawn", () => {
+  const picked: string[] = [];
+  render(<EChart built={{ h: 100, opt: {} }} hub={new Set()} onPick={(key) => picked.push(key)} label="By task"
+    configOf={(name) => (name === "Model c0" ? "c0" : null)} labelOf={(key) => `Model ${key}`} />);
+  charts[0].on.legendselectchanged({ name: "Model c0", selected: { "Model c0": false } });
+  expect(picked).toEqual(["c0"]);
+  expect(charts[0].dispatchAction).toHaveBeenCalledWith({ type: "legendSelect", name: "Model c0" });
+  // A legend of parts, not run groups, keeps ECharts' own toggle.
+  charts[0].on.legendselectchanged({ name: "Cached input", selected: {} });
+  expect(picked).toEqual(["c0"]);
+});

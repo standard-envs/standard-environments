@@ -53,6 +53,14 @@ export function EChart({ built, hub, configOf, labelOf, onPick, label }: {
     /** Run *fn* on every other chart in the board's hub, in every sector. */
     const others = (fn: (c: echarts.ECharts) => void) => { for (const c of hub) if (c !== instance) fn(c); };
     instance.on("click", (p) => { const key = keyOf(p as EventParams); if (key) pick.current(key); });
+    // A legend click fires no click event: a run group's name picks it and keeps its line; a part's toggles as ECharts does.
+    instance.on("legendselectchanged", (p) => {
+      const { name } = p as { name: string };
+      const key = resolve.current(name, undefined, undefined);
+      if (!key) return;
+      instance.dispatchAction({ type: "legendSelect", name });
+      pick.current(key);
+    });
     // A point's own name can be its task or x value, so the run group is named from its key.
     instance.on("mouseover", (p) => {
       const key = keyOf(p as EventParams);

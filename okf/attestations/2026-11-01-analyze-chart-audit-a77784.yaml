@@ -39,3 +39,10 @@
   status: pass
   method: "Re-read the share-bar and number-format sentences against board-charts.ts stacked (gaps note, 'not recorded' hover) and board-model.ts fmt (fraction branch); counts are from a read-only probe of stored boards (parts_present.py: 9 run groups without setup_seconds, 29 fractions under 0.0005). Worktree browser on RandomBench all-runs shows the note for three run groups. board-charts.test.ts passes (126 tests). The rest of the note was not re-read."
   details: "A share bar missing a part keeps its row and names the part; fractions under 0.0005 keep a significant digit."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix-analyze-chart-audit"
+  at: "2026-11-02T00:30:10Z"
+  kind: reread
+  status: pass
+  method: "Re-read the By task legend and order sentences, the heatmap order sentence and the share-bar sample sentence against board-charts.ts (linesByTask at, taskGrid place, stacked short), echart.tsx (legendselectchanged) and the round-4 tests; counts from r4_probe.py (read-only production). Worktree browser on RandomBench: legend click empties the lineup, the time card names setup on 5 of 227 tasks. 130 web tests pass. The rest of the note was not re-read."
+  details: "Legend names pick run groups; By task and the heatmap order field-less tasks by the lineup; a share part on fewer tasks is named."
