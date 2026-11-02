@@ -8,6 +8,7 @@ import * as campaignsApi from "@/data/campaigns-client";
 import type { Campaign } from "@/data/campaigns-client";
 import * as identityStore from "@/lib/identity-store";
 import { visibleNav } from "@/lib/nav";
+import { formatViewerTimestamp } from "@/lib/utils";
 
 import CampaignsPage from "./page";
 
@@ -188,7 +189,7 @@ describe("Campaigns tab", () => {
     const added = Date.parse("2026-10-28T12:00:00Z");
     renderPage([campaign({ createdAt: added }), campaign({ campaignId: "44444444-4444-4444-8444-444444444444", status: "filling", firedAt: null, createdAt: added })]);
 
-    const stamps = await screen.findAllByText(/^2026-10-28 \d{2}:\d{2}/);
+    const stamps = await screen.findAllByText(formatViewerTimestamp("2026-10-28T12:00:00.000Z"));
     expect(stamps).toHaveLength(2);
     for (const stamp of stamps) {
       expect(stamp.closest("time")).toHaveAttribute("dateTime", "2026-10-28T12:00:00.000Z");
