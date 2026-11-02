@@ -21,6 +21,9 @@ with workflow.unsafe.imports_passed_through():
     from ge_worker.workflows.retry import ONE_ATTEMPT, RESTART_SAFE
 
 #: Staging authorizes and lists every trial; a run of a whole round takes minutes.
+# Review (unbounded staging retries, PR 1409): by decision, no cap or attempt budget.
+# The largest production trees (42k files) stage in under 5 s against this hour, and a
+# stage that keeps failing retries until its owner cancels the run, which stops it.
 _STAGE_TIMEOUT = timedelta(hours=1)
 _STEP_TIMEOUT = timedelta(minutes=5)
 _LOOK_EVERY = timedelta(seconds=30)
