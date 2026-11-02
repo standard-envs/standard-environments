@@ -197,8 +197,9 @@ The Two-VM GCP Batch Execution Architecture provides cryptographic isolation, an
    records Harbor's `VerifierTimeoutError` (a lowered CPU limit can throttle a verifier past it), a
    missing or unreadable `usage.json`, or `oom_watched: false` all fail the job at the grader stage
    with the retryable reason `grader_lowered_limit_failure` (a `ge_core.retry_policy` row), so a
-   run group's automatic retry regrades the retained output, and the recorded measurement makes
-   that regrade, and every later grader of the task, agent and model, run at the declaration.
+   run group's automatic retry regrades the retained output. A recorded kill, timeout or
+   `oom_watched: false` makes that regrade, and every later grader of the task, agent and model,
+   run at the declaration; a missing `usage.json` records nothing, so its regrade runs lowered again.
    A standalone job shows the failure and is regraded by an operator's Retry.
    Every phase also records what it used: the runner samples `docker stats` for each trial's
    containers (grouped by compose project) and `/proc/meminfo` every 5 s and counts Docker's `oom`

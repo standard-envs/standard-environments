@@ -159,3 +159,10 @@
   status: pass
   method: "Read the registry sentence against retry_policy's grader_lowered_limit_failure row (automatic, grader stage) and the runner's terminal call; the U4 grade test asserts the row is automatic. The rest of the note was not re-read."
   details: "The registry reason is renamed grader_lowered_limit_failure and covers timeouts and unwatched runs."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/perf-right-size-trial-vms"
+  at: "2026-11-02T00:14:36Z"
+  kind: reread
+  status: pass
+  method: "Read the lowered-limit regrade sentence against _lowered_limits_may_have_failed, GcpBatchRunner._terminal (persists the record with its usage), provider_metadata/_phases_payload, metering._close_job_attempts/record_close (writes a measurement only when usage is present) and measured_grader_peak's veto. The rest of the note was not re-read."
+  details: "PR 1374 wording: a recorded kill, timeout or oom_watched false makes the regrade run at the declaration; a missing usage.json records nothing, so its regrade runs lowered again."
