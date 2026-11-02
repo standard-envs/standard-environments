@@ -1,0 +1,49 @@
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/okf-renew-infra-notes"
+  at: "2026-11-02T23:53:33Z"
+  kind: reread
+  status: pass
+  method: "Controller read the whole body against modules/cloud-sql/main.tf (tier variable, PD_SSD autoresize, 7-day PITR and backups, iam_authentication and idle_in_transaction flags, deletion protection, Token Creator bindings), dev main.tf, dev.auto.tfvars, variables.tf, versions.tf (1.16.4, provider 7.33.0), main_vm.tf, network_app.tf, deployer.tf, billing_export.tf, billing_job.tf, plugin_run.tf, db_dumps.tf, alerting.tf, zero.tf, modules/temporal-server, infra/gcpbatch/batch_events.tf, infra/main-vm/compose.yaml, ge_api settings.py and performance.py, ge_worker main.py, settings.py and service.py, web api-transport.ts, the 20261011 index migration and the live database-migration-dev environment rules (branch policy, no required reviewers). The 2026-09 incident figures are a dated record and were not re-measured."
+  details: "The runtime account also reads the two runner-trust secrets; instance metadata also names the plugin job, the billing job and the Zero VM; the Zero section says production runs the pilot. stale_after renewed 30 days to 2026-12-02."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "claude/okf-renew-infra-notes"
+  at: "2026-11-02T23:53:34Z"
+  kind: reread
+  status: pass
+  method: "Controller read the whole body against .github/workflows/migrate-database.yml (pending decision, concurrency, 60-minute timeout, guard calls at lines 140/186/234, proxy pin, gate variables), infra/main-vm/require-migration-head.sh, github_migrations.tf (attribute_condition), variables.tf and dev.auto.tfvars, outputs.tf, migrations/env.py, ge_api/db/migration_retry.py, scripts/migrate.py, migrations_report.py, settings.py, last-release.sh, scripts/deploy_decide.py, infra/beast/ge-release-healer.service, the two named tests and the live database-migration-dev environment rules from the GitHub API."
+  details: "No approval step exists (the environment has a main branch policy and no required reviewers), so the approval wording is gone; the head guard also compares Zero's publication.json; a later merge with no migration no longer fails a run; database_url defaults to empty and required_database_url refuses it. stale_after renewed 30 days to 2026-12-02."
+- note: "okf/runbooks/cloud-sql-database-cutover.md"
+  by: "claude/okf-renew-infra-notes"
+  at: "2026-11-02T23:53:35Z"
+  kind: reread
+  status: pass
+  method: "Controller read the whole body against mise.toml's control-plane:tf:* and control-plane:db:* tasks, infra/control-plane/scripts (migrate_ge_database.sh, restore_database_snapshot.sh, verify_database_copy.sh, prepare_database_target.sh, print_database_env.sh), versions.tf, modules/cloud-sql/main.tf, main_vm.tf secret reads, ge_api/db/session.py, compose.yaml, .env.local.example and settings.py. The dated 2026-09-05 figures are a historical record and were not re-measured."
+  details: "A dated status line says the service rollout finished (production on Cloud SQL since 2026-09-29); the section 5 sentence now names only main_vm_enabled in dev.auto.tfvars. stale_after renewed 30 days to 2026-12-02."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/okf-renew-infra-notes"
+  at: "2026-11-02T23:53:36Z"
+  kind: reread
+  status: pass
+  method: "Controller read the whole body against services/zero (package.json pins, Dockerfile, body.ts, handler.ts caps, queries.ts, launcher.ts intervals, publication.json), .nvmrc, ge_api sync_reads.py, signed_tokens.py, settings.py, leaderboard_model_groups.py, stored_leaderboard.py, analyze_stats.py, visibility.py, improvement_issues.py, the stored-page migrations, zero.tf, infra/zero/set-zero-release.sh and test_bootstrap.sh, and web zero-leaderboard-page.ts, leaderboard-group-owners.ts and zero-reads.tsx. The dated measurements and the cost estimate are historical records and were not re-measured."
+  details: "Body unchanged (the table count was fixed in #1411). stale_after renewed 30 days to 2026-12-02."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/okf-renew-infra-notes"
+  at: "2026-11-02T23:54:36Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because gcp-control-plane changed. Searched both for runner-trust secrets, instance metadata, zero_enabled and the Zero pilot: one unrelated 'secret' hit each (capacity-model:177 a worker secret version, compute-usage-metering:109 a per-job secret delete). Bodies not re-read."
+  details: "Nothing these notes state depends on the three gcp-control-plane corrections."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/okf-renew-infra-notes"
+  at: "2026-11-02T23:54:36Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because gcp-control-plane changed. Searched both for runner-trust secrets, instance metadata, zero_enabled and the Zero pilot: one unrelated 'secret' hit each (capacity-model:177 a worker secret version, compute-usage-metering:109 a per-job secret delete). Bodies not re-read."
+  details: "Nothing these notes state depends on the three gcp-control-plane corrections."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/okf-renew-infra-notes"
+  at: "2026-11-02T23:54:37Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because zero-display-sync changed, and that change is its stale_after date alone. Searched campaigns.md for Zero publication, columns and kinds: nothing restated there changed. Body not re-read."
+  details: "No change needed."
