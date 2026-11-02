@@ -3848,6 +3848,12 @@ class LeaderboardGroupsWrite(BaseModel):
     groups: list[LeaderboardComparisonGroup] = Field(min_length=1)
 
 
+class GroupWatch(BaseModel):
+    """Whether a saved group's new trials are analyzed when its runs finish."""
+
+    watched: bool
+
+
 class AnalyzeBoardRead(BaseModel):
     """A group's stored Analyze board and the benchmark's judge pairing, as stored; the
     documents are keyed by the metric registry, so they stay open mappings."""

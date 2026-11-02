@@ -1515,6 +1515,8 @@ class BoardOwner:
     rebuild: Callable[[async_sessionmaker[AsyncSession], UUID], Awaitable[bool]]
     tables: tuple[Any, ...]
     owner_column: str
+    #: The owner's column on `LeaderboardGroup`, which a saved group's watch reads.
+    saved_column: str
 
 
 async def _benchmark_boards(
@@ -1620,6 +1622,7 @@ BOARD_OWNERS = (
         rebuild_benchmark,
         (AnalyzeGroupStats, AnalyzeJudgeStats),
         "benchmark_id",
+        "custom_benchmark_id",
     ),
     BoardOwner(
         "dataset",
@@ -1627,6 +1630,7 @@ BOARD_OWNERS = (
         _dataset_boards,
         rebuild_dataset,
         (AnalyzeDatasetStats, AnalyzeDatasetJudgeStats),
+        "dataset_id",
         "dataset_id",
     ),
 )
@@ -1676,6 +1680,18 @@ def owner_of(row: StoredBoard) -> tuple[str, UUID]:
         if isinstance(row, kind.tables):
             return kind.kind, getattr(row, kind.owner_column)
     raise TypeError(f"not a stored board: {type(row).__name__}")
+
+
+async def family_owners(
+    session: AsyncSession, families: Iterable[Family]
+) -> set[tuple[str, UUID]]:
+    """The (kind, owner) of every owner holding one of these families; marks nothing."""
+    changed = set(families)
+    return {
+        (kind.kind, owner_id)
+        for kind in BOARD_OWNERS
+        for owner_id in await kind.holdings(session, changed, None)
+    }
 
 
 async def mark_family_boards(
@@ -2078,7 +2094,7 @@ async def _built_new_trials(
     """The new trials of a built board, refused as the board read refuses otherwise."""
     if await _building(session, stored, pending):
         raise AnalyzeStatsUnavailable("this board is being built")
-    return await new_trials(session, principal, stored)
+    return await new_trials(session, principal, list(stored.trial_ids))
 
 
 async def _status(

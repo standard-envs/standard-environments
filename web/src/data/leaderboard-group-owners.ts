@@ -1,3 +1,5 @@
+import { z } from "zod";
+
 import { customBenchmarkKeys } from "./custom-benchmarks-hooks";
 import { fetchCustomBenchmarkJson } from "./custom-benchmarks-client";
 import {
@@ -29,12 +31,26 @@ export type GroupOwnerClient = {
   page: (ownerId: string, options: PageOptions) => Promise<BenchmarkLeaderboardPage>;
   save: (ownerId: string, settings: LeaderboardGroups, group: ComparisonGroup, kind: GroupKind) => Promise<unknown>;
   preview: (ownerId: string, group: ComparisonGroup, kind: GroupKind) => Promise<BenchmarkLeaderboardPage>;
+  /** A saved group's route for whether its runs start an analysis when they finish. */
+  watchPath: (ownerId: string, groupId: string) => string;
   /** Remove one saved group; an owner that saves its whole list has none, so the bar offers no delete. */
   remove?: (ownerId: string, groupId: string) => Promise<unknown>;
 };
 
 /** A dataset's group route. */
 const datasetGroups = (datasetId: string) => `/datasets/${encodeURIComponent(datasetId)}/leaderboard/groups`;
+
+const groupWatchSchema = z.object({ watched: z.boolean() });
+
+/** Whether a saved group is watched. */
+export async function fetchGroupWatch(path: string, signal?: AbortSignal): Promise<boolean> {
+  return groupWatchSchema.parse(await fetchCustomBenchmarkJson(path, { signal })).watched;
+}
+
+/** Turn watching a saved group on or off; returns what the server kept. */
+export async function saveGroupWatch(path: string, watched: boolean): Promise<boolean> {
+  return groupWatchSchema.parse(await fetchCustomBenchmarkJson(path, { method: "PUT", body: JSON.stringify({ watched }) })).watched;
+}
 
 /** Every kind of group owner; a new kind is one row here, not a branch in the bar or editor. */
 export const GROUP_OWNERS: Record<GroupOwnerKind, GroupOwnerClient> = {
@@ -53,6 +69,7 @@ export const GROUP_OWNERS: Record<GroupOwnerKind, GroupOwnerClient> = {
       return saveLeaderboardGroups(id, settings.version, saved ? settings.groups.map((g) => g.group_id === group.group_id ? group : g) : [...settings.groups, group]);
     },
     preview: (id, group) => previewLeaderboardGroup(id, group),
+    watchPath: (id, groupId) => `/custom-benchmarks/${encodeURIComponent(id)}/leaderboard/groups/${encodeURIComponent(groupId)}/watch`,
   },
   dataset: {
     modelGroupsPath: /** A dataset's model-group route. */ (id) => `/datasets/${encodeURIComponent(id)}/leaderboard/model-groups`,
@@ -79,6 +96,7 @@ export const GROUP_OWNERS: Record<GroupOwnerKind, GroupOwnerClient> = {
     preview: async (id, group, kind) => pageSchema.parse(await fetchCustomBenchmarkJson(`${datasetGroups(id)}/preview`, {
       method: "POST", body: JSON.stringify({ kind, group }),
     })),
+    watchPath: (id, groupId) => `${datasetGroups(id)}/${encodeURIComponent(groupId)}/watch`,
     remove: (id, groupId) => fetchCustomBenchmarkJson(`${datasetGroups(id)}/${encodeURIComponent(groupId)}`, { method: "DELETE" }),
   },
 };

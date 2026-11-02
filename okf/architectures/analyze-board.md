@@ -24,6 +24,10 @@ covers:
   - "services/api/src/ge_api/services/leaderboard_model_groups.py"
   - "services/api/src/ge_api/services/leaderboard_model_refresh.py"
   - "services/api/src/ge_api/services/score_projection.py"
+  - "services/api/src/ge_api/services/watched_groups.py"
+  - "services/api/migrations/versions/20261102_watched_groups.py"
+  - "services/api/tests/test_watched_groups.py"
+  - "web/src/components/leaderboard-group-watch.tsx"
   - "services/api/migrations/versions/20261030_stored_flag_follows_mark.py"
   - "services/worker/src/ge_worker/workflows/analyze_rebuild.py"
   - "services/worker/src/ge_worker/analyze_rebuild.py"
@@ -465,6 +469,67 @@ report files. It does not use `AnalyzeControl`, whose list read names every job 
 itself has no cap. The count is read again when the window regains focus, since a filed report
 changes no board and nothing polls.
 
+## Watched groups
+
+A saved group can be watched, and is off until someone who may change it turns it on in the group
+bar (`GroupWatchToggle`, `GET`/`PUT .../leaderboard/groups/{group_id}/watch`, same on both lanes):
+anyone who may edit a custom benchmark, an admin for a public dataset group, the creator for a
+custom one. `watched_groups` holds the group, who watches it and the digest of the last trial set
+launched. It is a table, not a flag in `definition`, because a toggle must mark no board. Deleting
+a group deletes its row. A custom benchmark's default group has no `leaderboard_groups` row until
+someone saves one, so it cannot be watched.
+
+`drain` asks for no rebuild on a plain scored change. It asks when an owner holding the changed
+task has a watched group and a job in this change finished with nothing else in its run still going
+(`finished_watched_owners`), so a 258-job run asks once at the end. When one commit holds jobs of
+several runs, one run with nothing left is enough, and a run still going holds only itself. Every job asks, marked or not,
+because a run's last job may hold no trial (79 of 356 production runs on 2026-11-01). Two last jobs can commit
+together, and each would read the other as running, so the check takes a transaction advisory lock
+per run first: the second waits for the first commit and then reads that job finished. "Still
+going" is `unsettled` (`run_group_reruns.py`), the check a rerun makes. It reads each slot's current
+execution, so a retry's replacement counts and the job it replaced does not, and reads the public
+`status`, because `terminal_status` lands while results still ingest and the score queue fires when
+`status` flips after them. It also holds a failed job whose reason the automatic scheduler has yet
+to decide on, because `status` flips before `finish` decides (a median of 1.2 seconds later, 220
+production decisions on 2026-11-01). A decision that schedules a replacement leaves the run going,
+and the replacement's end asks. One that leaves none (92 of those 220) changes no status, so
+`schedule_automatic_run_group_retries` asks itself through `ask_after_retry_decisions`. A job in no
+run group has no run to wait for.
+
+A rebuild pass with no new mark ends on `launch_watched_groups`, in the worker because it holds the
+services and catalogs a launch needs. For each of the owner's watched groups, in its own commit, it
+takes the trials and runs of the group's stored boards (the judge pairing is the owner's, not a
+group's) and waits if a run is going. A dataset's board stores no run ids, so its trials name the
+runs to wait for. Otherwise it reads `new_trials` as the watcher and starts a
+`jobs` analysis of the trials they may send, unless their digest matches the last one launched.
+The launch runs as the watcher under `launch_plugin_run`'s rules: the admin's saved pick, the
+launch switch, and only runs the watcher submitted, or any an admin may read. An inactive watcher
+starts nothing, and neither does a watcher who could no longer turn watching on (a revoked share,
+or a custom benchmark's watcher moved off the contributor role), nor a group on an
+archived benchmark: the watch stays, so a new grant resumes it. Unless the switch lets everyone
+launch, the analysis sends only the watcher's own runs, because TM-30 accepts another person's run
+files reaching the admin's credential only under that setting. The setting is read when the analysis
+is queued: one queued under everyone still starts if an admin narrows it during the wait (a median
+of 7.6 minutes over 81 production analyses on 2026-11-01). A refusal is logged and stores no
+digest, so the next event tries again. A launch that breaks any other way is logged too, and so is a
+group whose board still holds a mark, because that board's trials miss what the pass could not
+rebuild (production logged one failed board rebuild in the 30 days to 2026-11-01). The owner's other
+groups are still checked, and then the pass raises so Temporal retries it, because a run asks only
+as it ends and nothing re-asks a board no one has open. A group that launched holds its digest, so a
+retry skips it. After three tries the workflow fails, a mark stays, and the next event tries again.
+The ask itself is not durable: a workflow start that fails after `drain` commits is logged, and only
+the next event asks again (production logged none in the 30 days to 2026-11-01). An ask while a pass runs is a signal to the running workflow, so a run finishing at any point of a
+pass gets one more, even a pass that ran out of tries, which answers the ask before it fails. Nothing polls, so a pass only runs when a run finishes, a removal asks for one,
+or a reader opens a marked board.
+
+Rules on both lanes: watching is off by default, and turning it on starts nothing by itself. The
+next pass for the owner analyzes every trial of the group no report has read, older ones included,
+whichever event started that pass: a reader opening a marked board, or a finished run, including
+one of another owner on a shared task. Only the last set launched is remembered, so a set does not
+launch twice in a row, a failed analysis does not start again by itself, and a new trial changes the
+set. Turning watching off deletes the row and its digest. An analysis still running has not read its
+trials, so a run finishing during it launches a set that overlaps it.
+
 Rules this sets for users, custom benchmarks and public datasets alike: a trial counts as new
 until a report this reader may read has read it, so two readers of one board can see
 different counts. A reader who is not an admin and submitted none of the new trials sees the
@@ -484,11 +549,12 @@ summary) that sees a mark, once the viewer's read rule has passed, and the Zero 
 pass (`/sync/authorize`) for each marked board it allows, start one rebuild for the board's
 owner (`start_marked`, `request_rebuilds`) and answer at once with what is stored. The start
 is `AnalyzeBoardRebuildWorkflow` on the control queue, id `analyze-rebuild-{kind}-{owner}`
-with `USE_EXISTING`, so any number of asks share one run and a mark set during a pass runs
-one more. The pass heartbeats, so a worker killed mid-pass frees the owner's run on its
+with `USE_EXISTING` and an `ask` signal, so any number of asks share one run and a mark or an
+ask during a pass runs one more. The pass heartbeats, so a worker killed mid-pass frees the owner's run on its
 heartbeat timeout instead of holding every later ask for the 30-minute limit. A start that fails is logged and never fails the read; the mark stays for the
 next ask. The permission pass still writes nothing to Postgres and takes no writer lock; it
-may start that idempotent workflow.
+may start that idempotent workflow. A watched group's finished run asks for the same workflow
+from `drain`, and a pass with no new mark then ends on `launch_watched_groups` ("Watched groups").
 
 Rules this sets for users: opening Analyze or a leaderboard after a change shows the last
 stored board labelled updating until the rebuild lands (custom benchmark and dataset

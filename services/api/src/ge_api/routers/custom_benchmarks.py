@@ -39,6 +39,7 @@ from ge_api.schemas import (
     CustomBenchmarkTaskRead,
     CustomBenchmarkWrite,
     DeletionConfirm,
+    GroupWatch,
     LeaderboardComparisonGroup,
     LeaderboardGroupsRead,
     LeaderboardGroupsSummary,
@@ -96,6 +97,7 @@ from ge_api.services.run_groups import RunGroupRefused
 from ge_api.services.stored_leaderboard import stored_groups_summary
 from ge_api.services.task_reads import task_reads
 from ge_api.services.task_share_invalidation import invalidate_user_share_authorization
+from ge_api.services.watched_groups import benchmark_group, is_watched, set_watched
 from ge_core.ports.identity import Principal
 from ge_core.task_taxonomy import TAXONOMY_REGISTRY
 
@@ -803,6 +805,45 @@ async def update_leaderboard_groups(
 ) -> Response:
     """Replace saved comparison settings without mutating source evidence."""
     return await comparison_group_operation(benchmark_id, principal, session, body=body)
+
+
+@router.get(
+    "/{benchmark_id}/leaderboard/groups/{group_id}/watch", response_model=GroupWatch
+)
+async def read_group_watch(
+    benchmark_id: UUID, group_id: UUID, principal: CurrentUser, session: DbSession
+) -> GroupWatch:
+    """Whether a saved group is watched, for those who may edit the benchmark."""
+    try:
+        await load_owned(session, principal, benchmark_id, edit=True)
+        row = await benchmark_group(session, benchmark_id, group_id)
+    except CustomBenchmarkNotFound as exc:
+        raise http_error(exc) from exc
+    return GroupWatch(watched=await is_watched(session, row))
+
+
+@router.put(
+    "/{benchmark_id}/leaderboard/groups/{group_id}/watch", response_model=GroupWatch
+)
+async def write_group_watch(
+    benchmark_id: UUID,
+    group_id: UUID,
+    body: GroupWatch,
+    principal: Contributor,
+    session: DbSession,
+) -> GroupWatch:
+    """Turn watching a saved group on or off; analyses run as whoever turned it on."""
+    try:
+        benchmark = await load_owned(session, principal, benchmark_id, edit=True)
+        # Review (PR 1381), kept: a watch cannot be turned off once its benchmark is
+        # archived, and need not be: `watched_groups._may_watch` starts nothing then.
+        require_live(benchmark)
+        row = await benchmark_group(session, benchmark_id, group_id)
+    except (CustomBenchmarkNotFound, CustomBenchmarkConflict) as exc:
+        raise http_error(exc) from exc
+    return GroupWatch(
+        watched=await set_watched(session, row, principal.user_id, body.watched)
+    )
 
 
 @router.post(
