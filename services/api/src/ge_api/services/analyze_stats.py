@@ -106,7 +106,7 @@ from ge_api.services.metric_registry import (
     MetricRow,
     metric_row,
 )
-from ge_api.services.model_setup_tables import SETUP_TABLES, setup_kind
+from ge_api.services.model_setup_tables import SETUP_KINDS, setup_kind
 from ge_api.services.observability import authorize_trial_set, trial_set_readable
 from ge_api.services.run_visibility import job_visible_to
 from ge_api.services.score_state import scores_state
@@ -1058,8 +1058,7 @@ async def store_model_setup(
     groups, as *viewer* (the benchmark's owner, the creator, or None for a public setup)
     sees them; no page drops the row, whose delete trigger drops its parts."""
     kind = setup_kind(settings)
-    table: type[AnalyzeModelStats | AnalyzeDatasetModelStats]
-    table, column = SETUP_TABLES[kind]
+    table, column = SETUP_KINDS[kind].table, SETUP_KINDS[kind].owner_column
     owner_id = settings.custom_benchmark_id or settings.dataset_id
     assert owner_id is not None
     kept: AnalyzeModelStats | AnalyzeDatasetModelStats | None = await session.get(

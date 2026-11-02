@@ -66,11 +66,11 @@ export const queries = defineQueries({
   leaderboards: {
     // One stored page, shared by every viewer the endpoint allowed it to; a viewer's order and offset apply in the client.
     // A benchmark's and a dataset's model setup page, under Standard's allow list; one query each, as each reads its own table.
-    modelPage: defineQuery(modelPageArgs, ({args, ctx}) => {
+    modelPage: defineQuery(modelPageArgs, /** A benchmark setup's stored page, when the allow list grants it. */ ({args, ctx}) => {
       const page = zql.modelLeaderboardPages.where('settingsId', args.settingsId);
       return (ctx.allowedLeaderboardPages ? page.where('pageId', 'IN', ctx.allowedLeaderboardPages) : page).one();
     }),
-    datasetModelPage: defineQuery(modelPageArgs, ({args, ctx}) => {
+    datasetModelPage: defineQuery(modelPageArgs, /** A dataset setup's stored page, when the allow list grants it. */ ({args, ctx}) => {
       const page = zql.datasetModelLeaderboardPages.where('settingsId', args.settingsId);
       return (ctx.allowedLeaderboardPages ? page.where('pageId', 'IN', ctx.allowedLeaderboardPages) : page).one();
     }),

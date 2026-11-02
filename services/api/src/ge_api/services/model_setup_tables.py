@@ -1,6 +1,7 @@
 """Where each owner kind's model setups live: the settings column naming the owner and
 the table storing each setup's page and board, stated once for every reader."""
 
+from dataclasses import dataclass
 from typing import Any
 
 from ge_api.db.tables import (
@@ -9,15 +10,25 @@ from ge_api.db.tables import (
     LeaderboardModelSettings,
 )
 
-#: Each owner kind's column on a setup's settings row.
-SETTINGS_OWNER_COLUMNS = {
-    "benchmark": LeaderboardModelSettings.custom_benchmark_id,
-    "dataset": LeaderboardModelSettings.dataset_id,
-}
-#: Each owner kind's stored setup table and its owner column.
-SETUP_TABLES: dict[str, tuple[Any, str]] = {
-    "benchmark": (AnalyzeModelStats, "benchmark_id"),
-    "dataset": (AnalyzeDatasetModelStats, "dataset_id"),
+
+@dataclass(frozen=True)
+class SetupKind:
+    """One owner kind's setups: the settings column naming the owner, and the table
+    storing each setup's page and board with that table's owner column."""
+
+    settings_column: Any
+    table: type[AnalyzeModelStats | AnalyzeDatasetModelStats]
+    owner_column: str
+
+
+#: Each owner kind's setups, one row per kind.
+SETUP_KINDS = {
+    "benchmark": SetupKind(
+        LeaderboardModelSettings.custom_benchmark_id, AnalyzeModelStats, "benchmark_id"
+    ),
+    "dataset": SetupKind(
+        LeaderboardModelSettings.dataset_id, AnalyzeDatasetModelStats, "dataset_id"
+    ),
 }
 
 

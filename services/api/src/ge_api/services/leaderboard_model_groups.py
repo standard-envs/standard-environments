@@ -63,7 +63,7 @@ from ge_api.services.leaderboard_scoring import (
     score_samples,
 )
 from ge_api.services.leaderboard_sort import SortKey, order_page, sort_rows
-from ge_api.services.model_setup_tables import SETUP_TABLES, setup_kind
+from ge_api.services.model_setup_tables import SETUP_KINDS, setup_kind
 from ge_api.services.observability import trial_set_readable
 from ge_api.services.run_groups import canonical_run_group_digest
 from ge_api.services.score_state import scores_state
@@ -452,7 +452,7 @@ async def _stored_model_page(
     if context.row is None:
         return None
     kind = setup_kind(context.row)
-    table, _ = SETUP_TABLES[kind]
+    table = SETUP_KINDS[kind].table
     stored = (
         await session.execute(
             sa.select(
@@ -551,7 +551,7 @@ async def allowed_setup_page_ids(
         and settings.created_by != principal.user_id
     ):
         return []
-    table, _ = SETUP_TABLES[owner]
+    table = SETUP_KINDS[owner].table
     stored = (
         await session.execute(
             sa.select(
@@ -665,7 +665,7 @@ async def model_group_page(
             from ge_api.services.leaderboard_model_refresh import mark_setups
 
             kind = setup_kind(context.row)
-            table, _ = SETUP_TABLES[kind]
+            table = SETUP_KINDS[kind].table
             # A cold read marks a setup never built, as Standard's read does; one whose
             # build stored nothing (no owner or revision) reads live until marked.
             built = await session.scalar(
