@@ -274,7 +274,7 @@ ROUND_FIELDS = (
 
 
 def covered_usage(
-    by_task: dict[UUID, list[dict[str, Any]]],
+    by_task: dict[str, list[dict[str, Any]]],
 ) -> BenchmarkLeaderboardUsage:
     """Usage of a row with no complete round: totals over every scored attempt, and as
     `per_round` the sum of each covered task's mean."""
@@ -283,6 +283,9 @@ def covered_usage(
     for attempts in by_task.values():
         task = aggregate_usage(attempts, 1).per_round
         for field in ROUND_FIELDS:
+            # Review (#1378, divide by measured attempts) is the rule as chosen: a
+            # complete row divides its recorded sum by rounds too, an unrecorded value
+            # adds nothing, and the cell's `· partial` names the coverage either way.
             if task is not None and (value := getattr(task, field)) is not None:
                 means[field].append(value / len(attempts))
     result.per_round = LeaderboardRoundUsage(
@@ -385,7 +388,7 @@ async def populate_usage(
     }
     for row in rows:
         selected: list[dict[str, Any]] = []
-        by_task: dict[UUID, list[dict[str, Any]]] = {}
+        by_task: dict[str, list[dict[str, Any]]] = {}
         for evidence in row.evidence:
             data = stored.get(roots[evidence.trial_id])
             if data is not None:
@@ -395,7 +398,9 @@ async def populate_usage(
                 )
             if evidence.included:
                 selected.append(data or {})
-            by_task.setdefault(evidence.task_id, []).append(data or {})
+            # By the selected task `covered_tasks` counts: versions of one combine.
+            key = evidence.task_key or str(evidence.task_id)
+            by_task.setdefault(key, []).append(data or {})
         # With no complete round, the covered tasks' means stand in for one.
         row.usage = (
             aggregate_usage(selected, row.completed_rounds)

@@ -1252,7 +1252,8 @@ totals, and evidence shows each attempt's duration and Details its average. In a
 with a complete round, an attempt outside it still shows its stored duration in evidence but adds
 to no total (`order_page` times ranked and in-progress rows alike). A row with no complete round
 (2026-11-02) instead sums each covered task's mean over its attempts, for tokens, completion time
-and cost, labelled `over N of T tasks`. This holds on every lane: Model groups shows it in the
+and cost, labelled `over N of T tasks`; a task is the selected task `covered_tasks` counts
+(evidence `task_key`), so versions a group combines give one mean. This holds on every lane: Model groups shows it in the
 table cells, and Standard's `In progress · unranked` list on a line under the row
 (`leaderboardCoveredUsageLine`). Its title names how many selected tasks have no
 counted attempt (`task_count - covered_tasks`): a run can finish with one task's attempts

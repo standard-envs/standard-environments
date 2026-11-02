@@ -4002,6 +4002,9 @@ class BenchmarkLeaderboardEvidence(BaseModel):
     task_digest: str
     configuration_id: str | None = None
     task_version: int | None = None
+    #: The selected task this attempt counts for, one per family when versions are
+    #: combined; `covered_tasks` counts these. None on a page stored before it.
+    task_key: str | None = None
     score: float
     included: bool
     completion_seconds: float | None = None

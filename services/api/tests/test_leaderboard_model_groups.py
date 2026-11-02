@@ -566,6 +566,47 @@ async def test_a_row_with_no_complete_round_sums_its_covered_tasks_means(
     assert usage["per_round"]["completion_seconds"] == pytest.approx(60 + 50)
 
 
+async def test_a_row_with_no_complete_round_counts_one_mean_per_task_family(
+    client, session, users
+):
+    """Model groups combine a task's versions into one selected task, so two versions'
+    attempts there give that task one mean, as `covered_tasks` counts it once."""
+    from test_custom_benchmark_rounds_api import _digest
+
+    from ge_api.db.tables import Task
+
+    benchmark, tasks = await _benchmark(session, 2)
+    old = tasks[0]
+    new = Task(
+        org=old.org,
+        name=old.name,
+        version=2,
+        digest=_digest("covered-family-v2"),
+        archive_digest=_digest("covered-family-v2-archive"),
+        contributor_id=old.contributor_id,
+        title=old.title,
+    )
+    session.add(new)
+    await session.flush()
+    run = await _launch(session, benchmark, tasks, tasks)
+    await _trial(session, run, old, cost=0.1, tokens=(100, 20, 50), seconds=30)
+    later = await _launch(session, benchmark, [new], tasks)
+    await _trial(
+        session,
+        later,
+        new,
+        cost=0.3,
+        tokens=(300, 60, 150),
+        seconds=90,
+        finished_at=FINISHED + timedelta(days=1),
+    )
+    row = (await _page(client, benchmark, "model"))["incomplete"][0]
+    assert (row["completed_rounds"], row["covered_tasks"]) == (0, 1)
+    assert row["usage"]["scored_attempts"] == 2
+    assert row["usage"]["per_round"]["cost_usd"] == pytest.approx(0.2)
+    assert row["usage"]["per_round"]["total_tokens"] == pytest.approx(300)
+
+
 async def _stored(client, session, benchmark, kind):
     """The row that stores the benchmark's page: its Standard board (`standard`) or its
     saved model page (`model`), freshly built and unmarked."""
