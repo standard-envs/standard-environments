@@ -6,6 +6,7 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { customBenchmarkKeys } from "@/data/custom-benchmarks-hooks";
 import { apiUrl } from "@/data/test-support";
 
 import { Repositories } from "./repositories";
@@ -846,7 +847,7 @@ describe("Repositories", () => {
     ).toBeDisabled();
   });
 
-  it("removes a repository and refreshes the list", async () => {
+  it("removes a repository and refreshes the list and the benchmarks it kept", async () => {
     let listed = [sourceWire];
     const fetchMock = routes({
       [`GET ${apiUrl("/repo-sources")}?limit=200`]: () => response(listed),
@@ -865,7 +866,9 @@ describe("Repositories", () => {
       },
     });
     const user = userEvent.setup();
-    mount();
+    const client = mount();
+    const benchmark = customBenchmarkKeys.detail(identityStore.getSnapshot().userId, "kept");
+    client.setQueryData(benchmark, { hasPrompts: true });
 
     await user.click(await screen.findByRole("button", { name: "Remove" }));
 
@@ -875,6 +878,7 @@ describe("Repositories", () => {
     expect(
       fetchMock.mock.calls.some(([, init]) => init?.method === "DELETE"),
     ).toBe(true);
+    expect(client.getQueryState(benchmark)?.isInvalidated).toBe(true);
   });
 
   it("offers GitHub's install page beside the list, to add repositories or accounts", async () => {

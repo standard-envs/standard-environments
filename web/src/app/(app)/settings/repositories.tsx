@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { RepoImportCell, repoManifestQuery, useRepoSources } from "@/components/repo-imports";
 import { Button } from "@/components/ui/button";
+import { customBenchmarkKeys } from "@/data/custom-benchmarks-hooks";
 import { orgKeys } from "@/data/orgs-hooks";
 import {
   addRepoSource,
@@ -75,7 +76,11 @@ function SourceRow({ source }: { readonly source: RepoSource }) {
   const remove = useMutation({
     mutationFn: () => removeRepoSource(source.source_id),
     onSuccess: () =>
-      queryClient.invalidateQueries({ queryKey: ["repo-sources"] }),
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["repo-sources"] }),
+        // The source's links go with it, and a benchmark read states whether one remains.
+        queryClient.invalidateQueries({ queryKey: customBenchmarkKeys.all(identity.userId) }),
+      ]),
   });
   // One row per eval set; before the read lands, or when the repository is
   // unreadable, a single row says why.
