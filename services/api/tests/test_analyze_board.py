@@ -95,7 +95,7 @@ THREE = {**REWARDS, "model-c": (0.9, 0.1, 0.5)}
 SAMPLED = {
     "model-a": (1.0, 0.6, 0.2, None),
     "model-b": (0.4, 0.4, 0.0, None),
-    "model-c": (0.9, 0.1, 0.5, 0.3),
+    "model-c": (0.9, 0.1, 0.5, 1.0),
 }
 
 
@@ -828,7 +828,8 @@ async def test_a_board_without_three_complete_run_groups_compares_its_shared_tas
     reward = [r for r in board["task_field"] if r["key"] == "reward"]
     assert len(reward) == 3 and all(r["n"] == 3 for r in reward)
     assert next(r for r in board["metric_field"] if r["key"] == "reward")["n"] == 3
-    # Same cost per trial; on the shared tasks model-a's reward (0.6) beats c's (0.5).
+    # Same cost per trial: on the shared tasks a's reward (0.6) beats c's (0.5), though
+    # c's mean over all four (0.625) would beat it.
     marks = {f["config"]: f["cost_frontier"] for f in board["frontier"]}
     assert marks == {a: True, b: False, c: False}
 
