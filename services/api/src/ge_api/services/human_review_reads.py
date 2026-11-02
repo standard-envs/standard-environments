@@ -302,6 +302,8 @@ async def read_group_human_reviews(
             .order_by(RunGroupTask.ordinal)
         )
     )
+    # Review note (PR 1380): a version delete committing between these two reads fails
+    # that one request; it writes nothing, and the next read sees the version gone.
     families: dict[UUID, TaskFamily] = {
         task_id: (org, name)
         for task_id, org, name in await session.execute(

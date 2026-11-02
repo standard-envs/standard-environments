@@ -52,6 +52,7 @@ from ge_api.schemas import (
     DatasetPage,
     DatasetRead,
     DatasetTaskRead,
+    GroupWatch,
     JobEnvSelectors,
     Page,
     RoundCompletionRead,
@@ -83,6 +84,7 @@ from ge_api.services.dataset_groups import (
     preview_dataset_group,
     read_dataset_groups,
     update_dataset_group,
+    watchable_dataset_group,
 )
 from ge_api.services.dataset_leaderboard import dataset_leaderboard
 from ge_api.services.dataset_reads import (
@@ -102,6 +104,7 @@ from ge_api.services.round_completion import (
     round_completion,
 )
 from ge_api.services.task_reads import task_reads
+from ge_api.services.watched_groups import is_watched, set_watched
 from ge_core.task_taxonomy import TAXONOMY_REGISTRY, TaxonomyAxis
 
 router = APIRouter(prefix="/datasets", tags=["datasets"])
@@ -893,6 +896,45 @@ async def update_leaderboard_group(
         lambda: update_dataset_group(session, dataset_id, group_id, principal, body),
         write=group_id,
     )
+
+
+@router.get(
+    "/{dataset_id}/leaderboard/groups/{group_id}/watch", response_model=GroupWatch
+)
+async def read_dataset_group_watch(
+    principal: CurrentUser, session: DbSession, dataset_id: UUID, group_id: UUID
+) -> GroupWatch:
+    """Whether a group is watched, for those who may change it."""
+
+    async def read() -> GroupWatch:
+        """Read under the group's access rule, with no lock for a launch to hold up."""
+        row = await watchable_dataset_group(
+            session, dataset_id, group_id, principal, for_update=False
+        )
+        return GroupWatch(watched=await is_watched(session, row))
+
+    return await _group_call(principal, session, dataset_id, read)
+
+
+@router.put(
+    "/{dataset_id}/leaderboard/groups/{group_id}/watch", response_model=GroupWatch
+)
+async def write_dataset_group_watch(
+    principal: CurrentUser,
+    session: DbSession,
+    dataset_id: UUID,
+    group_id: UUID,
+    body: GroupWatch,
+) -> GroupWatch:
+    """Turn watching a group on or off; each analysis runs as whoever turned it on."""
+
+    async def write() -> GroupWatch:
+        """Write under the group's access rule."""
+        row = await watchable_dataset_group(session, dataset_id, group_id, principal)
+        watched = await set_watched(session, row, principal.user_id, body.watched)
+        return GroupWatch(watched=watched)
+
+    return await _group_call(principal, session, dataset_id, write)
 
 
 @router.delete(

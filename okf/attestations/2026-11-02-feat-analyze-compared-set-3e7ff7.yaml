@@ -1,0 +1,55 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-analyze-compared-set"
+  at: "2026-11-02T00:33:09Z"
+  kind: reread
+  status: pass
+  method: "Read the new compared-set rule, the stored-document sentence (compared), the rebuild sentence (BOARD_SECTIONS), the By task / heatmap order sentences and the task-correlation rule against analyze_statistics.py (compared_set, group_statistics), analyze_stats.py (_compared, _document, BOARD_SECTIONS), analyze_queries.py (TASK_FIELD, FRONTIER, METRIC_FIELD), board-model.ts (compared, shared), board-cards.tsx (overSet, verdict, byTask, k-grid) and analyze-board.tsx (Top 3 preset). Counts from probe.py (read-only production). 173 API tests and 132 web tests pass. The rest of the note was not re-read."
+  details: "The field statistics run over the compared set: complete run groups when three or more, else the leading run groups by coverage on their shared tasks; the board stores compared and rebuilds once."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/feat-analyze-compared-set"
+  at: "2026-11-02T00:33:10Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze-board.md changed. Searched its body for analyze, statistic, compared and complete run: it names the Analyze board only as what a published campaign marks for rebuild, nothing about which run groups the statistics compare. The note was not re-read."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-analyze-compared-set"
+  at: "2026-11-02T00:45:21Z"
+  kind: reread
+  status: pass
+  method: "Re-read the frontier and heuristic sentences of the compared-set rule against board-cards.tsx (frontierBasis on c-frontier and t-frontier) and analyze_statistics.py compared_set; 133 web tests pass. The rest of the note was not re-read."
+  details: "The frontier cards say the step is judged on the shared tasks while points stay each run group's own means; the note states the leading-run-groups heuristic's limit."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-analyze-compared-set"
+  at: "2026-11-02T01:12:37Z"
+  kind: reread
+  status: pass
+  method: "Re-read the compared-set rule and the By task field sentence against analyze_statistics.py group_statistics (pairs inside the set on its shared tasks) and board-cards.tsx byTask/partial; the 6-task read_edit_ratio count is from the captured RandomBench board (randombench-compared.json, read-only). 174 API and 137 web tests pass. The rest of the note was not re-read."
+  details: "A compared pair is tested on the set's shared tasks; By task names lineup tasks with no field median, whatever the reason."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-analyze-compared-set"
+  at: "2026-11-02T01:19:37Z"
+  kind: reread
+  status: pass
+  method: "Re-read the compared-set captions sentence against board-cards.tsx k-diff and analyze_statistics.py group_statistics (rasch fit on every rated run group; discrimination from _task_quality on the set). 139 web tests pass. The rest of the note was not re-read."
+  details: "The difficulty card says its Rasch difficulty is fit on every run group."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-analyze-compared-set"
+  at: "2026-11-02T01:26:35Z"
+  kind: reread
+  status: pass
+  method: "Re-read the By task and heatmap caption sentence against board-cards.tsx partial (lineup, else every run group) and k-grid/k-diff subtitles. 142 web tests pass. The rest of the note was not re-read."
+  details: "An empty lineup's heatmap caption names the fallback order too."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-analyze-compared-set"
+  at: "2026-11-02T01:32:16Z"
+  kind: reread
+  status: pass
+  method: "Re-read the By task and heatmap caption sentence against board-cards.tsx partial (each card passes the run groups it draws) and board-charts.ts taskGrid (v.m.order). 142 web tests pass. The rest of the note was not re-read."
+  details: "The heatmap caption reads every run group, as the heatmap draws them all."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-analyze-compared-set"
+  at: "2026-11-02T01:46:23Z"
+  kind: reread
+  status: pass
+  method: "Re-read the compared-set sentence against analyze_queries.py PAIRS (the d CTE keeps a compared pair's shared tasks only, as its tested gap does). 175 API tests pass. The rest of the note was not re-read."
+  details: "A compared pair's win counts read the omnibus's sample."

@@ -2705,6 +2705,10 @@ async def schedule_automatic_run_group_retries(
             )
         )
     await session.flush()
+    # Imported here because a watched group's launch reads this module.
+    from ge_api.services.watched_groups import ask_after_retry_decisions
+
+    await ask_after_retry_decisions(session, settled)
     return AutomaticRetryBatchResult(
         evaluated, created, exhausted, refused, sources=tuple(settled)
     )

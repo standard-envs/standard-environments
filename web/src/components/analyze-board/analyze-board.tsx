@@ -7,7 +7,7 @@ import { CustomBenchmarkRequestError } from "@/data/custom-benchmarks-client";
 import { DatasetRequestError } from "@/data/dataset-client";
 import { CARDS, SECTORS, type Card } from "./board-cards";
 import type { View } from "./board-charts";
-import { boardRowId, buildModel, distinguish, EFFORTS, fmt, modelShort, whatWhy, type Model } from "./board-model";
+import { boardRowId, buildModel, distinguish, EFFORTS, fmt, meta, modelShort, whatWhy, type Model } from "./board-model";
 import { PALETTE, readTheme, type Theme } from "./board-theme";
 import { EChart, type ChartHub } from "./echart";
 import { useZeroBoardParts, useZeroReadClient } from "@/lib/zero-reads";
@@ -50,9 +50,14 @@ function BoardCard({ card, v, judge, hub, toggle, tau, setTau }: {
   const scope = pressed ?? (v.lineup.length && v.lineup.length < v.m.ids.length ? "lineup" : "all");
   const [chosen, setChosen] = useState<string | null>(null);
   const list = card.list?.(v, judge) ?? [];
+  const flat = card.flat?.(v) ?? [];
   const metric = chosen && list.includes(chosen) ? chosen : list[0] ?? card.info ?? "";
   const state = { scope, metric, tau };
-  const built = useMemo(() => card.build?.(v, state, judge), [card, v, judge, scope, metric, tau]); // eslint-disable-line react-hooks/exhaustive-deps
+  /** The note naming measures left out for holding one value wherever they were measured. */
+  const flatNote = flat.length ? <p className="text-xs text-muted">Not offered, the same value wherever measured: {flat.map((k) => `${whatWhy(v.m, k).label} (${fmt(meta(v.m, k).unit, v.m.peak(k))})`).join(", ")}.</p> : null;
+  const built = useMemo(() => (card.list && !list.length ? undefined : card.build?.(v, state, judge)), [card, v, judge, scope, metric, tau]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Every measure the card lists holds one value, so it keeps its title and says so instead of drawing.
+  if (card.list && !list.length) return <article className="min-w-0 space-y-2 rounded border border-border-soft bg-panel p-4"><h3 className="font-medium">{card.title}</h3>{flatNote}</article>;
   /** A toggle chip's classes, pressed or not. */
   const chip = (on: boolean) => `rounded border px-2 py-0.5 text-xs ${on ? "border-accent bg-accent-dim text-text" : "border-border-soft text-muted"}`;
   return <article className={`min-w-0 space-y-2 rounded border border-border-soft bg-panel p-4 ${card.wide ? "xl:col-span-2" : ""}`}>
@@ -75,6 +80,7 @@ function BoardCard({ card, v, judge, hub, toggle, tau, setTau }: {
       {built.missing?.length ? <p className="text-xs text-muted">No value here for: {built.missing.map((id) => v.m.label[id]).join(", ")}.</p> : null}
       {built.note ? <p className="text-xs text-muted">{built.note}</p> : null}
     </> : null}
+    {flatNote}
     <p className="text-xs text-muted"><b className="text-text">{card.why[0]}</b> {card.why[1]}</p>
   </article>;
 }
@@ -205,10 +211,10 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
   /** A family's preset name, adding the agent, provider, version or full model where names collide. */
   const familyName = (ids: string[]) => `${familyNames.get(ids)}, every effort`;
   // A model board's groups may each miss tasks; its presets pick from the groups it compares.
-  const model = m.d.group.kind === "model", picked = new Set(model ? m.cohort : m.complete);
+  const model = m.d.group.kind === "model", picked = new Set(model ? m.compared : m.complete);
   const presets: [string, string[]][] = [
     [`Every run group${m.ids.length > limit ? ` (first ${limit})` : ` (${m.ids.length})`}`, m.order],
-    ["Top 3 by reward", m.order.filter((id) => picked.has(id)).slice(0, 3)],
+    ["Top 3 by reward", m.order.filter((id) => m.compared.includes(id)).slice(0, 3)],
     ...families.map((ids): [string, string[]] => [familyName(ids), [...ids].sort((a, b) => EFFORTS.indexOf(m.cfg[a].effort ?? "") - EFFORTS.indexOf(m.cfg[b].effort ?? ""))]),
     [`${model ? "All compared" : "All complete"} (${picked.size})`, m.order.filter((id) => picked.has(id))],
     ["Clear", []],
@@ -216,7 +222,8 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
   const judge = read.data.judge;
   // A card that picks among measures is left out when none of them has a value here.
   /** The cards a sector draws: those its board and judge pairing have something to show for. */
-  const cards = (sector: string) => CARDS.filter((c) => c.sector === sector && (!c.show || c.show(v, judge)) && (!c.list || c.list(v, judge).length > 0));
+  const cards = (sector: string) => CARDS.filter((c) => c.sector === sector && (!c.show || c.show(v, judge))
+    && (!c.list || c.list(v, judge).length > 0 || (c.flat?.(v).length ?? 0) > 0));
   return <div className="space-y-5">
     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted">
       <span><b className="font-mono text-text">{m.tasks.length}</b> tasks</span>

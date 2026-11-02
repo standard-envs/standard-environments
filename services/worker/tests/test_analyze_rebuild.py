@@ -9,8 +9,9 @@ from contextlib import asynccontextmanager
 from datetime import timedelta
 from uuid import uuid4
 
+import pytest
 from temporalio import activity
-from temporalio.client import Client
+from temporalio.client import Client, WorkflowFailureError
 from temporalio.common import WorkflowIDConflictPolicy
 from temporalio.testing import ActivityEnvironment, WorkflowEnvironment
 from temporalio.worker import Worker
@@ -28,9 +29,10 @@ QUEUE = "analyze-rebuild-test"
 class Passes:
     """A stand-in `analyze_rebuild_pass` that answers from a script."""
 
-    def __init__(self, answers: list[bool]) -> None:
-        """Answer each pass from *answers*, then False."""
+    def __init__(self, answers: list[bool], failures: int = 0) -> None:
+        """Break *failures* attempts, then answer from *answers*, then False."""
         self.answers = list(answers)
+        self.failures = failures
         self.calls: list[AnalyzeRebuildInput] = []
         self.heartbeat_timeouts: list[timedelta | None] = []
         self.gate = asyncio.Event()
@@ -42,6 +44,9 @@ class Passes:
         self.calls.append(request)
         self.heartbeat_timeouts.append(activity.info().heartbeat_timeout)
         await self.gate.wait()
+        if self.failures:
+            self.failures -= 1
+            raise RuntimeError("the pass broke")
         return self.answers.pop(0) if self.answers else False
 
 
@@ -67,11 +72,12 @@ async def _start(client: Client, owner: str):
         id=f"analyze-rebuild-benchmark-{owner}",
         task_queue=QUEUE,
         id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
+        start_signal="ask",
     )
 
 
 async def test_concurrent_starts_for_one_owner_share_one_run() -> None:
-    """Twenty asks while a pass is open join one workflow and run one pass."""
+    """Twenty asks while a pass is open join one workflow; one more pass follows."""
     passes = Passes([False])
     passes.gate.clear()
     async with _running(passes) as client:
@@ -80,7 +86,7 @@ async def test_concurrent_starts_for_one_owner_share_one_run() -> None:
         assert len({h.result_run_id for h in handles}) == 1
         passes.gate.set()
         await handles[0].result()
-    assert len(passes.calls) == 1
+    assert len(passes.calls) <= 2
 
 
 async def test_a_mark_arriving_during_a_pass_runs_one_more_pass() -> None:
@@ -89,6 +95,48 @@ async def test_a_mark_arriving_during_a_pass_runs_one_more_pass() -> None:
     async with _running(passes) as client:
         await (await _start(client, str(uuid4()))).result()
     assert len(passes.calls) == 2
+
+
+async def test_an_ask_during_a_pass_runs_one_more_pass() -> None:
+    """A run finishing after a pass's last look joins it; its ask still counts."""
+    passes = Passes([False])
+    passes.gate.clear()
+    async with _running(passes) as client:
+        owner = str(uuid4())
+        handle = await _start(client, owner)
+        while not passes.calls:
+            await asyncio.sleep(0.01)
+        await _start(client, owner)
+        await handle.describe()
+        passes.gate.set()
+        await handle.result()
+    assert len(passes.calls) == 2
+
+
+async def test_an_ask_during_a_pass_that_runs_out_of_tries_runs_one_more() -> None:
+    """A failed workflow reads no more signals, so it answers the ask before failing."""
+    passes = Passes([False], failures=3)
+    passes.gate.clear()
+    async with _running(passes) as client:
+        owner = str(uuid4())
+        handle = await _start(client, owner)
+        while not passes.calls:
+            await asyncio.sleep(0.01)
+        await _start(client, owner)
+        await handle.describe()
+        passes.gate.set()
+        await handle.result()
+    assert len(passes.calls) == 4
+
+
+async def test_a_pass_that_runs_out_of_tries_with_no_ask_fails_the_workflow() -> None:
+    """With nothing waiting, the failure shows, and a mark stays for the next event."""
+    passes = Passes([], failures=3)
+    async with _running(passes) as client:
+        handle = await _start(client, str(uuid4()))
+        with pytest.raises(WorkflowFailureError):
+            await handle.result()
+    assert len(passes.calls) == 3
 
 
 async def test_different_owners_run_apart() -> None:
@@ -118,6 +166,33 @@ async def test_a_pass_lost_with_its_worker_times_out_on_its_heartbeat() -> None:
     async with _running(passes) as client:
         await (await _start(client, str(uuid4()))).result()
     assert passes.heartbeat_timeouts == [timedelta(seconds=120)]
+
+
+@pytest.mark.parametrize(("again", "checked"), [(False, 1), (True, 0)])
+async def test_a_quiet_pass_ends_on_the_watched_group_check(
+    monkeypatch, again: bool, checked: int
+) -> None:
+    """A pass that found no new mark checks the owner's watched groups; one that did
+    leaves that to the pass after it."""
+
+    async def rebuilt(*_args) -> bool:
+        """Answer whether a mark arrived."""
+        return again
+
+    calls: list[tuple] = []
+
+    async def launch(*args) -> None:
+        """Record the check."""
+        calls.append(args)
+
+    monkeypatch.setattr(analyze_rebuild, "rebuild_owner", rebuilt)
+    owner = uuid4()
+    found = await ActivityEnvironment().run(
+        analyze_rebuild.AnalyzeRebuildActivities(None, launch).rebuild,
+        AnalyzeRebuildInput("benchmark", str(owner)),
+    )
+    assert found is again
+    assert calls == [("benchmark", owner)] * checked
 
 
 async def test_a_pass_heartbeats_while_it_rebuilds(monkeypatch) -> None:

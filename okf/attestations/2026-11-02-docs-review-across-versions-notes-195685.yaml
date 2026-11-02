@@ -1,0 +1,26 @@
+- note: "okf/runbooks/repository-human-review.md"
+  by: "claude/review-across-versions-notes"
+  at: "2026-11-02T12:32:14Z"
+  kind: reread
+  status: pass
+  method: "Re-read the deletion paragraph against the human_review_round_gone trigger, task_deletion._others (no reviewer check), benchmark_access.shared_task and forks.fork_identity/fork_task (a fork never reuses or occupies an org/name)."
+  details: "States that a version delete takes the decisions benchmark Edit recipients saved on its rounds, and that a fork's rounds stay."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/review-across-versions-notes"
+  at: "2026-11-02T12:32:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: The source change adds review-note comments only (no behavior). Searched both notes for the read contract the new _rounds_of note cites ('exposes nothing the reader cannot already download from the trial routes', human-review-artifacts.md:30, repository-human-review.md:36) and found it unchanged; the rest of each note was not re-read."
+- note: "okf/architectures/repository-human-review.md"
+  by: "claude/review-across-versions-notes"
+  at: "2026-11-02T12:32:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: The source change adds review-note comments only (no behavior). Searched both notes for the read contract the new _rounds_of note cites ('exposes nothing the reader cannot already download from the trial routes', human-review-artifacts.md:30, repository-human-review.md:36) and found it unchanged; the rest of each note was not re-read."
+- note: "okf/runbooks/repository-human-review.md"
+  by: "claude/review-across-versions-notes"
+  at: "2026-11-02T12:45:50Z"
+  kind: reread
+  status: pass
+  method: "Re-read the deletion paragraph against the human_review_round_gone trigger (deletes the collection; presentations and decisions cascade from it), so every decision on the round goes, whoever saved it."
+  details: "Names every decision removed with the round: the owner's and, on a shared benchmark, its Edit recipients'."

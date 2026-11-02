@@ -10,6 +10,7 @@ from scipy import stats as scipy_stats
 
 from ge_api.services.analyze_statistics import (
     TrialValue,
+    compared_set,
     group_statistics,
     holm,
     judge_agreement,
@@ -112,6 +113,50 @@ def test_incomplete_configuration_is_described_but_not_ranked():
     assert stats["config"]["c4"]["n"] == 2
     assert "c4" not in stats["ranks"]
     assert any(p["a"] == "c4" for p in stats["pairs"])
+
+
+def _covering(first, last):
+    """Tasks `t<first>` to `t<last>`, as a run group's reward cells name them."""
+    return {f"t{i:03d}" for i in range(first, last + 1)}
+
+
+def test_three_complete_run_groups_are_the_compared_set_on_every_task():
+    """With three or more complete run groups the set is theirs, as before; partial ones
+    stay out however many tasks they share."""
+    every = _covering(0, 9)
+    cover = {
+        "a": every,
+        "b": every,
+        "c": every,
+        "d": _covering(0, 8),
+        "e": _covering(0, 8),
+    }
+    assert compared_set(cover, ["a", "b", "c"]) == (["a", "b", "c"], sorted(every))
+
+
+def test_a_sampled_board_compares_the_leading_run_groups_on_the_tasks_they_share():
+    """No run group ran every task (RandomBench, production 2026-11-01: 227, 226, 225,
+    then four near 25): three on 98 shared tasks beat six on the nine all six share."""
+    cover = {
+        "a": _covering(0, 99),
+        "b": _covering(0, 98),
+        "c": _covering(1, 99),
+        **{k: _covering(0, 9) for k in ("d", "e", "f")},
+    }
+    assert compared_set(cover, []) == (["a", "b", "c"], sorted(_covering(1, 98)))
+
+
+def test_no_three_run_groups_on_two_shared_tasks_keeps_the_complete_set():
+    """When no leading three share two tasks, the complete run groups stay the set, so
+    two of them keep their Holm-adjusted pair."""
+    cover = {"a": _covering(0, 2), "b": _covering(0, 2), "c": _covering(2, 2)}
+    assert compared_set(cover, ["a", "b"]) == (["a", "b"], sorted(_covering(0, 2)))
+
+
+def test_a_tie_keeps_fewer_run_groups_on_more_shared_tasks():
+    """Three on four tasks and four on three both score twelve; more tasks win."""
+    cover = {k: _covering(0, 3) for k in ("a", "b", "c")} | {"d": _covering(0, 2)}
+    assert compared_set(cover, []) == (["a", "b", "c"], sorted(_covering(0, 3)))
 
 
 def test_length_bias_is_reward_against_output_tokens_on_five_trials():
@@ -354,3 +399,14 @@ def test_one_shared_task_stores_no_task_quality_instead_of_failing():
     ]
     out = group_statistics(values, list(rewards), list(rewards))
     assert out["tasks"] == [] and out["task_corr"] == []
+
+
+def test_a_compared_pair_is_tested_on_the_tasks_the_whole_compared_set_shares():
+    """c0 and c1 also ran t4, which c2 did not: their Holm-adjusted row counts t0 to t3,
+    as the omnibus does, while c3, outside the set, keeps every task it shares."""
+    values = [v for v in _values() if not (v.config == "c2" and v.task == "t4")]
+    stats = group_statistics(values, list(REWARDS), ["c0", "c1", "c2"])
+    rows = {(r["a"], r["b"]): r for r in stats["pairs"]}
+    assert stats["omnibus"]["tasks"] == 4
+    assert rows[("c0", "c1")]["n"] == 4 and "p_holm" in rows[("c0", "c1")]
+    assert rows[("c0", "c3")]["n"] == 5 and "p_holm" not in rows[("c0", "c3")]

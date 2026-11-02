@@ -3867,6 +3867,12 @@ class AnalyzeBoardQuery(BaseModel):
         return self
 
 
+class GroupWatch(BaseModel):
+    """Whether a saved group's new trials are analyzed when its runs finish."""
+
+    watched: bool
+
+
 class AnalyzeBoardRead(BaseModel):
     """A group's or model setup's stored Analyze board and a group's judge pairing; its
     documents are keyed by the metric registry, so they stay open mappings."""

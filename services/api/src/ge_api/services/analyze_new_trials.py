@@ -11,7 +11,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.analysis_targets import AnalysisStatus
 from ge_api.db.base import uuid_array
 from ge_api.db.tables import Analysis, AnalysisAttempt, JobSubmission, Trial
-from ge_api.db.tables.analyze_stats import StoredBoard
 from ge_api.services.analyses import analysis_facts
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
 from ge_api.services.visibility import job_evidence_allowed
@@ -42,13 +41,13 @@ async def _read_by_reports(
 
 
 async def _launchable(
-    session: AsyncSession, principal: Principal, trials: list[UUID]
+    session: AsyncSession, principal: Principal, trials: list[UUID], own_only: bool
 ) -> list[tuple[UUID, UUID]]:
     """The (trial, job) pairs of *trials* in runs a launch by *principal* may name:
-    their own, or any an admin reads, as `resolve_target` allows."""
+    their own, or any an admin reads unless *own_only*, as `resolve_target` allows."""
     owned = (
         job_evidence_allowed(principal)
-        if principal.is_admin
+        if principal.is_admin and not own_only
         else JobSubmission.submitted_by == principal.user_id
     )
     rows = await session.execute(
@@ -64,14 +63,17 @@ async def _launchable(
 
 
 async def new_trials(
-    session: AsyncSession, principal: Principal, stored: StoredBoard
+    session: AsyncSession,
+    principal: Principal,
+    covered: list[UUID],
+    *,
+    own_only: bool = False,
 ) -> dict[str, list[UUID]]:
-    """The board's trials no report *principal* reads has read, and the runs and trials
-    of those a launch of theirs may name."""
-    covered = list(stored.trial_ids)
+    """The *covered* trials no report *principal* reads has read, and the runs and
+    trials of those a launch of theirs may name, only their own with *own_only*."""
     read = await _read_by_reports(session, principal, covered)
     fresh = sorted(set(covered) - read)
-    launchable = await _launchable(session, principal, fresh) if fresh else []
+    launchable = await _launchable(session, principal, fresh, own_only) if fresh else []
     return {
         "trial_ids": fresh,
         "launch_job_ids": sorted({job for _, job in launchable}),
