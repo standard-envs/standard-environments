@@ -338,6 +338,9 @@ def compared_set(
         # A tie keeps the smaller set, on more shared tasks.
         if size >= 3 and len(common) >= 2 and size * len(common) > score:
             best, score = order[:size], size * len(common)
+    # Review finding (cap the set, as correlation grows with shared tasks squared) does
+    # not hold on measured data: the largest stored board has 256 tasks, RandomBench's
+    # 224 shared store a 474 KB matrix, and complete boards store the same (2026-11-02).
     return (best, shared(best)) if best else (list(complete), shared(complete))
 
 
