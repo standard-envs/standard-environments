@@ -117,8 +117,8 @@ export type BoardSource = { kind: "custom" | "dataset"; id: string; groupId: str
 /** The query key prefix of every stored board of one benchmark or dataset, for reads and their invalidation. */
 export const analyzeBoardKey = (userId: string, sourceId: string) => ["analyze-board", userId, sourceId] as const;
 
-/** One board route of *source* (`""` the board, `"/status"` its status), through its kind's API client. */
-async function boardJson(source: BoardSource, route: "" | "/status", signal: AbortSignal): Promise<unknown> {
+/** One board route of *source* (`""` the board, or a named read of it), through its kind's API client. */
+async function boardJson(source: BoardSource, route: "" | "/status" | "/new-trials", signal: AbortSignal): Promise<unknown> {
   const params = new URLSearchParams({ group_id: source.groupId });
   if (source.partitionId) params.set("partition_id", source.partitionId);
   if (source.kind === "dataset") return datasetJson(`/datasets/${encodeURIComponent(source.id)}/analyze${route}?${params}`, signal);
@@ -133,6 +133,17 @@ export async function fetchAnalyzeBoard(source: BoardSource, signal: AbortSignal
 /** A group's board ids, score flags and regrade counts, under the board read's rule. */
 export async function fetchAnalyzeBoardStatus(source: BoardSource, signal: AbortSignal): Promise<BoardStatus> {
   return statusSchema.parse(await boardJson(source, "/status", signal));
+}
+
+const newTrialsSchema = z.object({
+  trial_ids: z.array(z.string()),
+  launch_job_ids: z.array(z.string()),
+  launch_trial_ids: z.array(z.string()),
+});
+
+/** A board's trials no report this viewer reads has read, and which a launch of theirs may name. */
+export async function fetchBoardNewTrials(source: BoardSource, signal: AbortSignal): Promise<z.infer<typeof newTrialsSchema>> {
+  return newTrialsSchema.parse(await boardJson(source, "/new-trials", signal));
 }
 
 /** One stored part of a board, as Zero replicates `analyze_board_parts`. */

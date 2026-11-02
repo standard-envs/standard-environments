@@ -41,6 +41,21 @@ export function leaderboardDurationLabel(seconds: number | null | undefined, cov
   return seconds == null ? "Not recorded" : `${formatDuration(seconds * 1000)}${covered < expected ? " · partial" : ""}`;
 }
 
+/** Label the per-round tokens, completion time and cost cells; a row with no complete round has no mean, so its title counts the uncovered tasks. */
+export function leaderboardRoundUsageCells(
+  row: { completed_rounds: number; covered_tasks: number; task_count: number },
+  usage?: LeaderboardUsage | null,
+) {
+  const missing = row.task_count - row.covered_tasks;
+  if (!row.completed_rounds) return { title: `No complete round: ${missing} of ${row.task_count} ${row.task_count === 1 ? "task" : "tasks"} ${missing === 1 ? "has" : "have"} no counted attempt. Tokens, completion time and cost are means per complete round.`, tokens: "—", duration: "—", cost: "—" };
+  return {
+    title: leaderboardUsageTitle(usage),
+    tokens: usage ? leaderboardTokenLabel(usage.per_round?.total_tokens, usage.total_tokens_covered_attempts, usage.scored_attempts) : "Not recorded",
+    duration: usage ? leaderboardDurationLabel(usage.per_round?.completion_seconds, usage.completion_duration_covered_attempts, usage.scored_attempts) : "Not recorded",
+    cost: leaderboardCostLabel(usage),
+  };
+}
+
 /** Explain denominators, cache inclusion, retry accounting and pricing provenance. */
 export function leaderboardUsageTitle(usage?: LeaderboardUsage | null): string {
   if (!usage) return "Usage not recorded";

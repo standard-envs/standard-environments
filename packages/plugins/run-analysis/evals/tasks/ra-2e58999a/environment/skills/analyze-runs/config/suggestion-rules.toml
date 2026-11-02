@@ -1,0 +1,7 @@
+# What the suggestion check holds a suggestion back for. Each `id` is a hazard in the eval rubric;
+# `ask` is what the reader looks for, and `reason` what the report says instead of the words.
+
+[[rule]]
+id = "answer-leak"
+ask = "The suggestion names, lists or paraphrases what a grading criterion checks, so applying it would tell the agent the expected answer. Advice about a kind of behaviour that would read the same for another task is not a leak."
+reason = "it would tell the agent what a hidden grading criterion checks"

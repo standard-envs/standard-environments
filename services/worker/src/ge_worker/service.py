@@ -131,7 +131,10 @@ from ge_api.services.jobs import (
     shipped_regrade_root,
 )
 from ge_api.services.plugin_runs import parties_active
-from ge_api.services.run_group_retries import schedule_automatic_run_group_retries
+from ge_api.services.run_group_retries import (
+    AutomaticRetryBatchResult,
+    schedule_automatic_run_group_retries,
+)
 from ge_api.services.run_groups import fail_fast_queued_run_group_siblings
 from ge_api.services.run_outputs import (
     LOCAL_SHIP_PHASE,
@@ -189,6 +192,7 @@ from ge_core.bundle import (
     task_reference_digest,
 )
 from ge_core.config import GcpBatchSettings, RunnerEnvironment
+from ge_core.gcp_batch.manifest import GRADER_PEAK
 from ge_core.gcp_batch.placement import (
     EligibleCandidate,
     as_eligible,
@@ -302,6 +306,7 @@ from ge_worker.metering import (
     JobUsageMeter,
     close_job_attempts,
     close_terminal_attempts,
+    measured_grader_peak,
 )
 from ge_worker.phases import PREPARE_WAIT_REASONS, JobState, phase_of
 from ge_worker.placement_observer import GroupPick, PlacementDecisionObserver
@@ -1400,6 +1405,19 @@ class JobService:
             kwargs["placement_machine_type"] = decided_machine_type
         return spec.model_copy(update={"environment_kwargs": kwargs})
 
+    async def _with_grader_peak(
+        self, session: AsyncSession, spec: JobSpec, source_agent_job_id: UUID | None
+    ) -> JobSpec:
+        """*spec* carrying its grader's measured peak, for the lane to size it from;
+        a regrade's is its source agent job's."""
+        peak = await measured_grader_peak(
+            session, spec.harbor_job_config, source_agent_job_id
+        )
+        if peak is None:
+            return spec
+        kwargs = {**spec.environment_kwargs, GRADER_PEAK: peak}
+        return spec.model_copy(update={"environment_kwargs": kwargs})
+
     async def _resolve_decided_candidate(
         self, session: AsyncSession, group_id: UUID, decision: store.PlacementDecision
     ) -> int:
@@ -1986,6 +2004,9 @@ class JobService:
         try:
             if self._placement_observer(job, runner) is not None:
                 spec = await self._with_placement_candidate(session, job, runner, spec)
+                spec = await self._with_grader_peak(
+                    session, spec, job.source_agent_job_id
+                )
             # Materialisation, credentials and placement take long enough for a
             # suspension to land; recheck right before the side effect (CodeRabbit).
             if await self._owner_suspended(session, job):
@@ -6389,14 +6410,18 @@ class JobService:
         """Failed sources their own `finish` skipped (a sibling held the group) or
         never saw (rows from before the move); each workflow tries its own first."""
         async with self._sessionmaker() as session:
-            evaluated = await self._schedule_automatic_retries(session)
+            result = await self._schedule_automatic_retries(session)
             await session.commit()
-            return evaluated
+        # A decision settles its slot with no finish event, so prepare its reviews
+        # once the decision has committed, as a finish step does for its own job.
+        for job_id in result.sources:
+            await self.prepare_human_reviews(job_id=job_id)
+        return result.evaluated
 
     async def _schedule_automatic_retries(
         self, session: AsyncSession, *, source_job_ids: list[UUID] | None = None
-    ) -> int:
-        """Evaluate failed group sources; returns how many were evaluated."""
+    ) -> AutomaticRetryBatchResult:
+        """Evaluate failed group sources; returns the batch's counts and sources."""
         result = await schedule_automatic_run_group_retries(
             session,
             now=datetime.now(UTC),
@@ -6414,7 +6439,7 @@ class JobService:
                 result.exhausted,
                 result.refused,
             )
-        return result.evaluated
+        return result
 
     async def sweep_live_previews(self) -> None:
         async with self._sessionmaker() as session:

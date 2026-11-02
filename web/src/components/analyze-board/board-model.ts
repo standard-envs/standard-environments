@@ -125,6 +125,12 @@ function effortLabel(effort: string | null): string {
   return `thinking ${effort.replaceAll("_", " ")}`;
 }
 
+/** Who an outcome row's failure falls to, or null when the row did not fail. */
+export function failedBy(row: Board["outcomes"][number]): "agent" | "system" | null {
+  if (row.outcome_class !== "failed") return null;
+  return row.fclass === "system" ? "system" : "agent";
+}
+
 /** Every lookup the charts make, as indexes over the stored document's rows. */
 export interface Model {
   d: Board;

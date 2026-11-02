@@ -131,3 +131,35 @@ async def test_a_failed_meter_only_read_never_blocks_the_handle_write(
     await h.runner._write_handle(typed)
 
     assert saved and meter.endings == []
+
+
+async def test_a_phases_usage_reaches_its_ending_and_its_record(
+    tmp_path: Path,
+) -> None:
+    """The VM's usage.json, read when its done.json is, rides the phase's ending to the
+    books and stays on the handle for a close at job terminal; none is None."""
+    from ge_core.gcp_batch.handle import GcpBatchHandle
+    from ge_core.gcp_batch.manifest import usage_object
+    from ge_core.gcp_batch.usage import PhaseUsage
+
+    h, meter = _metered(tmp_path)
+    spec = h.spec()
+    handle = await h.launch(spec)
+    agent = h.job_name(spec.job_id, BatchPhase.AGENT)
+    h.batch.set_state(agent, RUNNING)
+    handle = await h.runner.status(handle)
+    h.batch.set_state(agent, SUCCEEDED)
+    used = PhaseUsage(trial_memory_peak_mib=3072, trial_cpu_peak_cores=1.5, samples=4)
+    await h.named.write(
+        usage_object(spec.job_id, BatchPhase.AGENT), used.model_dump_json().encode()
+    )
+    await h.ship_done(spec.job_id, BatchPhase.AGENT)
+    handle = await h.runner.status(handle)
+
+    (ending,) = meter.endings
+    assert ending.usage is not None
+    assert PhaseUsage.model_validate(ending.usage) == used
+    assert handle.external_ref is not None
+    typed = GcpBatchHandle.model_validate_json(handle.external_ref)
+    assert typed.agent.usage == used
+    assert typed.grader is not None and typed.grader.usage is None

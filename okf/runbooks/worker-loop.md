@@ -192,7 +192,9 @@ retries retain the original physical execution and link its replacement.
 The local runner persists job configuration, a durable handle, and Harbor output
 so status and collection survive a worker restart. Harbor's process environment is
 an allowlist (`LocalHarborRunner._child_env`: the frozen PATH, Docker client
-settings, the reviewed selectors) and no `HOME`, so Harbor resolves `~` through the uid's passwd entry:
+settings, the reviewed selectors, and on a Batch grader VM smaller than its task's
+declaration the two container limits, `GE_BATCH_CONTAINER_CPUS` and
+`GE_BATCH_CONTAINER_MEMORY_MB`, since 2026-11-01) and no `HOME`, so Harbor resolves `~` through the uid's passwd entry:
 `/home/ge` in the hosted control-plane image (uid 65532), the user's own home on a
 laptop. Its `~/.cache/harbor` is a download cache shared across jobs, as on any host;
 a uid with no passwd entry would crash Harbor's import, so for one the runner sets
@@ -443,7 +445,11 @@ decision and logs once per state change, not once per poll. A wave
 smaller than the group is normal, not a stall; a wave of zero waits quietly
 until headroom frees up. Each sibling submits the decision's machine type, marked
 `placement_machine_type` so the runner treats it as the group's choice: a sibling
-whose task declares more CPUs or memory still gets a bigger type of that family.
+whose task declares more CPUs or memory still gets a bigger type of that family, and
+since 2026-11-01 one running a single trial that needs less gets a smaller one
+(`two-vm-gcp-batch.md`). The worker also stamps a gcpbatch launch with its grader's
+measured peak (`grader_peak`, from `ge_worker.metering.measured_grader_peak`) for
+the runner to size the grader from.
 
 Candidates are ranked by that live `available_vm_count`, descending, with
 declared order only as the tie-break (ticket 183, reversing 164's KD1 "eligibility
@@ -1146,15 +1152,27 @@ Focused display-consumer lifecycle tests cover control-only startup, unexpected 
 ## Human-review display repair
 
 The worker's `human-review-repair` housekeeping sweep calls
-`prepare_human_reviews` once per minute. Each pass selects at most 25 pending
-review tasks by oldest per-pair attempt time, falling back to collection update or
-group creation time before the first attempt. Selection locks task rows with
-`SKIP LOCKED` and commits the batch's attempt timestamps before preparing documents.
-Failures therefore rotate out of the window; they leave agent outcomes and frozen
-review inputs unchanged, and later sweeps may retry the pending tasks.
-Relevant completed replacement execution events may revisit an insufficient
-collection for their exact group/task. The periodic sweep excludes terminal
-insufficiency and ready frozen collections.
+`prepare_human_reviews` once per minute. Each pass selects at most 25 review tasks:
+one that a job finished on after the task's `review_prepared_at`; one with a slot whose
+automatic retry decision the retry sweep settled after it (`automatic_retry_evaluated_at`);
+one whose group was never prepared while its scope already has a round, which is a
+launch joining that round; or one whose newest round still has `artifacts_pending`.
+Running jobs are never polled. Their own finish event prepares them, the retry sweep
+prepares each source it settles once its decisions commit, and a joining launch is
+taken once because preparing stamps its scope. The stamp skips a never-prepared group
+the pass did not see, so a launch that joined mid-pass stays due. The pass orders by `review_last_attempted_at`, falling back to group
+creation time, then locks the rows with `SKIP LOCKED` and commits the attempt stamps
+before preparing anything.
+
+Groups that share a task's comparison (one benchmark's shared groups, or one owner's
+private groups) are prepared once per pass, as the first selected submitter who still
+has Edit access; when every selected submitter is refused, the scope's other submitters
+are tried before the task settles. A worker selects only its own deployment's runs. `review_prepared_at` moves only after a preparation commits, or after
+a refusal that only a new finish can change. A crash or an unexpected error therefore
+leaves the task for the next sweep, behind tasks attempted earlier, and an error clears
+the mark on the selected groups, since another preparation may have stamped past a
+finish that had not committed yet. Failures never change an agent outcome or a frozen
+round.
 
 ## Stored score projection (2026-10-20; in the writing transaction since 2026-10-22)
 

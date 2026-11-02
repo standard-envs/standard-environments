@@ -116,13 +116,14 @@ async def order_page(
     offset: int,
     limit: int,
     include_usage: bool,
+    incomplete: Sequence[BenchmarkLeaderboardRow] = (),
 ) -> list[BenchmarkLeaderboardRow]:
-    """Sort the whole board, then page it; a usage sort sums every row's stored usage
-    first, and any other sort sums only the page's rows."""
+    """Sort the whole board, then page it; a usage sort sums every row's usage first,
+    any other sort only the page's; unranked `incomplete` rows join whichever set is."""
     usage_sort = any(column in USAGE_COLUMNS for column, _ in sort)
     if usage_sort:
-        await populate_usage(session, ranked, roots)
+        await populate_usage(session, [*ranked, *incomplete], roots)
     page = sort_rows(ranked, sort)[offset : offset + limit]
     if include_usage and not usage_sort:
-        await populate_usage(session, page, roots)
+        await populate_usage(session, [*page, *incomplete], roots)
     return page

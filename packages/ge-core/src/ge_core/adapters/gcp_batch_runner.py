@@ -66,6 +66,7 @@ from ge_core.gcp_batch.handle import (
 from ge_core.gcp_batch.manifest import (
     BUILT_AT_LABEL,
     GRADED_IN_PLACE,
+    GRADER_PEAK,
     SECRET_VERSION_ENV_NAME,
     SOURCE_BRANCH_LABEL,
     SOURCE_COMMIT_LABEL,
@@ -73,12 +74,14 @@ from ge_core.gcp_batch.manifest import (
     TASK_PATH_SCHEME,
     BatchPhase,
     CasLocation,
+    ContainerLimits,
     PhaseDone,
     PhaseManifest,
     SecretPayload,
     done_object,
     error_object,
     manifest_object,
+    usage_object,
 )
 from ge_core.gcp_batch.objects import NamedObjectMissing, NamedObjectStore
 from ge_core.gcp_batch.placement import (
@@ -109,16 +112,21 @@ from ge_core.gcp_batch.shape import (
     DeclaredTask,
     declared_task,
     run_seconds,
+    sized_for,
+    sized_from_peak,
     sized_like,
     sizes,
     trial_waves,
+    trials_at_once,
     type_memory_mib,
 )
 from ge_core.gcp_batch.shape import (
     boot_disk_gb as derive_boot_disk_gb,
 )
+from ge_core.gcp_batch.usage import PhaseUsage
 from ge_core.harbor.batch_evidence import PhaseTree, load_phase_tree
 from ge_core.harbor.evidence import LOCAL_JOBS_SUBDIR, EvidenceCleanupResult
+from ge_core.harbor.guarded_environment import CONTAINER_CPUS_ENV, CONTAINER_MEMORY_ENV
 from ge_core.ports.model_gateway import ModelRoute
 from ge_core.ports.runner import (
     JobSpec,
@@ -172,6 +180,9 @@ SKIP_QUOTA_LABEL = "goog-batch-skip-quota-check"
 CAPACITY_UNAVAILABLE = "capacity_unavailable"
 #: A phase's Batch job ended FAILED (the VM task exited non-zero).
 BATCH_JOB_FAILED = "batch_job_failed"
+#: A grader under limits lowered to its measured peak that was OOM-killed, timed out
+#: or went unwatched: its grade is not kept and its output regrades.
+GRADER_LOWERED_LIMIT_FAILURE = "grader_lowered_limit_failure"
 #: A capacity expiry while the group's own decision was globally paced (180):
 #: the worker's KTD11 blanket non-retryable rule carves out this one reason.
 CAPACITY_UNAVAILABLE_QUOTA_PACED = "capacity_unavailable_quota_paced"
@@ -1303,6 +1314,7 @@ class GcpBatchRunner:
         boot_disk_gb: int | None = None,
         code_env: dict[str, str] | None = None,
         max_run_seconds: int | None = None,
+        limits_env: dict[str, str] | None = None,
     ) -> BatchJobRequest:
         """One phase's Batch job request; *max_run_seconds* replaces the settings'
         `max_run_seconds` with the limit derived from the task's declared clocks."""
@@ -1340,6 +1352,7 @@ class GcpBatchRunner:
             plain_env={
                 "GE_RUNNER_IMAGE": runner_image,
                 **(code_env or {}),
+                **(limits_env or {}),
                 SECRET_VERSION_ENV_NAME: secret_version,
             },
             boot_image=boot_image,
@@ -1527,13 +1540,9 @@ class GcpBatchRunner:
         group's capacity ranking (183) arrives via `target`/`follow`."""
         s = self._placement_settings(typed)
         requested = self._machine_type_of(typed)
+        override, derived = _chosen(typed)
         tries = [
-            self._try_list(
-                candidate,
-                requested,
-                override=typed.machine_type_requested,
-                derived=typed.machine_type_derived,
-            )
+            self._try_list(candidate, requested, override=override, derived=derived)
             for candidate in s.placements
         ]
         eligible = await self._eligible(
@@ -1848,9 +1857,7 @@ class GcpBatchRunner:
             # A fresh phase with no job-chosen machine type starts at the candidate's
             # own first type; only a resumed attempt seeks its exact position.
             seek = (
-                requested
-                if typed.machine_type_requested or record.job_name is not None
-                else None
+                requested if _chosen(typed)[0] or record.job_name is not None else None
             )
             todo = _from(positions, record.candidate_index or 0, seek, record.zone)
 
@@ -2018,9 +2025,7 @@ class GcpBatchRunner:
             await binding_metric(
                 s,
                 clients.capacity,
-                requested_machine_type=requested
-                if typed.machine_type_requested
-                else None,
+                requested_machine_type=requested if _chosen(typed)[0] else None,
                 provisioning_model=self._provisioning_of(typed),
                 boot_disk_gb=self._boot_disk_of(typed),
             )
@@ -2039,7 +2044,7 @@ class GcpBatchRunner:
             )
         if (
             metric == GLOBAL_CPUS_METRIC
-            and typed.machine_type_requested
+            and _chosen(typed)[0]
             and clients.capacity is not None
             and not await offered_anywhere(s, clients.capacity, requested)
         ):
@@ -2253,6 +2258,7 @@ class GcpBatchRunner:
             typed.phase,
             runner_image=runner_image,
             code_env=code_env,
+            limits_env=_limits_env(typed),
             secret_version=await self._secret_version(typed),
             machine_type=machine_type,
             boot_image=self._boot_image_of(typed),
@@ -2565,6 +2571,8 @@ class GcpBatchRunner:
             machine_type=shape.machine_type,
             machine_type_requested=shape.machine_type_requested,
             machine_type_derived=shape.machine_type_derived,
+            grader_machine_type=shape.grader_machine_type,
+            grader_limits=shape.grader_limits,
             boot_image=shape.boot_image,
             boot_disk_gb=shape.boot_disk_gb,
             provisioning_model=shape.provisioning_model,
@@ -2675,6 +2683,8 @@ class GcpBatchRunner:
             machine_type=shape.machine_type,
             machine_type_requested=shape.machine_type_requested,
             machine_type_derived=shape.machine_type_derived,
+            grader_machine_type=shape.grader_machine_type,
+            grader_limits=shape.grader_limits,
             run_seconds=shape.run_seconds,
             boot_image=shape.boot_image,
             boot_disk_gb=shape.boot_disk_gb,
@@ -2690,7 +2700,9 @@ class GcpBatchRunner:
             # original archiving job, not this regrade-only job's id.
             regrade_source_job_id=regrade.source_job_id,
             grader=PhaseRecord(
-                machine_type=shape.gpu_shapes.get("grader", [shape.machine_type])[0],
+                machine_type=shape.gpu_shapes.get(
+                    "grader", [shape.grader_machine_type or shape.machine_type]
+                )[0],
                 candidate_index=candidate_index,
             ),
             placement_started_at=self._clock(),
@@ -2706,6 +2718,16 @@ class GcpBatchRunner:
         except NamedObjectMissing:
             return None
         return PhaseDone.model_validate_json(raw)
+
+    async def _usage(
+        self, typed: GcpBatchHandle, phase: BatchPhase
+    ) -> PhaseUsage | None:
+        """What the phase used, when its VM wrote usage.json; never fails the phase."""
+        try:
+            raw = await self._read_named(usage_object(typed.job_id, phase))
+            return PhaseUsage.model_validate_json(raw)
+        except Exception:  # noqa: BLE001 -- a measurement, missing or unreadable
+            return None
 
     async def _error_detail(self, typed: GcpBatchHandle) -> str | None:
         """The runner's own last words, when it managed to write them."""
@@ -2767,12 +2789,12 @@ class GcpBatchRunner:
         derived = await self._derived_shape(
             spec, digests, images, kwargs, provisioning_model
         )
-        machine_type, requested, is_derived, boot_disk_gb = _with_derived(
+        machine_type, requested, is_derived, grader, boot_disk_gb = _with_derived(
             derived,
             machine_type,
             requested,
             named=_job_named_machine_type(kwargs),
-            gpu=bool(gpu_shapes),
+            gpu=frozenset(gpu_shapes),
             boot_disk_gb=int(kwargs.get("disk_gb") or s.boot_disk_gb),
             disk_named=bool(kwargs.get("disk_gb")),
         )
@@ -2780,6 +2802,9 @@ class GcpBatchRunner:
             machine_type=machine_type,
             machine_type_requested=requested,
             machine_type_derived=is_derived,
+            grader_machine_type=grader,
+            # A GPU grader keeps its shape's own size, so no limit is lowered for it.
+            grader_limits=None if "grader" in gpu_shapes else derived.grader_limits,
             boot_image=s.boot_image_for(str(dataset) if dataset else None),
             boot_disk_gb=boot_disk_gb,
             provisioning_model=provisioning_model,
@@ -2803,6 +2828,10 @@ class GcpBatchRunner:
             return _DerivedShape()
         s = self._settings
         declared = DeclaredTask()
+        # Review note (PR 1374): max over several tasks could drop an unsized or unread
+        # task's declaration, but all 6,591 gcpbatch jobs of the 60 days to 2026-11-01
+        # carried one task, as launches create one child job per task; a one-task job
+        # never aggregates, so no unsized task meets a sized sibling here.
         for digest in digests:
             try:
                 files = await read_bundle_files(clients.tree_cas, digest, ["task.toml"])
@@ -2825,23 +2854,62 @@ class GcpBatchRunner:
                         declared.verifier_build_sec, task.verifier_build_sec
                     ),
                     builds_verifier=declared.builds_verifier or task.builds_verifier,
+                    task_cpus=max(declared.task_cpus, task.task_cpus),
+                    task_memory_mib=max(declared.task_memory_mib, task.task_memory_mib),
+                    grader_cpus=max(declared.grader_cpus, task.grader_cpus),
+                    grader_memory_mib=max(
+                        declared.grader_memory_mib, task.grader_memory_mib
+                    ),
                 )
-        # Sized for one trial, not all at once: 195 Batch jobs ran 4-5 trials of 4-CPU,
-        # 8 GiB tasks on 4-vCPU, 50 GB VMs; none of their 855 trials failed on memory or
-        # disk (checked 2026-10-29).
-        machine = None
-        # A run group's shared type is the family to size from, never shrunk below.
+        # A run group's shared type, else the configured one, names the family.
         base = _cpu_machine_type(kwargs) or s.machine_type
-        named = _job_named_machine_type(kwargs)
-        if not named and (declared.cpus or declared.memory_mib):
-            sized = sized_like(base, declared.cpus, declared.memory_mib)
+        in_place = bool(kwargs.get(GRADED_IN_PLACE))
+        at_once = trials_at_once(spec.harbor_job_config, self._n_concurrent_trials)
+
+        def phase_type(cpus: int, memory_mib: int) -> str:
+            """*base*'s family type for one phase's need; *base* when none declared."""
+            if _job_named_machine_type(kwargs) or not (cpus or memory_mib):
+                return base
+            sized = sized_for(base, cpus, memory_mib, at_once=at_once)
             # A family with no sizing row keeps the configured default.
             if sized is None and sizes(base):
                 raise GcpBatchRefused(
-                    f"the task needs {declared.cpus} vCPUs, {declared.memory_mib} MiB; "
+                    f"the task needs {cpus} vCPUs, {memory_mib} MiB; "
                     f"no {base.split('-')[0]} machine type holds that"
                 )
-            machine = sized if sized not in (None, base) else None
+            return sized or base
+
+        # Graded in place, one VM holds the task and each verifier environment in turn.
+        agent = (
+            phase_type(declared.cpus, declared.memory_mib)
+            if in_place
+            else phase_type(declared.task_cpus, declared.task_memory_mib)
+        )
+        grader = phase_type(declared.grader_cpus, declared.grader_memory_mib)
+        limits = None
+        # Only the grader drops to what it measured: an agent's run is what scores
+        # compare, so it keeps its declared size and limits.
+        peak = kwargs.get(GRADER_PEAK)
+        if isinstance(peak, Mapping) and not (
+            in_place or _job_named_machine_type(kwargs)
+        ):
+            measured = sized_from_peak(
+                base,
+                declared.grader_cpus,
+                declared.grader_memory_mib,
+                peak,
+                at_once=at_once,
+            )
+            # A measurement only ever shrinks the grader, and only with a lowered limit:
+            # that limit is what marks the run, fails it closed and keeps its peak out.
+            if (
+                measured is not None
+                and _holds_less(measured[0], grader)
+                and (measured[1] or measured[2])
+            ):
+                grader, cpus, memory_mib = measured
+                limits = ContainerLimits(cpus=cpus, memory_mib=memory_mib)
+        machine = agent if agent != base else None
         image_bytes = 0
         # One remote behind several local aliases (`frozen_images`) is stored once.
         # Shared base layers count per image: that only adds disk, and a refusal waits
@@ -2866,7 +2934,7 @@ class GcpBatchRunner:
                     floor=s.max_run_seconds,
                     multipliers=spec.harbor_job_config,
                     short_ceiling=short,
-                    graded_in_place=bool(kwargs.get(GRADED_IN_PLACE)),
+                    graded_in_place=in_place,
                     waves=waves,
                 )
                 for phase in BatchPhase
@@ -2886,7 +2954,13 @@ class GcpBatchRunner:
             )
         except ValueError as exc:
             raise GcpBatchRefused(str(exc)) from None
-        return _DerivedShape(machine_type=machine, boot_disk_gb=disk, run_seconds=run)
+        return _DerivedShape(
+            machine_type=machine,
+            grader_machine_type=None if in_place else grader,
+            grader_limits=limits,
+            boot_disk_gb=disk,
+            run_seconds=run,
+        )
 
     def _shapes(self, kwargs: dict[str, Any]) -> tuple[str, bool, dict[str, list[str]]]:
         """A new handle's CPU type, whether the job named it, and each GPU phase's
@@ -2911,9 +2985,12 @@ class GcpBatchRunner:
         self, typed: GcpBatchHandle, phase: BatchPhase | None = None
     ) -> str:
         """The shape `phase` (default: the live one) asks for first."""
-        shapes = typed.gpu_shapes.get((phase or typed.phase).value)
+        live = phase or typed.phase
+        shapes = typed.gpu_shapes.get(live.value)
         if shapes:
             return shapes[0]
+        if live is BatchPhase.GRADER and typed.grader_machine_type:
+            return typed.grader_machine_type
         return typed.machine_type or self._settings.machine_type
 
     def _boot_image_of(self, typed: GcpBatchHandle) -> str:
@@ -3080,7 +3157,7 @@ class GcpBatchRunner:
         return await global_pacing_holds(
             self._placement_settings(typed),
             clients.capacity,
-            self._machine_type_of(typed) if typed.machine_type_requested else None,
+            self._machine_type_of(typed) if _chosen(typed)[0] else None,
             int(group_size) if isinstance(group_size, int) else 1,
         )
 
@@ -3315,8 +3392,8 @@ class GcpBatchRunner:
         self, typed: GcpBatchHandle, observer: PlacementObserver | None
     ) -> RunHandle:
         """One poll of *typed*: settle, advance a phase, or report it running."""
-        if observer is not None and typed.machine_type_derived and typed.machine_type:
-            observer = _SizedSiblingObserver(observer, typed.machine_type)
+        if observer is not None and _chosen(typed)[1]:
+            observer = _SizedSiblingObserver(observer, self._machine_type_of(typed))
         record = typed.live()
         if record.job_name is None:
             if typed.terminal_status is not None:
@@ -3404,6 +3481,7 @@ class GcpBatchRunner:
             )
         record = record.model_copy(
             update={
+                "usage": await self._usage(typed, typed.phase),
                 "output_digest": done.output_digest,
                 "harbor_status": done.status.value,
                 "harbor_exit_code": done.harbor_exit_code,
@@ -3413,6 +3491,19 @@ class GcpBatchRunner:
             }
         )
         typed = _with_record(typed, record)
+        if typed.phase is BatchPhase.GRADER and _lowered_limits_may_have_failed(
+            record.usage, typed.grader_limits
+        ):
+            # The lane reports this phase failed, so its attempt closes as the
+            # platform's (the job's reason), never as a completed, user-paid one.
+            typed = _with_record(typed, record.model_copy(update={"state": FAILED}))
+            return await self._terminal(
+                typed,
+                RunStatus.FAILED,
+                "grader under limits lowered to its measured peak was killed out of "
+                "memory, timed out or went unwatched; its output regrades",
+                failure=(BatchPhase.GRADER.value, GRADER_LOWERED_LIMIT_FAILURE, True),
+            )
         if done.status is not RunStatus.SUCCEEDED:
             return await self._terminal(
                 typed,
@@ -3727,14 +3818,11 @@ def _from_settled(
 
 
 def _fit_to(shape: str, derived: str) -> str | None:
-    """*shape*, or the smallest type of its family holding the *derived* type."""
-    # Fallbacks compare vCPUs only: at equal vCPUs only a highmem derived type holds
-    # more memory, and no task derives one (1 of the 258 run-group tasks asks over
-    # 4 GiB per vCPU, and the default holds it; checked 2026-10-29).
-    held = machine_vcpus(derived)
-    if machine_vcpus(shape) >= held:
-        return shape
-    return sized_like(shape, held, type_memory_mib(derived))
+    """The smallest type of *shape*'s family holding the *derived* type, up or down;
+    a family with no sizing row keeps *shape* when it has the vCPUs."""
+    if sizes(shape):
+        return sized_like(shape, machine_vcpus(derived), type_memory_mib(derived))
+    return shape if machine_vcpus(shape) >= machine_vcpus(derived) else None
 
 
 class _SizedSiblingObserver:
@@ -3809,6 +3897,44 @@ class _SizedSiblingObserver:
         return self._fitted(await self._inner.current_placement())
 
 
+def _holds_less(machine_type: str, than: str) -> bool:
+    """Whether *machine_type* has no more vCPUs or memory than *than*, less of one."""
+    mine = (machine_vcpus(machine_type), type_memory_mib(machine_type))
+    theirs = (machine_vcpus(than), type_memory_mib(than))
+    return mine != theirs and mine[0] <= theirs[0] and mine[1] <= theirs[1]
+
+
+def _lowered_limits_may_have_failed(
+    usage: PhaseUsage | None, lowered: ContainerLimits | None
+) -> bool:
+    """Whether limits below the declaration may have changed a grade: a seen kill or
+    verifier timeout, or no usage.json or OOM watch to rule one out."""
+    if lowered is None or not (lowered.cpus or lowered.memory_mib):
+        return False
+    if usage is None or not usage.oom_watched:
+        return True
+    return usage.oom_kills > 0 or usage.verifier_timeouts > 0
+
+
+def _limits_env(typed: GcpBatchHandle) -> dict[str, str]:
+    """The grader's lowered limits as the env its VM runner reads; none otherwise."""
+    lowered = typed.grader_limits if typed.phase is BatchPhase.GRADER else None
+    if lowered is None:
+        return {}
+    pairs = (
+        (CONTAINER_CPUS_ENV, lowered.cpus),
+        (CONTAINER_MEMORY_ENV, lowered.memory_mib),
+    )
+    return {name: str(value) for name, value in pairs if value}
+
+
+def _chosen(typed: GcpBatchHandle) -> tuple[bool, bool]:
+    """Whether the live phase's type was chosen for it, and whether it was derived;
+    a grader with its own type is both."""
+    own = typed.phase is BatchPhase.GRADER and typed.grader_machine_type is not None
+    return typed.machine_type_requested or own, typed.machine_type_derived or own
+
+
 def _cpu_machine_type(kwargs: dict[str, Any]) -> str | None:
     """The CPU machine type *kwargs* carry; a GPU shape is never a CPU phase's type."""
     raw = kwargs.get("machine_type")
@@ -3827,20 +3953,28 @@ def _with_derived(
     requested: bool,
     *,
     named: bool,
-    gpu: bool,
+    gpu: frozenset[str],
     boot_disk_gb: int,
     disk_named: bool,
-) -> tuple[str, bool, bool, int]:
-    """The handle's machine type, requested and derived flags and boot disk once the
-    task's derived shape applies; a job-named type, a GPU shape or a named disk wins."""
-    is_derived = False
+) -> tuple[str, bool, bool, str | None, int]:
+    """The handle's machine type, requested and derived flags, the grader's own type
+    and the boot disk; a job-named type, a phase's GPU shape or a named disk wins."""
+    is_derived, grader = False, None
     # A GPU shape keeps its own vCPUs: the run group's one GPU task (T4 or L4)
     # declares 2 CPUs, under every GPU shape's count (checked 2026-10-29).
-    if derived.machine_type and not named and not gpu:
-        machine_type, requested, is_derived = derived.machine_type, True, True
+    if not named:
+        # Each CPU phase is sized as in a CPU job; all 21 GPU jobs to 2026-11-01
+        # put the GPU on the agent alone, leaving a CPU grader.
+        if derived.machine_type and "agent" not in gpu:
+            machine_type, requested, is_derived = derived.machine_type, True, True
+        if "grader" not in gpu and derived.grader_machine_type not in (
+            None,
+            machine_type,
+        ):
+            grader = derived.grader_machine_type
     if not disk_named:
         boot_disk_gb = derived.boot_disk_gb or boot_disk_gb
-    return machine_type, requested, is_derived, boot_disk_gb
+    return machine_type, requested, is_derived, grader, boot_disk_gb
 
 
 @dataclass(frozen=True)
@@ -3850,6 +3984,8 @@ class _SubmitShape:
     machine_type: str
     machine_type_requested: bool
     machine_type_derived: bool
+    grader_machine_type: str | None
+    grader_limits: ContainerLimits | None
     boot_image: str
     boot_disk_gb: int
     provisioning_model: str
@@ -3862,6 +3998,10 @@ class _DerivedShape:
     """What a job's tasks declare for the VM: type, disk and run limits."""
 
     machine_type: str | None = None
+    #: The grader's type for its own need; None graded in place.
+    grader_machine_type: str | None = None
+    #: Container limits the grader's measured type sets below the declaration.
+    grader_limits: ContainerLimits | None = None
     boot_disk_gb: int | None = None
     run_seconds: dict[str, int] = field(default_factory=dict)
 
@@ -3933,6 +4073,7 @@ def _ending(record: PhaseRecord, now: datetime, *, completed: bool) -> PhaseEndi
         ended_at=record.ended_at or now,
         completed=completed,
         machine_type=record.machine_type,
+        usage=record.usage.model_dump(mode="json") if record.usage else None,
     )
 
 

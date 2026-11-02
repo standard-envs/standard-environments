@@ -1,4 +1,4 @@
-"""Dataset-backed opens serialize on the existing common group row."""
+"""Dataset-backed opens serialize on their owner scope's task lock."""
 
 import asyncio
 from contextlib import suppress
@@ -65,8 +65,8 @@ async def test_concurrent_opens_reuse_one_mapping(
     backend = []
 
     def waiting_group(connection, _cursor, statement, _parameters, _context, _many):
-        """Capture the opener's group-lock backend without another query."""
-        if "FROM run_groups" in statement and "FOR UPDATE" in statement:
+        """Capture the opener's scope-lock backend without another query."""
+        if "pg_advisory_xact_lock" in statement:
             backend.append(connection.connection.driver_connection.get_server_pid())
             entered.set()
 

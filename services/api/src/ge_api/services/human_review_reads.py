@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
     RunGroupTask,
+    Task,
     TrialReward,
 )
 from ge_api.db.tables.human_reviews import (
@@ -28,16 +29,24 @@ from ge_api.human_review_schemas import (
 from ge_api.services.human_review_access import (
     HumanReviewConflict,
     HumanReviewNotFound,
+    TaskFamily,
     _authorize,
     _blind_coverage,
     _collection,
+    _intended,
     _inventory,
     _inventory_rows,
     _InventoryRow,
+    _rounds_in,
+    _rounds_of,
     _samples,
     _samples_allowed,
-    _settled,
+    _scope,
+    _task_family,
     _unavailable_count,
+    _visible_trial_ids,
+    _waiting_state,
+    sample_versions,
 )
 from ge_core.ports.identity import Principal
 
@@ -47,19 +56,24 @@ async def read_human_review(
     principal: Principal,
     group_id: UUID,
     task_id: UUID,
+    collection_id: UUID | None = None,
 ) -> HumanReviewRead:
-    """Read only the caller's personal presentation and reveal state."""
+    """Read only the caller's personal presentation and reveal state, on the newest
+    round or on *collection_id*, a round of the same scope and task."""
     group, writable = await _authorize(session, principal, group_id, task_id)
-    collection = await _collection(session, group_id, task_id)
+    collection = await _collection(
+        session,
+        await _scope(session, group),
+        await _task_family(session, task_id),
+        collection_id,
+    )
     if collection is None:
-        _, rows, _, _ = await _inventory(session, group, task_id)
+        _, _, rows, _ = await _inventory(session, group, task_id)
         return HumanReviewRead(
             group_id=group_id,
             task_id=task_id,
-            state="awaiting_preparation"
-            if _settled(group, rows)
-            else "collecting_runs",
-            intended_count=group.target_count,
+            state=_waiting_state(rows),
+            intended_count=_intended(rows),
             eligible_count=0,
             unavailable_count=0,
             can_review=writable,
@@ -77,6 +91,7 @@ async def read_human_review(
         task_id=task_id,
         state=collection.state,
         collection_id=collection.collection_id,
+        round_number=collection.round_number,
         intended_count=collection.intended_count,
         eligible_count=len(samples)
         if collection.state == "ready"
@@ -91,6 +106,7 @@ async def read_human_review(
     result.revision = presentation.revision
     result.revealed = presentation.revealed_at is not None
     members = {sample.sample_id: sample for sample in samples}
+    versions = await sample_versions(session, samples)
     candidates = list(
         await session.scalars(
             sa.select(HumanReviewCandidate)
@@ -102,6 +118,8 @@ async def read_human_review(
         HumanReviewCandidateRead(
             candidate_id=candidate.candidate_id,
             label=candidate.label,
+            task_id=versions[candidate.sample_id][0],
+            version=versions[candidate.sample_id][1],
             notices=members[candidate.sample_id].evidence.get("notices", []),
             identity=_identity(members[candidate.sample_id])
             if result.revealed
@@ -149,7 +167,9 @@ async def review_object(
     document: str,
 ) -> tuple[str, int]:
     """Authorize the caller's candidate and return its CAS digest and size."""
-    await _authorize(session, principal, group_id, task_id)
+    group, _ = await _authorize(session, principal, group_id, task_id)
+    scope = await _scope(session, group)
+    family = await _task_family(session, task_id)
     record = (
         await session.execute(
             sa.select(HumanReviewSample, HumanReviewCollection, HumanReviewPresentation)
@@ -169,8 +189,8 @@ async def review_object(
             )
             .where(
                 HumanReviewCandidate.candidate_id == candidate_id,
-                HumanReviewCollection.group_id == group_id,
-                HumanReviewCollection.task_id == task_id,
+                _rounds_in(scope),
+                _rounds_of(family),
                 HumanReviewPresentation.reviewer_id == principal.user_id,
             )
         )
@@ -193,16 +213,22 @@ async def export_human_review(
     principal: Principal,
     group_id: UUID,
     task_id: UUID,
+    collection_id: UUID | None = None,
 ) -> dict[str, Any]:
-    """Project frozen identities, raw machine measures and every saved revision."""
+    """Project frozen identities, raw machine measures and every saved revision of the
+    newest round, or of *collection_id*, the round a reader still holds."""
     from ge_api.services.runs import trial_reward_summaries
 
-    current = await read_human_review(session, principal, group_id, task_id)
+    current = await read_human_review(
+        session, principal, group_id, task_id, collection_id
+    )
     if not current.revealed:
         raise HumanReviewConflict("record a decision before revealing identities")
-    collection = await _collection(session, group_id, task_id)
+    # The round the reveal check read; a round committed since stays undisclosed.
+    collection = await session.get(HumanReviewCollection, current.collection_id)
     assert collection is not None
     samples = await _samples(session, collection.collection_id)
+    versions = await sample_versions(session, samples)
     trial_ids = [sample.trial_id for sample in samples]
     summaries = await trial_reward_summaries(session, trial_ids)
     rewards = list(
@@ -217,6 +243,8 @@ async def export_human_review(
             dict(
                 trial_id=str(sample.trial_id),
                 job_id=str(sample.job_id),
+                task_id=str(versions[sample.sample_id][0]),
+                version=versions[sample.sample_id][1],
                 dimensions=[
                     dict(
                         dimension=reward.dimension,
@@ -242,6 +270,8 @@ async def export_human_review(
         version=1,
         reviewer_id=principal.user_id,
         collection_id=str(collection.collection_id),
+        task_org=collection.task_org,
+        task_name=collection.task_name,
         renderer_policy_version=collection.renderer_policy_version,
         task_digest=collection.task_digest,
         contract_snapshot=collection.contract_snapshot,
@@ -262,85 +292,120 @@ async def read_group_human_reviews(
     principal: Principal,
     group_id: UUID,
 ) -> dict[str, Any]:
-    """Batch supported task readiness beneath the existing visible group identity."""
+    """Batch each task's newest round across the group's scope, in one request."""
     group, writable = await _authorize(session, principal, group_id, None)
-    all_samples = list(
+    scope = await _scope(session, group)
+    group_tasks = list(
         await session.scalars(
-            sa.select(HumanReviewSample)
-            .join(
-                HumanReviewCollection,
-                HumanReviewCollection.collection_id == HumanReviewSample.collection_id,
-            )
-            .where(HumanReviewCollection.group_id == group_id)
-        )
-    )
-    await _samples_allowed(session, principal, all_samples)
-    sample_counts = Counter(sample.collection_id for sample in all_samples)
-    rows = (
-        await session.execute(
-            sa.select(
-                RunGroupTask,
-                HumanReviewCollection,
-                HumanReviewPresentation.revision,
-            )
-            .select_from(RunGroupTask)
-            .outerjoin(
-                HumanReviewCollection,
-                sa.and_(
-                    HumanReviewCollection.group_id == RunGroupTask.group_id,
-                    HumanReviewCollection.task_id == RunGroupTask.task_id,
-                ),
-            )
-            .outerjoin(
-                HumanReviewPresentation,
-                sa.and_(
-                    HumanReviewPresentation.collection_id
-                    == HumanReviewCollection.collection_id,
-                    HumanReviewPresentation.reviewer_id == principal.user_id,
-                ),
-            )
+            sa.select(RunGroupTask)
             .where(RunGroupTask.group_id == group_id)
             .order_by(RunGroupTask.ordinal)
         )
-    ).all()
-    unprepared_rows: dict[UUID, list[_InventoryRow]] = {
-        task.task_id: []
-        for task, collection, _ in rows
-        if collection is None and task.review_snapshot is not None
+    )
+    # Review note (PR 1380): a version delete committing between these two reads fails
+    # that one request; it writes nothing, and the next read sees the version gone.
+    families: dict[UUID, TaskFamily] = {
+        task_id: (org, name)
+        for task_id, org, name in await session.execute(
+            sa.select(Task.task_id, Task.org, Task.name).where(
+                Task.task_id.in_([task.task_id for task in group_tasks])
+            )
+        )
     }
-    if unprepared_rows:
-        for row in await _inventory_rows(session, group):
-            if row.slot.task_id in unprepared_rows:
-                unprepared_rows[row.slot.task_id].append(row)
+    declared = {families[task.task_id] for task in group_tasks if task.review_snapshot}
+    newest = {
+        (collection.task_org, collection.task_name): collection
+        for collection in await session.scalars(
+            sa.select(HumanReviewCollection)
+            .where(
+                _rounds_in(scope),
+                sa.tuple_(
+                    HumanReviewCollection.task_org, HumanReviewCollection.task_name
+                ).in_(list(declared)),
+            )
+            .distinct(HumanReviewCollection.task_org, HumanReviewCollection.task_name)
+            .order_by(
+                HumanReviewCollection.task_org,
+                HumanReviewCollection.task_name,
+                HumanReviewCollection.round_number.desc(),
+            )
+        )
+    }
+    ids = [collection.collection_id for collection in newest.values()]
+    samples = list(
+        await session.scalars(
+            sa.select(HumanReviewSample).where(HumanReviewSample.collection_id.in_(ids))
+        )
+    )
+    visible = await _visible_trial_ids(
+        session, principal, {sample.trial_id for sample in samples}
+    )
+    # A run another user purged closes only the comparisons that include it.
+    closed = {
+        sample.collection_id for sample in samples if sample.trial_id not in visible
+    }
+    sample_counts = Counter(sample.collection_id for sample in samples)
+    reviewed = set(
+        await session.scalars(
+            sa.select(HumanReviewPresentation.collection_id).where(
+                HumanReviewPresentation.collection_id.in_(ids),
+                HumanReviewPresentation.reviewer_id == principal.user_id,
+                HumanReviewPresentation.revision > 0,
+            )
+        )
+    )
+    unprepared = [family for family in declared if family not in newest]
+    rows: dict[TaskFamily, list[_InventoryRow]] = {family: [] for family in unprepared}
+    if unprepared:
+        for row in await _inventory_rows(session, scope, unprepared):
+            rows[row.family].append(row)
     tasks = []
-    for task, collection, revision in rows:
-        eligible_count = 0
-        if collection:
-            state = collection.state
-            if collection.state == "ready":
-                eligible_count = sample_counts[collection.collection_id]
-            else:
-                eligible_count = sum(
-                    item["state"] == "eligible" for item in collection.coverage
-                )
-        elif task.review_snapshot is not None:
-            if _settled(group, unprepared_rows[task.task_id]):
-                state = "awaiting_preparation"
-            else:
-                state = "collecting_runs"
+    listed: set[TaskFamily] = set()
+    for task in group_tasks:
+        family = families[task.task_id]
+        if task.review_snapshot is not None:
+            # The group's declared versions of a task share one review: list it once.
+            if family in listed:
+                continue
+            listed.add(family)
+        collection = newest.get(family) if task.review_snapshot is not None else None
+        if task.review_snapshot is None:
+            state, intended, eligible_count = "unsupported", 0, 0
+        elif collection is None:
+            task_rows = rows[family]
+            state, intended, eligible_count = (
+                _waiting_state(task_rows),
+                _intended(task_rows),
+                0,
+            )
         else:
-            state = "unsupported"
+            # A closed round keeps its counts, runs a share hides included: counts carry
+            # no run's output, identity or evidence, which is all the review contract
+            # guards, and this reader's reads of the round itself refuse.
+            state = (
+                "unavailable"
+                if collection.collection_id in closed
+                else collection.state
+            )
+            intended = collection.intended_count
+            eligible_count = (
+                sample_counts[collection.collection_id]
+                if collection.state == "ready"
+                else sum(item["state"] == "eligible" for item in collection.coverage)
+            )
         tasks.append(
             dict(
                 task_id=str(task.task_id),
                 supported=task.review_snapshot is not None,
                 state=state,
-                intended_count=group.target_count,
+                round_number=collection.round_number if collection else None,
+                intended_count=intended,
                 eligible_count=eligible_count,
                 unavailable_count=_unavailable_count(collection.coverage)
                 if collection
                 else 0,
-                reviewed=bool(revision),
+                reviewed=collection is not None
+                and collection.collection_id in reviewed,
                 coverage=_blind_coverage(collection.coverage) if collection else [],
             )
         )

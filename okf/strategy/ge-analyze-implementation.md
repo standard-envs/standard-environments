@@ -197,6 +197,54 @@ A picked task suggestion prints it in the task brief. `read_recommendations` and
 --analysis` drop any `measured` a report wrote itself, and `_raise_issues` stores none with an issue, so
 that label only ever carries the app's rows.
 
+## What is new on Analyze (2026-11-01)
+
+Metrics shows a Worth analyzing card while the board holds a trial no report this reader may
+read has read, with each run group's new trials, its tasks furthest under the field median,
+its failures and the open issues on those tasks. Analyze what is new launches a `jobs` analysis
+of exactly the new trials the reader may send: their own, or any an admin may read. [New trials](../architectures/analyze-board.md) has the
+read, the rule and why the card stores nothing.
+
+## The suggestion check (2026-11-01)
+
+Run-analysis 0.15.0 adds one reader after the master summary (`ra_report.py check`, step 7). It
+wrote none of the report: it gets every suggestion the report would publish, the task analyses'
+and the master's, beside the grading criteria the staged runs recorded, and writes
+`suggestion-check.json`. The criteria come from each trial's grader detail file, one row per
+format the app reads (`ra_metrics.CRITERION_FILES`, which a test holds to
+`VERIFIER_DETAIL_FORMATS`), read only from a `verifier/` folder, so one that errored or sits outside a dimension is read too, though
+the metrics keep only `reward-details.json`'s scored rows. `grade_details.json` holds the judge's
+rationale and not the wording, which stays in the task's hidden `tests/grading_config.json`. Each
+row clears a suggestion or names a rule and quotes the words that break it. `finish` checks the
+quote against the suggestion, then moves a refused one to `held_back`, the same list the habit
+check uses. Nothing else holds a suggestion back: one the reader did not reach, a broken answer
+file or a quote that is not in the words all publish, as every suggestion did before this check,
+so a reader that fails cannot empty a report. The `built_from` marker only decides whether
+`check` writes a new brief, and it changes with a suggestion, a criterion or a rule row. The app's
+final check has no answer file in its copy, so it keeps a hold from `recommendations.json` only
+while the suggestion's words match the digest the hold carries. A rewritten task suggestion changes
+the analysis its capability group's reports are hashed from, so skill step 8 sends those reports and
+the master summary back to an agent before the check reads again. `ra_plan` counts the reader only
+when criteria are staged.
+
+The rule rows are `config/suggestion-rules.toml`, and a test holds each `id` to a hazard in the
+eval rubric, so the next rule is one row. Only `answer-leak` is a row today, because that is the
+rule the plan set; `weaken-grader` and `overfit-suggestion` stay rubric hazards.
+
+The reason says which rule and never repeats the words, and the answer file is not in the
+manifest's `report.files`. A held run suggestion's own words stay in `SUMMARY.md`, in its json
+block and in the master's prose, which no script can clean: the hold keeps the advice out of
+`recommendations.json`, so it never becomes an issue or reaches a prompt. A run with no hidden
+criteria staged has nothing to give away, so nothing is checked and every suggestion goes out,
+as before.
+
+Rules this sets for users, on every lane: a suggestion the reader quotes as a leak is held back,
+listed by id and reason in `SUMMARY.md` and `recommendations.json`, and never becomes an issue. An
+app run still finishes; a person's own run hears the reason from `finish`. The app's final check
+copies only the report's files, so it never sees the answer file: it keeps the check's holds from
+the `recommendations.json` the run's own `finish` wrote, which is why the app's instruction runs
+the skill through Finish. A comparison has no check, since it publishes no suggestion of its own.
+
 ## Shared analysis reads
 
 Report controls, in-page results and standalone reports share analysis histories
@@ -593,7 +641,7 @@ more problems (`ra_common.RUN_SUGGESTION_PROBLEMS`), so a run of one problem get
 suggestions, and `recommendations.json` lists each merged habit text once. When the check still
 refuses a run suggestion after the master's one resume, the app's final check
 (`finish --partial`) publishes the others and lists the refused one under `held_back` in
-`recommendations.json` (id and reason, no text); `SUMMARY.md` ends with "Run suggestions held
+`recommendations.json` (id, reason and a digest of the words, no text); `SUMMARY.md` ends with "Suggestions held
 back" naming it. Passed still means any reward above 0 unless `--pass-at` sets a bar, since
 fractional reward is how this platform analyzes runs (principal, 2026-10-27). Each results table
 now opens with a "Passed means" row (`ra_common.pass_rule`), `results.csv` has a `pass_rule`

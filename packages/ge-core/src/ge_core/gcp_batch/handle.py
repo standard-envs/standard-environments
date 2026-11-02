@@ -15,7 +15,8 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ge_core.gcp_batch.client import TERMINAL_STATES
-from ge_core.gcp_batch.manifest import BatchPhase, CasLocation
+from ge_core.gcp_batch.manifest import BatchPhase, CasLocation, ContainerLimits
+from ge_core.gcp_batch.usage import PhaseUsage
 
 #: Newest schema read/written: 4 adds preparation holds; 5 adds VM-slot ownership;
 #: 6 adds `graded_in_place`.
@@ -80,6 +81,8 @@ class PhaseRecord(BaseModel):
     harbor_commit: str | None = None
     #: The VM this phase actually asked for (reserve-then-run may pick the fallback).
     machine_type: str | None = None
+    #: What the phase used, from the VM's usage.json read with its done.json.
+    usage: PhaseUsage | None = None
     #: Reserve-then-run: the one-VM reservation this phase consumes, and where.
     reservation: str | None = None
     zone: str | None = None
@@ -115,6 +118,13 @@ class GcpBatchHandle(BaseModel):
     machine_type_requested: bool = False
     #: Sized from the task's declared CPUs and memory, so fallbacks resize too.
     machine_type_derived: bool = False
+    #: The grader's own type when it differs from `machine_type`, sized like it.
+    # Review note (PR 1374): no schema bump, as for `run_seconds` (2026-10-29): only a
+    # rolled-back worker reads this handle older (the control lease allows one), and a
+    # newer schema would refuse every in-flight job; that worker grades on machine_type.
+    grader_machine_type: str | None = None
+    #: Limits below the declaration that the grader's Batch job env sets, or None.
+    grader_limits: ContainerLimits | None = None
     boot_image: str | None = None
     #: Per-job boot disk (GB); None reads the settings default (pre-415 handles).
     boot_disk_gb: int | None = None

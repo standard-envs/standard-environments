@@ -1,0 +1,91 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/whats-new-on-analyze"
+  at: "2026-11-01T22:29:51Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for analyze/status, /analyze, analysis_attempts, AnalyzeBoardStatus and new trials. The change adds one read route, its schema and a card, and alters no existing response. The notes were not re-read in full."
+  details: "The new-trials read and the Worth analyzing card are stated in analyze-board.md."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/whats-new-on-analyze"
+  at: "2026-11-01T22:29:51Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for analyze/status, /analyze, analysis_attempts, AnalyzeBoardStatus and new trials. The change adds one read route, its schema and a card, and alters no existing response. The notes were not re-read in full."
+  details: "The new-trials read and the Worth analyzing card are stated in analyze-board.md."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/whats-new-on-analyze"
+  at: "2026-11-01T22:29:51Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for analyze/status, /analyze, analysis_attempts, AnalyzeBoardStatus and new trials. The change adds one read route, its schema and a card, and alters no existing response. The notes were not re-read in full."
+  details: "The new-trials read and the Worth analyzing card are stated in analyze-board.md."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/whats-new-on-analyze"
+  at: "2026-11-01T22:29:51Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for analyze/status, /analyze, analysis_attempts, AnalyzeBoardStatus and new trials. The change adds one read route, its schema and a card, and alters no existing response. The notes were not re-read in full."
+  details: "The new-trials read and the Worth analyzing card are stated in analyze-board.md."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/whats-new-on-analyze"
+  at: "2026-11-01T22:29:51Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for analyze/status, /analyze, analysis_attempts, AnalyzeBoardStatus and new trials. The change adds one read route, its schema and a card, and alters no existing response. The notes were not re-read in full."
+  details: "The new-trials read and the Worth analyzing card are stated in analyze-board.md."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/whats-new-on-analyze"
+  at: "2026-11-01T22:29:51Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for analyze/status, /analyze, analysis_attempts, AnalyzeBoardStatus and new trials. The change adds one read route, its schema and a card, and alters no existing response. The notes were not re-read in full."
+  details: "The new-trials read and the Worth analyzing card are stated in analyze-board.md."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/whats-new-on-analyze"
+  at: "2026-11-01T22:29:51Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for analyze/status, /analyze, analysis_attempts, AnalyzeBoardStatus and new trials. The change adds one read route, its schema and a card, and alters no existing response. The notes were not re-read in full."
+  details: "The new-trials read and the Worth analyzing card are stated in analyze-board.md."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/whats-new-on-analyze"
+  at: "2026-11-01T22:29:51Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for analyze/status, /analyze, analysis_attempts, AnalyzeBoardStatus and new trials. The change adds one read route, its schema and a card, and alters no existing response. The notes were not re-read in full."
+  details: "The new-trials read and the Worth analyzing card are stated in analyze-board.md."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/whats-new-on-analyze"
+  at: "2026-11-01T22:29:51Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for analyze/status, /analyze, analysis_attempts, AnalyzeBoardStatus and new trials. The change adds one read route, its schema and a card, and alters no existing response. The notes were not re-read in full."
+  details: "The new-trials read and the Worth analyzing card are stated in analyze-board.md."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/whats-new-on-analyze"
+  at: "2026-11-01T22:29:52Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraphs naming the board reads against analyze_new_trials.py and the two routes; the rest of each note was not re-read."
+  details: "Adds the new-trials read to each note's board routes."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/whats-new-on-analyze"
+  at: "2026-11-01T22:29:52Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraphs naming the board reads against analyze_new_trials.py and the two routes; the rest of each note was not re-read."
+  details: "Adds the new-trials read to each note's board routes."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/whats-new-on-analyze"
+  at: "2026-11-01T22:29:52Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraphs naming the board reads against analyze_new_trials.py and the two routes; the rest of each note was not re-read."
+  details: "Adds the new-trials read to each note's board routes."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/whats-new-on-analyze"
+  at: "2026-11-01T22:29:52Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraphs naming the board reads against analyze_new_trials.py and the two routes; the rest of each note was not re-read."
+  details: "Adds the new-trials read to each note's board routes."

@@ -1,6 +1,6 @@
 import type { CustomSeriesRenderItemAPI, CustomSeriesRenderItemParams } from "echarts";
 import type { BoardJudge } from "@/data/analyze-board";
-import { bad, fmt, fp, meta, pIs, signed, whatWhy, type Model } from "./board-model";
+import { bad, failedBy, fmt, fp, meta, pIs, signed, whatWhy, type Model } from "./board-model";
 import { alpha, PALETTE, type Theme } from "./board-theme";
 
 /** A chart option; the library's own type is too narrow for custom series callbacks. */
@@ -642,8 +642,8 @@ export function outcomes(v: View, scope: string): Built {
   const classes: { label: string; color: string; test: (o: O) => boolean }[] = [
     { label: "Scored", color: "#7cc3e4", test: (o) => o.outcome_class === "scored" && !o.no_answer },
     { label: "Scored, no answer", color: "#d6a53a", test: (o) => o.outcome_class === "scored" && o.no_answer },
-    { label: "Failed (agent)", color: "#f68079", test: (o) => o.outcome_class === "failed" && o.fclass !== "system" },
-    { label: "Failed (system)", color: "#9aa4b0", test: (o) => o.outcome_class === "failed" && o.fclass === "system" },
+    { label: "Failed (agent)", color: "#f68079", test: (o) => failedBy(o) === "agent" },
+    { label: "Failed (system)", color: "#9aa4b0", test: (o) => failedBy(o) === "system" },
     { label: "Unscored", color: "#b9a7d6", test: (o) => o.outcome_class === "unscored" },
     { label: "Void", color: "#d7dce2", test: (o) => o.outcome_class === "void" },
   ];

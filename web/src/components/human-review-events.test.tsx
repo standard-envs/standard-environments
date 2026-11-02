@@ -25,15 +25,15 @@ const SECOND = "4990fc52-2a51-4a02-9a8a-0b4f4f3e2c10";
 /** Keep a saved personal presentation independent from its changing write capability. */
 function review(canReview = true): HumanReview {
   return { groupId: GROUP, taskId: TASK, state: "ready", intendedCount: 2, eligibleCount: 2,
-    unavailableCount: 0, coverage: [], collectionId: GROUP, presentationId: TASK, revision: 1, revealed: true, canReview,
-    candidates: [{ candidateId: SECOND, label: "A", notices: [], identity: null }],
-    decision: { revision: 1, outcome: "skip", selectedCandidateIds: [], notes: "Saved notes", createdAt: "2026-10-30T12:00:00Z" } };
+    unavailableCount: 0, coverage: [], collectionId: GROUP, roundNumber: 1, presentationId: TASK, revision: 1, revealed: true, canReview,
+    candidates: [{ candidateId: SECOND, label: "A", taskId: TASK, version: 1, notices: [], identity: null }],
+    decision: { revision: 1, outcome: "skip", selectedCandidateIds: [], notes: "Saved notes", shownTaskIds: [], createdAt: "2026-10-30T12:00:00Z" } };
 }
 
 /** Project both a removable reviewed task and a remaining sibling in one read. */
 function ready(canReview = true) {
   return { groupId: GROUP, canReview, tasks: [TASK, SECOND].map((taskId) => ({ taskId, supported: true,
-    state: "ready", reviewed: taskId === TASK, intendedCount: 2, eligibleCount: 2, unavailableCount: 0, coverage: [] })) };
+    state: "ready", reviewed: taskId === TASK, roundNumber: 1, intendedCount: 2, eligibleCount: 2, unavailableCount: 0, coverage: [] })) };
 }
 
 /** Open the production group/dialog/reader flow with an event-backed private cache. */

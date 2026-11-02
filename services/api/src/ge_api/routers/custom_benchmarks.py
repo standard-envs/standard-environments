@@ -29,6 +29,7 @@ from ge_api.deps import (
 from ge_api.schemas import (
     AnalyzeBoardRead,
     AnalyzeBoardStatus,
+    AnalyzeNewTrials,
     BenchmarkLeaderboardPage,
     BenchmarkLeaderboardSettings,
     BenchmarkLeaderboardSettingsWrite,
@@ -51,6 +52,7 @@ from ge_api.services.analyze_stats import (
     AnalyzeStatsUnavailable,
     mark_member_boards,
     mark_saved_groups,
+    read_group_new_trials,
     read_group_stats,
     read_group_status,
 )
@@ -661,6 +663,32 @@ async def read_analyze_board_status(
     except AnalyzeStatsUnavailable as exc:
         raise HTTPException(404, detail=str(exc)) from exc
     return AnalyzeBoardStatus.model_validate(result)
+
+
+@router.get(
+    "/{benchmark_id}/analyze/new-trials",
+    response_model=AnalyzeNewTrials,
+    responses={**_ERRORS, 404: {"description": "No board stored for the group yet"}},
+)
+async def read_analyze_new_trials(
+    benchmark_id: UUID,
+    group_id: UUID,
+    principal: CurrentUser,
+    session: DbSession,
+    partition_id: str | None = None,
+) -> AnalyzeNewTrials:
+    """A group partition's trials no report this viewer reads has read, under the board
+    read's rule, and which of them a launch of theirs may name."""
+    try:
+        row = await owned_detail(session, principal, benchmark_id)
+        result = await read_group_new_trials(
+            session, principal, row.benchmark, group_id, partition_id
+        )
+    except CustomBenchmarkNotFound as exc:
+        raise http_error(exc) from exc
+    except AnalyzeStatsUnavailable as exc:
+        raise HTTPException(404, detail=str(exc)) from exc
+    return AnalyzeNewTrials.model_validate(result)
 
 
 @router.get(

@@ -68,6 +68,7 @@ from ge_core.harbor.evidence import (
     EvidenceCleanupResult,
     gc_plugin_state_pass,
 )
+from ge_core.harbor.guarded_environment import CONTAINER_CPUS_ENV, CONTAINER_MEMORY_ENV
 from ge_core.harbor.harness_hosts import run_hosts
 from ge_core.harbor.harness_releases import (
     admits_release_digests,
@@ -366,6 +367,8 @@ class LocalHarborRunner:
         source_build_registry_hosts: list[str] | None = None,
         source_build_gcp_registry_host: str | None = None,
         source_build_registry_token_path: str | None = None,
+        container_cpus: int | None = None,
+        container_memory_mib: int | None = None,
     ) -> None:
         # The launch supervisor changes cwd to the job directory. Pin the
         # configured root once so handoff/output paths cannot be reinterpreted
@@ -384,6 +387,12 @@ class LocalHarborRunner:
         self._harbor_bin: str | None = None
         #: Platform-owned hosts skip Harbor's Docker Hub nftables probe (shim).
         self._assume_egress_kernel_support = assume_egress_kernel_support
+        #: Trial container limits a Batch VM sets below its task's declaration when
+        #: it holds less; Harbor's environment reads them from its own env.
+        self._container_limits = {
+            CONTAINER_CPUS_ENV: container_cpus,
+            CONTAINER_MEMORY_ENV: container_memory_mib,
+        }
         self._source_image_builds = source_image_builds
         self._source_build_images = source_build_images
         self._source_build_registry_hosts = list(source_build_registry_hosts or [])
@@ -878,6 +887,7 @@ class LocalHarborRunner:
         )
         if self._assume_egress_kernel_support:
             env["GE_HARBOR_EGRESS_KERNEL_SUPPORT"] = "assumed"
+        env.update({k: str(v) for k, v in self._container_limits.items() if v})
         if plugin_root is not None:
             env["PYTHONPATH"] = str(plugin_root)
         if job_dir is not None and not _has_home():

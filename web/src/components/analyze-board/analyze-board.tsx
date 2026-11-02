@@ -94,10 +94,12 @@ const refusal = (error: unknown) => [401, 403, 404].includes(failedStatus(error)
     and stored when its scores changed, so the page only sorts and draws. The lineup is the page's
     selection; `actions` draws controls (Export) for the lineup's stored run groups. `scores` are the shown
     page's flags, which a queued or failed refresh changes without a new calculation. */
-export function AnalyzeBoard({ source, revision, scores, userId, selected, select, limit, actions }: {
+export function AnalyzeBoard({ source, revision, scores, userId, selected, select, limit, actions, attention }: {
   source: BoardSource; revision?: number; scores?: { scores_updating?: boolean; scores_stale?: boolean }; userId: string;
   selected: readonly string[]; select: (ids: string[]) => void; limit: number;
   actions?: (lineup: BoardConfiguration[], computedAt: string) => ReactNode;
+  /** What the page shows over the lineup, drawn from the board this read holds. */
+  attention?: (model: Model, computedAt: string) => ReactNode;
 }) {
   const board = [...analyzeBoardKey(userId, source.id), source.groupId, source.partitionId];
   /** Keep the same board's previous read drawn while a newer one arrives. */
@@ -215,6 +217,7 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
     {read.data.scores_updating || marked ? <p role="status" className="text-sm text-warn">Scores are being recalculated; {replica && ids?.replicated ? "this board refreshes when the new statistics are stored." : "reload to see the new statistics."}</p> : null}
     {read.isRefetchError ? <p role="status" className="text-sm text-warn">Could not refresh ({read.error?.message}); showing the statistics last read.</p> : null}
     {read.data.scores_stale ? <p role="status" className="text-sm text-warn">Some scores are out of date and queued for recalculation.</p> : null}
+    {attention?.(m, read.data.computed_at)}
 
     <section aria-label="Lineup" className="sticky top-0 z-10 space-y-2 rounded border border-border-soft bg-panel p-3">
       <div className="flex flex-wrap items-center gap-2">

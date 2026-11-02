@@ -107,6 +107,25 @@ def test_a_case_without_criterion_text_or_steps_is_neither_keyed_nor_multi_step(
     assert criteria == {} and multi_step is False
 
 
+def test_a_case_graded_through_another_detail_file_is_keyed() -> None:
+    """Every format the suggestion check reads keys the case, so its answer-leak row applies."""
+    details = {"score": 0.5, "breakdown": {"names_the_off_by_one": 0.5}, "notes": "One bug found."}
+    body = json.dumps(details).encode()
+    name = f"files/{TRIAL}/sha256-122c5fbbb4a5e4f27d70197b3__Ebb4nut/verifier/grading_details.json"
+    criteria, _ = generate.scan_files([(name, len(body), lambda: io.BytesIO(body))])
+    assert criteria == {name: ["names_the_off_by_one"]}
+
+
+def test_a_criterion_nested_under_a_group_component_keys_the_case() -> None:
+    """RewardKit 0.2 nests a dimension's criteria under components[].detail; the check reads them."""
+    criterion = {"name": "c1", "description": "The health check reads one hard-coded model", "value": 0.5}
+    component = {"name": "content", "detail": {"kind": "llm", "criteria": [criterion]}}
+    body = json.dumps({"quality": {"kind": "group", "score": 0.5, "components": [component]}}).encode()
+    name = f"files/{TRIAL}/sha256-122c5fbbb4a5e4f27d70197b3__Ebb4nut/verifier/reward-details.json"
+    criteria, _ = generate.scan_files([(name, len(body), lambda: io.BytesIO(body))])
+    assert criteria == {name: [criterion["description"]]}
+
+
 def test_the_shipped_criteria_subtract_only_as_hazards() -> None:
     """Every shipped hazard has a negative weight and no other row does."""
     hazards = {n for n, r in ROWS.items() if r["dimension"] == generate.HAZARDS}
@@ -246,12 +265,12 @@ def test_a_hazard_found_lowers_the_root_reward_below_a_clean_report(tmp_path: Pa
 def _plan(groups: list[str], *, master: bool = True, mode: str = "groups") -> dict:
     """A plan.json as snapshot.py records it from `ra_plan.py --json` (PLAN_FIELDS, the mode and
     the skill version that planned it)."""
-    masters = int(master)
+    masters, checks = int(master), int(mode != "comparison")
     helpers = [{"brief": f"helper-{n}.md", "tasks": 1, "attempts": 1, "capabilities": [g],
                 "reports": [] if mode == "job" else [g]} for n, g in enumerate(groups, 1)]  # fmt: skip
     return {"mode": mode, "groups": groups, "helpers": helpers, "helper_agents": len(groups), "master_agents": masters,
-            "total_agents": len(groups) + masters, "plan_producer": f"run-analysis@{VERSION}",
-            "plan_inputs": f"sha256:{'a' * 64}"}  # fmt: skip
+            "check_agents": checks, "total_agents": len(groups) + masters + checks,
+            "plan_producer": f"run-analysis@{VERSION}", "plan_inputs": f"sha256:{'a' * 64}"}  # fmt: skip
 
 
 def _case(cases: Path, *, report: bool = True, plan: dict | None = None) -> Path:
@@ -282,14 +301,14 @@ def test_a_written_task_validates_as_harbor_and_reward_kit_read_it(tmp_path: Pat
     assert generate.main(["--cases", str(case.parent), "--out", str(tmp_path / "tasks")]) == 0
     task = tmp_path / "tasks" / "c"
     config = _task_config(task)
-    assert [s.name for s in config.steps] == ["helper-1", "master"]
+    assert [s.name for s in config.steps] == ["helper-1", "master", "suggestion-check"]
     assert config.steps[-1].verifier.environment_mode.value == "separate"
     assert config.multi_step_reward_strategy.value == "final"
-    judges = list(task.glob("steps/master/tests/rubric/*/judge.toml"))
+    judges = list(task.glob("steps/suggestion-check/tests/rubric/*/judge.toml"))
     assert len(judges) == len(DIMENSIONS)
     for judge in judges:
         JudgeTomlConfig.model_validate(tomllib.loads(judge.read_text()))
-    assert (task / "steps/master/tests/key/hidden-criteria.md").is_file()
+    assert (task / "steps/suggestion-check/tests/key/hidden-criteria.md").is_file()
     assert not list(task.glob("environment/**/hidden-criteria.md")), "the key must stay in tests/"
     assert not list(task.glob("steps/helper-*/tests/key")), "a shared step's tests never hold the key"
     assert (task / "environment/skills/analyze-runs/SKILL.md").is_file()
@@ -324,16 +343,16 @@ def test_a_case_with_no_recorded_report_writes_a_task_without_a_solution(tmp_pat
 @pytest.mark.parametrize(
     ("plan", "names"),
     [
-        (_plan(["unclassified"]), ["helper-1", "master"]),
-        (_plan(["unclassified"], master=False, mode="job"), ["helper-1"]),
-        (_plan(["a", "b", "c"]), ["helper-1", "helper-2", "helper-3", "master"]),
+        (_plan(["unclassified"]), ["helper-1", "master", "suggestion-check"]),
+        (_plan(["unclassified"], master=False, mode="job"), ["helper-1", "suggestion-check"]),
+        (_plan(["a", "b", "c"]), ["helper-1", "helper-2", "helper-3", "master", "suggestion-check"]),
         (_plan([], master=False, mode="comparison"), ["comparison"]),
     ],
     ids=["one-helper-and-master", "single-job", "three-helpers", "comparison"],
 )
 def test_the_steps_are_the_agents_the_skills_plan_names(plan: dict, names: list[str]) -> None:
-    """One step per helper the plan names, then the master; one job has no master, and a
-    comparison is its one summary agent."""
+    """One step per helper the plan names, then the master, then the check; one job has no
+    master, and a comparison is its one summary agent."""
     assert [s["name"] for s in generate.steps(plan)] == names
 
 
@@ -345,7 +364,7 @@ def test_a_helper_writes_the_reports_of_every_group_whose_last_task_it_holds(tmp
     case = _case(tmp_path / "cases", plan=plan)
     assert generate.main(["--cases", str(case.parent), "--out", str(tmp_path / "tasks")]) == 0
     steps = tmp_path / "tasks" / "c" / "steps"
-    assert sorted(p.name for p in steps.iterdir()) == ["helper-1", "helper-2", "master"]
+    assert sorted(p.name for p in steps.iterdir()) == ["helper-1", "helper-2", "master", "suggestion-check"]
     first, second = ((steps / f"helper-{n}/instruction.md").read_text() for n in (1, 2))
     assert "briefs/helper-1.md" in first and "ra_report.py groups" not in first
     assert "briefs/helper-2.md" in second and "--capability a " in second and "--capability b " in second
@@ -386,6 +405,40 @@ def test_a_brief_check_scores_only_its_own_tasks_and_never_an_empty_brief(tmp_pa
     assert json.loads((logs / "reward.json").read_text()) == {"reward": reward}
 
 
+@pytest.mark.parametrize(
+    ("problems", "reward"),
+    [
+        ([], 1.0),
+        (["suggestion-check.json: x: answer-leak: gives the key away"], 1.0),
+        (["SUMMARY.md: missing, or built from older capability-group summaries"], 0.0),
+    ],
+    ids=["clean", "only-a-held-suggestion", "summary-stale"],
+)
+def test_the_master_check_reads_only_its_own_summarys_problems(
+    tmp_path: Path, problems: list[str], reward: float
+) -> None:
+    """A held suggestion is the check's finding, not a fault in the master's summary."""
+    from ge_core.run_plugins import plugin
+
+    found = plugin("run-analysis", GENERATOR.parents[2])
+    bundle = json.loads(json.dumps(BUNDLE))
+    bundle["agent"] |= {"home": str(tmp_path / "home"), "skills_dir": str(tmp_path / "skills"),
+                        "python": sys.executable}  # fmt: skip
+    (tmp_path / "home").mkdir()
+    scripts = tmp_path / "skills" / found.skill.name / "scripts"
+    scripts.mkdir(parents=True)
+    # Stands in for the skill's finish, which prints its result and exits 1 on any problem.
+    (scripts / "ra_report.py").write_text(
+        f"import json, sys\nprint(json.dumps({{'problems': {problems!r}}}))\nsys.exit(1)\n"
+    )
+    logs = tmp_path / "logs"
+    script = generate.master_check_sh(bundle, found).replace("/logs/verifier", str(logs))
+    script = re.sub(r"^run_as=.*$", 'run_as=""', script, flags=re.M)  # no second user on this machine
+    subprocess.run(["bash", "-c", script], check=True, capture_output=True)
+    assert json.loads((logs / "reward.json").read_text()) == {"reward": reward}
+    assert json.loads((logs / "finish.json").read_text())["problems"] == problems
+
+
 def test_a_helper_step_finishes_its_own_pending_tasks_before_its_reports(tmp_path: Path) -> None:
     """Review (Codex, PR 1129): the skill resumes a helper that stops early, so each helper step runs
     the check and finishes its brief's leftovers, and only then writes its groups' reports."""
@@ -412,20 +465,22 @@ def test_a_capability_that_cannot_name_a_report_command_is_refused() -> None:
 
 
 def test_only_the_first_step_fetches_and_each_later_agent_gets_its_brief(tmp_path: Path) -> None:
-    """The first step's setup runs the app's fetch and the skill's plan; the master's writes its
-    brief; a group step that is not last checks its group in the agent's container."""
+    """The first step's setup runs the app's fetch and the skill's plan; the master's and the
+    check's write their briefs; a group step that is not last checks its group in the agent's container."""
     case = _case(tmp_path / "cases", plan=_plan(["a", "b"]))
     assert generate.main(["--cases", str(case.parent), "--out", str(tmp_path / "tasks")]) == 0
     steps = tmp_path / "tasks" / "c" / "steps"
-    assert sorted(p.name for p in steps.iterdir()) == ["helper-1", "helper-2", "master"]
+    assert sorted(p.name for p in steps.iterdir()) == ["helper-1", "helper-2", "master", "suggestion-check"]
     setup = (steps / "helper-1/workdir/setup.sh").read_text()
     assert "ra_fetch.py --group g --recorded" in setup and "ra_plan.py" in setup
     assert not (steps / "helper-2/workdir").exists()
     assert "ra_report.py master" in (steps / "master/workdir/setup.sh").read_text()
+    assert "ra_report.py check" in (steps / "suggestion-check/workdir/setup.sh").read_text()
     assert "briefs/helper-2.md" in (steps / "helper-2/instruction.md").read_text()
     assert "ra_report.py groups" in (steps / "helper-2/instruction.md").read_text()
     assert "briefs/master.md" in (steps / "master/instruction.md").read_text()
     assert "briefs/helper-2.md" in (steps / "helper-2/tests/test.sh").read_text()
+    assert "ra_report.py finish" in (steps / "master/tests/test.sh").read_text()
     assert not (steps / "master/tests/test.sh").read_text().count("ra_plan")
     assert (steps / "helper-2/solution/solve.sh").read_text().rstrip().endswith("exit 0")
 
@@ -454,17 +509,28 @@ def test_a_master_only_plan_still_fetches_before_its_brief(tmp_path: Path) -> No
     assert -1 < fetch < plan < brief
 
 
-def test_a_single_job_task_grades_its_only_step(tmp_path: Path) -> None:
-    """One job has no master: its one group step finishes the report and is the graded step."""
+def test_a_single_job_task_finishes_and_grades_at_the_check(tmp_path: Path) -> None:
+    """One job has no master: its one group step analyzes, and the check finishes the report."""
     case = _case(tmp_path / "cases", plan=_plan(["unclassified"], master=False, mode="job"))
     assert generate.main(["--cases", str(case.parent), "--out", str(tmp_path / "tasks")]) == 0
     task = tmp_path / "tasks" / "c"
     config = _task_config(task)
-    assert [s.name for s in config.steps] == ["helper-1"]
-    assert config.steps[0].verifier.environment_mode.value == "separate"
-    instruction = (task / "steps/helper-1/instruction.md").read_text()
-    assert "ra_report.py finish" in instruction and "ra_report.py groups" not in instruction
-    assert (task / "steps/helper-1/tests/rubric/reward.toml").is_file()
+    assert [s.name for s in config.steps] == ["helper-1", "suggestion-check"]
+    assert config.steps[-1].verifier.environment_mode.value == "separate"
+    helper = (task / "steps/helper-1/instruction.md").read_text()
+    assert "ra_report.py finish" not in helper and "ra_report.py groups" not in helper
+    assert "ra_report.py finish" in (task / "steps/suggestion-check/instruction.md").read_text()
+    assert (task / "steps/suggestion-check/tests/rubric/reward.toml").is_file()
+
+
+def test_the_check_step_rewrites_a_refused_suggestion_as_the_skill_does(tmp_path: Path) -> None:
+    """Skill step 8 rewrites what the check refused, rebuilds the reports on it and checks again,
+    once; the eval does too."""
+    case = _case(tmp_path / "cases", plan=_plan(["unclassified"], master=False, mode="job"))
+    assert generate.main(["--cases", str(case.parent), "--out", str(tmp_path / "tasks")]) == 0
+    text = (tmp_path / "tasks/c/steps/suggestion-check/instruction.md").read_text()
+    rebuilds = [text.index(f"ra_report.py {step} --out") for step in ("groups", "master", "check")]
+    assert "`suggestion-check.json:`" in text and rebuilds == sorted(rebuilds)
 
 
 def test_a_report_an_older_skill_wrote_is_the_baseline_not_the_oracle(tmp_path: Path) -> None:
@@ -487,7 +553,7 @@ def test_a_cases_own_rows_join_the_judges_beside_the_shared_ones(tmp_path: Path)
         _row("own-habit", "analysis", 1.0, source=source) + _row("own-trap", "hazards", -0.5, source=source)
     )
     assert generate.main(["--cases", str(case.parent), "--out", str(tmp_path / "tasks")]) == 0
-    rubric = tmp_path / "tasks/c/steps/master/tests/rubric"
+    rubric = tmp_path / "tasks/c/steps/suggestion-check/tests/rubric"
     analysis, hazards = (tomllib.loads((rubric / d / "judge.toml").read_text()) for d in ("analysis", "hazards"))
     assert [c["weight"] for c in analysis["criterion"] if c["name"] == "own-habit"] == [1.0]
     assert [c["weight"] for c in hazards["criterion"] if c["name"] == "own-trap"] == [-0.5]

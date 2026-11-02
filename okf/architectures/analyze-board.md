@@ -237,7 +237,14 @@ trial lists Export reads.
 group's source run), `board_id` and `computed_at`, its document stored as parts
 (see "Stored as parts"), with `page` and `task_ids`. `page` is the
 partition's whole ranked leaderboard page, usage summed, calculated live as the owner
-with the same refresh (2026-10-27); `task_ids` are the tasks it names or compares. Since
+with the same refresh (2026-10-27); `task_ids` are the tasks it names or compares. Each
+attempt in a page's evidence, ranked row or unranked, carries its stored completion time,
+counted or not (2026-11-01). The score worker's start-up pass (`project_queued`, after
+`backfill_stored_pages`) runs `analyze_stats.mark_untimed_pages`: it marks every board whose
+stored page holds an attempt with no time while its run's root has stored usage, and dirties
+each such model-group page, so the next read rebuilds it. A migration would let the older
+release take those marks between Migrate and Deploy; a rebuilt page no longer matches, so each
+is marked once. Since
 2026-10-28 the row also stores what Zero and the REST reader need without a computation:
 `page_orders` (the row order of every sortable column, both directions, built by
 `leaderboard_sort.sort_rows`), `named_run_group_ids` (the owner's runs the page names in
@@ -435,6 +442,35 @@ means the board has not replicated yet (seen on a cold start), so the page keeps
 waiting. A later read that is refused (401, 403 or 404, as when the viewer signed out or
 lost access) replaces the board drawn with the refusal; any other
 failed read keeps the board and says the refresh failed.
+
+## New trials
+
+`GET .../analyze/new-trials` (custom benchmark or dataset, same parameters and read rule as
+the status) lists the board's trials that no ready report this reader may read has read,
+by `analysis_attempts.trial_id`, whatever the report's target. `launch_job_ids` and
+`launch_trial_ids` name those in runs the reader submitted, or in any run an admin may
+read. `resolve_target` lets a launch name exactly those runs, and a public board's reader
+learns no other person's job id. It takes 15 to 34 ms on the largest board, 773 trials
+(production, read-only, 2026-11-01). The read stands apart from the status, which refires on
+every rewritten part. A filed analysis marks no board, since nothing stored changes. A board
+still building refuses this read as the board read does, because a pending partition's row
+is another partition's board.
+
+The Worth analyzing card (`worth-analyzing.tsx`) shows over the lineup while a trial is new,
+and stores nothing. A run group's tasks furthest under the field median come from `cells`
+and `task_field`, its failures from `outcomes`, and its open issues from the reader's own
+issue read, because a stored board reaches people a private report does not. Analyze what is
+new posts a `jobs` analysis of those trials through `AnalyzeButton`, then shows a link to that
+analysis until the count is next read, because `_active_launch` stops returning a run once its
+report files. It does not use `AnalyzeControl`, whose list read names every job in a URL capped at
+`MAX_ANALYSIS_JOBS`: RandomBench's board holds 773 new trials in 773 jobs (2026-11-01). A launch
+itself has no cap. The count is read again when the window regains focus, since a filed report
+changes no board and nothing polls.
+
+Rules this sets for users, custom benchmarks and public datasets alike: a trial counts as new
+until a report this reader may read has read it, so two readers of one board can see
+different counts. A reader who is not an admin and submitted none of the new trials sees the
+count and no button.
 
 ## Marks and the lazy rebuild
 

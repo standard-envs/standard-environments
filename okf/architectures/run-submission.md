@@ -844,6 +844,10 @@ the agent and grader stages; the earlier five reasons remain agent-only.
 using the existing `SANDBOX_STARTUP_LOSS` classification. Builder creation and
 bootstrap failures enter the same bounded retry path; contributor recipe failures
 do not become retryable. This adds no credential substitution or budget authority.
+`grader_lowered_limit_failure` (grader stage, `CAPACITY_UNAVAILABLE`, automatic, since
+2026-11-01) is a GCP Batch grader under limits lowered to its measured peak that was killed
+out of memory, timed out, or could not be watched: its grade is dropped and the retained
+output regrades at the declaration (`two-vm-gcp-batch.md`).
 
 - **Terminalization narrows, never widens.** A runner reports
   `failure_retryable`; the worker's `_record_terminal_failure` ANDs that
@@ -1449,7 +1453,9 @@ from `tasks` and `run_groups` at any depth and fails on a table naming a person 
 is in neither. A job that also ran another task's trial refuses too, since run
 deletion purges whole jobs. Each owned run group pinning the version drops it from
 `selected_task_count` and `planned_trial_count`; a group whose only member it was is
-deleted. The confirm takes the task-identity lock, then the version's custom benchmarks `FOR UPDATE` in
+deleted. Human-review rounds holding one of its runs go with its slots, and the task's
+other declared launches are marked due so the review sweep prepares them a new round
+(`repository-human-review.md`). The confirm takes the task-identity lock, then the version's custom benchmarks `FOR UPDATE` in
 id order, then the `tasks` row and its run groups `FOR UPDATE` before its last check (a version
 save locks the identity before its benchmarks, and a launch holds its benchmark `FOR SHARE`
 before it needs the task, so this order meets both without a cycle), so a launch's foreign-key check waits for it, and a
@@ -2115,6 +2121,18 @@ Capacity and startup refusals stay typed retryable system failures through the s
 retry-policy registry (`capacity_unavailable`, `grader_capacity_unavailable`,
 `startup_timeout`), bounded by the group's frozen automatic-retry budget.
 
+A launch's fan-out does per-launch work once (2026-11-01). `_cover_longest_run` reads
+every task's `task.toml` facts in one batch, before the credential preflight, and covers
+the preflight for the longest run any task declares. No credential is then refreshed after
+the launch wrote a job row naming it (ADR-0008 says why that deadlocked). A per-request
+`ModelAdmission` checks the models against the bound credential's lists once per distinct
+input, not once per task, and the slots go in as one INSERT (`RunGroupAttemptSlot.slot_id`
+is an insert sentinel). Each added task now costs only its own rows: its job and credential
+inserts, plus a `job_env` insert when the launch sets env. The test's codex launch went
+from 7 statements per task to 2 (`test_each_added_task_adds_only_its_job_and_credential_rows`),
+and a measured launch with a judge and a RewardKit env went from 8 to 3. Comparisons share
+the same cover and admission across their versions.
+
 The `docker` row is ready when a worker serves the lane and `docker info`, run by
 `require_local_docker`, exits zero with nonempty output within 5 seconds (it asks for
 the server version and does not parse the answer). It names
@@ -2604,8 +2622,9 @@ The import records that store's scope beside its private snapshot digest; the co
   CAS reference, and rebuilds run.json and raw evidence before recomputing metrics.
   Only this checked output is published; the temporary tree is removed on exit.
 - **GCP Batch bucket (`<project>-batch`):** per-run state that is not hash-named.
-  `jobs/<job_id>/<phase>/` holds `manifest.json` and `done.json`
-  (`gcp_batch/manifest.py`) plus the live transcript stream (`live_relay.live_prefix`).
+  `jobs/<job_id>/<phase>/` holds `manifest.json`, `done.json` and, since 2026-11-01,
+  `usage.json`, what the phase's VM used (`gcp_batch/manifest.py`, `gcp_batch/usage.py`),
+  plus the live transcript stream (`live_relay.live_prefix`).
   `job_submissions.artifact_ref` and every GCP Batch handle point there. It is the only
   cloud copy of that run data. The operator's nightly backup mirrors it
   (`okf/runbooks/nightly-database-dumps.md`). The app's admin-confirmed per-run purge
@@ -3411,6 +3430,6 @@ replica read grants. Retained run evidence stays in its existing storage.
 The group page mounts **Review outputs** when the launch captured supported review
 tasks. Each authorized editor gets a private presentation and can save a categorical
 choice with notes; this launches no work and changes no machine grade. Prepared review
-documents live where "Where run files live" says. The review contract and same-launch
-scope are in
+documents live where "Where run files live" says. The review contract and its scope
+(every shared run group on the benchmark, in rounds) are in
 [repository human review](repository-human-review.md).

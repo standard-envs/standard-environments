@@ -1,6 +1,7 @@
 """A saved group's leaderboard is read from the page its board refresh stored."""
 
 import asyncio
+from copy import deepcopy
 from datetime import timedelta
 from unittest.mock import AsyncMock
 from uuid import UUID
@@ -24,11 +25,13 @@ from ge_api.db.tables import (
     ScoreRefreshQueue,
     Task,
     Trial,
+    TrialOutcome,
     User,
 )
 from ge_api.services import analyze_stats, custom_benchmark_leaderboard
 from ge_api.services.analyze_parts import marks_of
 from ge_api.services.analyze_rebuild import rebuild_all_marked
+from ge_api.services.analyze_stats import mark_untimed_pages
 from ge_api.services.leaderboard_groups import read_groups
 from ge_api.services.score_state import scores_state
 from ge_api.testing import (
@@ -695,6 +698,66 @@ async def _with_uncounted_sample(client, session):
     uncounted = {UUID(e["trial_id"]) for e in evidence if not e["included"]}
     assert uncounted
     return benchmark, group_id, page, uncounted
+
+
+def _in_progress(page):
+    """The stored page's evidence outside a complete round."""
+    rows = page["items"] + page.get("incomplete", [])
+    return [e for row in rows for e in row["evidence"] if not e["included"]]
+
+
+async def test_a_page_stored_without_in_progress_times_is_rebuilt_with_them(
+    client, session, users
+):
+    """The score worker's start marks only a stored page missing a time its run's usage
+    gives, and the board's rebuild stores that attempt's time."""
+    benchmark, _group_id, _page, _uncounted = await _with_uncounted_sample(
+        client, session
+    )
+    sessions = worker_sessions(session)
+    await rebuild_all_marked(sessions)
+    stored = next(r for r in await _rows(session, benchmark) if r.is_default)
+    assert _in_progress(stored.page)
+    assert all(e["completion_seconds"] is not None for e in _in_progress(stored.page))
+    await mark_untimed_pages(sessions)
+    assert stored.board_id not in await marks_of(session, [stored.board_id])
+    old = deepcopy(stored.page)
+    for attempt in _in_progress(old):
+        attempt["completion_seconds"] = None
+    stored.page = old
+    await session.flush()
+    # A rebuild cannot time an attempt whose run has no stored usage: left unmarked.
+    attempts = [UUID(e["trial_id"]) for e in _in_progress(old)]
+    roots = list(
+        await session.scalars(
+            sa.select(TrialOutcome.root_trial_id).where(
+                TrialOutcome.trial_id.in_(attempts)
+            )
+        )
+    )
+    usage = dict(
+        (
+            await session.execute(
+                sa.select(TrialOutcome.trial_id, TrialOutcome.usage).where(
+                    TrialOutcome.trial_id.in_(roots)
+                )
+            )
+        ).all()
+    )
+    for usage_value in (None, usage):
+        for root, value in usage.items():
+            await session.execute(
+                sa.update(TrialOutcome)
+                .where(TrialOutcome.trial_id == root)
+                .values(usage=None if usage_value is None else value)
+            )
+        await mark_untimed_pages(sessions)
+        if usage_value is None:
+            assert stored.board_id not in await marks_of(session, [stored.board_id])
+    assert (await marks_of(session, [stored.board_id]))[stored.board_id][1] == "data"
+    await rebuild_all_marked(worker_sessions(session))
+    rebuilt = next(r for r in await _rows(session, benchmark) if r.is_default)
+    assert all(e["completion_seconds"] is not None for e in _in_progress(rebuilt.page))
 
 
 async def test_an_uncounted_sample_the_page_carries_is_covered(

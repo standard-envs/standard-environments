@@ -1,0 +1,242 @@
+"""What one Batch phase used: `docker stats` and `oom` events over the daemon socket
+(the runner has no host cgroup mount), and the VM's memory from `/proc/meminfo`."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import json
+import logging
+import re
+import time
+from collections.abc import AsyncIterator, Awaitable, Callable
+from pathlib import Path
+
+from pydantic import BaseModel, ConfigDict
+
+logger = logging.getLogger(__name__)
+
+#: Harbor starts every trial environment as a compose project named for the trial.
+PROJECT_LABEL = "com.docker.compose.project"
+#: Seconds between samples; `docker stats --no-stream` itself takes about one.
+SAMPLE_SECONDS = 5.0
+_UNITS = {"B": 1, "KiB": 1024, "MiB": 1024**2, "GiB": 1024**3, "TiB": 1024**4}
+_SIZE = re.compile(r"^\s*([\d.]+)\s*([KMGT]?i?B)\s*$")
+
+
+class PhaseUsage(BaseModel):
+    """Peaks one phase reached, written beside `done.json` as `usage.json`."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    #: The VM's memory in use (MemTotal - MemAvailable) at its highest sample.
+    vm_memory_peak_mib: int | None = None
+    vm_memory_total_mib: int | None = None
+    #: The largest trial: its containers' memory and cores summed per sample.
+    trial_memory_peak_mib: int | None = None
+    trial_cpu_peak_cores: float | None = None
+    #: Docker `oom` events from trial containers: a kill inside the limit.
+    oom_kills: int = 0
+    #: False when the `docker events` stream failed or ended before the phase did.
+    oom_watched: bool = True
+    #: Trials whose result.json records Harbor's `VerifierTimeoutError`.
+    verifier_timeouts: int = 0
+    disk_used_gib: int | None = None
+    disk_total_gib: int | None = None
+    #: The container limits trials ran under; None is the task's declaration.
+    limit_cpus: int | None = None
+    limit_memory_mib: int | None = None
+    samples: int = 0
+    interval_seconds: float = SAMPLE_SECONDS
+
+
+def size_mib(text: str) -> int | None:
+    """`711.5MiB` (Docker's binary units) in MiB, rounded up; None when unreadable."""
+    found = _SIZE.match(text)
+    if found is None or found[2] not in _UNITS:
+        return None
+    return -(-int(float(found[1]) * _UNITS[found[2]]) // 1024**2)
+
+
+def cores(text: str) -> float | None:
+    """`200.14%` as 2.0014 cores; None for Docker's `--` of a stopping container."""
+    try:
+        return float(text.strip().removesuffix("%")) / 100
+    except ValueError:
+        return None
+
+
+def vm_memory_mib(meminfo: str) -> tuple[int, int] | None:
+    """(in use, total) MiB from `/proc/meminfo` text; None when a field is missing."""
+    fields = {
+        name: int(value.split()[0])
+        for line in meminfo.splitlines()
+        if ":" in line
+        for name, value in [line.split(":", 1)]
+        if value.split() and value.split()[0].isdigit()
+    }
+    if "MemTotal" not in fields or "MemAvailable" not in fields:
+        return None
+    total = fields["MemTotal"] // 1024
+    return total - fields["MemAvailable"] // 1024, total
+
+
+def verifier_timeouts(job_output: Path) -> int:
+    """Trials under Harbor's *job_output* whose result.json records a verifier timeout;
+    an unreadable result counts as none."""
+    found = 0
+    # Review note (PR 1374): Harbor writes result.json only as `TrialResult` JSON
+    # (trial.py, `model_dump_json`), an object whose `exception_info` is an object or
+    # null, so a scalar or list here is no shape Harbor produces.
+    for result in job_output.glob("*/result.json"):
+        with contextlib.suppress(OSError, ValueError):
+            info = json.loads(result.read_text()).get("exception_info") or {}
+            found += info.get("exception_type") == "VerifierTimeoutError"
+    return found
+
+
+async def _output(args: list[str]) -> str:
+    """*args*' stdout; a failed command raises OSError, a cancelled one is killed."""
+    proc = await asyncio.create_subprocess_exec(
+        *args, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL
+    )
+    try:
+        out, _ = await proc.communicate()
+    finally:
+        if proc.returncode is None:
+            proc.kill()
+            await proc.wait()
+    if proc.returncode:
+        raise OSError(f"{args[0]} exited {proc.returncode}")
+    return out.decode(errors="replace")
+
+
+async def _lines(args: list[str]) -> AsyncIterator[str]:
+    """Each stdout line of the long-running *args*, until it is cancelled."""
+    proc = await asyncio.create_subprocess_exec(
+        *args, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL
+    )
+    assert proc.stdout is not None
+    try:
+        async for raw in proc.stdout:
+            yield raw.decode(errors="replace")
+    finally:
+        if proc.returncode is None:
+            proc.kill()
+            await proc.wait()
+
+
+class UsageSampler:
+    """Samples a phase's trials and VM until stopped; a failed read skips a sample."""
+
+    def __init__(
+        self,
+        *,
+        docker: str = "docker",
+        meminfo: Path = Path("/proc/meminfo"),
+        interval: float = SAMPLE_SECONDS,
+        output: Callable[[list[str]], Awaitable[str]] = _output,
+        lines: Callable[[list[str]], AsyncIterator[str]] = _lines,
+    ) -> None:
+        """Read through *docker* and *meminfo* every *interval* seconds."""
+        self._docker, self._meminfo, self._interval = docker, meminfo, interval
+        self._output, self._lines = output, lines
+        self._usage = PhaseUsage(interval_seconds=interval)
+        self._tasks: list[asyncio.Task[None]] = []
+        self._stop = asyncio.Event()
+
+    def start(self) -> None:
+        """Begin sampling and counting `oom` events in the background."""
+        since = str(int(time.time()))
+        self._tasks = [
+            asyncio.create_task(self._sample_until_stopped()),
+            asyncio.create_task(self._count_oom(since)),
+        ]
+
+    async def stop(self) -> PhaseUsage:
+        """Stop and return the peaks seen."""
+        self._stop.set()
+        for task in self._tasks:
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await task
+        return self._usage
+
+    async def sample(self) -> None:
+        """One reading: each trial's containers summed, and the VM's memory."""
+        usage = self._usage
+        with contextlib.suppress(OSError, ValueError):
+            if found := vm_memory_mib(self._meminfo.read_text()):
+                used, usage.vm_memory_total_mib = found
+                usage.vm_memory_peak_mib = max(usage.vm_memory_peak_mib or 0, used)
+        try:
+            listed = await self._output(
+                [
+                    self._docker, "ps", "--filter", f"label={PROJECT_LABEL}",
+                    "--format", f'{{{{.ID}}}}\t{{{{.Label "{PROJECT_LABEL}"}}}}',
+                ]
+            )  # fmt: skip
+            project = dict(
+                line.split("\t", 1) for line in listed.splitlines() if "\t" in line
+            )
+            stats = (
+                await self._output(
+                    [
+                        self._docker,
+                        "stats",
+                        "--no-stream",
+                        "--format",
+                        "{{.ID}}\t{{.CPUPerc}}\t{{.MemUsage}}",
+                        *project,
+                    ]
+                )  # fmt: skip
+                if project
+                else ""
+            )
+        except OSError:
+            return  # a container that left between `ps` and `stats`: next sample
+        memory: dict[str, int] = {}
+        cpu: dict[str, float] = {}
+        for line in stats.splitlines():
+            parts = line.split("\t")
+            if len(parts) != 3 or parts[0] not in project:
+                continue
+            name = project[parts[0]]
+            mib = size_mib(parts[2].split("/", 1)[0])
+            memory[name] = memory.get(name, 0) + (mib or 0)
+            cpu[name] = cpu.get(name, 0.0) + (cores(parts[1]) or 0.0)
+        if memory:
+            usage.trial_memory_peak_mib = max(
+                usage.trial_memory_peak_mib or 0, *memory.values()
+            )
+            usage.trial_cpu_peak_cores = round(
+                max(usage.trial_cpu_peak_cores or 0.0, *cpu.values()), 2
+            )
+        usage.samples += 1
+
+    async def _sample_until_stopped(self) -> None:
+        """Sample every interval until `stop`."""
+        # Review note (PR 1374): Code rule 10 governs control-plane waits on job, run or
+        # row state. This is the measurement itself, on the lane's own VM: Docker emits
+        # no event for memory in use, and the loop costs the control plane nothing.
+        while not self._stop.is_set():
+            await self.sample()
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(self._stop.wait(), self._interval)
+
+    async def _count_oom(self, since: str) -> None:
+        """Count Docker's `oom` events from trial containers since *since*, so one
+        before the stream opens is replayed (probed on beast, Docker 29.9.2)."""
+        args = [
+            self._docker, "events", "--since", since, "--filter", "event=oom",
+            "--filter", f"label={PROJECT_LABEL}", "--format", "{{json .}}",
+        ]  # fmt: skip
+        try:
+            async for line in self._lines(args):
+                with contextlib.suppress(ValueError):
+                    if json.loads(line).get("Action") == "oom":
+                        self._usage.oom_kills += 1
+        except OSError:
+            logger.warning("docker events unavailable; out-of-memory kills uncounted")
+        # `stop` cancels this task before here, so reaching it means the stream ended.
+        self._usage.oom_watched = False

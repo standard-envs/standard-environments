@@ -16,6 +16,18 @@ from ge_core.harbor.compose_networks import (
     validate_compose_networks,
 )
 
+#: Set by a Batch VM's runner when the VM holds less than its task declares: the
+#: trial containers' CPU and memory (MiB) limits, never above Harbor's own.
+CONTAINER_CPUS_ENV = "GE_BATCH_CONTAINER_CPUS"
+CONTAINER_MEMORY_ENV = "GE_BATCH_CONTAINER_MEMORY_MB"
+
+
+def _lowered(value: int | None, name: str) -> int | None:
+    """*value*, or the VM's limit in *name* when lower; no limit stays none."""
+    raw = os.environ.get(name, "")
+    limit = int(raw) if raw.isdigit() else 0
+    return min(value, limit) if value is not None and limit > 0 else value
+
 
 def task_environment_root(environment_dir: Path) -> tuple[Path, str]:
     """The task root and relative directory of the environment Harbor instantiates."""
@@ -42,6 +54,16 @@ class GuardedDockerEnvironment(DockerEnvironment):
             kwargs["stream"] = requested_docker_stream
         self._service_env = service_channel_env()
         super().__init__(*args, **kwargs)
+
+    @property
+    def _effective_cpus(self) -> int | None:
+        """Harbor's CPU limit, lowered to what this VM holds."""
+        return _lowered(super()._effective_cpus, CONTAINER_CPUS_ENV)
+
+    @property
+    def _effective_memory_mb(self) -> int | None:
+        """Harbor's memory limit, lowered to what this VM holds."""
+        return _lowered(super()._effective_memory_mb, CONTAINER_MEMORY_ENV)
 
     def _compose_env_vars(self, include_os_env: bool = True) -> dict[str, str]:
         """Harbor's Compose variables plus the judge names a task's file may use; a

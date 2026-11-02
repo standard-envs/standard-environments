@@ -26,8 +26,8 @@ import tarfile
 import tomllib
 from collections.abc import Callable, Iterable
 from functools import partial
-from pathlib import Path
-from typing import IO
+from pathlib import Path, PurePosixPath
+from typing import IO, Any
 
 from ge_core.bundle import MAX_BUNDLE_ENTRIES
 from ge_core.pinned_clis import UPDATE_OFF
@@ -254,7 +254,7 @@ def load_plan(folder: Path) -> dict:
 
 def steps(plan: dict) -> list[dict]:
     """One step per helper the plan names, in order, each also writing the reports of the groups
-    whose last task it holds, then the master (none for one job)."""
+    whose last task it holds, then the master (none for one job), then the suggestion check."""
     if plan["mode"] == "comparison":
         return [{"name": "comparison", "kind": "comparison"}]
     found = []
@@ -270,9 +270,28 @@ def steps(plan: dict) -> list[dict]:
                       "reports": helper["reports"]})  # fmt: skip
     if plan["master_agents"]:
         found.append({"name": "master", "kind": "master"})
+    if found and plan["check_agents"]:
+        found.append({"name": "suggestion-check", "kind": "check"})
     if not found:
         raise GenerationError("the plan names no agent, so the task would have no step")
     return found
+
+
+def _criterion_readers() -> dict[str, Callable[[Any], list[str]]]:
+    """How each grader detail file keeps its wording: the suggestion check's own rows, so a
+    format the check reads keys a case too, with `described` for reward details."""
+    scripts = str(PACKAGE / "src" / "scripts")
+    sys.path.insert(0, scripts)
+    try:
+        metrics = importlib.import_module("ra_metrics")
+    finally:
+        sys.path.remove(scripts)
+
+    def described(details: Any) -> list[str]:
+        """The reward-details criteria with wording; a bare id gives a case nothing to key on."""
+        return [c["description"] for c in metrics.criteria_of(details) if c.get("description")]
+
+    return {**metrics.CRITERION_FILES, "reward-details.json": described}
 
 
 def scan_files(files: Iterable[tuple[str, int, Callable[[], IO[bytes]]]]) -> tuple[dict[str, list[str]], bool]:
@@ -280,12 +299,12 @@ def scan_files(files: Iterable[tuple[str, int, Callable[[], IO[bytes]]]]) -> tup
     multi-step; *files* gives each file's path, size and an opener, called only for files read."""
     criteria: dict[str, list[str]] = {}
     multi_step = False
+    readers = _criterion_readers()
     for name, size, opened in files:
-        if name.endswith("/verifier/reward-details.json"):
+        path = PurePosixPath(name)
+        if path.parent.name == "verifier" and path.name in readers:
             with opened() as stream:
-                doc = json.load(stream)
-            found = [c["description"] for dim in doc.values() if isinstance(dim, dict)
-                     for c in dim.get("criteria", []) if isinstance(c, dict) and c.get("description")]  # fmt: skip
+                found = readers[path.name](json.load(stream))
             if found:
                 criteria[name] = found
         elif name.endswith("/result.json") and size < 5_000_000:
@@ -437,6 +456,17 @@ rm -f -- "$0"
 """
 
 
+def check_setup_sh(b: dict, found: Plugin) -> str:
+    """The check step's setup.sh: the skill's step 7 script, which writes the check's brief."""
+    return f"""#!/bin/bash
+# harbor-canary GUID {b["canary"]}
+# The skill's step 7 before its agent: write the check's brief, if anything needs reading.
+set -euo pipefail
+rm -f -- "$0"
+python3 {skill_dir(b, found)}/scripts/ra_report.py check --out {report_dir(b, found)} --json
+"""
+
+
 def master_brief(b: dict, found: Plugin) -> str:
     """The skill's step 6 command, which writes the master brief from the groups' reports."""
     return f"python3 {skill_dir(b, found)}/scripts/ra_report.py master --out {report_dir(b, found)} --json"
@@ -444,7 +474,7 @@ def master_brief(b: dict, found: Plugin) -> str:
 
 def step_instruction(b: dict, found: Plugin, case: dict, step: dict, *, last: bool) -> str:
     """One agent's instruction, as the skill's orchestrator briefs that agent (SKILL.md steps 4,
-    6 and 7, or the app's comparison step), with the scripts at the paths this image uses."""
+    6, 7 and 8, or the app's comparison step), with the scripts at the paths this image uses."""
     s, out, app = f"{skill_dir(b, found)}/scripts", report_dir(b, found), app_commands(found, case, b)
     finish = app["ra_report"]
     where = f"with the `{found.skill.name}` skill at `{skill_dir(b, found)}`; its scripts are in `{s}/`"
@@ -452,6 +482,15 @@ def step_instruction(b: dict, found: Plugin, case: dict, step: dict, *, last: bo
         lines = [f"Compare recorded analyses {where}. An earlier script fetched them into `{out}`.", "",
                  f"Read `{out}/briefs/comparison.md`, write the comparison summary it requests, then run",
                  f"`{finish}` until it reports no problems."]  # fmt: skip
+    elif step["kind"] == "check":
+        lines = [f"Check a benchmark run's suggestions {where}. Its report is in `{out}`.", "",
+                 f"1. If `{out}/briefs/suggestion-check.md` exists, read it and do exactly what it says.",
+                 f"2. Run `{finish}`, which writes the final report. If any of its `problems` start with",
+                 "   `suggestion-check.json:`, rewrite that suggestion without the leak. The reports above",
+                 f"   it are built from its words, so run `python3 {s}/ra_report.py groups --out {out} --json`,",
+                 f"   `python3 {s}/ra_report.py master --out {out} --json` and",
+                 f"   `python3 {s}/ra_report.py check --out {out} --json` in turn, follow each brief they",
+                 "   return as in step 1 and run the finish command again, once."]  # fmt: skip
     elif step["kind"] == "master":
         lines = [f"Write the master summary of a benchmark run {where}. Its capability groups are",
                  f"analyzed in `{out}`.", "",
@@ -473,14 +512,14 @@ def step_instruction(b: dict, found: Plugin, case: dict, step: dict, *, last: bo
     return "\n".join([*lines, "", RULES.format(out=out)]) + "\n"
 
 
-def helper_check_sh(b: dict, found: Plugin, brief: str) -> str:
-    """A helper step's diagnostic check: 1.0 when the skill's re-plan, run on a copy of the report
-    folder, leaves none of this step's brief's tasks pending."""
-    s, out, py, a = f"{skill_dir(b, found)}/scripts", report_dir(b, found), b["agent"]["python"], b["agent"]
+def copied_report_check_sh(b: dict, found: Plugin, log: str, left: str, body: str) -> str:
+    """A step's diagnostic check: 1.0 when *body*, run on a copy of the report folder, prints JSON
+    whose *left* field is 0; that JSON is kept as *log* beside the reward."""
+    out, py, a = report_dir(b, found), b["agent"]["python"], b["agent"]
     # Review note (security, PR 1125): GE gives every verifier the judge credential, so this runs as root,
-    # out of the analyst's reach; the copy and re-plan run as the analyst with an empty environment,
-    # so no analyst process sees the credential and root never writes into the agent's folders.
-    copy = f"{a['home']}/.helper-check"
+    # out of the analyst's reach; the copy and the check body run as the analyst with an empty
+    # environment, so no analyst process sees the credential and root never writes into the agent's folders.
+    copy = f"{a['home']}/.step-check"
     return f"""#!/bin/bash
 # harbor-canary GUID {b["canary"]}
 set -uo pipefail
@@ -498,7 +537,7 @@ except FileNotFoundError:
 with os.fdopen(os.open(sys.argv[1], os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644, dir_fd=d), "wb") as f:
     f.write(sys.stdin.buffer.read())' "$1"
 }}
-plan=$($run_as bash -s <<'PLAN'
+checked=$($run_as bash -s <<'CHECK'
 set -uo pipefail
 copy={copy}
 rm -rf "$copy" && mkdir -p "$copy"
@@ -509,7 +548,20 @@ for entry in {out}/* {out}/.[!.]*; do
   # symbolic link would leave outside it, so every analysis would read as invalid.
   if [ "$(basename "$entry")" = raw ]; then cp -al "$entry" "$copy/raw"; else cp -a "$entry" "$copy/"; fi
 done
-# -E -s, as the plugin's own checks run: -I would drop the scripts' folder, which ra_plan imports from.
+{body}
+CHECK
+)
+printf '%s\n' "$checked" | put {log}
+left=$(printf '%s' "$checked" | {py} -I -c 'import json, sys; print(json.load(sys.stdin)["{left}"])' 2>/dev/null)
+if [ "$left" = 0 ]; then echo '{{"reward": 1.0}}'; else echo '{{"reward": 0.0}}'; fi | put reward.json
+"""
+
+
+def helper_check_sh(b: dict, found: Plugin, brief: str) -> str:
+    """A helper step's diagnostic check: 1.0 when the skill's re-plan, run on a copy of the report
+    folder, leaves none of this step's brief's tasks pending."""
+    s, out, py = f"{skill_dir(b, found)}/scripts", report_dir(b, found), b["agent"]["python"]
+    body = f"""# -E -s, as the plugin's own checks run: -I would drop the scripts' folder, which ra_plan imports from.
 plan=$({py} -E -s {s}/ra_plan.py --out "$copy" --json)
 # The re-plan's briefs list what is still pending; count the files this step's brief gave its agent,
 # by path under sections/ since attempt files share names, and -1 (a fail) when none could be read.
@@ -520,13 +572,27 @@ mine = set(write.findall(pathlib.Path(sys.argv[2]).read_text()))
 left = set()
 for brief in pathlib.Path(sys.argv[1]).glob("helper-*.md"):
     left.update(write.findall(brief.read_text()))
-print(json.dumps(json.loads(sys.argv[3]) | {{"brief_tasks_left": len(mine & left) if mine else -1}}))' "$copy/briefs" {out}/briefs/{brief} "$plan"
-PLAN
-)
-printf '%s\n' "$plan" | put plan.json
-left=$(printf '%s' "$plan" | {py} -I -c 'import json, sys; print(json.load(sys.stdin)["brief_tasks_left"])' 2>/dev/null)
-if [ "$left" = 0 ]; then echo '{{"reward": 1.0}}'; else echo '{{"reward": 0.0}}'; fi | put reward.json
-"""
+print(json.dumps(json.loads(sys.argv[3]) | {{"brief_tasks_left": len(mine & left) if mine else -1}}))' "$copy/briefs" {out}/briefs/{brief} "$plan\""""
+    return copied_report_check_sh(b, found, "plan.json", "brief_tasks_left", body)
+
+
+def master_check_sh(b: dict, found: Plugin) -> str:
+    """The master step's diagnostic check: 1.0 when `finish`, run on a copy of the report folder,
+    names no problem with SUMMARY.md, which is what its instruction asks of the agent."""
+    s, py = f"{skill_dir(b, found)}/scripts", b["agent"]["python"]
+    body = f"""# -E -s, as the plugin's own checks run. Its exit code counts every kind of problem, so its output decides.
+finish=$({py} -E -s {s}/ra_report.py finish --out "$copy" --json)
+{py} -I -c '
+import json, sys
+found = json.loads(sys.argv[1])
+own = [problem for problem in found["problems"] if problem.startswith("SUMMARY.md:")]
+print(json.dumps(found | {{"summary_problems": len(own)}}))' "$finish\""""
+    return copied_report_check_sh(b, found, "finish.json", "summary_problems", body)
+
+
+def middle_check_sh(b: dict, found: Plugin, step: dict) -> str:
+    """The diagnostic check of a step before the last: Harbor refuses a step with no test script."""
+    return helper_check_sh(b, found, step["brief"]) if step["kind"] == "helper" else master_check_sh(b, found)
 
 
 def agent_dockerfile(b: dict, sh: dict, found: Plugin) -> str:
@@ -786,8 +852,8 @@ allowed_hosts = {_list(build_hosts)}
 timeout_sec = {found.manifest.agent_timeout_sec}.0
 user = "{a["user"]}"
 
-# A helper step's check runs in the agent's container and reads no key; there is no task-level
-# tests/ folder. Its reward is a diagnostic, since the trial reward is the last step's.
+# A check on a step before the last runs in the agent's container and reads no key; there is no
+# task-level tests/ folder. Its reward is a diagnostic, since the trial reward is the last step's.
 [verifier]
 timeout_sec = 600.0
 environment_mode = "shared"
@@ -862,7 +928,8 @@ def readme(b: dict, case: dict, keyed: bool, layout: list[dict], own: list[str],
     helpers = [step["name"] for step in layout if step["kind"] == "helper"]
     agents = (f"one agent per helper the plan named ({', '.join(f'`{h}`' for h in helpers)}), each analyzing"
               " its share of the tasks and writing the reports of the groups whose last task it holds"
-              f"{', then `master`, the master summary' if last == 'master' else ''}")  # fmt: skip
+              f"{', then `master`, the master summary' if any(s['kind'] == 'master' for s in layout) else ''}"
+              f"{', then `suggestion-check`, the check of its suggestions' if last == 'suggestion-check' else ''}")  # fmt: skip
     if layout[0]["kind"] == "comparison":
         agents = "one agent writing the comparison summary"
     rows = f" plus this case's own rows ({', '.join(own)}, in `cases/{case['slug']}/{CASE_CRITERIA}`)" if own else ""
@@ -960,10 +1027,12 @@ def write_task(*, case: dict, rows: dict[str, dict], bundle: dict, shared: dict,
     for number, step in enumerate(layout):
         here = f"steps/{step['name']}"
         files[f"{here}/instruction.md"] = step_instruction(bundle, found, case, step, last=number == len(layout) - 1)
-        if step["kind"] == "helper" and number < len(layout) - 1:
-            files[f"{here}/tests/test.sh"] = helper_check_sh(bundle, found, step["brief"])
+        if number < len(layout) - 1:
+            files[f"{here}/tests/test.sh"] = middle_check_sh(bundle, found, step)
         if step["kind"] == "master" and number:
             files[f"{here}/workdir/setup.sh"] = master_setup_sh(bundle, found)
+        if step["kind"] == "check":
+            files[f"{here}/workdir/setup.sh"] = check_setup_sh(bundle, found)
     if replayed:
         files[f"{first}/solution/solve.sh"] = solve_sh(bundle, found)
         files |= {f"steps/{step['name']}/solution/solve.sh": replayed_sh(bundle) for step in layout[1:]}

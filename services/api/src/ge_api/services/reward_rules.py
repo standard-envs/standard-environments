@@ -117,23 +117,27 @@ async def reward_rows(
 
 
 def display_reward(
-    entries: Iterable[tuple[str, float | None]], row: RewardMapRow
+    entries: Iterable[tuple[str, float | None]], row: RewardMapRow, *, worked: bool
 ) -> tuple[str | None, float | None]:
-    """The grade every trial read shows: `pick_reward` through *row*'s score
-    dimension, and nothing for the row's "not scored" sentinel, as projection does."""
+    """The grade every trial read shows: `pick_reward` through *row*'s score dimension,
+    with the row's sentinel read as projection reads it (0 if *worked*, else none)."""
     entries = list(entries)
     scored = {name: value for name, value in entries if value is not None}
-    if project_reward(scored, row).unscored:
+    projected = project_reward(scored, row, worked=worked)
+    if projected.unscored:
         return None, None
-    return pick_reward(entries, row.score)
+    dimension, value = pick_reward(entries, row.score)
+    return dimension, projected.score if projected.sentinel else value
 
 
 def display_solved(
-    entries: Iterable[tuple[str, float | None]], row: RewardMapRow
+    entries: Iterable[tuple[str, float | None]], row: RewardMapRow, *, worked: bool
 ) -> bool | None:
     """The pass verdict a trial read shows beside `display_reward`: *row*'s pass
-    dimension, read as projection reads it; None for the "not scored" sentinel."""
-    return project_reward({name: v for name, v in entries if v is not None}, row).solved
+    dimension, read as projection reads it, the sentinel included."""
+    return project_reward(
+        {name: v for name, v in entries if v is not None}, row, worked=worked
+    ).solved
 
 
 def row_of(rules: dict[UUID, RewardMapRow], task_id: UUID | None) -> RewardMapRow:

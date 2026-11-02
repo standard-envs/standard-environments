@@ -20,13 +20,13 @@ const CANDIDATE = "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10";
 it("keeps a closed group reader closed when its successful save completes", async () => {
   const opened: HumanReview = {
     groupId: GROUP, taskId: TASK, state: "ready", intendedCount: 2, eligibleCount: 2,
-    unavailableCount: 0, coverage: [], collectionId: GROUP, presentationId: TASK, revision: 0,
+    unavailableCount: 0, coverage: [], collectionId: GROUP, roundNumber: 1, presentationId: TASK, revision: 0,
     revealed: false, canReview: true,
-    candidates: [{ candidateId: CANDIDATE, label: "A", notices: [], identity: null }], decision: null,
+    candidates: [{ candidateId: CANDIDATE, label: "A", taskId: TASK, version: 1, notices: [], identity: null }], decision: null,
   };
   const saved: HumanReview = { ...opened, revealed: true, revision: 1, decision: {
     revision: 1, outcome: "skip", selectedCandidateIds: [], notes: "Keep the successful save",
-    createdAt: "2026-10-31T15:00:00Z",
+    shownTaskIds: [], createdAt: "2026-10-31T15:00:00Z",
   } };
   let complete!: (review: HumanReview) => void;
   const pending = new Promise<HumanReview>((resolve) => { complete = resolve; });
@@ -35,7 +35,7 @@ it("keeps a closed group reader closed when its successful save completes", asyn
   vi.mocked(fetchHumanReview).mockResolvedValue(opened);
   vi.mocked(fetchHumanReviewDocument).mockResolvedValue("<!doctype html><p>Complete output</p>");
   vi.mocked(fetchGroupHumanReviews).mockResolvedValue({ groupId: GROUP, canReview: true, tasks: [{
-    taskId: TASK, supported: true, state: "ready", reviewed: false, intendedCount: 2,
+    taskId: TASK, supported: true, state: "ready", reviewed: false, roundNumber: 1, intendedCount: 2,
     eligibleCount: 2, unavailableCount: 0, coverage: [],
   }] });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
