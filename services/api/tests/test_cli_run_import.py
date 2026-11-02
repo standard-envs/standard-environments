@@ -2414,6 +2414,32 @@ def test_import_status_accepts_successfully_graded_agent_timeout(score):
     assert cli_run_import._status(payload) == RunStatus.FAILED
 
 
+@pytest.mark.parametrize(("calls", "status"), [(2, "succeeded"), (0, "failed")])
+def test_import_status_counts_a_trajectory_call_for_a_non_zero_exit(calls, status):
+    """As ingestion does: a subscription CLI that exited non-zero with null counters
+    but whose retained trajectory shows model calls keeps its grade on import."""
+    payload = {
+        "finished_at": "2026-10-07T13:00:00Z",
+        "exception_info": {"exception_type": "NonZeroAgentExitCodeError"},
+        "verifier_result": {"rewards": {"reward": 0.5}},
+        "agent_result": {
+            "n_input_tokens": None,
+            "n_cache_tokens": None,
+            "n_output_tokens": None,
+        },
+        "agent_execution": {
+            "started_at": "2026-10-07T12:50:00Z",
+            "finished_at": "2026-10-07T12:59:00Z",
+        },
+    }
+    evidence = _TrialEvidence(
+        authority="host_attested",
+        agent_model_calls=calls,
+        agent_model_calls_trusted=True,
+    )
+    assert cli_run_import._status(payload, evidence=evidence) == RunStatus(status)
+
+
 def test_import_status_does_not_hide_timeout_with_errored_grading():
     """A retained aggregate cannot hide an errored grading dimension on import."""
     payload = {

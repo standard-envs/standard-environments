@@ -390,10 +390,14 @@ def graded_error_scoring_view(
     *,
     agent_record: Mapping[str, Any] | None = None,
     reward_errors: Mapping[str, Any] | None = None,
+    model_calls: int | None = None,
 ) -> Mapping[str, Any]:
     """The trial as ingestion scores it: a rewardless graded agent error reads as 0."""
     if ungraded_agent_error(
-        trial_result, agent_record=agent_record, reward_errors=reward_errors
+        trial_result,
+        agent_record=agent_record,
+        reward_errors=reward_errors,
+        model_calls=model_calls,
     ):
         return zero_reward_view(trial_result)
     return trial_result
@@ -404,15 +408,20 @@ def scored_agent_error(
     *,
     agent_record: Mapping[str, Any] | None = None,
     reward_errors: Mapping[str, Any] | None = None,
+    model_calls: int | None = None,
 ) -> bool:
     """A graded agent error (a timeout or a non-zero exit) that counts: its own rewards,
     or a 0 when the verifier left none (`graded_error_scoring_view`)."""
     return graded_agent_error(
         graded_error_scoring_view(
-            trial_result, agent_record=agent_record, reward_errors=reward_errors
+            trial_result,
+            agent_record=agent_record,
+            reward_errors=reward_errors,
+            model_calls=model_calls,
         ),
         agent_record=agent_record,
         reward_errors=reward_errors,
+        model_calls=model_calls,
     )
 
 

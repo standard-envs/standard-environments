@@ -370,7 +370,10 @@ def _status(payload: dict, *, evidence: _TrialEvidence | None = None) -> RunStat
     if classify_step_failures(payload, agent_record=agent_record) is not None:
         return RunStatus.FAILED
     scored_error = scored_agent_error(
-        payload, agent_record=agent_record, reward_errors=reward_errors
+        payload,
+        agent_record=agent_record,
+        reward_errors=reward_errors,
+        model_calls=evidence.agent_model_calls if evidence else None,
     )
     if scored_error:
         failure = classify_agent_phase(

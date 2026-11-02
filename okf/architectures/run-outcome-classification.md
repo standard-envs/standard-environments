@@ -282,8 +282,9 @@ that a split Batch run whose agent exited non-zero after model calls was stored 
 GameASG sortie among them); a one-machine run was already graded. Harbor grades only an error
 raised while the agent ran (`SingleStepTrial._run_agent`), so a non-zero exit counts only when
 its record shows the agent's execution started and a model call (`_left_work`): at least one
-model token, or at ingest a batch-attested trajectory's call count when Harbor left the
-counters null. An install that failed in agent setup (31 stored attempts) or a run that
+model token, or a trusted trajectory's call count when Harbor left the counters null: at
+ingest the batch-attested count, and in CLI imports (`_status`, both publication gates) the
+admin-validated count those paths already give `classify_agent_phase`. An install that failed in agent setup (31 stored attempts) or a run that
 recorded no usage (122, mostly missing binaries and blocked downloads) stays a failed
 attempt; the stored-trial rescore reads no trees, so it counts tokens only. A multi-step trial keeps
 the 2026-10-14 rule: only a step's timeout is graded, and a step that exited non-zero fails

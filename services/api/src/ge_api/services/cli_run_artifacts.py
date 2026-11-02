@@ -868,6 +868,7 @@ def _newest_non_errored_candidate(
             candidate.result,
             agent_record=candidate.evidence.agent_record,
             reward_errors=candidate.evidence.reward_errors,
+            model_calls=candidate.evidence.agent_model_calls,
         )
         if candidate.result.get("exception_info") and not scored_error:
             continue
@@ -1285,6 +1286,7 @@ def _validate_completed_grade(candidate: _TrialCandidate) -> None:
         payload,
         agent_record=evidence.agent_record,
         reward_errors=evidence.reward_errors,
+        model_calls=evidence.agent_model_calls,
     )
     if payload.get("exception_info") and not scored_error:
         raise ValueError("trial failed or has no result")

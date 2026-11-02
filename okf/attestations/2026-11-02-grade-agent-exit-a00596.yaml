@@ -65,3 +65,10 @@
   status: pass
   method: "Read the import-eligibility paragraph against _status in cli_run_import.py, where only the local scored_timeout became scored_error (no behavior change), and scored_agent_error in attempt_outcome.py. Did not re-read the rest of the note."
   details: "Review round 2 (2026-11-02): no text change needed; the paragraph already names scored_agent_error for both graded errors."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/grade-agent-exit"
+  at: "2026-11-02T17:57:21Z"
+  kind: reread
+  status: pass
+  method: "Read the graded agent errors paragraph against _left_work and scored_agent_error in attempt_outcome.py, the trusted_calls block in results.py, _status in cli_run_import.py and _newest_non_errored_candidate/_validate_completed_grade in cli_run_artifacts.py. Did not re-read the note's other sections."
+  details: "Review round 3 (2026-11-02): a non-zero exit's model call may come from a trusted trajectory count, at ingest and in CLI imports alike."
