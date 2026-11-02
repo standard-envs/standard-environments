@@ -32,6 +32,9 @@ const byTask = (v: View, k: string, single: string, many: string) => {
 };
 /** Whether the field of *k* leaves out some of the board's tasks, as a compared set sharing only some does. */
 const partial = (v: View, k: string) => v.m.tasks.some((t) => !v.m.taskField(k, t));
+/** Where a frontier is judged, when the compared set is not every task: the drawn points are each run group's own means. */
+const frontierBasis = (v: View) => (v.m.compared.length >= 3 && !v.m.compared.every((id) => v.m.cfg[id].complete)
+  ? `, judged on the ${v.m.shared ?? "shared"} tasks the compared run groups share; each point is its run group's mean over every task it ran` : "");
 /** The set the field statistics compare, as a caption opens it; nothing below three run groups. */
 const overSet = (v: View) => (v.m.compared.length < 3 ? "" : `Over ${v.m.compared.length} run groups on ${v.m.shared ?? "their"} shared tasks${
   v.m.compared.every((id) => v.m.cfg[id].complete) ? "" : ", those covering the most tasks, as fewer than three ran every task"}. `);
@@ -198,7 +201,7 @@ export const CARDS: Card[] = [
     why: ["Table.", "The net difference in cost and tokens between two run groups, on the same work."],
     table: (v, c) => <SharedTotals v={v} metric={c.metric} /> },
   { sector: "cost", id: "c-frontier", wide: true, scope: true, info: "cost_usd", title: "Reward against cost",
-    sub: () => "Mean reward against mean cost per trial, log scale. Dashed step: the frontier, where no cheaper run group scores higher. Whiskers: 95% intervals.",
+    sub: (v) => `Mean reward against mean cost per trial, log scale. Dashed step: the frontier, where no cheaper run group scores higher${frontierBasis(v)}. Whiskers: 95% intervals.`,
     why: ["Scatter with a frontier.", "Names the run groups worth considering at each budget."],
     build: (v, c) => frontierScatter(v, "cost", "cost_frontier", { scope: c.scope, unit: "usd", xName: "Mean cost per trial (log)" }) },
   { sector: "cost", id: "c-rank", scope: true, list: (v) => avail(v, COST), flat: (v) => flatOf(v, COST), title: "Ranked",
@@ -221,7 +224,7 @@ export const CARDS: Card[] = [
       { key: "output_tokens", label: "Output", color: "#ef9a5f" }], { scope: c.scope, sortKey: "input_tokens", unit: "tokens", infoKey: "uncached_input_tokens", share: true }) },
 
   { sector: "time", id: "t-frontier", wide: true, scope: true, info: "wall_seconds", title: "Reward against waiting time",
-    sub: () => "Mean reward against wall time, the median across tasks of each task's mean, log scale. Dashed step: the frontier, where nothing faster scores higher.",
+    sub: (v) => `Mean reward against wall time, the median across tasks of each task's mean, log scale. Dashed step: the frontier, where nothing faster scores higher${frontierBasis(v)}.`,
     why: ["Scatter with a frontier.", "The cost trade-off, for teams where waiting is the constraint."],
     build: (v, c) => frontierScatter(v, "wall", "time_frontier", { scope: c.scope, unit: "seconds", xName: "Median task wall time (log)" }) },
   { sector: "time", id: "t-spread", scope: true, info: "wall_seconds", title: "Wall time per trial",

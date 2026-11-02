@@ -11,3 +11,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: named because analyze-board.md changed. Searched its body for analyze, statistic, compared and complete run: it names the Analyze board only as what a published campaign marks for rebuild, nothing about which run groups the statistics compare. The note was not re-read."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-analyze-compared-set"
+  at: "2026-11-02T00:45:21Z"
+  kind: reread
+  status: pass
+  method: "Re-read the frontier and heuristic sentences of the compared-set rule against board-cards.tsx (frontierBasis on c-frontier and t-frontier) and analyze_statistics.py compared_set; 133 web tests pass. The rest of the note was not re-read."
+  details: "The frontier cards say the step is judged on the shared tasks while points stay each run group's own means; the note states the leading-run-groups heuristic's limit."

@@ -640,7 +640,10 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   compared set. On production (read-only,
   2026-11-01) RandomBench, where no run group ran all 253 tasks, compares three run groups on 224;
   the eight boards with three or more complete run groups keep exactly that set. The cards these
-  statistics feed open with "Over N run groups on M shared tasks". This applies to every lane alike.
+  statistics feed open with "Over N run groups on M shared tasks". The frontier cards still draw each
+  run group at its mean over every task it ran, with its interval, and say the step is judged on the
+  shared tasks. The set is the leading run groups by coverage, so two wide run groups on disjoint
+  tasks would hide a narrower set that shares more. This applies to every lane alike.
 - **A task shows its name; where two orgs' tasks share one, it shows `org/name`.** The
   board lists every task the stored task list holds, complete configuration or not, and
   the "By task" charts draw every task some configuration has a value for; the field's

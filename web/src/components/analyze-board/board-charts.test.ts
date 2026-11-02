@@ -835,3 +835,12 @@ it("names the compared set in the significance captions, and takes the complete 
   expect(CARDS.find((c) => c.id === "s-omnibus")!.sub(v, "", "0.5")).toMatch(/^Over 3 run groups on 2 shared tasks, those covering the most tasks, as fewer than three ran every task\./);
   expect(patched({}).m.compared).toEqual(patched({}).m.complete);
 });
+
+it("says a frontier on a partly complete board is judged on the compared set's shared tasks, not the drawn means", () => {
+  const d = threeGroups({ tasks: 2, configs: 3, holm_family: 3, friedman_chi2: 1, friedman_df: 2, friedman_p: 0.6, kendall_w: 0.25, anova_f: 1, anova_df: [2, 2], anova_p: 0.5 }, 0).m.d;
+  const v = patched({ ...d, configurations: d.configurations.map((c) => ({ ...c, complete: false })), compared: { configs: ["c0", "c1", "c2"], tasks: 2 } });
+  for (const id of ["c-frontier", "t-frontier"]) {
+    expect(CARDS.find((c) => c.id === id)!.sub(v, "", "0.5")).toMatch(/judged on the 2 tasks the compared run groups share; each point is its run group's mean over every task it ran/);
+    expect(CARDS.find((c) => c.id === id)!.sub(patched({}), "", "0.5")).not.toMatch(/judged on/);
+  }
+});
