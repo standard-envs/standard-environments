@@ -1,6 +1,9 @@
 # In-app plugins
 
-Each folder here is one plugin the app ships and runs as an ordinary Harbor run. The app reads
+Each folder here is one plugin the app ships. A run plugin runs as one Cloud Run job execution
+(`ge_core.adapters.cloud_run_jobs`, started by `services/worker/src/ge_worker/plugin_runs.py`), and a
+conversational one holds chats instead (2026-11-02: `task-qa` and `benchmark-builder` are the
+conversational plugins, `conversational = true` in their `plugin.toml`). The app reads
 `<name>/plugin.toml` (`ge_core.run_plugins`); a second plugin is a new folder, not a code change.
 
 - `plugin.toml`: name, version, accepted analysis targets, the skill folder the agent installs,

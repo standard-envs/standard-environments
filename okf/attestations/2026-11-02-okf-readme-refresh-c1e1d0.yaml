@@ -1,0 +1,245 @@
+- note: "okf/README.md"
+  by: "claude/okf-readme-refresh"
+  at: "2026-11-02T22:57:43Z"
+  kind: reread
+  status: pass
+  method: "Listed every tracked okf/**/*.md with frontmatter (attestations excluded) whose path the index body does not link: 25 found, each added under its frontmatter title; a rerun of the same check lists none. Other index prose not re-read."
+  details: "Index links the 25 notes it was missing (Analyze, campaigns, Task QA, Zero, repository review, plugins, Harbor update and pre-push runbooks, two strategy notes, two Aikido notes)."
+- note: "okf/architectures/campaigns.md"
+  by: "claude-haiku/okf-readme-refresh"
+  at: "2026-11-02T22:57:44Z"
+  kind: reread
+  status: pass
+  method: "A Haiku 5.5 audit agent read each note in full against web/src and packages/ge-core; the controller checked each edit: campaign-join.tsx:85 reads 'Give them back'; ge_core/github_app.py installation_token requests contents and metadata read. Unproven claims (campaign 500-task cap, App permission list) left as written."
+  details: "campaigns: the give-back button label; repo-sources: the installation token also requests metadata read."
+- note: "okf/architectures/repo-sources.md"
+  by: "claude-haiku/okf-readme-refresh"
+  at: "2026-11-02T22:57:44Z"
+  kind: reread
+  status: pass
+  method: "A Haiku 5.5 audit agent read each note in full against web/src and packages/ge-core; the controller checked each edit: campaign-join.tsx:85 reads 'Give them back'; ge_core/github_app.py installation_token requests contents and metadata read. Unproven claims (campaign 500-task cap, App permission list) left as written."
+  details: "campaigns: the give-back button label; repo-sources: the installation token also requests metadata read."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/okf-readme-refresh"
+  at: "2026-11-02T22:57:45Z"
+  kind: reread
+  status: pass
+  method: "A Haiku 5.5 agent read the body against infra/main-vm/compose.yaml, infra/control-plane/dev/main_vm.tf and alerting.tf, build-images.yml and deploy.yml; the controller confirmed the compose services and GE_WORKER_SERVES, the main_vm.tf:278/305 alerts, build-images.yml:64-66, dev.auto.tfvars zero_enabled = true and the NEXT_PUBLIC_GE_ZERO_URL repository variable (gh variable list). Not traced: the 409 task-gate sentence, deploy.env.previous retention, Build images' path-change condition."
+  details: "Compose lists score-worker and finish-worker; the Cloud SQL alerts are memory and lock-wait; Build images also builds the Zero image (warning only); production runs the Zero pilot."
+- note: "okf/architectures/auth-byok-run-security-spec.md"
+  by: "claude/okf-readme-refresh"
+  at: "2026-11-02T22:58:00Z"
+  kind: reread
+  status: warning
+  method: "A Haiku 5.5 agent read the baseline table and ID-02/ID-04 against the code; the controller confirmed each symbol the status list cites exists (oidc_identity.py WorkOS JWKS, reresolve_for_retry, CredentialUnusable, judge_credential_id, retry_agent_job, funding_route, record_credential_use in plugin_runs.py and task_qa.py) and grepped for the planned fresh-auth window and replacement receipt (no match). Sections 5-14 are design text and were not checked against the code, hence warning."
+  details: "Adds a dated implementation-status list (implemented vs planned) before section 2; stale_after renewed."
+- note: "okf/architectures/harness-library.md"
+  by: "claude-haiku/okf-readme-refresh"
+  at: "2026-11-02T22:58:01Z"
+  kind: reread
+  status: pass
+  method: "A Haiku 5.5 agent read both notes against harbor/harness_releases.py, adapters/npm_releases.py, adapters/github_releases.py, settings and migrations; the controller confirmed the pin in uv.lock and commit 455031c30d, and MAX_PACKUMENT_BYTES and FETCH_DEADLINE_SECONDS in npm_releases.py. Claims about the external harbor-patches history (b881e89d, #64) not checked."
+  details: "harness-library: Harbor pin d8fa519c (#1403); harness-release-catalog: npm packument 64 MiB, GitHub page 8 MB, 120 s deadline per fetch."
+- note: "okf/architectures/harness-release-catalog.md"
+  by: "claude-haiku/okf-readme-refresh"
+  at: "2026-11-02T22:58:01Z"
+  kind: reread
+  status: pass
+  method: "A Haiku 5.5 agent read both notes against harbor/harness_releases.py, adapters/npm_releases.py, adapters/github_releases.py, settings and migrations; the controller confirmed the pin in uv.lock and commit 455031c30d, and MAX_PACKUMENT_BYTES and FETCH_DEADLINE_SECONDS in npm_releases.py. Claims about the external harbor-patches history (b881e89d, #64) not checked."
+  details: "harness-library: Harbor pin d8fa519c (#1403); harness-release-catalog: npm packument 64 MiB, GitHub page 8 MB, 120 s deadline per fetch."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/okf-readme-refresh"
+  at: "2026-11-02T22:58:02Z"
+  kind: reread
+  status: pass
+  method: "A Haiku 5.5 agent read the note against schedules.py, billing_job.tf and #1323; the controller confirmed settings.usage_close_enabled defaults false (worker settings.py:118), schedules.py:73 gates the sweep, and infra/main-vm/env.example:41 sets it true; ge-billing is 1 CPU/4 GiB/21600s in billing_job.tf."
+  details: "The usage-close sweep runs only where GE_WORKER_USAGE_CLOSE_ENABLED is true."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude-haiku/okf-readme-refresh"
+  at: "2026-11-02T22:58:03Z"
+  kind: reread
+  status: pass
+  method: "A Haiku 5.5 agent read both notes in full against infra/control-plane/dev (main_vm.tf, network_app.tf, billing_job.tf, plugin_run.tf, zero.tf, dev.auto.tfvars), ge_api/settings.py, services/zero/package.json and the sync routes; the controller re-checked plugin_run.tf 2 CPU/8Gi/21600s, billing_job.tf 1 CPU/4Gi, and zero_enabled = true. Not verified: the 50 GiB scratch-disk binding claim and Zero's thirteen-table publication count."
+  details: "Re-read, no body change; stale_after renewed to 2027-05-02."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude-haiku/okf-readme-refresh"
+  at: "2026-11-02T22:58:03Z"
+  kind: reread
+  status: pass
+  method: "A Haiku 5.5 agent read both notes in full against infra/control-plane/dev (main_vm.tf, network_app.tf, billing_job.tf, plugin_run.tf, zero.tf, dev.auto.tfvars), ge_api/settings.py, services/zero/package.json and the sync routes; the controller re-checked plugin_run.tf 2 CPU/8Gi/21600s, billing_job.tf 1 CPU/4Gi, and zero_enabled = true. Not verified: the 50 GiB scratch-disk binding claim and Zero's thirteen-table publication count."
+  details: "Re-read, no body change; stale_after renewed to 2027-05-02."
+- note: "okf/architectures/lane-contract.md"
+  by: "claude-haiku/okf-readme-refresh"
+  at: "2026-11-02T22:58:03Z"
+  kind: reread
+  status: pass
+  method: "A Haiku 5.5 agent checked each note's named modules, settings, LaneSpec rows, queues, compose services and ADR implementation-status text against the code (lanes.py, worker settings.py, compose.yaml, gcs_storage.py key format, job_workflow.py, dispatcher.py, store.py); the controller re-read lanes.py LANES and compose.yaml. Dated history sections were left as records; capacity-model's production env values were not checked."
+  details: "Re-read, no change needed."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude-haiku/okf-readme-refresh"
+  at: "2026-11-02T22:58:03Z"
+  kind: reread
+  status: pass
+  method: "A Haiku 5.5 agent checked each note's named modules, settings, LaneSpec rows, queues, compose services and ADR implementation-status text against the code (lanes.py, worker settings.py, compose.yaml, gcs_storage.py key format, job_workflow.py, dispatcher.py, store.py); the controller re-read lanes.py LANES and compose.yaml. Dated history sections were left as records; capacity-model's production env values were not checked."
+  details: "Re-read, no change needed."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude-haiku/okf-readme-refresh"
+  at: "2026-11-02T22:58:03Z"
+  kind: reread
+  status: pass
+  method: "A Haiku 5.5 agent checked each note's named modules, settings, LaneSpec rows, queues, compose services and ADR implementation-status text against the code (lanes.py, worker settings.py, compose.yaml, gcs_storage.py key format, job_workflow.py, dispatcher.py, store.py); the controller re-read lanes.py LANES and compose.yaml. Dated history sections were left as records; capacity-model's production env values were not checked."
+  details: "Re-read, no change needed."
+- note: "okf/adrs/adr-0002-content-addressed-task-store.md"
+  by: "claude-haiku/okf-readme-refresh"
+  at: "2026-11-02T22:58:03Z"
+  kind: reread
+  status: pass
+  method: "A Haiku 5.5 agent checked each note's named modules, settings, LaneSpec rows, queues, compose services and ADR implementation-status text against the code (lanes.py, worker settings.py, compose.yaml, gcs_storage.py key format, job_workflow.py, dispatcher.py, store.py); the controller re-read lanes.py LANES and compose.yaml. Dated history sections were left as records; capacity-model's production env values were not checked."
+  details: "Re-read, no change needed."
+- note: "okf/adrs/adr-0004-two-vm-isolated-execution.md"
+  by: "claude-haiku/okf-readme-refresh"
+  at: "2026-11-02T22:58:03Z"
+  kind: reread
+  status: pass
+  method: "A Haiku 5.5 agent checked each note's named modules, settings, LaneSpec rows, queues, compose services and ADR implementation-status text against the code (lanes.py, worker settings.py, compose.yaml, gcs_storage.py key format, job_workflow.py, dispatcher.py, store.py); the controller re-read lanes.py LANES and compose.yaml. Dated history sections were left as records; capacity-model's production env values were not checked."
+  details: "Re-read, no change needed."
+- note: "okf/adrs/adr-0005-temporal-workflow-orchestration.md"
+  by: "claude-haiku/okf-readme-refresh"
+  at: "2026-11-02T22:58:03Z"
+  kind: reread
+  status: pass
+  method: "A Haiku 5.5 agent checked each note's named modules, settings, LaneSpec rows, queues, compose services and ADR implementation-status text against the code (lanes.py, worker settings.py, compose.yaml, gcs_storage.py key format, job_workflow.py, dispatcher.py, store.py); the controller re-read lanes.py LANES and compose.yaml. Dated history sections were left as records; capacity-model's production env values were not checked."
+  details: "Re-read, no change needed."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "claude-haiku/okf-readme-refresh"
+  at: "2026-11-02T22:58:15Z"
+  kind: reread
+  status: pass
+  method: "A Haiku 5.5 agent read both runbooks in full against mise.toml tasks, migrate-database.yml (environment, concurrency, actor id, DEPLOY_PAUSED gate, working-directory), services/api/scripts/migrate.py and migrations_report.py, infra/control-plane/scripts and print_database_env.sh modes; the controller confirmed ALEMBIC_HEAD e4a9c7d21f58 and the migrate gate at migrate-database.yml:23. Not traced: the runtime-mode socket-style URL output."
+  details: "Re-read, no body change; stale_after renewed to 2027-05-02."
+- note: "okf/runbooks/cloud-sql-database-cutover.md"
+  by: "claude-haiku/okf-readme-refresh"
+  at: "2026-11-02T22:58:15Z"
+  kind: reread
+  status: pass
+  method: "A Haiku 5.5 agent read both runbooks in full against mise.toml tasks, migrate-database.yml (environment, concurrency, actor id, DEPLOY_PAUSED gate, working-directory), services/api/scripts/migrate.py and migrations_report.py, infra/control-plane/scripts and print_database_env.sh modes; the controller confirmed ALEMBIC_HEAD e4a9c7d21f58 and the migrate gate at migrate-database.yml:23. Not traced: the runtime-mode socket-style URL output."
+  details: "Re-read, no body change; stale_after renewed to 2027-05-02."
+- note: "okf/runbooks/temporal-server.md"
+  by: "claude-haiku/okf-readme-refresh"
+  at: "2026-11-02T22:58:16Z"
+  kind: reread
+  status: pass
+  method: "A Haiku 5.5 agent checked each runbook's commands, mise task names, workflow names, unit files, Terraform paths, env var names and ports against mise.toml, .github/workflows, infra/ and services/*/src. Not checked: sizing and cost figures, the ~/Library backup log path, and VM state outside the repo."
+  details: "Re-read, no change needed."
+- note: "okf/runbooks/platform-gateway-cloud-run.md"
+  by: "claude-haiku/okf-readme-refresh"
+  at: "2026-11-02T22:58:16Z"
+  kind: reread
+  status: pass
+  method: "A Haiku 5.5 agent checked each runbook's commands, mise task names, workflow names, unit files, Terraform paths, env var names and ports against mise.toml, .github/workflows, infra/ and services/*/src. Not checked: sizing and cost figures, the ~/Library backup log path, and VM state outside the repo."
+  details: "Re-read, no change needed."
+- note: "okf/runbooks/relay-operations.md"
+  by: "claude-haiku/okf-readme-refresh"
+  at: "2026-11-02T22:58:16Z"
+  kind: reread
+  status: pass
+  method: "A Haiku 5.5 agent checked each runbook's commands, mise task names, workflow names, unit files, Terraform paths, env var names and ports against mise.toml, .github/workflows, infra/ and services/*/src. Not checked: sizing and cost figures, the ~/Library backup log path, and VM state outside the repo."
+  details: "Re-read, no change needed."
+- note: "okf/runbooks/nightly-database-dumps.md"
+  by: "claude-haiku/okf-readme-refresh"
+  at: "2026-11-02T22:58:16Z"
+  kind: reread
+  status: pass
+  method: "A Haiku 5.5 agent checked each runbook's commands, mise task names, workflow names, unit files, Terraform paths, env var names and ports against mise.toml, .github/workflows, infra/ and services/*/src. Not checked: sizing and cost figures, the ~/Library backup log path, and VM state outside the repo."
+  details: "Re-read, no change needed."
+- note: "okf/runbooks/isolated-worktree-dev-stack.md"
+  by: "claude-haiku/okf-readme-refresh"
+  at: "2026-11-02T22:58:16Z"
+  kind: reread
+  status: pass
+  method: "A Haiku 5.5 agent checked each runbook's commands, mise task names, workflow names, unit files, Terraform paths, env var names and ports against mise.toml, .github/workflows, infra/ and services/*/src. Not checked: sizing and cost figures, the ~/Library backup log path, and VM state outside the repo."
+  details: "Re-read, no change needed."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude-haiku/okf-readme-refresh"
+  at: "2026-11-02T22:58:16Z"
+  kind: reread
+  status: pass
+  method: "A Haiku 5.5 agent checked each runbook's commands, mise task names, workflow names, unit files, Terraform paths, env var names and ports against mise.toml, .github/workflows, infra/ and services/*/src. Not checked: sizing and cost figures, the ~/Library backup log path, and VM state outside the repo."
+  details: "Re-read, no change needed."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude-haiku/okf-readme-refresh"
+  at: "2026-11-02T22:58:17Z"
+  kind: reread
+  status: warning
+  method: "A Haiku 5.5 agent checked every path, setting and function name the runbook cites against services/worker/src and ge_core; the prose was read in part, not line by line, hence warning. Not traced: score-worker building no runner services."
+  details: "Identifier-level check, no change."
+- note: "okf/architectures/task-orgs.md"
+  by: "claude-haiku/okf-readme-refresh"
+  at: "2026-11-02T22:58:18Z"
+  kind: reread
+  status: pass
+  method: "A Haiku 5.5 agent read each short note in full and checked its modules, routes, web pages and plugin files against services/api, services/worker, web/src and packages/plugins, plus git history since 2026-10-01. Not checked: repo-imports' 100,000 cap, run-analysis-evals' suggestion-check branch coverage, and code-review-plugin's .gitattributes line."
+  details: "Re-read, no change needed."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude-haiku/okf-readme-refresh"
+  at: "2026-11-02T22:58:18Z"
+  kind: reread
+  status: pass
+  method: "A Haiku 5.5 agent read each short note in full and checked its modules, routes, web pages and plugin files against services/api, services/worker, web/src and packages/plugins, plus git history since 2026-10-01. Not checked: repo-imports' 100,000 cap, run-analysis-evals' suggestion-check branch coverage, and code-review-plugin's .gitattributes line."
+  details: "Re-read, no change needed."
+- note: "okf/architectures/benchmark-builder-evals.md"
+  by: "claude-haiku/okf-readme-refresh"
+  at: "2026-11-02T22:58:18Z"
+  kind: reread
+  status: pass
+  method: "A Haiku 5.5 agent read each short note in full and checked its modules, routes, web pages and plugin files against services/api, services/worker, web/src and packages/plugins, plus git history since 2026-10-01. Not checked: repo-imports' 100,000 cap, run-analysis-evals' suggestion-check branch coverage, and code-review-plugin's .gitattributes line."
+  details: "Re-read, no change needed."
+- note: "okf/architectures/code-review-plugin.md"
+  by: "claude-haiku/okf-readme-refresh"
+  at: "2026-11-02T22:58:18Z"
+  kind: reread
+  status: pass
+  method: "A Haiku 5.5 agent read each short note in full and checked its modules, routes, web pages and plugin files against services/api, services/worker, web/src and packages/plugins, plus git history since 2026-10-01. Not checked: repo-imports' 100,000 cap, run-analysis-evals' suggestion-check branch coverage, and code-review-plugin's .gitattributes line."
+  details: "Re-read, no change needed."
+- note: "okf/architectures/run-analysis-evals.md"
+  by: "claude-haiku/okf-readme-refresh"
+  at: "2026-11-02T22:58:18Z"
+  kind: reread
+  status: pass
+  method: "A Haiku 5.5 agent read each short note in full and checked its modules, routes, web pages and plugin files against services/api, services/worker, web/src and packages/plugins, plus git history since 2026-10-01. Not checked: repo-imports' 100,000 cap, run-analysis-evals' suggestion-check branch coverage, and code-review-plugin's .gitattributes line."
+  details: "Re-read, no change needed."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "claude-haiku/okf-readme-refresh"
+  at: "2026-11-02T22:58:18Z"
+  kind: reread
+  status: pass
+  method: "A Haiku 5.5 agent read each short note in full and checked its modules, routes, web pages and plugin files against services/api, services/worker, web/src and packages/plugins, plus git history since 2026-10-01. Not checked: repo-imports' 100,000 cap, run-analysis-evals' suggestion-check branch coverage, and code-review-plugin's .gitattributes line."
+  details: "Re-read, no change needed."
+- note: "okf/architectures/repo-imports.md"
+  by: "claude-haiku/okf-readme-refresh"
+  at: "2026-11-02T22:58:18Z"
+  kind: reread
+  status: pass
+  method: "A Haiku 5.5 agent read each short note in full and checked its modules, routes, web pages and plugin files against services/api, services/worker, web/src and packages/plugins, plus git history since 2026-10-01. Not checked: repo-imports' 100,000 cap, run-analysis-evals' suggestion-check branch coverage, and code-review-plugin's .gitattributes line."
+  details: "Re-read, no change needed."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude-haiku/okf-readme-refresh"
+  at: "2026-11-02T22:58:18Z"
+  kind: reread
+  status: pass
+  method: "A Haiku 5.5 agent read each short note in full and checked its modules, routes, web pages and plugin files against services/api, services/worker, web/src and packages/plugins, plus git history since 2026-10-01. Not checked: repo-imports' 100,000 cap, run-analysis-evals' suggestion-check branch coverage, and code-review-plugin's .gitattributes line."
+  details: "Re-read, no change needed."
+- note: "okf/architectures/auth-byok-spec-review.md"
+  by: "claude-haiku/okf-readme-refresh"
+  at: "2026-11-02T22:58:18Z"
+  kind: reread
+  status: pass
+  method: "A Haiku 5.5 agent read each short note in full and checked its modules, routes, web pages and plugin files against services/api, services/worker, web/src and packages/plugins, plus git history since 2026-10-01. Not checked: repo-imports' 100,000 cap, run-analysis-evals' suggestion-check branch coverage, and code-review-plugin's .gitattributes line."
+  details: "Re-read, no change needed."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/okf-readme-refresh"
+  at: "2026-11-02T22:59:30Z"
+  kind: reread
+  status: warning
+  method: "Read the Settings and harness paragraph (Codex, Claude Code or Antigravity CLI; antigravity-cli resolves to the pinned agy binary) against ge_core/conversation.py CONVERSATION_HARNESSES (codex, claude-code, agy). The rest of the 1,287-line note was not re-read, hence warning."
+  details: "No change: the note already names the three conversation harnesses the task-qa README now lists."

@@ -114,6 +114,24 @@ System blueprints, component topologies, and runtime data flows:
 - [Source Image Approval](architectures/source-image-approval.md)
 - [Source-Build Networking](architectures/source-build-network.md)
 - [Identity and BYOK Specification Review Ledger](architectures/auth-byok-spec-review.md)
+- [Harness source library](architectures/harness-library.md)
+- [Compute usage metering](architectures/compute-usage-metering.md)
+- [Prepared task and trajectory reads](architectures/prepared-display-reads.md)
+- [Zero Display Sync Pilot](architectures/zero-display-sync.md) — the Zero read replica that keeps display pages current.
+- [Analyze board: stored statistics per leaderboard group](architectures/analyze-board.md)
+- [Campaigns: a public benchmark run by a team](architectures/campaigns.md)
+- [Task orgs: who may publish under an `org/name`](architectures/task-orgs.md)
+- [Task QA conversations](architectures/task-qa.md)
+- [Task QA comparison preparation](architectures/task-qa-comparisons.md)
+- [Benchmark builder](architectures/benchmark-builder.md)
+- [Benchmark builder evals](architectures/benchmark-builder-evals.md)
+- [The run-analysis evals](architectures/run-analysis-evals.md)
+- [The code-review plugin and its evals](architectures/code-review-plugin.md)
+- [Repository sources through the GitHub App](architectures/repo-sources.md)
+- [Repository imports: a repository's committed evals as tasks and a benchmark](architectures/repo-imports.md)
+- [Prompt workspaces on repository benchmarks](architectures/prompt-workspaces.md)
+- [Repository-declared human preference](architectures/repository-human-review.md)
+- [Retained human review documents](architectures/human-review-artifacts.md)
 
 ### 2. [Architectural Decision Records (ADRs)](adrs/)
 Immutable historical records of key engineering decisions:
@@ -152,6 +170,9 @@ Operational procedures, validation checklists, and execution workflows:
 - [Hosted Temporal Server](runbooks/temporal-server.md)
 - [Temporal host outage, 2026-10-07](runbooks/temporal-host-outage-2026-10-07.md)
 - [Worker rollback regression fixture](runbooks/worker-poll-order-test.md)
+- [Runbook: Harbor Update](runbooks/harbor-update.md)
+- [Pre-push reviews](runbooks/pre-push-reviews.md)
+- [Human preference reviews from a repository](runbooks/repository-human-review.md)
 
 ### 4. [Datasets](datasets/)
 Dataset taxonomy, task shapes, corpus inventories, and conversion adapters:
@@ -203,6 +224,8 @@ Drawings of the system, kept beside the notes they are drawn from:
 What the platform is for and where it is going:
 - [General Environments: Vision and Plan](strategy/vision-plan.md), with the market evidence in the research note above.
 - [Workflow-to-Model Package](strategy/workflow-to-model-package.md), a proposed package for a business training an open model on one workflow.
+- [GE Analyze implementation and real-run evidence](strategy/ge-analyze-implementation.md)
+- [GE Analyze private-run arithmetic audit](strategy/ge-analyze-math-audit.md)
 
 ## Tooling & Validation
 
@@ -234,3 +257,5 @@ continue to fail validation.
 
 - [Aikido security findings, 2026-10-05](research/aikido-2026-10-05.md)
 - [Aikido Node dependency findings, 2026-10-20](research/aikido-2026-10-20.md)
+- [Aikido and Render security findings, 2026-10-23](research/aikido-2026-10-23.md)
+- [LiteLLM 1.107.0 and HTTP2Shell checks, 2026-10-25](research/aikido-2026-10-25.md)

@@ -1,6 +1,7 @@
 # Task QA
 
-Task QA is a conversational GE plugin, not a Harbor benchmark task. Admins select Codex or Claude Code,
+Task QA is a conversational GE plugin, not a Harbor benchmark task. Admins select one of the installed conversation
+harnesses (Codex, Claude Code or agy, the names in `ge_core.conversation.CONVERSATION_HARNESSES`),
 a model and their credential in Settings → Plugins. Private benchmark and My Tasks chats
 read explicitly selected task versions, completed runs and saved reports.
 

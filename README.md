@@ -38,33 +38,50 @@ own accounts and model credentials; see [Contributing](CONTRIBUTING.md).
   platform-owned relay.
 - **Diagnostics.** Calibration views, failure modes, fork comparison, a hint
   ladder, and leaderboards over comparable evaluation configurations.
+- **Analysis and review.** Analyze boards compare run groups over the tasks they
+  share (reward, pass@k, cost and tokens). Human reviews, including N-way reviews a
+  repository declares, can be read across a task's versions, and campaigns let
+  several people finish one public benchmark together.
+- **In-app plugins.** A folder with a `plugin.toml` under
+  [`packages/plugins/`](packages/plugins/README.md) is a plugin the app ships. Run
+  analysis and trace-to-skill run once per request in the `ge-plugin-run` Cloud Run
+  job, where the agent's CLI works in a sandbox that holds only the run's home
+  folder (`ge_core.plugin_exec`). Task QA and the benchmark builder hold chats on
+  Cloud Run leases.
+  `packages/plugins/code-review/` is the pull-request review action this repository
+  runs on itself.
 
 ## Architecture
 
 ```
-            browser                                  ge CLI
-               │                                        │
-      ┌────────▼────────┐                               ▼
-      │ web  (Next.js)  │                     harbor on this machine
-      └────────┬────────┘                     (ge run, ge grade, ge task)
-               │ HTTP + SSE
-      ┌────────▼──────────────────────┐
-      │ api  (FastAPI)                │──── Cloud SQL (ge-dev-pg):
-      └───────┬───────────────┬───────┘     control-plane state
+            browser ─────────────── /sync/* ─────────┐          ge CLI
+               │ HTTPS (Cloudflare tunnel)           │            │
+      ┌────────▼────────┐                  ┌─────────▼────────┐   ▼
+      │ web  (Next.js)  │                  │ Zero (display    │  harbor on this
+      └────────┬────────┘                  │ replica, own VM) │  machine (ge run,
+               │ HTTP + SSE                └─────────┬────────┘  ge grade, ge task)
+      ┌────────▼──────────────────────┐              │ logical replication
+      │ api  (FastAPI)                │───── Cloud SQL (ge-dev-pg):
+      └───────┬───────────────┬───────┘      control-plane state
               │ job rows +    │ Temporal
               │ Temporal      │
       ┌───────▼───────┐  ┌────▼─────────────┐
-      │ worker (job   │  │ orchestrator     │  dataset publish and
-      │ workflows):   │  │ (Temporal        │  image workflows
-      │ run, poll,    │  │  workflows)      │
+      │ workers (job, │  │ orchestrator     │  dataset publish and
+      │ score, finish │  │ (Temporal        │  runner image workflows
+      │ queues):      │  │  workflows)      │  (builds on Cloud Build)
+      │ launch, wait, │  │                  │
       │ ingest        │  │                  │
-      └───────┬───────┘  └──────────────────┘
-              │ one lane per run
-      ┌───────┴───────┐
+      └──┬─────────┬──┘  └──────────────────┘
+         │         │ plugin runs
+         │         └────────▶ Cloud Run job ge-plugin-run
+         │ one lane per run
+      ┌──┴────────────┐
       ▼               ▼
-    Docker          GCP Batch (two VMs:
-    (local)         agent VM, grader VM)
+    Docker, gke     GCP Batch (two VMs:
+    (local only)    agent VM, grader VM)
 
+ Batch and Cloud Run job state changes arrive on Pub/Sub; a worker wakes the one
+ workflow each message names, and one batched reconcile catches anything missed.
  A run's model calls go to the provider directly or through the platform gateway
  (LiteLLM on Cloud Run). For a gateway run, the worker mints one budgeted virtual
  key per job, on whichever lane the run uses.
@@ -76,21 +93,27 @@ own accounts and model credentials; see [Contributing](CONTRIBUTING.md).
 | --- | --- | --- |
 | Web | `web/` | Next.js 16 and React 19 app: task workbench, benchmarks, runs and live trials, review, catalog, agent registry, and settings (credential vault, self-hosted servers). Panels are modules under `web/src/modules/`. |
 | API | `services/api/` | FastAPI backend: bundle ingest, task index, run submission, trials, review pipeline, catalog, settings. Owns the Alembic migrations. |
-| Worker | `services/worker/` | Durable job service. A Temporal `JobWorkflow` per job row admits it under the concurrent-VM ceiling, launches `harbor run` on the chosen lane, polls, and ingests evidence idempotently. |
-| Orchestrator | `services/orchestrator/` | Temporal workers for dataset publication and image publication. |
+| Worker | `services/worker/` | Durable job service. A Temporal `JobWorkflow` per job row admits it under the concurrent-VM ceiling, launches the run on the chosen lane, waits for the lane's events (Pub/Sub), and ingests evidence idempotently. Production runs three roles from one image: the main worker (shared, control and import queues), a score worker and a finish worker (`infra/main-vm/compose.yaml`). It also starts plugin runs in the `ge-plugin-run` Cloud Run job. |
+| Orchestrator | `services/orchestrator/` | Temporal workers for dataset publication and for runner images, which the signer builds on Cloud Build and signs (`infra/runner-builder/`). |
 | Gateway runtime | `services/gateway-runtime/` | Inference-only facade in front of the platform LiteLLM gateway. |
+| Zero | `services/zero/` | Self-hosted Rocicorp Zero on its own VM: a read replica of task, trial, run and leaderboard display rows that keeps open pages current. Cloud SQL stays authoritative and every write goes through the API. |
 | CLI | `cli/` | `ge`: a thin wrapper over `harbor` that runs locally, with the ge profile and the validity gate (`ge task init/validate`, `ge run`, `ge grade`, `ge doctor`, `ge registry …`). It does not call the API. |
 | Core | `packages/ge-core/` | Shared contracts: ports, domain models, settings, and the local and cloud adapters. Application code imports protocols from `ge_core.ports`; `ge_core.adapters.factory` is the one wiring point. |
 | Criteria | `packages/ge-criteria/` | Rewardkit-compatible `@criterion` functions. |
 | APEX adapter | `packages/ge-adapter-apex/` | Harbor adapter for the Mercor APEX-Agents benchmark. |
 | OKF tooling | `packages/ge-okf/` | Validation, graph extraction and freshness checks for the knowledge base in `okf/`. |
 | Cloud Run identity | `packages/ge-cloud-run-identity/` | Audience-bound Cloud Run identity tokens. |
+| Plugins | `packages/plugins/` | In-app plugins, one folder each with its `plugin.toml`: benchmark builder, run analysis, Task QA and trace-to-skill. `code-review/` beside them is the pull-request review action and its evals. |
 
 ### Execution lanes
+
+Each lane is one `LaneSpec` row in `packages/ge-core/src/ge_core/lanes.py`
+([lane contract](okf/architectures/lane-contract.md)). Production allows only `gcpbatch`.
 
 | Lane | Where it runs | Notes |
 | --- | --- | --- |
 | `docker` | This machine | Harbor's Docker provider. The default for local work. |
+| `gke` | This machine | Harbor's GKE provider, driven from the worker's own host like `docker`, so it is for a laptop or a build box only. |
 | `gcpbatch` | GCP Batch | Two VMs per trial: the agent works on one, and a separate grader VM scores the declared artifacts ([architecture](okf/architectures/two-vm-gcp-batch.md), [ADR-0004](okf/adrs/adr-0004-two-vm-isolated-execution.md)). |
 
 Inside a trial, apps and their MCP servers live in the agent container, never as
@@ -106,19 +129,21 @@ services/
   worker/            job worker around `harbor run`
   orchestrator/      Temporal workflows
   gateway-runtime/   LiteLLM inference facade
+  zero/              Zero display sync service
 packages/
   ge-core/           ports, models, settings, adapters
   ge-criteria/       grading criteria
   ge-adapter-apex/   APEX-Agents adapter
   ge-okf/            knowledge-base tooling
   ge-cloud-run-identity/
+  plugins/           in-app plugins
 cli/                 the `ge` CLI
 images/              container images: verifier, batch-runner, egress-sidecar,
-                     gateway-runtime, control-plane, web, minimal
+                     gateway-runtime, control-plane, web, plugin-run, minimal
 catalog/mcp/         reviewed MCP server catalog
 infra/               Terraform and ops: control-plane (Cloud SQL), main-vm,
-                     gcpbatch, temporal, litellm, relay, db-dumps,
-                     beast, systemd units
+                     gcpbatch, temporal, litellm, relay, zero, runner-builder,
+                     db-dumps, beast, systemd units
 okf/                 the documentation: architectures, ADRs, runbooks, schemas,
                      datasets, research, diagrams, and the generated graph
 scripts/             repo tooling, including the pre-push classifier and
@@ -227,16 +252,19 @@ the test record, and every push goes through it:
 
 - It diffs the push against its merge base with `origin/main` and runs the static
   checks and test suites that the touched paths own. Tooling, workflow, script and
-  image files also run every suite whose tests read them. Unmapped code runs the
-  full gate.
-- A branch's first push also needs a code-review receipt: one headless
-  `/compound-engineering:ce-code-review` pass on Sonnet 5.5, whose findings are fixed
-  before the push (see `CLAUDE.md`, Git rules 6 to 8).
-- `GE_PRE_PUSH_FULL=1 git push` forces the complete gate.
+  image files also run every suite whose tests read them. The hook refuses code that
+  no test surface owns until one is registered (`scripts/run_touched_tests.py`).
+- A branch's first push also needs a code-review receipt unless it changes only
+  Markdown. A Claude Code session runs one headless
+  `/compound-engineering:ce-code-review` on Sonnet 5.5, and a Codex session runs
+  `scripts/review_receipt.py codex`. Its findings are fixed before the push (see
+  `CLAUDE.md`, Git rules 6 to 8).
+- Repository-wide suites are off: the hook refuses `GE_PRE_PUSH_FULL` set to
+  anything but `0`.
 
 CI (`.github/workflows/ci.yml`) keeps the full planner and test matrix, which runs
-only when dispatched by hand. A push to `main` runs one marker job so the migration
-workflow can follow it.
+only when dispatched by hand. A push to `main` runs one marker job, and the release
+chain follows it: Build images (on beast), then Migrate database, then Deploy.
 
 ## Database migrations
 
@@ -244,8 +272,9 @@ Keep exactly one Alembic head. The expected head is `ALEMBIC_HEAD` in
 `services/api/src/ge_api/db/schema_revision.py`, and the worker refuses to start
 when the database is on a different revision.
 
-When the owner account merges a migration and CI on `main` succeeds,
-`migrate-database.yml` upgrades the development database on its own. Its `pending`
+When the owner account merges a migration and Build images on `main` succeeds,
+`migrate-database.yml` upgrades the development database on its own, unless the
+`DEPLOY_PAUSED` variable is `true`. Its `pending`
 job checks `github.actor_id`, so a migration merged by anyone else waits for the
 owner to dispatch the workflow or run it by hand. Its `database-migration-dev`
 environment has a branch policy and no required reviewers, so no approval step
