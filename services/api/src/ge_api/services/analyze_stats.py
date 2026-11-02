@@ -257,6 +257,9 @@ def _selection(
         # Review finding (PR 1383, a group with only failed attempts drops out of the
         # failure field): main's `_selection` also takes digests and runs from evidence,
         # so a row with none adds no failures on either board kind, as on Standard.
+        # Review finding (PR 1383, an all-failed group empties the shared set) does not
+        # hold: a failed attempt is no leaderboard sample, and each evidence item is a
+        # scored one (`leaderboard_scoring.py`), so a compared group has rewards.
         compared = finished or (_row_group(row) is not None and bool(row.evidence))
         meta.append(
             {
