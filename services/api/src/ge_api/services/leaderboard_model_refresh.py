@@ -16,8 +16,7 @@ from ge_api.db.tables import (
 from ge_api.services.analyze_parts import DATA, clear_mark, mark_boards, marks_of
 from ge_api.services.leaderboard_model_groups import refresh_model_group_settings
 from ge_api.services.model_setup_tables import (
-    SETTINGS_OWNER_COLUMNS,
-    SETUP_TABLES,
+    SETUP_KINDS,
 )
 
 logger = logging.getLogger(__name__)
@@ -28,11 +27,12 @@ async def setup_boards(
 ) -> list[UUID]:
     """The board of each of these setups that keeps one; one holding a group but not
     built yet gets a placeholder (a row holding only its mark) to mark and watch."""
-    table, column = SETUP_TABLES[kind]
+    setup = SETUP_KINDS[kind]
+    table, column = setup.table, setup.owner_column
     ids = sorted(set(settings_ids))
     if not ids:
         return []
-    owner = SETTINGS_OWNER_COLUMNS[kind]
+    owner = setup.settings_column
     held = (
         await session.execute(
             sa.select(LeaderboardModelSettings.id, owner).where(
@@ -46,7 +46,7 @@ async def setup_boards(
     if held:
         # Two marks of one new setup race here: the later takes the earlier's row.
         await session.execute(
-            insert(table.__table__).on_conflict_do_nothing(),
+            insert(cast(sa.Table, table.__table__)).on_conflict_do_nothing(),
             [
                 {
                     "settings_id": settings_id,
@@ -89,10 +89,11 @@ async def mark_model_group_settings(
 ) -> bool:
     """Mark every setup of an owner, personal ones too, for its rebuild (by definition
     when what they compare changed); True when one was marked."""
-    column = SETTINGS_OWNER_COLUMNS.get(kind)
+    setup = SETUP_KINDS.get(kind)
     # A board kind with no settings owner column holds no model setups.
-    if column is None:
+    if setup is None:
         return False
+    column = setup.settings_column
     ids = list(
         await session.scalars(
             sa.select(LeaderboardModelSettings.id).where(column == owner_id)
@@ -108,8 +109,7 @@ async def rebuild_model_group_settings(
 ) -> bool:
     """Store an owner's marked setups, each in its own commit; True when a mark arrived
     during it."""
-    column = SETTINGS_OWNER_COLUMNS[kind]
-    table, _ = SETUP_TABLES[kind]
+    column, table = SETUP_KINDS[kind].settings_column, SETUP_KINDS[kind].table
     # Review finding (each creator's personal setup rebuilds per change) holds no load
     # today: personal setups are built as their creator by design, and production held
     # one setup, none personal, on 2026-11-01.
@@ -166,7 +166,8 @@ async def rebuild_model_group_settings(
 async def marked_model_group_owners(session: AsyncSession) -> set[tuple[str, UUID]]:
     """Discover marked model setups even when their owner has no Standard board."""
     owners: set[tuple[str, UUID]] = set()
-    for kind, column in SETTINGS_OWNER_COLUMNS.items():
+    for kind, setup in SETUP_KINDS.items():
+        column = setup.settings_column
         found = await session.scalars(
             sa.select(column).where(
                 column.is_not(None), LeaderboardModelSettings.dirty.is_(True)
@@ -184,8 +185,8 @@ async def backfill_model_setups(sessions: async_sessionmaker[AsyncSession]) -> i
     try:
         async with sessions() as session, session.begin():
             done = 0
-            for kind, column in SETTINGS_OWNER_COLUMNS.items():
-                table, _ = SETUP_TABLES[kind]
+            for kind, setup in SETUP_KINDS.items():
+                column, table = setup.settings_column, setup.table
                 unstored = (
                     await session.execute(
                         sa.select(LeaderboardModelSettings.id, column).where(

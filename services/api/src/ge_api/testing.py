@@ -806,9 +806,9 @@ async def stored_setup(session: AsyncSession, settings: Any) -> Any:
     """A model setup's stored row (its page and board), read fresh; None until built."""
     from sqlalchemy.orm import undefer
 
-    from ge_api.services.model_setup_tables import SETUP_TABLES, setup_kind
+    from ge_api.services.model_setup_tables import SETUP_KINDS, setup_kind
 
-    table, _ = SETUP_TABLES[setup_kind(settings)]
+    table = SETUP_KINDS[setup_kind(settings)].table
     return await session.scalar(
         sa.select(table)
         .options(undefer(table.page), undefer(table.page_orders))
