@@ -35,6 +35,7 @@ function envWith(overrides = {}) {
 /** An app stub answering `body` with `status`, recording the URLs it was asked for. */
 function appWith(status, body) {
   const urls = [];
+  /** Records the URL it was asked for and answers `body` with `status`. */
   const api = async (url) => { urls.push(String(url)); return Response.json(body, { status }); };
   return { urls, api };
 }

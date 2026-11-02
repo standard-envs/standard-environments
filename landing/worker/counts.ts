@@ -10,7 +10,7 @@ export interface CountsEnv {
 const KEYS = ["benchmarks", "tasks", "harnesses"] as const;
 type Counts = Record<(typeof KEYS)[number], number>;
 /** One empty slot, as index.astro renders it: `<strong data-count="tasks"></strong>`. */
-const SLOT = /(<(\w+)\b[^>]*\bdata-count="(benchmarks|tasks|harnesses)"[^>]*>)(<\/\2>)/g;
+const SLOT = new RegExp(`(<(\\w+)\\b[^>]*\\bdata-count="(${KEYS.join("|")})"[^>]*>)(<\\/\\2>)`, "g");
 /** The strip's `hidden`, removed once every slot has a number. */
 const HIDDEN_STRIP = /(<[^>]*\bdata-counts\b[^>]*?)\s+hidden(?=[\s>])/;
 
