@@ -1,11 +1,11 @@
 "use client";
 
-import { useCallback, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { accessFailure, useBenchmarkQuery } from "@/lib/benchmark-cache/provider";
-import { useModelGroupFreshness } from "@/lib/leaderboard-model-group-freshness";
 import { useLeaderboardGrouping } from "@/lib/leaderboard-grouping";
 import { useLeaderboardSort } from "@/lib/leaderboard-sort";
+import { groupChangedAt, pageReadResult, useZeroLeaderboardPage } from "@/lib/zero-leaderboard-page";
 import { type GroupOwnerKind } from "@/data/leaderboard-group-owners";
 import { duplicateGroupName, fetchModelGroupDefault, fetchModelGroupPage, fetchModelGroupSettings, modelGroupAudienceSchema, modelGroupKey, type ModelGroup, type ModelGroupAudience } from "@/data/leaderboard-model-groups";
 import { BenchmarkFreshness } from "./benchmark-freshness";
@@ -85,22 +85,43 @@ export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "cu
   const [editing, setEditing] = useState<{ group?: ModelGroup; key: number; scope: string }>();
   const editorScope = JSON.stringify([ownerKind, benchmarkId, audience]);
   if (editing && editing.scope !== editorScope) setEditing(undefined);
-  const ownerKey = modelGroupKey(ownerKind, devUserId, benchmarkId, audience);
+  // Memoized, so the React compiler can keep the snapshot callback below memoized.
+  const ownerKey = useMemo(/** The owner's key prefix. */ () => modelGroupKey(ownerKind, devUserId, benchmarkId, audience), [ownerKind, devUserId, benchmarkId, audience]);
   const settingsQuery = useBenchmarkQuery({
     queryKey: [...ownerKey, "settings"],
     queryFn: /** Read saved exact choices and the current optimistic token. */ ({ signal }) => fetchModelGroupSettings(ownerKind, benchmarkId, audience, signal),
   });
-  const query = useBenchmarkQuery({
-    queryKey: [...ownerKey, "page", { offset, sort: sort.join(",") }],
+  // The setup's stored page through Zero, as Standard's group pages are read; REST answers until it is shown.
+  const settingsId = settingsQuery.data?.settings_id;
+  const live = useZeroLeaderboardPage({ settingsId: settingsId ?? "", owner: ownerKind === "dataset" ? "dataset" : "benchmark", offset, sort }, !!settingsId);
+  const sortKey = sort.join(","), freshAfter = live.freshAfter;
+  const restQuery = useBenchmarkQuery({
+    queryKey: [...ownerKey, "page", { offset, sort: sortKey, freshAfter }],
+    // Review (#1382, a pre-save Zero row kept after a save): a definition mark empties
+    // `allowed_setup_page_ids` (`serves_stored_page`), and Zero re-asks every 5 s, so the old row
+    // leaves in about 4 s (zero-display-sync.md) and this REST read answers live, as Standard's does.
+    enabled: !live.page && live.fallbackReady,
+    // Review finding (PR 1382, restore one shared fallback timer): main's shared timer still
+    // invalidated each waiting owner per tick, so N open pages made N reads then as now; this
+    // refetches as Standard's group bar does (leaderboard-group-bar.tsx), and a Zero page stops it.
+    refetchInterval: 30_000,
     queryFn: /** Aggregate matching runs for every configured model group. */ ({ signal }) => fetchModelGroupPage(ownerKind, benchmarkId, audience, offset, sort, signal),
   });
-  const pageScope = JSON.stringify([...ownerKey, "page", { offset, sort: sort.join(",") }]);
+  const pageScope = JSON.stringify([...ownerKey, "page", { offset, sort: sortKey, freshAfter }]);
   const evidenceSnapshot = useCallback(/** Include successful reads even when only an unsaved preview's trial visibility changed. */ () => JSON.stringify([pageScope, queryClient.getQueryState(JSON.parse(pageScope))?.dataUpdateCount ?? 0]), [pageScope, queryClient]);
   const evidenceGeneration = useSyncExternalStore(
     useCallback(/** Observe successful page writes without adding a refresh or polling loop. */ (listener: () => void) => queryClient.getQueryCache().subscribe(listener), [queryClient]),
     evidenceSnapshot, evidenceSnapshot,
   );
-  useModelGroupFreshness(settingsQuery.data?.settings_id, ownerKey);
+  const query = pageReadResult(restQuery, live.page, live.freshAfter, live.updatedAt);
+  // Another editor's save reaches the panel as Standard's group bar re-reads its summary: on each change of the shown page.
+  // A first answer for this owner is the page itself arriving, not a change to it (leaderboard-group-bar.tsx);
+  // a refused answer counts, since a hidden saved task reaches the panel as a 409 once Zero drops the row.
+  const shownAt = groupChangedAt(live.updatedAt, Math.max(restQuery.dataUpdatedAt, restQuery.errorUpdatedAt)), shownOwner = JSON.stringify(ownerKey);
+  const [shown, setShown] = useState({ owner: "", seen: 0, changedAt: 0 });
+  if (shownAt && (shown.owner !== shownOwner || shownAt !== shown.seen)) setShown({ owner: shownOwner, seen: shownAt, changedAt: shown.owner === shownOwner && shown.seen ? shownAt : 0 });
+  const changedAt = shown.owner === shownOwner ? shown.changedAt : 0, refetchSettings = settingsQuery.refetch;
+  useEffect(/** Read the saved setup again when the shown page changes. */ () => { if (changedAt) void refetchSettings(); }, [changedAt, refetchSettings]);
   const settings = settingsQuery.isError && accessFailure(settingsQuery.error) ? undefined : settingsQuery.data;
   const scopeUnavailable = !!settings?.unavailable || modelGroupAccessFailure(settingsQuery.error ?? settingsQuery.failureReason) || modelGroupAccessFailure(query.error ?? query.failureReason);
   const ownerScope = JSON.stringify(ownerKey);
@@ -144,7 +165,7 @@ export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "cu
         onEditTasks={/** Edit membership shared by every model group. */ () => setEditing({ key: Date.now(), scope: editorScope })}
         onEditGroup={/** Edit this saved group using the current setup token. */ (group) => setEditing({ group, key: Date.now(), scope: editorScope })}
         onDuplicate={/** Copy the exact saved rules with a new independent identity. */ (group) => setEditing({ group: { ...group, group_id: crypto.randomUUID(), name: duplicateGroupName(group.name, settings.groups) }, key: Date.now(), scope: editorScope })}>
-        {editing && <ModelGroupEditor key={`${audience}:${editing.key}`} settings={settings} accessGeneration={access.generation} evidenceGeneration={evidenceGeneration} canEdit={canEdit} initialGroup={editing.group} benchmarkId={benchmarkId} ownerKind={ownerKind} audience={audience} onSaved={refresh} onClose={/** Discard the open draft. */ () => setEditing(undefined)} onReload={reloadEditor} />}
+        {editing && <ModelGroupEditor key={`${audience}:${editing.key}`} settings={settings} accessGeneration={access.generation} evidenceGeneration={JSON.stringify([evidenceGeneration, live.updatedAt ?? 0])} canEdit={canEdit} initialGroup={editing.group} benchmarkId={benchmarkId} ownerKind={ownerKind} audience={audience} onSaved={refresh} onClose={/** Discard the open draft. */ () => setEditing(undefined)} onReload={reloadEditor} />}
       </ModelGroupManager>
     </>}
     {query.isPending ? <p role="status">Loading model group leaderboard…</p> : query.isError && (!query.data || accessFailure(query.error) || scopeUnavailable) ? <p role="alert">Could not load model group leaderboard: {query.error.message} <button onClick={/** Retry the aggregate read. */ () => void query.refetch()}>Retry model group leaderboard</button></p> : !scopeUnavailable && query.data && <>

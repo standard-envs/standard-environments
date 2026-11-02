@@ -63,6 +63,7 @@ from ge_api.services.benchmark_deletion import (
 )
 from ge_api.services.benchmark_sharing import (
     grant_benchmark,
+    require_grant_change,
     require_share_manager,
     share_candidates,
 )
@@ -1026,7 +1027,7 @@ async def remove_benchmark_share(
 ) -> None:
     """Revoke only this benchmark's grant; independent task shares remain intact."""
     try:
-        await require_share_manager(session, principal, benchmark_id)
+        await require_grant_change(session, principal, benchmark_id)
     except CustomBenchmarkNotFound as exc:
         raise http_error(exc) from exc
     await invalidate_user_share_authorization(session, user_id)

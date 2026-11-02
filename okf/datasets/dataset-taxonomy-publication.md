@@ -413,6 +413,18 @@ The Benchmarks screen filters current publications (one newest publication per
 name) with searchable multi-select Domain and Capability selectors populated from
 the controlled registry. URLs store stable keys, and the controls display labels.
 
+The public landing shows the same benchmark total from one stored row,
+`site_counts`, read through `GET /blog/site-counts`. Its `benchmarks` is the
+number of current publications (what `GET /datasets` returns as `total` to anyone)
+and its `tasks` the distinct member tasks of current publications whose visibility
+is `benchmark` (the signed-out rule, `visible_to(None)`). The migration
+`20261102_site_counts` restates those two predicates in SQL. Statement triggers on
+`canonical_dataset_publications` and `canonical_dataset_tasks` mark the transaction,
+as does a row trigger when a task's `visibility` moves into or out of `benchmark`.
+One deferred trigger then recounts at commit under an advisory lock, so concurrent
+commits cannot store a stale count. `tests/test_site_counts.py` checks the row
+against `list_publications` and `matching_members` after each kind of write.
+
 The benchmark detail task view labels its second facet and table column
 Capability. It still sends `category` to the task-facet and task-list endpoints;
 that compatibility scalar receives the primary controlled capability label when
@@ -706,11 +718,14 @@ Both preview and save reject unknown fields. Empty setups and future identity an
 version allowlists remain valid.
 Public setups survive preparer deletion and rebuild from community evidence without
 that account; personal setups and their model groups are removed with their creator.
-A score change marks the dataset's setups. The owner workflow prepares only the public
-setup. A personal setup keeps no page and scores live on each read under request
-admission, so a mark only tells an open page to refetch. A public page is reused only
-after its fingerprint check, and reading a dirty public page serves the live result and
-requests the rebuild.
+A score change marks every setup of the dataset, and a publish marks them by definition.
+The owner workflow stores each in `analyze_dataset_model_stats` (2026-11-02): the public
+setup from community evidence, a personal one as its creator. A read is served the stored
+page when the reader may read every trial it covers, and scores live otherwise or while
+the page's definition is being rebuilt. Zero serves a public setup's page and board to
+every reader who may read all its trials and see all its tasks (`reads_stored_setup`),
+and a personal one's to its creator alone
+(`okf/architectures/analyze-board.md`, "Model-group leaderboard refresh").
 A late save from a closed audience editor cannot close a newer draft; its completed
 write still refreshes the original audience's data.
 Successful evidence refreshes clear retained or pending previews in both audiences,

@@ -21,7 +21,10 @@ test('the login that is granted the columns is named once, beside the list', () 
   assert.match(committed.zero_server_db_login, /^ge-dev-zero@.+\.iam$/);
 });
 
-test('model-group replication exposes freshness metadata without definitions or evidence', /** Keep replicated settings limited to freshness columns. */ () => {
-  const metadata = committed.tables.find(/** Locate the settings table in the publication. */ (entry: {table: string}) => entry.table === 'leaderboard_model_settings');
-  assert.deepEqual(metadata.columns, ['computed_at', 'dirty', 'id', 'updated_at']);
+test('model setup pages replicate their page columns, and no setup definition', /** Publish each setup table's page columns only. */ () => {
+  const page = ['computed_at', 'page', 'page_id', 'page_orders', 'scores_stale', 'scores_updating', 'settings_id'];
+  for (const name of ['analyze_model_stats', 'analyze_dataset_model_stats']) {
+    assert.deepEqual(committed.tables.find(/** Locate the setup table. */ (entry: {table: string}) => entry.table === name).columns, page);
+  }
+  assert.equal(committed.tables.find(/** The settings table is not published. */ (entry: {table: string}) => entry.table === 'leaderboard_model_settings'), undefined);
 });

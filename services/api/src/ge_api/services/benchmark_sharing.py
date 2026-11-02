@@ -17,6 +17,7 @@ from ge_api.services.custom_benchmarks import (
     load_owned,
 )
 from ge_api.services.identity import can_sign_in
+from ge_api.services.prompt_discovery import lock_source
 from ge_api.services.task_share_invalidation import invalidate_user_share_authorization
 from ge_core.ports.identity import Principal
 
@@ -31,6 +32,15 @@ async def require_share_manager(
     if not principal.is_admin and benchmark.owner_id != principal.user_id:
         raise CustomBenchmarkNotFound(f"no custom benchmark {benchmark_id}")
     return benchmark
+
+
+async def require_grant_change(
+    session: AsyncSession, principal: Principal, benchmark_id: UUID
+) -> CustomBenchmark:
+    """A share manager about to change a grant, once any Prompts write has committed: a
+    write holds this lock through commit and reads the grant under it."""
+    await lock_source(session, benchmark_id, shared=True)
+    return await require_share_manager(session, principal, benchmark_id)
 
 
 async def require_approved_members(session: AsyncSession, benchmark_id: UUID) -> None:
@@ -95,7 +105,7 @@ async def grant_benchmark(
     can_edit: bool,
 ) -> None:
     """Resolve one active account, then upsert its grant without changing GE roles."""
-    benchmark = await require_share_manager(session, principal, benchmark_id)
+    benchmark = await require_grant_change(session, principal, benchmark_id)
     users = list(
         await session.scalars(
             sa.select(User)

@@ -58,39 +58,52 @@ report) is separate and unchanged.
 
 ## Model-group leaderboard refresh
 
-The optional Model groups leaderboard stores its own aggregate page on
-`leaderboard_model_settings`; it does not add groups or boards to Standard or Analyze.
-The page follows the owner events Standard already uses: `mark_family_boards` (each
-score-family change the native score triggers project), `mark_member_boards` and
-`mark_dataset_boards` mark the owner's setups through
-`leaderboard_model_refresh.mark_model_group_settings`. No trigger watches sources for
-this feature; its one trigger deletes a personal setup with its creator.
+Each saved model setup is stored on Standard's stored-page path (2026-11-02), one row per
+setup keyed by `settings_id`: a benchmark's in `analyze_model_stats`, a dataset's (public
+or personal) in `analyze_dataset_model_stats` (`analyze_stats.store_model_setup`). The row
+holds the setup's whole Model groups page with `page_orders`, `page_id` and the coverage
+columns Standard's rows carry, and the setup's Analyze board. The board keys each row by
+its model group (`group:<hex>`), so two groups of one model keep two rows. `BOARD_OWNERS`
+lists both tables, so marks, the permission pass and the owner workflow treat them as
+boards, and the stored page flag triggers keep their `scores_updating` and `scores_stale`
+current from the score queue and the board's mark. Deleting the setup, its benchmark or
+its dataset deletes the row, and the row's trigger deletes its parts. The setup's old
+`aggregate_page` and `aggregate_fingerprint` columns are gone.
 
-Marks follow Standard's lazy rule. A score change only marks. A removal, a definition
-save, a dirty REST read or a permission pass asks for the owner workflow, which prepares
-shared pages beside its boards, even when no Standard group exists.
+The owner events Standard uses mark every setup of the owner, personal ones too:
+`mark_family_boards` (each score-family change), `mark_member_boards` (a member or
+settings change, by definition) and `mark_dataset_boards` (a publish, by definition) call
+`leaderboard_model_refresh.mark_model_group_settings`; a Standard dataset group save marks
+no setup, since no setup reads Standard groups. A save marks its own setup by definition. A mark sets `dirty`, inserts a row holding only the board for a setup not
+built yet, and marks the board. The owner workflow (`rebuild_model_group_settings`)
+rebuilds each marked setup in its own commit and clears only the marks it read before
+the build. A benchmark setup is built as the benchmark's current owner, never the
+account that saved it. A public dataset setup is built from community evidence with no
+account, and a personal one as its creator. A setup with no active owner or creator, or
+whose saved tasks are unavailable, keeps no row. The score worker's start runs
+`backfill_model_setups` once, which marks each setup holding a group, never built
+(`computed_at` null, as the migration leaves every setup) and with no row; a setup whose
+build stored nothing is left for a change to mark.
 
-Only shared pages are prepared. A benchmark page is prepared as the benchmark's current
-owner, never the account that saved the setup, and a public page from community evidence
-with no account. A personal dataset setup keeps no page: each read scores live under
-request admission, and a mark only moves its `updated_at` so an open page refetches.
+A REST read serves the stored page when the reader may read everything it covers
+(`leaderboard_model_groups.reads_stored_setup`): on a benchmark by Standard's rule
+(`viewer_may_read_stored_page`), on a dataset every covered trial and every covered task
+(`viewer_sees_every_task`). Otherwise, or while a definition mark is on the board, it
+scores live. A read that finds no page asks for the rebuild when the setup was never built
+(marking it, as Standard's read does) or is already marked; one whose build stored nothing
+(no active owner, or a saved task its owner cannot see) reads live and unmarked until a
+change marks it. Previews do neither. A reader who cannot see one of the saved tasks gets
+409 before the stored page is consulted.
 
-REST checks a saved page against the reader's own current eligible evidence and visible
-task families before reusing it. PostgreSQL hashes the ordered evidence into one
-64-character SHA-256 digest; Python combines it with the task families and definitions.
-A reader with a different digest scores live, as Standard does for a viewer whose scope
-differs, so a share, privacy or membership change is right on the next read whether or
-not anything marked the page. A reader in the page's own scope (the benchmark owner, or
-anyone on a public page) who finds it stale marks it for rebuild, which covers a change
-no event marked. Reading a dirty shared setup serves the live result and requests the rebuild;
-previews do not.
-
-Zero exposes only the setup id, dirty flag and update/computation times
-to an authorized viewer, so a mounted Model groups view can invalidate its REST page.
-A mark reaches an open tab that way. A share or privacy change marks nothing, so that tab
-updates on its next fetch.
-The metadata contains no model definitions or trial evidence. Without a connected
-replica, one shared reconcile timer refreshes all waiting owners' displayed pages.
+Zero serves the page through `leaderboards.modelPage` (benchmark) or
+`leaderboards.datasetModelPage` (dataset) under Standard's page allow list. The
+permission endpoint grants a `{settingsId, owner}` page by the REST read's rule
+(`allowed_setup_page_ids`). It serves a benchmark setup's board to the benchmark owner
+alone, as Standard's, and a dataset setup's board, when public, to every reader who may
+read all its trials and see all its tasks (`reads_stored_setup`), or to its creator when
+personal. The `modelGroupSettings` metadata query and its shared 30-second reconcile timer
+are gone; while Zero does not show the page, the REST page refetches
+every 30 seconds, as Standard's does.
 
 ## When a board is marked and when it is calculated
 
@@ -245,20 +258,20 @@ with the same refresh (2026-10-27); `task_ids` are the tasks it names or compare
 attempt in a page's evidence, ranked row or unranked, carries its stored completion time,
 counted or not (2026-11-01). The score worker's start-up pass (`project_queued`, after
 `backfill_stored_pages`) runs `analyze_stats.mark_untimed_pages`: it marks every board whose
-stored page holds an attempt with no time while its run's root has stored usage, and dirties
-each such model-group page, so the next read rebuilds it. A migration would let the older
-release take those marks between Migrate and Deploy; a rebuilt page no longer matches, so each
-is marked once. The same pass then runs `mark_roundless_pages` (2026-11-02), through the same
-marking helper (`_mark_pages`): it marks every board, and dirties each model-group page, whose
-stored page holds a row with attempts, no complete round and usage counting no attempt, as pages
-were stored before such a row summed each covered task's mean. It then runs
-`mark_pages_missing_row_fields` through `_mark_pages` too: a board or model-group page whose
+stored page holds an attempt with no time while its run's root has stored usage, so the next
+read rebuilds it. A migration would let the older release take those marks between Migrate
+and Deploy; a rebuilt page no longer matches, so each is marked once. The same pass then runs
+`mark_roundless_pages` (2026-11-02): it marks every board whose stored page holds a row with
+attempts, no complete round and usage counting no attempt, as pages were stored before such a
+row summed each covered task's mean. It then runs `mark_pages_missing_row_fields`: a page whose
 stored rows lack a field `analyze_stats.PAGE_ROW_FIELDS` names (now `unfinished`, 2026-11-02,
-written with the change that counts every attempt in pass@k) is marked or dirtied once; the next
-field is one more entry in that tuple. Before the pages, `project_queued` also runs
-`score_projection.queue_unstarted_receipts`, queueing once each family whose stored usage
-still lists a receipt from an execution that never started its agent. Since
-2026-10-28 the row also stores what Zero and the REST reader need without a computation:
+written with the change that counts every attempt in pass@k) is marked once; the next field is
+one more entry in that tuple. All three run through one marking helper (`_mark_pages`), which
+reads every stored page: Standard boards (`analyze_group_stats`) and each model setup's stored
+row (every `SETUP_KINDS` table), whose setup it also dirties for its owner's rebuild. Before the
+pages, `project_queued` also runs `score_projection.queue_unstarted_receipts`, queueing once each
+family whose stored usage still lists a receipt from an execution that never started its agent.
+Since 2026-10-28 the row also stores what Zero and the REST reader need without a computation:
 `page_orders` (the row order of every sortable column, both directions, built by
 `leaderboard_sort.sort_rows`), `named_run_group_ids` (the owner's runs the page names in
 any partition: counted, unresolved or selected; for an all-runs group, every run the owner
@@ -721,9 +734,13 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
 - **A failed attempt changes only the failure figures.** The leaderboard samples graded
   attempts, so the board adds each counted configuration's errored attempts (the failed
   or void ones of the run scores' `ungraded` set; a failed job's scored sibling is no
-  error and adds nothing) in the runs and on the task versions its samples come from; a
-  version the group's range or members leave out adds none, and nor does an admitted
-  version no configuration has a graded attempt on. Only a failed attempt takes a failure
+  error and adds nothing) in the runs and on the task versions the board's samples come
+  from; a version the group's range or members leave out adds none, and nor does an
+  admitted version no configuration has a graded attempt on. On a model setup's board each
+  model group's range is its own saved window, so a group's error on a version its window
+  admits counts once any group sampled that version, though none of its own samples did
+  (2026-11-02). The version is the one the attempt ran (`Task.version` of its task), since
+  a dataset names every version by the task it pins. Only a failed attempt takes a failure
   class from its job's reason, so a scored attempt in a job with a reason stays plain
   scored. An agent failure, including a failed
   attempt with no job reason, counts in the outcome breakdown (class `agent`) and the

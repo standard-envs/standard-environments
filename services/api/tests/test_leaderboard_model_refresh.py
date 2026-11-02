@@ -22,8 +22,15 @@ from ge_api.services import (
     leaderboard_model_groups,
     leaderboard_model_refresh,
 )
+from ge_api.services.analyze_parts import DEFINITION, marks_of
 from ge_api.services.analyze_rebuild import REBUILD_KEY
-from ge_api.testing import drain_score_queue, worker_sessions
+from ge_api.testing import (
+    build_setup,
+    drain_score_queue,
+    setup_page,
+    stored_setup,
+    worker_sessions,
+)
 from ge_core.ports.identity import Principal, Role
 
 
@@ -74,12 +81,15 @@ async def test_model_settings_participate_without_any_standard_board(session, us
     )
     await analyze_rebuild.rebuild_all_marked(worker_sessions(session))
     assert not (await _current(session, settings)).dirty
-    assert settings.aggregate_page["items"][0]["model_group_name"] == "Model A"
-    assert settings.aggregate_page["items"][0]["completed_rounds"] == 0
+    assert (await setup_page(session, settings))["items"][0][
+        "model_group_name"
+    ] == "Model A"
+    assert (await setup_page(session, settings))["items"][0]["completed_rounds"] == 0
 
 
 async def test_model_definition_edit_replaces_only_its_prepared_page(session, users):
-    """A definition edit drops old output and the owner worker prepares the edit."""
+    """A definition edit marks the old page so reads go live, and the owner's worker
+    stores the edit."""
     benchmark, tasks, _ = await _scored(session)
     await drain_score_queue(session)
     settings, context = await _settings(session, benchmark, tasks)
@@ -95,9 +105,11 @@ async def test_model_definition_edit_replaces_only_its_prepared_page(session, us
             version=current.version, task_ids=current.task_ids, groups=[renamed]
         ),
     )
-    assert settings.dirty and settings.aggregate_page is None
+    assert settings.dirty
+    row = await stored_setup(session, settings)
+    assert (await marks_of(session, [row.board_id]))[row.board_id][1] == DEFINITION
     await analyze_rebuild.rebuild_all_marked(worker_sessions(session))
-    assert (await _current(session, settings)).aggregate_page["items"][0][
+    assert (await setup_page(session, settings))["items"][0][
         "model_group_name"
     ] == "Renamed model"
 
@@ -120,14 +132,13 @@ async def test_failed_model_refresh_keeps_mark_without_workflow_spin(
     assert (await _current(session, settings)).dirty
 
 
-async def test_replica_model_metadata_follows_benchmark_grant_revocation(
-    session, users
-):
-    """Metadata access follows the same live benchmark policy as the model page."""
-    from ge_api.services.sync_reads import SyncResource, readable_resources
+async def test_replica_model_page_follows_benchmark_grant_revocation(session, users):
+    """The page grant follows the same live benchmark policy as the model page read."""
+    from ge_api.services.sync_reads import ModelPageSelection, readable_pages
 
     benchmark, tasks = await _benchmark(session, 1)
     settings, _ = await _settings(session, benchmark, tasks)
+    await build_setup(session, settings)
     share = CustomBenchmarkShare(
         benchmark_id=benchmark.benchmark_id,
         user_id=STRANGER,
@@ -137,19 +148,23 @@ async def test_replica_model_metadata_follows_benchmark_grant_revocation(
     session.add(share)
     await session.flush()
     principal = Principal(user_id=STRANGER, role=Role.CONTRIBUTOR)
-    resource = SyncResource(kind="model_group_settings", id=settings.id)
-    assert await readable_resources(session, principal, [resource]) == [resource]
+    selection = ModelPageSelection(settings_id=settings.id, owner="benchmark")
+    stored = await stored_setup(session, settings)
+    page = [{**selection.key(), "page_id": str(stored.page_id)}]
+    assert await readable_pages(session, principal, [selection]) == page
     await session.delete(share)
     await session.flush()
-    assert await readable_resources(session, principal, [resource]) == []
+    assert await readable_pages(session, principal, [selection]) == []
 
 
-async def test_replica_model_metadata_is_scoped_to_dataset_audience(session, users):
-    """Public setup metadata is shared, while a custom dataset setup stays personal."""
+async def test_replica_model_page_is_scoped_to_dataset_audience(session, users):
+    """A public setup's page is shared, while a personal dataset setup's stays its
+    creator's."""
     from test_analyze_board_public import _dataset
+    from test_model_group_sync_budget import _selection, _stored
 
     from ge_api.db.tables import LeaderboardModelSettings
-    from ge_api.services.sync_reads import SyncResource, readable_resources
+    from ge_api.services.sync_reads import readable_pages
 
     dataset, _, _ = await _dataset(session, tasks=1)
     settings = [
@@ -164,15 +179,15 @@ async def test_replica_model_metadata_is_scoped_to_dataset_audience(session, use
     ]
     session.add_all(settings)
     await session.flush()
-    resources = [
-        SyncResource(kind="model_group_settings", id=row.id) for row in settings
+    pages = [
+        {**_selection(row).key(), "page_id": str((await _stored(session, row)).page_id)}
+        for row in settings
     ]
+    selections = [_selection(row) for row in settings]
     owner = Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
     stranger = Principal(user_id=STRANGER, role=Role.CONTRIBUTOR)
-    assert set(
-        row.id for row in await readable_resources(session, owner, resources)
-    ) == {row.id for row in settings}
-    assert await readable_resources(session, stranger, resources) == [resources[0]]
+    assert await readable_pages(session, owner, selections) == pages
+    assert await readable_pages(session, stranger, selections) == pages[:1]
 
 
 @pytest.mark.parametrize(
@@ -276,12 +291,10 @@ async def test_task_policy_commit_invalidates_model_metadata_and_live_scope(
         )
     await _current(session, settings)
     assert settings.updated_at > previous_updated
-    assert settings.dirty == (audience != "custom")
-    assert requested == (
-        []
-        if audience == "custom"
-        else [("benchmark" if audience == "benchmark" else "dataset", owner_id)]
-    )
+    assert settings.dirty
+    assert requested == [
+        ("benchmark" if audience == "benchmark" else "dataset", owner_id)
+    ]
     fresh = await client.get(url, params=params, headers=as_user(OWNER))
     if selection == "selected":
         assert fresh.status_code == 409, fresh.text
@@ -294,9 +307,7 @@ async def test_task_policy_commit_invalidates_model_metadata_and_live_scope(
     await analyze_rebuild.rebuild_all_marked(worker_sessions(session))
     await _current(session, settings)
     assert not settings.dirty
-    assert (settings.aggregate_page is None) == (
-        selection == "selected" or audience == "custom"
-    )
+    assert ((await setup_page(session, settings)) is None) == (selection == "selected")
 
 
 async def test_regrade_marks_model_page_and_refreshes_prepared_result(session, users):
@@ -305,7 +316,7 @@ async def test_regrade_marks_model_page_and_refreshes_prepared_result(session, u
     await drain_score_queue(session)
     settings, _ = await _settings(session, benchmark, tasks)
     await drain_score_queue(session)
-    original = (await _current(session, settings)).aggregate_page
+    original = await setup_page(session, settings)
     assert original["items"][0]["mean_score"] == pytest.approx(0.6)
     trial_id = await session.scalar(
         sa.select(Trial.trial_id).where(
@@ -323,7 +334,9 @@ async def test_regrade_marks_model_page_and_refreshes_prepared_result(session, u
     )
     await analyze_rebuild.rebuild_all_marked(worker_sessions(session))
     assert not (await _current(session, settings)).dirty
-    assert settings.aggregate_page["items"][0]["mean_score"] == pytest.approx(0.3)
+    assert (await setup_page(session, settings))["items"][0][
+        "mean_score"
+    ] == pytest.approx(0.3)
 
 
 async def test_repeated_marks_leave_one_discoverable_owner(session, users):
@@ -343,8 +356,9 @@ async def test_repeated_marks_leave_one_discoverable_owner(session, users):
     }
 
 
-async def test_personal_setup_moves_its_stamp_and_asks_for_no_work(session, users):
-    """A mark tells an open personal page to refetch and leaves nothing to prepare."""
+async def test_personal_setup_is_marked_for_its_owners_rebuild(session, users):
+    """A personal setup is marked and rebuilt as a shared one is; with no group saved
+    it keeps no stored row."""
     from test_analyze_board_public import _dataset
 
     from ge_api.db.tables import LeaderboardModelSettings
@@ -361,12 +375,17 @@ async def test_personal_setup_moves_its_stamp_and_asks_for_no_work(session, user
     await session.flush()
     await session.refresh(settings)
     stamp = settings.updated_at
-    assert not await leaderboard_model_refresh.mark_model_group_settings(
+    assert await leaderboard_model_refresh.mark_model_group_settings(
         session, "dataset", dataset
     )
-    assert not (await _current(session, settings)).dirty
+    assert (await _current(session, settings)).dirty
     assert settings.updated_at > stamp
-    assert not await leaderboard_model_refresh.marked_model_group_owners(session)
+    assert await leaderboard_model_refresh.marked_model_group_owners(session) == {
+        ("dataset", dataset)
+    }
+    await analyze_rebuild.rebuild_all_marked(worker_sessions(session))
+    assert not (await _current(session, settings)).dirty
+    assert await stored_setup(session, settings) is None
 
 
 async def test_member_change_marks_the_model_page_and_asks_for_its_rebuild(
@@ -386,7 +405,9 @@ async def test_member_change_marks_the_model_page_and_asks_for_its_rebuild(
     }
     await analyze_rebuild.rebuild_all_marked(worker_sessions(session))
     assert not (await _current(session, settings)).dirty
-    assert settings.aggregate_page["items"][0]["mean_score"] == pytest.approx(0.6)
+    assert (await setup_page(session, settings))["items"][0][
+        "mean_score"
+    ] == pytest.approx(0.6)
 
 
 async def test_dataset_event_marks_the_public_page_and_asks_for_its_rebuild(
@@ -412,7 +433,7 @@ async def test_dataset_event_marks_the_public_page_and_asks_for_its_rebuild(
     assert session.sync_session.info[REBUILD_KEY] == {("dataset", dataset)}
     await analyze_rebuild.rebuild_all_marked(worker_sessions(session))
     assert not (await _current(session, settings)).dirty
-    assert settings.aggregate_page is not None
+    assert (await setup_page(session, settings)) is not None
 
 
 async def test_trial_owner_only_reaches_readers_through_the_native_score_queue(
@@ -432,7 +453,9 @@ async def test_trial_owner_only_reaches_readers_through_the_native_score_queue(
     settings, _ = await _settings(session, benchmark, tasks)
     await drain_score_queue(session)
     await _current(session, settings)
-    assert settings.aggregate_page["items"][0]["mean_score"] == pytest.approx(0.6)
+    assert (await setup_page(session, settings))["items"][0][
+        "mean_score"
+    ] == pytest.approx(0.6)
     trial = await session.scalar(
         sa.select(Trial).where(
             Trial.task_id == tasks[0].task_id,
@@ -445,7 +468,9 @@ async def test_trial_owner_only_reaches_readers_through_the_native_score_queue(
     assert (await _current(session, settings)).dirty
     await analyze_rebuild.rebuild_all_marked(worker_sessions(session))
     assert not (await _current(session, settings)).dirty
-    assert settings.aggregate_page["items"][0]["mean_score"] == pytest.approx(0.6)
+    assert (await setup_page(session, settings))["items"][0][
+        "mean_score"
+    ] == pytest.approx(0.6)
     reader = leaderboard_model_groups.ModelGroupOwner(
         benchmark.benchmark_id,
         Principal(user_id=STRANGER, role=Role.CONTRIBUTOR),
@@ -481,7 +506,9 @@ async def test_benchmark_page_stays_prepared_after_its_saver_loses_access(
     await session.flush()
     await analyze_rebuild.rebuild_all_marked(worker_sessions(session))
     assert not (await _current(session, settings)).dirty
-    assert settings.aggregate_page["items"][0]["mean_score"] == pytest.approx(0.6)
+    assert (await setup_page(session, settings))["items"][0][
+        "mean_score"
+    ] == pytest.approx(0.6)
 
     async def forbidden(*_args, **_kwargs):
         """Require the owner's read to reuse the prepared page."""
@@ -490,46 +517,4 @@ async def test_benchmark_page_stays_prepared_after_its_saver_loses_access(
     monkeypatch.setattr(leaderboard_model_groups, "score_samples", forbidden)
     current = await leaderboard_model_groups.model_group_context(session, context.owner)
     page = await leaderboard_model_groups.model_group_page(session, current)
-    assert page.computed_at == settings.computed_at
-
-
-async def test_stale_page_marks_itself_only_in_the_scope_it_is_built_in(session, users):
-    """A change no event named heals on the owner's read, never a narrower reader's."""
-    benchmark, tasks, _ = await _scored(session)
-    session.add(
-        CustomBenchmarkShare(
-            benchmark_id=benchmark.benchmark_id,
-            user_id=STRANGER,
-            granted_by=OWNER,
-            can_edit=False,
-        )
-    )
-    await session.flush()
-    await drain_score_queue(session)
-    settings, context = await _settings(session, benchmark, tasks)
-    await drain_score_queue(session)
-    await _current(session, settings)
-    good = settings.aggregate_fingerprint
-    settings.aggregate_fingerprint = "out-of-date"
-    await session.flush()
-    session.sync_session.info.pop(REBUILD_KEY, None)
-    reader = leaderboard_model_groups.ModelGroupOwner(
-        benchmark.benchmark_id,
-        Principal(user_id=STRANGER, role=Role.CONTRIBUTOR),
-        benchmark,
-        can_edit=False,
-    )
-    current = await leaderboard_model_groups.model_group_context(session, reader)
-    await leaderboard_model_groups.model_group_page(session, current)
-    await session.flush()
-    assert not settings.dirty and REBUILD_KEY not in session.sync_session.info
-    current = await leaderboard_model_groups.model_group_context(session, context.owner)
-    await leaderboard_model_groups.model_group_page(session, current)
-    await session.flush()
-    assert settings.dirty
-    assert session.sync_session.info[REBUILD_KEY] == {
-        ("benchmark", benchmark.benchmark_id)
-    }
-    await analyze_rebuild.rebuild_all_marked(worker_sessions(session))
-    assert not (await _current(session, settings)).dirty
-    assert settings.aggregate_fingerprint == good
+    assert page.computed_at == (await stored_setup(session, settings)).computed_at

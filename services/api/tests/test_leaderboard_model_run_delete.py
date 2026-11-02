@@ -27,8 +27,10 @@ from ge_api.db.tables import (
 )
 from ge_api.services import analyze_rebuild, owned_run_deletion, score_projection
 from ge_api.services import leaderboard_model_groups as groups
+from ge_api.services.analyze_parts import marks_of
 from ge_api.services.identity import DatabasePrincipalRepository
-from ge_api.services.sync_reads import SyncResource, readable_resources
+from ge_api.services.sync_reads import ModelPageSelection, readable_pages
+from ge_api.testing import stored_setup
 from ge_core.ports.identity import Principal, Role
 
 
@@ -103,7 +105,8 @@ async def _outcomes(session, jobs):
 async def test_owned_run_delete_reaches_the_next_personal_read(
     isolated_engine, monkeypatch, tmp_path, family_count
 ):
-    """Deletion projects its one family, leaves others alone and asks for no page."""
+    """Deletion projects its one family and leaves others alone; the creator's setup is
+    marked, and no read is served the page that covers the deleted trial."""
     factory = async_sessionmaker(
         isolated_engine, expire_on_commit=False, autoflush=False
     )
@@ -165,15 +168,13 @@ async def test_owned_run_delete_reaches_the_next_personal_read(
         assert await _outcomes(check, [*jobs[1:], *control_jobs]) == outcomes
         row = await check.get(LeaderboardModelSettings, context.row.id)
         assert row is not None
-        assert not row.dirty and row.aggregate_page is None
-        reader = await DatabasePrincipalRepository.read_principal(check, STRANGER)
-        assert reader is not None
-        assert (
-            await readable_resources(
-                check, reader, [SyncResource(kind="model_group_settings", id=row.id)]
-            )
-            == []
-        )
+        stored = await stored_setup(check, row)
+        assert row.dirty and await marks_of(check, [stored.board_id])
+        selection = ModelPageSelection(settings_id=row.id, owner="dataset")
+        for user in (STRANGER, OWNER):
+            reader = await DatabasePrincipalRepository.read_principal(check, user)
+            assert reader is not None
+            assert await readable_pages(check, reader, [selection]) == []
         current = await groups.model_group_context(check, context.owner)
         assert (await groups.model_group_page(check, current)).items[
             0

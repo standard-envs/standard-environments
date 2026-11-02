@@ -17,6 +17,7 @@ from ge_api.db.tables import (
     RepoImportTree,
     RepoSource,
 )
+from ge_api.services.benchmark_access import benchmark_grant, edit_grant_applies
 from ge_api.services.custom_benchmarks import (
     CustomBenchmarkConflict,
     CustomBenchmarkNotFound,
@@ -66,6 +67,8 @@ class WorkspaceBase:
     link: RepoBenchmark
     source: RepoSource
     imported: RepoImport
+    #: False for a share that cannot edit, which reads committed prompts and no drafts.
+    can_edit: bool = True
 
 
 async def load_base(
@@ -75,13 +78,19 @@ async def load_base(
     *,
     writable: bool = False,
     refresh: bool = False,
+    whole_repository: bool = False,
 ) -> WorkspaceBase:
-    """The caller's benchmark with its repository and imported commit; not found for
-    anyone else's, and refused until imported (or archived, when *writable*)."""
+    """The benchmark with its repository and import, for a caller who may read it, edit
+    it when *writable*, or own it for *whole_repository*; refused until imported."""
     # Detached picks retain no benchmark row; clean ORM identities are weakly held.
     # The request reloads liveness after GitHub, even with expire_on_commit=False.
     try:
-        benchmark = await load_owned(session, principal, benchmark_id)
+        # A share reaches the benchmark's prompts, never the rest of the repository.
+        # Picks count: they replace the manifest's and only the owner or an admin sets
+        # them. Existing grants get this with no new consent, by the principal's call,
+        # and the share dialog says so.
+        edit = None if whole_repository else writable
+        benchmark = await load_owned(session, principal, benchmark_id, edit=edit)
         if writable:
             require_live(benchmark)
     except CustomBenchmarkNotFound as exc:
@@ -99,7 +108,20 @@ async def load_base(
     source = await session.get_one(
         RepoSource, link.source_id, populate_existing=refresh
     )
-    return WorkspaceBase(benchmark, link, source, imported)
+    can_edit = (
+        writable
+        or principal.is_admin
+        or benchmark.owner_id == principal.user_id
+        or (
+            edit_grant_applies(principal, benchmark)
+            and bool(
+                await session.scalar(
+                    sa.select(benchmark_grant(principal, benchmark_id, edit=True))
+                )
+            )
+        )
+    )
+    return WorkspaceBase(benchmark, link, source, imported, can_edit)
 
 
 @dataclass(frozen=True, slots=True)
@@ -212,12 +234,18 @@ async def prepare_repo_read(
     benchmark_id: UUID,
     *,
     writable: bool = False,
+    whole_repository: bool = False,
 ) -> RepoReadInput:
     """Freeze authorized source inputs before the caller ends its read transaction."""
     return await _repo_read_input(
         session,
         await load_base(
-            session, principal, benchmark_id, writable=writable, refresh=True
+            session,
+            principal,
+            benchmark_id,
+            writable=writable,
+            refresh=True,
+            whole_repository=whole_repository,
         ),
         principal.user_id,
     )

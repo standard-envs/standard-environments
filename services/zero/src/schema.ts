@@ -47,10 +47,14 @@ const leaderboardPages = table('leaderboardPages').from('analyze_group_stats').c
   page: json().optional(), pageOrders: json().from('page_orders').optional(), scoresUpdating: boolean().from('scores_updating'),
   scoresStale: boolean().from('scores_stale'), computedAt: number().from('computed_at'),
 }).primaryKey('benchmarkId', 'groupId', 'partitionId');
-const modelGroupSettings = table('modelGroupSettings').from('leaderboard_model_settings').columns({
-  id: string(), dirty: boolean(), updatedAt: number().from('updated_at'),
-  computedAt: number().from('computed_at').optional(),
-}).primaryKey('id');
+/** A model setup's stored page columns, the same on its benchmark and dataset tables. */
+const modelPageColumns = {
+  settingsId: string().from('settings_id'), pageId: string().from('page_id').optional(), page: json().optional(),
+  pageOrders: json().from('page_orders').optional(), scoresUpdating: boolean().from('scores_updating'),
+  scoresStale: boolean().from('scores_stale'), computedAt: number().from('computed_at'),
+};
+const modelLeaderboardPages = table('modelLeaderboardPages').from('analyze_model_stats').columns(modelPageColumns).primaryKey('settingsId');
+const datasetModelLeaderboardPages = table('datasetModelLeaderboardPages').from('analyze_dataset_model_stats').columns(modelPageColumns).primaryKey('settingsId');
 const analysisFiles = table('analysisFiles').from('analysis_files').columns({
   analysisId: string().from('analysis_id'), path: string(), digest: string(),
   sizeBytes: number().from('size_bytes'), narrative: boolean(),
@@ -86,10 +90,10 @@ const trialDisplayRelations = relationships(trialDisplay, ({many}) => ({
   currentScrubOwner: many({sourceField: ['scrubOwnerId', 'scrubGeneration'], destField: ['userId', 'displayScrubGeneration'], destSchema: scrubOwners}),
 }));
 
-export const schema = createSchema({enableLegacyQueries: false, enableLegacyMutators: false, tables: [scrubOwners, tasks, taskDisplay, trials, trialDisplay, jobs, runGroups, runGroupReviewEvents, leaderboardPages, modelGroupSettings, analysisFiles, analyzeBoardParts, campaigns, campaignTasks, improvementIssues],
+export const schema = createSchema({enableLegacyQueries: false, enableLegacyMutators: false, tables: [scrubOwners, tasks, taskDisplay, trials, trialDisplay, jobs, runGroups, runGroupReviewEvents, leaderboardPages, modelLeaderboardPages, datasetModelLeaderboardPages, analysisFiles, analyzeBoardParts, campaigns, campaignTasks, improvementIssues],
   relationships: [trialDisplayRelations]});
 export type Schema = typeof schema;
-export type SyncContext = {userId: string; allowedTasks?: string[]; allowedTrials?: string[]; allowedJobs?: string[]; allowedGroups?: string[]; allowedIssues?: string[]; allowedLeaderboardPages?: string[]; allowedModelGroupSettings?: string[]; allowedAnalyses?: string[]; evidenceAnalyses?: string[]; allowedBoards?: string[]; allowedCampaigns?: string[]};
+export type SyncContext = {userId: string; allowedTasks?: string[]; allowedTrials?: string[]; allowedJobs?: string[]; allowedGroups?: string[]; allowedIssues?: string[]; allowedLeaderboardPages?: string[]; allowedAnalyses?: string[]; evidenceAnalyses?: string[]; allowedBoards?: string[]; allowedCampaigns?: string[]};
 export const zql = createBuilder(schema);
 
 declare module '@rocicorp/zero' {

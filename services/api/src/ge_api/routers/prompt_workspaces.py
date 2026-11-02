@@ -270,8 +270,8 @@ async def post_overlays(
     services: CoreServices,
     _slot: UploadSlot,
 ) -> PromptOverlaysRead:
-    """Whole skill folders for both arms of a comparison, each overlay the benchmark
-    owner's; the edited arm is the committed overlay when no skill file is edited."""
+    """Whole skill folders for both arms of a comparison, each overlay the caller's;
+    the edited arm is the committed overlay when no skill file is edited."""
     try:
         overlays = await build_overlays(
             session,
@@ -351,7 +351,7 @@ async def put_picks(
     """Skill folders and files of the imported commit; each must exist there."""
     try:
         prepared = await prepare_repo_read(
-            session, principal, benchmark_id, writable=True
+            session, principal, benchmark_id, writable=True, whole_repository=True
         )
         await session.commit()
         fetched = await fetch_repo_read(prepared, github)

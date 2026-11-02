@@ -16180,6 +16180,31 @@
         "title": "ModelIdentity",
         "type": "object"
       },
+      "ModelPageSelection": {
+        "additionalProperties": false,
+        "description": "A model setup's stored page a viewer asks to read, with the owner kind whose\ntable stores it.",
+        "properties": {
+          "owner": {
+            "enum": [
+              "benchmark",
+              "dataset"
+            ],
+            "title": "Owner",
+            "type": "string"
+          },
+          "settingsId": {
+            "format": "uuid",
+            "title": "Settingsid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "settingsId",
+          "owner"
+        ],
+        "title": "ModelPageSelection",
+        "type": "object"
+      },
       "ModelSetMemberRead": {
         "properties": {
           "member_id": {
@@ -25727,6 +25752,43 @@
         "title": "SharingRequest",
         "type": "object"
       },
+      "SiteCountsOut": {
+        "description": "The landing's three counts; `harnesses` is null until an API start counts it.",
+        "properties": {
+          "benchmarks": {
+            "title": "Benchmarks",
+            "type": "integer"
+          },
+          "harnesses": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Harnesses"
+          },
+          "tasks": {
+            "title": "Tasks",
+            "type": "integer"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "benchmarks",
+          "tasks",
+          "harnesses",
+          "updated_at"
+        ],
+        "title": "SiteCountsOut",
+        "type": "object"
+      },
       "SkillConfigurationRead": {
         "description": "Operator enablement and converter choices without private configuration.",
         "properties": {
@@ -26999,7 +27061,14 @@
         "properties": {
           "pages": {
             "items": {
-              "$ref": "#/components/schemas/PageSelection"
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/PageSelection"
+                },
+                {
+                  "$ref": "#/components/schemas/ModelPageSelection"
+                }
+              ]
             },
             "maxItems": 8,
             "title": "Pages",
@@ -27035,8 +27104,7 @@
               "analysis_evidence",
               "analyze_board",
               "campaign",
-              "improvement_issue",
-              "model_group_settings"
+              "improvement_issue"
             ],
             "title": "Kind",
             "type": "string"
@@ -34481,6 +34549,28 @@
         ]
       }
     },
+    "/blog/site-counts": {
+      "get": {
+        "description": "One row read; the database recounts at commit whenever the catalog changes.",
+        "operationId": "getSiteCounts",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SiteCountsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Site Counts",
+        "tags": [
+          "blog"
+        ]
+      }
+    },
     "/bundles": {
       "post": {
         "description": "Store a bundle file by file and index it under Harbor's per-file digest; a file\nthat looks like a credential refuses it unless an `allow` glob names its path.",
@@ -36842,7 +36932,7 @@
     },
     "/custom-benchmarks/{benchmark_id}/prompts/overlays": {
       "post": {
-        "description": "Whole skill folders for both arms of a comparison, each overlay the benchmark\nowner's; the edited arm is the committed overlay when no skill file is edited.",
+        "description": "Whole skill folders for both arms of a comparison, each overlay the caller's;\nthe edited arm is the committed overlay when no skill file is edited.",
         "operationId": "postOverlays",
         "parameters": [
           {
@@ -45227,52 +45317,6 @@
         ]
       }
     },
-    "/run-groups/{group_id}/human-review": {
-      "get": {
-        "description": "Read task capability/readiness in one group-scoped request.",
-        "operationId": "groupHumanReviews",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "group_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Group Id",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Grouphumanreviews",
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Group Human Reviews",
-        "tags": [
-          "human-review"
-        ]
-      }
-    },
     "/run-groups/{group_id}/human-review/{task_id}": {
       "get": {
         "description": "Read this caller's frozen task presentation without preparing artifacts.",
@@ -46683,6 +46727,50 @@
         "summary": "Run Trial Summaries",
         "tags": [
           "runs"
+        ]
+      }
+    },
+    "/runs/{job_id}/human-review": {
+      "get": {
+        "description": "Read the review of the task a run ran; its `group_id` names the routes\nthe reader uses next.",
+        "operationId": "runHumanReview",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HumanReviewRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Run Human Review",
+        "tags": [
+          "human-review"
         ]
       }
     },

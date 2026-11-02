@@ -22,6 +22,18 @@
       ]
     },
     {
+      "table": "analyze_dataset_model_stats",
+      "columns": [
+        "computed_at",
+        "page",
+        "page_id",
+        "page_orders",
+        "scores_stale",
+        "scores_updating",
+        "settings_id"
+      ]
+    },
+    {
       "table": "analyze_group_stats",
       "columns": [
         "benchmark_id",
@@ -35,6 +47,18 @@
         "partition_id",
         "scores_stale",
         "scores_updating"
+      ]
+    },
+    {
+      "table": "analyze_model_stats",
+      "columns": [
+        "computed_at",
+        "page",
+        "page_id",
+        "page_orders",
+        "scores_stale",
+        "scores_updating",
+        "settings_id"
       ]
     },
     {
@@ -102,15 +126,6 @@
         "status",
         "submitted_at",
         "task_id"
-      ]
-    },
-    {
-      "table": "leaderboard_model_settings",
-      "columns": [
-        "computed_at",
-        "dirty",
-        "id",
-        "updated_at"
       ]
     },
     {

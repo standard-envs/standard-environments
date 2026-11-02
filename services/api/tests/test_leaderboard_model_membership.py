@@ -11,8 +11,10 @@ from test_leaderboard_model_consistency import _save
 from ge_api.db.tables import CanonicalDatasetTask, Dataset
 from ge_api.services import analyze_rebuild
 from ge_api.services import leaderboard_model_groups as groups
+from ge_api.services.analyze_parts import DEFINITION, marks_of
 from ge_api.services.analyze_rebuild import REBUILD_KEY
-from ge_api.testing import drain_score_queue, worker_sessions
+from ge_api.services.analyze_stats import mark_dataset_boards
+from ge_api.testing import drain_score_queue, setup_page, stored_setup, worker_sessions
 from ge_core.ports.identity import Principal, Role
 
 
@@ -82,7 +84,8 @@ async def _change_membership(session, change, member, replacement):
 async def test_canonical_membership_reaches_each_audience_and_heals_the_public_page(
     session, users, change
 ):
-    """No event names this edit: reads see it, and the public page repairs itself."""
+    """Reads see the edit at once, and the publish that writes it marks each setup by
+    definition, so its page is rebuilt."""
     dataset, tasks = await _dataset(session, 3)
     member = await _member_values(session, dataset, 1)
     replacement = await _member_values(session, dataset, 2)
@@ -100,8 +103,7 @@ async def test_canonical_membership_reaches_each_audience_and_heals_the_public_p
     public, personal = await _audiences(session, dataset, tasks)
     await drain_score_queue(session)
     await session.refresh(public.row)
-    assert not public.row.dirty and public.row.aggregate_page is not None
-    old_fingerprint = public.row.aggregate_fingerprint
+    assert not public.row.dirty and await setup_page(session, public.row) is not None
     versions = {
         context.row.id: (await groups.read_model_settings(session, context)).version
         for context in (public, personal)
@@ -118,16 +120,21 @@ async def test_canonical_membership_reaches_each_audience_and_heals_the_public_p
         assert metadata.task_ids == [tasks[0].task_id]
         assert not metadata.unavailable
     session.sync_session.info.pop(REBUILD_KEY, None)
-    latest = await groups.model_group_context(session, public.owner)
-    await groups.model_group_page(session, latest)
+    # The publish is the one writer of membership, and it marks right after.
+    await mark_dataset_boards(session, dataset)
     await session.flush()
-    assert public.row.dirty
+    boards = []
+    for context in (public, personal):
+        await session.refresh(context.row)
+        assert context.row.dirty
+        boards.append((await stored_setup(session, context.row)).board_id)
+    marks = await marks_of(session, boards)
+    assert sorted(marks) == sorted(boards)
+    assert {why for _, why in marks.values()} == {DEFINITION}
     assert session.sync_session.info[REBUILD_KEY] == {("dataset", dataset)}
     await analyze_rebuild.rebuild_all_marked(worker_sessions(session))
-    await session.refresh(public.row)
-    assert not public.row.dirty and public.row.aggregate_page is not None
-    latest = await groups.model_group_context(session, public.owner)
-    assert public.row.aggregate_fingerprint == await groups._fingerprint(
-        session, latest
-    )
-    assert public.row.aggregate_fingerprint != old_fingerprint
+    for context in (public, personal):
+        await session.refresh(context.row)
+        assert not context.row.dirty
+        assert await setup_page(session, context.row) is not None
+    assert not await marks_of(session, boards)

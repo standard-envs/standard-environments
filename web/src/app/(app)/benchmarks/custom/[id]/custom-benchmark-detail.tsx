@@ -442,6 +442,7 @@ function CustomBenchmarkDetailView({
                   selectView("runs");
                 }}
                 readOnly={!editable}
+                canPick={benchmark.data?.canShare === true}
               />
             </div>
           ) : null}

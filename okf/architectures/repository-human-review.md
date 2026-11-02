@@ -22,6 +22,7 @@ covers:
   - "services/api/migrations/versions/20261101_review_across_groups.py"
   - "services/worker/src/ge_worker/human_reviews.py"
   - "web/src/components/human-review*"
+  - "web/src/components/run-delete.tsx"
   - "web/src/data/human-reviews*"
   - "web/src/lib/use-human-review-events*"
 related:
@@ -75,7 +76,7 @@ A review covers every version of one task (versions share its org and name) and 
 review-declared run group that ran any of them on the same benchmark (outside a
 benchmark, the launching user's own groups). A group is
 one launch of one or more models, and models launched separately are compared across
-their groups, so any group's panel opens the same review. A group the benchmark's shares hide (`private_group`: private
+their groups, so any finished run of the task opens the same review (see Opening a review). A group the benchmark's shares hide (`private_group`: private
 credentials or a draft task revision) stays out of the shared comparison, which its
 collaborators read. It is compared only with the same owner's private groups on that
 benchmark. Groups compare only within the deployment that launched them
@@ -106,8 +107,8 @@ Collections are keyed by `scope_key` (`benchmark:<id>`, `benchmark:<id>:owner:<i
 for private groups, or `owner:<id>`, each ending `:deployment:<name>`), task
 (`task_org`, `task_name`) and `round_number`; a round's `task_id` is the version the
 newest launch ran, whose contract it renders under. Inventory reads every in-scope
-group's current slots for every version of the task in one query, with no cap. The group panel reads each task's newest round with
-`DISTINCT ON`. A slot is final
+group's current slots for every version of the task in one query, with no cap. A read
+takes the task's newest round, or the round named by `collection_id`. A slot is final
 once its job is terminal and no automatic retry decision is pending; running slots do
 not hold the review. `inventory_digest` hashes the final slots, their trials, each
 running slot's id and the newest launch's contract digest, so a launch that joins the
@@ -191,14 +192,15 @@ keeps its error and attempts, the same fields the trial rewards route returns.
 Benchmark owner, Edit recipient or operator is required to create a presentation or
 decision, through the same `benchmark_access` predicate launches use. A group with no
 benchmark is reviewed by its submitter alone. View is read-only. Archived benchmarks and benchmarks being deleted report read-only
-in group and task reads, including for owners and Edit recipients.
+in run and task reads, including for owners and Edit recipients.
 
 Every read intersects the entry group, task and every sample of the round through
 `trial_visible_to`, the same predicate as the trial lists. That is narrower than the
 download route's `trial_readable_to`, so losing access to one contributing trial
 closes the review for that reader. That predicate lets an operator read a purged run, so
 reviews also refuse any sample whose job is purged, and a purged run closes the review
-for everyone. The group panel marks only that task `unavailable`. Nothing prepares the
+for everyone: its reads refuse with `review evidence is unavailable`, which the run menu
+shows. Nothing prepares the
 task again until another run on it finishes. Review documents stay in the CAS after that, and after a group delete too, because the
 content-store sweep reclaims only purged runs and deleted analyses. An open reader is not
 pushed closed when access is revoked; its next request refuses.
@@ -213,6 +215,37 @@ other declared launches due, and the sweep prepares a new round from what remain
 Deleting a run group with its version or benchmark takes its rounds the same way.
 Unlinking a source leaves copied history intact.
 
+## Opening a review
+
+A review opens from **Review task outputs** in a run's ⋯ menu (`RunDeleteMenu`), which
+the benchmark's Runs list and the Runs page both mount. Any finished run with a task
+offers it, whoever launched it; a pending or running run does not.
+`GET /runs/{job_id}/human-review` finds the run's group through
+`group_job_membership`: its `run_group_jobs` row, or for a slot replacement (which has
+none) its `run_group_attempt_executions` row. It returns the task read, and
+its `group_id` names the routes the reader uses next. There is no group-level list.
+
+The menu opens the reader only for Edit on a `ready` round: it reuses the caller's
+presentation or creates one through open. Every other read result shows as a line beside
+the menu, never a dialog, on both pages:
+
+- `unsupported`: "No review covers this run: its launch captured no review settings or
+  ran repeat attempts." The read reports this only when the task has no round in the
+  run's scope and the run's launch captured no review contract or ran repeat attempts;
+  preparing or opening there refuses. The message names this run, not the task, since
+  another launch in the scope may still be preparing the task's first round. Rounds are
+  per task, so a run whose own launch captured none still opens a round other launches
+  prepared.
+- Any other state (collecting runs, waiting for artifacts, preparing, insufficient
+  outputs): its label and eligible count.
+- View on a `ready` round, even with a presentation saved under Edit: read-only, pointing
+  at the trial Outputs view.
+- A run in no group: the 404 `this run belongs to no run group`.
+
+A shown line follows its group's review events (`useHumanReviewEvents`) and refetches the
+run read on each, so it moves with the round; once an Edit reader's round is ready it says
+to choose the entry again rather than opening a dialog unasked.
+
 ## Reading documents
 
 Each final document is its own CAS object, named by digest columns on the sample row,
@@ -223,13 +256,13 @@ vault, decodes a whole JSON payload or holds a transaction across storage I/O. S
 
 ## Readiness
 
-Before a task has a round, group and task reads share the inventory: fewer than two
-finished successful runs while others still run report `collecting_runs`, and two
-finished successes (or every slot final) report `awaiting_preparation`.
-`intended_count` sums the in-scope groups' targets. The group read marks a task with no
-captured contract `unsupported` and the page leaves it out; a direct task read of one
-answers 409. A ready round counts its samples and a non-ready one counts eligible
-coverage entries.
+Before a task has a round, the task read (which the run read returns) takes its state
+from the inventory: fewer than two finished successful runs while others still run
+report `collecting_runs`, and two finished successes (or every slot final) report
+`awaiting_preparation`. `intended_count` sums the in-scope groups' targets. A launch the
+inventory refuses (no captured contract, or repeat attempts) reads `unsupported`, while
+preparing and opening it still answer 409. A ready round counts its samples and a
+non-ready one counts eligible coverage entries.
 
 Only the worker prepares, so the API process never reads a run's retained outputs for a
 review. Job finish triggers preparation after its execution transaction, and one
@@ -261,12 +294,13 @@ not committed when it looked. A preparation failure never changes a run's outcom
 
 `run_group_review_events` is one counter per group, published to Zero as only the group
 ID and revision. Recording a change to a round, creating a presentation and saving a
-decision bump it, in one statement, for every in-scope group that has the task; the
+decision bump it, in one statement, for every in-scope group that has the task, including
+one whose own launch captured no review, since its runs open the same round; the
 first bump creates each row. There are no
 triggers on core tables, so writes to tasks, trials and jobs do not depend on this
 feature. The `runGroups.reviewEvents` query uses the existing group grant, and the web
-invalidates one batched readiness query when the revision changes, with no per-item
-timer. A group with no row simply has no events.
+invalidates that group's review reads (an open reader, a run menu's shown line) when the
+revision changes, with no per-item timer. A group with no row simply has no events.
 
 ## Not established here
 

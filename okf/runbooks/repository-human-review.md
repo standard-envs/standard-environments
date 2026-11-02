@@ -84,8 +84,9 @@ resources must already be captured into the retained output. See the
    group on the benchmark that ran the task joins its review, except that a group
    with private credentials or a draft revision compares only with its owner's own
    such groups.
-3. Open **Runs → any of those groups → Review outputs** once two runs have usable
-   outputs. Runs still going do not hold the review.
+3. Once two runs have usable outputs, pick **Review task outputs** in the ⋯ menu of any
+   graded run of the task, on the benchmark's Runs list or the Runs page. Runs still
+   going do not hold the review.
 4. Inspect Original, Full revised output and Text redline for each candidate;
    save a choice and notes, then open its explanations and provenance.
 5. Edit the prompt, skill, brief, source content or run settings.
@@ -98,7 +99,7 @@ Each task has one review across its versions per benchmark and deployment (a loc
 worker's
 groups review apart from production's), built in rounds. A run that finishes after a
 round is ready with a new usable output starts the next round with every usable
-output, and the panel opens the newest round; earlier rounds keep their decisions. A
+output, and the run menu opens the newest round; earlier rounds keep their decisions. A
 failed or unusable late run only adds to the current round's coverage. Article and landing
 tasks stay separate. A round needs at least two eligible outputs; failed or missing
 outputs appear as coverage, without a quality zero. The same model from two groups is

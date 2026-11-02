@@ -34,7 +34,7 @@ sources:
   - "web/src/components/leaderboard-table.tsx"
   - "web/src/data/leaderboard-model-groups.ts"
   - "web/src/lib/leaderboard-grouping.ts"
-  - "web/src/lib/leaderboard-model-group-freshness.ts"
+  - "web/src/lib/zero-leaderboard-page.ts"
   - "services/api/src/ge_api/services/leaderboard_scoring.py"
   - "services/api/src/ge_api/services/leaderboard_usage.py"
   - "services/api/src/ge_api/services/leaderboard_sort.py"
@@ -259,7 +259,7 @@ The benchmark header's Share action grants View or Edit access by an existing, a
 
 My tasks keeps My benchmarks owner-scoped and adds Shared with me. The generated API documents `shared=true` as the recipient view and email matching as whitespace-trimmed and case-insensitive. List and detail task counts include only members the caller can read. Every benchmark response, including lists, forks and mutations, reports the caller’s benchmark edit and sharing capabilities. Archived or deleting benchmarks report no edit capability; sharing management remains owner/operator-only. Account-level write capability remains a separate requirement: a read-only lab account cannot use a benchmark Edit grant for task authoring, and benchmark edit capabilities remain false for that role. Sharing management for an owner remains separate. View includes current member task versions, ordinary evaluation groups, retries, scores, trial evidence and reports. Ordinary evaluations launched by editors appear in scores, leaderboards, comparison-group run choices and task-source choices alongside the owner's runs. Editors can save only benchmark-wide-readable leaderboard source groups; their private draft executions cannot become the shared source. Owners and operators retain their existing private-draft source settings, which may intentionally appear unavailable to recipients. Shared settings and comparison choices apply the same task/evidence visibility rules as member reads, including approval of generated tasks added after a grant. Edit also permits benchmark changes and saving a member task's next private version, preserving its owner. An editor save updates only live benchmarks the editor may edit; other benchmarks keep their pinned version. Archived or deleting benchmarks retain member read access but no longer supply task-edit permission. Members added later inherit the benchmark grant; removing a member removes that route to task access. Existing independent task grants and operator permissions remain effective.
 
-Sharing does not publish tasks, expose provider credentials, or permit cancellation or retry of another person's jobs. Owner-only groups, jobs, trials and reports remain restricted to their submitter on every lane. Groups that execute unpublished draft revisions do not inherit benchmark sharing. Both kinds stay out of the benchmark's shared human review and are compared only with their owner's own such groups ([repository human review](../architectures/repository-human-review.md)). Shared lineage preserves retries of the same pinned task version; a descendant that selects another task version requires independent read access to that version. Repository credentials, repository connections and Task QA sessions are not shared by a benchmark grant. Comparison reports remain private to their launcher and operators even when the recipient can read every source report. Generated tasks still require security approval before sharing. Evaluation reads recheck their pinned task origins, including tasks added after a grant.
+A View or Edit share opens the benchmark's Prompts tab: View reads the committed prompts, and Edit works the owner's drafts and runs them from overlays of its own; neither reaches repository files outside its prompts ([prompt workspaces](../architectures/prompt-workspaces.md)). Sharing does not publish tasks, expose provider credentials, or permit cancellation or retry of another person's jobs. Owner-only groups, jobs, trials and reports remain restricted to their submitter on every lane. Groups that execute unpublished draft revisions do not inherit benchmark sharing. Both kinds stay out of the benchmark's shared human review and are compared only with their owner's own such groups ([repository human review](../architectures/repository-human-review.md)). Shared lineage preserves retries of the same pinned task version; a descendant that selects another task version requires independent read access to that version. Repository credentials, repository connections and Task QA sessions are not shared by a benchmark grant. Comparison reports remain private to their launcher and operators even when the recipient can read every source report. Generated tasks still require security approval before sharing. Evaluation reads recheck their pinned task origins, including tasks added after a grant.
 
 Shared editors refresh both owned and shared benchmark lists after field or archive changes. Shared run-group mutation controls require target ownership or operator authority. Expanded shared rows load readable execution history and evidence, but request operator retry state only for the submitter or an operator. New-agent retries also require current task execution access, and Run again requires current live benchmark Edit access. Downgrades preserve owned cancellation, result recovery and retained-output regrade; readable results remain available. An owner without contributor write capability retains Share but cannot use Delete. Analyze keeps shared reports readable, but launch controls require authority over the selected run targets: a recipient may analyze their own runs, and operators retain their existing access. For mixed selections, the launch action names how many selected targets are eligible and runs only those; all selected reports remain available for reading.
 
@@ -948,9 +948,10 @@ First saves serialize on the database owner/audience lock; a request whose initi
 definition token became outdated after the winner committed returns 409.
 A revoked reader's next REST request returns 404. Reading a dirty saved page requests its
 owner rebuild, so a failed preparation recovers through the REST fallback. Each reader's
-scores use their own visibility rules: a prepared page is reused only when it holds that
-reader's exact evidence (`okf/architectures/analyze-board.md`), so a share or run-privacy
-change is right on the next read.
+scores use their own visibility rules: the setup's stored page is served only to a reader
+who may see every trial, run and task it covers, and anyone else is scored live
+(`okf/architectures/analyze-board.md`), so a share or run-privacy change is right on the
+next read.
 Preview and save requests reject unknown fields in the setup and each group, and group
 names must be unique within a setup, compared trimmed and case-insensitively. Duplicate
 group opens its draft on an unused name within the 200-character limit.
@@ -962,7 +963,9 @@ trial admission contract; this mode does not broaden Standard's admission rules.
 Shared setups and ordered groups survive deletion of their preparer. Only personal
 dataset setups follow their creator's lifetime; deleting a parent still removes its setup.
 Public preparation uses community evidence without an account; benchmark preparation
-always uses the benchmark's current owner, whoever saved the setup.
+always uses the benchmark's current owner, whoever saved the setup. Each setup's page and
+board are stored in `analyze_model_stats` and read through Zero like Standard's group pages
+(`okf/architectures/analyze-board.md`, "Model-group leaderboard refresh").
 Migration `f34c1d9e7a62` follows the repository-import migration `e41c7d2a9b03`, keeping one head.
 Model-group navigation, sorting and caches are separate from Standard and Analyze.
 An unavailable saved model-group task scope returns 409 while its benchmark still

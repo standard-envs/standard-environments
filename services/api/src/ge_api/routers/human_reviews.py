@@ -1,4 +1,5 @@
-"""Authenticated no-store human-review commands nested under existing run groups."""
+"""Authenticated no-store human-review commands nested under run groups, plus the
+entry a run's menu opens."""
 
 from __future__ import annotations
 
@@ -24,8 +25,8 @@ from ge_api.services.human_reviews import (
     HumanReviewReadOnly,
     export_human_review,
     open_human_review,
-    read_group_human_reviews,
     read_human_review,
+    read_run_human_review,
     review_object,
     save_human_review,
 )
@@ -33,6 +34,7 @@ from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
 
 router = APIRouter(prefix="/run-groups", tags=["human-review"])
+runs_router = APIRouter(prefix="/runs", tags=["human-review"])
 _READ_BYTES = 64 * 1024
 
 
@@ -109,17 +111,18 @@ async def _object_response(
     return response
 
 
-@router.get("/{group_id}/human-review")
-async def group_human_reviews(
-    group_id: UUID,
+@runs_router.get("/{job_id}/human-review", response_model=HumanReviewRead)
+async def run_human_review(
+    job_id: UUID,
     principal: CurrentUser,
     session: DbSession,
     response: Response,
-) -> dict[str, Any]:
-    """Read task capability/readiness in one group-scoped request."""
+) -> HumanReviewRead:
+    """Read the review of the task a run ran; its `group_id` names the routes
+    the reader uses next."""
     with _refusals():
-        result = await read_group_human_reviews(session, principal, group_id)
-    _private(response)
+        result = await read_run_human_review(session, principal, job_id)
+    _private(response, result)
     return result
 
 

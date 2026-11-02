@@ -25,11 +25,6 @@ async def test_inactive_benchmark_reports_read_only_review_capability(
     task = await client.get(path, headers=as_user(actor))
     assert task.status_code == 200, task.text
     assert task.json()["can_review"] is False
-    group = await client.get(
-        f"/run-groups/{group_id}/human-review", headers=as_user(actor)
-    )
-    assert group.status_code == 200, group.text
-    assert group.json()["can_review"] is False
     response = await client.post(path + "/open", headers=as_user(actor))
     assert response.status_code == 403, response.text
     saved = await client.put(

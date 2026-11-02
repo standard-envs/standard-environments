@@ -45,7 +45,7 @@ export function BenchmarkSharing({ benchmarkId, userId, onClose }: {
       onKeyDown={(event) => { trapTab(event, dialog.current); if (event.key === "Escape") onClose(); }}>
       <div ref={dialog} className="surface-card w-full max-w-lg space-y-4 p-5">
         <h2 id="benchmark-sharing-title" className="text-base font-medium">Share benchmark</h2>
-        <p className="text-sm text-muted">Share its tasks and evaluation results with an existing GE account. Edit also allows changes to the benchmark and tasks. Owner-only results stay private.</p>
+        <p className="text-sm text-muted">Share its tasks, prompts and evaluation results with an existing GE account. Edit also allows changes to the benchmark and tasks. Owner-only results stay private.</p>
         <form onSubmit={submit} className="flex flex-wrap items-end gap-2">
           <label className="grid grow gap-1 text-sm">Account email
             <input ref={input} className="input" type="email" required autoComplete="off" list={candidatesList} value={email} onChange={(event) => setEmail(event.target.value)} disabled={change.isPending} />

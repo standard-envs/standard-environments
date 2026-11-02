@@ -24,7 +24,8 @@ covers:
   - "services/api/migrations/versions/20261027_stored_leaderboard_page.py"
   - "services/worker/src/ge_worker/main.py"
   - "web/src/lib/zero-leaderboard-page*"
-  - "web/src/lib/leaderboard-model-group-freshness.ts"
+  - "web/src/components/leaderboard-model-groups.tsx"
+  - "services/api/src/ge_api/services/leaderboard_model_groups.py"
   - "web/src/lib/comparison-query-keys.ts"
   - "web/src/components/benchmark-analyze.tsx"
   - "web/src/components/leaderboard-group-bar.tsx"
@@ -46,19 +47,29 @@ stale_after: "2026-11-17T00:00:00Z"
 
 # Zero Display Sync Pilot
 
-Model-group leaderboards subscribe to `modelGroupSettings.get({settingsId})` for
-the separate setup's dirty flag and update/computation times. The publication exposes
-only these timestamps, the dirty flag and the opaque id from `leaderboard_model_settings`.
-The `model_group_settings` permission rule checks current benchmark access or the
-dataset setup's public/creator audience. The browser reads all settings and scores over
-REST after a metadata change; definitions and aggregate evidence are not replicated.
-Model settings authorization batches benchmark grants through the existing access
-predicate. One shared 30-second fallback timer covers all waiting owner prefixes,
-with duplicate subscribers sharing one registration per query client and prefix.
-A share or role change writes no metadata: the next query transformation rechecks access
-and removes the row from a reader who lost it, and the next REST read rejects them.
-An inactive identity returns 401; Zero enters `needs-auth`, restoring the shared REST
-fallback without a global settings invalidation.
+Model-group leaderboards read their setup's stored page as Standard's group pages are
+read (2026-11-02): `leaderboards.modelPage({settingsId})` over `modelLeaderboardPages`
+(`analyze_model_stats`) for a benchmark, `leaderboards.datasetModelPage({settingsId})`
+over `datasetModelLeaderboardPages` (`analyze_dataset_model_stats`) for a dataset, one
+query per table because a Zero query is typed by its table. Both filter on
+`allowedLeaderboardPages`. The handler adds each such query's page to the selections it
+posts to `/sync/authorize` as `{settingsId, owner}`, `owner` named by `PAGE_QUERIES`, and
+`readable_pages` grants it through `leaderboard_model_groups.allowed_setup_page_ids`, which
+applies the REST read's rule. The viewer must be able to read the setup's benchmark
+(`load_owned`, not being deleted), or the setup must be a published dataset's public setup
+or the viewer's own personal one. The viewer must also read everything the page covers
+(`reads_stored_setup`), and its board must carry no definition mark.
+The publication lists their `settings_id`, `page_id`, `page`, `page_orders`, the two
+flags and `computed_at`. The browser's
+`useZeroLeaderboardPage` takes either selection; Model groups overlays its page on the
+REST query (`pageReadResult`) exactly as the Standard group bar does. The
+`modelGroupSettings` table, its `model_group_settings` permission kind and the browser's
+shared 30-second fallback timer are gone; while Zero does not show the page, the REST page
+refetches every 30 seconds. Each later change of the shown page (a new Zero row, a REST
+answer, or a refused REST read, which is how a hidden saved task arrives once Zero drops
+the row) reads the saved setup again, as the Standard group bar re-reads its groups summary,
+so another editor's save reaches the management panel; the first is the page arriving and reads nothing. A share or role change writes nothing: the next query
+transformation rechecks access and removes the row from a reader who lost it.
 
 The optional Zero service synchronizes bounded task, trial, job and run-group metadata and prepared task documents. Cloud SQL remains authoritative. All writes and large playback chunk reads use the existing API. Catalog discovery still uses REST; the client submits up to 100 visible IDs for live metadata.
 
@@ -70,7 +81,7 @@ The API enables token minting only with `GE_API_ZERO_ENABLED=true` and its own a
 
 Sync tokens are reusable bearer credentials until their five-minute expiry; `jti` identifies a token but is not a replay ledger. `/sync/authorize` rechecks live identity and visibility on every call and caps requests at 100 resources, but has no per-subject rate limit. Repeated authorized requests can therefore consume API and database capacity within that lifetime.
 
-The Node query ingress and Web Request handler count incoming bytes and stop uploads above 256 KiB before authorization; chunked requests need not finish before rejection. Named queries return no relationships. The REPLICATION role is privileged infrastructure and can expose WAL beyond ordinary SELECT grants; the publication is a configured payload limit, not a credential isolation guarantee. Production enablement needs explicit acceptance of that boundary and the logical restart. The publication lists safe columns for tasks, trials, job submissions and run groups, plus prepared display rows and the stored leaderboard page columns of `analyze_group_stats`. Job configuration, launch requests, provider credentials, raw Harbor payloads and playback chunks are excluded. Task content requires projector version 1; trial metadata also requires scrub version 1. Source and job-specific scrub-context changes delete old rows before replacement. Account credential changes instead increment `users.display_scrub_generation` without scanning run history. Trial projections capture the actual job submitter in `scrub_owner_id` and its `scrub_generation`; the display query requires a matching current user generation, hiding stale metadata as that update replicates. Only `user_id` and `display_scrub_generation` are published from users, with no named user query. REST reads also reject stale generations and queue preparation for the requested trial. Legacy query and mutation schema features are disabled, legacy permissions grant no rows, and CRUD mutation handling is disabled.
+The Node query ingress and Web Request handler count incoming bytes and stop uploads above 256 KiB before authorization; chunked requests need not finish before rejection. Named queries return no relationships. The REPLICATION role is privileged infrastructure and can expose WAL beyond ordinary SELECT grants; the publication is a configured payload limit, not a credential isolation guarantee. Production enablement needs explicit acceptance of that boundary and the logical restart. The publication lists safe columns for tasks, trials, job submissions and run groups, plus prepared display rows and the stored leaderboard page columns of `analyze_group_stats`, `analyze_model_stats` and `analyze_dataset_model_stats`. Job configuration, launch requests, provider credentials, raw Harbor payloads and playback chunks are excluded. Task content requires projector version 1; trial metadata also requires scrub version 1. Source and job-specific scrub-context changes delete old rows before replacement. Account credential changes instead increment `users.display_scrub_generation` without scanning run history. Trial projections capture the actual job submitter in `scrub_owner_id` and its `scrub_generation`; the display query requires a matching current user generation, hiding stale metadata as that update replicates. Only `user_id` and `display_scrub_generation` are published from users, with no named user query. REST reads also reject stale generations and queue preparation for the requested trial. Legacy query and mutation schema features are disabled, legacy permissions grant no rows, and CRUD mutation handling is disabled.
 
 VM startup installs its retrying systemd service before secret access. Each start fetches a fresh ADC token, atomically installs a published environment secret, and pulls/starts Compose; an unpublished secret retries every 30 seconds without a reboot. SQLite sort spills and other child temporary files use the same protected operator directory on the replica disk through `SQLITE_TMPDIR` and `TMPDIR`, so the container root stays read-only. The service refuses to start until the dedicated SSD is mounted; fstab and a Docker service mount dependency also guard container restoration on every boot. First-boot Docker installation verifies a pinned repository-key digest before adding the package source. The Terraform variable defaults the pilot off; development configuration records the explicitly approved enablement and image digest. Enabling it creates an e2-standard-2 in us-east1-b, a 50 GiB SSD replica disk and a separate IAM service account. It also enables Cloud SQL logical decoding, which requires a reviewed restart window. The working monthly estimate is about $63 before variable traffic, logging and WAL/storage growth; region-specific pricing must be confirmed before provisioning. The enabled pilot adds email alerts for Cloud SQL disk utilization above 80% and WAL storage above 1 GiB for five minutes, using the live-verified `Wal` metric label. Slot retention and consumer backlog still require the runbook SQL checks; no automatic logical-slot lag alert is provided. The new VM accepts cache traffic only from the main VM and SSH only from IAP. The main VM tunnel must route only the Zero sync path, leaving inspector, statz and the query endpoint private.
 

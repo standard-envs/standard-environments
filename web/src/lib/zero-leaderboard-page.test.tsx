@@ -4,10 +4,15 @@ import groupPage from "@/data/__fixtures__/code-review-leaderboard-group-page.js
 import { pageKey } from "../../../services/zero/src/queries";
 import { groupChangedAt, pageForRead, useZeroLeaderboardPage, type ZeroPageInput } from "./zero-leaderboard-page";
 import { PAGE_BENCHMARK, pageReplica, pageRow } from "./zero-leaderboard-page.test-support";
+import { roundWire } from "@/data/custom-benchmark-rounds.test-support";
 
 const synced = vi.hoisted(() => ({ zero: undefined as unknown }));
 vi.mock("@/lib/identity", () => ({ useIdentity: () => ({ identity: { userId: "alice" } }) }));
-vi.mock("@/lib/zero-reads", () => ({ useZeroReadClient: () => synced.zero, zeroReadQueries: { leaderboards: { page: (args: unknown) => args } } }));
+vi.mock("@/lib/zero-reads", () => ({ useZeroReadClient: () => synced.zero, zeroReadQueries: { leaderboards: {
+  page: (args: unknown) => args,
+  modelPage: /** Name the benchmark model table the query reads. */ (args: object) => ({ ...args, table: "analyze_model_stats" }),
+  datasetModelPage: /** Name the dataset model table the query reads. */ (args: object) => ({ ...args, table: "analyze_dataset_model_stats" }),
+} } }));
 
 /** Show what the hook gives a page: its row ids, rows, the line it was calculated, and when REST may answer. */
 function Probe({ input }: { input: ZeroPageInput }) {
@@ -103,4 +108,32 @@ it("asks Zero for the key the Zero service compares, however the ids are cased",
 it("signals a group change by the stored row's update time, else by the REST answer's", () => {
   expect(groupChangedAt(1000, 5)).toBe(1000);
   expect(groupChangedAt(undefined, 5)).toBe(5);
+});
+
+const SETUP = "22222222-2222-4222-8222-222222222222";
+/** A model setup's stored row as its table replicates it: two groups, ranked, with a stored score order. */
+function modelRow(settingsId = SETUP) {
+  /** One ranked model-group row of the page, at this rank and mean score. */
+  const item = (rank: number, mean: number) => ({ configuration_id: `sha256:${rank}`, model_group_id: `33333333-3333-4333-8333-00000000000${rank}`,
+    model_group_name: `Model ${rank}`, configuration: roundWire().configuration, rank, mean_score: mean, completed_rounds: 1, covered_tasks: 1,
+    task_count: 1, next_round_covered_tasks: 0, pass_at_k: {}, evidence: [] });
+  return { settingsId, pageId: "00000000-0000-4000-8000-000000000009", scoresUpdating: false, scoresStale: false, computedAt: 3000,
+    page: { items: [item(1, 0.9), item(2, 0.4)], total: 2, limit: 50, offset: 0, revision: "sha256:tasks", revisions: [], incomplete: [], unresolved_group_ids: [] },
+    pageOrders: { "mean_score:asc": [1, 0] } };
+}
+
+it.each([["benchmark", "analyze_model_stats"], ["dataset", "analyze_dataset_model_stats"]] as const)(
+  "reads a %s model setup's stored page from its own table, cut for the viewer's sort", /** One query per owner kind, with the setup id lower-cased. */ (owner, table) => {
+    const replica = pageReplica(/** Answer with the setup's stored row. */ () => modelRow());
+    synced.zero = replica;
+    render(<Probe input={{ settingsId: SETUP.toUpperCase(), owner, sort: ["mean_score:asc"] }} />);
+    expect(replica.requests).toEqual([{ settingsId: SETUP, table }]);
+    expect(out().ids).toEqual([2, 1]);
+    expect(out().computed).toBe(new Date(3000).toISOString());
+  });
+
+it("never shows another setup's row for a model page", /** A row naming a different setup leaves the page to REST. */ () => {
+  synced.zero = pageReplica(/** Answer with a different setup's row. */ () => modelRow("44444444-4444-4444-8444-444444444444"));
+  render(<Probe input={{ settingsId: SETUP, owner: "benchmark" }} />);
+  expect(out().ids).toBeUndefined();
 });

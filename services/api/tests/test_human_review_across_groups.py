@@ -21,6 +21,7 @@ from ge_api.db.tables import (
     DraftRevision,
     JobSubmission,
     RunGroup,
+    RunGroupJob,
     RunGroupTask,
     RunGroupTaskRevision,
     TaskDraft,
@@ -32,7 +33,12 @@ from ge_api.db.tables.human_reviews import (
     HumanReviewPresentation,
     HumanReviewSample,
 )
-from ge_api.db.tables.run_groups import RunGroupReviewEvent
+from ge_api.db.tables.run_groups import (
+    RunGroupAttemptCurrentExecution,
+    RunGroupAttemptExecution,
+    RunGroupAttemptSlot,
+    RunGroupReviewEvent,
+)
 from ge_api.services import human_review_reads as reads
 from ge_api.services.human_review_access import _inventory
 from ge_api.services.human_review_bindings import executed_review_snapshot
@@ -48,6 +54,19 @@ async def _groups(client, session, monkeypatch, bundle_storage, api_app, *agents
     return benchmark, task, body, [group_id for group_id, _rows in launched]
 
 
+async def _run_reviews(client, session, group_ids):
+    """Open each group's graded run's review entry, as its runs' menu does."""
+    reads = []
+    for group_id in group_ids:
+        job_id = await session.scalar(
+            sa.select(RunGroupJob.job_id).where(RunGroupJob.group_id == group_id)
+        )
+        reply = await client.get(f"/runs/{job_id}/human-review", headers=as_user(OWNER))
+        assert reply.status_code == 200, reply.text
+        reads.append(reply.json())
+    return reads
+
+
 async def _revision(session, group_id):
     """Read the group's review event counter."""
     return await session.scalar(
@@ -60,7 +79,8 @@ async def _revision(session, group_id):
 async def test_runs_from_separate_launches_form_one_comparison(
     client, session, users, monkeypatch, bundle_storage, api_app
 ):
-    """Single-model launches on one task form one review, opened from any group."""
+    """Single-model launches on one task form one review, opened from any group's
+    graded run."""
     _, task, _, groups = await _groups(
         client, session, monkeypatch, bundle_storage, api_app, "nop", "oracle"
     )
@@ -81,14 +101,116 @@ async def test_runs_from_separate_launches_form_one_comparison(
     assert first["collection_id"] == second["collection_id"]
     assert first["presentation_id"] == second["presentation_id"]
     assert len(first["candidates"]) == 2
-    panel = await client.get(
-        f"/run-groups/{groups[1]}/human-review", headers=as_user(OWNER)
+    runs = await _run_reviews(client, session, groups)
+    assert [read["group_id"] for read in runs] == [str(group) for group in groups]
+    assert {read["collection_id"] for read in runs} == {first["collection_id"]}
+    assert {
+        (read["state"], read["eligible_count"], read["round_number"]) for read in runs
+    } == {("ready", 2, 1)}
+
+
+async def test_a_run_without_a_group_or_a_declared_review_says_so(
+    client, session, users, monkeypatch, bundle_storage, api_app
+):
+    """A run no group launched has no review entry, and a task whose launches declare
+    no review reads as unsupported rather than still collecting runs."""
+    _, task, _, groups = await _groups(
+        client, session, monkeypatch, bundle_storage, api_app, "nop"
     )
-    [row] = [item for item in panel.json()["tasks"] if item["supported"]]
-    assert (row["state"], row["eligible_count"], row["round_number"]) == (
-        "ready",
-        2,
-        1,
+    missing = await client.get(f"/runs/{uuid4()}/human-review", headers=as_user(OWNER))
+    assert missing.status_code == 404, missing.text
+    await session.execute(
+        sa.update(RunGroupTask)
+        .where(RunGroupTask.group_id == groups[0])
+        .values(review_snapshot=None)
+    )
+    await session.commit()
+
+    [read] = await _run_reviews(client, session, groups)
+
+    assert (read["task_id"], read["state"]) == (str(task.task_id), "unsupported")
+
+
+async def test_a_run_without_its_own_contract_hears_its_rounds_events(
+    client, session, users, monkeypatch, bundle_storage, api_app
+):
+    """A group whose launch captured no review still opens the task's round from its
+    run, so the round's writes bump that group's counter and its reader refreshes."""
+    _, task, _, groups = await _groups(
+        client, session, monkeypatch, bundle_storage, api_app, "nop", "oracle"
+    )
+    await prepare_as_worker(client, groups[0], task.task_id, OWNER)
+    await session.execute(
+        sa.update(RunGroupTask)
+        .where(RunGroupTask.group_id == groups[1])
+        .values(review_snapshot=None)
+    )
+    await session.commit()
+    before = await _revision(session, groups[1])
+    [read] = await _run_reviews(client, session, groups[1:])
+    assert read["state"] == "ready"
+
+    opened = await client.post(
+        f"/run-groups/{groups[0]}/human-review/{task.task_id}/open",
+        headers=as_user(OWNER),
+    )
+
+    assert opened.status_code == 200, opened.text
+    assert await _revision(session, groups[1]) == before + 1
+
+
+async def test_a_slot_replacement_run_opens_its_groups_review(
+    client, session, users, monkeypatch, bundle_storage, api_app
+):
+    """A replacement has no run_group_jobs row (run_group_retries writes only its
+    attempt execution), yet its run row opens the same review as the job it replaced."""
+    _, task, _, groups = await _groups(
+        client, session, monkeypatch, bundle_storage, api_app, "nop"
+    )
+    current, slot = (
+        await session.execute(
+            sa.select(RunGroupAttemptCurrentExecution, RunGroupAttemptSlot)
+            .join(
+                RunGroupAttemptSlot,
+                RunGroupAttemptSlot.slot_id == RunGroupAttemptCurrentExecution.slot_id,
+            )
+            .where(RunGroupAttemptSlot.group_id == groups[0])
+        )
+    ).one()
+    source = await session.get(JobSubmission, current.job_id)
+    replacement = JobSubmission(
+        job_id=uuid4(),
+        submitted_by=OWNER,
+        task_id=source.task_id,
+        status=source.status,
+        environment=source.environment,
+        harbor_job_config=source.harbor_job_config,
+    )
+    session.add(replacement)
+    await session.flush()
+    session.add(
+        RunGroupAttemptExecution(
+            slot_id=slot.slot_id,
+            group_id=slot.group_id,
+            task_id=slot.task_id,
+            attempt_number=1,
+            job_id=replacement.job_id,
+            predecessor_attempt_number=0,
+            predecessor_job_id=source.job_id,
+        )
+    )
+    await session.flush()
+    current.attempt_number, current.job_id = 1, replacement.job_id
+    await session.commit()
+
+    read = await client.get(
+        f"/runs/{replacement.job_id}/human-review", headers=as_user(OWNER)
+    )
+
+    assert read.status_code == 200, read.text
+    assert (read.json()["group_id"], read.json()["task_id"]) == (
+        str(groups[0]),
+        str(task.task_id),
     )
 
 
@@ -556,36 +678,6 @@ async def test_draft_runs_compare_only_with_their_own_revision(
     assert sampled == second_jobs
 
 
-async def test_the_group_panel_loads_only_each_tasks_newest_round(
-    client, session, users, monkeypatch, bundle_storage, api_app
-):
-    """The panel reads each task's newest round in SQL, not every round before it."""
-    _, task, body, groups = await _groups(
-        client, session, monkeypatch, bundle_storage, api_app, "nop", "oracle"
-    )
-    task_id = task.task_id
-    late, late_rows = await _launch(client, session, body, ["nop"], finish=False)
-    await prepare_as_worker(client, groups[0], task_id, OWNER)
-    await _finish(session, late_rows)
-    assert (await prepare_as_worker(client, late, task_id, OWNER))["round_number"] == 2
-    loaded = []
-
-    def count(target, _context):
-        """Record each round the read materializes."""
-        loaded.append(target.round_number)
-
-    sa.event.listen(HumanReviewCollection, "load", count)
-    try:
-        panel = await client.get(
-            f"/run-groups/{groups[0]}/human-review", headers=as_user(OWNER)
-        )
-    finally:
-        sa.event.remove(HumanReviewCollection, "load", count)
-
-    assert panel.status_code == 200, panel.text
-    assert loaded == [2]
-
-
 async def test_groups_from_two_deployments_compare_apart(
     client, session, users, monkeypatch, bundle_storage, api_app
 ):
@@ -753,18 +845,16 @@ async def test_every_version_of_a_task_compares_in_one_round(
         (candidate["task_id"], candidate["version"])
         for candidate in opened[0]["candidates"]
     ) == sorted([(str(first), 1), (str(second), 2)])
-    panel = await client.get(
-        f"/run-groups/{groups[1]}/human-review", headers=as_user(OWNER)
-    )
-    [row] = panel.json()["tasks"]
-    assert (row["state"], row["eligible_count"]) == ("ready", 2)
+    runs = await _run_reviews(client, session, groups)
+    assert {read["collection_id"] for read in runs} == {opened[0]["collection_id"]}
+    assert {(read["state"], read["eligible_count"]) for read in runs} == {("ready", 2)}
 
 
-async def test_one_group_running_two_versions_lists_one_review(
+async def test_one_group_running_two_versions_holds_one_review(
     client, session, users, monkeypatch, bundle_storage, api_app
 ):
-    """A group that launched both versions announces, counts and lists their one
-    review once, and renders it under the newer version."""
+    """A group that launched both versions announces and counts their one review,
+    renders it under the newer version, and opens it from either version's run."""
     first, second, body = await _version_pair(
         session, monkeypatch, bundle_storage, api_app
     )
@@ -780,11 +870,12 @@ async def test_one_group_running_two_versions_lists_one_review(
     assert prepared["eligible_count"] == 2
     collection = await session.scalar(sa.select(HumanReviewCollection))
     assert collection.task_id == second.task_id
-    panel = await client.get(
-        f"/run-groups/{group_id}/human-review", headers=as_user(OWNER)
-    )
-    assert panel.status_code == 200, panel.text
-    assert [row["intended_count"] for row in panel.json()["tasks"]] == [2]
+    for job_id in await session.scalars(
+        sa.select(RunGroupJob.job_id).where(RunGroupJob.group_id == group_id)
+    ):
+        read = await client.get(f"/runs/{job_id}/human-review", headers=as_user(OWNER))
+        assert read.status_code == 200, read.text
+        assert read.json()["collection_id"] == str(collection.collection_id)
 
 
 async def test_deleting_a_version_takes_the_rounds_holding_it(

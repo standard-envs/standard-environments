@@ -1,8 +1,9 @@
 """Shared safe benchmark display serialization for HTTP and derived reads."""
 
 from ge_api.schemas import CustomBenchmarkRead
+from ge_api.services.benchmark_access import edit_grant_applies
 from ge_api.services.custom_benchmarks import OwnedBenchmark
-from ge_core.ports.identity import Principal, Role
+from ge_core.ports.identity import Principal
 
 
 def benchmark_read(row: OwnedBenchmark, principal: Principal) -> CustomBenchmarkRead:
@@ -10,13 +11,13 @@ def benchmark_read(row: OwnedBenchmark, principal: Principal) -> CustomBenchmark
     benchmark = row.benchmark
     can_share = principal.is_admin or benchmark.owner_id == principal.user_id
     return CustomBenchmarkRead(
-        can_edit=(principal.is_admin or principal.role is Role.CONTRIBUTOR)
-        and (can_share or row.edit_granted)
-        and benchmark.archived_at is None
-        and benchmark.deletion_started_at is None,
+        can_edit=edit_grant_applies(principal, benchmark)
+        and (can_share or row.edit_granted),
         can_share=can_share,
-        # `load_owned` decides who opens Prompts, whoever owns the repository source.
-        has_prompts=row.kept_by_repository and can_share,
+        # This read took `benchmark_access`, the check every Prompts read makes. An
+        # unapproved generated member stays fenced by `shared_task`: Prompts serves
+        # repository files, not that task, and no kept benchmark held one on 2026-11-02.
+        has_prompts=row.kept_by_repository,
         benchmark_id=benchmark.benchmark_id,
         owner_id=benchmark.owner_id,
         name=benchmark.name,

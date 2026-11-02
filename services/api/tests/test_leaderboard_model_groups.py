@@ -26,9 +26,15 @@ from ge_api.leaderboard_model_schemas import LeaderboardModelSettingsWrite
 from ge_api.services.analyze_parts import marks_of
 from ge_api.services.analyze_rebuild import rebuild_all_marked
 from ge_api.services.analyze_stats import mark_roundless_pages, mark_untimed_pages
-from ge_api.services.leaderboard_model_groups import refresh_model_group_settings
 from ge_api.services.leaderboard_usage import aggregate_usage
-from ge_api.testing import as_user, drain_score_queue, worker_sessions
+from ge_api.testing import (
+    as_user,
+    build_setup,
+    drain_score_queue,
+    setup_page,
+    stored_setup,
+    worker_sessions,
+)
 
 
 def _url(benchmark):
@@ -248,8 +254,8 @@ async def test_retry_and_regrade_keep_one_root_sample(client, session, users, re
 async def test_prepared_page_reuses_scorer_and_checks_current_scope(
     client, session, users, monkeypatch
 ):
-    """Matching authorized evidence reuses prepared scoring with current permissions."""
-    import sqlalchemy as sa
+    """A reader who sees all a stored page covers reads it without scoring, under the
+    benchmark's current permissions."""
 
     from ge_api.services import leaderboard_model_groups
 
@@ -265,14 +271,11 @@ async def test_prepared_page_reuses_scorer_and_checks_current_scope(
             LeaderboardModelSettings.custom_benchmark_id == benchmark.benchmark_id
         )
     )
-    await refresh_model_group_settings(session, stored)
-    await session.flush()
-    assert (
-        stored.aggregate_page is not None and stored.aggregate_fingerprint is not None
-    )
+    await build_setup(session, stored)
+    assert await setup_page(session, stored) is not None
 
     async def forbidden(*args, **kwargs):
-        """Fail if a validated prepared page repeats the scoring query."""
+        """Fail if a stored page the reader may see repeats the scoring query."""
         raise AssertionError("prepared page should reuse scoring")
 
     monkeypatch.setattr(leaderboard_model_groups, "score_samples", forbidden)
@@ -450,92 +453,6 @@ async def test_in_progress_attempt_reports_its_stored_completion_time(
     assert row["usage"]["total_completion_seconds"] == 40
 
 
-async def test_a_model_page_stored_without_in_progress_times_is_marked_dirty(
-    client, session, users
-):
-    """The score worker's start dirties only a shared model page missing an in-progress
-    time, so its next read scores live and rebuilds it."""
-    benchmark, tasks = await _benchmark(session, 2)
-    run = await _launch(session, benchmark, tasks, tasks)
-    for task in tasks:
-        await _trial(session, run, task)
-    next_run = await _launch(session, benchmark, tasks[:1], tasks)
-    await _trial(session, next_run, tasks[0], finished_at=FINISHED + timedelta(days=1))
-    url = _url(benchmark)
-    settings = await _settings(client, url)
-    saved = await client.put(
-        f"{url}/settings", headers=as_user(OWNER), json=_body(settings, [_group()])
-    )
-    assert saved.status_code == 200, saved.text
-    stored = await session.scalar(
-        sa.select(LeaderboardModelSettings).where(
-            LeaderboardModelSettings.custom_benchmark_id == benchmark.benchmark_id
-        )
-    )
-    await refresh_model_group_settings(session, stored)
-    stored.dirty = False
-    await session.flush()
-    pending = [
-        e
-        for row in stored.aggregate_page["items"]
-        for e in row["evidence"]
-        if not e["included"]
-    ]
-    assert pending and all(e["completion_seconds"] is not None for e in pending)
-    await mark_untimed_pages(worker_sessions(session))
-    await session.refresh(stored)
-    assert stored.dirty is False
-    old = deepcopy(stored.aggregate_page)
-    for row in old["items"]:
-        for attempt in row["evidence"]:
-            if not attempt["included"]:
-                attempt["completion_seconds"] = None
-    stored.aggregate_page = old
-    await session.flush()
-    await mark_untimed_pages(worker_sessions(session))
-    await session.refresh(stored)
-    assert stored.dirty is True
-
-
-async def test_a_model_page_stored_without_unfinished_rows_is_rebuilt(
-    client, session, users
-):
-    """The score worker's start dirties a shared model page whose rows predate the
-    `unfinished` field, so its next read scores live and rebuilds it; a page that has
-    the field stays clean."""
-    from ge_api.services.analyze_stats import mark_pages_missing_row_fields
-
-    benchmark, tasks = await _benchmark(session, 2)
-    run = await _launch(session, benchmark, tasks, tasks)
-    await _trial(session, run, tasks[0])
-    url = _url(benchmark)
-    settings = await _settings(client, url)
-    saved = await client.put(
-        f"{url}/settings", headers=as_user(OWNER), json=_body(settings, [_group()])
-    )
-    assert saved.status_code == 200, saved.text
-    stored = await session.scalar(
-        sa.select(LeaderboardModelSettings).where(
-            LeaderboardModelSettings.custom_benchmark_id == benchmark.benchmark_id
-        )
-    )
-    await refresh_model_group_settings(session, stored)
-    stored.dirty = False
-    await session.flush()
-    assert stored.aggregate_page["items"][0]["unfinished"] is True
-    await mark_pages_missing_row_fields(worker_sessions(session))
-    await session.refresh(stored)
-    assert stored.dirty is False
-    old = deepcopy(stored.aggregate_page)
-    for row in old["items"] + old["incomplete"]:
-        del row["unfinished"]
-    stored.aggregate_page = old
-    await session.flush()
-    await mark_pages_missing_row_fields(worker_sessions(session))
-    await session.refresh(stored)
-    assert stored.dirty is True
-
-
 async def _page(client, benchmark, mode):
     """The benchmark's leaderboard page as Standard (`revision`), a saved run group
     (`group`) or a model setup preview (`model`) reads it."""
@@ -688,7 +605,7 @@ async def test_a_row_with_no_complete_round_counts_one_mean_per_task_family(
 
 async def _stored(client, session, benchmark, kind):
     """The row that stores the benchmark's page: its Standard board (`standard`) or its
-    saved model page (`model`), freshly built and unmarked."""
+    model setup's stored row (`model`), freshly built and unmarked."""
     if kind == "standard":
         await drain_score_queue(session)
         return await session.scalar(
@@ -704,15 +621,18 @@ async def _stored(client, session, benchmark, kind):
         f"{url}/settings", headers=as_user(OWNER), json=_body(settings, [_group()])
     )
     assert saved.status_code == 200, saved.text
-    stored = await session.scalar(
+    setup = await _setup_row(session, benchmark)
+    await build_setup(session, setup)
+    return await stored_setup(session, setup)
+
+
+async def _setup_row(session, benchmark):
+    """The benchmark's saved model setup."""
+    return await session.scalar(
         sa.select(LeaderboardModelSettings).where(
             LeaderboardModelSettings.custom_benchmark_id == benchmark.benchmark_id
         )
     )
-    await refresh_model_group_settings(session, stored)
-    stored.dirty = False
-    await session.flush()
-    return stored
 
 
 @pytest.mark.parametrize("kind", ["standard", "model"])
@@ -726,36 +646,121 @@ async def test_a_page_stored_before_covered_usage_is_rebuilt_with_it(
     await _trial(session, run, tasks[0], cost=0.1, tokens=(100, 20, 50), seconds=30)
     sessions = worker_sessions(session)
     stored = await _stored(client, session, benchmark, kind)
-    column = "page" if kind == "standard" else "aggregate_page"
+    setup = None if kind == "standard" else await _setup_row(session, benchmark)
 
     async def marked():
-        """Whether the pass left the page marked for a rebuild."""
-        if kind == "standard":
-            marks = await marks_of(session, [stored.board_id])
-            return stored.board_id in marks and marks[stored.board_id][1] == "data"
-        await session.refresh(stored)
-        return stored.dirty
+        """Whether the pass marked the page's board, and dirtied a model setup."""
+        marks = await marks_of(session, [stored.board_id])
+        board = stored.board_id in marks and marks[stored.board_id][1] == "data"
+        if setup is None:
+            return board
+        await session.refresh(setup)
+        return board and setup.dirty
 
-    [row] = getattr(stored, column)["incomplete"]
+    [row] = stored.page["incomplete"]
     assert row["completed_rounds"] == 0 and row["usage"]["scored_attempts"] == 1
     await mark_roundless_pages(sessions)
     assert not await marked()
-    old = deepcopy(getattr(stored, column))
+    old = deepcopy(stored.page)
     old["incomplete"][0]["usage"] = aggregate_usage([], 0).model_dump(mode="json")
-    setattr(stored, column, old)
+    stored.page = old
     await session.flush()
     await mark_roundless_pages(sessions)
     assert await marked()
-    if kind == "standard":
+    if setup is None:
         await rebuild_all_marked(sessions)
         await session.refresh(stored)
+        page = stored.page
     else:
-        await refresh_model_group_settings(session, stored)
-        stored.dirty = False
-        await session.flush()
-    [rebuilt] = getattr(stored, column)["incomplete"]
+        await build_setup(session, setup)
+        page = await setup_page(session, setup)
+    [rebuilt] = page["incomplete"]
     assert rebuilt["usage"]["per_round"]["cost_usd"] == pytest.approx(0.1)
     await mark_roundless_pages(sessions)
+    assert not await marked()
+
+
+async def test_a_model_page_stored_without_in_progress_times_is_marked(
+    client, session, users
+):
+    """The score worker's start marks a model setup whose stored page lacks an
+    in-progress attempt's time, and its rebuild stores the time again."""
+    benchmark, tasks = await _benchmark(session, 2)
+    run = await _launch(session, benchmark, tasks, tasks)
+    for task in tasks:
+        await _trial(session, run, task)
+    next_run = await _launch(session, benchmark, tasks[:1], tasks)
+    await _trial(session, next_run, tasks[0], finished_at=FINISHED + timedelta(days=1))
+    sessions = worker_sessions(session)
+    stored = await _stored(client, session, benchmark, "model")
+    setup = await _setup_row(session, benchmark)
+
+    async def marked():
+        """Whether the pass marked the page's board and dirtied the setup."""
+        marks = await marks_of(session, [stored.board_id])
+        await session.refresh(setup)
+        return stored.board_id in marks and setup.dirty
+
+    def pending(page):
+        """The page's attempts outside its completed rounds."""
+        return [e for r in page["items"] for e in r["evidence"] if not e["included"]]
+
+    assert pending(stored.page)
+    assert all(e["completion_seconds"] is not None for e in pending(stored.page))
+    await mark_untimed_pages(sessions)
+    assert not await marked()
+    old = deepcopy(stored.page)
+    for attempt in pending(old):
+        attempt["completion_seconds"] = None
+    stored.page = old
+    await session.flush()
+    await mark_untimed_pages(sessions)
+    assert await marked()
+    await build_setup(session, setup)
+    page = await setup_page(session, setup)
+    assert all(e["completion_seconds"] is not None for e in pending(page))
+    await mark_untimed_pages(sessions)
+    assert not await marked()
+
+
+async def test_a_model_page_stored_without_unfinished_rows_is_rebuilt(
+    client, session, users
+):
+    """The score worker's start marks a model setup whose stored rows predate the
+    `unfinished` field, once, and its rebuild stores the field again."""
+    from ge_api.services.analyze_stats import mark_pages_missing_row_fields
+
+    benchmark, tasks = await _benchmark(session, 2)
+    run = await _launch(session, benchmark, tasks, tasks)
+    await _trial(session, run, tasks[0])
+    sessions = worker_sessions(session)
+    stored = await _stored(client, session, benchmark, "model")
+    setup = await _setup_row(session, benchmark)
+
+    async def marked():
+        """Whether the pass marked the page's board and dirtied the setup."""
+        marks = await marks_of(session, [stored.board_id])
+        await session.refresh(setup)
+        return stored.board_id in marks and setup.dirty
+
+    def rows(page):
+        """Every row the page stores; a model page lists a group in both sections."""
+        return page["items"] + page["incomplete"]
+
+    assert rows(stored.page) and all(r["unfinished"] for r in rows(stored.page))
+    await mark_pages_missing_row_fields(sessions)
+    assert not await marked()
+    old = deepcopy(stored.page)
+    for row in rows(old):
+        del row["unfinished"]
+    stored.page = old
+    await session.flush()
+    await mark_pages_missing_row_fields(sessions)
+    assert await marked()
+    await build_setup(session, setup)
+    page = await setup_page(session, setup)
+    assert rows(page) and all(r["unfinished"] for r in rows(page))
+    await mark_pages_missing_row_fields(sessions)
     assert not await marked()
 
 
@@ -815,7 +820,6 @@ async def test_shared_viewer_cannot_reuse_owner_private_prepared_evidence(
     client, session, users, monkeypatch
 ):
     """A shared viewer scores its subset instead of reading an owner's private cache."""
-    import sqlalchemy as sa
 
     from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
     from ge_api.services import leaderboard_model_groups
@@ -854,10 +858,10 @@ async def test_shared_viewer_cannot_reuse_owner_private_prepared_evidence(
             LeaderboardModelSettings.custom_benchmark_id == benchmark.benchmark_id
         )
     )
-    await refresh_model_group_settings(session, stored)
-    await session.flush()
-    assert stored.aggregate_page["items"][0]["completed_rounds"] == 2
-    assert stored.aggregate_page["items"][0]["mean_score"] == pytest.approx(0.625)
+    await build_setup(session, stored)
+    page = await setup_page(session, stored)
+    assert page["items"][0]["completed_rounds"] == 2
+    assert page["items"][0]["mean_score"] == pytest.approx(0.625)
     scorer = leaderboard_model_groups.score_samples
     calls = []
 
@@ -889,7 +893,6 @@ async def test_unavailable_saved_scope_conflicts_without_hiding_benchmark(
     client, session, users
 ):
     """An unavailable model comparison preserves the accessible Standard benchmark."""
-    import sqlalchemy as sa
 
     from ge_api.db.tables import CustomBenchmarkTask
 

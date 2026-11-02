@@ -4,32 +4,60 @@ import { createContext, createElement, useContext, useEffect, useMemo, useState,
 import { z } from "zod";
 import type { UseQueryResult } from "@tanstack/react-query";
 
-import { leaderboardPageArgs, normalizedPage, pageKey } from "../../../services/zero/src/queries";
+import { normalizedPage, pageKey, pageSelection } from "../../../services/zero/src/queries";
 import { pageSchema, type BenchmarkLeaderboardPage } from "@/data/custom-benchmark-leaderboard";
+import { modelGroupPageSchema, type ModelGroupPage } from "@/data/leaderboard-model-groups";
 import { useIdentity } from "@/lib/identity";
 import { useZeroReadClient, zeroReadQueries } from "@/lib/zero-reads";
 
 /** Rows a Zero page shows at once, as the REST route's `limit`. */
 const PAGE_SIZE = 50;
-const rowSchema = z.object({
-  benchmarkId: z.string(), groupId: z.string(), partitionId: z.string(), pageId: z.string(),
-  page: pageSchema, pageOrders: z.record(z.string(), z.array(z.number().int())),
-  scoresUpdating: z.boolean(), scoresStale: z.boolean(), computedAt: z.number(),
-});
-type PageRow = z.infer<typeof rowSchema>;
-/** The stored page a read names; a null group or partition is the first group and its default partition. */
-export type ZeroPageInput = {
-  benchmarkId: string; groupId?: string | null; partitionId?: string | null;
-  revision?: string | null; offset?: number; sort?: readonly string[];
-};
+const storedColumns = { pageId: z.string(), pageOrders: z.record(z.string(), z.array(z.number().int())),
+  scoresUpdating: z.boolean(), scoresStale: z.boolean(), computedAt: z.number() };
+const rowSchema = z.object({ benchmarkId: z.string(), groupId: z.string(), partitionId: z.string(), page: pageSchema, ...storedColumns });
+const modelRowSchema = z.object({ settingsId: z.string(), page: modelGroupPageSchema, ...storedColumns });
+type PageRow = z.infer<typeof rowSchema> | z.infer<typeof modelRowSchema>;
+type Cut = { revision?: string | null; offset?: number; sort?: readonly string[] };
+/** A Standard group's page; a null group or partition is the first group and its default partition. */
+type StandardInput = { benchmarkId: string; groupId?: string | null; partitionId?: string | null } & Cut;
+/** A model setup's page, read from the table its owner kind stores it in. */
+type ModelInput = { settingsId: string; owner: "benchmark" | "dataset" } & Cut;
+/** The stored page a read names, and the viewer's revision, offset and sort. */
+export type ZeroPageInput = StandardInput | ModelInput;
+type Selection = NonNullable<ReturnType<typeof selectionOf>>;
 
 type PageRead = ReturnType<typeof useOwnedZeroLeaderboardPage>;
 const SharedPageContext = createContext<{ zero: ReturnType<typeof useZeroReadClient>; key?: string; read: PageRead; enabled: boolean } | undefined>(undefined);
 
+/** The page a read names, ids lower-cased as the permission endpoint compares them; undefined when invalid. */
+function selectionOf(input: ZeroPageInput) {
+  const parsed = pageSelection.safeParse("settingsId" in input ? { settingsId: input.settingsId, owner: input.owner }
+    : { benchmarkId: input.benchmarkId, groupId: input.groupId ?? null, partitionId: input.partitionId ?? null });
+  return parsed.success ? normalizedPage(parsed.data) : undefined;
+}
+
 /** Identify a valid page selection per viewer, without the sort and offset that apply locally. */
 function pageScope(input: ZeroPageInput, userId: string) {
-  const parsed = leaderboardPageArgs.safeParse({ benchmarkId: input.benchmarkId, groupId: input.groupId ?? null, partitionId: input.partitionId ?? null });
-  return parsed.success ? JSON.stringify([userId, pageKey(parsed.data)]) : undefined;
+  const selection = selectionOf(input);
+  return selection ? JSON.stringify([userId, pageKey(selection)]) : undefined;
+}
+
+/** Open the query naming this page: Standard's, or the model page query of its owner kind's table. */
+function materializePage(zero: NonNullable<ReturnType<typeof useZeroReadClient>>, args: Selection) {
+  if (!("settingsId" in args)) return zero.materialize(zeroReadQueries.leaderboards.page(args), { ttl: 60 });
+  const query = args.owner === "benchmark" ? zeroReadQueries.leaderboards.modelPage : zeroReadQueries.leaderboards.datasetModelPage;
+  return zero.materialize(query({ settingsId: args.settingsId }), { ttl: 60 });
+}
+
+/** The replicated row when it is the page this read names, else undefined. */
+function rowFor(args: Selection, value: unknown): PageRow | undefined {
+  if ("settingsId" in args) {
+    const parsed = modelRowSchema.safeParse(value);
+    return parsed.success && parsed.data.settingsId === args.settingsId ? parsed.data : undefined;
+  }
+  const parsed = rowSchema.safeParse(value);
+  return parsed.success && parsed.data.benchmarkId === args.benchmarkId && (args.groupId === null || parsed.data.groupId === args.groupId)
+    && (args.partitionId === null || parsed.data.partitionId === args.partitionId) ? parsed.data : undefined;
 }
 
 /** Give each new revocation a fresh REST cache key even when the clock repeats or moves backward. */
@@ -39,7 +67,8 @@ function nextRevocationBoundary(previous: number) {
 
 /** The stored page cut for one read: the viewer's single-column order and offset applied to the stored rows;
  *  undefined when only REST can answer (a named revision, two or more sort keys, a column with no stored order). */
-export function pageForRead(row: PageRow, { revision = null, offset = 0, sort = [] }: Pick<ZeroPageInput, "revision" | "offset" | "sort">): BenchmarkLeaderboardPage | undefined {
+export function pageForRead<P extends { items: unknown[] }>(row: { page: P; pageOrders: Record<string, number[]>; scoresUpdating: boolean; scoresStale: boolean; computedAt: number },
+  { revision = null, offset = 0, sort = [] }: Cut): P | undefined {
   if (revision !== null || sort.length > 1) return undefined;
   const order = sort.length ? row.pageOrders[sort[0]] : undefined;
   if (sort.length && !order) return undefined;
@@ -58,7 +87,13 @@ export function ZeroLeaderboardPageProvider({ input, value, enabled = true, chil
 }
 
 /** Reuse the page owner's subscription for the same stored page; a sort or offset never opens another. */
-export function useZeroLeaderboardPage(input: ZeroPageInput, enabled = true) {
+export function useZeroLeaderboardPage(input: StandardInput, enabled?: boolean): ReturnType<typeof usePage> & { page: BenchmarkLeaderboardPage | undefined };
+export function useZeroLeaderboardPage(input: ModelInput, enabled?: boolean): ReturnType<typeof usePage> & { page: ModelGroupPage | undefined };
+export function useZeroLeaderboardPage(input: ZeroPageInput, enabled?: boolean): ReturnType<typeof usePage>;
+export function useZeroLeaderboardPage(input: ZeroPageInput, enabled = true) { return usePage(input, enabled); }
+
+/** The shared or owned read of a stored page, cut for this caller's sort and offset. */
+function usePage(input: ZeroPageInput, enabled: boolean) {
   const inherited = useContext(SharedPageContext);
   const zero = useZeroReadClient();
   const { identity } = useIdentity();
@@ -69,7 +104,7 @@ export function useZeroLeaderboardPage(input: ZeroPageInput, enabled = true) {
   // The inherited read was cut for its owner's sort and offset; cut it again for this caller's.
   const { revision, offset } = input;
   const sortKey = input.sort?.join(",") ?? "";
-  const page = useMemo(() => read.row ? pageForRead(read.row, { revision, offset, sort: sortKey ? sortKey.split(",") : [] }) : undefined, [read.row, revision, offset, sortKey]);
+  const page = useMemo(() => read.row ? pageForRead<BenchmarkLeaderboardPage | ModelGroupPage>(read.row, { revision, offset, sort: sortKey ? sortKey.split(",") : [] }) : undefined, [read.row, revision, offset, sortKey]);
   return { ...read, page, fallbackReady: read.fallbackReady || (enabled && !!read.row && !page) };
 }
 
@@ -77,9 +112,8 @@ export function useZeroLeaderboardPage(input: ZeroPageInput, enabled = true) {
 function useOwnedZeroLeaderboardPage(input: ZeroPageInput, enabled: boolean) {
   const zero = useZeroReadClient();
   const { identity } = useIdentity();
-  const valid = leaderboardPageArgs.safeParse({ benchmarkId: input.benchmarkId, groupId: input.groupId ?? null, partitionId: input.partitionId ?? null });
   const key = pageScope(input, identity.userId) ?? "";
-  const args = useMemo(() => valid.success ? normalizedPage(valid.data) : undefined, [key]); // eslint-disable-line react-hooks/exhaustive-deps
+  const args = useMemo(() => selectionOf(input), [key]); // eslint-disable-line react-hooks/exhaustive-deps
   const [connection, setConnection] = useState<{ zero: typeof zero; connected: boolean }>();
   const connected = !!zero && (connection?.zero === zero ? connection.connected : zero.connection.state.current.name === "connected");
   const [snapshot, setSnapshot] = useState<{ key: string; zero: typeof zero; row?: PageRow; removedAt: number }>();
@@ -107,12 +141,10 @@ function useOwnedZeroLeaderboardPage(input: ZeroPageInput, enabled: boolean) {
   useEffect(() => {
     if (!enabled || !zero || !connected || !args) return;
     let active = true;
-    const view = zero.materialize(zeroReadQueries.leaderboards.page(args), { ttl: 60 });
-    const unsubscribe = view.addListener((value) => {
+    const view = materializePage(zero, args);
+    const unsubscribe = (view.addListener as (listener: (value: unknown) => void) => () => void)((value) => {
       if (!active) return;
-      const parsed = rowSchema.safeParse(value);
-      const row = parsed.success && parsed.data.benchmarkId === args.benchmarkId && (args.groupId === null || parsed.data.groupId === args.groupId)
-        && (args.partitionId === null || parsed.data.partitionId === args.partitionId) ? parsed.data : undefined;
+      const row = rowFor(args, value);
       setSnapshot((previous) => {
         let removedAt = 0;
         if (previous?.key === key) {

@@ -540,6 +540,33 @@ it("preserves saved group order when editing an earlier group", /** Replace an e
   expect(body.groups[0].name).toBe("Renamed model");
 });
 
+it("reads the saved setup once when Model groups opens", /** The page's first answer is the page arriving, not a change to it, as Standard's group bar treats it. */ async () => {
+  modelUrl(); const { fetch } = mount();
+  await screen.findAllByText("0.4200");
+  await act(/** Let any effect the first answer starts make its read. */ async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+  expect(setupReads(fetch).filter(/** Count settings reads, not writes. */ ([url, init]) => String(url).includes("/settings") && init?.method !== "PUT")).toHaveLength(1);
+});
+
+it("reads the saved setup again when the shown page changes after another editor's save", /** Follow Standard, which re-reads its groups summary whenever the shown page changes. */ async () => {
+  modelUrl(); let name = saved.name;
+  const { client } = mount(/** Return settings and evidence for this scenario. */ (url) => url.includes("/settings") ? settings({ groups: [{ ...saved, name }] }) : page({ items: [row({ model_group_name: name })] }));
+  await findManaged(`Edit ${saved.name}`); name = "Renamed elsewhere";
+  await act(/** Deliver only the page read, as the REST refetch or a new Zero row does. */ async () => { await client.invalidateQueries({ queryKey: [...modelGroupKey("custom", "owner", ID, "custom"), "page"] }); });
+  expect(await screen.findByRole("button", { name: "Edit Renamed elsewhere" })).toBeInTheDocument();
+});
+
+it("reads the saved setup again when the shown page is refused after a saved task is hidden", /** A refused read is a change too: it is how a lost task reaches the panel when Zero drops the row. */ async () => {
+  modelUrl(); let hidden = false;
+  const { fetch, client } = mount(/** Refuse the page with 409 once a saved task is hidden. */ (url) => url.includes("/settings") ? settings(hidden ? { unavailable: true } : {})
+    : hidden ? new Response(JSON.stringify({ detail: "saved tasks unavailable" }), { status: 409 }) : page());
+  await screen.findAllByText("0.4200");
+  /** How many times the panel has read the saved setup so far, writes left out. */
+  const reads = () => setupReads(fetch).filter(/** Count settings reads, not writes. */ ([url, init]) => String(url).includes("/settings") && init?.method !== "PUT").length;
+  const before = reads(); hidden = true;
+  await act(/** Deliver only the page read, as Zero dropping the row does. */ async () => { await client.invalidateQueries({ queryKey: [...modelGroupKey("custom", "owner", ID, "custom"), "page"] }); });
+  await waitFor(/** Wait for the settings to be read again. */ () => expect(reads()).toBeGreaterThan(before));
+});
+
 it("keeps the editor's original token when live settings update beneath an unsaved draft", /** Submit an open draft with the token it originally read. */ async () => {
   modelUrl(); let version = "v1";
   const { fetch, client } = mount(/** Return settings and evidence for this scenario. */ (url) => url.includes("/settings") ? settings({ version }) : page());
@@ -591,8 +618,8 @@ it.each(["settings", "page"] as const)("hides cached scores and previews when %s
       : new Response(JSON.stringify({ detail: "saved model-group tasks are unavailable; choose visible tasks" }), { status: 409 });
   });
   const ownerKey = modelGroupKey("custom", "owner", ID, "custom");
-  const currentPageKey = [...ownerKey, "page", { offset: 0, sort: "rounds:desc" }];
-  const previousPageKey = [...ownerKey, "page", { offset: 0, sort: "" }];
+  const currentPageKey = [...ownerKey, "page", { offset: 0, sort: "rounds:desc", freshAfter: 0 }];
+  const previousPageKey = [...ownerKey, "page", { offset: 0, sort: "", freshAfter: 0 }];
   const standardKey = [...ownerKey.slice(0, -2), "snapshot"];
   const standard = { scores: "Standard saved scores" };
   client.setQueryData(standardKey, standard);
@@ -649,7 +676,7 @@ it("hides a denied aggregate immediately while the production retry is waiting",
     : denied ? new Response(JSON.stringify({ detail: "saved model-group tasks are unavailable; choose visible tasks" }), { status: 409 }) : page(), "custom", false, true, 1);
   await screen.findByRole("table", { name: "Ranked configurations" });
   const ownerKey = modelGroupKey("custom", "owner", ID, "custom");
-  const pageKey = [...ownerKey, "page", { offset: 0, sort: "" }];
+  const pageKey = [...ownerKey, "page", { offset: 0, sort: "", freshAfter: 0 }];
   denied = true;
   let refresh!: Promise<void>;
   await act(/** Start a refresh whose first response schedules a delayed retry. */ async () => { refresh = client.invalidateQueries({ queryKey: ownerKey }); });

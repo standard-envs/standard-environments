@@ -684,7 +684,7 @@ async def test_transactional_prompt_build_retains_source_and_conversation_fences
 
         locked_workspace = await _workspace(
             preparing,
-            cast(WorkspaceBase, SimpleNamespace(benchmark=benchmark)),
+            cast(WorkspaceBase, SimpleNamespace(benchmark=benchmark, can_edit=True)),
             create=False,
         )
         assert locked_workspace is not None
