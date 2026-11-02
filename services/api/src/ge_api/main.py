@@ -282,7 +282,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         app.state.trial_stream_authorization_cache = cache
         app.state.trial_stream_authorization_listener = listener
         await listener.start()
-        # Review (pre-push): a notice sent while LISTEN reconnects is lost. Accepted:
+        # Review (PR 1415): a notice sent while LISTEN reconnects is lost. Accepted:
         # the count may lag until the next catalog change or API start (every deploy).
         site_counts.start()
 

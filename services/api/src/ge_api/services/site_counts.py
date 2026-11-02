@@ -168,7 +168,8 @@ class SiteCountsPublisher:
                 await self._kv.put(counts)
                 self._owed = False
         except Exception:
-            # The landing keeps its last values; the next change or start retries.
+            # Review (PR 1415): no timer retries this (Code rule 10); the landing keeps its
+            # last values, which may lag, and the next change or API start retries the push.
             logger.warning("could not refresh the site counts", exc_info=True)
 
     async def close(self) -> None:
