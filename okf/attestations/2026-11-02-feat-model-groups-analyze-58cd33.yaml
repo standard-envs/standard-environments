@@ -45,3 +45,31 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named only because analyze-board.md changed; searched campaigns.md for analyze-board, SHARED, settings_id and Export and found no sentence these changes affect; not re-read in full."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat-model-groups-analyze"
+  at: "2026-11-02T14:10:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for ALEMBIC_HEAD, schema_revision, Alembic head, test_migrations and the new revision: task-qa.md and run-submission.md name earlier heads in history sentences only, as earlier PRs left them. Not re-read otherwise."
+  details: "Attestation only (model board cohort marks, 2026-11-02): schema_revision.py moves ALEMBIC_HEAD to e4a9c7d21f58, the migration marking stored model setup boards; test_migrations.py adds its test. No text here changes."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/feat-model-groups-analyze"
+  at: "2026-11-02T14:10:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for ALEMBIC_HEAD, schema_revision, Alembic head, test_migrations and the new revision: task-qa.md and run-submission.md name earlier heads in history sentences only, as earlier PRs left them. Not re-read otherwise."
+  details: "Attestation only (model board cohort marks, 2026-11-02): schema_revision.py moves ALEMBIC_HEAD to e4a9c7d21f58, the migration marking stored model setup boards; test_migrations.py adds its test. No text here changes."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/feat-model-groups-analyze"
+  at: "2026-11-02T14:10:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for ALEMBIC_HEAD, schema_revision, Alembic head, test_migrations and the new revision: task-qa.md and run-submission.md name earlier heads in history sentences only, as earlier PRs left them. Not re-read otherwise."
+  details: "Attestation only (model board cohort marks, 2026-11-02): schema_revision.py moves ALEMBIC_HEAD to e4a9c7d21f58, the migration marking stored model setup boards; test_migrations.py adds its test. No text here changes."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "claude/feat-model-groups-analyze"
+  at: "2026-11-02T14:10:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for ALEMBIC_HEAD, schema_revision, Alembic head, test_migrations and the new revision: task-qa.md and run-submission.md name earlier heads in history sentences only, as earlier PRs left them. Not re-read otherwise."
+  details: "Attestation only (model board cohort marks, 2026-11-02): schema_revision.py moves ALEMBIC_HEAD to e4a9c7d21f58, the migration marking stored model setup boards; test_migrations.py adds its test. No text here changes."
