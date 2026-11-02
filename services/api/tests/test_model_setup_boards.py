@@ -488,6 +488,35 @@ async def test_backfill_leaves_a_setup_whose_build_stored_nothing(session, users
     assert not context.row.dirty
 
 
+async def test_a_stored_model_page_reads_its_score_state_before_the_page(
+    session, users, monkeypatch
+):
+    """A queue drained between the page read and its flags would label the older page
+    current; the flags come first, as on Standard's stored page."""
+    _, context = await _setup(session, "benchmark", evidence=True)
+    stored = await stored_setup(session, context.row)
+    assert stored.computed_at is not None
+    assert not await analyze_parts.marks_of(session, [stored.board_id])
+    task = await session.get(Task, stored.task_ids[0])
+    queued = ScoreRefreshQueue(task_org=task.org, task_name=task.name)
+    session.add(queued)
+    await session.flush()
+    readable = groups.reads_stored_setup
+    drained = []
+
+    async def drained_meanwhile(*args, **kwargs):
+        """The rebuild's commit, landing after the page read and before the flags."""
+        await session.delete(queued)
+        await session.flush()
+        drained.append(True)
+        return await readable(*args, **kwargs)
+
+    monkeypatch.setattr(groups, "reads_stored_setup", drained_meanwhile)
+    page = await groups.model_group_page(session, context)
+    assert drained and page.computed_at == stored.computed_at
+    assert page.scores_updating
+
+
 @pytest.mark.parametrize("audience", ["benchmark", "public"])
 async def test_stored_model_flags_follow_the_queue_and_the_mark(
     session, users, audience

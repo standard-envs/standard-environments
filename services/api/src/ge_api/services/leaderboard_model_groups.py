@@ -453,6 +453,9 @@ async def _stored_model_page(
         return None
     kind = setup_kind(context.row)
     table = SETUP_KINDS[kind].table
+    # The flags come first, so a rebuild that commits between the two reads shows as
+    # updating beside a newer page, never as current beside an older one (as Standard).
+    updating, stale = await scores_state(session, [UUID(key) for key in task_keys])
     stored = (
         await session.execute(
             sa.select(
@@ -485,7 +488,6 @@ async def _stored_model_page(
         # so only a breaking page-schema change fails here, and the page reads live
         # until its next build.
         return None
-    updating, stale = await scores_state(session, [UUID(key) for key in task_keys])
     return page.model_copy(
         update={
             "items": sort_rows(cast(list[BenchmarkLeaderboardRow], page.items), sort)[
