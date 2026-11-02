@@ -68,7 +68,6 @@ export function HumanReviewReader({ initialReview, devUserId, onSaved, onClose }
   function acceptCompletion() {
     if (active.current) return true;
     void queryClient.invalidateQueries({ queryKey: taskKey, exact: true });
-    void queryClient.invalidateQueries({ queryKey: humanReviewKeys.group(devUserId, review.groupId), exact: true });
     return false;
   }
   /** Adopt a saved revision and clear edits made against the previous one. */
@@ -89,7 +88,7 @@ export function HumanReviewReader({ initialReview, devUserId, onSaved, onClose }
     },
   });
   // Opening reuses this reviewer's presentation, or makes one on a newer round. The
-  // reader is Edit-only (the panel opens it through open, never for View), so losing
+  // reader is Edit-only (the run menu opens it only for Edit, never View), so losing
   // Edit closes it here instead of a GET reload leaving it open.
   const reload = useMutation({
     mutationFn: () => openHumanReview(review.groupId, review.taskId),

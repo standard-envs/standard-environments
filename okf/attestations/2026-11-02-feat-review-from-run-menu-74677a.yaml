@@ -1,0 +1,70 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/feat-review-from-run-menu"
+  at: "2026-11-02T18:51:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md's human-review paragraph or main.py's router mounts changed. Searched each body (frontmatter excluded) for Review outputs, panel, human review, run-groups/, run menu, RunDeleteMenu, include_router and router: campaigns, task-qa, gcp-control-plane and skill2env-authoring describe no review entry or API router; temporal-orchestration and worker-loop name only the human-review-repair sweep, which this change does not touch; human-review-artifacts describes documents and their routes, not where a review opens. The rest of each note was not read."
+  details: "Attestation only: a task's review now opens from a finished run's \u22ef menu through GET /runs/{job_id}/human-review (main.py mounts runs_router); the run-group Review outputs panel and GET /run-groups/{id}/human-review are removed. No document, sweep, campaign, router-registration or infrastructure behavior these notes describe changes."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/feat-review-from-run-menu"
+  at: "2026-11-02T18:51:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md's human-review paragraph or main.py's router mounts changed. Searched each body (frontmatter excluded) for Review outputs, panel, human review, run-groups/, run menu, RunDeleteMenu, include_router and router: campaigns, task-qa, gcp-control-plane and skill2env-authoring describe no review entry or API router; temporal-orchestration and worker-loop name only the human-review-repair sweep, which this change does not touch; human-review-artifacts describes documents and their routes, not where a review opens. The rest of each note was not read."
+  details: "Attestation only: a task's review now opens from a finished run's \u22ef menu through GET /runs/{job_id}/human-review (main.py mounts runs_router); the run-group Review outputs panel and GET /run-groups/{id}/human-review are removed. No document, sweep, campaign, router-registration or infrastructure behavior these notes describe changes."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/feat-review-from-run-menu"
+  at: "2026-11-02T18:51:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md's human-review paragraph or main.py's router mounts changed. Searched each body (frontmatter excluded) for Review outputs, panel, human review, run-groups/, run menu, RunDeleteMenu, include_router and router: campaigns, task-qa, gcp-control-plane and skill2env-authoring describe no review entry or API router; temporal-orchestration and worker-loop name only the human-review-repair sweep, which this change does not touch; human-review-artifacts describes documents and their routes, not where a review opens. The rest of each note was not read."
+  details: "Attestation only: a task's review now opens from a finished run's \u22ef menu through GET /runs/{job_id}/human-review (main.py mounts runs_router); the run-group Review outputs panel and GET /run-groups/{id}/human-review are removed. No document, sweep, campaign, router-registration or infrastructure behavior these notes describe changes."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/feat-review-from-run-menu"
+  at: "2026-11-02T18:51:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md's human-review paragraph or main.py's router mounts changed. Searched each body (frontmatter excluded) for Review outputs, panel, human review, run-groups/, run menu, RunDeleteMenu, include_router and router: campaigns, task-qa, gcp-control-plane and skill2env-authoring describe no review entry or API router; temporal-orchestration and worker-loop name only the human-review-repair sweep, which this change does not touch; human-review-artifacts describes documents and their routes, not where a review opens. The rest of each note was not read."
+  details: "Attestation only: a task's review now opens from a finished run's \u22ef menu through GET /runs/{job_id}/human-review (main.py mounts runs_router); the run-group Review outputs panel and GET /run-groups/{id}/human-review are removed. No document, sweep, campaign, router-registration or infrastructure behavior these notes describe changes."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/feat-review-from-run-menu"
+  at: "2026-11-02T18:51:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md's human-review paragraph or main.py's router mounts changed. Searched each body (frontmatter excluded) for Review outputs, panel, human review, run-groups/, run menu, RunDeleteMenu, include_router and router: campaigns, task-qa, gcp-control-plane and skill2env-authoring describe no review entry or API router; temporal-orchestration and worker-loop name only the human-review-repair sweep, which this change does not touch; human-review-artifacts describes documents and their routes, not where a review opens. The rest of each note was not read."
+  details: "Attestation only: a task's review now opens from a finished run's \u22ef menu through GET /runs/{job_id}/human-review (main.py mounts runs_router); the run-group Review outputs panel and GET /run-groups/{id}/human-review are removed. No document, sweep, campaign, router-registration or infrastructure behavior these notes describe changes."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/feat-review-from-run-menu"
+  at: "2026-11-02T18:51:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md's human-review paragraph or main.py's router mounts changed. Searched each body (frontmatter excluded) for Review outputs, panel, human review, run-groups/, run menu, RunDeleteMenu, include_router and router: campaigns, task-qa, gcp-control-plane and skill2env-authoring describe no review entry or API router; temporal-orchestration and worker-loop name only the human-review-repair sweep, which this change does not touch; human-review-artifacts describes documents and their routes, not where a review opens. The rest of each note was not read."
+  details: "Attestation only: a task's review now opens from a finished run's \u22ef menu through GET /runs/{job_id}/human-review (main.py mounts runs_router); the run-group Review outputs panel and GET /run-groups/{id}/human-review are removed. No document, sweep, campaign, router-registration or infrastructure behavior these notes describe changes."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/feat-review-from-run-menu"
+  at: "2026-11-02T18:51:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md's human-review paragraph or main.py's router mounts changed. Searched each body (frontmatter excluded) for Review outputs, panel, human review, run-groups/, run menu, RunDeleteMenu, include_router and router: campaigns, task-qa, gcp-control-plane and skill2env-authoring describe no review entry or API router; temporal-orchestration and worker-loop name only the human-review-repair sweep, which this change does not touch; human-review-artifacts describes documents and their routes, not where a review opens. The rest of each note was not read."
+  details: "Attestation only: a task's review now opens from a finished run's \u22ef menu through GET /runs/{job_id}/human-review (main.py mounts runs_router); the run-group Review outputs panel and GET /run-groups/{id}/human-review are removed. No document, sweep, campaign, router-registration or infrastructure behavior these notes describe changes."
+- note: "okf/architectures/repository-human-review.md"
+  by: "claude/feat-review-from-run-menu"
+  at: "2026-11-02T18:51:31Z"
+  kind: reread
+  status: pass
+  method: "Read the Opening a review section, the scope, Rounds, Access and purge paragraphs of the architecture note, step 3 and the rounds paragraph of the runbook, and run-submission.md's human-preference paragraph against read_run_human_review and read_human_review (human_review_reads.py), runs_router (routers/human_reviews.py), useRunHumanReview (web/src/components/human-review-run.tsx) and RunDeleteMenu (run-delete.tsx); confirmed in a browser on worktree servers (web 3090, API 8090) that both the benchmark Runs list and the Runs page offer Review task outputs above Delete run and open the one round across both groups."
+  details: "The review entry moves from the run-group panel to a finished run's \u22ef menu; the note gains Opening a review (route, its group resolution through group_job_membership including slot replacements, Edit-only reader, the inline notices), the unsupported read for a launch with no contract or repeat attempts, and drops the group panel's DISTINCT ON read."
+- note: "okf/runbooks/repository-human-review.md"
+  by: "claude/feat-review-from-run-menu"
+  at: "2026-11-02T18:51:31Z"
+  kind: reread
+  status: pass
+  method: "Read the Opening a review section, the scope, Rounds, Access and purge paragraphs of the architecture note, step 3 and the rounds paragraph of the runbook, and run-submission.md's human-preference paragraph against read_run_human_review and read_human_review (human_review_reads.py), runs_router (routers/human_reviews.py), useRunHumanReview (web/src/components/human-review-run.tsx) and RunDeleteMenu (run-delete.tsx); confirmed in a browser on worktree servers (web 3090, API 8090) that both the benchmark Runs list and the Runs page offer Review task outputs above Delete run and open the one round across both groups."
+  details: "The review entry moves from the run-group panel to a finished run's \u22ef menu; the note gains Opening a review (route, its group resolution through group_job_membership including slot replacements, Edit-only reader, the inline notices), the unsupported read for a launch with no contract or repeat attempts, and drops the group panel's DISTINCT ON read."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat-review-from-run-menu"
+  at: "2026-11-02T18:51:31Z"
+  kind: reread
+  status: pass
+  method: "Read the Opening a review section, the scope, Rounds, Access and purge paragraphs of the architecture note, step 3 and the rounds paragraph of the runbook, and run-submission.md's human-preference paragraph against read_run_human_review and read_human_review (human_review_reads.py), runs_router (routers/human_reviews.py), useRunHumanReview (web/src/components/human-review-run.tsx) and RunDeleteMenu (run-delete.tsx); confirmed in a browser on worktree servers (web 3090, API 8090) that both the benchmark Runs list and the Runs page offer Review task outputs above Delete run and open the one round across both groups."
+  details: "The review entry moves from the run-group panel to a finished run's \u22ef menu; the note gains Opening a review (route, its group resolution through group_job_membership including slot replacements, Edit-only reader, the inline notices), the unsupported read for a launch with no contract or repeat attempts, and drops the group panel's DISTINCT ON read."

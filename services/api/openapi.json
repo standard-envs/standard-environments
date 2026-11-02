@@ -45262,52 +45262,6 @@
         ]
       }
     },
-    "/run-groups/{group_id}/human-review": {
-      "get": {
-        "description": "Read task capability/readiness in one group-scoped request.",
-        "operationId": "groupHumanReviews",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "group_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Group Id",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Grouphumanreviews",
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Group Human Reviews",
-        "tags": [
-          "human-review"
-        ]
-      }
-    },
     "/run-groups/{group_id}/human-review/{task_id}": {
       "get": {
         "description": "Read this caller's frozen task presentation without preparing artifacts.",
@@ -46718,6 +46672,50 @@
         "summary": "Run Trial Summaries",
         "tags": [
           "runs"
+        ]
+      }
+    },
+    "/runs/{job_id}/human-review": {
+      "get": {
+        "description": "Read the review of the task a run ran; its `group_id` names the routes\nthe reader uses next.",
+        "operationId": "runHumanReview",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HumanReviewRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Run Human Review",
+        "tags": [
+          "human-review"
         ]
       }
     },

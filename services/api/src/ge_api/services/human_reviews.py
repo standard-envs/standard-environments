@@ -22,10 +22,10 @@ from ge_api.services.human_review_reads import (
     export_human_review as export_human_review,
 )
 from ge_api.services.human_review_reads import (
-    read_group_human_reviews as read_group_human_reviews,
+    read_human_review as read_human_review,
 )
 from ge_api.services.human_review_reads import (
-    read_human_review as read_human_review,
+    read_run_human_review as read_run_human_review,
 )
 from ge_api.services.human_review_reads import (
     review_object as review_object,

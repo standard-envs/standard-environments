@@ -6,7 +6,7 @@ import { humanReviewKeys } from "@/data/human-reviews-client";
 import { useIdentity } from "@/lib/identity";
 import { useZeroReadClient, zeroReadQueries } from "@/lib/zero-reads";
 
-/** Invalidate a group's batched review read on authorized metadata events, without polling. */
+/** Invalidate a group's review reads on authorized metadata events, without polling. */
 export function useHumanReviewEvents(groupId: string, enabled: boolean): void {
   const zero = useZeroReadClient();
   const { identity } = useIdentity();

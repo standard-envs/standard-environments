@@ -2,8 +2,8 @@ import { readFileSync } from "node:fs";
 import { afterEach, expect, it, vi } from "vitest";
 import { ApiRequestError } from "./client";
 import {
-  fetchGroupHumanReviews, fetchHumanReview, fetchHumanReviewCandidateEvidence, fetchHumanReviewDocument,
-  fetchHumanReviewEvidence, openHumanReview, saveHumanReview,
+  fetchHumanReview, fetchHumanReviewCandidateEvidence, fetchHumanReviewDocument,
+  fetchHumanReviewEvidence, fetchRunHumanReview, openHumanReview, saveHumanReview,
 } from "./human-reviews-client";
 
 const GROUP = "63e9790c-66c5-489b-90de-09fe18ed07fa";
@@ -28,13 +28,11 @@ function reply(payload: unknown, status = 200) {
 
 afterEach(() => vi.unstubAllGlobals());
 
-it("reads task readiness in one private group request, including personal reviewed state", async () => {
-  const fetch = vi.fn().mockResolvedValue(reply({ group_id: GROUP, can_review: false, tasks: [{ task_id: TASK,
-    supported: true, state: "ready", reviewed: true, round_number: 1, intended_count: 2, eligible_count: 2, unavailable_count: 0, coverage: [] }] }));
-  vi.stubGlobal("fetch", fetch);
-  expect(await fetchGroupHumanReviews(GROUP)).toMatchObject({ canReview: false, tasks: [{ taskId: TASK, reviewed: true }] });
+it("reads a graded run's task review in one private request that names its group", async () => {
+  const fetch = vi.fn().mockResolvedValue(reply(wire())); vi.stubGlobal("fetch", fetch);
+  expect(await fetchRunHumanReview(SECOND)).toMatchObject({ groupId: GROUP, taskId: TASK, presentationId: FIRST });
   expect(fetch).toHaveBeenCalledOnce();
-  expect(fetch).toHaveBeenCalledWith(`/api/ge/run-groups/${GROUP}/human-review`, expect.objectContaining({ cache: "no-store" }));
+  expect(fetch).toHaveBeenCalledWith(`/api/ge/runs/${SECOND}/human-review`, expect.objectContaining({ cache: "no-store" }));
 });
 
 it("preserves persisted candidate labels and opaque identities across read and open", async () => {
