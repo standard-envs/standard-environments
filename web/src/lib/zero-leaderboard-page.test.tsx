@@ -113,6 +113,7 @@ it("signals a group change by the stored row's update time, else by the REST ans
 const SETUP = "22222222-2222-4222-8222-222222222222";
 /** A model setup's stored row as its table replicates it: two groups, ranked, with a stored score order. */
 function modelRow(settingsId = SETUP) {
+  /** One ranked model-group row of the page, at this rank and mean score. */
   const item = (rank: number, mean: number) => ({ configuration_id: `sha256:${rank}`, model_group_id: `33333333-3333-4333-8333-00000000000${rank}`,
     model_group_name: `Model ${rank}`, configuration: roundWire().configuration, rank, mean_score: mean, completed_rounds: 1, covered_tasks: 1,
     task_count: 1, next_round_covered_tasks: 0, pass_at_k: {}, evidence: [] });
