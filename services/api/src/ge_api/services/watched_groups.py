@@ -18,15 +18,15 @@ from ge_api.db.tables import (
     JobSubmission,
     LeaderboardGroup,
     PluginSettings,
-    RunGroupAttemptCurrentExecution,
     RunGroupAttemptExecution,
-    RunGroupAttemptSlot,
+    Task,
     Trial,
     WatchedGroup,
 )
 from ge_api.services.analyses import target_spec
 from ge_api.services.analyze_new_trials import new_trials
 from ge_api.services.analyze_parts import marks_of
+from ge_api.services.analyze_rebuild import request_rebuilds
 from ge_api.services.analyze_stats import (
     BOARD_OWNERS,
     BoardOwner,
@@ -48,11 +48,12 @@ from ge_api.services.plugin_runs import (
     launch_plugin_run,
     parties_active,
 )
+from ge_api.services.run_group_reruns import unsettled
 from ge_api.services.run_group_retries import owner_principal
 from ge_api.settings import ApiSettings
 from ge_core.adapters.factory import Services
 from ge_core.adapters.model_catalogs import ModelCatalogService
-from ge_core.ports.identity import Principal
+from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunStatus
 
 logger = logging.getLogger(__name__)
@@ -65,26 +66,6 @@ def _job_finished() -> sa.ColumnElement[bool]:
     """A job with nothing more to write: `terminal_status` lands first, while results
     still ingest, and the score queue fires when `status` flips after them."""
     return JobSubmission.status.in_(_FINISHED)
-
-
-async def _runs_running(session: AsyncSession, runs: Collection[UUID]) -> bool:
-    """Whether any of these run groups' current jobs is still going: a retry's
-    replacement counts and the job it replaced does not, as the group's state has it."""
-    if not runs:
-        return False
-    return bool(
-        await session.scalar(
-            sa.select(
-                sa.exists().where(
-                    RunGroupAttemptSlot.group_id == sa.any_(uuid_array(runs)),
-                    RunGroupAttemptCurrentExecution.slot_id
-                    == RunGroupAttemptSlot.slot_id,
-                    JobSubmission.job_id == RunGroupAttemptCurrentExecution.job_id,
-                    ~_job_finished(),
-                )
-            )
-        )
-    )
 
 
 async def _watched_owners(session: AsyncSession) -> set[tuple[str, UUID]]:
@@ -132,12 +113,32 @@ async def finished_watched_owners(
             sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:scope, 0))"),
             {"scope": f"watched-run:{run}"},
         )
-    if await _runs_running(session, runs):
+    # One run with nothing left is enough, and a job in no run waits on nothing.
+    open_runs = {run for run in runs if await unsettled(session, [run])}
+    if {run for _, run in finished} <= open_runs:
         return []
     # Review (PR 1381), kept: another owner's run on a shared task wakes this owner too.
     # The same change marked this owner's boards, and a reader opening one starts the
     # same pass, so narrowing this ask would only delay what the watch asked for.
     return sorted(watched & await family_owners(session, families))
+
+
+async def ask_after_retry_decisions(
+    session: AsyncSession, jobs: Collection[UUID]
+) -> None:
+    """Ask as a job's end does once these *jobs* have their retry decisions: one that
+    leaves no replacement changes no status, so no later event would ask."""
+    families = await session.execute(
+        sa.select(Task.org, Task.name)
+        .join(
+            RunGroupAttemptExecution,
+            RunGroupAttemptExecution.task_id == Task.task_id,
+        )
+        .where(RunGroupAttemptExecution.job_id == sa.any_(uuid_array(jobs)))
+    )
+    asked = await finished_watched_owners(session, set(families.tuples()), jobs)
+    if asked:
+        request_rebuilds(session, asked)
 
 
 async def _covered(
@@ -175,10 +176,12 @@ async def _covered(
 async def _may_watch(
     session: AsyncSession, group: LeaderboardGroup, principal: Principal
 ) -> bool:
-    """What the toggle's route asked, asked again: a share can be revoked since, and an
-    archived benchmark takes no new work."""
+    """What the toggle's route asked, asked again: a share or a role can be revoked
+    since, and an archived benchmark takes no new work."""
     try:
         if group.custom_benchmark_id is not None:
+            if not (principal.is_admin or principal.role is Role.CONTRIBUTOR):
+                return False
             require_live(
                 await load_owned(
                     session, principal, group.custom_benchmark_id, edit=True
@@ -217,12 +220,14 @@ async def _launch_group(
     if not await _may_watch(session, group, principal):
         return
     covered, runs, boards = await _covered(session, kind, owner_id, group.group_id)
-    if await _runs_running(session, runs):
+    if await unsettled(session, sorted(runs)):
         return
     if await marks_of(session, boards):
         raise RuntimeError("the group's board still holds a mark")
     # TM-30 accepts a planted run reaching the admin's credential only when the admin
     # lets everyone launch; otherwise no one else's run files go without their click.
+    # Review (PR 1381), kept: a run queued under everyone still starts if the admin
+    # narrows the switch while it waits. Stopping it needs a stored field and a refusal.
     plugin = await session.get(PluginSettings, ANALYZE_PLUGIN)
     own_only = plugin is None or plugin.launch != PluginLaunch.EVERYONE
     fresh = await new_trials(session, principal, covered, own_only=own_only)

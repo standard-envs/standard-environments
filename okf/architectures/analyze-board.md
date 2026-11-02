@@ -481,14 +481,20 @@ someone saves one, so it cannot be watched.
 
 `drain` asks for no rebuild on a plain scored change. It asks when an owner holding the changed
 task has a watched group and a job in this change finished with nothing else in its run still going
-(`finished_watched_owners`), so a 258-job run asks once at the end. Every job asks, marked or not,
+(`finished_watched_owners`), so a 258-job run asks once at the end. When one commit holds jobs of
+several runs, one run with nothing left is enough, and a run still going holds only itself. Every job asks, marked or not,
 because a run's last job may hold no trial (79 of 356 production runs on 2026-11-01). Two last jobs can commit
 together, and each would read the other as running, so the check takes a transaction advisory lock
 per run first: the second waits for the first commit and then reads that job finished. "Still
-going" reads each slot's current execution, so a retry's replacement counts and the job it replaced
-does not, and reads the public `status`, because `terminal_status` lands while results still ingest
-and the score queue fires when `status` flips after them. A job in no run group has no run to wait
-for.
+going" is `unsettled` (`run_group_reruns.py`), the check a rerun makes. It reads each slot's current
+execution, so a retry's replacement counts and the job it replaced does not, and reads the public
+`status`, because `terminal_status` lands while results still ingest and the score queue fires when
+`status` flips after them. It also holds a failed job whose reason the automatic scheduler has yet
+to decide on, because `status` flips before `finish` decides (a median of 1.2 seconds later, 220
+production decisions on 2026-11-01). A decision that schedules a replacement leaves the run going,
+and the replacement's end asks. One that leaves none (92 of those 220) changes no status, so
+`schedule_automatic_run_group_retries` asks itself through `ask_after_retry_decisions`. A job in no
+run group has no run to wait for.
 
 A rebuild pass with no new mark ends on `launch_watched_groups`, in the worker because it holds the
 services and catalogs a launch needs. For each of the owner's watched groups, in its own commit, it
@@ -498,10 +504,13 @@ runs to wait for. Otherwise it reads `new_trials` as the watcher and starts a
 `jobs` analysis of the trials they may send, unless their digest matches the last one launched.
 The launch runs as the watcher under `launch_plugin_run`'s rules: the admin's saved pick, the
 launch switch, and only runs the watcher submitted, or any an admin may read. An inactive watcher
-starts nothing, and neither does a watcher who could no longer turn watching on, nor a group on an
+starts nothing, and neither does a watcher who could no longer turn watching on (a revoked share,
+or a custom benchmark's watcher moved off the contributor role), nor a group on an
 archived benchmark: the watch stays, so a new grant resumes it. Unless the switch lets everyone
 launch, the analysis sends only the watcher's own runs, because TM-30 accepts another person's run
-files reaching the admin's credential only under that setting. A refusal is logged and stores no
+files reaching the admin's credential only under that setting. The setting is read when the analysis
+is queued: one queued under everyone still starts if an admin narrows it during the wait (a median
+of 7.6 minutes over 81 production analyses on 2026-11-01). A refusal is logged and stores no
 digest, so the next event tries again. A launch that breaks any other way is logged too, and so is a
 group whose board still holds a mark, because that board's trials miss what the pass could not
 rebuild (production logged one failed board rebuild in the 30 days to 2026-11-01). The owner's other

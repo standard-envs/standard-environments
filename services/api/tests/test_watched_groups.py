@@ -54,6 +54,7 @@ from ge_api.services import plugin_runs, watched_groups
 from ge_api.services.analyze_parts import clear_mark, mark_boards, marks_of
 from ge_api.services.analyze_rebuild import REBUILD_KEY
 from ge_api.services.leaderboard_groups import LEGACY_GROUP_ID
+from ge_api.services.run_group_retries import schedule_automatic_run_group_retries
 from ge_api.services.score_projection import QUEUE_COLUMNS, drain
 from ge_api.services.watched_groups import (
     finished_watched_owners,
@@ -155,6 +156,13 @@ async def _slot(session, group, task, job) -> None:  # noqa: ANN001
         )
     )
     await session.flush()
+
+
+def _fail_retryably(job) -> None:  # noqa: ANN001
+    """Fail *job* as a rate limit does: a reason the automatic scheduler decides on."""
+    job.status = RunStatus.FAILED
+    job.failure_stage, job.failure_reason = "agent", "rate_limit"
+    job.failure_retryable = True
 
 
 async def _asked(session, job) -> set:  # noqa: ANN001
@@ -425,6 +433,73 @@ async def test_a_retry_still_running_keeps_the_run_open(client, session, users):
     assert await _asked(session, failed) == set()
 
 
+async def test_a_failure_awaiting_its_retry_decision_keeps_the_run_open(
+    client, session, users
+):
+    """`status` flips before `finish` decides, so this ask would always come early."""
+    _, tasks, launch, _ = await _watched_run(client, session)
+    job, _ = await _trial(session, launch, tasks[0], model="model-c", failed=True)
+    await _slot(session, launch, tasks[0], job)
+    _fail_retryably(job)
+
+    assert await _asked(session, job) == set()
+
+
+async def test_a_retry_decision_that_replaces_nothing_asks(client, session, users):
+    """92 of 220 production decisions left no replacement whose end could ask."""
+    benchmark, tasks, launch, _ = await _watched_run(client, session)
+    job, _ = await _trial(session, launch, tasks[0], model="model-c", failed=True)
+    await _slot(session, launch, tasks[0], job)
+    _fail_retryably(job)
+    await session.flush()
+    session.sync_session.info.pop(REBUILD_KEY, None)
+
+    result = await schedule_automatic_run_group_retries(
+        session, now=FINISHED, limit=1, source_job_ids=[job.job_id]
+    )
+
+    assert result.refused == 1
+    assert session.sync_session.info.pop(REBUILD_KEY) == {
+        ("benchmark", benchmark.benchmark_id)
+    }
+
+
+async def test_a_group_awaiting_a_retry_decision_waits(client, session, users, api_app):
+    """A launch now would read a partial set, and its replacement would launch again."""
+    await _set_up_plugin(client)
+    benchmark, tasks, launch, _ = await _watched_run(client, session)
+    job, _ = await _trial(session, launch, tasks[0], model="model-c", failed=True)
+    await _slot(session, launch, tasks[0], job)
+    _fail_retryably(job)
+    await session.flush()
+
+    await _launch(api_app, session, "benchmark", benchmark.benchmark_id)
+
+    assert await _analyses(session) == []
+
+
+async def test_a_closed_run_asks_beside_a_run_still_going(client, session, users):
+    """One commit can hold jobs of two runs; the one going holds only itself."""
+    benchmark, tasks, launch, _ = await _watched_run(client, session)
+    closed, _ = await _trial(session, launch, tasks[0], model="model-c")
+    await _slot(session, launch, tasks[0], closed)
+    other = await _run_group(session, benchmark, tasks)
+    ended, _ = await _trial(session, other, tasks[0], model="model-d")
+    await _slot(session, other, tasks[0], ended)
+    going, _ = await _trial(session, other, tasks[1], model="model-d")
+    await _slot(session, other, tasks[1], going)
+    going.status = RunStatus.RUNNING
+    await session.flush()
+
+    owners = await finished_watched_owners(
+        session,
+        {(tasks[0].org, tasks[0].name)},
+        {closed.job_id, ended.job_id},
+    )
+
+    assert owners == [("benchmark", benchmark.benchmark_id)]
+
+
 async def test_a_finished_group_starts_one_analysis_of_its_new_trials(
     client, session, users, api_app
 ):
@@ -547,6 +622,22 @@ async def test_a_watcher_who_lost_the_benchmark_starts_nothing(
     (await _row(session, group)).watched_by = "former-editor"
     await session.flush()
     await session.execute(sa.update(JobSubmission).values(submitted_by="former-editor"))
+
+    await _launch(api_app, session, "benchmark", benchmark.benchmark_id)
+
+    assert await _analyses(session) == []
+
+
+async def test_a_watcher_moved_off_contributor_starts_nothing(
+    client, session, users, api_app
+):
+    """The toggle's route needs the contributor role, so a launch asks for it again."""
+    await _set_up_plugin(client)
+    benchmark, _, _, _ = await _watched_run(client, session)
+    await session.execute(
+        sa.update(User).where(User.user_id == OWNER).values(role=Role.LAB)
+    )
+    await session.flush()
 
     await _launch(api_app, session, "benchmark", benchmark.benchmark_id)
 
