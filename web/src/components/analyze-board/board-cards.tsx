@@ -26,12 +26,12 @@ const perTrial = (v: View, k: string) => `${whatWhy(v.m, k).label}, per trial, $
     them (a group with no compared set has none, and one sharing some tasks has them there). */
 const byTask = (v: View, k: string, single: string, many: string) => {
   const field = v.m.d.task_field.some((r) => r.key === k);
-  const rest = field && partial(v, k) ? ", then the tasks with no field median by the lineup's own median" : "";
+  const rest = field && partial(v, k, v.lineup) ? ", then the tasks with no field median by the lineup's own median" : "";
   return one(v) ? `${v.m.label[v.lineup[0]]}, tasks ${single}${field ? ", against the field's range" : ""}.`
     : `One line per run group, tasks ${field ? many + rest : "from the lowest median across them to the highest"}. Hover a task to compare.`;
 };
-/** Whether a drawn task of *k* has no field median: outside the compared set, or not measured there; an empty lineup draws all. */
-const partial = (v: View, k: string) => v.m.tasks.some((t) => !v.m.taskField(k, t) && (v.lineup.length ? v.lineup : v.m.ids).some((id) => !bad(v.m.cell(k, id, t)?.mean)));
+/** Whether a task of *k* drawn for run groups *ids* has no field median: outside the compared set, or not measured there. */
+const partial = (v: View, k: string, ids: readonly string[]) => v.m.tasks.some((t) => !v.m.taskField(k, t) && ids.some((id) => !bad(v.m.cell(k, id, t)?.mean)));
 /** Where a frontier is judged, when the compared set is not every task: the drawn points are each run group's own means. */
 const frontierBasis = (v: View) => (v.m.compared.length >= 3 && !v.m.compared.every((id) => v.m.cfg[id].complete)
   ? `, judged on the ${v.m.shared ?? "shared"} tasks the compared run groups share; each point is its run group's mean over every task it ran` : "");
@@ -268,7 +268,7 @@ export const CARDS: Card[] = [
 
   { sector: "tasks", id: "k-grid", wide: true, info: "reward", title: "Every task, every run group",
     sub: (v) => `Mean reward per task and run group. Run groups from highest mean reward to lowest; ${v.m.d.task_field.some((r) => r.key === "reward")
-      ? `tasks from highest field mean to lowest${partial(v, "reward") ? ", then the tasks outside the compared set by their mean across the run groups that ran them" : ""}`
+      ? `tasks from highest field mean to lowest${partial(v, "reward", v.m.order) ? ", then the tasks outside the compared set by their mean across the run groups that ran them" : ""}`
       : "tasks from the highest mean across the run groups that ran them, since no compared set gives a field mean"}.`,
     why: ["Heatmap with values.", "The full matrix at once."], build: (v) => taskGrid(v, "reward") },
   { sector: "tasks", id: "k-disc", info: "discrimination", title: "Task discrimination",

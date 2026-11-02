@@ -39,3 +39,10 @@
   status: pass
   method: "Re-read the By task and heatmap caption sentence against board-cards.tsx partial (lineup, else every run group) and k-grid/k-diff subtitles. 142 web tests pass. The rest of the note was not re-read."
   details: "An empty lineup's heatmap caption names the fallback order too."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-analyze-compared-set"
+  at: "2026-11-02T01:32:16Z"
+  kind: reread
+  status: pass
+  method: "Re-read the By task and heatmap caption sentence against board-cards.tsx partial (each card passes the run groups it draws) and board-charts.ts taskGrid (v.m.order). 142 web tests pass. The rest of the note was not re-read."
+  details: "The heatmap caption reads every run group, as the heatmap draws them all."

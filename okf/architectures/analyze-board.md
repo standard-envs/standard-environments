@@ -656,8 +656,8 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   bands and median come from the compared set's shared tasks, so a task outside it, or a group
   with no compared set, shows its lines without them. Where the lineup draws a task with no field
   median (outside the set, or a measure the set did not record there, as RandomBench's
-  read_edit_ratio on 6 shared tasks), the caption says those run by the lineup's own median; an
-  empty lineup draws every run group, and the heatmap's caption counts them all.
+  read_edit_ratio on 6 shared tasks), the caption says those run by the lineup's own median; the heatmap draws every run group,
+  so its caption reads them all, whatever the lineup holds.
 - **A measure with one value everywhere is not offered.** Where a measure has two or more cells
   and every cell holds one value, the measure buttons of Ranked, By task and Failure signals
   leave it out, and the card names it with its value under the chart ("the same value wherever

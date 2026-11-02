@@ -859,9 +859,13 @@ it("names a rank in its hover as taken on the shared tasks", () => {
   expect((opt.tooltip as { formatter: (p: unknown) => string }).formatter({ dataIndex: 0 })).toMatch(/Rank on the shared tasks/);
 });
 
-it("names the heatmap's tasks outside the compared set with an empty lineup, which draws every run group", () => {
-  const v = partlyFielded();
-  expect(CARDS.find((c) => c.id === "k-grid")!.sub({ ...v, lineup: [] }, "", "0.5")).toMatch(/then the tasks outside the compared set/);
+it("names the heatmap's tasks outside the compared set whatever the lineup holds, as it draws every run group", () => {
+  const v = partlyFielded(), [, , t2] = modelTasks();
+  const sub = (x: View) => CARDS.find((c) => c.id === "k-grid")!.sub(x, "", "0.5");
+  expect(sub({ ...v, lineup: [] })).toMatch(/then the tasks outside the compared set/);
+  // c0 has no value on the unfielded task, which the heatmap still draws for the other run groups.
+  const lacks = patched({ ...v.m.d, cells: v.m.d.cells.filter((c) => !(c.config === "c0" && c.key === "reward" && c.task === t2)) });
+  expect(sub({ ...lacks, lineup: ["c0"] })).toMatch(/then the tasks outside the compared set/);
 });
 
 it("says By task orders the tasks with no field median by the lineup, only where the lineup drew one", () => {
