@@ -844,6 +844,10 @@ the agent and grader stages; the earlier five reasons remain agent-only.
 using the existing `SANDBOX_STARTUP_LOSS` classification. Builder creation and
 bootstrap failures enter the same bounded retry path; contributor recipe failures
 do not become retryable. This adds no credential substitution or budget authority.
+`grader_lowered_limit_failure` (grader stage, `CAPACITY_UNAVAILABLE`, automatic, since
+2026-11-01) is a GCP Batch grader under limits lowered to its measured peak that was killed
+out of memory, timed out, or could not be watched: its grade is dropped and the retained
+output regrades at the declaration (`two-vm-gcp-batch.md`).
 
 - **Terminalization narrows, never widens.** A runner reports
   `failure_retryable`; the worker's `_record_terminal_failure` ANDs that
@@ -2618,8 +2622,9 @@ The import records that store's scope beside its private snapshot digest; the co
   CAS reference, and rebuilds run.json and raw evidence before recomputing metrics.
   Only this checked output is published; the temporary tree is removed on exit.
 - **GCP Batch bucket (`<project>-batch`):** per-run state that is not hash-named.
-  `jobs/<job_id>/<phase>/` holds `manifest.json` and `done.json`
-  (`gcp_batch/manifest.py`) plus the live transcript stream (`live_relay.live_prefix`).
+  `jobs/<job_id>/<phase>/` holds `manifest.json`, `done.json` and, since 2026-11-01,
+  `usage.json`, what the phase's VM used (`gcp_batch/manifest.py`, `gcp_batch/usage.py`),
+  plus the live transcript stream (`live_relay.live_prefix`).
   `job_submissions.artifact_ref` and every GCP Batch handle point there. It is the only
   cloud copy of that run data. The operator's nightly backup mirrors it
   (`okf/runbooks/nightly-database-dumps.md`). The app's admin-confirmed per-run purge
