@@ -1402,9 +1402,14 @@ class JobService:
             kwargs["placement_machine_type"] = decided_machine_type
         return spec.model_copy(update={"environment_kwargs": kwargs})
 
-    async def _with_grader_peak(self, session: AsyncSession, spec: JobSpec) -> JobSpec:
-        """*spec* carrying its grader's measured peak, for the lane to size it from."""
-        peak = await measured_grader_peak(session, spec.harbor_job_config)
+    async def _with_grader_peak(
+        self, session: AsyncSession, spec: JobSpec, source_agent_job_id: UUID | None
+    ) -> JobSpec:
+        """*spec* carrying its grader's measured peak, for the lane to size it from;
+        a regrade's is its source agent job's."""
+        peak = await measured_grader_peak(
+            session, spec.harbor_job_config, source_agent_job_id
+        )
         if peak is None:
             return spec
         kwargs = {**spec.environment_kwargs, GRADER_PEAK: peak}
@@ -1996,7 +2001,9 @@ class JobService:
         try:
             if self._placement_observer(job, runner) is not None:
                 spec = await self._with_placement_candidate(session, job, runner, spec)
-                spec = await self._with_grader_peak(session, spec)
+                spec = await self._with_grader_peak(
+                    session, spec, job.source_agent_job_id
+                )
             # Materialisation, credentials and placement take long enough for a
             # suspension to land; recheck right before the side effect (CodeRabbit).
             if await self._owner_suspended(session, job):

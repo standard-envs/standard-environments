@@ -1842,7 +1842,7 @@ async def test_a_measured_graders_peak_reaches_the_lane(
 
     peak = {"cores": 0.9, "memory_mib": 1800}
 
-    async def lookup(_session, config):
+    async def lookup(_session, config, _source_agent_job_id):
         """The measured job's peak; nothing for any other."""
         return peak if config["agents"][0].get("model_name") == "measured" else None
 

@@ -180,3 +180,10 @@
   status: pass
   method: "PR 1374 round 3: read the GPU tasks paragraph's new sentence and the sizing rule against _shapes, _with_derived (per-phase gpu set) and _SubmitShape's grader_limits; test_a_gpu_agents_cpu_grader_is_sized_like_a_cpu_jobs was red first in both directions and passes; 21 GPU jobs, all agent-only, read-only from job_sandbox_gpus. The rest of the note was not re-read."
   details: "A GPU job's CPU phase is sized as in a CPU job: a GPU agent's CPU grader gets its own type and measured limits."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/perf-right-size-trial-vms"
+  at: "2026-11-02T00:46:53Z"
+  kind: reread
+  status: pass
+  method: "PR 1374 round 4: read the measurements bullet and the sizing-lookup paragraph against graded_identity, _record_measurement and measured_grader_peak, and the launch's _with_grader_peak (source_agent_job_id); test_a_regrades_peak_belongs_to_the_agent_whose_output_it_grades was red first (the source agent's own lookup found nothing, an agent-less lookup found the regrade's peak). Production: all 248 gcpbatch regrades carry source_agent_job_id; no gcpbatch job names several agents. The rest of the note was not re-read."
+  details: "A regrade's measurement and lookup key take its source agent job's agent and model; the lookup answers only for a known agent."

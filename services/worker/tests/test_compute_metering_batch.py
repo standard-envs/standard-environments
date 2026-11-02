@@ -616,6 +616,50 @@ async def test_a_graders_peak_is_its_largest_at_the_declared_limits(session, use
     assert await measured_grader_peak(session, config) is None
 
 
+async def test_a_regrades_peak_belongs_to_the_agent_whose_output_it_grades(
+    session, users
+):
+    """A regrade (248 to 2026-11-01) has no agent of its own: its peak is keyed by the
+    source job's agent and model, never shared with another agent's or no agent's."""
+    from ge_worker.metering import measured_grader_peak
+
+    task = {"tasks": [{"path": f"cas:{TASK}"}]}
+    graded, other = await _job(session), await _job(session)
+    graded.harbor_job_config = {
+        **task,
+        "agents": [{"name": "claude-code", "model_name": "anthropic/claude-r"}],
+    }
+    other.harbor_job_config = {
+        **task,
+        "agents": [{"name": "codex", "model_name": "openai/gpt-r"}],
+    }
+    regrade = await _job(session)
+    # As `create_regrade_job` builds a Batch regrade: no agents, one CAS source.
+    regrade.harbor_job_config = {
+        **task,
+        "source_jobs": [
+            {"action": "regrade", "type": "cas", "path": "cas:ab:1", "trial": "t__1"}
+        ],
+    }
+    regrade.source_agent_job_id = graded.job_id
+    regrade.status = RunStatus.SUCCEEDED
+    await session.flush()
+    await _graded(
+        session,
+        regrade,
+        "grader",
+        0,
+        trial_cpu_peak_cores=0.9,
+        trial_memory_peak_mib=1800,
+    )
+    peak = {"cores": 0.9, "memory_mib": 1800}
+    config = regrade.harbor_job_config
+    assert await measured_grader_peak(session, config, graded.job_id) == peak
+    assert await measured_grader_peak(session, graded.harbor_job_config) == peak
+    assert await measured_grader_peak(session, config, other.job_id) is None
+    assert await measured_grader_peak(session, config) is None
+
+
 @pytest.mark.parametrize(
     "failed", [{"verifier_timeouts": 1}, {"oom_watched": False, "oom_kills": 0}]
 )

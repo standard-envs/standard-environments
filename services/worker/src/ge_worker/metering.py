@@ -171,7 +171,9 @@ async def _record_measurement(
     if attempt.subject_kind == "job":
         job = await session.get(JobSubmission, UUID(attempt.subject_id))
         if job is not None:
-            task, agent, model = job_task_and_agent(job.harbor_job_config)
+            task, agent, model = await graded_identity(
+                session, job.harbor_job_config, job.source_agent_job_id
+            )
     cores = used.trial_cpu_peak_cores
     await session.execute(
         pg_insert(ComputeUsageMeasurement)
@@ -188,13 +190,31 @@ async def _record_measurement(
     )
 
 
+async def graded_identity(
+    session: AsyncSession,
+    config: Mapping[str, Any] | None,
+    source_agent_job_id: UUID | None,
+) -> tuple[str | None, str | None, str | None]:
+    """(task, agent, model) whose output this job grades: its own one agent, else a
+    regrade's source agent job's, since a regrade carries no agent of its own."""
+    task, agent, model = job_task_and_agent(config)
+    if agent is None and source_agent_job_id is not None:
+        source = await session.get(JobSubmission, source_agent_job_id)
+        if source is not None:
+            _, agent, model = job_task_and_agent(source.harbor_job_config)
+    return task, agent, model
+
+
 async def measured_grader_peak(
-    session: AsyncSession, config: Mapping[str, Any] | None
+    session: AsyncSession,
+    config: Mapping[str, Any] | None,
+    source_agent_job_id: UUID | None = None,
 ) -> dict[str, float | int] | None:
     """The largest cores and memory graders of this job's task, agent and model used
     at declared limits; None unmeasured, or after a kill, timeout or unwatched run."""
-    task, agent, model = job_task_and_agent(config)
-    if task is None:
+    task, agent, model = await graded_identity(session, config, source_agent_job_id)
+    # Without one known agent the key would match every agent-less row of the task.
+    if task is None or agent is None:
         return None
     m, a, j = ComputeUsageMeasurement, ComputeUsageAttempt, JobSubmission
     # A run under lowered limits peaks below them, so it never sizes the next one; a

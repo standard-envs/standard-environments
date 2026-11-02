@@ -85,6 +85,9 @@ def verifier_timeouts(job_output: Path) -> int:
     """Trials under Harbor's *job_output* whose result.json records a verifier timeout;
     an unreadable result counts as none."""
     found = 0
+    # Review note (PR 1374): Harbor writes result.json only as `TrialResult` JSON
+    # (trial.py, `model_dump_json`), an object whose `exception_info` is an object or
+    # null, so a scalar or list here is no shape Harbor produces.
     for result in job_output.glob("*/result.json"):
         with contextlib.suppress(OSError, ValueError):
             info = json.loads(result.read_text()).get("exception_info") or {}

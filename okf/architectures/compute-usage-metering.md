@@ -82,8 +82,9 @@ references only, so a deleted job, analysis or user keeps its usage (R20):
 - `compute_usage_measurements` (since 2026-11-01), written with the close of an attempt
   its lane measured: the largest trial's peak memory and cores, the VM's peak memory,
   out-of-memory kills and whether they were watched, verifier timeouts, the disk's highest
-  use and any lowered container limits, keyed by
-  the job's one task digest, agent and model (NULL for a job of several).
+  use and any lowered container limits, keyed by the job's one task digest, agent and
+  model (`graded_identity`); a regrade, which carries no agent, takes its source agent
+  job's (`source_agent_job_id`), and a job of several agents or none is NULL.
 - `compute_usage_amounts`: estimate, billed, allocated and adjustment, in whole cents.
 - `compute_bill_lines`: the export summed per import key, in micro-dollars, so a
   month's lines sum to the invoice exactly.
@@ -119,6 +120,7 @@ measurement row in the same transaction; no file, no row. The grader's sizing lo
 under lowered limits peaks below them, and only from jobs that succeeded, since a failed
 job's grader may have stopped early; it stops lowering after any out-of-memory kill or
 verifier timeout, or a lowered run whose OOM watch broke (`oom_watched`, `verifier_timeouts`).
+It answers only for a known agent, so NULL-agent rows never size another job's grader.
 
 A lane that keeps a phase report but names no phase for an attempt means that attempt
 never started. A lane with no report falls back to launch-to-terminal time, marked
