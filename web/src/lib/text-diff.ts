@@ -7,8 +7,9 @@ export type DiffOp =
 /** Myers' shortest edit script from *a* to *b*, one op per element, in order. */
 export function diffSequence<T>(a: readonly T[], b: readonly T[]): DiffOp[] {
   // No word cap (PR 1414 review): the heaviest real candidate marked in about 330 ms, and one
-  // 20,000-word paragraph with a third of its words replaced takes 570 ms. Bound this when a real
-  // page is measured slow, not before.
+  // 20,000-word paragraph with a third of its words replaced takes 570 ms. The trace grows with the
+  // square of one block's edits, and a block keeping under half its words skips this, so only a
+  // huge, mostly kept block costs much. Bound this when a real page is measured slow, not before.
   const n = a.length, m = b.length, offset = n + m + 1;
   const v = new Int32Array(2 * offset + 1);
   // Each step keeps only the diagonals it can read back, so memory grows with the edits.
