@@ -25,6 +25,8 @@ from ra_common import EXIT_FINDINGS, EXIT_OK, cli, emit
 
 STATUSES = ("passed in the first round", "passed after a rerun", "never passed", "never ran")
 NOT_ANALYZED = "(not analyzed)"
+# Review (PR 1375), kept: no older heading to read. An app job writes and checks its report in one fresh
+# folder under one skill, and `--previous` reads only recommendations.json, so no SUMMARY.md crosses versions.
 HELD_BACK = "## Suggestions held back"
 CSV_COLUMNS = (
     "benchmark_id",
@@ -539,6 +541,9 @@ class Run:
     def criteria(self) -> list[str]:
         """Each distinct grading criterion the staged runs recorded, in its own words, read
         from the grader's files because the metrics keep only the scored ones."""
+        # Review (PR 1375), kept: every staged detail file counts, whichever the app shows first. In
+        # production all 5,435 sit in verifier/, and the 38 trials with two formats hold the grader's
+        # own words in both (`reward-details.json`, `grading_details.json`), so neither misleads a hold.
         folders = (self.out / (e["files"].get("dir") or "raw/missing") for e in self.index["executions"])
         paths = (path for folder in folders for path in sorted(folder.rglob("*.json")))
         details = (path for path in paths if path.name in ra_metrics.CRITERION_FILES)
@@ -607,7 +612,8 @@ class Run:
 
     def recommendations(self, partial: bool = False) -> dict[str, Any]:
         """recommendations.json: the task suggestions, the master summary's run suggestions, and the
-        verdicts on the earlier ones; an app run also lists the run suggestions it held back."""
+        verdicts on the earlier ones; `held_back` lists what the suggestion check refused and, in an
+        app run, the run suggestions the habit check refused."""
         found = self.task_recommendations()
         suggestions, verdicts, held = self.run_recommendations(partial)
         # Review (PR 1375), kept: a held run suggestion's words stay in SUMMARY.md, in its block and in
@@ -616,7 +622,8 @@ class Run:
         refused = self.check_refusals()
         kept = [s for s in found["suggestions"] + suggestions if s["id"] not in refused]
         merged = {**found, "suggestions": kept, "verdicts": found["verdicts"] + verdicts}
-        held = held + [{"id": key, "reason": reason} for key, reason in refused.items()]
+        rows = {s["id"]: s for s in self.checked_suggestions()}
+        held = held + [{"id": k, "reason": why, "words": ra_check.held_words(rows[k])} for k, why in refused.items()]
         return {**merged, "held_back": held} if held else merged
 
     def task_recommendations(self) -> dict[str, Any]:

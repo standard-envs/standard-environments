@@ -220,7 +220,10 @@ quote against the suggestion, then moves a refused one to `held_back`, the same 
 check uses. Nothing else holds a suggestion back: one the reader did not reach, a broken answer
 file or a quote that is not in the words all publish, as every suggestion did before this check,
 so a reader that fails cannot empty a report. The `built_from` marker only decides whether
-`check` writes a new brief, and it changes with a suggestion, a criterion or a rule row.
+`check` writes a new brief, and it changes with a suggestion, a criterion or a rule row. The app's
+final check has no answer file in its copy, so it keeps a hold from `recommendations.json` only
+while the suggestion's words match the digest the hold carries. `ra_plan` counts the reader only
+when criteria are staged.
 
 The rule rows are `config/suggestion-rules.toml`, and a test holds each `id` to a hazard in the
 eval rubric, so the next rule is one row. Only `answer-leak` is a row today, because that is the
@@ -636,7 +639,7 @@ more problems (`ra_common.RUN_SUGGESTION_PROBLEMS`), so a run of one problem get
 suggestions, and `recommendations.json` lists each merged habit text once. When the check still
 refuses a run suggestion after the master's one resume, the app's final check
 (`finish --partial`) publishes the others and lists the refused one under `held_back` in
-`recommendations.json` (id and reason, no text); `SUMMARY.md` ends with "Suggestions held
+`recommendations.json` (id, reason and a digest of the words, no text); `SUMMARY.md` ends with "Suggestions held
 back" naming it. Passed still means any reward above 0 unless `--pass-at` sets a bar, since
 fractional reward is how this platform analyzes runs (principal, 2026-10-27). Each results table
 now opens with a "Passed means" row (`ra_common.pass_rule`), `results.csv` has a `pass_rule`

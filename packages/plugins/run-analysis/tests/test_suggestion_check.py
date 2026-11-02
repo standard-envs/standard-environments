@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 import ra_common
 import ra_metrics
+import ra_plan
 import ra_report
 from ra_test_support import TASK_PASSED_ONCE, block_for, write_analysis
 from test_habits import AGENT_CHANGE, _finish, _ids, _reports, _with_habit
@@ -162,6 +163,21 @@ def test_no_criteria_means_nothing_to_check(analyzed, out):
     assert _brief(out) is None
 
 
+def test_a_run_with_no_criteria_plans_no_check_agent(analyzed, out, capsys):
+    """The count shown before agents start leaves out a reader that cannot be sent."""
+    for name in ra_metrics.CRITERION_FILES:
+        for path in out.rglob(name):
+            path.unlink()
+    assert ra_plan.main(["--out", str(out), "--json"]) == 0
+    empty = json.loads(capsys.readouterr().out)
+    _staged_criteria(out, analyzed)
+    assert ra_plan.main(["--out", str(out), "--json"]) == 0
+    staged = json.loads(capsys.readouterr().out)
+
+    assert (empty["check_agents"], staged["check_agents"]) == (0, 1)
+    assert staged["total_agents"] - empty["total_agents"] == 1
+
+
 def test_no_suggestion_means_nothing_to_check(analyzed, out):
     """A report with nothing to publish needs no reader."""
     _staged_criteria(out, analyzed)
@@ -258,6 +274,18 @@ def test_a_hold_survives_the_apps_final_check(suggested, out, capsys):
     found = _published(out, capsys)
 
     assert found["suggestions"] == [] and [row["id"] for row in found["held_back"]] == [suggested]
+
+
+def test_a_rewrite_the_final_check_never_read_is_not_held(suggested, analyzed, out, capsys):
+    """With no answer file left, the hold kept for the old words proves nothing about new ones."""
+    _answer(out, [{"id": suggested, "rule": "answer-leak", "quote": LEAK}])
+    _published(out, capsys)
+    (out / ra_common.SUGGESTION_CHECK_NAME).unlink()
+    _suggested(out, analyzed, change="Compare the grader's bar with the rubric it states.")
+
+    found = _published(out, capsys)
+
+    assert len(found["suggestions"]) == 1 and "held_back" not in found
 
 
 def test_the_final_check_keeps_only_this_checks_holds(suggested, out, capsys):

@@ -179,14 +179,20 @@ def check_refusals(answers: Any, rows: list[dict[str, Any]], rules: dict[str, st
     return refused
 
 
+def held_words(row: dict[str, Any]) -> str:
+    """A digest of the words a hold was decided on, so it cannot outlive them; it holds no text."""
+    return ra_common.fingerprint(ra_common.one_line(row["change"]), ra_common.one_line(row["expect"]))
+
+
 def kept_refusals(recommendations: Any, rows: list[dict[str, Any]], rules: dict[str, str]) -> dict[str, str]:
     """The holds of the check that a report's recommendations.json already lists, for *rows*
-    still in the report; a hold no rule names belongs to another check."""
+    still in the report in the same words; a hold no rule names belongs to another check."""
     listed = recommendations.get("held_back") if isinstance(recommendations, dict) else None
     entries = [h for h in listed if isinstance(h, dict)] if isinstance(listed, list) else []
-    reasons = {h.get("id"): h.get("reason") for h in entries if isinstance(h.get("id"), str)}
-    kept = {row["id"]: reasons.get(row["id"]) for row in rows}
-    return {key: why for key, why in kept.items() if isinstance(why, str) and why.split(": ")[0] in rules}
+    holds = {h.get("id"): h for h in entries if isinstance(h.get("id"), str)}
+    same = (holds[row["id"]] for row in rows if holds.get(row["id"], {}).get("words") == held_words(row))
+    reasons = {hold["id"]: hold.get("reason") for hold in same}
+    return {key: why for key, why in reasons.items() if isinstance(why, str) and why.split(": ")[0] in rules}
 
 
 def split_problems(problems: list[str]) -> tuple[list[str], dict[int, list[str]]]:

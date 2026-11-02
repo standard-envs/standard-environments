@@ -63,7 +63,8 @@ FACT_FIELDS = (
 )
 
 
-#: The suggestion check's one reader, which stops at once when nothing needs reading.
+#: The suggestion check's one reader, planned when criteria are staged; with no suggestion to
+#: read it stops at once, which a plan made before the analysis cannot know.
 CHECK_AGENTS = 1
 
 
@@ -454,11 +455,12 @@ def main(argv: list[str] | None = None) -> int:
     master_agents = 0 if single_job else int(bool(groups) or not run.master_reusable())
     ran = {task_id for unit in run.units.values() for task_id in unit["task_ids"]}
     files = [e["files"] for e in run.index["executions"]]
+    check_agents = CHECK_AGENTS if run.criteria else 0
     plan = {
         "helper_agents": len(helpers),
         "master_agents": master_agents,
-        "check_agents": CHECK_AGENTS,
-        "total_agents": len(helpers) + master_agents + CHECK_AGENTS,
+        "check_agents": check_agents,
+        "total_agents": len(helpers) + master_agents + check_agents,
         "tasks_to_analyze": len(todo),
         "tasks_reused": len(run.units) - len(todo),
         "tasks_never_ran": len(run.index["tasks"]) - len(ran),

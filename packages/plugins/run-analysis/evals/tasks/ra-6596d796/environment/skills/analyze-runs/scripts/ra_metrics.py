@@ -374,6 +374,9 @@ def criterion_texts(details: Any) -> list[str]:
 def grade_detail_texts(details: Any) -> list[str]:
     """Each verifier's rationale: `grade_details.json` holds no criterion wording, which stays
     in the task's hidden `tests/grading_config.json`, and the judge's reasons are what it has."""
+    # Review (PR 1375), kept: a suggestion can repeat only what its analyst read, and analysts read these
+    # same staged files. No trial stages that config (0 of 6,755 records), so the rationale is all the
+    # hidden wording a report can carry, and the reader needs nothing more to check it.
     rows = objects(mapping(details).get("verifier_results"))
     texts = [mapping(row.get("verifier_result_values")).get("grade_rationale") for row in rows]
     return [text for text in texts if isinstance(text, str) and text]
