@@ -49,6 +49,7 @@ from collections.abc import Awaitable, Callable, Generator, Iterable, Iterator, 
 from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path, PurePath, PurePosixPath
 from typing import IO, Any
 from uuid import UUID
@@ -2312,20 +2313,36 @@ def _scoped_listing(
     )
 
 
+def run_file_pages(
+    resolved: ResolvedTrialArtifacts,
+) -> Callable[[str | None], TrialFileListing]:
+    """`list_run_files` for any directory of one resolve; a stored tree's manifest is
+    read once for all of them, since each read scrubs every path in it. Blocking."""
+    if resolved.tree is None:
+        return partial(list_run_files, resolved)
+    return partial(_stored_listing, *_manifest_run_rows(resolved))
+
+
+def _stored_listing(
+    rows: list[TrialFileRead], cuts: list[str], directory: str | None
+) -> TrialFileListing:
+    """A stored tree's listing of *directory* from its manifest *rows* and *cuts*."""
+    # A directory is cut only by what was cut somewhere under it.
+    under = f"{directory}/" if directory else ""
+    truncated = any(path.startswith(under) for path in cuts)
+    if directory is None and len(rows) > MAX_RUN_FILES:
+        # One answer stays bounded; a directory request is as big as its directory.
+        rows, truncated = rows[:MAX_RUN_FILES], True
+    return _scoped_listing(rows, truncated, directory)
+
+
 def list_run_files(
     resolved: ResolvedTrialArtifacts, directory: str | None = None
 ) -> TrialFileListing:
     """Every retained file of this trial's run folder that is safe to open; a
     stored tree is listed from its manifest, never fetched (452). Blocking."""
     if resolved.tree is not None:
-        rows, cuts = _manifest_run_rows(resolved)
-        # A directory is cut only by what was cut somewhere under it.
-        under = f"{directory}/" if directory else ""
-        truncated = any(path.startswith(under) for path in cuts)
-        if directory is None and len(rows) > MAX_RUN_FILES:
-            # One answer stays bounded; a directory request is as big as its directory.
-            rows, truncated = rows[:MAX_RUN_FILES], True
-        return _scoped_listing(rows, truncated, directory)
+        return _stored_listing(*_manifest_run_rows(resolved), directory)
     children: list[str] = []
     if directory is None:
         entries, truncated = _run_folder(resolved)
