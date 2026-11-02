@@ -32,3 +32,38 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named by the impact check through temporal-orchestration.md. Searched it for PluginRun, plugin_run, restart, retry and attempt: its only retry mention is Batch job retry gaps, which this change does not touch. Not re-read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/analyze-survives-deploy"
+  at: "2026-11-02T20:04:01Z"
+  kind: reread
+  status: pass
+  method: "Read the plugin-run staging paragraph against retry.RESTART_SAFE and the stage activity options in workflows/plugin_run.py, plugin_runs.stage's refusal typing, and run_file_pages/_stored_listing in trial_artifacts.py with its caller _whole_listing in plugin_inputs.py. Did not re-read the rest of the note."
+  details: "The staging paragraph no longer says three attempts: a cut stage retries with no attempt cap and a refusal fails at once; a stored tree's listing reads its manifest once per resolve (timings from bench_scaling.out)."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/analyze-survives-deploy"
+  at: "2026-11-02T20:04:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because plugin_inputs.py or trial_artifacts.py changed (a stored tree's directory listings now share one manifest read, run_file_pages). Searched the note for list_run_files, _manifest_run_rows, _whole_listing, run_file_pages, MAX_RUN_FILES, listing and directory page: no passage describes how a listing walk reads a stored manifest. Did not read the note in full."
+  details: "No change: the note states nothing about the listing walk."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/analyze-survives-deploy"
+  at: "2026-11-02T20:04:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because plugin_inputs.py or trial_artifacts.py changed (a stored tree's directory listings now share one manifest read, run_file_pages). Searched the note for list_run_files, _manifest_run_rows, _whole_listing, run_file_pages, MAX_RUN_FILES, listing and directory page: no passage describes how a listing walk reads a stored manifest. Did not read the note in full."
+  details: "No change: the note states nothing about the listing walk."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/analyze-survives-deploy"
+  at: "2026-11-02T20:04:03Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because plugin_inputs.py or trial_artifacts.py changed (a stored tree's directory listings now share one manifest read, run_file_pages). Searched the note for list_run_files, _manifest_run_rows, _whole_listing, run_file_pages, MAX_RUN_FILES, listing and directory page: no passage describes how a listing walk reads a stored manifest. Did not read the note in full."
+  details: "No change: the note states nothing about the listing walk."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/analyze-survives-deploy"
+  at: "2026-11-02T20:04:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because plugin_inputs.py or trial_artifacts.py changed (a stored tree's directory listings now share one manifest read, run_file_pages). Searched the note for list_run_files, _manifest_run_rows, _whole_listing, run_file_pages, MAX_RUN_FILES, listing and directory page: no passage describes how a listing walk reads a stored manifest. Did not read the note in full."
+  details: "No change: the note states nothing about the listing walk."
