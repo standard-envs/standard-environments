@@ -282,7 +282,8 @@ async def _lock_scope(session: AsyncSession, scope: _Scope, family: TaskFamily) 
 async def _touch_review_events(
     session: AsyncSession, scope: _Scope, family: TaskFamily
 ) -> None:
-    """Tell every open panel listing this task that it moved; reads stay the truth."""
+    """Tell every group in scope that launched this task that its round moved; reads
+    stay the truth. A run opens the round whether or not its own launch captured one."""
     # Distinct: a group that launched two versions of the task bumps once.
     groups = (
         sa.select(RunGroup.group_id, sa.literal(1))
@@ -291,7 +292,6 @@ async def _touch_review_events(
         .where(
             _groups_in(scope),
             RunGroupTask.task_id.in_(task_versions(family)),
-            RunGroupTask.review_snapshot.is_not(None),
         )
         # One row order for every bump, so two tasks' bumps cannot deadlock.
         .order_by(RunGroup.group_id)

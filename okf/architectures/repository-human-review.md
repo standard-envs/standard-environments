@@ -294,12 +294,13 @@ not committed when it looked. A preparation failure never changes a run's outcom
 
 `run_group_review_events` is one counter per group, published to Zero as only the group
 ID and revision. Recording a change to a round, creating a presentation and saving a
-decision bump it, in one statement, for every in-scope group that has the task; the
+decision bump it, in one statement, for every in-scope group that has the task, including
+one whose own launch captured no review, since its runs open the same round; the
 first bump creates each row. There are no
 triggers on core tables, so writes to tasks, trials and jobs do not depend on this
 feature. The `runGroups.reviewEvents` query uses the existing group grant, and the web
-invalidates one batched readiness query when the revision changes, with no per-item
-timer. A group with no row simply has no events.
+invalidates that group's review reads (an open reader, a run menu's shown line) when the
+revision changes, with no per-item timer. A group with no row simply has no events.
 
 ## Not established here
 

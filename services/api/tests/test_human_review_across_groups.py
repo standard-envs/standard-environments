@@ -131,6 +131,34 @@ async def test_a_run_without_a_group_or_a_declared_review_says_so(
     assert (read["task_id"], read["state"]) == (str(task.task_id), "unsupported")
 
 
+async def test_a_run_without_its_own_contract_hears_its_rounds_events(
+    client, session, users, monkeypatch, bundle_storage, api_app
+):
+    """A group whose launch captured no review still opens the task's round from its
+    run, so the round's writes bump that group's counter and its reader refreshes."""
+    _, task, _, groups = await _groups(
+        client, session, monkeypatch, bundle_storage, api_app, "nop", "oracle"
+    )
+    await prepare_as_worker(client, groups[0], task.task_id, OWNER)
+    await session.execute(
+        sa.update(RunGroupTask)
+        .where(RunGroupTask.group_id == groups[1])
+        .values(review_snapshot=None)
+    )
+    await session.commit()
+    before = await _revision(session, groups[1])
+    [read] = await _run_reviews(client, session, groups[1:])
+    assert read["state"] == "ready"
+
+    opened = await client.post(
+        f"/run-groups/{groups[0]}/human-review/{task.task_id}/open",
+        headers=as_user(OWNER),
+    )
+
+    assert opened.status_code == 200, opened.text
+    assert await _revision(session, groups[1]) == before + 1
+
+
 async def test_a_slot_replacement_run_opens_its_groups_review(
     client, session, users, monkeypatch, bundle_storage, api_app
 ):
