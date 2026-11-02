@@ -46607,7 +46607,7 @@
     },
     "/runs/{job_id}/human-review": {
       "get": {
-        "description": "Read the review of the task a graded run ran; its `group_id` names the routes\nthe reader uses next.",
+        "description": "Read the review of the task a run ran; its `group_id` names the routes\nthe reader uses next.",
         "operationId": "runHumanReview",
         "parameters": [
           {
