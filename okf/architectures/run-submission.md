@@ -1449,7 +1449,9 @@ from `tasks` and `run_groups` at any depth and fails on a table naming a person 
 is in neither. A job that also ran another task's trial refuses too, since run
 deletion purges whole jobs. Each owned run group pinning the version drops it from
 `selected_task_count` and `planned_trial_count`; a group whose only member it was is
-deleted. The confirm takes the task-identity lock, then the version's custom benchmarks `FOR UPDATE` in
+deleted. Human-review rounds holding one of its runs go with its slots, and the task's
+other declared launches are marked due so the review sweep prepares them a new round
+(`repository-human-review.md`). The confirm takes the task-identity lock, then the version's custom benchmarks `FOR UPDATE` in
 id order, then the `tasks` row and its run groups `FOR UPDATE` before its last check (a version
 save locks the identity before its benchmarks, and a launch holds its benchmark `FOR SHARE`
 before it needs the task, so this order meets both without a cycle), so a launch's foreign-key check waits for it, and a

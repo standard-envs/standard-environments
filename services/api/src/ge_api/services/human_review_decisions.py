@@ -16,7 +16,6 @@ from ge_api.db.tables.human_reviews import (
     HumanReviewPresentation,
     HumanReviewSample,
 )
-from ge_api.db.tables.run_groups import RunGroupAttemptSlot
 from ge_api.human_review_schemas import (
     HumanReviewRead,
     HumanReviewSave,
@@ -36,6 +35,7 @@ from ge_api.services.human_review_access import (
     _scope,
     _task_family,
     _touch_review_events,
+    sample_versions,
 )
 from ge_api.services.human_review_reads import read_human_review
 from ge_core.ports.identity import Principal
@@ -162,20 +162,23 @@ async def save_human_review(
     if presentation.revision != body.expected_revision:
         raise HumanReviewConflict("review revision changed; reload before saving")
     rows = (
-        await session.execute(
-            sa.select(HumanReviewCandidate.candidate_id, RunGroupAttemptSlot.task_id)
-            .join(
-                HumanReviewSample,
-                HumanReviewSample.sample_id == HumanReviewCandidate.sample_id,
+        (
+            await session.execute(
+                sa.select(HumanReviewCandidate.candidate_id, HumanReviewSample)
+                .join(
+                    HumanReviewSample,
+                    HumanReviewSample.sample_id == HumanReviewCandidate.sample_id,
+                )
+                .where(
+                    HumanReviewCandidate.presentation_id == presentation.presentation_id
+                )
             )
-            .join(
-                RunGroupAttemptSlot,
-                RunGroupAttemptSlot.slot_id == HumanReviewSample.slot_id,
-            )
-            .where(HumanReviewCandidate.presentation_id == presentation.presentation_id)
         )
-    ).tuples()
-    members = {candidate: version for candidate, version in rows}
+        .tuples()
+        .all()
+    )
+    ran = await sample_versions(session, (sample for _, sample in rows))
+    members = {candidate: ran[sample.sample_id][0] for candidate, sample in rows}
     if not set(body.selected_candidate_ids) <= members.keys():
         raise HumanReviewConflict("a selected candidate is outside this presentation")
     versions = set(members.values())

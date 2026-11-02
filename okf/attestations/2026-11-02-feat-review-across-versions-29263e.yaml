@@ -75,3 +75,31 @@
   status: pass
   method: "Re-read the human review descriptor paragraphs against ge_core/human_review.py ReviewDescriptor; the rest of the note was not read."
   details: "group_by is optional, task by default, with task_version kept as the earlier spelling; neither separates two launches."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/feat-review-across-versions"
+  at: "2026-11-02T02:28:48Z"
+  kind: reread
+  status: pass
+  method: "Read the Hashes section against human_review_preparation._prepare_cohort and _check_cohort_original (originals keyed by executed task digest). The rest of the note was not re-read."
+  details: "Candidates share the raw and rendered Original within one task version; each version keeps its own."
+- note: "okf/architectures/repository-human-review.md"
+  by: "claude/feat-review-across-versions"
+  at: "2026-11-02T02:28:49Z"
+  kind: reread
+  status: pass
+  method: "Re-read the comparison and deletion paragraphs against ge_core.human_review.EffectiveHumanReview.comparison_digest, migration c5f2a8e91d36 (slot FK, human_review_round_gone trigger) and task_deletion.remove_version; test_deleting_a_version_takes_the_rounds_holding_it and test_where_a_version_declared_its_review_never_separates_two_launches fail before and pass after."
+  details: "Provenance fields leave the settings comparison; deleting a version deletes every round holding its runs and marks the task's other launches due."
+- note: "okf/runbooks/repository-human-review.md"
+  by: "claude/feat-review-across-versions"
+  at: "2026-11-02T02:28:49Z"
+  kind: reread
+  status: pass
+  method: "Re-read the comparison and deletion paragraphs against ge_core.human_review.EffectiveHumanReview.comparison_digest, migration c5f2a8e91d36 (slot FK, human_review_round_gone trigger) and task_deletion.remove_version; test_deleting_a_version_takes_the_rounds_holding_it and test_where_a_version_declared_its_review_never_separates_two_launches fail before and pass after."
+  details: "Provenance fields leave the settings comparison; deleting a version deletes every round holding its runs and marks the task's other launches due."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat-review-across-versions"
+  at: "2026-11-02T02:28:50Z"
+  kind: reread
+  status: pass
+  method: "Read the task-deletion section against task_deletion.remove_version (the review_prepared_at reset) and the samples' slot FK; the rest of the note was not re-read."
+  details: "Deleting a version takes the review rounds holding its runs and marks the task's other declared launches due."

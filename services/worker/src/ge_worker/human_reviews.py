@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Awaitable, Callable
 from datetime import datetime
+from typing import NamedTuple
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -37,8 +38,14 @@ logger = logging.getLogger(__name__)
 
 #: Prepare one group's task as its submitter: (session, group, task, submitter).
 _Prepare = Callable[[AsyncSession, UUID, UUID, str], Awaitable[HumanReviewRead]]
-#: A group able to prepare a task's round: (group, the version it ran, submitter).
-_Candidate = tuple[UUID, UUID, str]
+
+
+class _Candidate(NamedTuple):
+    """A group able to prepare a task's round, the version it ran and its submitter."""
+
+    group_id: UUID
+    task_id: UUID
+    submitter: str
 
 
 async def prepare_reviews(
@@ -141,7 +148,9 @@ async def prepare_reviews(
     # it once, as the first selected submitter who still has Edit access.
     pending: dict[tuple[str, TaskFamily], list[_Candidate]] = {}
     for group_id, task_id, owner, key, org, name in selected:
-        pending.setdefault((key, (org, name)), []).append((group_id, task_id, owner))
+        pending.setdefault((key, (org, name)), []).append(
+            _Candidate(group_id, task_id, owner)
+        )
 
     async def prepare(
         session: AsyncSession, group_id: UUID, task_id: UUID, owner: str
@@ -179,7 +188,7 @@ async def _prepare_scope(
     settled: list[UUID] | None = None
     ready = False
     queue, widened = list(candidates), False
-    seen = [group for group, _, _ in candidates]
+    seen = [candidate.group_id for candidate in candidates]
     while queue:
         group_id, task_id, owner = queue.pop(0)
         try:
@@ -201,10 +210,10 @@ async def _prepare_scope(
             if not queue and not widened:
                 # The scope's other submitters, then a shared scope's benchmark owner,
                 # so revoked grants strand no run.
-                tried = {submitter for _, _, submitter in candidates}
+                tried = {candidate.submitter for candidate in candidates}
                 others = await _other_submitters(sessions, key, family)
-                queue = [row for row in others if row[2] not in tried]
-                seen += [group for group, _, _ in others]
+                queue = [row for row in others if row.submitter not in tried]
+                seen += [row.group_id for row in others]
                 widened = True
         except Exception as exc:  # noqa: BLE001 -- a display failure cannot fail the run
             # A multi-attempt group never reaches here: launch refuses repeated attempts
@@ -222,7 +231,9 @@ async def _prepare_scope(
         if settled is not None:
             await _mark_prepared(session, key, family, stamped_at, settled, seen)
         else:
-            await _mark_due(session, [(group, task) for group, task, _ in candidates])
+            await _mark_due(
+                session, [(row.group_id, row.task_id) for row in candidates]
+            )
     return ready
 
 
@@ -260,7 +271,10 @@ async def _other_submitters(
     # One scope shares one benchmark and privacy, so the newest row speaks for all.
     if rows and rows[0].owner_id is not None and not rows[0].private:
         seen.setdefault(rows[0].owner_id, (rows[0].group_id, rows[0].task_id))
-    return [(group_id, task_id, owner) for owner, (group_id, task_id) in seen.items()]
+    return [
+        _Candidate(group_id, task_id, owner)
+        for owner, (group_id, task_id) in seen.items()
+    ]
 
 
 async def _mark_prepared(

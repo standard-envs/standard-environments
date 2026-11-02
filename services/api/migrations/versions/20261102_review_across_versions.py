@@ -33,6 +33,9 @@ FROM (
 WHERE ordered.collection_id = c.collection_id AND c.round_number <> ordered.number
 """
 # Every declared launch is due again, so the sweep prepares each task's new round.
+# Review note: the old worker, live until the deploy, may re-stamp these unchanged;
+# that strands only a task already launched in two versions, and production held none
+# (2026-11-01: every declared task's launches ran one version).
 _REPREPARE = """
 UPDATE run_group_tasks SET review_prepared_at = NULL
 WHERE review_snapshot IS NOT NULL
@@ -54,6 +57,16 @@ BEGIN
   END IF;
   RAISE EXCEPTION 'human review evidence is immutable' USING ERRCODE = '23514';
 END $$;
+"""
+_SAMPLES = "human_review_samples"
+_ROUND_GONE = """
+CREATE FUNCTION ge_human_review_round_gone() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  DELETE FROM human_review_collections WHERE collection_id = OLD.collection_id;
+  RETURN NULL;
+END $$;
+CREATE TRIGGER human_review_round_gone AFTER DELETE ON human_review_samples
+  FOR EACH ROW EXECUTE FUNCTION ge_human_review_round_gone();
 """
 _WORKING = (
     "'state','coverage','membership_digest','inventory_digest',"
@@ -102,11 +115,29 @@ def upgrade() -> None:
             server_default="{}",
         ),
     )
+    # A round frozen with a run whose slot goes (its version or group deleted) goes
+    # whole, since it can no longer show what it froze.
+    op.create_index(op.f("ix_human_review_samples_slot_id"), _SAMPLES, ["slot_id"])
+    op.create_foreign_key(
+        op.f("fk_human_review_samples_slot_id"),
+        _SAMPLES,
+        "run_group_attempt_slots",
+        ["slot_id"],
+        ["slot_id"],
+        ondelete="CASCADE",
+    )
+    op.execute(_ROUND_GONE)
     op.execute(_REPREPARE)
 
 
 def downgrade() -> None:
     """Return to one round sequence per task version; numbers stay unique in each."""
+    op.execute(f"DROP TRIGGER human_review_round_gone ON {_SAMPLES}")
+    op.execute("DROP FUNCTION ge_human_review_round_gone()")
+    op.drop_constraint(
+        op.f("fk_human_review_samples_slot_id"), _SAMPLES, type_="foreignkey"
+    )
+    op.drop_index(op.f("ix_human_review_samples_slot_id"), table_name=_SAMPLES)
     op.drop_column("human_review_decisions", "shown_task_ids")
     _freeze(_WORKING)
     op.drop_index(op.f(_INDEX), table_name=_TABLE)

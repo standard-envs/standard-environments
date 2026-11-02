@@ -293,6 +293,28 @@ def test_group_by_defaults_to_task_and_never_separates_two_launches() -> None:
     assert changed.comparison_digest() != current.comparison_digest()
 
 
+def test_where_a_version_declared_its_review_never_separates_two_launches() -> None:
+    """The same review declared in the task or taken from the repository, with the
+    role set either way, compares under one digest; the role itself still splits."""
+    repository = resolve_human_review(task(), settings())
+    declared = resolve_human_review(
+        task(
+            human_review=deepcopy(DESCRIPTOR), ge={"machine_result_role": "task_score"}
+        ),
+        settings(),
+    )
+    integrity = resolve_human_review(
+        task(ge={"machine_result_role": "execution_integrity"}), settings()
+    )
+    assert repository is not None and declared is not None and integrity is not None
+    assert (repository.origin, repository.machine_result_role_origin) != (
+        declared.origin,
+        declared.machine_result_role_origin,
+    )
+    assert repository.comparison_digest() == declared.comparison_digest()
+    assert integrity.comparison_digest() != repository.comparison_digest()
+
+
 @pytest.mark.parametrize(
     "changes",
     [

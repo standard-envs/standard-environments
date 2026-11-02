@@ -56,7 +56,7 @@ class HumanReviewCollection(Base):
     #: The task a round compares: every version sharing its org and name.
     task_org: Mapped[str] = mapped_column(sa.Text, nullable=False)
     task_name: Mapped[str] = mapped_column(sa.Text, nullable=False)
-    #: The version the newest launch ran, whose captured contract the round renders under.
+    #: The newest launch's version, whose captured contract the round renders under.
     task_id: Mapped[UUID] = mapped_column(
         sa.Uuid, sa.ForeignKey("tasks.task_id", ondelete="CASCADE"), nullable=False
     )
@@ -100,7 +100,13 @@ class HumanReviewSample(Base):
         sa.ForeignKey("human_review_collections.collection_id", ondelete="CASCADE"),
         nullable=False,
     )
-    slot_id: Mapped[UUID] = mapped_column(sa.Uuid, nullable=False)
+    #: Deleting the slot deletes the whole round (trigger `human_review_round_gone`).
+    slot_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("run_group_attempt_slots.slot_id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
     trial_id: Mapped[UUID] = mapped_column(sa.Uuid, nullable=False, index=True)
     job_id: Mapped[UUID] = mapped_column(sa.Uuid, nullable=False, index=True)
     attempt_number: Mapped[int] = mapped_column(sa.Integer, nullable=False)

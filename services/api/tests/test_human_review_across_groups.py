@@ -752,6 +752,62 @@ async def test_every_version_of_a_task_compares_in_one_round(
     assert (row["state"], row["eligible_count"]) == ("ready", 2)
 
 
+async def test_deleting_a_version_takes_the_rounds_holding_it(
+    client, session, users, monkeypatch, bundle_storage, api_app
+):
+    """A round frozen with version 1's output goes when version 1 is deleted, though it
+    renders under version 2, and version 2's runs are due for a round of their own."""
+    from ge_api.db.tables import CanonicalDatasetTask, Task
+    from ge_api.services.task_deletion import remove_version
+
+    first, second, groups = await _versions(
+        client, session, monkeypatch, bundle_storage, api_app
+    )
+    # Launched later, as a real second launch is, so the round renders under it.
+    await session.execute(
+        sa.update(RunGroup)
+        .where(RunGroup.group_id == groups[1])
+        .values(created_at=RunGroup.created_at + timedelta(minutes=1))
+    )
+    await session.commit()
+    prepared = await prepare_as_worker(client, groups[0], first, OWNER)
+    assert (prepared["state"], prepared["eligible_count"]) == ("ready", 2)
+    assert await session.scalar(sa.select(HumanReviewCollection.task_id)) == second
+    # Settled, as the sweep stamps every launch it prepared; and in no canonical
+    # dataset, as production's reviewed versions are (2026-11-01: 0 of 12).
+    await session.execute(
+        sa.update(RunGroupTask).values(review_prepared_at=sa.func.now())
+    )
+    await session.execute(
+        sa.delete(CanonicalDatasetTask).where(CanonicalDatasetTask.task_id == first)
+    )
+    await session.commit()
+
+    await remove_version(session, await session.get(Task, first))
+    await session.commit()
+
+    assert (
+        await session.scalar(sa.select(sa.func.count(HumanReviewSample.sample_id))) == 0
+    )
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count(HumanReviewCollection.collection_id))
+        )
+        == 0
+    )
+    due = await session.scalar(
+        sa.select(RunGroupTask.review_prepared_at).where(
+            RunGroupTask.group_id == groups[1], RunGroupTask.task_id == second
+        )
+    )
+    assert due is None
+    again = await prepare_as_worker(client, groups[1], second, OWNER)
+    assert (again["state"], again["eligible_count"]) == (
+        "insufficient_eligible_outputs",
+        1,
+    )
+
+
 async def test_a_version_that_changed_the_input_compares_with_its_own_original(
     client, session, users, monkeypatch, bundle_storage, api_app
 ):

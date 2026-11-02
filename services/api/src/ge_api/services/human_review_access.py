@@ -241,6 +241,21 @@ def task_versions(family: TaskFamily) -> sa.Select[tuple[UUID]]:
     return sa.select(Task.task_id).where(Task.org == family[0], Task.name == family[1])
 
 
+async def sample_versions(
+    session: AsyncSession, samples: Iterable[HumanReviewSample]
+) -> dict[UUID, tuple[UUID, int]]:
+    """Read the task version (id and number) each sample's slot ran, by sample id; every
+    sample's slot exists, since deleting a slot deletes its round."""
+    samples = list(samples)
+    rows = await session.execute(
+        sa.select(RunGroupAttemptSlot.slot_id, Task.task_id, Task.version)
+        .join(Task, Task.task_id == RunGroupAttemptSlot.task_id)
+        .where(RunGroupAttemptSlot.slot_id.in_({sample.slot_id for sample in samples}))
+    )
+    by_slot = {slot_id: (task_id, version) for slot_id, task_id, version in rows}
+    return {sample.sample_id: by_slot[sample.slot_id] for sample in samples}
+
+
 def _rounds_of(family: TaskFamily) -> sa.ColumnElement[bool]:
     """Filter collection rounds to *family*'s comparison."""
     return sa.and_(

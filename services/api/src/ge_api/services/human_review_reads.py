@@ -21,7 +21,6 @@ from ge_api.db.tables.human_reviews import (
     HumanReviewPresentation,
     HumanReviewSample,
 )
-from ge_api.db.tables.run_groups import RunGroupAttemptSlot
 from ge_api.human_review_schemas import (
     HumanReviewCandidateRead,
     HumanReviewDecisionRead,
@@ -47,6 +46,7 @@ from ge_api.services.human_review_access import (
     _unavailable_count,
     _visible_trial_ids,
     _waiting_state,
+    sample_versions,
 )
 from ge_core.ports.identity import Principal
 
@@ -106,7 +106,7 @@ async def read_human_review(
     result.revision = presentation.revision
     result.revealed = presentation.revealed_at is not None
     members = {sample.sample_id: sample for sample in samples}
-    versions = await _sample_versions(session, samples)
+    versions = await sample_versions(session, samples)
     candidates = list(
         await session.scalars(
             sa.select(HumanReviewCandidate)
@@ -133,19 +133,6 @@ async def read_human_review(
         )
         result.decision = HumanReviewDecisionRead.model_validate(decision)
     return result
-
-
-async def _sample_versions(
-    session: AsyncSession, samples: list[HumanReviewSample]
-) -> dict[UUID, tuple[UUID, int]]:
-    """Read which task version each sample's slot ran, keyed by sample id."""
-    rows = await session.execute(
-        sa.select(RunGroupAttemptSlot.slot_id, Task.task_id, Task.version)
-        .join(Task, Task.task_id == RunGroupAttemptSlot.task_id)
-        .where(RunGroupAttemptSlot.slot_id.in_({sample.slot_id for sample in samples}))
-    )
-    by_slot = {slot_id: (task_id, version) for slot_id, task_id, version in rows}
-    return {sample.sample_id: by_slot[sample.slot_id] for sample in samples}
 
 
 def _revealed_evidence(evidence: dict[str, Any]) -> dict[str, Any]:
@@ -241,7 +228,7 @@ async def export_human_review(
     collection = await session.get(HumanReviewCollection, current.collection_id)
     assert collection is not None
     samples = await _samples(session, collection.collection_id)
-    versions = await _sample_versions(session, samples)
+    versions = await sample_versions(session, samples)
     trial_ids = [sample.trial_id for sample in samples]
     summaries = await trial_reward_summaries(session, trial_ids)
     rewards = list(

@@ -565,7 +565,7 @@ async def test_a_launch_the_preparation_did_not_see_stays_due(session, users):
         prepare,
         key,
         (task.org, task.name),
-        [(group.group_id, task.task_id, OWNER)],
+        [human_reviews._Candidate(group.group_id, task.task_id, OWNER)],
         datetime.now(UTC),
     )
 

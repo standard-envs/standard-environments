@@ -137,7 +137,9 @@ once that result is readable a declared output still absent is unavailable cover
 `not_visible`, or `contract_changed` when its captured settings render differently from
 the newest launch's, or when it ran an earlier draft revision of a version whose newest
 launch ran a later one, so a round never mixes two revisions of one draft. Settings compare by `comparison_digest`, which leaves out
-`group_by`, so the earlier `task_version` spelling and the current `task` compare as one.
+`group_by`, so the earlier `task_version` spelling and the current `task` compare as one,
+and `origin` and `machine_result_role_origin`, so a version that moved its review between
+the task and the repository defaults still compares; the role itself still counts.
 Originals must match within one version (one executed task digest): a mismatch there
 freezes nothing and records `original_mismatch` on every slot. Across versions each
 candidate keeps its own Original and redline. The same model from two groups is two
@@ -201,12 +203,15 @@ task again until another run on it finishes. Review documents stay in the CAS af
 content-store sweep reclaims only purged runs and deleted analyses. An open reader is not
 pushed closed when access is revoked; its next request refuses.
 
-Deleting the benchmark cascades its review history. Deleting a task version cascades
-each round whose `task_id` is that version, other versions' candidates included, and the
-task's next finish prepares a new round from what remains. Deleting one
-run group leaves rounds that include its runs closed to reads, because their samples
-are no longer visible, until another run on the task finishes. Unlinking a source
-leaves copied history intact.
+Deleting the benchmark cascades its review history. Each sample's `slot_id` cascades from
+its slot, and the trigger `human_review_round_gone` deletes the whole round when any of
+its samples goes, since a frozen round can no longer show what it froze. So deleting a
+task version takes every round holding one of its runs, whichever version the round
+renders under, other versions' candidates and saved decisions included; the delete
+(`task_deletion.remove_version`, also used by draft deletion) then marks the task's
+other declared launches due, and the sweep prepares a new round from what remains.
+Deleting a run group with its version or benchmark takes its rounds the same way.
+Unlinking a source leaves copied history intact.
 
 ## Reading documents
 
