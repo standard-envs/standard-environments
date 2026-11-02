@@ -372,9 +372,8 @@ def sized_for(
     """The type in *machine_type*'s family one phase runs on: alone and fully declared,
     the cheapest step holding its need and the host reserve; else never below it."""
     if at_once > 1 or not (cpus and memory_mib):
-        # Several trials at once stay as sized before 2026-11-01 until their summed
-        # peaks are measured: 195 such jobs ran on 4-vCPU VMs without a memory failure.
-        # A dimension left undeclared has no Harbor limit, so the floor holds it too.
+        # Trials at once keep the floor until summed peaks exist: 195 ran on 4 vCPUs
+        # with no memory failure (to 2026-11-01). So does a size Harbor left unlimited.
         match = _TYPE.match(machine_type)
         held = int(match["vcpus"]) if match else 0
         return sized_like(machine_type, max(cpus, held), memory_mib)

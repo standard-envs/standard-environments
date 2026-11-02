@@ -173,3 +173,10 @@
   status: pass
   method: "PR 1374 round 2: read the sizing, lowered-limit and usage sentences against declared_task (unsized per pass), the lowered-limit done branch (record state FAILED before _terminal), _phase_endings and metering._close_job_attempts/payer_for, and UsageSampler.start/_count_oom (docker events --since); test_a_verify_pass_missing_a_dimension_leaves_the_grader_undeclared, the billing assertions in test_a_grade_under_lowered_limits_stands_only_when_seen_unkilled and test_the_oom_watch_replays_kills_from_before_its_stream_opened were red first and pass; --since replay probed on beast (.notes/plans/probes/2026-11-01-right-size/docker-events-since.txt). The rest of the note was not re-read."
   details: "A pass missing CPUs or memory leaves the grader undeclared; a grader rejected under lowered limits is reported FAILED so its attempt is the platform's; the OOM watch asks docker events --since the sampler's start."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/perf-right-size-trial-vms"
+  at: "2026-11-02T00:41:04Z"
+  kind: reread
+  status: pass
+  method: "PR 1374 round 3: read the GPU tasks paragraph's new sentence and the sizing rule against _shapes, _with_derived (per-phase gpu set) and _SubmitShape's grader_limits; test_a_gpu_agents_cpu_grader_is_sized_like_a_cpu_jobs was red first in both directions and passes; 21 GPU jobs, all agent-only, read-only from job_sandbox_gpus. The rest of the note was not re-read."
+  details: "A GPU job's CPU phase is sized as in a CPU job: a GPU agent's CPU grader gets its own type and measured limits."

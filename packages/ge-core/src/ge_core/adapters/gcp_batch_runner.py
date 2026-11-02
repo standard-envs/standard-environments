@@ -2794,7 +2794,7 @@ class GcpBatchRunner:
             machine_type,
             requested,
             named=_job_named_machine_type(kwargs),
-            gpu=bool(gpu_shapes),
+            gpu=frozenset(gpu_shapes),
             boot_disk_gb=int(kwargs.get("disk_gb") or s.boot_disk_gb),
             disk_named=bool(kwargs.get("disk_gb")),
         )
@@ -2803,8 +2803,8 @@ class GcpBatchRunner:
             machine_type_requested=requested,
             machine_type_derived=is_derived,
             grader_machine_type=grader,
-            # A GPU shape keeps its own size, so no limit is lowered for it.
-            grader_limits=None if gpu_shapes else derived.grader_limits,
+            # A GPU grader keeps its shape's own size, so no limit is lowered for it.
+            grader_limits=None if "grader" in gpu_shapes else derived.grader_limits,
             boot_image=s.boot_image_for(str(dataset) if dataset else None),
             boot_disk_gb=boot_disk_gb,
             provisioning_model=provisioning_model,
@@ -3950,19 +3950,24 @@ def _with_derived(
     requested: bool,
     *,
     named: bool,
-    gpu: bool,
+    gpu: frozenset[str],
     boot_disk_gb: int,
     disk_named: bool,
 ) -> tuple[str, bool, bool, str | None, int]:
     """The handle's machine type, requested and derived flags, the grader's own type
-    and the boot disk; a job-named type, a GPU shape or a named disk wins."""
+    and the boot disk; a job-named type, a phase's GPU shape or a named disk wins."""
     is_derived, grader = False, None
     # A GPU shape keeps its own vCPUs: the run group's one GPU task (T4 or L4)
     # declares 2 CPUs, under every GPU shape's count (checked 2026-10-29).
-    if not named and not gpu:
-        if derived.machine_type:
+    if not named:
+        # Each CPU phase is sized as in a CPU job; all 21 GPU jobs to 2026-11-01
+        # put the GPU on the agent alone, leaving a CPU grader.
+        if derived.machine_type and "agent" not in gpu:
             machine_type, requested, is_derived = derived.machine_type, True, True
-        if derived.grader_machine_type not in (None, machine_type):
+        if "grader" not in gpu and derived.grader_machine_type not in (
+            None,
+            machine_type,
+        ):
             grader = derived.grader_machine_type
     if not disk_named:
         boot_disk_gb = derived.boot_disk_gb or boot_disk_gb

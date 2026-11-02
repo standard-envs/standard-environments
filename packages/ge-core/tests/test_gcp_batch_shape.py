@@ -1064,6 +1064,37 @@ def _limit_env(request) -> dict[str, str]:
     return {k: v for k, v in request.plain_env.items() if k in names}
 
 
+async def test_a_gpu_agents_cpu_grader_is_sized_like_a_cpu_jobs(tmp_path, monkeypatch):
+    """All 21 GPU jobs to 2026-11-01 put the GPU on the agent alone: their CPU grader
+    gets the type and lowered limits a CPU job's would, and the agent keeps its GPU."""
+    from ge_core.gcp_batch.manifest import GRADER_PEAK
+
+    peak = {GRADER_PEAK: {"cores": 0.9, "memory_mib": 1800}}
+    agent_gpu = {"agent": {"count": 1, "types": ["T4", "L4"]}}
+    _, cpu, _ = await _graded_with(tmp_path / "cpu", monkeypatch, FOUR, 2, **peak)
+    _, gpu, _ = await _graded_with(
+        tmp_path / "gpu", monkeypatch, FOUR, 2, gpus=agent_gpu, **peak
+    )
+    assert cpu.grader_machine_type and cpu.grader_limits is not None
+    assert gpu.gpu_shapes.get("agent") and "grader" not in gpu.gpu_shapes
+    assert (gpu.grader_machine_type, gpu.grader_limits) == (
+        cpu.grader_machine_type,
+        cpu.grader_limits,
+    )
+    # The reverse, which admission allows though no job has used it: a CPU agent.
+    grader_gpu = {"grader": {"count": 1, "types": ["T4", "L4"]}}
+    _, other, _ = await _graded_with(
+        tmp_path / "grader-gpu", monkeypatch, SMALL, 1, gpus=grader_gpu
+    )
+    _, plain, _ = await _graded_with(tmp_path / "plain", monkeypatch, SMALL, 1)
+    assert plain.machine_type_derived and other.gpu_shapes.get("grader")
+    assert (other.machine_type, other.machine_type_derived) == (
+        plain.machine_type,
+        True,
+    )
+    assert other.grader_limits is None
+
+
 class _Endings:
     """A launch meter that keeps the phase endings a runner reports."""
 
