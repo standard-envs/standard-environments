@@ -1,0 +1,72 @@
+import { expect, it } from "vitest";
+import { markRedline } from "./document-redline";
+
+const CSP = "default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src 'none'; "
+  + "connect-src 'none'; media-src 'none'; object-src 'none'; frame-src 'none'; child-src 'none'; base-uri 'none'; "
+  + "form-action 'none'; navigate-to 'none'";
+
+/** A frozen review document as `human_review_renderer._document` writes it. */
+function frozen(body: string): string {
+  return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${CSP}">`
+    + `<meta name="referrer" content="no-referrer"><title>Article</title></head><body>${body}</body></html>`;
+}
+
+/** Parse marked output back into a document, to read what a reviewer sees. */
+function parsed(html: string): Document {
+  return new DOMParser().parseFromString(html, "text/html");
+}
+
+it("marks an added and a removed word inside a kept paragraph, on the rendered page", () => {
+  const result = markRedline(frozen("<h1>Title</h1><p>The quick cat sat on the mat.</p>"),
+    frozen("<h1>Title</h1><p>The big cat sat on the mat.</p>"))!;
+  const page = parsed(result.html);
+
+  expect([...page.querySelectorAll("p ins.ge-redline")].map((node) => node.textContent)).toEqual(["big"]);
+  expect([...page.querySelectorAll("p del.ge-redline")].map((node) => node.textContent)).toEqual(["quick"]);
+  expect(page.querySelector("p")!.textContent).toBe("The quickbig cat sat on the mat.");
+  expect({ added: result.added, removed: result.removed }).toEqual({ added: 1, removed: 1 });
+  expect(page.querySelector("h1")!.innerHTML).toBe("Title");
+});
+
+it("keeps the document's own policy and adds only a style for the marks", () => {
+  const result = markRedline(frozen("<p>One two</p>"), frozen("<p>One two three</p>"))!;
+  const page = parsed(result.html);
+
+  expect(page.querySelector('meta[http-equiv="Content-Security-Policy"]')!.getAttribute("content")).toBe(CSP);
+  expect(page.querySelectorAll("script")).toHaveLength(0);
+  expect(page.head.querySelector("style")!.textContent).toContain("ins.ge-redline");
+});
+
+it("shows a mostly rewritten paragraph as the old one struck, then the new one", () => {
+  const result = markRedline(frozen("<p>A code review workflow built in four parts.</p>"),
+    frozen("<p>How I built a multi-agent pipeline and measured it.</p>"))!;
+  const marks = [...parsed(result.html).querySelectorAll("p > .ge-redline")].map((node) => [node.tagName, node.textContent]);
+
+  expect(marks).toEqual([
+    ["DEL", "A code review workflow built in four parts."],
+    ["INS", "How I built a multi-agent pipeline and measured it."],
+  ]);
+});
+
+it("marks a whole added paragraph and places a removed one where it stood", () => {
+  const result = markRedline(frozen("<p>Intro</p><p>Old section</p><p>Outro</p>"),
+    frozen("<p>Intro</p><p>Outro</p><p>New ending</p>"))!;
+  const page = parsed(result.html);
+
+  expect(page.querySelector("del.ge-redline-block")!.textContent).toBe("Old section");
+  expect(page.querySelector("del.ge-redline-block")!.nextSibling!.textContent).toBe("Outro");
+  expect(page.querySelector("ins.ge-redline")!.textContent).toBe("New ending");
+  expect({ added: result.added, removed: result.removed }).toEqual({ added: 2, removed: 2 });
+});
+
+it("marks nothing when only whitespace moved, and ignores text a reader never sees", () => {
+  const result = markRedline(frozen("<style>p{color:red}</style><p>Same  words\nhere</p><svg><text>Chart</text></svg>"),
+    frozen("<style>p{color:blue}</style><p>Same words here</p><svg><text>Graph</text></svg>"))!;
+
+  expect(parsed(result.html).querySelectorAll(".ge-redline")).toHaveLength(0);
+  expect({ added: result.added, removed: result.removed }).toEqual({ added: 0, removed: 0 });
+});
+
+it("returns null when a document has no page text to mark", () => {
+  expect(markRedline(frozen('<img alt="" src="data:image/png;base64,AA==">'), frozen("<p>Text</p>"))).toBeNull();
+});

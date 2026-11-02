@@ -68,8 +68,34 @@ it("keeps identities and explanations hidden before a vote and uses an opaque pa
   fireEvent.click(screen.getByRole("tab", { name: "Original" }));
   await waitFor(() => expect(fetchHumanReviewDocument).toHaveBeenCalledWith(GROUP, TASK, IDS[0], "original", expect.any(AbortSignal)));
   fireEvent.change(screen.getByLabelText("Candidate"), { target: { value: IDS[2] } });
-  fireEvent.click(screen.getByRole("tab", { name: "Text redline" }));
-  await waitFor(() => expect(fetchHumanReviewDocument).toHaveBeenCalledWith(GROUP, TASK, IDS[2], "redline", expect.any(AbortSignal)));
+  fireEvent.click(screen.getByRole("tab", { name: "Redline" }));
+  await waitFor(() => expect(fetchHumanReviewDocument).toHaveBeenCalledWith(GROUP, TASK, IDS[2], "original", expect.any(AbortSignal)));
+  expect(fetchHumanReviewDocument).toHaveBeenCalledWith(GROUP, TASK, IDS[2], "revised", expect.any(AbortSignal));
+});
+
+it("shows Redline as the revised page with its changes marked, in the same passive iframe", async () => {
+  const head = '<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="script-src \'none\'"></head><body>';
+  vi.mocked(fetchHumanReviewDocument).mockImplementation(async (_group, _task, _id, kind) =>
+    `${head}<p>${kind === "original" ? "The cat sat" : "The big cat sat"}</p></body></html>`);
+  show();
+  fireEvent.click(await screen.findByRole("tab", { name: "Redline" }));
+
+  const frame = await screen.findByTitle("Candidate C redline document");
+  expect(frame).toHaveAttribute("sandbox", "");
+  expect(frame.getAttribute("srcdoc")).toContain('<ins class="ge-redline">big </ins>');
+  expect(frame.getAttribute("srcdoc")).toContain("Content-Security-Policy");
+  expect(screen.getByText(/1 word added, 0 words removed/)).toBeInTheDocument();
+  expect(fetchHumanReviewDocument).not.toHaveBeenCalledWith(GROUP, TASK, IDS[2], "redline", expect.any(AbortSignal));
+});
+
+it("falls back to the text redline when a document has no page text to mark", async () => {
+  vi.mocked(fetchHumanReviewDocument).mockImplementation(async (_group, _task, _id, kind) =>
+    kind === "redline" ? "<!doctype html><pre>--- Original</pre>" : kind === "original" ? "<!doctype html><img alt=''>" : "<!doctype html><p>Text</p>");
+  show();
+  fireEvent.click(await screen.findByRole("tab", { name: "Redline" }));
+
+  expect(await screen.findByText("A document has no page text to mark, so this is the text redline.")).toBeInTheDocument();
+  await waitFor(() => expect(screen.getByTitle("Candidate C redline document")).toHaveAttribute("srcdoc", "<!doctype html><pre>--- Original</pre>"));
 });
 
 it("saves a tied subset and notes, then restores the saved revision and selection on reload", async () => {
