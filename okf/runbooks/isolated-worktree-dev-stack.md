@@ -381,7 +381,9 @@ DOCKER_HOST=ssh://beast uv run python scripts/build_egress_sidecar_image.py \
 ```
 
 The script prints the local name Harbor expects; `ge_core.gcp_batch.egress`
-computes the same name at launch. Harbor would also probe the kernel for
+computes the same name at launch. That name comes from the pinned Harbor, not from the
+image, so a skipped publish runs the older sidecar under the newer name, and nothing reports
+it. Harbor would also probe the kernel for
 nftables by running an alpine image from Docker Hub; on Batch VMs the runner
 sets `GE_HARBOR_EGRESS_KERNEL_SUPPORT=assumed` and the plugin shim declares
 support instead (the VM is ours). Laptops keep Harbor's probe.

@@ -1,0 +1,24 @@
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "claude/harbor-pin-egress-srv"
+  at: "2026-11-02T17:59:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for harbor-patches, the old pin 4402459d and dns-snoop; the lock moves only the three Harbor packages to d8fa519c, so nothing these notes state about other packages changed. The notes were not read in full."
+- note: "okf/research/aikido-2026-10-23.md"
+  by: "claude/harbor-pin-egress-srv"
+  at: "2026-11-02T17:59:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for harbor-patches, the old pin 4402459d and dns-snoop; the lock moves only the three Harbor packages to d8fa519c, so nothing these notes state about other packages changed. The notes were not read in full."
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "claude/harbor-pin-egress-srv"
+  at: "2026-11-02T17:59:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for harbor-patches, the old pin 4402459d and dns-snoop; the lock moves only the three Harbor packages to d8fa519c, so nothing these notes state about other packages changed. The notes were not read in full."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/harbor-pin-egress-srv"
+  at: "2026-11-02T17:59:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for harbor-patches, the old pin 4402459d and dns-snoop; the lock moves only the three Harbor packages to d8fa519c, so nothing these notes state about other packages changed. The notes were not read in full."
