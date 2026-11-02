@@ -25,6 +25,7 @@ export function GroupWatchToggle({ ownerKind, ownerId, groupId, devUserId }: {
   async function change(watched: boolean) {
     setSaving(true); setError(undefined);
     try {
+      await queryClient.cancelQueries({ queryKey });
       queryClient.setQueryData(queryKey, await saveGroupWatch(path, watched));
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not change this.");

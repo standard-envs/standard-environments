@@ -11,15 +11,19 @@ const LABEL = "Analyze new trials when this group's runs finish";
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
+/** A query client with nothing cached and no retries. */
+function newClient() {
+  return new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } } });
+}
+
 /** Mount the switch over a server holding *watched*; a failed write answers *status*. */
-function mount(ownerKind: GroupOwnerKind, watched: boolean, status = 200) {
+function mount(ownerKind: GroupOwnerKind, watched: boolean, status = 200, client = newClient()) {
   const fetchMock = vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>(async (_input, init) => {
     if (init?.method === "PUT" && status !== 200) return new Response(JSON.stringify({ detail: "this custom benchmark is archived" }), { status, headers: { "content-type": "application/json" } });
     const body = init?.body ? JSON.parse(String(init.body)) as { watched: boolean } : { watched };
     return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
   });
   vi.stubGlobal("fetch", fetchMock);
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } } });
   render(<QueryClientProvider client={client}>
     <GroupWatchToggle ownerKind={ownerKind} ownerId={OWNER} groupId={GROUP} devUserId="owner" />
   </QueryClientProvider>);
@@ -49,6 +53,23 @@ it("turns watching on with a write the server keeps", async () => {
   const [input, init] = fetchMock.mock.calls.at(-1) ?? [];
   expect(String(input)).toBe(apiUrl(`/custom-benchmarks/${OWNER}/leaderboard/groups/${GROUP}/watch`));
   expect(init).toMatchObject({ method: "PUT", body: JSON.stringify({ watched: true }) });
+});
+
+it("keeps a write when a read that started before it lands after it", async () => {
+  const client = newClient();
+  const fetchMock = mount("custom", false, 200, client);
+  const found = await box();
+  let land: (response: Response) => void = () => undefined;
+  fetchMock.mockImplementationOnce(() => new Promise((resolve) => { land = resolve; }));
+  void client.invalidateQueries();
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+
+  fireEvent.click(found);
+  await waitFor(async () => expect(await box()).toBeChecked());
+  land(new Response(JSON.stringify({ watched: false }), { status: 200, headers: { "content-type": "application/json" } }));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+
+  expect(await box()).toBeChecked();
 });
 
 it("uses a dataset group's own route", async () => {
