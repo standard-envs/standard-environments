@@ -25,6 +25,8 @@ covers:
   - "web/src/components/run-delete.tsx"
   - "web/src/data/human-reviews*"
   - "web/src/lib/use-human-review-events*"
+  - "web/src/lib/document-redline*"
+  - "web/src/lib/text-diff*"
 related:
   - "okf/architectures/human-review-artifacts.md"
   - "okf/architectures/repo-imports.md"
@@ -253,6 +255,19 @@ which the content-store sweep reads as references through their `digest_check`s.
 route authorizes, closes its session and streams the object, so no read touches the
 vault, decodes a whole JSON payload or holds a transaction across storage I/O. See
 [Retained human review documents](human-review-artifacts.md) for headers and sandboxing.
+
+The reader's three views are Original, Full revised output and Redline. Redline is the
+revised page with its text changes marked, computed in the browser
+(`web/src/lib/document-redline.ts`) from the two frozen documents, so every prepared round
+gets it without re-preparing. `DOMParser` reads both documents without running anything.
+Their visible text nodes are diffed (Myers, `web/src/lib/text-diff.ts`) as blocks, then
+word by word inside each changed pair. Added words are wrapped in `<ins>` and removed ones
+placed as `<del>` where they stood. A paired block keeping under half its words shows
+the old block struck through, then the new one highlighted. The result keeps the
+document's CSP meta, adds one inline `<style>`, and shows in the same `sandbox=""` iframe.
+Marks cover text only: a changed image, link target or style is not marked, which the
+view says, and text in `style`, `title` or `svg` is ignored. When either document has no
+page text, Redline shows the frozen text redline instead and says so.
 
 ## Readiness
 
