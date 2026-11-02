@@ -1,8 +1,5 @@
-"""The landing's catalog counts: one row the database recounts when the catalog changes.
-
-The session fixture never commits, so each test makes the deferred recount fire per
-statement with `SET CONSTRAINTS site_counts_recount IMMEDIATE`.
-"""
+"""The landing's catalog counts, recounted when the catalog changes. The session never
+commits, so each test fires the deferred recount per statement."""
 
 from __future__ import annotations
 
@@ -90,6 +87,7 @@ async def _add_member(
 
 
 async def test_a_new_publication_adds_its_visible_tasks(session: AsyncSession) -> None:
+    """A new publication adds one benchmark and its visible tasks."""
     await _immediate(session)
     benchmarks, tasks = await _assert_parity(session)
     alpha = await _publication(session, name="sc-alpha", seed="sca", task_count=3)
@@ -101,6 +99,7 @@ async def test_a_new_publication_adds_its_visible_tasks(session: AsyncSession) -
 async def test_a_task_leaving_benchmark_visibility_leaves_the_count(
     session: AsyncSession,
 ) -> None:
+    """A member task leaving `benchmark` drops out of the count, and returns with it."""
     await _immediate(session)
     benchmarks, tasks = await _assert_parity(session)
     beta = await _publication(session, name="sc-beta", seed="scb", task_count=2)
@@ -118,6 +117,7 @@ async def test_a_task_leaving_benchmark_visibility_leaves_the_count(
 
 
 async def test_a_task_in_two_benchmarks_counts_once(session: AsyncSession) -> None:
+    """A task in two current publications is one task."""
     await _immediate(session)
     benchmarks, tasks = await _assert_parity(session)
     first = await _publication(session, name="sc-first", seed="scf", task_count=1)
@@ -128,6 +128,7 @@ async def test_a_task_in_two_benchmarks_counts_once(session: AsyncSession) -> No
 
 
 async def test_a_newer_version_replaces_the_older_one(session: AsyncSession) -> None:
+    """Only the newest publication per name counts, with its own members."""
     await _immediate(session)
     benchmarks, tasks = await _assert_parity(session)
     old = await _publication(session, name="sc-gamma", seed="scg1", task_count=3)
@@ -149,6 +150,7 @@ async def test_a_newer_version_replaces_the_older_one(session: AsyncSession) -> 
 
 
 async def test_the_recount_waits_for_commit(session: AsyncSession) -> None:
+    """Catalog writes leave the row alone until the transaction commits."""
     before = await _stored(session)
     delta = await _publication(session, name="sc-delta", seed="scd", task_count=1)
     await _member(session, delta, ordinal=0, seed="scd")
@@ -159,6 +161,7 @@ async def test_the_recount_waits_for_commit(session: AsyncSession) -> None:
 
 
 async def test_the_counts_route_is_public(client, session: AsyncSession) -> None:
+    """Anyone reads the stored counts with no credential, and nothing caches them."""
     await _immediate(session)
     alpha = await _publication(session, name="sc-route", seed="scr", task_count=1)
     await _member(session, alpha, ordinal=0, seed="scr")
@@ -186,6 +189,7 @@ def _lending(session: AsyncSession):
 async def test_api_start_records_the_roster_size(
     session: AsyncSession, monkeypatch
 ) -> None:
+    """An API start stores the installed roster's size."""
     monkeypatch.setattr(
         site_counts_service, "native_agent_definitions", lambda: ("a", "b", "c")
     )
@@ -196,6 +200,7 @@ async def test_api_start_records_the_roster_size(
 async def test_a_roster_failure_keeps_the_last_count(
     session: AsyncSession, monkeypatch
 ) -> None:
+    """A roster that fails to load leaves the last stored count."""
     monkeypatch.setattr(
         site_counts_service, "native_agent_definitions", lambda: ("a", "b")
     )
@@ -211,6 +216,7 @@ async def test_a_roster_failure_keeps_the_last_count(
 
 
 async def test_shutdown_waits_for_the_cancelled_roster_count() -> None:
+    """Shutdown waits for the cancelled count, so its session closes first."""
     started = asyncio.Event()
     closed: list[bool] = []
 

@@ -54,7 +54,7 @@ async def record_harness_count(sessionmaker: async_sessionmaker[AsyncSession]) -
 
 async def cancel_harness_count(task: asyncio.Task[None] | None) -> None:
     """Shutdown: cancel and await the roster count so its session closes before the
-    engine is disposed (Gitar, PR 1405)."""
+    engine is disposed."""
     if task is not None:
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)

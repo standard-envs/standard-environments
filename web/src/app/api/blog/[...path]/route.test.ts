@@ -1,4 +1,5 @@
 // @vitest-environment node
+// Test callbacks take no docstring: the test title says what each does.
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DELETE, GET, POST } from "./route";
 
