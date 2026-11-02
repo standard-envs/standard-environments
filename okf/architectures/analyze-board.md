@@ -24,6 +24,10 @@ covers:
   - "services/api/src/ge_api/services/leaderboard_model_groups.py"
   - "services/api/src/ge_api/services/leaderboard_model_refresh.py"
   - "services/api/src/ge_api/services/score_projection.py"
+  - "services/api/src/ge_api/services/watched_groups.py"
+  - "services/api/migrations/versions/20261102_watched_groups.py"
+  - "services/api/tests/test_watched_groups.py"
+  - "web/src/components/leaderboard-group-watch.tsx"
   - "services/api/migrations/versions/20261030_stored_flag_follows_mark.py"
   - "services/worker/src/ge_worker/workflows/analyze_rebuild.py"
   - "services/worker/src/ge_worker/analyze_rebuild.py"
@@ -465,6 +469,39 @@ report files. It does not use `AnalyzeControl`, whose list read names every job 
 itself has no cap. The count is read again when the window regains focus, since a filed report
 changes no board and nothing polls.
 
+## Watched groups
+
+A saved group can be watched, and is off until someone who may change it turns it on in the group
+bar (`GroupWatchToggle`, `GET`/`PUT .../leaderboard/groups/{group_id}/watch`, same on both lanes):
+anyone who may edit a custom benchmark, an admin for a public dataset group, the creator for a
+custom one. `watched_groups` holds the group, who watches it and the digest of the last trial set
+launched. It is a table, not a flag in `definition`, because a toggle must mark no board. Deleting
+a group deletes its row. A custom benchmark's default group has no `leaderboard_groups` row until
+someone saves one, so it cannot be watched.
+
+`drain` asks for no rebuild on a plain scored change. It asks when an owner it marked has a watched
+group and a job in this change finished with nothing else in its run still going
+(`finished_watched_owners`), so a 258-job run asks once at the end. Two last jobs can commit
+together, and each would read the other as running, so the check takes a transaction advisory lock
+per run first: the second waits for the first commit and then reads that job finished. "Still
+going" reads each slot's current execution, so a retry's replacement counts and the job it replaced
+does not. A job in no run group has no run to wait for.
+
+A rebuild pass with no new mark ends on `launch_watched_groups`, in the worker because it holds the
+services and catalogs a launch needs. For each of the owner's watched groups, in its own commit, it
+takes the trials and runs of the group's stored boards (the judge pairing is the owner's, not a
+group's) and waits if a run is going. Otherwise it reads `new_trials` as the watcher and starts a
+`jobs` analysis of the trials they may send, unless their digest matches the last one launched.
+The launch runs as the watcher under `launch_plugin_run`'s rules: the admin's saved pick, the
+launch switch, and only runs the watcher submitted, or any an admin may read. An inactive watcher
+starts nothing. A refusal is logged and stores no digest, so the next event tries again. Nothing
+polls, so a pass only runs when a run finishes, a removal asks for one, or a reader opens the board.
+
+Rules on both lanes: watching is off by default. The same set of trials never launches twice, so a
+failed analysis does not start again by itself, and a new trial changes the set. Turning watching
+off deletes the row and its digest. An analysis still running has not read its trials, so a run
+finishing during it launches a set that overlaps it.
+
 Rules this sets for users, custom benchmarks and public datasets alike: a trial counts as new
 until a report this reader may read has read it, so two readers of one board can see
 different counts. A reader who is not an admin and submitted none of the new trials sees the
@@ -488,7 +525,8 @@ with `USE_EXISTING`, so any number of asks share one run and a mark set during a
 one more. The pass heartbeats, so a worker killed mid-pass frees the owner's run on its
 heartbeat timeout instead of holding every later ask for the 30-minute limit. A start that fails is logged and never fails the read; the mark stays for the
 next ask. The permission pass still writes nothing to Postgres and takes no writer lock; it
-may start that idempotent workflow.
+may start that idempotent workflow. A watched group's finished run asks for the same workflow
+from `drain`, and a pass with no new mark then ends on `launch_watched_groups` ("Watched groups").
 
 Rules this sets for users: opening Analyze or a leaderboard after a change shows the last
 stored board labelled updating until the rebuild lands (custom benchmark and dataset

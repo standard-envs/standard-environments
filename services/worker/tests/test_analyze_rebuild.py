@@ -9,6 +9,7 @@ from contextlib import asynccontextmanager
 from datetime import timedelta
 from uuid import uuid4
 
+import pytest
 from temporalio import activity
 from temporalio.client import Client
 from temporalio.common import WorkflowIDConflictPolicy
@@ -118,6 +119,33 @@ async def test_a_pass_lost_with_its_worker_times_out_on_its_heartbeat() -> None:
     async with _running(passes) as client:
         await (await _start(client, str(uuid4()))).result()
     assert passes.heartbeat_timeouts == [timedelta(seconds=120)]
+
+
+@pytest.mark.parametrize(("again", "checked"), [(False, 1), (True, 0)])
+async def test_a_quiet_pass_ends_on_the_watched_group_check(
+    monkeypatch, again: bool, checked: int
+) -> None:
+    """A pass that found no new mark checks the owner's watched groups; one that did
+    leaves that to the pass after it, so the boards it reads are current."""
+
+    async def rebuilt(*_args) -> bool:
+        """Answer whether a mark arrived."""
+        return again
+
+    calls: list[tuple] = []
+
+    async def launch(*args) -> None:
+        """Record the check."""
+        calls.append(args)
+
+    monkeypatch.setattr(analyze_rebuild, "rebuild_owner", rebuilt)
+    owner = uuid4()
+    found = await ActivityEnvironment().run(
+        analyze_rebuild.AnalyzeRebuildActivities(None, launch).rebuild,
+        AnalyzeRebuildInput("benchmark", str(owner)),
+    )
+    assert found is again
+    assert calls == [("benchmark", owner)] * checked
 
 
 async def test_a_pass_heartbeats_while_it_rebuilds(monkeypatch) -> None:

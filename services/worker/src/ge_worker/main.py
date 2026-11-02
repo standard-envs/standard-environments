@@ -18,6 +18,7 @@ import sys
 import time
 from collections.abc import Callable, Mapping, Sequence
 from datetime import timedelta
+from functools import partial
 from pathlib import Path
 from types import FrameType
 from typing import Any
@@ -39,6 +40,7 @@ from ge_api.services.run_outputs import REMOTE_PHASE_LANES
 from ge_api.services.runner_handles import PostgresHandleStore
 from ge_api.services.score_drain import set_score_drain_starter
 from ge_api.services.temporal_control import TemporalDatasetWorkflowClient
+from ge_api.services.watched_groups import launch_watched_groups
 from ge_api.settings import ApiSettings, get_api_settings
 from ge_api.temporal_client import WORKFLOW_RUNNER, connect_temporal
 from ge_core.adapters.factory import build_services
@@ -189,7 +191,16 @@ async def serve(settings: WorkerSettings) -> None:
             sessionmaker,
             services.settings.deployment,
         )
-        analyze_rebuild = AnalyzeRebuildActivities(sessionmaker)
+        analyze_rebuild = AnalyzeRebuildActivities(
+            sessionmaker,
+            partial(
+                launch_watched_groups,
+                sessionmaker,
+                services,
+                get_api_settings(),
+                service.model_catalogs,
+            ),
+        )
         task_qa = TaskQaActivities(
             plugin_deps,
             client,

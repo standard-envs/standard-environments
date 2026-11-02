@@ -364,7 +364,7 @@ it("refreshes saved groups and uses the fresh token for a second save", async ()
   let settings = groupSettings();
   const versions: string[] = [];
   mount((url, init) => {
-    if (!/\/groups(?:\/summary)?$/.test(url)) return page();
+    if (!/\/groups(?:\/summary)?$|\/watch$/.test(url)) return page();
     if (init?.method === "PUT") {
       const body = JSON.parse(String(init.body));
       versions.push(body.version);
@@ -389,7 +389,7 @@ it("refreshes saved groups and uses the fresh token for a second save", async ()
 it("marks the benchmark's stored Analyze boards stale after a group save", async () => {
   let settings = groupSettings();
   const fetch = mount((url, init) => {
-    if (!/\/groups(?:\/summary)?$/.test(url)) return page();
+    if (!/\/groups(?:\/summary)?$|\/watch$/.test(url)) return page();
     if (init?.method === "PUT") settings = { ...settings, version: "token-1", groups: JSON.parse(String(init.body)).groups };
     return settings;
   });
@@ -474,7 +474,7 @@ it("preserves saved groups when creating and saving a second comparison", async 
   let settings = { ...groupSettings(), groups: groupSettings().groups.slice(0, 1) };
   const writes: string[][] = [];
   const fetch = mount((url, init) => {
-    if (!/\/groups(?:\/summary)?$/.test(url)) return page();
+    if (!/\/groups(?:\/summary)?$|\/watch$/.test(url)) return page();
     if (init?.method === "PUT") {
       const body = JSON.parse(String(init.body));
       expect(body.version).toBe(settings.version);
@@ -556,11 +556,11 @@ it("requests restored comparison scores beside the group metadata, not after it"
   const fetch = mount((url) => /\/groups(?:\/summary)?$/.test(url) ? new Promise<object>((resolve) => { finish = resolve; }) : page());
   await waitFor(() => expect(fetch.mock.calls.some(([url]) => /\/groups(?:\/summary)?$/.test(url))).toBe(true));
   await screen.findByRole("table", { name: "Ranked configurations" });
-  const scores = fetch.mock.calls.filter(([url]) => !/\/groups(?:\/summary)?$/.test(url));
+  const scores = fetch.mock.calls.filter(([url]) => !/\/groups(?:\/summary)?$|\/watch$/.test(url));
   expect(scores).toHaveLength(1);
   expect(new URL(scores[0][0], "http://localhost").searchParams.get("group_id")).toBe(SECOND);
   await act(async () => { finish(groupSettings()); });
-  expect(fetch.mock.calls.filter(([url]) => !/\/groups(?:\/summary)?$/.test(url))).toHaveLength(1);
+  expect(fetch.mock.calls.filter(([url]) => !/\/groups(?:\/summary)?$|\/watch$/.test(url))).toHaveLength(1);
 });
 
 it("shows when the page was calculated, and no line for a live-computed page", async () => {
@@ -601,7 +601,7 @@ it("restores a cached comparison link before requesting or displaying scores", a
     await waitFor(() => expect(fetch.mock.calls.some(([url]) => new URL(url, "http://localhost").searchParams.get("group_id") === SECOND)).toBe(true));
     expect.soft(showedWrongComparison).toBe(false);
     expect(screen.queryByRole("table", { name: "Ranked configurations" })).not.toBeInTheDocument();
-    const scores = fetch.mock.calls.filter(([url]) => !/\/groups(?:\/summary)?$/.test(url));
+    const scores = fetch.mock.calls.filter(([url]) => !/\/groups(?:\/summary)?$|\/watch$/.test(url));
     expect.soft(scores).toHaveLength(1);
     const params = new URL(scores[0][0], "http://localhost").searchParams;
     expect.soft(params.get("group_id")).toBe(SECOND);
@@ -627,7 +627,7 @@ it.each([null, SECOND])("loads scores after group metadata fails (%s)", async (g
   expect(await screen.findByRole("table", { name: "Ranked configurations" })).toHaveTextContent("0.1400");
   expect(screen.getByRole("status")).toHaveTextContent("Could not load comparison groups: group metadata offline");
   expect(screen.getByRole("button", { name: "Retry groups" })).toBeInTheDocument();
-  const scores = fetch.mock.calls.filter(([url]) => !/\/groups(?:\/summary)?$/.test(url));
+  const scores = fetch.mock.calls.filter(([url]) => !/\/groups(?:\/summary)?$|\/watch$/.test(url));
   expect(scores).toHaveLength(1);
   const params = new URL(scores[0][0], "http://localhost").searchParams;
   expect(params.get("group_id")).toBe(group);
@@ -695,7 +695,7 @@ it("shows no per-round usage for an in-progress row with no complete round", asy
 it("refreshes edited inactive group evidence before sharing its selection", async () => {
   let settings = groupSettings();
   const fetch = mount((url, init) => {
-    if (!/\/groups(?:\/summary)?$/.test(url)) return page();
+    if (!/\/groups(?:\/summary)?$|\/watch$/.test(url)) return page();
     if (init?.method === "PUT") settings = { ...settings, version: "saved", groups: JSON.parse(String(init.body)).groups };
     return settings;
   });

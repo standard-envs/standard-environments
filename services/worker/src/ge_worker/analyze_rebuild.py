@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from typing import Any
 from uuid import UUID
 
@@ -17,17 +17,25 @@ class AnalyzeRebuildActivities:
     """One pass over an owner's boards; each board commits apart, and one that fails
     keeps its mark, so the pass returns instead of raising."""
 
-    def __init__(self, sessions: Any) -> None:
-        """The worker's sessionmaker, from which each board takes its own commit."""
+    def __init__(
+        self,
+        sessions: Any,
+        launch_watched: Callable[[str, UUID], Awaitable[None]] | None = None,
+    ) -> None:
+        """The worker's sessionmaker, from which each board takes its own commit, and
+        the check of an owner's watched groups, which a pass with no mark ends on."""
         self.sessions = sessions
+        self.launch_watched = launch_watched
 
     @activity.defn(name="analyze_rebuild_pass")
     async def rebuild(self, request: AnalyzeRebuildInput) -> bool:
         """Rebuild the owner's marked boards; True when a mark arrived meanwhile."""
+        owner = UUID(request.owner_id)
         async with heartbeating():
-            return await rebuild_owner(
-                self.sessions, request.kind, UUID(request.owner_id)
-            )
+            again = await rebuild_owner(self.sessions, request.kind, owner)
+            if not again and self.launch_watched is not None:
+                await self.launch_watched(request.kind, owner)
+            return again
 
     def all(self) -> list[Callable[..., Any]]:
         """Every activity this class registers."""

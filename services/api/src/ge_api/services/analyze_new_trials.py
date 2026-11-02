@@ -11,7 +11,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.analysis_targets import AnalysisStatus
 from ge_api.db.base import uuid_array
 from ge_api.db.tables import Analysis, AnalysisAttempt, JobSubmission, Trial
-from ge_api.db.tables.analyze_stats import StoredBoard
 from ge_api.services.analyses import analysis_facts
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
 from ge_api.services.visibility import job_evidence_allowed
@@ -64,11 +63,10 @@ async def _launchable(
 
 
 async def new_trials(
-    session: AsyncSession, principal: Principal, stored: StoredBoard
+    session: AsyncSession, principal: Principal, covered: list[UUID]
 ) -> dict[str, list[UUID]]:
-    """The board's trials no report *principal* reads has read, and the runs and trials
-    of those a launch of theirs may name."""
-    covered = list(stored.trial_ids)
+    """The *covered* trials no report *principal* reads has read, and the runs and
+    trials of those a launch of theirs may name."""
     read = await _read_by_reports(session, principal, covered)
     fresh = sorted(set(covered) - read)
     launchable = await _launchable(session, principal, fresh) if fresh else []

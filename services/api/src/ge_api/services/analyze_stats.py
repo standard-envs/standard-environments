@@ -1515,6 +1515,8 @@ class BoardOwner:
     rebuild: Callable[[async_sessionmaker[AsyncSession], UUID], Awaitable[bool]]
     tables: tuple[Any, ...]
     owner_column: str
+    #: The owner's column on `LeaderboardGroup`, which a saved group's watch reads.
+    saved_column: str
 
 
 async def _benchmark_boards(
@@ -1620,6 +1622,7 @@ BOARD_OWNERS = (
         rebuild_benchmark,
         (AnalyzeGroupStats, AnalyzeJudgeStats),
         "benchmark_id",
+        "custom_benchmark_id",
     ),
     BoardOwner(
         "dataset",
@@ -1627,6 +1630,7 @@ BOARD_OWNERS = (
         _dataset_boards,
         rebuild_dataset,
         (AnalyzeDatasetStats, AnalyzeDatasetJudgeStats),
+        "dataset_id",
         "dataset_id",
     ),
 )
@@ -2078,7 +2082,7 @@ async def _built_new_trials(
     """The new trials of a built board, refused as the board read refuses otherwise."""
     if await _building(session, stored, pending):
         raise AnalyzeStatsUnavailable("this board is being built")
-    return await new_trials(session, principal, stored)
+    return await new_trials(session, principal, list(stored.trial_ids))
 
 
 async def _status(

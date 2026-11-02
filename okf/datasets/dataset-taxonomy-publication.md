@@ -670,7 +670,7 @@ remain unchanged.
 
 ## Leaderboard groups on a public dataset (2026-10-28)
 
-`/datasets/{id}/leaderboard/groups` (`services/dataset_groups.py`) keeps a dataset's saved groups, each a `leaderboard_groups` row of one of two kinds. Every route needs a session. These rules decide what a user sees:
+`/datasets/{id}/leaderboard/groups` (`services/dataset_groups.py`) keeps a dataset's saved groups, each a `leaderboard_groups` row of one of two kinds. `GET` and `PUT .../{group_id}/watch` read and change whether a group's new trials are analyzed when its runs finish, an admin's choice for a public group and the creator's for a custom one (`okf/architectures/analyze-board.md`, "Watched groups"). Every route needs a session. These rules decide what a user sees:
 
 - **A public group is an admin's.** Every signed-in user reads it; only an admin creates, changes or removes one (403 otherwise). The exception is `Community`, which a finished campaign creates or extends (`publish_campaign_group`, since 2026-10-31): the sweep writes it, and an admin can still rename or change it.
 - **A custom group is its creator's alone.** Any signed-in user may create one; another user's list omits it, and their page, board, update or delete of it is a 404.

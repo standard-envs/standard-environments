@@ -242,6 +242,16 @@ async def _one(
     return rows[0]
 
 
+async def watchable_dataset_group(
+    session: AsyncSession, dataset_id: UUID, group_id: UUID, principal: Principal
+) -> LeaderboardGroup:
+    """A group *principal* may change, so may watch; a public one is an admin's."""
+    row = await _one(session, dataset_id, group_id, principal)
+    if not _editable(row, principal):
+        raise DatasetGroupForbidden("only an admin can watch a public group")
+    return row
+
+
 async def create_dataset_group(
     session: AsyncSession,
     dataset_id: UUID,
