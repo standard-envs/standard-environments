@@ -5,7 +5,13 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
-from ge_api.db.tables import JobSubmission, RunGroup, RunGroupTarget, RunGroupTask
+from ge_api.db.tables import (
+    JobSubmission,
+    RunGroup,
+    RunGroupTarget,
+    RunGroupTask,
+    Task,
+)
 from ge_api.db.tables.run_groups import (
     RunGroupAttemptCurrentExecution,
     RunGroupAttemptExecution,
@@ -35,16 +41,21 @@ async def test_inventory_preserves_named_entities_and_retry_settlement():
     target = RunGroupTarget(
         group_id=group_id, ordinal=0, harness="codex", model_name="fixture"
     )
+    version = Task(task_id=task_id, org="fixture", name="task", version=2)
     session = SimpleNamespace(
         execute=AsyncMock(
             return_value=SimpleNamespace(
-                all=lambda: [(group, task, slot, current, execution, job, target)]
+                all=lambda: [
+                    (group, task, slot, current, execution, job, target, version)
+                ]
             )
         )
     )
 
     [row] = await _inventory_rows(
-        session, _Scope(None, "owner", "prod", "owner:owner:deployment:prod"), [task_id]
+        session,
+        _Scope(None, "owner", "prod", "owner:owner:deployment:prod"),
+        [("fixture", "task")],
     )
 
     assert row.group is group
@@ -54,6 +65,7 @@ async def test_inventory_preserves_named_entities_and_retry_settlement():
     assert row.execution is execution
     assert row.job is job
     assert row.target is target
+    assert row.version is version and row.family == ("fixture", "task")
     assert not _final(row)
     execution.automatic_retry_decision = "exhausted"
     assert _final(row)

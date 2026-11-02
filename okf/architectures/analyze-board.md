@@ -613,17 +613,38 @@ total on a log axis, and a total summed over fewer tasks than the benchmark hold
 its count beside it ("$50.50 · 2 of 255 tasks"). Shared-task totals is a table of the lineup's
 pairs, or a lone lineup run group against every other. Each row gives the tasks both
 measured, both totals, their difference and their ratio; a ratio over a zero is "not computable".
-A pair with no task both ran that has a value is named under the table ("No task both ran
-has a value for: …"); on RandomBench, 18 of the 28 pairs of its 8 run groups have no cost
-row (computed read-only from its stored cells, 2026-11-01).
+A pair with no task both ran that has a value is counted under the table ("18 pairs have no
+task both ran with a value"), a summary that opens to name them; on RandomBench, 18 of the 28
+pairs of its 8 run groups have no cost row (computed read-only from its stored cells, 2026-11-01).
+Money, tokens and time draw on a log axis; a count does when every drawn value is above 0 and
+the largest is ten or more times the smallest (`logScale`), so RandomBench's turns, 11 to 1,411
+per trial, draw as dots and skills used, 0 to 3, as bars; Failure signals follows the same rule.
+By task counts the field's bands among its drawn values, so a lineup under ten times against a
+wider field still gets the log axis (48 stored run group lines of turns did not).
+Wall time per trial and Length bias's output tokens are log axes too; a trial with no output tokens
+is left off Length bias's axis and counted under the chart. Where the tokens go and Where the time goes draw each part as
+its share of the run group's total, with that total printed at the bar's end, so a
+run group whose trials ran 290M tokens or 5.6 hours no longer flattens the rest. A token part is
+its median across tasks, and medians do not add up to a median total, so the hover names its bar's end
+"Sum of medians"; on RandomBench that sum is within 6% of the median per-task total. The time
+parts are means, so their end is the total. A part a run group did not record is unknown, not
+zero: its bar shares out the parts it has, its hover reads "not recorded", and a note under the
+chart names it (on RandomBench, environment setup for three run groups). A part measured on fewer
+tasks than the run group's other parts is a different sample, and the note names it with both
+counts (seven stored run groups time environment setup on 2 to 7 tasks and the rest on 23 to 256). A fraction under 0.01 keeps
+a third decimal and one under 0.001 a significant digit, so a stored edit share of 0.0002 does not
+print as 0.000, nor one of 0.0005 as 0.001.
 A run group is named by its model and effort. Where two share that name, each gains the
 next part that tells them apart: harness, provider, harness version, full model name,
 then its key. A part every same-named run group shares is skipped, so
-RandomBench's four Terra run groups read "Terra 6.1 xhigh · c0347cd33" and the like. A
+RandomBench's four Terra run groups read "Terra 6.1 xhigh · c0347cd33" and the like. A run group
+stored with the effort `provider_default` reads "default effort" ("Haiku 5.5 default effort"). A
 chart cuts a name at 180 px and shows it whole on hover, the grader dumbbell's axis
 included, and "By task" task names lie flat, cut at 88 px. A card that draws some lineup
 run groups but not others names the missing ones under it ("No value here for: …"), and
-so does a card that draws none of them. The shared table's count column reads "Tasks
+so does a card that draws none of them. A Ranked row of a run group that ran only some tasks, or
+whose measure covers fewer tasks than it ran (368 stored rows of complete run groups, mostly cost and
+grader criteria, 2026-11-01), prints the tasks it was measured on beside its value ("$22.85 · 1 task"). The shared table's count column reads "Tasks
 both measured": the tasks where both run groups have a value for the measure.
 Every run group keeps one colour on every card, set by its place on the board, so joining
 or leaving the lineup never repaints it. The lineup adds weight instead: its members are
@@ -658,11 +679,19 @@ order is by size alone. The Trial outcomes stack has an Unscored segment for an 
 the projector classes `unscored`. A pair of graders too small for either agreement level
 (fewer than three run groups and five cases) gets a row naming its counts, and a pair with
 only one level gets a row naming what the other needs. Each "By task"
-line is labelled at its end with its run group, its stored median and, only where it
-measured fewer of its tasks than it ran, a count such as "3/5 measured". Output speed is
+line is named in a legend on the right with its run group, its stored median and, only where it
+measured fewer of its tasks than it ran, a count such as "3/5 measured"; an end label at a line's
+last task would sit mid-plot for a run group that ran only some, and collide. Clicking a legend
+name picks that run group, as clicking its line does, instead of hiding the line; the pick follows
+the line's series id, so a part's entry toggles it whatever its name. Tasks run by
+their field median, and one without a field median by the median of the lineup's own values; a
+lineup of one run group runs by that run group's own values instead, the tasks it did not
+measure last. A task neither the field nor the lineup measured is left off. Output speed is
 drawn in the Time and speed sector. The task
 heatmap of a group with no graded trials says so instead of drawing an empty grid; with no
-complete run group it has no field mean, so it lists tasks by name and its caption says so.
+complete run group it has no field mean, so it orders tasks by their mean across the run groups
+that ran them (a task the field leaves out sits the same way), and its caption says so. Run group names head its columns, since a grid of
+hundreds of tasks runs thousands of pixels.
 A grader criterion counts as a count, with no better direction, when any run group's cell
 holds a value above 1, complete or not. Each chart gives screen readers its data, or the
 reason it has none, under its card title (ECharts `aria`), and a grader-pair card's (i)
@@ -708,6 +737,17 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   the "By task" charts draw every task some configuration has a value for; the field's
   bands and median come from complete configurations, so a group of only incomplete
   ones shows its lines without them.
+- **A measure with one value everywhere is not offered.** Where a measure has two or more cells
+  and every cell holds one value, the measure buttons of Ranked, By task and Failure signals
+  leave it out, and the card names it with its value under the chart ("the same value wherever
+  measured"); a card whose every measure is such keeps its title and that note. A model group's lone row
+  counts the same way, so a single cell is the only case kept. The headline reward is always
+  offered, so its cards stay when every run group scored alike. On
+  RandomBench (2026-11-01) that is cache write tokens (0), models used (1), a grader's
+  `max_score` (100), `passed` (0) and `scorer_internal_errors` (0), its gates (1) and two judge
+  criteria every run group passed. Reliability measures offers only measures with a value for
+  some run group at the chosen line; Failure signals says how many of all run groups record
+  its measure. This applies to every lane alike.
 - **A recorded zero cannot sit on a log axis**, so a log ranking leaves it off and names
   it under the chart in its own unit ("$0, self-hosted" for cost, "0 s" for time), as
   the cost frontier does for a $0 run group; a "By task" log chart names each configuration's zeros the same way

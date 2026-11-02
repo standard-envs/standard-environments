@@ -46,7 +46,10 @@ it would start, and waits for a yes before starting any.
 The plan shares the pending tasks among helper agents, one per 3 tasks and at most 6, evenly by
 attempt count and in capability-group order; each helper analyzes its tasks one at a time, the
 helper holding a group's last task writes that group's reports, and, except for one job, one
-more agent writes the master summary. A helper that stops early is resumed on its remaining tasks, so the plan's
+more agent writes the master summary. One last agent, which wrote none of it, sets each suggestion
+beside the grading criteria (`config/suggestion-rules.toml`) and stops at once when no suggestion or
+criterion is staged. Only a suggestion it quotes under a rule is held back; any it did not reach
+publishes. A helper that stops early is resumed on its remaining tasks, so the plan's
 agent count is final.
 
 | Script | What it does | Exit codes |
@@ -55,7 +58,7 @@ agent count is final.
 | `scripts/ra_previous.py --analysis ID\|--file PATH --out DIR` | Reads an earlier analysis's `recommendations.json` into `previous/`, so the task briefs list each task's earlier suggestions to judge | 0 done, 2 not found or not readable |
 | `scripts/ra_plan.py --out DIR` | Rounds, `facts/`, one task brief per helper (`briefs/helper-<n>.md`), the agent count | 0 |
 | `scripts/ra_check.py --out DIR` | Validates task analyses, writes `ledger.tsv` | 0 all valid, 1 problems listed |
-| `scripts/ra_report.py groups [--capability KEY]\|master\|finish --out DIR` | Numbers, group and master briefs, `results.csv`, final check | 0 done, 1 something missing |
+| `scripts/ra_report.py groups [--capability KEY]\|master\|check\|finish --out DIR` | Numbers, group, master and suggestion-check briefs, `results.csv`, final check | 0 done, 1 something missing |
 | `scripts/ra_publish.py --out DIR [--model NAME]` | Packs the report (never `raw/`, `facts/` or `briefs/`) into `report.tar.gz` and posts it against what `run.json` read: a round (`POST /rounds/{id}/analyses`, with its revision), one run group (`POST /analyses?group_id=`) or the jobs (`POST /analyses?job_id=...`) | 0 published, 2 several run groups, nothing fetched, or refused |
 
 Every script takes `--json`. `ra_fetch.py --pass-at R` sets the reward an attempt must reach
@@ -82,7 +85,7 @@ row in the results table and a `pass_rule` column in `results.csv`.
   results.csv
   recommendations.json   each task's suggestions, the master summary's run suggestions (`run:N`,
                          with the habits they merge and those habits' tasks), and verdicts on the previous analysis's;
-                         an app run also lists `held_back` run suggestions by id and reason
+                         `held_back` lists what a check refused, by id and reason, with no suggestion text
   findings.json   one row per miss of a valid page, with its task, configuration, cause and habit,
                   which the app keeps as rows, with the attempts in results.csv, after an
                   in-app run; an uploaded report stays a report

@@ -32,6 +32,7 @@ from ge_api.db.tables.run_groups import (
     RunGroupAttemptSlot,
     RunGroupReviewEvent,
 )
+from ge_api.services import run_visibility
 from ge_api.services.benchmark_access import benchmark_access, private_group
 from ge_api.services.job_deployment import launch_deployment
 from ge_api.services.run_groups import can_see_run_group
@@ -224,24 +225,73 @@ def _rounds_in(scope: _Scope) -> sa.ColumnElement[bool]:
     return HumanReviewCollection.scope_key == scope.key
 
 
-async def _lock_scope(session: AsyncSession, scope: _Scope, task_id: UUID) -> None:
+#: A task across its versions: the org and name every version shares.
+TaskFamily = tuple[str, str]
+
+
+async def _task_family(session: AsyncSession, task_id: UUID) -> TaskFamily:
+    """Name the task whose versions *task_id*'s round compares."""
+    task = await session.get(Task, task_id)
+    if task is None:
+        raise HumanReviewNotFound("no human review task")
+    return task.org, task.name
+
+
+def task_versions(family: TaskFamily) -> sa.Select:
+    """Select every version's task id of *family* with the shared version selector."""
+    return run_visibility.task_versions(sa.literal(family[0]), sa.literal(family[1]))
+
+
+async def sample_versions(
+    session: AsyncSession, samples: Iterable[HumanReviewSample]
+) -> dict[UUID, tuple[UUID, int]]:
+    """Read the task version (id and number) each sample's slot ran, by sample id; every
+    sample's slot exists, since deleting a slot deletes its round."""
+    samples = list(samples)
+    rows = await session.execute(
+        sa.select(RunGroupAttemptSlot.slot_id, Task.task_id, Task.version)
+        .join(Task, Task.task_id == RunGroupAttemptSlot.task_id)
+        .where(RunGroupAttemptSlot.slot_id.in_({sample.slot_id for sample in samples}))
+    )
+    by_slot = {slot_id: (task_id, version) for slot_id, task_id, version in rows}
+    # Review note (PR 1380): a version delete committing between the sample read and
+    # this one fails that one request; it writes nothing, and the next read finds the
+    # round gone.
+    return {sample.sample_id: by_slot[sample.slot_id] for sample in samples}
+
+
+def _rounds_of(family: TaskFamily) -> sa.ColumnElement[bool]:
+    """Filter collection rounds to *family*'s comparison."""
+    # Review note (PR 1380): a round spans versions, but every content read (open, save,
+    # document, export) passes `_samples_allowed`, the trial routes' own check; the
+    # group panel shows counts only, marking a round with a hidden run unavailable, so
+    # a version left out of a benchmark shows no more here than on the trial routes.
+    return sa.and_(
+        HumanReviewCollection.task_org == family[0],
+        HumanReviewCollection.task_name == family[1],
+    )
+
+
+async def _lock_scope(session: AsyncSession, scope: _Scope, family: TaskFamily) -> None:
     """Serialize preparation and opens of one task's comparison until commit."""
-    key = f"human-review:{scope.key}:{task_id}"
+    key = f"human-review:{scope.key}:{json.dumps(list(family))}"
     await session.execute(
         sa.select(sa.func.pg_advisory_xact_lock(sa.func.hashtextextended(key, 0)))
     )
 
 
 async def _touch_review_events(
-    session: AsyncSession, scope: _Scope, task_id: UUID
+    session: AsyncSession, scope: _Scope, family: TaskFamily
 ) -> None:
     """Tell every open panel listing this task that it moved; reads stay the truth."""
+    # Distinct: a group that launched two versions of the task bumps once.
     groups = (
         sa.select(RunGroup.group_id, sa.literal(1))
+        .distinct()
         .join(RunGroupTask, RunGroupTask.group_id == RunGroup.group_id)
         .where(
             _groups_in(scope),
-            RunGroupTask.task_id == task_id,
+            RunGroupTask.task_id.in_(task_versions(family)),
             RunGroupTask.review_snapshot.is_not(None),
         )
         # One row order for every bump, so two tasks' bumps cannot deadlock.
@@ -288,13 +338,13 @@ async def _samples_allowed(
 async def _collection(
     session: AsyncSession,
     scope: _Scope,
-    task_id: UUID,
+    family: TaskFamily,
     collection_id: UUID | None = None,
 ) -> HumanReviewCollection | None:
     """Find the task's newest round, or *collection_id* when it is one of the task's
     rounds in *scope*; only a task's first round is ever not ready."""
     query = sa.select(HumanReviewCollection).where(
-        _rounds_in(scope), HumanReviewCollection.task_id == task_id
+        _rounds_in(scope), _rounds_of(family)
     )
     if collection_id is not None:
         query = query.where(HumanReviewCollection.collection_id == collection_id)
@@ -318,7 +368,7 @@ async def _samples(
 
 @dataclass(frozen=True)
 class _InventoryRow:
-    """Keep a slot's group, task, current execution, job and target named together."""
+    """Name a slot's group, task, current execution, job, target and version."""
 
     group: RunGroup
     task: RunGroupTask
@@ -327,12 +377,19 @@ class _InventoryRow:
     execution: RunGroupAttemptExecution
     job: JobSubmission
     target: RunGroupTarget
+    version: Task
+
+    @property
+    def family(self) -> TaskFamily:
+        """The task whose comparison this slot's run belongs to."""
+        return self.version.org, self.version.name
 
 
 async def _inventory_rows(
-    session: AsyncSession, scope: _Scope, task_ids: Collection[UUID]
+    session: AsyncSession, scope: _Scope, families: Collection[TaskFamily]
 ) -> list[_InventoryRow]:
-    """Read every review-declared group's current slots for *task_ids* in one query."""
+    """Read every review-declared group's current slots for every version of
+    *families* in one query."""
     # Uncapped on purpose: this repo adds a limit only for a measured problem, and a
     # scope's slots have none.
     statement = (
@@ -344,8 +401,10 @@ async def _inventory_rows(
             RunGroupAttemptExecution,
             JobSubmission,
             RunGroupTarget,
+            Task,
         )
         .join(RunGroupTask, RunGroupTask.group_id == RunGroup.group_id)
+        .join(Task, Task.task_id == RunGroupTask.task_id)
         .join(
             RunGroupAttemptSlot,
             sa.and_(
@@ -380,11 +439,12 @@ async def _inventory_rows(
         .where(
             _groups_in(scope),
             RunGroup.n_attempts == 1,
-            RunGroupTask.task_id.in_(list(task_ids)),
+            sa.tuple_(Task.org, Task.name).in_(list(families)),
             RunGroupTask.review_snapshot.is_not(None),
         )
         .order_by(
-            RunGroupTask.task_id,
+            Task.org,
+            Task.name,
             RunGroup.created_at,
             RunGroup.group_id,
             RunGroupAttemptSlot.target_ordinal,
@@ -408,8 +468,20 @@ def _final(row: _InventoryRow) -> bool:
 
 
 def _contract_task(rows: list[_InventoryRow]) -> RunGroupTask:
-    """The newest launch's captured contract; older launches must match its digest."""
-    return max(rows, key=lambda row: row.group.created_at).task
+    """The newest launch's captured contract, its newer version's when it ran two;
+    older launches must render under it."""
+    return max(rows, key=lambda row: (row.group.created_at, row.version.version)).task
+
+
+def _newest_revisions(rows: list[_InventoryRow]) -> dict[UUID, str]:
+    """What each version's newest launch ran: a draft's later revision replaces its
+    earlier one, while published versions compare side by side."""
+    newest: dict[UUID, _InventoryRow] = {}
+    for row in rows:
+        seen = newest.get(row.task.task_id)
+        if seen is None or row.group.created_at > seen.group.created_at:
+            newest[row.task.task_id] = row
+    return {task_id: _executed_digest(row.task) for task_id, row in newest.items()}
 
 
 def _executed_digest(task: RunGroupTask) -> str:
@@ -430,9 +502,11 @@ def _waiting_state(rows: list[_InventoryRow]) -> str:
 
 
 def _intended(rows: list[_InventoryRow]) -> int:
-    """Count every target the scope's groups launched for the task."""
-    groups = {row.group.group_id: row.group.target_count for row in rows}
-    return sum(groups.values())
+    """Count every target the scope's groups launched for each version of the task."""
+    launches = {
+        (row.group.group_id, row.task.task_id): row.group.target_count for row in rows
+    }
+    return sum(launches.values())
 
 
 async def _inventory(
@@ -440,7 +514,8 @@ async def _inventory(
     group: RunGroup,
     task_id: UUID,
 ) -> tuple[_Scope, RunGroupTask, list[_InventoryRow], str]:
-    """Resolve the task's slots across its scope, keyed by what finished runs hold."""
+    """Resolve the slots of every version of the task across its scope, keyed by what
+    finished runs hold."""
     task = await session.scalar(
         sa.select(RunGroupTask)
         .where(RunGroupTask.group_id == group.group_id, RunGroupTask.task_id == task_id)
@@ -454,7 +529,7 @@ async def _inventory(
     # Preparation then checks each eligible run's visibility in its own indexed read;
     # production's largest review covers 4 runs of a task (2026-11-01), a handful of
     # reads beside rendering their documents, so it stays unbatched until measured.
-    rows = await _inventory_rows(session, scope, [task_id])
+    rows = await _inventory_rows(session, scope, [await _task_family(session, task_id)])
     final = [row for row in rows if _final(row)]
     trials = (
         await session.execute(

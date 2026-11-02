@@ -1,0 +1,196 @@
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/perf-right-size-trial-vms"
+  at: "2026-11-01T23:05:32Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentences and the new paragraph against shape.sized_for, trials_at_once, sized_from_peak and declared_task, GcpBatchRunner._derived_shape, _fit_to, _SizedSiblingObserver, _chosen, _machine_type_of and the done branch, gcp_batch/usage.py, gcp_batch/runner.run_phase, GuardedDockerEnvironment and LocalHarborRunner._child_env; test_gcp_batch_shape.py, test_gcp_batch_usage.py, test_gcp_batch_metering.py, test_guarded_limits.py and test_gcp_batch_runner_script.py pass, each new behavior test red first. The rest of the note was not re-read."
+  details: "Right-sized trial VMs (2026-11-01): the Phase 1 VM Provisioning sizing sentence now says a one-trial job gets the cheapest type holding its need plus the 2 GiB host reserve and a multi-trial job keeps the configured floor; fallbacks and group answers resize either way; a new paragraph covers per-phase sizing (agent: task environment; grader: its verify passes as Harbor resolves them), grader_machine_type on the handle, the measured grader peak and container limits, and usage.json; Phase 2 points to it; usage.py joins covers."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/perf-right-size-trial-vms"
+  at: "2026-11-01T23:05:33Z"
+  kind: reread
+  status: pass
+  method: "Read the books list and the new paragraph against tables/compute_usage.py, migration 20261101_compute_usage_measurements (c5d81e7a3f24), ge_worker.metering.record_close, _record_measurement, job_task_and_agent and measured_grader_peak; test_compute_usage_books.py (append-only over every books table) and test_compute_metering_batch.py pass, the new tests red first. The rest of the note was not re-read."
+  details: "Measurements (2026-11-01): the books are eight tables with compute_usage_measurements; Recording launches says a close carries the lane's measured usage and that measured_grader_peak reads only runs at declared limits and stops after an out-of-memory kill."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/perf-right-size-trial-vms"
+  at: "2026-11-01T23:05:34Z"
+  kind: reread
+  status: pass
+  method: "Read that bullet against manifest.usage_object and gcp_batch/runner.run_phase (written before done.json); schema_revision.py's new head c5d81e7a3f24 is named nowhere in the body (searched ALEMBIC_HEAD, schema_revision, e4c7a2f19b63). The rest of the note was not re-read."
+  details: "Run files (2026-11-01): the GCP Batch bucket bullet of Where run files live names usage.json beside manifest.json and done.json."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/perf-right-size-trial-vms"
+  at: "2026-11-01T23:05:35Z"
+  kind: reread
+  status: pass
+  method: "Read both passages against LocalHarborRunner._child_env, GcpBatchRunner._derived_shape and the worker's _with_grader_peak beside _with_placement_candidate; test_placement_decision.py (65 with metering) passes, test_a_measured_graders_peak_reaches_the_lane red without the stamp. Searched the rest for metering, PhaseEnding and local_runner: no other claim moves. The rest of the note was not re-read."
+  details: "Right-sized trial VMs (2026-11-01): the Harbor process environment sentence names the two container-limit variables a Batch grader VM may add; the run-group sibling sentence says a one-trial sibling that needs less gets a smaller type and that the worker stamps grader_peak."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/perf-right-size-trial-vms"
+  at: "2026-11-01T23:05:46Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for machine type, sized_like, n2-standard, cpus, memory_mb, _effective_cpus, child_env, PhaseManifest, container_limits, PhaseEnding, record_close, usage.json, placement_machine_type, _with_placement_candidate, LocalHarborRunner and sandbox_machine_type and allowlist: the phase-scoped credentials row still holds, since Harbor's environment stays a fixed allowlist with no HOME and the two names carry no task or credential value. The rest was not read."
+  details: "Dependency only (right-sized trial VMs, 2026-11-01): local_runner._child_env adds two fixed names holding the grader VM's container limits (numbers) when set."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/perf-right-size-trial-vms"
+  at: "2026-11-01T23:05:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for machine type, sized_like, n2-standard, cpus, memory_mb, _effective_cpus, child_env, PhaseManifest, container_limits, PhaseEnding, record_close, usage.json, placement_machine_type, _with_placement_candidate, LocalHarborRunner and sandbox_machine_type and the schema head: hits are Skill2Env's own VM defaults, PhaseManifest.source_build_protocol and the metering port's existence, none of which this diff changes. The rest was not read."
+  details: "Dependency only (right-sized trial VMs, 2026-11-01): named because local_runner.py, gcp_batch/manifest.py, gcp_batch/runner.py, ports/runner.py, schema_revision.py, db/tables or the worker's service.py changed; the changes add per-phase VM sizing, usage measurement and grader container limits."
+- note: "okf/architectures/per-task-image-builds.md"
+  by: "claude/perf-right-size-trial-vms"
+  at: "2026-11-01T23:05:48Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for machine type, sized_like, n2-standard, cpus, memory_mb, _effective_cpus, child_env, PhaseManifest, container_limits, PhaseEnding, record_close, usage.json, placement_machine_type, _with_placement_candidate, LocalHarborRunner and sandbox_machine_type and the schema head: hits are Skill2Env's own VM defaults, PhaseManifest.source_build_protocol and the metering port's existence, none of which this diff changes. The rest was not read."
+  details: "Dependency only (right-sized trial VMs, 2026-11-01): named because local_runner.py, gcp_batch/manifest.py, gcp_batch/runner.py, ports/runner.py, schema_revision.py, db/tables or the worker's service.py changed; the changes add per-phase VM sizing, usage measurement and grader container limits."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/perf-right-size-trial-vms"
+  at: "2026-11-01T23:05:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for machine type, sized_like, n2-standard, cpus, memory_mb, _effective_cpus, child_env, PhaseManifest, container_limits, PhaseEnding, record_close, usage.json, placement_machine_type, _with_placement_candidate, LocalHarborRunner and sandbox_machine_type and the schema head: hits are Skill2Env's own VM defaults, PhaseManifest.source_build_protocol and the metering port's existence, none of which this diff changes. The rest was not read."
+  details: "Dependency only (right-sized trial VMs, 2026-11-01): named because local_runner.py, gcp_batch/manifest.py, gcp_batch/runner.py, ports/runner.py, schema_revision.py, db/tables or the worker's service.py changed; the changes add per-phase VM sizing, usage measurement and grader container limits."
+- note: "okf/architectures/source-image-approval.md"
+  by: "claude/perf-right-size-trial-vms"
+  at: "2026-11-01T23:05:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for machine type, sized_like, n2-standard, cpus, memory_mb, _effective_cpus, child_env, PhaseManifest, container_limits, PhaseEnding, record_close, usage.json, placement_machine_type, _with_placement_candidate, LocalHarborRunner and sandbox_machine_type and the schema head: hits are Skill2Env's own VM defaults, PhaseManifest.source_build_protocol and the metering port's existence, none of which this diff changes. The rest was not read."
+  details: "Dependency only (right-sized trial VMs, 2026-11-01): named because local_runner.py, gcp_batch/manifest.py, gcp_batch/runner.py, ports/runner.py, schema_revision.py, db/tables or the worker's service.py changed; the changes add per-phase VM sizing, usage measurement and grader container limits."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/perf-right-size-trial-vms"
+  at: "2026-11-01T23:05:51Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for machine type, sized_like, n2-standard, cpus, memory_mb, _effective_cpus, child_env, PhaseManifest, container_limits, PhaseEnding, record_close, usage.json, placement_machine_type, _with_placement_candidate, LocalHarborRunner and sandbox_machine_type and the schema head: hits are Skill2Env's own VM defaults, PhaseManifest.source_build_protocol and the metering port's existence, none of which this diff changes. The rest was not read."
+  details: "Dependency only (right-sized trial VMs, 2026-11-01): named because local_runner.py, gcp_batch/manifest.py, gcp_batch/runner.py, ports/runner.py, schema_revision.py, db/tables or the worker's service.py changed; the changes add per-phase VM sizing, usage measurement and grader container limits."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/perf-right-size-trial-vms"
+  at: "2026-11-01T23:05:52Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for machine type, sized_like, n2-standard, cpus, memory_mb, _effective_cpus, child_env, PhaseManifest, container_limits, PhaseEnding, record_close, usage.json, placement_machine_type, _with_placement_candidate, LocalHarborRunner and sandbox_machine_type and the schema head: hits are Skill2Env's own VM defaults, PhaseManifest.source_build_protocol and the metering port's existence, none of which this diff changes. The rest was not read."
+  details: "Dependency only (right-sized trial VMs, 2026-11-01): named because local_runner.py, gcp_batch/manifest.py, gcp_batch/runner.py, ports/runner.py, schema_revision.py, db/tables or the worker's service.py changed; the changes add per-phase VM sizing, usage measurement and grader container limits."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "claude/perf-right-size-trial-vms"
+  at: "2026-11-01T23:05:54Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for machine type, sized_like, n2-standard, cpus, memory_mb, _effective_cpus, child_env, PhaseManifest, container_limits, PhaseEnding, record_close, usage.json, placement_machine_type, _with_placement_candidate, LocalHarborRunner and sandbox_machine_type and the schema head: hits are Skill2Env's own VM defaults, PhaseManifest.source_build_protocol and the metering port's existence, none of which this diff changes. The rest was not read."
+  details: "Dependency only (right-sized trial VMs, 2026-11-01): named because local_runner.py, gcp_batch/manifest.py, gcp_batch/runner.py, ports/runner.py, schema_revision.py, db/tables or the worker's service.py changed; the changes add per-phase VM sizing, usage measurement and grader container limits."
+- note: "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md"
+  by: "claude/perf-right-size-trial-vms"
+  at: "2026-11-01T23:05:55Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for machine type, sized_like, n2-standard, cpus, memory_mb, _effective_cpus, child_env, PhaseManifest, container_limits, PhaseEnding, record_close, usage.json, placement_machine_type, _with_placement_candidate, LocalHarborRunner and sandbox_machine_type and the schema head: hits are Skill2Env's own VM defaults, PhaseManifest.source_build_protocol and the metering port's existence, none of which this diff changes. The rest was not read."
+  details: "Dependency only (right-sized trial VMs, 2026-11-01): named because local_runner.py, gcp_batch/manifest.py, gcp_batch/runner.py, ports/runner.py, schema_revision.py, db/tables or the worker's service.py changed; the changes add per-phase VM sizing, usage measurement and grader container limits."
+- note: "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
+  by: "claude/perf-right-size-trial-vms"
+  at: "2026-11-01T23:05:56Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for machine type, sized_like, n2-standard, cpus, memory_mb, _effective_cpus, child_env, PhaseManifest, container_limits, PhaseEnding, record_close, usage.json, placement_machine_type, _with_placement_candidate, LocalHarborRunner and sandbox_machine_type and the schema head: hits are Skill2Env's own VM defaults, PhaseManifest.source_build_protocol and the metering port's existence, none of which this diff changes. The rest was not read."
+  details: "Dependency only (right-sized trial VMs, 2026-11-01): named because local_runner.py, gcp_batch/manifest.py, gcp_batch/runner.py, ports/runner.py, schema_revision.py, db/tables or the worker's service.py changed; the changes add per-phase VM sizing, usage measurement and grader container limits."
+- note: "okf/architectures/auth-byok-run-security-spec.md"
+  by: "claude/perf-right-size-trial-vms"
+  at: "2026-11-01T23:05:57Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for machine type, sized_like, n2-standard, cpus, memory_mb, _effective_cpus, child_env, PhaseManifest, container_limits, PhaseEnding, record_close, usage.json, placement_machine_type, _with_placement_candidate, LocalHarborRunner and sandbox_machine_type and the schema head: hits are Skill2Env's own VM defaults, PhaseManifest.source_build_protocol and the metering port's existence, none of which this diff changes. The rest was not read."
+  details: "Dependency only (right-sized trial VMs, 2026-11-01): named because local_runner.py, gcp_batch/manifest.py, gcp_batch/runner.py, ports/runner.py, schema_revision.py, db/tables or the worker's service.py changed; the changes add per-phase VM sizing, usage measurement and grader container limits."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/perf-right-size-trial-vms"
+  at: "2026-11-01T23:05:58Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for machine type, sized_like, n2-standard, cpus, memory_mb, _effective_cpus, child_env, PhaseManifest, container_limits, PhaseEnding, record_close, usage.json, placement_machine_type, _with_placement_candidate, LocalHarborRunner and sandbox_machine_type and the schema head: hits are Skill2Env's own VM defaults, PhaseManifest.source_build_protocol and the metering port's existence, none of which this diff changes. The rest was not read."
+  details: "Dependency only (right-sized trial VMs, 2026-11-01): named because local_runner.py, gcp_batch/manifest.py, gcp_batch/runner.py, ports/runner.py, schema_revision.py, db/tables or the worker's service.py changed; the changes add per-phase VM sizing, usage measurement and grader container limits."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/perf-right-size-trial-vms"
+  at: "2026-11-01T23:31:22Z"
+  kind: reread
+  status: pass
+  method: "Read the grader-peak paragraph's changed sentences against GcpBatchRunner._derived_shape (_holds_less gate), _killed_under_lowered_limits and the done branch (terminal FAILED, grader stage, grader_lowered_limit_oom, retryable), retry_policy's new row and ge_worker.metering.measured_grader_peak (succeeded-job filter); test_a_measured_peak_never_keeps_or_grows_the_graders_type and test_a_grader_killed_under_lowered_limits_is_regraded_not_kept were red first and pass. The rest of the note was not re-read."
+  details: "Pre-push review fixes (2026-11-01): a measured grader type is taken only when it holds less than the unmeasured one; graders count only succeeded jobs; an OOM kill under lowered limits fails the grader retryably so the retained output regrades at the declaration."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/perf-right-size-trial-vms"
+  at: "2026-11-01T23:31:29Z"
+  kind: reread
+  status: pass
+  method: "Read the measured_grader_peak sentence against ge_worker.metering.measured_grader_peak (EXISTS on job_submissions.status = succeeded inside the declared-limits filter; the OOM veto still reads every row); test_a_graders_peak_is_its_largest_at_the_declared_limits was red with a failed job's larger peak counted and passes. The rest of the note was not re-read."
+  details: "The grader sizing lookup reads peaks only from jobs that succeeded."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/perf-right-size-trial-vms"
+  at: "2026-11-01T23:31:30Z"
+  kind: reread
+  status: pass
+  method: "Read the Retry-policy registry section's new sentence against retry_policy.RETRY_POLICY_REGISTRY (grader_lowered_limit_oom: CAPACITY_UNAVAILABLE, grader stage, automatic) and the runner's terminal call; test_retry_policy.py and test_gcp_batch_metering.py pass. The rest of the note was not re-read."
+  details: "The registry section names grader_lowered_limit_oom."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/perf-right-size-trial-vms"
+  at: "2026-11-01T23:45:40Z"
+  kind: reread
+  status: pass
+  method: "Read the lowered-limit grade sentence and the usage sentence against GcpBatchHandle.grader_limits (set on both submit paths), _killed_under_lowered_limits(usage, lowered) and UsageSampler._count_oom; test_a_grade_under_lowered_limits_stands_only_when_seen_unkilled (six cases) and test_out_of_memory_kills_are_counted_from_dockers_events (stop/early/error) were red first and pass. The rest of the note was not re-read."
+  details: "Gitar review (PR 1374): a grader under lowered limits fails closed when usage.json is missing or the OOM watch broke; the handle carries the lowered limits."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/perf-right-size-trial-vms"
+  at: "2026-11-02T00:04:20Z"
+  kind: reread
+  status: pass
+  method: "Read the sizing sentence and the grader-limits and usage sentences against shape.sized_for (partial declarations keep the floor), GcpBatchRunner._create/_job_request/_limits_env, runner.container_limits and run_phase (sampler before submit, verifier_timeouts), _lowered_limits_may_have_failed and the retry_policy row; test_a_declaration_missing_a_dimension_keeps_the_configured_type, test_a_graders_lowered_limits_reach_harbor_and_its_usage, test_a_grade_under_lowered_limits_stands_only_when_seen_unkilled and the U4 job-env test were red first and pass. The rest of the note was not re-read."
+  details: "PR 1374 review round 1: limits ride the grader job env, never a manifest; verifier timeouts fail closed like OOM kills; the reason is grader_lowered_limit_failure; partial declarations keep the configured floor."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/perf-right-size-trial-vms"
+  at: "2026-11-02T00:04:21Z"
+  kind: reread
+  status: pass
+  method: "Read the measurements bullet and the sizing-lookup sentence against tables/compute_usage.py (oom_watched, verifier_timeouts), the migration and measured_grader_peak's veto; test_a_lowered_grader_that_timed_out_or_went_unwatched_stops_lowering was red with an OOM-only veto and passes. The rest of the note was not re-read."
+  details: "Measurements record oom_watched and verifier_timeouts; either one on a lowered run, or any timeout or kill, stops lowering."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/perf-right-size-trial-vms"
+  at: "2026-11-02T00:04:22Z"
+  kind: reread
+  status: pass
+  method: "Read the registry sentence against retry_policy's grader_lowered_limit_failure row (automatic, grader stage) and the runner's terminal call; the U4 grade test asserts the row is automatic. The rest of the note was not re-read."
+  details: "The registry reason is renamed grader_lowered_limit_failure and covers timeouts and unwatched runs."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/perf-right-size-trial-vms"
+  at: "2026-11-02T00:14:36Z"
+  kind: reread
+  status: pass
+  method: "Read the lowered-limit regrade sentence against _lowered_limits_may_have_failed, GcpBatchRunner._terminal (persists the record with its usage), provider_metadata/_phases_payload, metering._close_job_attempts/record_close (writes a measurement only when usage is present) and measured_grader_peak's veto. The rest of the note was not re-read."
+  details: "PR 1374 wording: a recorded kill, timeout or oom_watched false makes the regrade run at the declaration; a missing usage.json records nothing, so its regrade runs lowered again."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/perf-right-size-trial-vms"
+  at: "2026-11-02T00:35:11Z"
+  kind: reread
+  status: pass
+  method: "PR 1374 round 2: read the sizing, lowered-limit and usage sentences against declared_task (unsized per pass), the lowered-limit done branch (record state FAILED before _terminal), _phase_endings and metering._close_job_attempts/payer_for, and UsageSampler.start/_count_oom (docker events --since); test_a_verify_pass_missing_a_dimension_leaves_the_grader_undeclared, the billing assertions in test_a_grade_under_lowered_limits_stands_only_when_seen_unkilled and test_the_oom_watch_replays_kills_from_before_its_stream_opened were red first and pass; --since replay probed on beast (.notes/plans/probes/2026-11-01-right-size/docker-events-since.txt). The rest of the note was not re-read."
+  details: "A pass missing CPUs or memory leaves the grader undeclared; a grader rejected under lowered limits is reported FAILED so its attempt is the platform's; the OOM watch asks docker events --since the sampler's start."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/perf-right-size-trial-vms"
+  at: "2026-11-02T00:41:04Z"
+  kind: reread
+  status: pass
+  method: "PR 1374 round 3: read the GPU tasks paragraph's new sentence and the sizing rule against _shapes, _with_derived (per-phase gpu set) and _SubmitShape's grader_limits; test_a_gpu_agents_cpu_grader_is_sized_like_a_cpu_jobs was red first in both directions and passes; 21 GPU jobs, all agent-only, read-only from job_sandbox_gpus. The rest of the note was not re-read."
+  details: "A GPU job's CPU phase is sized as in a CPU job: a GPU agent's CPU grader gets its own type and measured limits."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/perf-right-size-trial-vms"
+  at: "2026-11-02T00:46:53Z"
+  kind: reread
+  status: pass
+  method: "PR 1374 round 4: read the measurements bullet and the sizing-lookup paragraph against graded_identity, _record_measurement and measured_grader_peak, and the launch's _with_grader_peak (source_agent_job_id); test_a_regrades_peak_belongs_to_the_agent_whose_output_it_grades was red first (the source agent's own lookup found nothing, an agent-less lookup found the regrade's peak). Production: all 248 gcpbatch regrades carry source_agent_job_id; no gcpbatch job names several agents. The rest of the note was not re-read."
+  details: "A regrade's measurement and lookup key take its source agent job's agent and model; the lookup answers only for a known agent."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/perf-right-size-trial-vms"
+  at: "2026-11-02T13:16:23Z"
+  kind: reread
+  status: pass
+  method: "PR 1374 round 5: read the U4 sizing sentences against _derived_shape (a measured type is taken only with a lowered limit), sized_from_peak and _lowered_limits_may_have_failed; test_a_grader_shrinks_only_under_limits_that_mark_and_watch_it was red first (e2-standard-2 with no limits) and passes. The rest of the note was not re-read."
+  details: "A smaller measured grader type comes only with a lowered limit, so every shrunk grader is marked and fails closed."

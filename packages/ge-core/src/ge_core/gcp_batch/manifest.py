@@ -23,6 +23,9 @@ SOURCE_PATH_PLACEHOLDER = "batch:agent"
 #: Sandbox kwarg: the job's tasks have `[[steps]]` or a shared verifier, so its one
 #: agent phase grades in place and no grader job follows; a trial regrades later.
 GRADED_IN_PLACE = "graded_in_place"
+#: Lane kwarg the worker stamps with a grader's measured `{"cores", "memory_mib"}`: the
+#: largest its task, agent and model reached at their declared limits.
+GRADER_PEAK = "grader_peak"
 #: Legacy inline payload accepted from older Batch launchers during rollout.
 SECRET_ENV_NAME = "GE_BATCH_SECRET_PAYLOAD"
 SECRET_VERSION_ENV_NAME = "GE_BATCH_SECRET_VERSION"
@@ -44,6 +47,16 @@ class CasLocation(BaseModel):
 
     bucket: str
     project: str
+
+
+class ContainerLimits(BaseModel):
+    """Limits a grader VM sets below its task's declaration so its trials fit it; they
+    ride the grader's Batch job env, never a manifest an older runner would refuse."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    cpus: int | None = None
+    memory_mib: int | None = None
 
 
 class PhaseManifest(BaseModel):
@@ -159,6 +172,11 @@ def manifest_object(job_id: UUID, phase: BatchPhase) -> str:
 
 def done_object(job_id: UUID, phase: BatchPhase) -> str:
     return f"jobs/{job_id}/{phase.value}/done.json"
+
+
+def usage_object(job_id: UUID, phase: BatchPhase) -> str:
+    """What the phase used (`gcp_batch.usage.PhaseUsage`), written before done.json."""
+    return f"jobs/{job_id}/{phase.value}/usage.json"
 
 
 def error_object(job_id: UUID, phase: BatchPhase) -> str:

@@ -19,6 +19,7 @@ from ge_api.db.tables import (
     ComputeUsageAmount,
     ComputeUsageAttempt,
     ComputeUsageClose,
+    ComputeUsageMeasurement,
     User,
 )
 from ge_core.metering.cost_classes import CostClass
@@ -117,13 +118,21 @@ async def _one_of_each(session) -> dict[str, object]:
         booked_month="2026-09",
         bill_line_id=line.line_id,
     )
-    session.add(amount)
+    measured = ComputeUsageMeasurement(
+        attempt_id=attempt.attempt_id,
+        trial_memory_peak_mib=3072,
+        trial_cpu_peak_cores=Decimal("1.5"),
+        samples=4,
+        interval_seconds=Decimal("5"),
+    )
+    session.add_all([amount, measured])
     await session.flush()
     markup = await session.scalar(sa.select(ComputeMarkup))
     return {
         **rows,
         "compute_usage_attempts": attempt,
         "compute_usage_amounts": amount,
+        "compute_usage_measurements": measured,
         "compute_markups": markup,
     }
 

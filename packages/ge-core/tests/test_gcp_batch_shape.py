@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from uuid import UUID
+
 import pytest
 
 from ge_core.adapters.gcp_batch_runner import GcpBatchRunner
@@ -298,7 +300,7 @@ async def test_a_gpu_sibling_follows_a_cpu_group_only_to_its_place() -> None:
 
 
 async def test_a_run_groups_shared_machine_type_is_never_shrunk(tmp_path, monkeypatch):
-    """A 2-CPU sibling keeps the group's n2-standard-4: sizing only ever goes up."""
+    """A 2-CPU sibling running two trials at once keeps the group's n2-standard-4."""
     small = REMOTION.replace(b"cpus = 8", b"cpus = 2")
     h, _ = await _launched(
         tmp_path,
@@ -667,3 +669,575 @@ def test_a_prebuilt_verifier_keeps_twice_its_image_bytes():
     )
     assert not task.builds_verifier
     assert boot_disk_gb(task, 13 * GIB, default=50, cap=500) == 56
+
+
+#: A 2-CPU, 4 GiB task: most Batch trials declare 2 CPUs (1,792 of 4,120, 2026-11-01).
+SMALL = b"""
+[agent]
+timeout_sec = 1800.0
+[environment]
+cpus = 2
+memory_mb = 4096
+"""
+
+
+def test_one_trial_sizes_down_to_its_declaration_plus_the_host_reserve():
+    """The configured type names the family: one trial gets the cheapest step that
+    holds its declaration and the VM's own processes, highmem included."""
+    from ge_core.gcp_batch.shape import sized_for
+
+    assert sized_for("n2-standard-4", 2, 4096, at_once=1) == "n2-standard-2"
+    assert sized_for("n2-standard-4", 2, 8192, at_once=1) == "n2-highmem-2"
+    assert sized_for("n2-standard-4", 1, 2048, at_once=1) == "n2-standard-2"
+    assert sized_for("n2-standard-4", 4, 8192, at_once=1) == "n2-standard-4"
+    assert sized_for("n2-standard-4", 8, 16384, at_once=1) == "n2-standard-8"
+    assert sized_for("e2-standard-4", 2, 4096, at_once=1) == "e2-standard-2"
+
+
+def test_several_trials_at_once_never_go_below_the_configured_type():
+    """Four 2-CPU, 8 GiB trials at once share the VM: they keep n2-standard-4."""
+    from ge_core.gcp_batch.shape import sized_for
+
+    assert sized_for("n2-standard-4", 2, 8192, at_once=4) == "n2-standard-4"
+    assert sized_for("n2-standard-4", 8, 16384, at_once=4) == "n2-standard-8"
+
+
+def test_a_declaration_missing_a_dimension_keeps_the_configured_type():
+    """Harbor leaves an undeclared CPU or memory size unlimited, so one trial that
+    declares only memory (4 tasks in 60 days) never shrinks below the configured."""
+    from ge_core.gcp_batch.shape import sized_for
+
+    assert sized_for("n2-standard-4", 0, 2048, at_once=1) == "n2-standard-4"
+    assert sized_for("n2-standard-4", 1, 0, at_once=1) == "n2-standard-4"
+    assert sized_for("n2-standard-4", 0, 30000, at_once=1) == "n2-highmem-4"
+
+
+def test_a_need_only_the_reserve_overflows_keeps_the_declaration():
+    """128 GiB fills e2's largest highmem type: it runs there, as today, not refused."""
+    from ge_core.gcp_batch.shape import sized_for
+
+    assert sized_for("e2-standard-4", 16, 128 * 1024, at_once=1) == "e2-highmem-16"
+
+
+def test_trials_at_once_reads_what_trial_waves_reads():
+    """Tasks x agents x attempts, capped by the job's stamp, else the runner's."""
+    from ge_core.gcp_batch.shape import trials_at_once
+
+    one = {"tasks": [{"path": "t"}], "agents": [{"name": "a"}], "n_attempts": 1}
+    assert trials_at_once(one, 4) == 1
+    assert trials_at_once({**one, "n_attempts": 5}, 4) == 4
+    assert trials_at_once({**one, "n_attempts": 5, "n_concurrent_trials": 1}, 4) == 1
+    assert trials_at_once({**one, "n_attempts": 0}, 4) == 1
+
+
+def test_a_smaller_derived_type_resizes_its_fallbacks_down_too():
+    """A derived e2-standard-2 falling back to N2 asks n2-standard-2, not -4."""
+    candidate = PlacementCandidate(
+        region="us-east1", machine_types=["e2-standard-4", "n2-standard-4"]
+    )
+    tried = GcpBatchRunner._try_list(
+        None,
+        candidate,
+        "e2-standard-2",
+        derived=True,  # type: ignore[arg-type]
+    )
+    assert tried == ["e2-standard-2", "n2-standard-2"]
+
+
+async def _one_trial(tmp_path, monkeypatch, toml: bytes, observer=None, **kwargs):
+    """Submit a one-trial job (one task, agent and attempt) with *toml* as task.toml."""
+    from ge_core.gcp_batch.testing import Harness
+
+    async def fake_read(_storage, _digest, _patterns):
+        """*toml* as the task.toml of every digest."""
+        return {"task.toml": toml}
+
+    monkeypatch.setattr(
+        "ge_core.adapters.gcp_batch_runner.read_bundle_files", fake_read
+    )
+    h = Harness(tmp_path)
+    spec = h.spec(**kwargs)
+    spec = spec.model_copy(
+        update={"harbor_job_config": {**spec.harbor_job_config, "n_attempts": 1}}
+    )
+    await h.launch(spec, observer)
+    return h
+
+
+async def test_a_one_trial_job_runs_on_the_smallest_type_holding_its_task(
+    tmp_path, monkeypatch
+):
+    """A 2-CPU, 4 GiB task alone on its VM gets e2-standard-2, not the e2-standard-4."""
+    h = await _one_trial(tmp_path, monkeypatch, SMALL)
+    assert [r.machine_type for r in h.batch.requests] == ["e2-standard-2"]
+
+
+async def test_a_one_trial_job_declaring_nothing_keeps_the_configured_type(
+    tmp_path, monkeypatch
+):
+    """No declared size, nothing to size from: the configured type stands."""
+    h = await _one_trial(tmp_path, monkeypatch, b"[agent]\ntimeout_sec = 60.0\n")
+    assert [r.machine_type for r in h.batch.requests] == ["e2-standard-4"]
+
+
+async def test_a_one_trial_sibling_sizes_down_inside_its_groups_family(
+    tmp_path, monkeypatch
+):
+    """A 2-CPU, 4 GiB sibling of a group on n2-standard-4 asks n2-standard-2 there,
+    and the group's answer is fitted to that size instead of pulling it back up."""
+    h = await _one_trial(
+        tmp_path,
+        monkeypatch,
+        SMALL,
+        _GroupAt("n2-standard-4"),
+        machine_type="n2-standard-4",
+        placement_machine_type="n2-standard-4",
+        placement_candidate_index=0,
+    )
+    assert [r.machine_type for r in h.batch.requests] == ["n2-standard-2"]
+
+
+async def test_a_group_move_to_another_family_gives_its_smallest_holding_type():
+    """The group moves to c2d-standard-8; an n2-standard-2 sibling follows as c2d-2."""
+    from ge_core.adapters.gcp_batch_runner import _SizedSiblingObserver
+
+    sibling = _SizedSiblingObserver(_GroupAt("c2d-standard-8"), "n2-standard-2")
+    assert await sibling.current_placement() == SettledPlacement(
+        0, "c2d-standard-2", None
+    )
+
+
+#: A 4-CPU task graded by a 1-CPU separate verifier: the grader re-runs only that.
+SMALL_VERIFIER = b"""
+[agent]
+timeout_sec = 1800.0
+[environment]
+cpus = 4
+memory_mb = 8192
+[verifier]
+environment_mode = "separate"
+[verifier.environment]
+cpus = 1
+memory_mb = 2048
+"""
+#: A separate verifier whose table declares no size: Harbor gives it no limit.
+UNSIZED_VERIFIER = SMALL.replace(
+    b"[environment]",
+    b'[verifier]\nenvironment_mode = "separate"\n'
+    b"[verifier.environment]\nbuild_timeout_sec = 300.0\n[environment]",
+)
+
+
+def test_each_phase_declares_what_it_runs():
+    """The agent runs the task environment; the grader runs a separate verifier when
+    there is one (Harbor's `resolve_effective_verifier_env_config`), else the task's."""
+    small = declared_task(SMALL_VERIFIER)
+    assert (small.task_cpus, small.task_memory_mib) == (4, 8192)
+    assert (small.grader_cpus, small.grader_memory_mib) == (1, 2048)
+    unsized = declared_task(UNSIZED_VERIFIER)
+    assert (unsized.grader_cpus, unsized.grader_memory_mib) == (0, 0)
+    tableless = declared_task(SMALL + b'[verifier]\nenvironment_mode = "separate"\n')
+    assert (tableless.grader_cpus, tableless.grader_memory_mib) == (2, 4096)
+    shared = declared_task(SMALL)
+    assert (shared.grader_cpus, shared.grader_memory_mib) == (2, 4096)
+    # ra-be80aadf: three shared helper steps re-run the 4-CPU task, the master's own
+    # verifier declares 2: the grader holds the largest pass.
+    steps = declared_task(RUN_ANALYSIS)
+    assert (steps.grader_cpus, steps.grader_memory_mib) == (4, 8192)
+
+
+#: Two steps whose verifiers each declare one size: CPUs on one, memory on the other.
+SPLIT_PASSES = b"""
+[agent]
+timeout_sec = 1800.0
+[environment]
+cpus = 4
+memory_mb = 8192
+[[steps]]
+name = "cpus-only"
+[steps.verifier.environment]
+cpus = 1
+[[steps]]
+name = "memory-only"
+[steps.verifier.environment]
+memory_mb = 2048
+"""
+
+
+def test_a_verify_pass_missing_a_dimension_leaves_the_grader_undeclared():
+    """Harbor leaves each pass's undeclared size unlimited, so a CPU-only pass and a
+    memory-only pass never add up to a declaration the grader could shrink to."""
+    split = declared_task(SPLIT_PASSES)
+    assert (split.grader_cpus, split.grader_memory_mib) == (0, 0)
+
+
+async def _graded(tmp_path, monkeypatch, toml: bytes):
+    """One trial of *toml* through its agent phase to its grader's first request."""
+    from ge_core.gcp_batch.handle import GcpBatchHandle
+    from ge_core.gcp_batch.manifest import BatchPhase
+    from ge_core.gcp_batch.testing import Harness
+    from ge_core.ports.runner import RunStatus
+
+    async def fake_read(_storage, _digest, _patterns):
+        """*toml* as the task.toml of every digest."""
+        return {"task.toml": toml}
+
+    monkeypatch.setattr(
+        "ge_core.adapters.gcp_batch_runner.read_bundle_files", fake_read
+    )
+    h = Harness(tmp_path)
+    spec = h.spec()
+    spec = spec.model_copy(
+        update={"harbor_job_config": {**spec.harbor_job_config, "n_attempts": 1}}
+    )
+    handle = await h.launch(spec)
+    h.batch.set_state(h.job_name(spec.job_id, BatchPhase.AGENT), "SUCCEEDED")
+    await h.ship_done(spec.job_id, BatchPhase.AGENT, status=RunStatus.SUCCEEDED)
+    handle = await h.runner.status(handle)
+    assert handle.external_ref is not None
+    return h, GcpBatchHandle.model_validate_json(handle.external_ref)
+
+
+async def test_a_small_separate_verifier_gets_its_own_smaller_grader(
+    tmp_path, monkeypatch
+):
+    """The 4-CPU task's agent keeps 4 vCPUs; its 1-CPU verifier grades on 2."""
+    h, typed = await _graded(tmp_path, monkeypatch, SMALL_VERIFIER)
+    assert [r.machine_type for r in h.batch.requests] == [
+        "e2-standard-4",
+        "e2-standard-2",
+    ]
+    assert typed.grader is not None and typed.grader.machine_type == "e2-standard-2"
+
+
+async def test_an_unsized_separate_verifier_grades_on_the_configured_type(
+    tmp_path, monkeypatch
+):
+    """A verifier with no declared size has no container limit: it gets the
+    configured type, not the smaller one its agent was sized to."""
+    h, _ = await _graded(tmp_path, monkeypatch, UNSIZED_VERIFIER)
+    assert [r.machine_type for r in h.batch.requests] == [
+        "e2-standard-2",
+        "e2-standard-4",
+    ]
+
+
+async def test_a_shared_verifier_grades_on_its_tasks_size(tmp_path, monkeypatch):
+    """Shared mode replays into the task environment: both phases take one shape."""
+    h, typed = await _graded(tmp_path, monkeypatch, SMALL)
+    assert [r.machine_type for r in h.batch.requests] == [
+        "e2-standard-2",
+        "e2-standard-2",
+    ]
+    assert typed.grader_machine_type is None
+
+
+async def test_graded_in_place_one_shape_holds_task_and_verifier(tmp_path, monkeypatch):
+    """Graded in place there is no grader VM: the agent's holds both environments."""
+    h, handle = await _launched(
+        tmp_path, monkeypatch, SMALL_VERIFIER, graded_in_place=True
+    )
+    from ge_core.gcp_batch.handle import GcpBatchHandle
+
+    assert handle.external_ref is not None
+    typed = GcpBatchHandle.model_validate_json(handle.external_ref)
+    assert typed.grader_machine_type is None
+    assert [r.machine_type for r in h.batch.requests] == ["e2-standard-4"]
+
+
+def test_a_handle_without_a_grader_type_grades_on_the_agents(tmp_path):
+    """Handles written before the grader had its own type keep grading where the
+    agent ran; one that names it grades there."""
+    from uuid import uuid4
+
+    from ge_core.gcp_batch.handle import GcpBatchHandle, PhaseRecord
+    from ge_core.gcp_batch.manifest import BatchPhase
+    from ge_core.gcp_batch.testing import Harness
+
+    h = Harness(tmp_path)
+    old = GcpBatchHandle(
+        job_id=uuid4(),
+        project="p",
+        region="us-east1",
+        bucket="b",
+        machine_type="n2-standard-4",
+        phase=BatchPhase.GRADER,
+        agent=PhaseRecord(),
+    )
+    assert h.runner._machine_type_of(old, BatchPhase.GRADER) == "n2-standard-4"
+    raw = old.model_dump() | {"grader_machine_type": "n2-standard-2"}
+    new = GcpBatchHandle.model_validate(raw)
+    assert h.runner._machine_type_of(new, BatchPhase.GRADER) == "n2-standard-2"
+    assert h.runner._machine_type_of(new, BatchPhase.AGENT) == "n2-standard-4"
+
+
+#: A 4-CPU, 8 GiB task graded in its own environment (shared mode).
+FOUR = b"""
+[agent]
+timeout_sec = 1800.0
+[environment]
+cpus = 4
+memory_mb = 8192
+"""
+
+
+async def _graded_with(tmp_path, monkeypatch, toml: bytes, attempts=1, **kwargs):
+    """`_graded` for a launch of *attempts* trials carrying *kwargs*; also the
+    phases' manifests."""
+    from ge_core.gcp_batch.handle import GcpBatchHandle
+    from ge_core.gcp_batch.manifest import BatchPhase, manifest_object
+    from ge_core.gcp_batch.testing import Harness
+    from ge_core.ports.runner import RunStatus
+
+    async def fake_read(_storage, _digest, _patterns):
+        """*toml* as the task.toml of every digest."""
+        return {"task.toml": toml}
+
+    monkeypatch.setattr(
+        "ge_core.adapters.gcp_batch_runner.read_bundle_files", fake_read
+    )
+    h = Harness(tmp_path)
+    spec = h.spec(job_id=UUID(int=7), **kwargs)
+    spec = spec.model_copy(
+        update={"harbor_job_config": {**spec.harbor_job_config, "n_attempts": attempts}}
+    )
+    handle = await h.launch(spec)
+    h.batch.set_state(h.job_name(spec.job_id, BatchPhase.AGENT), "SUCCEEDED")
+    await h.ship_done(spec.job_id, BatchPhase.AGENT, status=RunStatus.SUCCEEDED)
+    handle = await h.runner.status(handle)
+    assert handle.external_ref is not None
+    manifests = {
+        phase: await h.named.read(manifest_object(spec.job_id, phase))
+        for phase in BatchPhase
+    }
+    return h, GcpBatchHandle.model_validate_json(handle.external_ref), manifests
+
+
+async def test_a_grader_that_peaked_low_gets_a_smaller_vm_and_matching_limits(
+    tmp_path, monkeypatch
+):
+    """A 4-CPU grader that peaked at 0.9 cores and 1,800 MiB grades on 2 vCPUs under a
+    2-CPU, 6 GiB limit; the agent and the grader's Harbor config do not change."""
+    import json
+
+    from ge_core.gcp_batch.manifest import (
+        GRADER_PEAK,
+        BatchPhase,
+        ContainerLimits,
+        PhaseManifest,
+    )
+    from ge_core.harbor.guarded_environment import (
+        CONTAINER_CPUS_ENV,
+        CONTAINER_MEMORY_ENV,
+    )
+
+    peak = {GRADER_PEAK: {"cores": 0.9, "memory_mib": 1800}}
+    h, typed, lowered = await _graded_with(tmp_path / "a", monkeypatch, FOUR, **peak)
+    assert [r.machine_type for r in h.batch.requests] == [
+        "e2-standard-4",
+        "e2-standard-2",
+    ]
+    grader = PhaseManifest.model_validate_json(lowered[BatchPhase.GRADER])
+    assert typed.grader_limits == ContainerLimits(cpus=2, memory_mib=6144)
+    # The grader's Batch job carries them; a worker without this change never sets
+    # them, and no manifest grows a field an older runner would refuse.
+    assert _limit_env(h.batch.requests[1]) == {
+        CONTAINER_CPUS_ENV: "2",
+        CONTAINER_MEMORY_ENV: "6144",
+    }
+    assert _limit_env(h.batch.requests[0]) == {}
+    assert all("container_limits" not in json.loads(m) for m in lowered.values())
+    h2, _, declared = await _graded_with(tmp_path / "b", monkeypatch, FOUR)
+    assert _limit_env(h2.batch.requests[1]) == {}
+    unlowered = PhaseManifest.model_validate_json(declared[BatchPhase.GRADER])
+    assert grader.harbor_job_config == unlowered.harbor_job_config
+
+
+def _limit_env(request) -> dict[str, str]:
+    """The container-limit variables a Batch job request carries."""
+    from ge_core.harbor.guarded_environment import (
+        CONTAINER_CPUS_ENV,
+        CONTAINER_MEMORY_ENV,
+    )
+
+    names = (CONTAINER_CPUS_ENV, CONTAINER_MEMORY_ENV)
+    return {k: v for k, v in request.plain_env.items() if k in names}
+
+
+#: Codex's PR 1374 example: two 2-CPU, 2 GiB trials at once, whose low peak finds a
+#: smaller VM that still takes their declared limits.
+TWO_SMALL = b"""
+[agent]
+timeout_sec = 1800.0
+[environment]
+cpus = 2
+memory_mb = 2048
+"""
+
+
+async def test_a_grader_shrinks_only_under_limits_that_mark_and_watch_it(
+    tmp_path, monkeypatch
+):
+    """A smaller measured VM is taken only with a lowered limit: that is what fails a
+    killed or timed-out grade closed and keeps the run out of later peaks."""
+    from ge_core.gcp_batch.manifest import GRADER_PEAK
+
+    peak = {GRADER_PEAK: {"cores": 0.9, "memory_mib": 1800}}
+    _, plain, _ = await _graded_with(tmp_path / "plain", monkeypatch, TWO_SMALL, 2)
+    _, typed, _ = await _graded_with(
+        tmp_path / "peak", monkeypatch, TWO_SMALL, 2, **peak
+    )
+    assert typed.grader_limits is None
+    assert typed.grader_machine_type == plain.grader_machine_type
+
+
+async def test_a_gpu_agents_cpu_grader_is_sized_like_a_cpu_jobs(tmp_path, monkeypatch):
+    """All 21 GPU jobs to 2026-11-01 put the GPU on the agent alone: their CPU grader
+    gets the type and lowered limits a CPU job's would, and the agent keeps its GPU."""
+    from ge_core.gcp_batch.manifest import GRADER_PEAK
+
+    peak = {GRADER_PEAK: {"cores": 0.9, "memory_mib": 1800}}
+    agent_gpu = {"agent": {"count": 1, "types": ["T4", "L4"]}}
+    _, cpu, _ = await _graded_with(tmp_path / "cpu", monkeypatch, FOUR, 2, **peak)
+    _, gpu, _ = await _graded_with(
+        tmp_path / "gpu", monkeypatch, FOUR, 2, gpus=agent_gpu, **peak
+    )
+    assert cpu.grader_machine_type and cpu.grader_limits is not None
+    assert gpu.gpu_shapes.get("agent") and "grader" not in gpu.gpu_shapes
+    assert (gpu.grader_machine_type, gpu.grader_limits) == (
+        cpu.grader_machine_type,
+        cpu.grader_limits,
+    )
+    # The reverse, which admission allows though no job has used it: a CPU agent.
+    grader_gpu = {"grader": {"count": 1, "types": ["T4", "L4"]}}
+    _, other, _ = await _graded_with(
+        tmp_path / "grader-gpu", monkeypatch, SMALL, 1, gpus=grader_gpu
+    )
+    _, plain, _ = await _graded_with(tmp_path / "plain", monkeypatch, SMALL, 1)
+    assert plain.machine_type_derived and other.gpu_shapes.get("grader")
+    assert (other.machine_type, other.machine_type_derived) == (
+        plain.machine_type,
+        True,
+    )
+    assert other.grader_limits is None
+
+
+class _Endings:
+    """A launch meter that keeps the phase endings a runner reports."""
+
+    def __init__(self) -> None:
+        """Start with none."""
+        self.endings: list = []
+
+    async def launched(self, _record) -> None:
+        """Launches are not what these tests read."""
+
+    async def ended(self, ending) -> None:
+        """Keep *ending*."""
+        self.endings.append(ending)
+
+
+async def _grade_to_end(h, typed, usage):
+    """Finish *typed*'s grader with *usage* (None: no usage.json) and its status."""
+    from ge_core.gcp_batch.manifest import BatchPhase, usage_object
+    from ge_core.ports.runner import RunHandle, RunStatus
+
+    handle = RunHandle(job_id=typed.job_id, external_ref=typed.model_dump_json())
+    grader = h.job_name(typed.job_id, BatchPhase.GRADER)
+    h.batch.set_state(grader, "RUNNING")
+    handle = await h.runner.status(handle)
+    h.batch.set_state(grader, "SUCCEEDED")
+    if usage is not None:
+        await h.named.write(
+            usage_object(typed.job_id, BatchPhase.GRADER),
+            usage.model_dump_json().encode(),
+        )
+    await h.ship_done(typed.job_id, BatchPhase.GRADER, status=RunStatus.SUCCEEDED)
+    return await h.runner.status(handle)
+
+
+@pytest.mark.parametrize(
+    ("lowered", "usage", "kept"),
+    [
+        (True, {"oom_kills": 1}, False),
+        (True, None, False),
+        (True, {"oom_watched": False}, False),
+        (True, {"verifier_timeouts": 1}, False),
+        (True, {}, True),
+        (False, {"oom_kills": 1}, True),
+        (False, None, True),
+    ],
+)
+async def test_a_grade_under_lowered_limits_stands_only_when_seen_unkilled(
+    tmp_path, monkeypatch, lowered, usage, kept
+):
+    """Under limits lowered to a peak, a kill, verifier timeout, missing usage.json or
+    unwatched OOM stream regrades at the platform's cost; else the grade stands."""
+    from ge_core.gcp_batch.manifest import GRADER_PEAK
+    from ge_core.gcp_batch.usage import PhaseUsage
+    from ge_core.ports.runner import RunStatus
+    from ge_core.retry_policy import retry_policy_row
+
+    peak = {GRADER_PEAK: {"cores": 0.9, "memory_mib": 1800}} if lowered else {}
+    h, typed, _ = await _graded_with(tmp_path, monkeypatch, FOUR, attempts=2, **peak)
+    assert (typed.grader_limits is not None) is lowered
+    used = None if usage is None else PhaseUsage(**usage)
+    meter = _Endings()
+    h.runner.use_launch_meter(meter)
+    handle = await _grade_to_end(h, typed, used)
+    # A rejected grade is no completed (user-paid) attempt: the terminal sweep closes
+    # it with the job's platform-paid reason, from the state the phase report gives.
+    report = await h.runner.provider_metadata(typed.job_id)
+    assert report is not None
+    assert [e.completed for e in meter.endings] == ([True] if kept else [])
+    assert report["phases"]["grader"]["state"] == ("SUCCEEDED" if kept else "FAILED")
+    if kept:
+        assert handle.status is RunStatus.SUCCEEDED
+    else:
+        assert handle.status is RunStatus.FAILED
+        assert (
+            handle.failure_stage,
+            handle.failure_reason,
+            handle.failure_retryable,
+        ) == ("grader", "grader_lowered_limit_failure", True)
+        row = retry_policy_row("grader_lowered_limit_failure", "grader")
+        assert row is not None and row.automatic
+
+
+@pytest.mark.parametrize(
+    "peak", [{"cores": 1.5, "memory_mib": 3000}, {"cores": 3.5, "memory_mib": 7900}]
+)
+async def test_a_measured_peak_never_keeps_or_grows_the_graders_type(
+    tmp_path, monkeypatch, peak
+):
+    """Summed over the harness's two trials at once, a peak that only refills the
+    unmeasured type sets no limits, and one near the declaration never grows it."""
+
+    from ge_core.gcp_batch.manifest import GRADER_PEAK
+
+    h, typed, manifests = await _graded_with(
+        tmp_path, monkeypatch, FOUR, attempts=2, **{GRADER_PEAK: peak}
+    )
+    assert [r.machine_type for r in h.batch.requests] == [
+        "e2-standard-4",
+        "e2-standard-4",
+    ]
+    assert typed.grader_machine_type is None
+    assert typed.grader_limits is None
+    assert _limit_env(h.batch.requests[1]) == {}
+
+
+async def test_a_peak_at_or_above_the_declaration_keeps_it(tmp_path, monkeypatch):
+    """Measured above what the task declares: the declaration's size, no limit."""
+
+    from ge_core.gcp_batch.manifest import GRADER_PEAK
+
+    peak = {GRADER_PEAK: {"cores": 6.2, "memory_mib": 12000}}
+    h, typed, manifests = await _graded_with(tmp_path, monkeypatch, FOUR, **peak)
+    assert [r.machine_type for r in h.batch.requests] == [
+        "e2-standard-4",
+        "e2-standard-4",
+    ]
+    assert typed.grader_machine_type is None
+    assert typed.grader_limits is None
+    assert _limit_env(h.batch.requests[1]) == {}

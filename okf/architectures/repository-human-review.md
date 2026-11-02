@@ -69,10 +69,11 @@ The declared `machine_result_role` is captured on `RunGroupTask` and in the revi
 contract. No score, board or campaign reads it: machine values show as ordinary
 numeric rewards, and an export carries them unchanged beside the human decision.
 
-## One review per task version across run groups
+## One review per task across its versions and run groups
 
-A review covers one task version and every review-declared run group that ran it on
-the same benchmark (outside a benchmark, the launching user's own groups). A group is
+A review covers every version of one task (versions share its org and name) and every
+review-declared run group that ran any of them on the same benchmark (outside a
+benchmark, the launching user's own groups). A group is
 one launch of one or more models, and models launched separately are compared across
 their groups, so any group's panel opens the same review. A group the benchmark's shares hide (`private_group`: private
 credentials or a draft task revision) stays out of the shared comparison, which its
@@ -88,18 +89,24 @@ so a cutover keeps every scope key and its saved decisions; the worker that owns
 retagged jobs prepares those scopes. The migration truncates the derived rounds for the
 worker to rebuild. It first locks `human_review_presentations` and refuses to run if any
 presentation exists. A review the old API saves mid-migration therefore either stops the
-migration or waits and then fails visibly; it is never truncated unseen. A preference
+migration or waits and then fails visibly; it is never truncated unseen. The later
+migration that keys rounds by task name (`c5f2a8e91d36`) keeps every round and decision:
+it fills `task_org` and `task_name` from each round's task, renumbers rounds per task in
+creation order, and clears `review_prepared_at` so the sweep prepares each task's
+cross-version round. Until the deploy, the old API's preparations fail on the new columns
+and leave their groups due. A preference
 group still refuses
 repeated attempts; a group
 with more than one attempt is left out. A revision or source refresh is authored,
-committed and imported, which makes a new task version and so a new review.
+committed and imported, which makes a new task version; its runs join the same review.
 
 ## Rounds
 
 Collections are keyed by `scope_key` (`benchmark:<id>`, `benchmark:<id>:owner:<id>`
-for private groups, or `owner:<id>`, each ending `:deployment:<name>`), task and
-`round_number`. Inventory reads every in-scope group's current slots for the task in
-one query, with no cap. The group panel reads each task's newest round with
+for private groups, or `owner:<id>`, each ending `:deployment:<name>`), task
+(`task_org`, `task_name`) and `round_number`; a round's `task_id` is the version the
+newest launch ran, whose contract it renders under. Inventory reads every in-scope
+group's current slots for every version of the task in one query, with no cap. The group panel reads each task's newest round with
 `DISTINCT ON`. A slot is final
 once its job is terminal and no automatic retry decision is pending; running slots do
 not hold the review. `inventory_digest` hashes the final slots, their trials, each
@@ -126,10 +133,17 @@ and regrades add no model candidates. A terminal event can arrive before its fil
 a trial with no sealed `result.json` stays pending. Each job folder ships as one tree, so
 once that result is readable a declared output still absent is unavailable coverage with reason
 `missing_output`. A problem with one run's own evidence leaves only that run out:
-`ambiguous_execution`, `not_visible`, or `contract_changed` when its captured settings
-or the draft revision it ran differ from the newest launch's, so a round never mixes two
-revisions of a task. Different Originals across candidates freeze nothing and record
-`original_mismatch` on every slot. The same model from two groups is two candidates.
+`ambiguous_execution` (checked against the task digest its own launch ran),
+`not_visible`, or `contract_changed` when its captured settings render differently from
+the newest launch's, or when it ran an earlier draft revision of a version whose newest
+launch ran a later one, so a round never mixes two revisions of one draft. Settings compare by `comparison_digest`, which leaves out
+`group_by`, so the earlier `task_version` spelling and the current `task` compare as one,
+and `origin` and `machine_result_role_origin`, so a version that moved its review between
+the task and the repository defaults still compares; the role itself still counts.
+Originals must match within one version (one executed task digest): a mismatch there
+freezes nothing and records `original_mismatch` on every slot. Across versions each
+candidate keeps its own Original and redline. The same model from two groups is two
+candidates.
 
 Each ready round is immutable, enforced by guard triggers on the review tables. A
 later renderer change affects new rounds only. Preparation runs its artifact work
@@ -141,6 +155,12 @@ and settle on the first committed row.
 
 Each reviewer gets one presentation per round with randomized opaque labels, created
 under the scope's advisory lock so competing opens from any group reuse one mapping.
+Each candidate carries the task version it ran (`task_id`, `version`); that is task-level
+and names no model. The reader's version selector shows any set of versions, every one
+by default, and never hides the last shown version. A save records the versions shown
+(`shown_task_ids`; every version in the round when the field is omitted). It refuses
+with 409 a pick from a version it says was hidden, and a shown version outside the
+round.
 Saves take the same lock before reading the newest round, and an export reads the
 round its reveal check read, so a round committed meanwhile is never exported. Host controls save favorite, tied
 subset, none or skip with authenticated identity, expected revision and idempotency
@@ -161,8 +181,9 @@ still exports; without it, export reads the newest round. Closing a reader does 
 reload refreshes readiness without reopening the dialog. A pending export does not
 download after the reader closes.
 
-An export carries every saved revision, the frozen identities, the contract and each
-sample's raw reward dimensions with the selected dimension's value. A failed dimension
+An export carries every saved revision with its shown versions, the round's task org
+and name, the frozen identities, the contract and each sample's version and raw reward
+dimensions with the selected dimension's value. A failed dimension
 keeps its error and attempts, the same fields the trial rewards route returns.
 
 ## Access
@@ -182,10 +203,15 @@ task again until another run on it finishes. Review documents stay in the CAS af
 content-store sweep reclaims only purged runs and deleted analyses. An open reader is not
 pushed closed when access is revoked; its next request refuses.
 
-Deleting the benchmark or the task version cascades its review history. Deleting one
-run group leaves rounds that include its runs closed to reads, because their samples
-are no longer visible, until another run on the task finishes. Unlinking a source
-leaves copied history intact.
+Deleting the benchmark cascades its review history. Each sample's `slot_id` cascades from
+its slot, and the trigger `human_review_round_gone` deletes the whole round when any of
+its samples goes, since a frozen round can no longer show what it froze. So deleting a
+task version takes every round holding one of its runs, whichever version the round
+renders under, other versions' candidates and saved decisions included; the delete
+(`task_deletion.remove_version`, also used by draft deletion) then marks the task's
+other declared launches due, and the sweep prepares a new round from what remains.
+Deleting a run group with its version or benchmark takes its rounds the same way.
+Unlinking a source leaves copied history intact.
 
 ## Reading documents
 

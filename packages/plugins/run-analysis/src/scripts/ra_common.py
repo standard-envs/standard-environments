@@ -33,6 +33,8 @@ def plugin_version() -> str:
 INDEX_NAME = "run.json"
 #: The improve loop: each analysis suggests changes, and the next one judges them.
 RECOMMENDATIONS_NAME = "recommendations.json"
+#: The suggestion check's answers, beside the report and never filed: a row may quote a leak.
+SUGGESTION_CHECK_NAME = "suggestion-check.json"
 PREVIOUS_DIR = "previous"
 #: The staged list a person picked, each entry owed one verdict.
 EARLIER_SUGGESTIONS = "suggestions"

@@ -612,8 +612,8 @@ def test_an_app_run_publishes_without_a_refused_run_suggestion_and_holds_it_back
     (held,) = found["held_back"]
     assert held["id"] == "run:2" and held["reason"].startswith("the habits it merges come from fewer than 2 problems")
     summary = (out / "SUMMARY.md").read_text()
-    assert summary.count("## Run suggestions held back") == 1 and f"- run:2: {held['reason']}" in summary
-    assert "Read each deleted file first." not in summary.split("## Run suggestions held back")[1]
+    assert summary.count("## Suggestions held back") == 1 and f"- run:2: {held['reason']}" in summary
+    assert "Read each deleted file first." not in summary.split("## Suggestions held back")[1]
 
 
 def test_the_master_brief_lists_what_each_configuration_could_do(tmp_path):

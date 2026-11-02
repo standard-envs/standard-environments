@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Compute every number in the reports, write the capability-group and master briefs, and the CSV.
-Steps: groups, master, finish; a report is reused only while its inputs' fingerprint matches."""
+Steps: groups, master, check, finish; a report is reused only while its inputs' fingerprint matches."""
 
 from __future__ import annotations
 
 import argparse
 import csv
+import functools
 import io
 import json
 import os
@@ -24,7 +25,9 @@ from ra_common import EXIT_FINDINGS, EXIT_OK, cli, emit
 
 STATUSES = ("passed in the first round", "passed after a rerun", "never passed", "never ran")
 NOT_ANALYZED = "(not analyzed)"
-HELD_BACK = "## Run suggestions held back"
+# Review (PR 1375), kept: no older heading to read. An app job writes and checks its report in one fresh
+# folder under one skill, and `--previous` reads only recommendations.json, so no SUMMARY.md crosses versions.
+HELD_BACK = "## Suggestions held back"
 CSV_COLUMNS = (
     "benchmark_id",
     "capability_key",
@@ -525,6 +528,54 @@ class Run:
         own, refused = ra_check.split_problems(self.run_block_problems())
         return {} if own else refused
 
+    def checked_suggestions(self) -> list[dict[str, Any]]:
+        """Every suggestion the report would publish, the task analyses' and the master's."""
+        return self.task_recommendations()["suggestions"] + self.run_recommendations(partial=True)[0]
+
+    @functools.cached_property
+    def metrics(self) -> dict[str, Any]:
+        """metrics.json's content, read from the run's files once for this Run."""
+        return ra_metrics.report(self.out, self.index, self.judged)
+
+    @functools.cached_property
+    def criteria(self) -> list[str]:
+        """Each distinct grading criterion the staged runs recorded, in its own words, read
+        from the grader's files because the metrics keep only the scored ones."""
+        # Review (PR 1375), kept: every detail file in a verifier/ counts, whichever the app shows first.
+        # The 38 production trials with two formats hold the grader's own words in both
+        # (`reward-details.json`, `grading_details.json`), so neither misleads a hold.
+        folders = (self.out / (e["files"].get("dir") or "raw/missing") for e in self.index["executions"])
+        paths = (path for folder in folders for path in sorted(folder.rglob("*.json")))
+        details = (p for p in paths if p.parent.name == "verifier" and p.name in ra_metrics.CRITERION_FILES)
+        rows = (ra_metrics.CRITERION_FILES[path.name](ra_metrics.read(path, self.out)[0]) for path in details)
+        return list(dict.fromkeys(text for row in rows for text in row))
+
+    def check_fingerprint(self) -> str:
+        """What the suggestion check reads: a changed suggestion, criterion or rule needs a new read."""
+        rows = [[s[k] for k in ("id", "where", "change", "expect")] for s in self.checked_suggestions()]
+        rules = ra_common.load_config("suggestion-rules.toml")["rule"]
+        return ra_common.fingerprint(json.dumps(rows), json.dumps(rules, sort_keys=True), *self.criteria)
+
+    def agent_json(self, name: str) -> Any:
+        """A file an agent wrote as JSON, or None when it is missing or holds none."""
+        try:
+            return json.loads((self.out / name).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+
+    def check_answers(self) -> Any:
+        """The check's answer file as written, or None when it never ran or left no JSON."""
+        return self.agent_json(ra_common.SUGGESTION_CHECK_NAME)
+
+    def check_refusals(self) -> dict[str, str]:
+        """Why the check holds each suggestion back, by id: what its answer proves breaks a rule.
+        The app's final check copies only the report's files, so it keeps the run's own holds."""
+        rules = {row["id"]: row["reason"] for row in ra_common.load_config("suggestion-rules.toml")["rule"]}
+        rows, answers = self.checked_suggestions(), self.check_answers()
+        if answers is not None:
+            return ra_check.check_refusals(answers, rows, rules)
+        return ra_check.kept_refusals(self.agent_json(ra_common.RECOMMENDATIONS_NAME), rows, rules)
+
     def run_recommendations(
         self, partial: bool = False
     ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, str]]]:
@@ -561,10 +612,18 @@ class Run:
 
     def recommendations(self, partial: bool = False) -> dict[str, Any]:
         """recommendations.json: the task suggestions, the master summary's run suggestions, and the
-        verdicts on the earlier ones; an app run also lists the run suggestions it held back."""
+        verdicts on the earlier ones; `held_back` lists what the suggestion check refused and, in an
+        app run, the run suggestions the habit check refused."""
         found = self.task_recommendations()
         suggestions, verdicts, held = self.run_recommendations(partial)
-        merged = {**found, "suggestions": found["suggestions"] + suggestions, "verdicts": found["verdicts"] + verdicts}
+        # Review (PR 1375), kept: a held run suggestion's words stay in SUMMARY.md, in its block and in
+        # the master's prose under "Where and how to improve", which no script can clean. The hold is
+        # what stops the advice: only this file's rows become issues and reach a prompt.
+        refused = self.check_refusals()
+        kept = [s for s in found["suggestions"] + suggestions if s["id"] not in refused]
+        merged = {**found, "suggestions": kept, "verdicts": found["verdicts"] + verdicts}
+        rows = {s["id"]: s for s in self.checked_suggestions()}
+        held = held + [{"id": k, "reason": why, "words": ra_check.held_words(rows[k])} for k, why in refused.items()]
         return {**merged, "held_back": held} if held else merged
 
     def task_recommendations(self) -> dict[str, Any]:
@@ -687,7 +746,7 @@ def write_metrics(run: Run, *, only_if_stale: bool = False) -> None:
     path = run.out / "metrics.json"
     if only_if_stale and path.is_file() and path.stat().st_mtime >= (run.out / ra_common.INDEX_NAME).stat().st_mtime:
         return
-    ra_common.write_json(path, ra_metrics.report(run.out, run.index, run.judged))
+    ra_common.write_json(path, run.metrics)
 
 
 def facts_path(run: Run, unit_id: str) -> str:
@@ -748,7 +807,8 @@ def write_master_brief(run: Run) -> dict[str, Any]:
     plan = json.loads(plan_path.read_text(encoding="utf-8")) if plan_path.is_file() else {}
     agents = (
         f"{plan.get('total_agents', 'unknown')} agents in the last plan"
-        f" ({plan.get('helper_agents', '?')} helper, {plan.get('master_agents', '?')} master)."
+        f" ({plan.get('helper_agents', '?')} helper, {plan.get('master_agents', '?')} master,"
+        f" {plan.get('check_agents', '?')} check)."
     )
     brief = run.out / "briefs" / "master.md"
     ra_common.write_text(
@@ -779,6 +839,40 @@ def write_master_brief(run: Run) -> dict[str, Any]:
                     + [run.out / path for path in run.valid_analyses(list(run.index["tasks"]))]
                     + [run.out / "metrics.json", run.out / ra_common.INDEX_NAME, run.out / "facts"],
                 ),
+            },
+        ),
+    )
+    return {"brief": str(brief)}
+
+
+def write_check_brief(run: Run) -> dict[str, Any]:
+    """Write the suggestion check's brief unless nothing needs reading: no suggestion, no hidden
+    criterion to set one beside, or a current answer already on disk."""
+    rows, built_from, answers = run.checked_suggestions(), run.check_fingerprint(), run.check_answers()
+    if not rows or not run.criteria or (isinstance(answers, dict) and answers.get("built_from") == built_from):
+        return {"brief": None}
+    # Review (PR 1375), kept: the criteria are run files every analyst here already reads, in the same
+    # sandbox and under the same rule, so this brief adds no surface. A hijacked reader only lets a
+    # suggestion publish, as every report did before this check. An id survives `clean` whole: none of
+    # production's 171,263 task names holds a `#`, a backtick or whitespace.
+    clean = ra_common.one_line
+    rules = ra_common.load_config("suggestion-rules.toml")["rule"]
+    brief = run.out / "briefs" / "suggestion-check.md"
+    ra_common.write_text(
+        brief,
+        ra_common.render(
+            "SUGGESTION-CHECK-BRIEF.md.tmpl",
+            {
+                "marker": ra_common.marker(built_from),
+                "built_from": built_from,
+                "answer_path": str(run.out / ra_common.SUGGESTION_CHECK_NAME),
+                "rules": "\n".join(f"- `{row['id']}`: {row['ask']}" for row in rules),
+                "suggestions": "\n".join(
+                    f"- `{clean(s['id'])}` ({clean(s['where'])}). Change: {clean(s['change'])}"
+                    f" Expected: {clean(s['expect'])}"
+                    for s in rows
+                ),
+                "criteria": "\n".join(f"- {clean(text)}" for text in run.criteria),
             },
         ),
     )
@@ -888,8 +982,8 @@ def write_single_summary(run: Run) -> None:
 
 
 def write_held_back(path: Path, held: list[dict[str, str]]) -> None:
-    """Rewrite SUMMARY.md's closing list of the run suggestions an app run held back, by id and reason
-    with no suggestion text; a summary that holds none back loses the list."""
+    """Rewrite SUMMARY.md's closing list of the suggestions held back, by id and reason with no
+    suggestion text; a summary that holds none back loses the list."""
     # Review (PR 1237), shown not a leak: the json block keeps a held suggestion so run:N ids match
     # recommendations.json, which leaves it out and is all the next analysis and refinement read.
     # Readers already see the answer key: attempt pages name each missed known issue (analysis
@@ -900,7 +994,7 @@ def write_held_back(path: Path, held: list[dict[str, str]]) -> None:
     kept = text.split(f"\n{HELD_BACK}\n", 1)[0].rstrip("\n") + "\n"
     if held:
         lines = [f"- {h['id']}: {ra_common.one_line(h['reason'])}" for h in held]
-        intro = "The check refused these run suggestions, so recommendations.json leaves them out:"
+        intro = "The checks refused these suggestions, so recommendations.json leaves them out:"
         kept += "\n".join(["", HELD_BACK, "", intro, "", *lines, ""])
     ra_common.write_text(path, kept)
 
@@ -920,9 +1014,10 @@ def finish(run: Run, partial: bool = False) -> dict[str, Any]:
     recommendations = run.recommendations(partial)
     ra_common.write_json(run.out / ra_common.RECOMMENDATIONS_NAME, recommendations)
     ra_common.write_json(run.out / "findings.json", run.findings())
-    ra_common.write_json(run.out / "metrics.json", ra_metrics.report(run.out, run.index, run.judged))
+    ra_common.write_json(run.out / "metrics.json", run.metrics)
     if ra_common.single_task(run.index):
         write_single_summary(run)
+        write_held_back(run.out / "SUMMARY.md", recommendations.get("held_back", []))
     unanalyzed = [run.summary_path(u) for u, (s, _) in run.results.items() if s != "valid"]
     problems = [
         f"{run.summary_path(unit_id)}: {state}" + (f" ({messages[0]})" if messages else "")
@@ -949,6 +1044,9 @@ def finish(run: Run, partial: bool = False) -> dict[str, Any]:
                 for path in unanalyzed
                 if path not in listed
             ]
+    # An app run holds these back and says so; a person's own run also hears what to fix.
+    if not partial:
+        problems += [f"{ra_common.SUGGESTION_CHECK_NAME}: {k}: {v}" for k, v in run.check_refusals().items()]
     return {
         "csv": str(run.out / "results.csv"),
         "csv_lines": len(list(csv.reader(io.StringIO(text)))) - 1,
@@ -962,7 +1060,7 @@ def finish(run: Run, partial: bool = False) -> dict[str, Any]:
 def main(argv: list[str] | None = None) -> int:
     """Run one report step on an output folder."""
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("step", choices=("groups", "master", "finish"))
+    parser.add_argument("step", choices=("groups", "master", "check", "finish"))
     parser.add_argument("--out", required=True, type=Path, help="output folder holding run.json")
     parser.add_argument("--capability", help="groups step only: brief this one capability group")
     parser.add_argument(
@@ -994,6 +1092,9 @@ def main(argv: list[str] | None = None) -> int:
     elif args.step == "master":
         payload = write_master_brief(run)
         lines = [payload["brief"] or "no master summary needs writing"]
+    elif args.step == "check":
+        payload = write_check_brief(run)
+        lines = [payload["brief"] or "no suggestion needs checking"]
     else:
         payload = finish(run, partial=args.partial)
         lines = [f"{number}. {problem}" for number, problem in enumerate(payload["problems"], start=1)]

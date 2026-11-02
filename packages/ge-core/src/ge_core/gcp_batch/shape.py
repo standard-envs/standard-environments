@@ -77,6 +77,13 @@ class DeclaredTask:
     verifier_build_sec: float = 0.0
     #: Whether a separate verifier environment is built on the grader VM.
     builds_verifier: bool = False
+    #: The task environment alone: what an agent phase runs when not graded in place.
+    task_cpus: int = 0
+    task_memory_mib: int = 0
+    #: The largest verify pass the grader runs; zero when a separate verifier's own
+    #: table declares no size, so Harbor sets it no limit.
+    grader_cpus: int = 0
+    grader_memory_mib: int = 0
 
 
 def declared_task(task_toml: bytes | str | Mapping[str, Any]) -> DeclaredTask:
@@ -132,11 +139,13 @@ def declared_task(task_toml: bytes | str | Mapping[str, Any]) -> DeclaredTask:
         else 0.0
     )
 
+    def size(e: Mapping[str, Any], key: str) -> int:
+        """The *key* (`cpus`, `memory_mb`) environment *e* declares, else 0."""
+        return int(number(e.get(key) or legacy_mb(e, key)))
+
     def largest(key: str) -> int:
         """The largest *key* the task environment or any verifier one declares."""
-        return int(
-            max(number(e.get(key) or legacy_mb(e, key)) for e in (env, *verifier_envs))
-        )
+        return max(size(e, key) for e in (env, *verifier_envs))
 
     def mode(verifier: Mapping[str, Any]) -> str | None:
         """Harbor's `_resolve_mode`: the explicit mode, else separate when it has an
@@ -147,19 +156,37 @@ def declared_task(task_toml: bytes | str | Mapping[str, Any]) -> DeclaredTask:
 
     root_verifier = table("verifier")
 
-    def builds(step: Mapping[str, Any] | None) -> bool:
-        """Whether one verify pass runs separate in an environment it must build."""
+    def separate(step: Mapping[str, Any] | None) -> Mapping[str, Any] | None:
+        """A separate verify pass's environment: the step's verifier table, else the
+        task verifier's, else the task's (Harbor copies it); None when shared."""
         own = table("verifier", root=step) if step is not None else {}
         if (mode(own) or mode(root_verifier) or "shared") != "separate":
-            return False
+            return None
         found = (own.get("environment"), root_verifier.get("environment"), env)
+        return next(e for e in found if isinstance(e, Mapping))
+
+    def builds(step: Mapping[str, Any] | None) -> bool:
+        """Whether one verify pass runs separate in an environment it must build."""
         # Review notes (#1295, not seen in the data): an empty verifier table counts
         # as built, the safe side; an absent one follows the task image. Harbor builds
         # either from tests/Dockerfile, which task.toml cannot show. Of b0407d05's 258
         # tasks, no separate verifier lacks its table and 2 have it empty (2026-10-30).
-        return not next(e for e in found if isinstance(e, Mapping)).get("docker_image")
+        return (found := separate(step)) is not None and not found.get("docker_image")
+
+    def graded_in(step: Mapping[str, Any] | None) -> Mapping[str, Any]:
+        """The environment one verify pass runs in: its separate one, else the task."""
+        return env if (found := separate(step)) is None else found
+
+    passes = [graded_in(st) for st in steps] if steps else [graded_in(None)]
+    # Harbor leaves an undeclared size unlimited, so a pass missing CPUs or memory
+    # leaves the grader undeclared and its VM at the configured type.
+    unsized = any(not (size(e, "cpus") and size(e, "memory_mb")) for e in passes)
 
     return DeclaredTask(
+        task_cpus=size(env, "cpus"),
+        task_memory_mib=size(env, "memory_mb"),
+        grader_cpus=0 if unsized else max(size(e, "cpus") for e in passes),
+        grader_memory_mib=0 if unsized else max(size(e, "memory_mb") for e in passes),
         builds_verifier=any(builds(st) for st in steps) if steps else builds(None),
         cpus=largest("cpus"),
         memory_mib=largest("memory_mb"),
@@ -202,13 +229,17 @@ def phase_seconds(
     return math.ceil(build + body + PHASE_OVERHEAD_SECONDS)
 
 
+#: Memory a one-trial VM keeps beside the task for Docker, the runner, the egress
+#: sidecar and image builds: an assumption until measured host use replaces it.
+HOST_RESERVE_MIB = 2048
+
 #: Trials Harbor runs at once when a job sets no `n_concurrent_trials` (`JobConfig`).
 HARBOR_CONCURRENT_TRIALS = 4
 
 
-def trial_waves(job_config: Mapping[str, Any], concurrency: int | None = None) -> int:
-    """How many rounds of trials one phase runs in turn: tasks x agents x attempts over
-    the trials run at once: the job's stamp as Harbor reads it, else *concurrency*."""
+def _trials(job_config: Mapping[str, Any], concurrency: int | None) -> tuple[int, int]:
+    """(tasks x agents x attempts, trials Harbor runs at once): the job's stamp as
+    Harbor reads it, else *concurrency*, else Harbor's default."""
 
     def count(key: str) -> int:
         """How many entries the config's *key* list holds, at least one."""
@@ -231,7 +262,22 @@ def trial_waves(job_config: Mapping[str, Any], concurrency: int | None = None) -
         or concurrency
         or HARBOR_CONCURRENT_TRIALS
     )
+    return trials, at_once
+
+
+def trial_waves(job_config: Mapping[str, Any], concurrency: int | None = None) -> int:
+    """How many rounds of trials one phase runs in turn: all its trials over the
+    trials run at once."""
+    trials, at_once = _trials(job_config, concurrency)
     return max(1, math.ceil(trials / at_once))
+
+
+def trials_at_once(
+    job_config: Mapping[str, Any], concurrency: int | None = None
+) -> int:
+    """How many trials share one phase's VM at a time."""
+    trials, at_once = _trials(job_config, concurrency)
+    return max(1, min(trials, at_once))
 
 
 def run_seconds(
@@ -305,13 +351,12 @@ def sized_like(machine_type: str, cpus: int, memory_mib: int) -> str | None:
     if match is None or row is None:
         return None
     steps, highmem_max = row
-    held = int(match["vcpus"])
     fits = [
         (vcpus, kind)
         for kind in ("standard", "highmem")
         if not (kind == "standard" and match["kind"] == "highmem")
         for vcpus in steps
-        if vcpus >= max(cpus, held)
+        if vcpus >= cpus
         and vcpus * MEMORY_MIB_PER_VCPU[(match["family"], kind)] >= memory_mib
         and (kind == "standard" or vcpus <= highmem_max)
     ]
@@ -319,6 +364,64 @@ def sized_like(machine_type: str, cpus: int, memory_mib: int) -> str | None:
         vcpus, kind = min(fits, key=lambda f: (f[0], f[1] != "standard"))
         return f"{match['family']}-{kind}-{vcpus}"
     return None
+
+
+def sized_for(
+    machine_type: str, cpus: int, memory_mib: int, *, at_once: int
+) -> str | None:
+    """The type in *machine_type*'s family one phase runs on: alone and fully declared,
+    the cheapest step holding its need and the host reserve; else never below it."""
+    if at_once > 1 or not (cpus and memory_mib):
+        # Trials at once keep the floor until summed peaks exist: 195 ran on 4 vCPUs
+        # with no memory failure (to 2026-11-01). So does a size Harbor left unlimited.
+        match = _TYPE.match(machine_type)
+        held = int(match["vcpus"]) if match else 0
+        return sized_like(machine_type, max(cpus, held), memory_mib)
+    # A declaration the family holds only without the reserve runs as it did before.
+    return sized_like(machine_type, cpus, memory_mib + HOST_RESERVE_MIB) or sized_like(
+        machine_type, cpus, memory_mib
+    )
+
+
+def sized_from_peak(
+    machine_type: str,
+    cpus: int,
+    memory_mib: int,
+    peak: Mapping[str, Any],
+    *,
+    at_once: int,
+) -> tuple[str, int | None, int | None] | None:
+    """The cheapest type for *at_once* trials at *peak* in whole cores and GiB, capped
+    at the declaration, with any lower per-trial CPU and memory limits it needs."""
+    cores, mib = (_positive(peak.get(key)) for key in ("cores", "memory_mib"))
+    if not (cpus and memory_mib and cores and mib):
+        return None
+    need_cpus = min(cpus, math.ceil(cores))
+    need_mib = min(memory_mib, math.ceil(mib / 1024) * 1024)
+    sized = sized_like(
+        machine_type, need_cpus * at_once, need_mib * at_once + HOST_RESERVE_MIB
+    )
+    match = _TYPE.match(sized or "")
+    if sized is None or match is None:
+        return None
+    vcpus = int(match["vcpus"])
+    # Review note (PR 1374): memory is split per trial as it cannot be shared; CPU is
+    # not, as before this PR, when trials at once each held their declared --cpus on
+    # one shared VM. Equal weights share a busy VM's cores evenly; a hard split would
+    # only throttle a trial while the others sit idle.
+    room = (type_memory_mib(sized) - HOST_RESERVE_MIB) // at_once
+    return (
+        sized,
+        vcpus if vcpus < cpus else None,
+        room if room < memory_mib else None,
+    )
+
+
+def _positive(value: object) -> float | None:
+    """*value* as a positive number, else None (a bool is not one)."""
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    return float(value) if value > 0 else None
 
 
 def sizes(machine_type: str) -> bool:

@@ -271,6 +271,10 @@ class PhaseEnding(BaseModel):
     #: True when the phase completed; False when the runner replaced the attempt.
     completed: bool
     machine_type: str | None = None
+    #: What the attempt used, as the lane measured it; None when it measured nothing.
+    # Review note (PR 1374): a plain mapping keeps the port free of one lane's model;
+    # its one consumer, the worker's record_close, validates it as PhaseUsage.
+    usage: dict[str, Any] | None = None
 
 
 @runtime_checkable
