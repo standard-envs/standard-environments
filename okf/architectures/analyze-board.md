@@ -355,8 +355,9 @@ covering 253, 254 and 255 of 256 tasks are compared over the tasks all three ran
 with no attempts is left out.
 Each configuration carries `compared`, which the web reads as the cohort; a board stored
 before 2026-11-02 has no `compared`, and the web reads `complete` instead; migration
-`e4a9c7d21f58` gives every stored model setup board a data mark, so each is rebuilt with
-the compared cohort on its next read (a definition mark stays one). On a model board
+`e4a9c7d21f58` marks every stored model setup as `mark_setups` does (the settings row
+dirty, its board given a data mark), so the owner rebuild, which stores only dirty setups,
+rebuilds each with the compared cohort (a definition mark stays one). On a model board
 the omnibus and rank cards name the shared task count ("the tasks on which every model group
 with attempts has a reward"). `cohortName` in `board-model.ts` names the cohort in every card
 subtitle, empty state and (i) help: "model groups with attempts" on a model board, "complete

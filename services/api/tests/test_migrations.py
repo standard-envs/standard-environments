@@ -6155,8 +6155,8 @@ def test_review_version_rekey_keeps_saved_rounds_numbered_per_task(
 def test_model_setup_boards_stored_before_the_compared_cohort_are_marked(
     database_url: str,
 ) -> None:
-    """A model setup board stored before boards compared every group with attempts
-    gets a data mark, so its next read rebuilds it; a definition mark stays one."""
+    """A built model setup stored before boards compared every group with attempts is
+    dirtied and its board marked, so it rebuilds; a definition mark stays one."""
     with temporary_migrated_database(database_url, purpose="model-cohort") as url:
         config = _alembic_config(url)
         command.downgrade(config, "b8c2d4e6f1a3")
@@ -6180,7 +6180,8 @@ def test_model_setup_boards_stored_before_the_compared_cohort_are_marked(
                 settings = connection.execute(
                     sa.text(
                         "INSERT INTO leaderboard_model_settings (custom_benchmark_id, "
-                        "kind, definition) VALUES (:b, 'benchmark', '{}') RETURNING id"
+                        "kind, definition, dirty) VALUES (:b, 'benchmark', '{}', "
+                        "false) RETURNING id"
                     ),
                     {"b": benchmark},
                 ).scalar()
@@ -6212,5 +6213,10 @@ def test_model_setup_boards_stored_before_the_compared_cohort_are_marked(
                     )
                 ).all()
             )
+            # The owner rebuild stores only dirty setups, as `mark_setups` leaves them.
+            dirty = connection.execute(
+                sa.text("SELECT bool_and(dirty) FROM leaderboard_model_settings")
+            ).scalar()
         engine.dispose()
         assert marks == {boards["plain"]: "data", boards["redefined"]: "definition"}
+        assert dirty is True

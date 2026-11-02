@@ -1,5 +1,5 @@
-"""Mark each stored model setup board, so its next read rebuilds it over every group
-with attempts rather than complete groups only; a definition mark stays one."""
+"""Mark each stored model setup as `mark_setups` does (dirty, its board marked), so it
+rebuilds over every group with attempts; a definition mark stays one."""
 
 from alembic import op
 
@@ -13,8 +13,14 @@ _TABLES = ("analyze_model_stats", "analyze_dataset_model_stats")
 
 
 def upgrade() -> None:
-    """Write a data mark on every stored model setup board, keeping a definition one."""
+    """Dirty every stored model setup and mark its board for data, keeping a definition
+    mark; the owner rebuild stores only dirty setups."""
     for table in _TABLES:
+        op.execute(
+            "UPDATE leaderboard_model_settings SET dirty = true, "
+            "updated_at = clock_timestamp() "
+            f"WHERE id IN (SELECT settings_id FROM {table})"
+        )
         op.execute(
             "INSERT INTO analyze_board_parts (board_id, part, digest, value) "
             f"SELECT board_id, '[\"stale\"]', clock_timestamp()::text, "
