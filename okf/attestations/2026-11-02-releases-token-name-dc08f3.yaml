@@ -1,0 +1,14 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/releases-token-name"
+  at: "2026-11-02T23:02:06Z"
+  kind: reread
+  status: pass
+  method: "Re-read the release tracing paragraph of main-vm.md and the refresh paragraph of harness-release-catalog.md against build-images.yml, deploy.yml, github_releases.py and beast's git credential helper (gh auth git-credential); the rest of each note was not re-read."
+  details: "The releases lookup reads GE_RELEASES_TOKEN, and the build steps no longer set GH_TOKEN, which gh hands to git's harbor-patches clone."
+- note: "okf/architectures/harness-release-catalog.md"
+  by: "claude/releases-token-name"
+  at: "2026-11-02T23:02:06Z"
+  kind: reread
+  status: pass
+  method: "Re-read the release tracing paragraph of main-vm.md and the refresh paragraph of harness-release-catalog.md against build-images.yml, deploy.yml, github_releases.py and beast's git credential helper (gh auth git-credential); the rest of each note was not re-read."
+  details: "The releases lookup reads GE_RELEASES_TOKEN, and the build steps no longer set GH_TOKEN, which gh hands to git's harbor-patches clone."

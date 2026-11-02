@@ -152,6 +152,23 @@ def _workflow(path: Path = WORKFLOW) -> dict:
 WORKFLOWS = ROOT / ".github" / "workflows"
 
 
+def test_a_step_that_builds_images_leaves_git_its_own_github_login() -> None:
+    """beast's git gets GitHub logins from `gh`, which takes GH_TOKEN first, so a job
+    token there fails the private harbor-patches clone; the lookup has its own name."""
+    steps = [
+        (path.name, {**job.get("env", {}), **step.get("env", {})})
+        for path in (WORKFLOWS / "build-images.yml", WORKFLOWS / "deploy.yml")
+        for job in _workflow(path)["jobs"].values()
+        for step in job.get("steps", [])
+        if "build_hosted_image.py" in step.get("run", "")
+    ]
+
+    assert len(steps) == 2
+    for name, env in steps:
+        assert not {"GH_TOKEN", "GITHUB_TOKEN"} & set(env), name
+        assert env["GE_RELEASES_TOKEN"] == "${{ github.token }}", name
+
+
 def test_every_deploy_job_runs_on_beast_and_releases_only_in_production() -> None:
     jobs = _workflow()["jobs"]
 

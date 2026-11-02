@@ -29,9 +29,9 @@ _SHA256 = re.compile(r"sha256:[0-9a-f]{64}")
 
 
 def _headers() -> dict[str, str]:
-    """GitHub's JSON type, plus an image build's token: anonymous calls share 60 an hour
-    per address, and a build fails on the lookup that finds them spent."""
-    token = os.environ.get("GH_TOKEN")
+    """GitHub's JSON type, plus an image build's token (anonymous calls share 60 an hour
+    per address); never GH_TOKEN, which `gh` also hands to git's clones."""
+    token = os.environ.get("GE_RELEASES_TOKEN")
     authorization = {"Authorization": f"Bearer {token}"} if token else {}
     return {"Accept": "application/vnd.github+json", **authorization}
 
