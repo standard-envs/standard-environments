@@ -11,6 +11,7 @@ vi.mock("@/data/plugin-settings-client", () => ({
   ]),
 }));
 vi.mock("@/data/custom-benchmarks-client", () => ({
+  fetchCustomBenchmark: vi.fn().mockResolvedValue({ benchmarkId: "benchmark", visibility: "private" }),
   fetchCustomBenchmarks: vi.fn().mockResolvedValue([]),
   fetchCustomBenchmarkMembers: vi.fn().mockResolvedValue({ items: [], total: 0 }),
 }));

@@ -62,6 +62,7 @@ from ge_api.db.tables import (
     Task,
     TaskDraft,
 )
+from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
 from ge_api.services.prompt_workspaces import (
     ArchiveMember,
     WorkspaceRefused,
@@ -1447,6 +1448,42 @@ async def test_the_listing_brings_back_the_callers_ticks_from_any_browser(
         "selected_task_ids": [],
         "saved": True,
     }
+
+
+async def test_the_benchmark_read_says_who_can_open_prompts(
+    client, session, users, repo
+) -> None:
+    """`has_prompts` matches the Prompts route for each caller, whoever's repository
+    keeps the benchmark: an admin owns no source here, and an Edit grantee gets 404."""
+    benchmark_id, _ = await _linked(client, repo)
+    session.add(
+        CustomBenchmarkShare(
+            benchmark_id=UUID(benchmark_id),
+            user_id=STRANGER,
+            granted_by=OWNER,
+            can_edit=True,
+        )
+    )
+    await session.flush()
+    path = f"/custom-benchmarks/{benchmark_id}"
+    for user, opens in ((OWNER, True), ("dev-admin", True), (STRANGER, False)):
+        read = await client.get(path, headers=as_user(user))
+        assert read.status_code == 200, read.text
+        assert read.json()["has_prompts"] is opens
+        listing = await _listing(client, benchmark_id, user)
+        assert listing.status_code == (200 if opens else 404), listing.text
+
+    listed = await client.get("/custom-benchmarks", headers=as_user(OWNER))
+    assert listed.json()["items"][0]["has_prompts"] is True
+    changed = await client.patch(path, json=BENCHMARK, headers=as_user(OWNER))
+    assert changed.json()["has_prompts"] is True
+
+    loose = await client.post(
+        "/custom-benchmarks",
+        json={**BENCHMARK, "name": "Kept by no repository"},
+        headers=as_user(OWNER),
+    )
+    assert loose.json()["has_prompts"] is False
 
 
 async def test_each_user_keeps_their_own_ticks(client, session, users, repo) -> None:

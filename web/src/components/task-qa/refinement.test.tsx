@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
 import { qaRequest } from "@/data/task-qa-client";
 import { forkedCopy } from "@/data/test-support";
-import { fetchCustomBenchmarks, fetchCustomBenchmarkMembers, type CustomBenchmark } from "@/data/custom-benchmarks-client";
+import { fetchCustomBenchmark, fetchCustomBenchmarks, fetchCustomBenchmarkMembers, type CustomBenchmark } from "@/data/custom-benchmarks-client";
 import { Refinement } from "./refinement";
 import { mount, preparedRevision, RefinementComposer, row } from "./refinement-test-helpers";
 
@@ -17,6 +17,7 @@ vi.mock("@/data/plugin-settings-client", () => ({
     ]),
 }));
 vi.mock("@/data/custom-benchmarks-client", () => ({
+  fetchCustomBenchmark: vi.fn().mockResolvedValue({ benchmarkId: "benchmark", visibility: "private" }),
   fetchCustomBenchmarks: vi.fn().mockResolvedValue([]),
   fetchCustomBenchmarkMembers: vi
     .fn()
@@ -429,6 +430,9 @@ it.each([undefined, "benchmark"])("offers eligible evaluation benchmarks for tar
     { benchmarkId: "benchmark", name: "Target cases", visibility: "private" },
     { benchmarkId: "other", name: "Other cases", visibility: "private" },
   ] as CustomBenchmark[]);
+  vi.mocked(fetchCustomBenchmark).mockResolvedValue(
+    { benchmarkId: "benchmark", name: "Target cases", visibility: "private" } as CustomBenchmark,
+  );
   vi.mocked(qaRequest).mockImplementation(async (path) => {
     if (path.endsWith("refinement-targets")) return [];
     return [{ refinement_id: "eval", objective: "Choose compatible cases", status: "proposed",
@@ -442,6 +446,26 @@ it.each([undefined, "benchmark"])("offers eligible evaluation benchmarks for tar
   expect(screen.queryByRole("option", { name: "Public cases" })).not.toBeInTheDocument();
   if (targetBenchmark) expect(screen.queryByRole("option", { name: "Other cases" })).not.toBeInTheDocument();
   else expect(screen.getByRole("option", { name: "Other cases" })).toBeInTheDocument();
+});
+
+
+it("offers a target benchmark absent from the caller's own list", async () => {
+  // An admin refines benchmarks other accounts own; the list holds only their own.
+  vi.mocked(fetchCustomBenchmarks).mockResolvedValue([]);
+  vi.mocked(fetchCustomBenchmark).mockResolvedValue(
+    { benchmarkId: "benchmark", name: "Someone else's cases", visibility: "private" } as CustomBenchmark,
+  );
+  vi.mocked(qaRequest).mockImplementation(async (path) => {
+    if (path.endsWith("refinement-targets")) return [];
+    return [{ refinement_id: "eval", objective: "Evaluate in place", status: "proposed",
+      candidate: {}, diffs: [], feedback: [], experiment: null, evaluation: {},
+      target: { key: "benchmark:benchmark", benchmark_id: "benchmark" },
+    }];
+  });
+  mount();
+  await userEvent.click(screen.getByText("Refine a skill"));
+  expect(await screen.findByRole("option", { name: "Someone else's cases" })).toBeInTheDocument();
+  expect(fetchCustomBenchmark).toHaveBeenCalledWith("benchmark", expect.any(AbortSignal));
 });
 
 

@@ -2339,6 +2339,8 @@ class CustomBenchmarkRead(BaseModel):
     owner_id: str
     can_edit: bool = False
     can_share: bool = False
+    #: A repository keeps it and the caller, its owner or an admin, can open Prompts.
+    has_prompts: bool = False
     name: str
     description: str
     visibility: str
