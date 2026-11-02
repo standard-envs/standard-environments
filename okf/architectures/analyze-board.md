@@ -91,8 +91,9 @@ A REST read serves the stored page when the reader may read everything it covers
 (`viewer_sees_every_task`). Otherwise, or while a definition mark is on the board, it
 scores live. A read that finds no page asks for the rebuild when the setup was never built
 (marking it, as Standard's read does) or is already marked; one whose build stored nothing
-(no active owner, or its saved tasks unavailable) reads live and unmarked until a change
-marks it. Previews do neither.
+(no active owner, or a saved task its owner cannot see) reads live and unmarked until a
+change marks it. Previews do neither. A reader who cannot see one of the saved tasks gets
+409 before the stored page is consulted.
 
 Zero serves the page through `leaderboards.modelPage` (benchmark) or
 `leaderboards.datasetModelPage` (dataset) under Standard's page allow list. The

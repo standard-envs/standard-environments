@@ -1861,9 +1861,10 @@ async def start_marked(session: AsyncSession, board_ids: Iterable[UUID]) -> None
 async def start_marked_pages(session: AsyncSession, page_ids: Iterable[UUID]) -> None:
     """As `start_marked`, for the boards of these stored leaderboard pages."""
     ids = list(page_ids)
+    tables = (AnalyzeGroupStats, *(setup.table for setup in SETUP_KINDS.values()))
     boards = [
         board
-        for table in (AnalyzeGroupStats, AnalyzeModelStats, AnalyzeDatasetModelStats)
+        for table in tables
         for board in await session.scalars(
             sa.select(table.board_id).where(table.page_id.in_(ids))
         )

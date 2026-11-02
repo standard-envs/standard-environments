@@ -25,7 +25,7 @@ from ge_api.db.tables import AnalyzeGroupStats, LeaderboardModelSettings
 from ge_api.leaderboard_model_schemas import LeaderboardModelSettingsWrite
 from ge_api.services.analyze_parts import marks_of
 from ge_api.services.analyze_rebuild import rebuild_all_marked
-from ge_api.services.analyze_stats import mark_roundless_pages
+from ge_api.services.analyze_stats import mark_roundless_pages, mark_untimed_pages
 from ge_api.services.leaderboard_usage import aggregate_usage
 from ge_api.testing import (
     as_user,
@@ -637,6 +637,49 @@ async def test_a_page_stored_before_covered_usage_is_rebuilt_with_it(
     [rebuilt] = page["incomplete"]
     assert rebuilt["usage"]["per_round"]["cost_usd"] == pytest.approx(0.1)
     await mark_roundless_pages(sessions)
+    assert not await marked()
+
+
+async def test_a_model_page_stored_without_in_progress_times_is_marked(
+    client, session, users
+):
+    """The score worker's start marks a model setup whose stored page lacks an
+    in-progress attempt's time, and its rebuild stores the time again."""
+    benchmark, tasks = await _benchmark(session, 2)
+    run = await _launch(session, benchmark, tasks, tasks)
+    for task in tasks:
+        await _trial(session, run, task)
+    next_run = await _launch(session, benchmark, tasks[:1], tasks)
+    await _trial(session, next_run, tasks[0], finished_at=FINISHED + timedelta(days=1))
+    sessions = worker_sessions(session)
+    stored = await _stored(client, session, benchmark, "model")
+    setup = await _setup_row(session, benchmark)
+
+    async def marked():
+        """Whether the pass marked the page's board and dirtied the setup."""
+        marks = await marks_of(session, [stored.board_id])
+        await session.refresh(setup)
+        return stored.board_id in marks and setup.dirty
+
+    def pending(page):
+        """The page's attempts outside its completed rounds."""
+        return [e for r in page["items"] for e in r["evidence"] if not e["included"]]
+
+    assert pending(stored.page)
+    assert all(e["completion_seconds"] is not None for e in pending(stored.page))
+    await mark_untimed_pages(sessions)
+    assert not await marked()
+    old = deepcopy(stored.page)
+    for attempt in pending(old):
+        attempt["completion_seconds"] = None
+    stored.page = old
+    await session.flush()
+    await mark_untimed_pages(sessions)
+    assert await marked()
+    await build_setup(session, setup)
+    page = await setup_page(session, setup)
+    assert all(e["completion_seconds"] is not None for e in pending(page))
+    await mark_untimed_pages(sessions)
     assert not await marked()
 
 
