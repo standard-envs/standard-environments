@@ -45,7 +45,7 @@ it("opens Metrics on the setup's board once the benchmark has a saved model grou
   expect(await screen.findByText(/when this setup's scores last changed/)).toBeInTheDocument();
 });
 
-it("opens Standard when the viewer chose Standard, without reading the model setup", async () => {
+it("opens Standard when the viewer chose Standard, without reading the model setup", /** A remembered Standard choice opens Standard and reads no model setup. */ async () => {
   remember("custom", "standard");
   window.history.replaceState(null, "", "/?view=analyze");
   withSetup();
@@ -71,7 +71,7 @@ it("shows Standard, saying why, when the setup has no stored board yet", async (
   await waitFor(() => expect(statusSources()).toContainEqual(expect.objectContaining({ groupId: groupsSummary.groups[0].group_id })));
 });
 
-it("shows Standard, saying why, when Model groups is chosen but no group is saved", async () => {
+it("shows Standard, saying why, when Model groups is chosen but no group is saved", /** A remembered Model groups choice with no saved group falls back to Standard, saying why. */ async () => {
   remember("custom", "models");
   window.history.replaceState(null, "", "/?view=analyze");
   withSetup({ audience: null, settings: settings({ groups: [] }) });
@@ -81,7 +81,7 @@ it("shows Standard, saying why, when Model groups is chosen but no group is save
   expect(statusSources().every((source) => !("settingsId" in source))).toBe(true);
 });
 
-it("names the dataset, not a benchmark, when Model groups is chosen but no group is saved", async () => {
+it("names the dataset, not a benchmark, when Model groups is chosen but no group is saved", /** The fallback note on a dataset names the dataset. */ async () => {
   remember("dataset", "models");
   window.history.replaceState(null, "", "/?view=analyze&leaderboard_models_audience=public");
   withSetup({ audience: "public", settings: settings({ groups: [] }) });
@@ -89,7 +89,7 @@ it("names the dataset, not a benchmark, when Model groups is chosen but no group
   expect(await screen.findByText("No model groups are saved for this dataset yet; showing Standard groups.")).toBeInTheDocument();
 });
 
-it("follows the dataset audience the Leaderboard chose", async () => {
+it("follows the dataset audience the Leaderboard chose", /** Metrics reads the model setup of the audience the Leaderboard chose. */ async () => {
   remember("dataset", "models");
   window.history.replaceState(null, "", "/?view=analyze&leaderboard_models_audience=public");
   withSetup({ audience: "custom" });
@@ -100,7 +100,7 @@ it("follows the dataset audience the Leaderboard chose", async () => {
   expect(reads.every((path) => path.endsWith("?kind=public"))).toBe(true);
 });
 
-it("remembers the grouping it switches to, which the Leaderboard reads", async () => {
+it("remembers the grouping it switches to, which the Leaderboard reads", /** A switch on Metrics is remembered for this viewer and owner, where the Leaderboard reads it. */ async () => {
   window.history.replaceState(null, "", "/?view=analyze");
   withSetup();
   const user = userEvent.setup();
@@ -123,7 +123,7 @@ it("shows Standard, saying why, when the setup's saved tasks are unavailable", a
   expect(statusSources().every((source) => !("settingsId" in source))).toBe(true);
 });
 
-it("reads the model setup again on Refresh after showing Standard for want of a group", async () => {
+it("reads the model setup again on Refresh after showing Standard for want of a group", /** Refresh reads the settings again, so a group saved since replaces the fallback note. */ async () => {
   remember("custom", "models");
   window.history.replaceState(null, "", "/?view=analyze");
   withSetup({ audience: null, settings: settings({ groups: [] }) });
@@ -173,7 +173,7 @@ it("keeps the setup's board when a later settings read fails", async () => {
   expect(screen.queryByLabelText("Leaderboard group")).not.toBeInTheDocument();
 });
 
-it("waits for a dataset's saved audience before reading or drawing a model board", async () => {
+it("waits for a dataset's saved audience before reading or drawing a model board", /** A dataset's model board waits for its saved audience before any read or drawing. */ async () => {
   remember("dataset", "models");
   window.history.replaceState(null, "", "/?view=analyze");
   // The opening view never answers here, so the page is still deciding which audience to read.

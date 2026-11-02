@@ -361,7 +361,10 @@ On a model setup's board (2026-11-02), `compared_set` receives every model group
 attempts, complete or not, as its complete set. Its field statistics therefore compare all of
 those groups over the tasks every one of them has a reward on, as a Standard board compares its
 complete run
-groups; a group with no attempts is left out. Three groups covering 253, 254 and 255 of 256
+groups; a group with no attempts is left out. `store_model_setup` stores a group as complete
+only when it has a completed round (`completed_rounds`); an unfinished group, whose mean so far
+counts each covered task's first attempt, keeps every attempt on the board, as Standard's
+incomplete rows do (2026-11-02). Three groups covering 253, 254 and 255 of 256
 tasks are compared over the tasks all three ran. Each configuration carries `compared`: true
 when it has attempts on a model board, or when it is complete on Standard. The web reads the
 board's `compared` set; on a board stored before that set existed it reads each configuration's
