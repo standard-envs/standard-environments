@@ -33,3 +33,52 @@
   status: unknown
   method: "Dependency-only: Searched campaigns.md for stored pages, start-up repair and per-round usage; it names the Analyze board only as where a finished campaign appears. Not read in full."
   details: "No change: campaigns does not restate the stored-page repair pass."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/feat-usage-covered-tasks"
+  at: "2026-11-02T02:28:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: openapi.json gains one optional field, BenchmarkLeaderboardEvidence.task_key, and a LeaderboardRoundUsage docstring. Searched each note for leaderboard evidence, task_key, BenchmarkLeaderboardEvidence, covered_tasks and per_round; none names them. Not read otherwise."
+  details: "No change: none of these notes describes leaderboard evidence or round usage."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat-usage-covered-tasks"
+  at: "2026-11-02T02:28:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: openapi.json gains one optional field, BenchmarkLeaderboardEvidence.task_key, and a LeaderboardRoundUsage docstring. Searched each note for leaderboard evidence, task_key, BenchmarkLeaderboardEvidence, covered_tasks and per_round; none names them. Not read otherwise."
+  details: "No change: none of these notes describes leaderboard evidence or round usage."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/feat-usage-covered-tasks"
+  at: "2026-11-02T02:28:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: openapi.json gains one optional field, BenchmarkLeaderboardEvidence.task_key, and a LeaderboardRoundUsage docstring. Searched each note for leaderboard evidence, task_key, BenchmarkLeaderboardEvidence, covered_tasks and per_round; none names them. Not read otherwise."
+  details: "No change: none of these notes describes leaderboard evidence or round usage."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/feat-usage-covered-tasks"
+  at: "2026-11-02T02:28:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: openapi.json gains one optional field, BenchmarkLeaderboardEvidence.task_key, and a LeaderboardRoundUsage docstring. Searched each note for leaderboard evidence, task_key, BenchmarkLeaderboardEvidence, covered_tasks and per_round; none names them. Not read otherwise."
+  details: "No change: none of these notes describes leaderboard evidence or round usage."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/feat-usage-covered-tasks"
+  at: "2026-11-02T02:28:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: openapi.json gains one optional field, BenchmarkLeaderboardEvidence.task_key, and a LeaderboardRoundUsage docstring. Searched each note for leaderboard evidence, task_key, BenchmarkLeaderboardEvidence, covered_tasks and per_round; none names them. Not read otherwise."
+  details: "No change: none of these notes describes leaderboard evidence or round usage."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/feat-usage-covered-tasks"
+  at: "2026-11-02T02:28:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: openapi.json gains one optional field, BenchmarkLeaderboardEvidence.task_key, and a LeaderboardRoundUsage docstring. Searched each note for leaderboard evidence, task_key, BenchmarkLeaderboardEvidence, covered_tasks and per_round; none names them. Not read otherwise."
+  details: "No change: none of these notes describes leaderboard evidence or round usage."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-usage-covered-tasks"
+  at: "2026-11-02T02:28:03Z"
+  kind: reread
+  status: pass
+  method: "Re-read the covered-usage sentence against leaderboard_usage.populate_usage (groups by evidence task_key) and leaderboard_scoring.leaderboard_row (sets task_key). The version-family test passes. The rest of the note was not re-read."
+  details: "Covered usage takes one mean per selected task, versions a group combines included."
