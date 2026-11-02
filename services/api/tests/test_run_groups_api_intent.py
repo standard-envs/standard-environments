@@ -2915,6 +2915,7 @@ async def test_a_launch_refreshes_a_sign_in_before_any_job_row_names_it(
     timeouts = {tasks[0].archive_digest: 600, tasks[1].archive_digest: 36_000}
 
     async def continuations(_storage, archive_digests):
+        """Each task's facts with its own agent timeout, so the two tasks differ."""
         return {
             digest: task_continuation({"agent": {"timeout_sec": timeouts[digest]}})
             for digest in archive_digests
@@ -2924,6 +2925,7 @@ async def test_a_launch_refreshes_a_sign_in_before_any_job_row_names_it(
     rows_at_refresh: list[int] = []
 
     async def staged(refresh_session, _store, *, credential_id, **_kwargs):
+        """Record how many job rows already name the credential when it refreshes."""
         rows_at_refresh.append(
             await refresh_session.scalar(
                 sa.select(sa.func.count())

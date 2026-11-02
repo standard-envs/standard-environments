@@ -2838,6 +2838,7 @@ class ModelAdmission:
     agents and versions, so the stored lists are read once, not once per job."""
 
     def __init__(self) -> None:
+        """Start with no checks run; each distinct input is checked on first use."""
         self._served: dict[tuple[Any, ...], dict[str, ModelCatalog]] = {}
 
     async def __call__(
