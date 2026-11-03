@@ -1,5 +1,7 @@
+import type { QueryClient } from "@tanstack/react-query";
 import { z } from "zod";
 import { API_BASE_URL } from "@/lib/api-base";
+import { humanPreferenceWireSchema } from "@/lib/human-preference";
 import { ApiRequestError, requestErrorDetail } from "./client";
 
 const outcomeSchema = z.enum(["favorite", "tie", "none", "skip"]);
@@ -63,6 +65,8 @@ export const humanReviewKeys = {
   task: (userId: string, groupId: string, taskId: string) => ["human-review", userId, groupId, taskId] as const,
   /** Key a run entry's read under its group, so the group's review events refresh a shown notice. */
   run: (userId: string, groupId: string, jobId: string) => ["human-review", userId, groupId, "run", jobId] as const,
+  /** Key a trial's saved decisions outside any group prefix; a saved decision invalidates it. */
+  trial: (userId: string, trialId: string) => ["human-review-trial", userId, trialId] as const,
   /** Key a frozen document outside the group prefix, so a review event never downloads it again. */
   document: (userId: string, ...frozen: unknown[]) => ["human-review-document", userId, ...frozen] as const,
 };
@@ -85,6 +89,27 @@ function taskPath(groupId: string, taskId: string): string {
 /** Read the review of the task a run ran; its `groupId` names the routes the reader uses next. */
 export async function fetchRunHumanReview(jobId: string, signal?: AbortSignal): Promise<HumanReview> {
   return humanReviewFromWire(humanReviewWireSchema.parse(await request(`/runs/${encodeURIComponent(jobId)}/human-review`, { signal })));
+}
+
+const trialDecisionsWireSchema = z.object({
+  trial_id: z.string().uuid(), job_id: z.string().uuid().nullable(),
+  human_preference: humanPreferenceWireSchema.nullable(),
+  decisions: z.array(z.object({
+    reviewer_id: z.string(), round_number: z.number().int().positive(), label: z.string(),
+    outcome: outcomeSchema, chosen: z.boolean(), saved_at: z.string(),
+  })),
+});
+export type TrialHumanReview = z.infer<typeof trialDecisionsWireSchema>;
+
+/** Read every reviewer's saved decision on rounds that showed one trial's output. */
+export async function fetchTrialHumanReview(trialId: string, signal?: AbortSignal): Promise<TrialHumanReview> {
+  return trialDecisionsWireSchema.parse(await request(`/trials/${encodeURIComponent(trialId)}/human-review`, { signal }));
+}
+
+/** Refetch every read that counts saved decisions: run lists, task trial lists, trial pages. */
+export function invalidatePreferenceReads(client: QueryClient): Promise<void> {
+  return client.invalidateQueries({ predicate: ({ queryKey }) => queryKey[0] === "runs"
+    || queryKey[0] === "human-review-trial" || (queryKey[0] === "task" && queryKey[3] === "runs") });
 }
 
 /** Read a reviewer's existing presentation and saved decision. */

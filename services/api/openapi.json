@@ -13322,6 +13322,34 @@
         "title": "HintRung",
         "type": "string"
       },
+      "HumanPreferenceRead": {
+        "description": "What a run's launch declared its machine result to be, and how saved human\nreview decisions treated its output.",
+        "properties": {
+          "decided_count": {
+            "default": 0,
+            "title": "Decided Count",
+            "type": "integer"
+          },
+          "machine_result_role": {
+            "enum": [
+              "task_score",
+              "execution_integrity"
+            ],
+            "title": "Machine Result Role",
+            "type": "string"
+          },
+          "preferred_count": {
+            "default": 0,
+            "title": "Preferred Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "machine_result_role"
+        ],
+        "title": "HumanPreferenceRead",
+        "type": "object"
+      },
       "HumanReviewCandidateRead": {
         "description": "A candidate exposes no execution identity before a saved decision.",
         "properties": {
@@ -24737,6 +24765,16 @@
             ],
             "title": "Finished At"
           },
+          "human_preference": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HumanPreferenceRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "job_id": {
             "format": "uuid",
             "title": "Job Id",
@@ -29575,6 +29613,16 @@
             "title": "Harbor Payload",
             "type": "object"
           },
+          "human_preference": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HumanPreferenceRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "job_id": {
             "anyOf": [
               {
@@ -30135,6 +30183,96 @@
         "title": "TrialGradingRead",
         "type": "object"
       },
+      "TrialHumanReviewDecisionRead": {
+        "description": "One reviewer's current decision on one round that showed this trial's output.",
+        "properties": {
+          "chosen": {
+            "title": "Chosen",
+            "type": "boolean"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "outcome": {
+            "enum": [
+              "favorite",
+              "tie",
+              "none",
+              "skip"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          },
+          "reviewer_id": {
+            "title": "Reviewer Id",
+            "type": "string"
+          },
+          "round_number": {
+            "title": "Round Number",
+            "type": "integer"
+          },
+          "saved_at": {
+            "format": "date-time",
+            "title": "Saved At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reviewer_id",
+          "round_number",
+          "label",
+          "outcome",
+          "chosen",
+          "saved_at"
+        ],
+        "title": "TrialHumanReviewDecisionRead",
+        "type": "object"
+      },
+      "TrialHumanReviewRead": {
+        "description": "Saved human review decisions on a trial's output, readable by anyone who can\nopen the trial.",
+        "properties": {
+          "decisions": {
+            "items": {
+              "$ref": "#/components/schemas/TrialHumanReviewDecisionRead"
+            },
+            "title": "Decisions",
+            "type": "array"
+          },
+          "human_preference": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HumanPreferenceRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "job_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id"
+          },
+          "trial_id": {
+            "format": "uuid",
+            "title": "Trial Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "trial_id"
+        ],
+        "title": "TrialHumanReviewRead",
+        "type": "object"
+      },
       "TrialOutcomeCountsRead": {
         "description": "How many trials ended in each outcome class.",
         "properties": {
@@ -30373,6 +30511,16 @@
             "default": false,
             "title": "Grading Retryable",
             "type": "boolean"
+          },
+          "human_preference": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HumanPreferenceRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "job_id": {
             "anyOf": [
@@ -53776,6 +53924,50 @@
           }
         },
         "summary": "Every grading of the run this trial stands for, the counted one first",
+        "tags": [
+          "trials"
+        ]
+      }
+    },
+    "/trials/{trial_id}/human-review": {
+      "get": {
+        "description": "Every reviewer's current decision on each round that showed this trial's output,\nreadable by anyone who can open the trial (principal, 2026-11-02).",
+        "operationId": "getTrialHumanReview",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "trial_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Trial Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrialHumanReviewRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Saved human review decisions on this trial's output",
         "tags": [
           "trials"
         ]

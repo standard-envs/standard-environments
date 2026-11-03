@@ -27,6 +27,9 @@ covers:
   - "web/src/lib/use-human-review-events*"
   - "web/src/lib/document-redline*"
   - "web/src/lib/text-diff*"
+  - "web/src/lib/human-preference*"
+  - "web/src/components/trial-human-preference*"
+  - "web/src/components/preference-or-reward*"
 related:
   - "okf/architectures/human-review-artifacts.md"
   - "okf/architectures/repo-imports.md"
@@ -69,8 +72,9 @@ runs with no review, whether or not it set `human_review_enabled`. A task with i
 descriptor keeps its review everywhere.
 
 The declared `machine_result_role` is captured on `RunGroupTask` and in the review
-contract. No score, board or campaign reads it: machine values show as ordinary
-numeric rewards, and an export carries them unchanged beside the human decision.
+contract. The trial page and per-run reward cells read it (see Reading results). No
+board, Analyze view, campaign or run total reads it: there machine values show as
+ordinary numeric rewards, and an export carries them unchanged beside the human decision.
 
 ## One review per task across its versions and run groups
 
@@ -247,6 +251,38 @@ the menu, never a dialog, on both pages:
 A shown line follows its group's review events (`useHumanReviewEvents`) and refetches the
 run read on each, so it moves with the round; once an Edit reader's round is ready it says
 to choose the entry again rather than opening a dialog unasked.
+
+## Reading results
+
+`services/human_review_results.py` reads saved decisions back onto the outputs they
+judged. A decision counts when it is a presentation's current revision; a skip judges
+nothing, so it is in neither count. A favorite chooses its candidate, and a tie chooses
+every candidate it names. The role comes from the launch's `RunGroupTask` through
+`group_job_membership`, so a run in no group has none.
+
+- `TrialRead.human_preference` (the trial list and `GET /trials/{id}`) and
+  `RunRead.human_preference` (every runs list) carry the role, `preferred_count` and
+  `decided_count`. Each page costs two queries, not one per row. A run counts each
+  decision once, however many of its outputs the round showed.
+- `GET /trials/{id}/human-review` lists every reviewer's current decision on each round
+  that showed the trial's output: reviewer, round, the blind label, outcome, whether it
+  chose this output, and when it was saved. Anyone who can open the trial reads them
+  (principal, 2026-11-02), so a reviewer who has not voted may see others' choices.
+
+For an `execution_integrity` launch the web relabels what a user expects to be a score:
+
+- The verifier panel heads the trial "Execution integrity" and shows passed or failed
+  (a value between 0 and 1 keeps its number) instead of an overall score.
+- The trial page adds a Human preference section listing those decisions, with Review
+  task outputs opening the task's newest round as the run menu does.
+- The reward cell on the Runs page, the benchmark's Runs list and the task page reads
+  "Preferred n of m", or "Awaiting review" before any decision, linked to that section.
+  The benchmark list keeps its number on a configuration row that sums several runs,
+  and on a trial row whose run holds more than one trial.
+
+A `task_score` launch, and a run no group launched, keep their reward everywhere.
+Saving a decision invalidates the runs, task trial and trial decision reads, so these
+counts refresh without polling.
 
 ## Reading documents
 

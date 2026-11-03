@@ -67,6 +67,7 @@ from ge_api.schemas import (
     TrialCriterionResultRead,
     TrialDetail,
     TrialGradingRead,
+    TrialHumanReviewRead,
     TrialRead,
     TrialRewardRead,
     UserCredentialRead,
@@ -77,6 +78,10 @@ from ge_api.services.credentials import (
     CredentialNotFound,
     credential_health,
     unusable_reason,
+)
+from ge_api.services.human_review_results import (
+    trial_decisions,
+    trial_preferences,
 )
 from ge_api.services.jobs import (
     JobSubmissionRefused,
@@ -762,6 +767,9 @@ async def list_trials(
         )
     )
     judge_by_job_id = await judge_selectors_for_jobs(session, source_job_ids)
+    preferences = await trial_preferences(
+        session, [(row.trial_id, row.job_id) for row in rows]
+    )
     items: list[TrialRead] = []
     for row in rows:
         read = trial_read(row, principal)
@@ -773,6 +781,7 @@ async def list_trials(
         read.reward_dimension, read.reward = summaries.get(row.trial_id, (None, None))
         read.solved = solved.get(row.trial_id)
         read.judge = judge_by_job_id.get(row.job_id) if row.job_id else None
+        read.human_preference = preferences.get(row.trial_id)
         items.append(read)
     return Page(items=items, total=total or 0, limit=limit, offset=offset)
 
@@ -1192,6 +1201,26 @@ async def get_trial_gradings(
         )
         for grading in gradings
     ]
+
+
+@router.get(
+    "/{trial_id}/human-review",
+    response_model=TrialHumanReviewRead,
+    summary="Saved human review decisions on this trial's output",
+)
+async def get_trial_human_review(
+    principal: CurrentUser, session: DbSession, trial_id: UUID
+) -> TrialHumanReviewRead:
+    """Every reviewer's current decision on each round that showed this trial's output,
+    readable by anyone who can open the trial (principal, 2026-11-02)."""
+    trial = await _get_visible_trial(session, principal, trial_id)
+    preferences = await trial_preferences(session, [(trial.trial_id, trial.job_id)])
+    return TrialHumanReviewRead(
+        trial_id=trial.trial_id,
+        job_id=trial.job_id,
+        human_preference=preferences.get(trial.trial_id),
+        decisions=await trial_decisions(session, trial.trial_id),
+    )
 
 
 MAX_GRADING_REPORTS = 32

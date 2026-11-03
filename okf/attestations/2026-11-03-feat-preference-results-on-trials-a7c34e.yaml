@@ -1,0 +1,91 @@
+- note: "okf/architectures/repository-human-review.md"
+  by: "claude/feat-preference-results-on-trials"
+  at: "2026-11-03T01:57:36Z"
+  kind: reread
+  status: pass
+  method: "Read the machine_result_role paragraph, Opening a review, the new Reading results section and Events against services/api/src/ge_api/services/human_review_results.py, routers/trials.py (get_trial_human_review, list_trials), services/runs.py (_hydrate_run_rows), services/trial_projection.py, web/src/components/trial-human-preference.tsx, preference-or-reward.tsx, human-review-run.tsx, human-review-reader.tsx (save invalidation) and benchmarks/completed-runs-table.tsx. Preparation, documents, rounds and scope sections were not re-read."
+  details: "The role paragraph now names the trial page and per-run reward cells as readers; a Reading results section states the counting rule, the two list fields, the trial decisions route and its visibility, the execution_integrity relabels and which benchmark rows keep their number."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/feat-preference-results-on-trials"
+  at: "2026-11-03T01:57:37Z"
+  kind: reread
+  status: pass
+  method: "Read the trial page paragraphs on no-score and no-answer trials against web/src/modules/verifier-panel/module.tsx and app/(app)/trials/[id]/trial-review.tsx, and the new paragraph against runs-table.tsx, completed-runs-table.tsx and task-sections.tsx. The rest of the note was not re-read."
+  details: "A paragraph says an execution_integrity trial reads Execution integrity with passed or failed, gets a Human preference section, and its runs' reward cells read Preferred n of m or Awaiting review."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/feat-preference-results-on-trials"
+  at: "2026-11-03T01:57:38Z"
+  kind: reread
+  status: pass
+  method: "Read the verifier panel paragraph against web/src/modules/verifier-panel/module.tsx and the runs reward cells (runs-table.tsx via preference-or-reward.tsx). The outcome table and the rest of the note were not re-read."
+  details: "The verifier panel paragraph names the execution_integrity relabel and links the human preference note."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/feat-preference-results-on-trials"
+  at: "2026-11-03T01:57:48Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/src/ge_api/schemas.py, services/trial_projection.py, web/src/data/client.ts, dataset-client.ts and task-sections.tsx changed (TrialRead and RunRead gain human_preference; GET /trials/{id}/human-review is added). Searched the note body for reward cell, overall score, verifier panel, human preference, machine_result_role, not graded and Scored: hits are about scored attempts on boards and comparisons, which this change does not read. The rest of the note was not read."
+  details: "The trial and run reads gain an optional field and one route is added; nothing this note states changed."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/feat-preference-results-on-trials"
+  at: "2026-11-03T01:57:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/openapi.json, web/src/data/client.ts, dataset-client.ts and the verifier panel changed (TrialRead and RunRead gain human_preference; GET /trials/{id}/human-review is added). Searched the note body for reward cell, overall score, verifier panel, human preference, machine_result_role, not graded and Scored: its 'reward is shown as Scored' line still holds for task_score launches, which keep their panel. The rest of the note was not read."
+  details: "The trial and run reads gain an optional field and one route is added; nothing this note states changed."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat-preference-results-on-trials"
+  at: "2026-11-03T01:57:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/openapi.json and schemas.py changed (TrialRead and RunRead gain human_preference; GET /trials/{id}/human-review is added). Searched the note body for reward cell, overall score, verifier panel, human preference, machine_result_role, not graded and Scored: hits are scored-run ordinals and grading purposes, unchanged. The rest of the note was not read."
+  details: "The trial and run reads gain an optional field and one route is added; nothing this note states changed."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/feat-preference-results-on-trials"
+  at: "2026-11-03T01:57:51Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/src/ge_api/routers/trials.py changed (TrialRead and RunRead gain human_preference; GET /trials/{id}/human-review is added). Searched the note body for reward cell, overall score, verifier panel, human preference, machine_result_role, not graded and Scored: one hit, ingest reading a graded 0, unchanged. The rest of the note was not read."
+  details: "The trial and run reads gain an optional field and one route is added; nothing this note states changed."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/feat-preference-results-on-trials"
+  at: "2026-11-03T01:57:52Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because web/src/data/client.ts changed (TrialRead and RunRead gain human_preference; GET /trials/{id}/human-review is added). Searched the note body for reward cell, overall score, verifier panel, human preference, machine_result_role, not graded and Scored: no hits. The rest of the note was not read."
+  details: "The trial and run reads gain an optional field and one route is added; nothing this note states changed."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/feat-preference-results-on-trials"
+  at: "2026-11-03T01:57:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/openapi.json, schemas.py and web/src/data/dataset-client.ts changed (TrialRead and RunRead gain human_preference; GET /trials/{id}/human-review is added). Searched the note body for reward cell, overall score, verifier panel, human preference, machine_result_role, not graded and Scored: hits are scored-run counts and campaign ordinals, which this change does not read. The rest of the note was not read."
+  details: "The trial and run reads gain an optional field and one route is added; nothing this note states changed."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-preference-results-on-trials"
+  at: "2026-11-03T01:57:54Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/src/ge_api/schemas.py changed (TrialRead and RunRead gain human_preference; GET /trials/{id}/human-review is added). Searched the note body for reward cell, overall score, verifier panel, human preference, machine_result_role, not graded and Scored: hits are board denominators and scored attempts, which keep the grader's number. The rest of the note was not read."
+  details: "The trial and run reads gain an optional field and one route is added; nothing this note states changed."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/feat-preference-results-on-trials"
+  at: "2026-11-03T01:57:55Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/src/ge_api/schemas.py changed (TrialRead and RunRead gain human_preference; GET /trials/{id}/human-review is added). Searched the note body for reward cell, overall score, verifier panel, human preference, machine_result_role, not graded and Scored: no hits. The rest of the note was not read."
+  details: "The trial and run reads gain an optional field and one route is added; nothing this note states changed."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/feat-preference-results-on-trials"
+  at: "2026-11-03T01:57:56Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/openapi.json, web/src/data/runs-client.ts and trial-stream.ts changed (TrialRead and RunRead gain human_preference; GET /trials/{id}/human-review is added). Searched the note body for reward cell, overall score, verifier panel, human preference, machine_result_role, not graded and Scored: no hits. The rest of the note was not read."
+  details: "The trial and run reads gain an optional field and one route is added; nothing this note states changed."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/feat-preference-results-on-trials"
+  at: "2026-11-03T01:57:57Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/openapi.json changed (TrialRead and RunRead gain human_preference; GET /trials/{id}/human-review is added). Searched the note body for reward cell, overall score, verifier panel, human preference, machine_result_role, not graded and Scored: no hits. The rest of the note was not read."
+  details: "The trial and run reads gain an optional field and one route is added; nothing this note states changed."

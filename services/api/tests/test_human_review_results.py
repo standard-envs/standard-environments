@@ -1,0 +1,158 @@
+"""Saved review decisions read back onto the trials and runs they judged."""
+
+import pytest
+import sqlalchemy as sa
+from test_human_reviews import EDITOR, OWNER, VIEWER, _cohort, _open
+
+from ge_api.db.tables import Trial
+from ge_api.db.tables.human_reviews import HumanReviewCandidate, HumanReviewSample
+from ge_api.testing import as_user
+
+
+async def _save(client, path, opened, outcome, selected, user=OWNER):
+    """Save one decision through the reviewer's own route."""
+    saved = await client.put(
+        path + "/decision",
+        json=dict(
+            presentation_id=opened["presentation_id"],
+            expected_revision=0,
+            idempotency_key=f"{outcome}-{user}",
+            outcome=outcome,
+            selected_candidate_ids=selected,
+        ),
+        headers=as_user(user),
+    )
+    assert saved.status_code == 200, saved.text
+
+
+async def _trial_of(session, candidate_id):
+    """The trial whose output a candidate shows."""
+    return await session.scalar(
+        sa.select(HumanReviewSample.trial_id)
+        .join(
+            HumanReviewCandidate,
+            HumanReviewCandidate.sample_id == HumanReviewSample.sample_id,
+        )
+        .where(HumanReviewCandidate.candidate_id == candidate_id)
+    )
+
+
+@pytest.mark.parametrize(
+    "outcome,picked,chosen,counts",
+    [
+        ("favorite", 1, [True, False], [(1, 1), (0, 1)]),
+        ("tie", 2, [True, True], [(1, 1), (1, 1)]),
+        ("none", 0, [False, False], [(0, 1), (0, 1)]),
+        ("skip", 0, [False, False], [(0, 0), (0, 0)]),
+    ],
+)
+async def test_each_outcome_reads_back_on_the_trial_its_list_and_its_run(
+    client,
+    session,
+    users,
+    monkeypatch,
+    bundle_storage,
+    api_app,
+    outcome,
+    picked,
+    chosen,
+    counts,
+):
+    """The trial page lists the decision; trial and run lists carry the same counts."""
+    _, group_id, task_id, _ = await _cohort(
+        client,
+        session,
+        users,
+        monkeypatch,
+        bundle_storage,
+        api_app,
+        role="execution_integrity",
+    )
+    path, opened = await _open(client, group_id, task_id)
+    ids = [candidate["candidate_id"] for candidate in opened["candidates"]]
+    await _save(client, path, opened, outcome, ids[:picked])
+
+    trials = [await session.get(Trial, await _trial_of(session, i)) for i in ids]
+    for index, trial in enumerate(trials):
+        read = await client.get(
+            f"/trials/{trial.trial_id}/human-review", headers=as_user(OWNER)
+        )
+        assert read.status_code == 200, read.text
+        body = read.json()
+        assert body["job_id"] == str(trial.job_id)
+        [decision] = body["decisions"]
+        assert decision["reviewer_id"] == OWNER
+        assert decision["outcome"] == outcome
+        assert decision["chosen"] is chosen[index]
+        assert decision["round_number"] == 1
+        assert decision["label"] == opened["candidates"][index]["label"]
+
+        expected = _counts(*counts[index])
+        assert body["human_preference"] == expected
+        detail = await client.get(f"/trials/{trial.trial_id}", headers=as_user(OWNER))
+        assert detail.json()["human_preference"] == expected
+        listed = await client.get(
+            "/trials", params={"job_id": str(trial.job_id)}, headers=as_user(OWNER)
+        )
+        by_trial = {
+            i["trial_id"]: i["human_preference"] for i in listed.json()["items"]
+        }
+        assert by_trial[str(trial.trial_id)] == expected
+
+    # A run counts each decision once, however many of its outputs the round showed.
+    runs = await client.get(
+        "/runs", params={"task_id": str(task_id)}, headers=as_user(OWNER)
+    )
+    for job_id in {trial.job_id for trial in trials}:
+        mine = [i for i, trial in enumerate(trials) if trial.job_id == job_id]
+        [run] = [item for item in runs.json()["items"] if item["job_id"] == str(job_id)]
+        assert run["human_preference"] == _counts(
+            int(any(chosen[i] for i in mine)), int(outcome != "skip")
+        )
+
+
+def _counts(preferred, decided):
+    """An execution-integrity launch's expected read."""
+    return dict(
+        machine_result_role="execution_integrity",
+        preferred_count=preferred,
+        decided_count=decided,
+    )
+
+
+async def test_a_task_score_launch_reports_its_role_and_counts_nothing_unsaved(
+    client, session, users, monkeypatch, bundle_storage, api_app
+):
+    """A run whose grader is the score says so, so the web keeps its reward cell."""
+    await _cohort(client, session, users, monkeypatch, bundle_storage, api_app)
+    trial_id = await session.scalar(sa.select(Trial.trial_id).limit(1))
+    read = await client.get(f"/trials/{trial_id}/human-review", headers=as_user(OWNER))
+    unsaved = dict(machine_result_role="task_score", preferred_count=0, decided_count=0)
+    assert read.json()["human_preference"] == unsaved
+    assert read.json()["decisions"] == []
+    detail = await client.get(f"/trials/{trial_id}", headers=as_user(OWNER))
+    assert detail.json()["human_preference"] == unsaved
+
+
+async def test_anyone_who_can_open_the_trial_sees_another_reviewers_decision(
+    client, session, users, monkeypatch, bundle_storage, api_app
+):
+    """Approved 2026-11-02: a View recipient reads an Edit reviewer's favorite."""
+    _, group_id, task_id, _ = await _cohort(
+        client,
+        session,
+        users,
+        monkeypatch,
+        bundle_storage,
+        api_app,
+        role="execution_integrity",
+    )
+    path, opened = await _open(client, group_id, task_id, user=EDITOR)
+    favorite = opened["candidates"][0]["candidate_id"]
+    await _save(client, path, opened, "favorite", [favorite], user=EDITOR)
+    trial_id = await _trial_of(session, favorite)
+
+    read = await client.get(f"/trials/{trial_id}/human-review", headers=as_user(VIEWER))
+    assert read.status_code == 200, read.text
+    [decision] = read.json()["decisions"]
+    assert decision["reviewer_id"] == EDITOR and decision["chosen"] is True

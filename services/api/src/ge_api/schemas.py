@@ -71,6 +71,7 @@ from ge_api.services.trial_analysis import BlockedCode
 from ge_core.harbor.harness_releases import VersionCheck
 from ge_core.harbor.launch_options import GATEWAY_OPTION_PROVIDERS
 from ge_core.harbor.provider_support import KeyResolution
+from ge_core.human_review import MachineResultRole
 from ge_core.models.agent_roster import (
     AgentAvailability,
     HarnessRoutingClass,
@@ -2603,6 +2604,45 @@ class AttemptFailureRead(BaseModel):
     retryable: bool
 
 
+class HumanPreferenceRead(BaseModel):
+    """What a run's launch declared its machine result to be, and how saved human
+    review decisions treated its output."""
+
+    #: `execution_integrity`: the grader only checks the run worked, and people
+    #: rank the outputs; `task_score`: the grader's reward is the score.
+    machine_result_role: MachineResultRole
+    #: Current decisions that chose this output, as the favorite or in a tie.
+    preferred_count: int = 0
+    #: Current decisions on rounds showing this output; a skip judges nothing.
+    decided_count: int = 0
+
+
+class TrialHumanReviewDecisionRead(BaseModel):
+    """One reviewer's current decision on one round that showed this trial's output."""
+
+    reviewer_id: str
+    round_number: int
+    #: The blind label this output carried in that reviewer's presentation.
+    label: str
+    outcome: Literal["favorite", "tie", "none", "skip"]
+    #: Whether the decision chose this output, as the favorite or in a tie.
+    chosen: bool
+    saved_at: datetime
+
+
+class TrialHumanReviewRead(BaseModel):
+    """Saved human review decisions on a trial's output, readable by anyone who can
+    open the trial."""
+
+    trial_id: UUID
+    #: The run the task's review opens from (`/runs/{job_id}/human-review`).
+    job_id: UUID | None = None
+    #: The counts `TrialRead.human_preference` carries; null when no run group
+    #: launched the trial's run.
+    human_preference: HumanPreferenceRead | None = None
+    decisions: list[TrialHumanReviewDecisionRead] = Field(default_factory=list)
+
+
 class TrialRead(ORMModel):
     """Promoted columns only.
 
@@ -2677,6 +2717,9 @@ class TrialRead(ORMModel):
     reward_dimension: str | None = None
     #: Whether the task's pass measure marks this trial solved (the pass@k fact).
     solved: bool | None = None
+    #: The launch's declared result role and saved preference counts; null when no
+    #: run group launched this trial's run.
+    human_preference: HumanPreferenceRead | None = None
     #: `failed` when the platform classified the attempt as failed before
     #: scoring; its reward rows are errored and `reward` stays null (166).
     attempt_outcome: Literal["failed"] | None = None
@@ -4396,6 +4439,9 @@ class RunRead(BaseModel):
     best_reward: float | None = None
     #: Whether any trial `best_reward` is drawn from is solved by its pass measure.
     solved: bool | None = None
+    #: The launch's declared result role and saved preference counts across this
+    #: run's outputs; null when no run group launched the run.
+    human_preference: HumanPreferenceRead | None = None
 
     #: Ingested trials, in start order. Ids only -- whether one of them opens
     #: is `trial_visible_to`'s decision at `/trials/{id}`, not this row's.

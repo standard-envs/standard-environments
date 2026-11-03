@@ -1,9 +1,12 @@
 import { readFileSync } from "node:fs";
+import { QueryClient } from "@tanstack/react-query";
 import { afterEach, expect, it, vi } from "vitest";
 import { ApiRequestError } from "./client";
+import { queryKeys } from "./hooks";
 import {
   fetchHumanReview, fetchHumanReviewCandidateEvidence, fetchHumanReviewDocument,
-  fetchHumanReviewEvidence, fetchRunHumanReview, openHumanReview, saveHumanReview,
+  fetchHumanReviewEvidence, fetchRunHumanReview, humanReviewKeys, invalidatePreferenceReads,
+  openHumanReview, saveHumanReview,
 } from "./human-reviews-client";
 
 const GROUP = "63e9790c-66c5-489b-90de-09fe18ed07fa";
@@ -105,4 +108,15 @@ it("keeps decision outcomes and fields aligned with the generated API contract",
   expect(Object.keys(schema.properties).sort()).toEqual([
     "presentation_id", "expected_revision", "idempotency_key", "outcome", "selected_candidate_ids", "notes", "shown_task_ids",
   ].sort());
+});
+
+it("refreshes every read that counts saved decisions after a save, and nothing else", async () => {
+  const client = new QueryClient();
+  const counted = [["runs", "task-scroll", "reviewer", TASK, false], queryKeys.taskRuns(TASK, "reviewer"),
+    humanReviewKeys.trial("reviewer", FIRST)];
+  const untouched = [humanReviewKeys.document("reviewer", FIRST), ["trial", FIRST, "traces", "reviewer"]];
+  for (const key of [...counted, ...untouched]) client.setQueryData(key, 1);
+  await invalidatePreferenceReads(client);
+  expect(counted.map((key) => client.getQueryState(key)?.isInvalidated)).toEqual([true, true, true]);
+  expect(untouched.map((key) => client.getQueryState(key)?.isInvalidated)).toEqual([false, false]);
 });

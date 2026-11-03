@@ -29,6 +29,7 @@ import { AnalyzeControl } from "@/components/analyze-control";
 import { TrialAnalysisControl } from "@/components/trial-analysis-control";
 import { TrialGradingRetryControl } from "@/components/trial-grading-retry-control";
 import { TrialGradings } from "@/components/trial-gradings";
+import { TrialHumanPreference } from "@/components/trial-human-preference";
 import { RunFolder } from "@/components/run-folder";
 import { OutputLinkBoundary, TrialOutputs } from "@/components/trial-outputs";
 import { TASK_ID } from "@/data/fixtures";
@@ -315,6 +316,12 @@ export function TrialReview({ trialId }: { trialId: string }) {
                   capabilities={capabilities}
                 />
                 <TrialGradings trialId={trialId} devUserId={identity.userId} />
+                <TrialHumanPreference
+                  trialId={trialId}
+                  taskId={associatedTaskId ?? null}
+                  taskName={transcript?.taskName ?? null}
+                  devUserId={identity.userId}
+                />
               </>
             ) : (
               <Absent

@@ -1,3 +1,4 @@
+import { humanPreferenceWireSchema } from "@/lib/human-preference";
 import { retainedMetricsSchema } from "@/lib/retained-metrics";
 import type { Credential } from "@/contracts";
 import type {
@@ -1195,6 +1196,7 @@ const trialExceptionSchema = z
     exception_type: z.string().nullable().optional(),
     score_reason: z.enum(["no_answer"]).nullable().optional(),
     no_answer_counts: z.boolean().optional(),
+    human_preference: humanPreferenceWireSchema.nullable().optional(),
     attempt_failure: z
       .object({
         phase: z.enum(["agent", "verifier"]),
@@ -1454,6 +1456,8 @@ export async function fetchTrialVerifier(
       trialExceptionSchema.safeParse(detailPayload).data?.no_answer_counts ?? false,
     attemptFailure:
       trialExceptionSchema.safeParse(detailPayload).data?.attempt_failure ?? null,
+    machineResultRole:
+      trialExceptionSchema.safeParse(detailPayload).data?.human_preference?.machine_result_role ?? null,
     // Named from the regrade trial itself: a later pending regrade is not its job.
     ...(followRegrade ? {} : { regrade: { jobId: retry?.job_id ?? null } }),
   };

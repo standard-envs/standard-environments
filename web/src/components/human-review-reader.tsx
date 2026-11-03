@@ -6,7 +6,7 @@ import { ApiRequestError } from "@/data/client";
 import { markRedline, type MarkedRedline } from "@/lib/document-redline";
 import {
   fetchHumanReview, fetchHumanReviewDocument, fetchHumanReviewEvidence, fetchHumanReviewCandidateEvidence, openHumanReview,
-  saveHumanReview,
+  saveHumanReview, invalidatePreferenceReads,
   humanReviewKeys, type HumanReview, type HumanReviewDocument, type HumanReviewOutcome,
   type HumanReviewSave,
 } from "@/data/human-reviews-client";
@@ -88,7 +88,10 @@ export function HumanReviewReader({ initialReview, devUserId, onSaved, onClose }
   }
   const save = useMutation({
     mutationFn: (input: HumanReviewSave) => saveHumanReview(review.groupId, review.taskId, input),
-    onSuccess: (next) => { if (!acceptCompletion()) return; adopt(next); setNotice(`Saved revision ${next.revision}. Identities are revealed.`); },
+    onSuccess: (next) => {
+      void invalidatePreferenceReads(queryClient);
+      if (!acceptCompletion()) return; adopt(next); setNotice(`Saved revision ${next.revision}. Identities are revealed.`);
+    },
     onError: (error) => {
       if (active.current && error instanceof ApiRequestError && error.status === 403) void current.refetch();
     },

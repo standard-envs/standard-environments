@@ -54,12 +54,14 @@ export default function VerifierPanel({ config, data, actions }: Props) {
     ([name]) => name !== "reward" && !detailedNames.has(name),
   );
   const graded = !voided && !notJudged && (verdict.reward !== null || verdict.hasDetails || verdict.foreignDetails || reportedDimensions.length > 0);
+  // The grader only checks the run worked; people rank the outputs (`ge.toml` result role).
+  const integrity = graded && verdict.reward !== null && data.verifier.machineResultRole === "execution_integrity";
 
   return (
     <div>
       <div className="flex flex-wrap items-center gap-2 border-b border-border-soft bg-elev px-3.5 py-2 text-xs text-muted">
         <Chip tone={graded ? "ok" : "neutral"}>
-          {voided ? "No score" : countedZero ? "Scored 0 · no answer" : notJudged ? "Not graded" : graded ? "Scored" : "No score recorded"}
+          {voided ? "No score" : countedZero ? "Scored 0 · no answer" : notJudged ? "Not graded" : integrity ? "Execution integrity" : graded ? "Scored" : "No score recorded"}
         </Chip>
         {data.verifier.regrade ? (
           <Chip
@@ -95,7 +97,7 @@ export default function VerifierPanel({ config, data, actions }: Props) {
               voided && "text-faint",
             )}
           >
-            {countedZero ? "0.00" : notJudged ? "not graded" : voided || verdict.reward === null ? "—" : verdict.reward.toFixed(2)}
+            {countedZero ? "0.00" : notJudged ? "not graded" : voided || verdict.reward === null ? "—" : integrity ? integrityLabel(verdict.reward) : verdict.reward.toFixed(2)}
           </div>
           <div className="mt-2.5 h-[3px] w-[150px] overflow-hidden rounded-[3px] bg-elev2">
             <i
@@ -119,6 +121,8 @@ export default function VerifierPanel({ config, data, actions }: Props) {
             <>The agent worked but wrote no final answer, so it scores 0.</>
           ) : notJudged ? (
             <>No agent output was available to judge.</>
+          ) : integrity ? (
+            <>Execution integrity, not a quality score. People rank this output under Human preference.</>
           ) : verdict.hasDetails ? (
             <>
               {verdict.passedCount} of {verdict.criteriaCount} criteria
@@ -238,6 +242,11 @@ export default function VerifierPanel({ config, data, actions }: Props) {
       ) : null}
     </div>
   );
+}
+
+/** An integrity check passes at 1; a mean short of it keeps its number. */
+function integrityLabel(reward: number): string {
+  return reward >= 1 ? "passed" : reward <= 0 ? "failed" : reward.toFixed(2);
 }
 
 /* ── one gate rung ────────────────────────────────────────────────────── */

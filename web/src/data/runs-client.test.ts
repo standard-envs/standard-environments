@@ -144,6 +144,7 @@ describe("fetchRuns", () => {
       cancelRequestedAt: null,
       reward: 1,
       solved: true,
+      humanPreference: null,
       costUsd: 0.36,
       retainedMetrics: null,
       inputTokens: null, cachedTokens: null, outputTokens: null,
@@ -167,6 +168,15 @@ describe("fetchRuns", () => {
       evaluationConfigurations: [],
       evaluationConfigurationUnresolvedCount: 0,
     });
+  });
+
+  it("maps an execution-integrity run's saved preference counts", async () => {
+    // RunRead.human_preference, as services/human_review_results.py `run_preferences` writes it.
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(page([runWire({
+      human_preference: { machine_result_role: "execution_integrity", preferred_count: 1, decided_count: 1 },
+    })])));
+    const result = await fetchRuns();
+    expect(result?.items[0]?.humanPreference).toEqual({ role: "execution_integrity", preferred: 1, decided: 1 });
   });
 
   it("maps each populated trial score including zero and unknown", async () => {

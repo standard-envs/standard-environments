@@ -64,6 +64,7 @@ from ge_api.db.tables import (
 )
 from ge_api.schemas import (
     EvaluationConfigurationRead,
+    HumanPreferenceRead,
     JobEnvSelectors,
     RunContinuationRead,
     RunRead,
@@ -80,6 +81,7 @@ from ge_api.services.evaluation_config import (
     public_evaluation_configuration_digest,
     public_reasoning_effort,
 )
+from ge_api.services.human_review_results import run_preferences
 from ge_api.services.retained_metrics import (
     combine_trial_summaries,
     retained_metrics_read,
@@ -205,6 +207,7 @@ class RunRow:
     retained_metrics: dict[str, Any] | None = None
     can_retry_agent: bool = False
     solved: bool | None = None
+    human_preference: HumanPreferenceRead | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -520,6 +523,7 @@ def run_read(row: RunRow, principal: Principal | None) -> RunRead:
         n_cancelled_trials=row.stats.n_cancelled_trials if row.stats else None,
         best_reward=row.best_reward,
         solved=row.solved,
+        human_preference=row.human_preference,
         trial_ids=list(row.trial_ids),
         trial_rewards=row.trial_rewards or {},
         trial_summaries_deferred=bool(row.trial_ids),
@@ -1059,6 +1063,7 @@ async def _hydrate_run_rows(
     rewards = await trial_reward_summaries(session, readable_trial_ids)
     replacements = await _replacements_by_job(session, job_ids)
     frozen_models = await _frozen_models_by_job(session, job_ids)
+    preferences = await run_preferences(session, job_ids)
     return [
         RunRow(
             job=row.job,
@@ -1068,6 +1073,7 @@ async def _hydrate_run_rows(
             best_reward=row.best_reward,
             can_retry_agent=row.can_retry_agent,
             solved=row.solved,
+            human_preference=preferences.get(row.job.job_id),
             trial_ids=trials.get(row.job.job_id, ()),
             trial_rewards={
                 trial_id: rewards.get(trial_id, (None, None))[1]

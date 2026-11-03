@@ -266,6 +266,8 @@ export interface VerifierArtifacts {
   } | null;
   /** Set when these results come from a succeeded regrade of the trial asked for. */
   readonly regrade?: { readonly jobId: string | null } | null;
+  /** `execution_integrity`: the grader only checks the run worked; people rank the outputs. */
+  readonly machineResultRole?: "task_score" | "execution_integrity" | null;
 }
 
 /**

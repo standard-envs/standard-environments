@@ -1,3 +1,4 @@
+import { humanPreferenceWireSchema } from "@/lib/human-preference";
 import { retainedMetricsSchema } from "@/lib/retained-metrics";
 /**
  * The API seam.
@@ -249,6 +250,8 @@ export const trialWireSchema = z.object({
   reward_dimension: z.string().nullable().optional().default(null),
   // Whether the task's pass measure marks the trial solved (TrialRead.solved).
   solved: z.boolean().nullable().optional().default(null),
+  // The launch's declared result role and saved preference counts (TrialRead.human_preference).
+  human_preference: humanPreferenceWireSchema.nullable().optional().default(null),
   // The LIST endpoint (`GET /trials?task_id=`) omits rewards entirely; only
   // the detail serves them. Defaulting keeps one schema honest for both.
   rewards: z
