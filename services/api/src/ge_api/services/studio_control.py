@@ -199,7 +199,9 @@ async def _follow_loads(
                     try:
                         live = await fetch_load_progress(*job.follow)
                     except Exception:
+                        # A failed read is not an empty snapshot; keep what is stored.
                         logger.debug("load progress unavailable for %s", endpoint_id)
+                        continue
                 # An adopted load has no task to end it; Studio going idle ends it.
                 ended = job.task is None and live is not None and live.phase is None
                 stored = None if ended else _stored_progress(job, live)

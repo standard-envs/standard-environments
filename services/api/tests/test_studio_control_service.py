@@ -281,3 +281,46 @@ async def test_a_failed_progress_write_does_not_end_the_follower(monkeypatch) ->
     )
     assert len(writes) == 2
     assert job.stored == studio_control._stored_progress(job, progress)
+
+
+async def test_a_failed_progress_read_keeps_the_stored_progress(monkeypatch) -> None:
+    """A failed read keeps the stored progress; only a real snapshot replaces it."""
+    import asyncio
+    from datetime import UTC, datetime
+    from uuid import uuid4
+
+    from ge_api.services import studio_control
+    from ge_core.adapters.studio_control import StudioLoadProgress
+
+    monkeypatch.setattr(studio_control, "_FOLLOW_SECONDS", 0)
+    before = StudioLoadProgress("loading_weights", 50, 100, 0.5)
+    after = StudioLoadProgress("loading_weights", 80, 100, 0.8)
+    reads: list[Exception | StudioLoadProgress] = [ConnectionError("gone"), after]
+
+    async def fetch(*_: object) -> StudioLoadProgress:
+        """Fail the first read, then answer with newer progress."""
+        value = reads.pop(0)
+        if isinstance(value, Exception):
+            raise value
+        return value
+
+    monkeypatch.setattr(studio_control, "fetch_load_progress", fetch)
+    job = studio_control.StudioLoadJob(
+        load_request_id="r",
+        gateway_alias="a",
+        started_at=datetime.now(UTC),
+        follow=(object(), object()),  # type: ignore[arg-type]
+        stored=before,
+    )
+    stored: list[StudioLoadProgress | None] = []
+
+    async def store(_: object, __: object, held: object, progress: object) -> None:
+        """Record each write, then let the load finish."""
+        stored.append(progress)  # type: ignore[arg-type]
+        held.state = "loaded"  # type: ignore[attr-defined]
+
+    monkeypatch.setattr(studio_control, "_store_progress", store)
+    await asyncio.wait_for(
+        studio_control._follow_loads({uuid4(): job}, None), timeout=2
+    )  # type: ignore[arg-type]
+    assert stored == [after]

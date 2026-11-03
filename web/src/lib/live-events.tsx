@@ -250,11 +250,27 @@ export function readUntil<T>(live: LiveEvents | null, options: ReadUntilOptions<
       settle();
     };
     const aborted = () => finish(() => reject(signal?.reason));
+    // One read at a time: a change that lands mid-read asks for one more read after it.
+    let reading = false;
+    let again = false;
     const attempt = () => {
       if (settled) return;
+      if (reading) {
+        again = true;
+        return;
+      }
+      reading = true;
+      again = false;
       read().then(
-        (value) => { if (cancelled() || done(value)) finish(() => resolve(value)); },
-        (error: unknown) => finish(() => reject(error)),
+        (value) => {
+          reading = false;
+          if (cancelled() || done(value)) finish(() => resolve(value));
+          else if (again) attempt();
+        },
+        (error: unknown) => {
+          reading = false;
+          finish(() => reject(error));
+        },
       );
     };
     signal?.addEventListener("abort", aborted, { once: true });

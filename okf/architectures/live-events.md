@@ -127,7 +127,7 @@ stores it when it changed, one `model_endpoints` column per Studio field
 event, the load form re-reads the progress route on it, and the route serves the stored row
 instead of asking Studio. The load task clears the columns with its lease. Load state and
 errors still live in the process-local job registry, as before. A failed write is retried on
-the next tick.
+the next tick, and a failed Studio read keeps the stored progress rather than storing zeros.
 
 A load whose job died with its process (a deploy or crash mid-load) is adopted by the next
 progress read that finds Studio loading with no job for that endpoint: the read stores the

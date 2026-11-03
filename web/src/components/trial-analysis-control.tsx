@@ -74,9 +74,11 @@ export function TrialAnalysisControl({
     queryFn: () => fetchTrialAnalysisAttempt(trialId, selectedId!),
     enabled: Boolean(selectedId),
   });
-  // A running analysis's row writes notify its trial's subject, which re-reads every
-  // query under `key`: the latest, the picked attempt and the history.
-  useLiveSubjects([(active(latest.data) || active(selected.data)) && liveSubject.trial(trialId)], key);
+  // A running analysis's row writes notify its trial, and its status is its job's: both
+  // re-read every query under `key` (the latest, the picked attempt and the history).
+  const watching = [latest.data, selected.data].filter(active);
+  useLiveSubjects([watching.length > 0 && liveSubject.trial(trialId),
+    ...watching.map((analysis) => liveSubject.job(analysis?.jobId))], key);
   const value = selectedId ? selected.data : latest.data;
   const history = useQuery({
     queryKey: [...key, "history", offset],

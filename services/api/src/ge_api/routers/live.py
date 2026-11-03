@@ -26,6 +26,8 @@ async def stream(
     s: Annotated[list[str] | None, Query()] = None,
 ) -> StreamingResponse:
     """Send each batch of changed subjects, and `resync` after notices may be lost."""
+    # Review note: no per-user stream cap. A tab opens one stream and closes it while
+    # hidden, and no socket or task exhaustion has been measured; a cap needs that reason.
     factory = getattr(request.app.state, "sessionmaker", None) or get_sessionmaker()
     # Review note: access is checked once, at subscribe, by the approved plan's rule; a
     # frame carries only a subject name the viewer already held, and every re-read

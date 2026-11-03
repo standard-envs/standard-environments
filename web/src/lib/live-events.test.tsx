@@ -219,6 +219,30 @@ describe("readUntil", () => {
     }
   });
 
+  it("holds a change that lands mid-read and reads once more after, never two at a time", async () => {
+    vi.useFakeTimers();
+    try {
+      const live = new LiveEvents(new QueryClient(), "/live");
+      const pending: ((value: string) => void)[] = [];
+      const read = vi.fn(() => new Promise<string>((resolve) => pending.push(resolve)));
+      const result = readUntil(live, { subjects: ["endpoints:me"], read, done: (value) => value === "loaded",
+        deadlineMs: null, timeout: () => new Error("late"), cancelled: () => false, since: Date.now() });
+      await vi.advanceTimersByTimeAsync(0);
+      FakeSource.instances[0].changed(["endpoints:me"]);
+      FakeSource.instances[0].changed(["endpoints:me"]);
+      FakeSource.instances[0].changed(["endpoints:me"]);
+      expect(read).toHaveBeenCalledTimes(1);
+      pending[0]("loading");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(read).toHaveBeenCalledTimes(2);
+      pending[1]("loaded");
+      await expect(result).resolves.toBe("loaded");
+      expect(read).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("rejects at the deadline without reading", async () => {
     vi.useFakeTimers();
     try {
