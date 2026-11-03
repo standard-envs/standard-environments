@@ -85,6 +85,48 @@ def _newer_version(task: Task) -> Task:
     )
 
 
+async def _hide_from_readers(session, task: Task, job_id: UUID) -> None:
+    """Make `task` one a share reader cannot see: private, from an unapproved
+    skill2env generation, as `task_access.shared_task` hides it."""
+    from ge_api.db.tables.skill2env import (
+        Skill2EnvGeneration,
+        Skill2EnvSource,
+        Skill2EnvTaskOrigin,
+    )
+    from ge_core.models.task import TaskVisibility
+
+    task.visibility = TaskVisibility.PRIVATE
+    source = Skill2EnvSource(owner_id=USER, manifest_digest=task.digest, snapshot={})
+    session.add(source)
+    await session.flush()
+    generation = Skill2EnvGeneration(
+        job_id=job_id,
+        source_id=source.source_id,
+        owner_id=USER,
+        idempotency_key=str(uuid4()),
+        options={},
+    )
+    session.add(generation)
+    await session.flush()
+    session.add(
+        Skill2EnvTaskOrigin(
+            task_id=task.task_id,
+            digest=task.digest,
+            generation_id=generation.generation_id,
+        )
+    )
+
+
+def _view_share(benchmark) -> CustomBenchmarkShare:
+    """A view-only share of `benchmark` with the reviewer."""
+    return CustomBenchmarkShare(
+        benchmark_id=benchmark.benchmark_id,
+        user_id="dev-reviewer",
+        can_edit=False,
+        granted_by=USER,
+    )
+
+
 def _standard_url(benchmark, **params) -> tuple[str, dict]:
     """The private Standard completion route and its row identity."""
     return (
@@ -848,13 +890,7 @@ async def test_a_member_the_reader_cannot_see_never_fills_their_round(
 ) -> None:
     """Review 1444: a share reader cannot see an unapproved skill2env member, so the
     round's lookup never returns it, while its author's lookup does."""
-    from ge_api.db.tables.skill2env import (
-        Skill2EnvGeneration,
-        Skill2EnvSource,
-        Skill2EnvTaskOrigin,
-    )
     from ge_api.services.round_completion import TaskSource, _current_tasks
-    from ge_core.models.task import TaskVisibility
     from ge_core.ports.identity import Principal, Role
 
     benchmark, tasks, children, _ = await _private_source(
@@ -863,41 +899,15 @@ async def test_a_member_the_reader_cannot_see_never_fills_their_round(
     newer = _newer_version(tasks[1])
     session.add(newer)
     await session.flush()
-    # A new version inherits its family's visibility at insert; narrow it after.
-    newer.visibility = TaskVisibility.PRIVATE
-    session.add(
-        CustomBenchmarkShare(
-            benchmark_id=benchmark.benchmark_id,
-            user_id="dev-reviewer",
-            can_edit=False,
-            granted_by=USER,
-        )
-    )
-    source = Skill2EnvSource(owner_id=USER, manifest_digest=newer.digest, snapshot={})
-    session.add(source)
-    await session.flush()
+    # A new version inherits its family's visibility at insert, so narrow it after.
+    await _hide_from_readers(session, newer, children[0].job_id)
+    session.add(_view_share(benchmark))
     session.add(
         CustomBenchmarkTask(
             benchmark_id=benchmark.benchmark_id,
             ordinal=len(tasks),
             task_id=newer.task_id,
             task_digest=newer.digest,
-        )
-    )
-    generation = Skill2EnvGeneration(
-        job_id=children[0].job_id,
-        source_id=source.source_id,
-        owner_id=USER,
-        idempotency_key=str(uuid4()),
-        options={},
-    )
-    session.add(generation)
-    await session.flush()
-    session.add(
-        Skill2EnvTaskOrigin(
-            task_id=newer.task_id,
-            digest=newer.digest,
-            generation_id=generation.generation_id,
         )
     )
     await session.commit()

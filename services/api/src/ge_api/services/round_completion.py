@@ -297,6 +297,9 @@ async def complete_gap(
                 "a campaign holds these tasks; it fills the round when it ends"
             )
     if judge is not None and judge.credential_id is not None:
+        # Review 1444: only ownership is checked here; the picker (`JudgeControls`)
+        # offers only usable credentials of the judge's provider, and `POST /run-groups`
+        # refuses a mismatched pair with its reason, so a crafted pair launches nothing.
         await _caller_credential(session, principal, judge.credential_id)
     regrades, regrading = await _regradable(
         session, principal, gap.digests, remaining, storage, gap.source
@@ -744,6 +747,9 @@ async def _row_gap(
     current, names = await _current_tasks(
         session, source, page.task_keys, principal=principal, task_range=task_range
     )
+    # Review 1444: a key here is one the caller's own page listed, and each page drops a
+    # member hidden from them (a hidden missing member reads as a complete round), so
+    # these names were already theirs to see; the member lookup below filters anyway.
     if absent := [names.get(key, key) for key in missing_keys if key not in current]:
         raise RoundCompletionRefused(
             f"{', '.join(absent)} is no longer in this benchmark, so the round"
