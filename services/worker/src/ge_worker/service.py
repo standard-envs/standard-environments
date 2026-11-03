@@ -2031,6 +2031,10 @@ class JobService:
                 return job
             await self._require_launch_owner(session, job, run_id, lock=False)
             runner = await self._prepared_launch_runner(job, session)
+            # Runner preparation awaits an image inspection, so read stop intent again
+            # after it: nothing awaits between this read and the submit.
+            if await self._stopped_before_launch(session, job):
+                return job
             handle = await self._with_observer(job, runner, runner.submit, spec)
         except store.StaleRun:
             raise

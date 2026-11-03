@@ -426,6 +426,39 @@ async def test_a_pause_during_launch_preparation_stops_the_submit(
     assert runner.submissions == []
 
 
+async def test_a_pause_during_runner_preparation_stops_the_submit(
+    session, users, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """The last stop read follows runner preparation, the last await before submit,
+    so a pause landing during its image inspection still hands the claim back."""
+    group_id, (job,) = await _seed_capped_group(
+        session, submitted_by=users["contributor"], max_concurrency=None, count=1
+    )
+    job.status = RunStatus.RUNNING
+    job.attempts = 1
+    await session.flush()
+    runner = FakeRunner()
+    service = make_service(
+        session, runner, data_dir=tmp_path / "data", storage=bundle_storage
+    )
+    service._services = replace(service._services, runners={"gcpbatch": runner})  # noqa: SLF001
+    prepare = service._prepared_launch_runner  # noqa: SLF001
+
+    async def pause_while_inspecting(launched_job, session_arg):
+        # Flushed, as the API's committed pause is already in the table.
+        (await session_arg.get(RunGroup, group_id)).paused_at = datetime.now(UTC)
+        await session_arg.flush()
+        return await prepare(launched_job, session_arg)
+
+    monkeypatch.setattr(service, "_prepared_launch_runner", pause_while_inspecting)
+
+    await service.claim_and_launch(session, claimed_job=job)
+
+    assert job.status is RunStatus.PENDING
+    assert job.attempts == 0
+    assert runner.submissions == []
+
+
 async def test_one_persons_campaign_pieces_share_one_cap(session, users) -> None:
     """Two pieces of one person's range admit one job between them on a cap of one."""
     first, _jobs = await _seed_capped_group(
