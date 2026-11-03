@@ -14,6 +14,9 @@ def bind_shared(host: str, port: int) -> socket.socket:
     """Bind *host*:*port* with SO_REUSEPORT, so a new copy can share it."""
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    # Review (PR 1427): sibling containers share uid 65532 and could join this port,
+    # but code there already holds this env file, Cloud SQL login and metadata token
+    # (compose.yaml), and no task code runs on this host (CLAUDE.md Production rule 2).
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
     sock.bind((host, port))
     return sock
