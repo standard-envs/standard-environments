@@ -1,0 +1,21 @@
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/fix-main-red-tooling-tests"
+  at: "2026-11-03T02:00:52Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because it moved; its claims were not checked against code, its measurements were not re-run and the .review logs it cites were not opened. Read in full only to write the frontmatter (title equals the H1, sources name zero-display-sync.md and PR 1123)."
+  details: "Moved from docs/evidence/ (tracked there by #1123, which the docs guard refuses) into okf/research/ with research frontmatter; the body is unchanged."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/fix-main-red-tooling-tests"
+  at: "2026-11-03T02:00:53Z"
+  kind: reread
+  status: pass
+  method: "Re-read only the paragraph holding the experiment link and checked the new relative path resolves; the rest of the note was not re-read."
+  details: "The 2026-10-20 comparison experiment link now points at okf/research/zero-comparison-2026-10-20.md."
+- note: "okf/README.md"
+  by: "claude/fix-main-red-tooling-tests"
+  at: "2026-11-03T02:00:54Z"
+  kind: reread
+  status: pass
+  method: "Checked the one added research-list line against the note's title and path; the rest of the index was not re-read."
+  details: "The research list links the moved comparison experiment note."
