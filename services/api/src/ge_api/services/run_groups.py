@@ -1702,6 +1702,9 @@ async def pause_run_group(
     group = await session.scalar(
         sa.select(RunGroup).where(RunGroup.group_id == group_id).with_for_update()
     )
+    # Review finding shown invalid: `can_read_run_group` is the owner-or-admin control
+    # rule cancel uses, not the share-aware read (`can_see_run_group`); a reader who
+    # does not own the group gets 404 (`test_pause_holds_a_group_until_its_owner...`).
     if not can_read_run_group(group, principal):
         raise RunGroupNotFound(f"no run group {group_id}")
     if group.cancel_requested_at is not None:
