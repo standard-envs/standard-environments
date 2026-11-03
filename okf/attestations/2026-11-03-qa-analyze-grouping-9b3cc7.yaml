@@ -100,3 +100,42 @@
   status: pass
   method: "Re-read the evidence_choices Model groups paragraph of task-qa.md against _model_group_choice in services/api/src/ge_api/services/task_qa_choices.py and opensOnModels in web/src/components/task-qa/group-picker.tsx (useGroupingChoice); the rest of the note was covered by this PR's earlier stamps."
   details: "The picker opens on Model groups when the page's grouping is Model groups (remembered choice, else the setup's opening view), and a benchmark with no saved model group skips the model-group read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/qa-analyze-grouping"
+  at: "2026-11-03T20:04:32Z"
+  kind: reread
+  status: pass
+  method: "Re-read the used-handoff sentence of task-qa.md, the Task QA resolution paragraph of ge-analyze-implementation.md and the Model groups lineup paragraph of analyze-board.md against task-qa-analyze.ts (usedRows, forgetQaAnalyzeSelection, useQaAnalyzeSelection's field, requested and error), benchmark-analyze.tsx (modelPage, asked, modelRowId) and task_qa_analyze.py (ResolvedRows, _model_rows). The rest of each note was not re-read."
+  details: "A used handoff records its URL field, so the other grouping's rows read as no request; the Model groups mismatch error names model groups; Task QA checks group, partition and rows under Standard and only model_lineup under Model groups; a dataset model board reads its groups' rows and opens with the first one ticked, as a benchmark's does."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/qa-analyze-grouping"
+  at: "2026-11-03T20:04:32Z"
+  kind: reread
+  status: pass
+  method: "Re-read the used-handoff sentence of task-qa.md, the Task QA resolution paragraph of ge-analyze-implementation.md and the Model groups lineup paragraph of analyze-board.md against task-qa-analyze.ts (usedRows, forgetQaAnalyzeSelection, useQaAnalyzeSelection's field, requested and error), benchmark-analyze.tsx (modelPage, asked, modelRowId) and task_qa_analyze.py (ResolvedRows, _model_rows). The rest of each note was not re-read."
+  details: "A used handoff records its URL field, so the other grouping's rows read as no request; the Model groups mismatch error names model groups; Task QA checks group, partition and rows under Standard and only model_lineup under Model groups; a dataset model board reads its groups' rows and opens with the first one ticked, as a benchmark's does."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/qa-analyze-grouping"
+  at: "2026-11-03T20:04:32Z"
+  kind: reread
+  status: pass
+  method: "Re-read the used-handoff sentence of task-qa.md, the Task QA resolution paragraph of ge-analyze-implementation.md and the Model groups lineup paragraph of analyze-board.md against task-qa-analyze.ts (usedRows, forgetQaAnalyzeSelection, useQaAnalyzeSelection's field, requested and error), benchmark-analyze.tsx (modelPage, asked, modelRowId) and task_qa_analyze.py (ResolvedRows, _model_rows). The rest of each note was not re-read."
+  details: "A used handoff records its URL field, so the other grouping's rows read as no request; the Model groups mismatch error names model groups; Task QA checks group, partition and rows under Standard and only model_lineup under Model groups; a dataset model board reads its groups' rows and opens with the first one ticked, as a benchmark's does."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/qa-analyze-grouping"
+  at: "2026-11-03T20:05:11Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because analyze-board.md and task-qa.md changed. Searched each for 'used handoff', 'model_lineup', 'first saved group', 'Open Analyze to resolve', 'analyze_selection' and 'baseline_id': no matches. The notes were not re-read."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/qa-analyze-grouping"
+  at: "2026-11-03T20:05:11Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because analyze-board.md and task-qa.md changed. Searched each for 'used handoff', 'model_lineup', 'first saved group', 'Open Analyze to resolve', 'analyze_selection' and 'baseline_id': no matches. The notes were not re-read."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "claude/qa-analyze-grouping"
+  at: "2026-11-03T20:05:11Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because analyze-board.md and task-qa.md changed. Searched each for 'used handoff', 'model_lineup', 'first saved group', 'Open Analyze to resolve', 'analyze_selection' and 'baseline_id': no matches. The notes were not re-read."

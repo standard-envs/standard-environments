@@ -432,8 +432,9 @@ Analyze evidence before locking the session, then reread its revision under lock
 and reject intervening edits or turns before saving. Pending off-page selections block
 handoff until every selected row is resolved; clearing the active group resolves its
 canonical default before preview or creation. Public dataset Analyze has no handoff.
-A used handoff leaves its rows in the URL (`compare`, or `model_lineup` under Models) for Analyze, so the browser records them and
-New starts a plain conversation until Analyze publishes a selection again.
+A used handoff leaves its rows in the URL (`compare`, or `model_lineup` under Models) for Analyze, so the browser records them
+with that field. The other grouping's rows the URL keeps are no request either, and New starts a plain conversation until
+Analyze publishes a selection again. A changed Model groups lineup asks the user to resolve the selected model groups.
 
 Private benchmark evidence starts with a saved leaderboard group or all benchmark
 runs. Model, harness, harness version and individual-run controls narrow that

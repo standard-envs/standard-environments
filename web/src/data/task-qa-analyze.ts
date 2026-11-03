@@ -132,7 +132,7 @@ export function useQaAnalyzeSelection(userId: string, benchmarkId?: string, enab
     data: unavailable || resolvingDefault || resolutionError ? undefined : query.data,
     isPending: !resolutionError && (resolvingDefault || (!unavailable && query.isPending)),
     refetch: !models && !navigation.groupId && catalog.error ? catalog.refetch : !models && !navigation.partitionId && defaultPartition.error ? defaultPartition.refetch : query.refetch,
-    error: resolutionError || (unavailable ? new Error("Open Analyze to resolve the selected rows for the active leaderboard group.") : query.error) };
+    error: resolutionError || (unavailable ? new Error(models ? "Open Analyze to resolve the selected model groups." : "Open Analyze to resolve the selected rows for the active leaderboard group.") : query.error) };
 }
 
 export type QaAnalyzeHandoff = ReturnType<typeof useQaAnalyzeSelection>;

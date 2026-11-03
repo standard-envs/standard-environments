@@ -931,7 +931,7 @@ it("blocks a Model groups handoff once the Analyze lineup names other groups", a
   vi.mocked(qa.qaRequest).mockImplementation(async (path, ...args) => path.startsWith("/sessions?") ? { items: [], next_offset: null } : previous(path, ...args));
   mount("benchmark");
   await userEvent.setup().click(screen.getByRole("button", { name: "Task QA" }));
-  await screen.findByText("Open Analyze to resolve the selected rows for the active leaderboard group.");
+  await screen.findByText("Open Analyze to resolve the selected model groups.");
   expect(screen.getByRole("button", { name: "Start conversation" })).toBeDisabled();
   expect(vi.mocked(qa.qaRequest).mock.calls.some(([path]) => path.endsWith("/analyze-context"))).toBe(false);
 });

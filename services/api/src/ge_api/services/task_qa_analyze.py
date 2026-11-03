@@ -3,7 +3,7 @@
 import dataclasses
 import hashlib
 import json
-from collections.abc import Callable
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import CustomBenchmark
 from ge_api.leaderboard_budget import MAX_READ_ROWS, LeaderboardCapacityExceeded
+from ge_api.schemas import BenchmarkLeaderboardRow
 from ge_api.services.custom_benchmark_leaderboard import (
     BenchmarkRevisionNotFound,
     read_leaderboard,
@@ -36,9 +37,9 @@ class ResolvedRows:
     revision: str
     partition_id: str | None
     group_name: str
-    rows: dict[str, Any]
-    #: Fields a frozen row adds beyond the shared ones, by the grouping that read it.
-    extras: Callable[[Any], dict[str, Any]] = dataclasses.field(default=lambda _row: {})
+    rows: Mapping[str, BenchmarkLeaderboardRow]
+    #: Fields a frozen row adds beyond the shared ones, by row id.
+    extras: Mapping[str, dict[str, Any]] = dataclasses.field(default_factory=dict)
 
 
 async def _standard_rows(
@@ -82,12 +83,15 @@ async def _model_rows(
         db, ModelGroupOwner(benchmark.benchmark_id, principal, benchmark)
     )
     page = await model_group_page(db, context, limit=MAX_READ_ROWS, include_usage=False)
+    rows = {
+        f"group:{row.model_group_id}": row for row in [*page.incomplete, *page.items]
+    }
     return ResolvedRows(
         page.revision,
         None,
         "Model groups",
-        {f"group:{row.model_group_id}": row for row in [*page.incomplete, *page.items]},
-        lambda row: {"model_group": row.model_group_name},
+        rows,
+        {key: {"model_group": row.model_group_name} for key, row in rows.items()},
     )
 
 
@@ -163,7 +167,7 @@ async def analyze_context(
                 ),
                 "run_ids": sorted({str(item.group_id) for item in evidence}),
                 "trial_ids": sorted({str(item.trial_id) for item in evidence}),
-                **resolved.extras(row),
+                **resolved.extras.get(candidate_id, {}),
             }
         )
     digest = hashlib.sha256(
