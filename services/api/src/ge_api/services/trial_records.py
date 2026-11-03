@@ -446,14 +446,14 @@ async def _record_at(
 
 async def record_paths(
     session: AsyncSession, principal: Principal, trial_id: UUID
-) -> set[str]:
-    """The run paths the trial's current record holds as rows; none without one."""
+) -> set[str] | None:
+    """The run paths the trial's current record holds as rows, or None without one."""
     loaded = await authorized_trial(session, principal, trial_id)
     if loaded is None:
-        return set()
+        return None
     record_id = await _record_at(session, trial_id, source_revision(*loaded))
     if record_id is None:
-        return set()
+        return None
     rows = await session.scalars(
         sa.select(TrialRecordFile.path).where(TrialRecordFile.record_id == record_id)
     )

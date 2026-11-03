@@ -61,7 +61,7 @@ from ge_api.services.trial_artifacts import (
     stored_run_file,
 )
 from ge_api.services.trial_projection import load_trial_detail
-from ge_api.services.trial_records import record_paths, recorded
+from ge_api.services.trial_records import ATIF, record_paths, recorded
 from ge_api.settings import ApiSettings
 from ge_core.adapters.factory import Services, build_object_storage
 from ge_core.layer_manifest import LayerEntry, encode_layer_manifest
@@ -341,11 +341,14 @@ async def _stage_trial(
     try:
         whole = jsonable_encoder(await asyncio.to_thread(_whole_listing, resolved))
         name, agent = resolved.trial_dir.name, resolved.agent_name
-        kinds = recorded((row["path"] for row in whole["files"]), name, agent)
+        listed = [row["path"] for row in whole["files"]]
         # What the current record holds stages too: a CLI log beside an unparsed ATIF.
+        # With no current record, nothing yet says which ATIF parses: keep each CLI log.
         held = await record_paths(recorder.session, recorder.principal, trial_id)
+        unsure = [path for path in listed if path.endswith(f"/{ATIF}")]
+        kinds = recorded(listed, name, agent, () if held is not None else unsure)
         evidence = [
-            r for r in whole["files"] if r["path"] in kinds or r["path"] in held
+            r for r in whole["files"] if r["path"] in kinds or r["path"] in (held or ())
         ]
         listing = {**whole, "files": evidence}
         listing["omitted_unrecorded"] = len(whole["files"]) - len(evidence)

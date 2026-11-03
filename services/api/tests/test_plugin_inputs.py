@@ -146,9 +146,10 @@ async def test_recorded_bodies_are_the_routes_own_and_files_are_served_scrubbed(
             assert served.status_code == 200, route
             if route.endswith("/files"):
                 rows = served.json()["files"]
-                kinds = recorded_kinds(
-                    (r["path"] for r in rows), trial.trial_name, AGENT
-                )
+                # No copy has run here, so no record says which ATIF parses.
+                paths = [r["path"] for r in rows]
+                atifs = [p for p in paths if p.endswith("/agent/trajectory.json")]
+                kinds = recorded_kinds(paths, trial.trial_name, AGENT, atifs)
                 assert body["files"] == [r for r in rows if r["path"] in kinds]
                 assert body["omitted_unrecorded"] == len(rows) - len(body["files"])
             elif route.startswith("/tasks/"):
@@ -1073,11 +1074,11 @@ def _row(path: str) -> dict[str, Any]:
 
 
 def _holding(paths=frozenset()):  # noqa: ANN001, ANN202
-    """`record_paths` for a trial whose current record holds *paths*."""
+    """`record_paths` for a trial whose current record holds *paths*, or has none."""
 
     async def record_paths(*_args):  # noqa: ANN002, ANN202
-        """The paths the trial's current record holds."""
-        return set(paths)
+        """The paths the trial's current record holds, or None without one."""
+        return None if paths is None else set(paths)
 
     return record_paths
 
@@ -1214,6 +1215,18 @@ async def test_a_file_the_current_record_holds_stages_beside_an_atif(
     paths = {f"{step}/trajectory.json", log, f"{step}/grok-build-cli.log"}
 
     staged, _ = await _staged(monkeypatch, "grok-build", paths, {log})
+
+    assert staged == {f"{step}/trajectory.json", log}
+
+
+async def test_a_trial_with_no_current_record_stages_each_cli_log(monkeypatch) -> None:
+    """Before a copy (a job just finished, or the version-2 re-copy not yet there) no
+    record says which ATIF parses, so grok trial 5a92b9d1's log stages regardless."""
+    step = f"{TRIAL}/steps/validator/agent"
+    log = f"{step}/grok-build.txt"
+    paths = {f"{step}/trajectory.json", log, f"{step}/grok-build-cli.log"}
+
+    staged, _ = await _staged(monkeypatch, "grok-build", paths, None)
 
     assert staged == {f"{step}/trajectory.json", log}
 

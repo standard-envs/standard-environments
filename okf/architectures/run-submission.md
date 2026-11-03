@@ -2615,7 +2615,9 @@ The import records that store's scope beside its private snapshot digest; the co
   copy. Since 2026-11-02 a plugin run gets only the files the record writer names, on every
   lane (`trial_records.recorded`): trajectories, logs, grading output, and a failed run's CLI
   log, plus anything the trial's current record holds (`trial_records.record_paths`); a binary
-  one among them stages with no row. The workspace under `artifacts/`, state records, configs, a CLI's data
+  one among them stages with no row. A trial with no current record yet (a job just finished,
+  or the version-2 re-copy has not reached it) stages every CLI log, as no copy has said which
+  ATIF parses. The workspace under `artifacts/`, state records, configs, a CLI's data
   folder and a native log beside an ATIF stay in storage. The recorded listing counts them under
   `omitted_unrecorded`, and a regrade still reads every file. Its named objects sit beside each other under `plugin-runs/<analysis_id>/`: the
   result document `result.json` (`plugin_exec.result_name`) and the run's traces under

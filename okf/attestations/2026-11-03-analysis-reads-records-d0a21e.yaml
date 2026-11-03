@@ -117,3 +117,38 @@
   status: pass
   method: "Re-read run-submission.md's Trial records paragraph and plugin-inputs sentences, task-qa.md's run-folder staging paragraph and ge-analyze-implementation.md's Trial records addition against trial_records.recorded (unreadable), save_trial_records' second copy pass, trial_records.record_paths and plugin_inputs._stage_trial. Grok trial 5a92b9d1's validator-step paths come from a read-only listing on 2026-11-02. The rest of each note was not re-read."
   details: "A folder whose ATIF no copy parses records its CLI log; staging adds what the trial's current record holds."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/analysis-reads-records"
+  at: "2026-11-03T03:17:53Z"
+  kind: reread
+  status: pass
+  method: "Re-read run-submission.md's plugin-inputs sentences and task-qa.md's run-folder staging paragraph against plugin_inputs._stage_trial, trial_records.record_paths (None without a current record) and recorded's unreadable argument. The rest of each note was not re-read."
+  details: "With no current record, staging keeps every CLI log beside an ATIF."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/analysis-reads-records"
+  at: "2026-11-03T03:17:53Z"
+  kind: reread
+  status: pass
+  method: "Re-read run-submission.md's plugin-inputs sentences and task-qa.md's run-folder staging paragraph against plugin_inputs._stage_trial, trial_records.record_paths (None without a current record) and recorded's unreadable argument. The rest of each note was not re-read."
+  details: "With no current record, staging keeps every CLI log beside an ATIF."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/analysis-reads-records"
+  at: "2026-11-03T03:18:29Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because task-qa.md or ge-analyze-implementation.md changed. Searched each for record_paths, unreadable, current record, CLI log, staged run, plugin_inputs and omitted_unrecorded: no match. The bodies were not re-read."
+  details: "Staging keeps each CLI log when a trial has no current record; none of these notes describes staging."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "claude/analysis-reads-records"
+  at: "2026-11-03T03:18:29Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because task-qa.md or ge-analyze-implementation.md changed. Searched each for record_paths, unreadable, current record, CLI log, staged run, plugin_inputs and omitted_unrecorded: no match. The bodies were not re-read."
+  details: "Staging keeps each CLI log when a trial has no current record; none of these notes describes staging."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/analysis-reads-records"
+  at: "2026-11-03T03:18:29Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because task-qa.md or ge-analyze-implementation.md changed. Searched each for record_paths, unreadable, current record, CLI log, staged run, plugin_inputs and omitted_unrecorded: no match. The bodies were not re-read."
+  details: "Staging keeps each CLI log when a trial has no current record; none of these notes describes staging."
