@@ -504,6 +504,55 @@ async def test_a_pause_during_runner_preparation_stops_the_submit(
     assert runner.submissions == []
 
 
+async def test_a_cancel_during_the_last_pause_lookup_stops_the_submit(
+    session, users, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """The cancel read follows the pause lookup, so a cancel committed while the
+    last lookup before submit runs still seals the job unlaunched."""
+    from ge_worker import store as worker_store
+
+    _group_id, (job,) = await _seed_capped_group(
+        session, submitted_by=users["contributor"], max_concurrency=None, count=1
+    )
+    job.status = RunStatus.RUNNING
+    job.attempts = 1
+    await session.flush()
+    runner = FakeRunner()
+    service = make_service(
+        session, runner, data_dir=tmp_path / "data", storage=bundle_storage
+    )
+    service._services = replace(service._services, runners={"gcpbatch": runner})  # noqa: SLF001
+    prepare = service._prepared_launch_runner  # noqa: SLF001
+    lookup = worker_store.held_by_a_paused_group
+    prepared = False
+
+    async def mark_prepared(launched_job, session_arg):
+        """Prepare as usual, then note that only the final stop read remains."""
+        nonlocal prepared
+        runner_for_job = await prepare(launched_job, session_arg)
+        prepared = True
+        return runner_for_job
+
+    async def cancel_during_lookup(session_arg, job_id):
+        """Commit a cancel, as the API would, during the lookup after preparation."""
+        if prepared:
+            await session_arg.execute(
+                sa.update(JobSubmission)
+                .where(JobSubmission.job_id == job_id)
+                .values(cancel_requested_at=datetime.now(UTC))
+            )
+        return await lookup(session_arg, job_id)
+
+    monkeypatch.setattr(service, "_prepared_launch_runner", mark_prepared)
+    monkeypatch.setattr(worker_store, "held_by_a_paused_group", cancel_during_lookup)
+
+    await service.claim_and_launch(session, claimed_job=job)
+
+    assert prepared
+    assert runner.submissions == []
+    assert job.cancel_requested_at is not None
+
+
 async def test_one_persons_campaign_pieces_share_one_cap(session, users) -> None:
     """Two pieces of one person's range admit one job between them on a cap of one."""
     first, _jobs = await _seed_capped_group(

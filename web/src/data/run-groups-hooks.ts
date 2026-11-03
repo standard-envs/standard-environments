@@ -16,9 +16,11 @@ import { isActiveRunStatus, type RunStatus } from "./runs-client";
 const ACTIVE_POLL_INTERVAL_MS = 5_000;
 const IDLE_POLL_INTERVAL_MS = 30_000;
 
+/** The list's refresh cadence: active while any group can advance; a paused queue cannot. */
 export function runGroupsPollingInterval(
   items:
     | readonly {
+        readonly pausedAt?: string | null;
         readonly progress: {
           readonly queuedCount: number;
           readonly runningCount: number;
@@ -28,7 +30,8 @@ export function runGroupsPollingInterval(
 ) {
   return items?.some(
     (group) =>
-      group.progress.queuedCount > 0 || group.progress.runningCount > 0,
+      (!group.pausedAt && group.progress.queuedCount > 0) ||
+      group.progress.runningCount > 0,
   )
     ? ACTIVE_POLL_INTERVAL_MS
     : IDLE_POLL_INTERVAL_MS;

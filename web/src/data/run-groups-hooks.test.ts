@@ -31,6 +31,17 @@ describe("run group polling cadence", () => {
     ["running", [{ progress: { queuedCount: 0, runningCount: 1 } }], 5_000],
     ["empty", [], 30_000],
     ["terminal", [{ progress: { queuedCount: 0, runningCount: 0 } }], 30_000],
+    // A paused queue cannot advance; its launched trials still can.
+    [
+      "paused queued",
+      [{ pausedAt: "2026-11-03T16:00:00Z", progress: { queuedCount: 3, runningCount: 0 } }],
+      30_000,
+    ],
+    [
+      "paused running",
+      [{ pausedAt: "2026-11-03T16:00:00Z", progress: { queuedCount: 3, runningCount: 1 } }],
+      5_000,
+    ],
   ] as const)("polls a %s page at the bounded cadence", (_name, items, interval) => {
     expect(runGroupsPollingInterval(items)).toBe(interval);
   });

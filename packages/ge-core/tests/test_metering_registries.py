@@ -35,7 +35,7 @@ def test_payer_rows(outcome, reason, expected):
 
 def test_payer_rows_are_pinned_to_their_rule_version():
     """A row change without a `PAYER_RULE_VERSION` bump fails here; a void-trial or
-    cancelled-trial rerun is the user's own spend (PR 1183, PR 1432)."""
+    cancelled-trial rerun is the user's own spend."""
     rows = sorted(f"{row.reason}:{row.payer.value}" for row in payer_module.PAYER_ROWS)
     digest = hashlib.sha256("\n".join(rows).encode()).hexdigest()[:16]
 

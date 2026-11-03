@@ -3448,11 +3448,13 @@ class JobService:
     ) -> bool:
         """Re-read stop intent before a launch step: a cancel seals the job, and a
         paused group's claim goes back to the queue unlaunched with its attempt."""
+        held = await store.held_by_a_paused_group(session, job.job_id)
+        # Cancel is read last, so a cancel committed during the pause lookup still wins.
         await session.refresh(job, attribute_names=["cancel_requested_at"])
         if job.cancel_requested_at is not None:
             await self._finish_cancellation(session, job)
             return True
-        if not await store.held_by_a_paused_group(session, job.job_id):
+        if not held:
             return False
         await self._discard_grading_retry_wrapper(job)
         # A minted gateway key lasts 16 days and a pause has no end, so the hand-back

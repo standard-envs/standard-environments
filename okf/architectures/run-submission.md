@@ -1176,7 +1176,8 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   is no timed resume. The runs table shows a "paused" chip and line and a Resume group
   button beside Cancel group; Pause and Cancel show while a child is live or a failure
   awaits automatic retry, and neither takes a click while the other's request runs; the
-  "paused" chip shows until resume.
+  "paused" chip shows until resume, and a paused group's queued work does not keep the
+  runs list on its active refresh cadence.
 - **Operator cancellation stops current work.** Admin-only `POST /jobs/{id}/operator-cancel`
   and `POST /run-groups/{id}/operator-cancel` return only `{accepted: true}`, including
   for another owner's private execution. The group route marks current running children
