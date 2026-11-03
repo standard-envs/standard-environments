@@ -1,0 +1,19 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/fix-regrade-slot-lineage"
+  at: "2026-11-03T18:43:39Z"
+  kind: reread
+  status: pass
+  method: "Read the added slot paragraph against private_group_scope (ran_in_slot now admits an indexed version of the slot's task family; slot_task_id=member.task_id) and latest_regrade_choice in regrade.py; test_a_regrade_on_a_newer_task_version_fills_its_runs_slot red on main (no row), green here; production read-only probe: RandomBench Gemini group's main config covers 229 instead of 228. The rest of the note was not re-read."
+  details: "Benchmark slots admit a counted regrade on a newer version of the slot's task."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix-regrade-slot-lineage"
+  at: "2026-11-03T18:43:40Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because custom-benchmarks.md changed. Searched both for slot, exact task, digest pin and regrade version text: neither states the slot-version rule. Not re-read otherwise."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/fix-regrade-slot-lineage"
+  at: "2026-11-03T18:43:40Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because custom-benchmarks.md changed. Searched both for slot, exact task, digest pin and regrade version text: neither states the slot-version rule. Not re-read otherwise."
