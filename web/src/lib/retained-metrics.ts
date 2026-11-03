@@ -76,7 +76,7 @@ export function retainedRunCostsLabel(runs: readonly RetainedRunCost[]): string 
   const partial = complete < runs.length;
   const sum = known.reduce((total, value) => total + value, 0);
   // A complete recorded total is shown bare; only estimates and partial sums carry a qualifier.
-  return `$${sum.toFixed(estimated ? 4 : 2)}${estimated ? " estimated" : partial ? " recorded" : ""}${partial ? ` · partial (${complete}/${runs.length} runs complete)` : ""}`;
+  return `$${sum.toFixed(estimated ? 4 : 2)}${estimated ? " estimated" : partial ? " recorded" : ""}${partial ? " · partial" : ""}`;
 }
 
 /** Sum each job's usage once, preserving missing inventory and category coverage. */
@@ -125,7 +125,7 @@ export function retainedRunTokenCounts(metrics: RetainedMetrics | null | undefin
     const value = retained !== null || known.length ? (retained ?? 0) + known.reduce((sum, count) => sum + count, 0) : null;
     const partial = metrics ? !completeTokens(covered, metrics) || legacy.length > 0 : known.length !== legacy.length;
     const text = metrics && known.length
-      ? `${value?.toLocaleString("en-US")} · partial (${covered}/${metrics.total_trajectories} retained trajectories; ${known.length}/${legacy.length} runs with aggregate counts)`
+      ? `${value?.toLocaleString("en-US")} · partial`
       : metrics ? retainedTokenLabel(partial ? null : value, metrics, kind)
       : `${value?.toLocaleString("en-US") ?? "—"}${value !== null && partial ? " · partial" : ""}`;
     return { label, value, partial, text };
