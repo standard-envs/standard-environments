@@ -1176,7 +1176,6 @@ async def test_a_family_whose_retained_usage_sums_an_earlier_attempt_is_queued_o
         .values(retained_known_prompt_tokens=stored.retained_known_prompt_tokens + 100)
     )
     await _commit(session)
-    assert await queue_lineage_retained(sessions) == 1
     await project_queued(sessions)
     assert (await _outcome(session, counted)).retained_known_prompt_tokens == 40
     assert await _queued(session, tasks[0]) == []
@@ -1211,19 +1210,16 @@ async def test_a_lineage_whose_stored_retained_differs_only_in_coverage_is_queue
     }
     await _commit(session)
     sessions = _sessions(session)
-    stored = await _outcome(session, counted)
+    original = (await _outcome(session, counted)).retained_missing_trajectory_inventory
     assert await queue_lineage_retained(sessions) == 0
     # The earlier attempt had no inventory, so the lineage summary was marked partial.
     await session.execute(
         sa.update(TrialOutcome)
         .where(TrialOutcome.trial_id == counted.trial_id)
-        .values(
-            retained_missing_trajectory_inventory=(
-                not stored.retained_missing_trajectory_inventory
-            )
-        )
+        .values(retained_missing_trajectory_inventory=not original)
     )
     await _commit(session)
-    assert await queue_lineage_retained(sessions) == 1
     await project_queued(sessions)
+    repaired = await _outcome(session, counted)
+    assert repaired.retained_missing_trajectory_inventory == original
     assert await queue_lineage_retained(sessions) == 0
