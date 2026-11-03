@@ -23,6 +23,9 @@ from ge_core.ports.identity import Principal
 LIVE_CHANNEL = "ge_live_changes"
 # A quiet stream is woken this often to send a heartbeat the tunnel will not close.
 HEARTBEAT_SECONDS = 15
+# After a frame a stream (this one or Task QA's) holds this long before the next: a
+# Task QA check measured 59 queries and events peaked at 12 a second.
+BATCH_SECONDS = 1
 
 logger = logging.getLogger(__name__)
 

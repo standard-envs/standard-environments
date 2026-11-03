@@ -100,6 +100,8 @@ function activeJobSubjects(page: RunPage | null | undefined): (string | null)[] 
   return (page?.items ?? []).filter((run) => isActiveRunStatus(run.status)).map((run) => liveSubject.job(run.jobId));
 }
 
+/** One page of the viewer's runs, re-read when their runs change or a listed active run
+ *  moves; `enabled: false` holds the read and its subscription. */
 export function useRuns(
   devUserId: string,
   query: RunQuery = {},

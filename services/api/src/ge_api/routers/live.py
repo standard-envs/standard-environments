@@ -13,8 +13,7 @@ from fastapi.responses import StreamingResponse
 
 from ge_api.db.session import get_sessionmaker
 from ge_api.deps import CurrentUser
-from ge_api.routers.task_qa_sessions import BATCH_SECONDS
-from ge_api.services.live_changes import live_wakes, readable_subjects
+from ge_api.services.live_changes import BATCH_SECONDS, live_wakes, readable_subjects
 
 router = APIRouter(prefix="/live", tags=["live"])
 
@@ -27,7 +26,7 @@ async def stream(
 ) -> StreamingResponse:
     """Send each batch of changed subjects, and `resync` after notices may be lost."""
     # Review note: no per-user stream cap. A tab opens one stream and closes it while
-    # hidden, and no socket or task exhaustion has been measured; a cap needs that reason.
+    # hidden, and no socket or task exhaustion was measured; a cap needs that reason.
     factory = getattr(request.app.state, "sessionmaker", None) or get_sessionmaker()
     # Review note: access is checked once, at subscribe, by the approved plan's rule; a
     # frame carries only a subject name the viewer already held, and every re-read

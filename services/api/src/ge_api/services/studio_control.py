@@ -97,7 +97,8 @@ _FOLLOW_SECONDS = 2
 
 @dataclass
 class StudioLoadJob:
-    """A load attempt this process started; its progress is stored for the page."""
+    """A load this process follows, started here or adopted from Studio; its progress
+    is stored for the page."""
 
     load_request_id: str
     gateway_alias: str
@@ -182,6 +183,41 @@ async def _store_progress(
     job.stored = stored
 
 
+async def _follow_one(
+    endpoint_id: UUID,
+    job: StudioLoadJob,
+    jobs: dict[UUID, StudioLoadJob],
+    sessionmaker: async_sessionmaker[AsyncSession],
+) -> None:
+    """Read one load's progress from Studio and store it if it changed."""
+    live = None
+    if job.follow is not None:
+        try:
+            live = await fetch_load_progress(*job.follow)
+        except Exception:
+            # A failed read is not an empty snapshot; keep what is stored.
+            logger.debug("load progress unavailable for %s", endpoint_id)
+            return
+    # An adopted load has no task to end it: Studio going idle ends it, or
+    # a started load's lease does, so a stuck load is not read forever.
+    ended = (
+        job.task is None
+        and live is not None
+        and (live.phase is None or datetime.now(UTC) - job.started_at > _ADOPTED_LEASE)
+    )
+    stored = None if ended else _stored_progress(job, live)
+    if stored == job.stored or job.state != "loading":
+        return
+    try:
+        await _store_progress(sessionmaker, endpoint_id, job, stored)
+    except Exception:
+        # `stored` stays unchanged, so the next tick writes it again.
+        logger.warning("storing load progress failed for %s", endpoint_id)
+        return
+    if ended:
+        jobs.pop(endpoint_id, None)
+
+
 async def _follow_loads(
     jobs: dict[UUID, StudioLoadJob],
     sessionmaker: async_sessionmaker[AsyncSession],
@@ -195,36 +231,11 @@ async def _follow_loads(
             ]
             if not loading:
                 return
-            for endpoint_id, job in loading:
-                live = None
-                if job.follow is not None:
-                    try:
-                        live = await fetch_load_progress(*job.follow)
-                    except Exception:
-                        # A failed read is not an empty snapshot; keep what is stored.
-                        logger.debug("load progress unavailable for %s", endpoint_id)
-                        continue
-                # An adopted load has no task to end it: Studio going idle ends it, or
-                # a started load's lease does, so a stuck load is not read forever.
-                ended = (
-                    job.task is None
-                    and live is not None
-                    and (
-                        live.phase is None
-                        or datetime.now(UTC) - job.started_at > _ADOPTED_LEASE
-                    )
-                )
-                stored = None if ended else _stored_progress(job, live)
-                if stored == job.stored or job.state != "loading":
-                    continue
-                try:
-                    await _store_progress(sessionmaker, endpoint_id, job, stored)
-                except Exception:
-                    # `stored` stays unchanged, so the next tick writes it again.
-                    logger.warning("storing load progress failed for %s", endpoint_id)
-                    continue
-                if ended:
-                    jobs.pop(endpoint_id, None)
+            # One batched tick follows every load at once, so a slow Studio holds back
+            # no other load's write and a tick costs at most the slowest read.
+            await asyncio.gather(
+                *(_follow_one(key, job, jobs, sessionmaker) for key, job in loading)
+            )
     finally:
         if _followers.get(id(jobs)) is asyncio.current_task():
             del _followers[id(jobs)]

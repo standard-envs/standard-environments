@@ -363,3 +363,56 @@ async def test_an_adopted_follow_ends_at_a_normal_loads_lease(monkeypatch) -> No
     jobs = {uuid4(): job}
     await asyncio.wait_for(studio_control._follow_loads(jobs, None), timeout=2)  # type: ignore[arg-type]
     assert stored == [None] and jobs == {}
+
+
+async def test_one_slow_studio_does_not_hold_up_another_loads_progress(monkeypatch):
+    """Endpoints are read together, so one unreachable Studio cannot delay the rest."""
+    import asyncio
+    from datetime import UTC, datetime
+    from uuid import uuid4
+
+    from ge_api.services import studio_control
+    from ge_core.adapters.studio_control import StudioLoadProgress
+
+    monkeypatch.setattr(studio_control, "_FOLLOW_SECONDS", 0)
+    hang = asyncio.Event()
+    fast = StudioLoadProgress("loading_weights", 10, 100, 0.1)
+
+    async def fetch(_transport: object, target: str) -> StudioLoadProgress:
+        """The slow Studio answers only once released; the other at once."""
+        if target == "slow":
+            await hang.wait()
+        return fast
+
+    monkeypatch.setattr(studio_control, "fetch_load_progress", fetch)
+    stored: list[StudioLoadProgress | None] = []
+
+    async def store(_: object, __: object, held: object, progress: object) -> None:
+        """Record each write and let the answered load finish."""
+        stored.append(progress)  # type: ignore[arg-type]
+        held.stored = progress  # type: ignore[attr-defined]
+        held.state = "loaded"  # type: ignore[attr-defined]
+
+    monkeypatch.setattr(studio_control, "_store_progress", store)
+
+    def job(target: str) -> studio_control.StudioLoadJob:
+        """A load followed from *target*."""
+        return studio_control.StudioLoadJob(
+            load_request_id=target,
+            gateway_alias=target,
+            started_at=datetime.now(UTC),
+            follow=(object(), target),  # type: ignore[arg-type]
+        )
+
+    follower = asyncio.create_task(
+        studio_control._follow_loads({uuid4(): job("slow"), uuid4(): job("fast")}, None)  # type: ignore[arg-type]
+    )
+    try:
+        for _ in range(100):
+            if stored:
+                break
+            await asyncio.sleep(0.01)
+        assert stored == [fast]
+    finally:
+        hang.set()
+        follower.cancel()
