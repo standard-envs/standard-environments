@@ -222,11 +222,16 @@ export function StudioLoadForm({
   // Bumped on every stop/restart; a response checks it against its own
   // capture to discard a stale reply from a superseded or unmounted wait.
   const followTokenRef = useRef(0);
+  // Ends a settings wait, and its live subscription, when following stops.
+  const settingsWaitRef = useRef<AbortController | null>(null);
 
+  /** Stop every wait on this model's load: the progress follow and a settings wait. */
   function stopFollowing() {
     followTokenRef.current += 1;
     followStopRef.current?.();
     followStopRef.current = null;
+    settingsWaitRef.current?.abort(new Error("Settings editor changed during load."));
+    settingsWaitRef.current = null;
   }
 
   useEffect(() => stopFollowing, []);
@@ -400,20 +405,30 @@ export function StudioLoadForm({
       // re-reading on each change it records to the viewer's endpoints.
       if (next?.state === "loading") {
         setStatus(next);
-        next = await readUntil(live, endpointsSubject ? [endpointsSubject] : [], async () => {
-          try {
-            const read = await readWithRetries(
-              () => onLoadProgress(endpointId, model.gatewayAlias),
-              () => token !== followTokenRef.current,
-            );
-            if (read?.state === "loading") setStatus(read);
-            return read;
-          } catch (error) {
-            await onLoaded();
-            throw error;
-          }
-        }, (read) => read?.state !== "loading", null, () => new Error("unreachable"),
-        () => token !== followTokenRef.current, since);
+        const wait = new AbortController();
+        settingsWaitRef.current = wait;
+        next = await readUntil(live, {
+          subjects: endpointsSubject ? [endpointsSubject] : [],
+          read: async () => {
+            try {
+              const read = await readWithRetries(
+                () => onLoadProgress(endpointId, model.gatewayAlias),
+                () => token !== followTokenRef.current,
+              );
+              if (read?.state === "loading" && token === followTokenRef.current) setStatus(read);
+              return read;
+            } catch (error) {
+              await onLoaded();
+              throw error;
+            }
+          },
+          done: (read) => read?.state !== "loading",
+          deadlineMs: null,
+          timeout: () => new Error("unreachable"),
+          cancelled: () => token !== followTokenRef.current,
+          since,
+          signal: wait.signal,
+        });
       }
       if (token !== followTokenRef.current) throw new Error("Settings editor changed during load.");
       if (next?.state === "failed") await onLoaded();

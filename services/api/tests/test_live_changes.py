@@ -14,6 +14,8 @@ from uuid import uuid4
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from test_analyses_api import OWNER, STRANGER, _custom_run_group
+from test_analysis_deletion_api import _analysis
 from test_trial_stream_invalidation import _FakeListenerConnection, _wait_until
 
 import ge_api.services.task_share_invalidation as invalidation_module
@@ -124,6 +126,47 @@ async def test_a_committed_status_change_names_its_job_and_owner(isolated_engine
             await writer.commit()
         with pytest.raises(TimeoutError):
             await asyncio.wait_for(heard.get(), timeout=0.3)
+
+
+async def test_a_purge_names_its_job_and_owner(isolated_engine):
+    """A purge or owned-run delete stamps `purged_at`; open run lists drop that row."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as seed:
+        seed.add(User(user_id="owner", role=Role.CONTRIBUTOR, display_name="Owner"))
+        await seed.flush()
+        job = _job("owner")
+        seed.add(job)
+        await seed.commit()
+    async with isolated_engine.connect() as listening:
+        raw = (await listening.get_raw_connection()).driver_connection
+        heard: asyncio.Queue[str] = asyncio.Queue()
+
+        def hear(_connection, _pid, _channel: str, payload: str) -> None:
+            """Keep each subject the trigger sent."""
+            heard.put_nowait(payload)
+
+        await raw.add_listener(LIVE_CHANNEL, hear)
+        async with factory() as writer:
+            await writer.execute(
+                sa.update(JobSubmission)
+                .where(JobSubmission.job_id == job.job_id)
+                .values(purged_at=sa.func.now())
+            )
+            await writer.commit()
+        subjects = {await asyncio.wait_for(heard.get(), timeout=5) for _ in range(2)}
+        assert subjects == {f"job:{job.job_id}", "user:owner"}
+
+
+async def test_a_queued_analysis_is_heard_by_whoever_may_read_it(session, users):
+    """A page waits on a queued analysis, so its subject follows the REST read rule
+    rather than Zero's, which serves only ready, indexed analyses."""
+    group = await _custom_run_group(session, OWNER)
+    queued = await _analysis(session, group.group_id, status="queued")
+    subject = f"analysis:{queued.analysis_id}"
+    for who, expected in ((OWNER, {subject}), (STRANGER, set())):
+        viewer = await DatabasePrincipalRepository.read_principal(session, who)
+        assert viewer is not None
+        assert await readable_subjects(session, viewer, [subject]) == expected
 
 
 async def test_a_viewer_hears_only_subjects_they_may_read(session, users) -> None:

@@ -221,33 +221,43 @@ export function waitForQuery(client: QueryClient, key: QueryKey, done: () => boo
   });
 }
 
-/** After a read that began at `since`, read again on each change to `subjects` (and once
- *  the stream confirms it listens) until `done` or `cancelled()` holds; reject at a set deadline. */
-export function readUntil<T>(
-  live: LiveEvents | null,
-  subjects: readonly string[],
-  read: () => Promise<T>,
-  done: (value: T) => boolean,
-  deadlineMs: number | null,
-  timeout: () => Error,
-  cancelled: () => boolean,
-  since: number,
-): Promise<T> {
+/** What `readUntil` waits on: `since` is when the caller's own last read began, and an
+ *  aborted `signal` drops the subscription and rejects with its reason. */
+export type ReadUntilOptions<T> = {
+  readonly subjects: readonly string[];
+  readonly read: () => Promise<T>;
+  readonly done: (value: T) => boolean;
+  readonly deadlineMs: number | null;
+  readonly timeout: () => Error;
+  readonly cancelled: () => boolean;
+  readonly since: number;
+  readonly signal?: AbortSignal;
+};
+
+/** Read again on each change to the subjects (and once the stream confirms it listens)
+ *  until `done` or `cancelled()` holds; reject at a set deadline or on abort. */
+export function readUntil<T>(live: LiveEvents | null, options: ReadUntilOptions<T>): Promise<T> {
+  const { subjects, read, done, deadlineMs, timeout, cancelled, since, signal } = options;
   return new Promise<T>((resolve, reject) => {
+    if (signal?.aborted) return reject(signal.reason);
     let settled = false;
     const finish = (settle: () => void) => {
       if (settled) return;
       settled = true;
       clearTimeout(deadline);
+      signal?.removeEventListener("abort", aborted);
       stop?.();
       settle();
     };
+    const aborted = () => finish(() => reject(signal?.reason));
     const attempt = () => {
+      if (settled) return;
       read().then(
         (value) => { if (cancelled() || done(value)) finish(() => resolve(value)); },
         (error: unknown) => finish(() => reject(error)),
       );
     };
+    signal?.addEventListener("abort", aborted, { once: true });
     const deadline = deadlineMs === null ? undefined : setTimeout(() => finish(() => reject(timeout())), deadlineMs);
     const stop = live?.add(subjects, attempt, since);
   });

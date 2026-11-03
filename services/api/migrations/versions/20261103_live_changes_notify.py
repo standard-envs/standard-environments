@@ -31,6 +31,7 @@ LIVE_TABLES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
             "runner_image_started_at",
             "runner_image_digest",
             "runner_image_error",
+            "purged_at",
         ),
     ),
     (

@@ -5,14 +5,18 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Iterable, Iterator
+from collections import defaultdict
+from collections.abc import Awaitable, Callable, Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any, Literal, cast
 from uuid import UUID
 
+import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api.db.tables import Analysis
+from ge_api.services.analyses import analysis_facts
 from ge_api.services.sync_reads import ResourceKind, SyncResource, readable_resources
 from ge_core.ports.identity import Principal
 
@@ -22,13 +26,13 @@ HEARTBEAT_SECONDS = 15
 
 logger = logging.getLogger(__name__)
 
-#: Who may hear each subject kind: `sync` uses the Zero/REST rule of that name, `self`
-#: only the viewer's own id (rarer owned rows apart from `user`), `open` names no row.
-LIVE_KINDS: dict[str, Literal["sync", "self", "open"]] = {
+#: Who may hear each kind: `sync` the Zero rule of that name, `rest` its REST read in
+#: `REST_READS`, `self` only the viewer's own id, `open` names no row.
+LIVE_KINDS: dict[str, Literal["sync", "rest", "self", "open"]] = {
     "job": "sync",
     "trial": "sync",
     "run_group": "sync",
-    "analysis": "sync",
+    "analysis": "rest",
     "user": "self",
     "endpoints": "self",
     "listings": "self",
@@ -39,22 +43,50 @@ LIVE_KINDS: dict[str, Literal["sync", "self", "open"]] = {
 }
 
 
+async def _rest_readable_analyses(
+    session: AsyncSession, principal: Principal, ids: set[UUID]
+) -> set[UUID]:
+    """The analyses the viewer may read over REST, in any status."""
+    rows = list(
+        await session.scalars(sa.select(Analysis).where(Analysis.analysis_id.in_(ids)))
+    )
+    return set((await analysis_facts(session, rows, principal)).readable)
+
+
+#: Kinds a page waits on in states Zero does not serve (a queued analysis), so their
+#: subjects follow the REST read. The next such kind is one row here.
+REST_READS: dict[
+    str, Callable[[AsyncSession, Principal, set[UUID]], Awaitable[set[UUID]]]
+] = {"analysis": _rest_readable_analyses}
+
+
 async def readable_subjects(
     session: AsyncSession, principal: Principal, subjects: Iterable[str]
 ) -> frozenset[str]:
     """The subjects this viewer may hear; malformed, unknown or unreadable ones drop."""
     allowed: set[str] = set()
     asked: list[SyncResource] = []
+    rest: dict[str, set[UUID]] = defaultdict(set)
     for subject in subjects:
         kind, _, key = subject.partition(":")
         rule = LIVE_KINDS.get(kind)
         if rule == "open" and not key or rule == "self" and key == principal.user_id:
             allowed.add(subject)
-        elif rule == "sync":
+        elif rule in ("sync", "rest"):
             try:
-                asked.append(SyncResource(kind=cast(ResourceKind, kind), id=UUID(key)))
+                resource_id = UUID(key)
             except ValueError:
                 continue
+            if rule == "rest":
+                rest[kind].add(resource_id)
+            else:
+                asked.append(
+                    SyncResource(kind=cast(ResourceKind, kind), id=resource_id)
+                )
+    for kind, ids in rest.items():
+        allowed.update(
+            f"{kind}:{i}" for i in await REST_READS[kind](session, principal, ids)
+        )
     if asked:
         named = {f"{r.kind}:{r.id}" for r in asked}
         for resource in await readable_resources(session, principal, asked):

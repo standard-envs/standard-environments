@@ -6,7 +6,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import secrets as _secrets
-from dataclasses import dataclass, field, fields
+from dataclasses import dataclass, field, fields, replace
 from datetime import UTC, datetime, timedelta
 from typing import Literal
 from uuid import UUID
@@ -110,21 +110,22 @@ class StudioLoadJob:
     follow: tuple[EndpointTransport, ProbeTarget] | None = field(
         default=None, repr=False
     )
-    stored: dict | None = field(default=None, repr=False)
+    stored: StudioLoadProgress | None = field(default=None, repr=False)
 
 
 #: Each process's one follower, by the identity of the job registry it follows.
 _followers: dict[int, asyncio.Task[None]] = {}
 
 
-def _stored_progress(job: StudioLoadJob, live: StudioLoadProgress | None) -> dict:
+def _stored_progress(
+    job: StudioLoadJob, live: StudioLoadProgress | None
+) -> StudioLoadProgress:
     """The progress row a page reads: the job's own phase first, then Studio's."""
-    return {
-        "phase": job.phase or (live.phase if live is not None else None),
-        "bytes_loaded": live.bytes_loaded if live is not None else 0,
-        "bytes_total": live.bytes_total if live is not None else 0,
-        "fraction": live.fraction if live is not None else 0.0,
-    }
+    # Review note: `phase` is not capped. Studio sends a short phase name (recorded
+    # probe, 2026-10-04), the response cap already bounds each read, a row is written
+    # only when progress changes, and no write volume has been measured that needs one.
+    base = live or StudioLoadProgress(None, bytes_loaded=0, bytes_total=0, fraction=0.0)
+    return replace(base, phase=job.phase or base.phase)
 
 
 #: The `model_endpoints` column that stores each Studio progress field.
@@ -133,10 +134,11 @@ _PROGRESS_COLUMNS = {
 }
 
 
-def _progress_columns(stored: dict | None) -> dict[str, object]:
+def _progress_columns(stored: StudioLoadProgress | None) -> dict[str, object]:
     """Column values for a stored progress row; all null when no load runs."""
     return {
-        column: (stored or {}).get(name) for name, column in _PROGRESS_COLUMNS.items()
+        column: None if stored is None else getattr(stored, name)
+        for name, column in _PROGRESS_COLUMNS.items()
     }
 
 
@@ -162,7 +164,7 @@ async def _store_progress(
     sessionmaker: async_sessionmaker[AsyncSession],
     endpoint_id: UUID,
     job: StudioLoadJob,
-    stored: dict | None,
+    stored: StudioLoadProgress | None,
 ) -> None:
     """Write `stored` to the endpoint row while `job`'s lease still holds it."""
     async with sessionmaker() as session:

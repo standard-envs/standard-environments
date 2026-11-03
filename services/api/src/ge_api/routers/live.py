@@ -27,6 +27,9 @@ async def stream(
 ) -> StreamingResponse:
     """Send each batch of changed subjects, and `resync` after notices may be lost."""
     factory = getattr(request.app.state, "sessionmaker", None) or get_sessionmaker()
+    # Review note: access is checked once, at subscribe, by the approved plan's rule; a
+    # frame carries only a subject name the viewer already held, and every re-read
+    # goes through REST, so a viewer who loses access gets the REST refusal next read.
     async with factory() as db:
         subjects = await readable_subjects(db, principal, s or ())
 

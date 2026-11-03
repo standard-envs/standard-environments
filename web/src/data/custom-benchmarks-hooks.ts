@@ -87,8 +87,8 @@ function groupActive(group: { readonly progress: { readonly queuedCount: number;
   return group.progress.queuedCount > 0 || group.progress.runningCount > 0;
 }
 
-/** Refresh members and scores for newly observed settled groups, including the first read.
- * Follow active groups that leave the page; return whether any are still working. */
+/** Refresh members and scores for newly observed settled groups, including the first read,
+ * and follow active groups that leave the page until they settle. */
 export function useMembersRefreshOnSettle(devUserId: string, source: BenchmarkSource, benchmarkId: string) {
   const queryClient = useQueryClient();
   const groups = useRunGroups(devUserId, source, { limit: 50, offset: 0 });
@@ -143,10 +143,6 @@ export function useMembersRefreshOnSettle(devUserId: string, source: BenchmarkSo
     for (const id of fresh) handled.current.add(id);
     refresh();
   }, [settledKey, refresh]);
-  return (
-    (groups.data?.items.some(groupActive) ?? false) ||
-    followed.some((query) => query.data === undefined || groupActive(query.data))
-  );
 }
 
 /** The benchmark's rounds; they re-read as the viewer's runs change and while scores are

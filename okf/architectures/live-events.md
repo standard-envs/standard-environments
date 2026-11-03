@@ -67,11 +67,13 @@ or counter column that no page waits on sends nothing. The function calls
 `pg_notify('ge_live_changes', '<kind>:<id>')` once per subject. Postgres sends a
 notification only at commit, folds repeats within one transaction, and takes no row lock, so
 every writer (worker, API, Temporal activities) is covered without being edited. The next
-table is one more registry row.
+table is one more registry row. A purge or owned-run delete stamps `job_submissions.purged_at`,
+which is watched, so open run lists drop the row at its commit.
 
 | Kind | Key | Who may hear it |
 |---|---|---|
-| `job`, `trial`, `run_group`, `analysis` | row id | the `sync_reads` read rule of the same name |
+| `job`, `trial`, `run_group` | row id | the `sync_reads` read rule of the same name |
+| `analysis` | row id | the REST read (`analysis_facts`) in any status, from `REST_READS`: Zero's rule serves only ready, indexed analyses, and a page waits on a queued one |
 | `user` | user id | that user: their jobs, run groups and analyses |
 | `endpoints`, `listings`, `repo_imports`, `skill2env` | user id | that user, kept apart from `user` so a busy run wakes none of these pages |
 | `scores` | none | any signed-in viewer: the score drain finishing |

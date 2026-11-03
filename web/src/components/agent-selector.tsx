@@ -1017,9 +1017,15 @@ export function AgentSelector({
         if (seq !== pickSeq.current.get(key)) return;
         setPickRefusal(`${name}: ${catalogUnavailableReasonLabel("listing")}`);
         const listings = liveSubject.listings(viewerId);
-        row = await readUntil(live, listings ? [listings] : [], () => onLoadAgentModels(name),
-          (next) => !catalogIsListing(next), LISTING_DEADLINE_MS,
-          () => new Error(listingStalledMessage(name)), () => seq !== pickSeq.current.get(key), readAt);
+        row = await readUntil(live, {
+          subjects: listings ? [listings] : [],
+          read: () => onLoadAgentModels(name),
+          done: (next) => !catalogIsListing(next),
+          deadlineMs: LISTING_DEADLINE_MS,
+          timeout: () => new Error(listingStalledMessage(name)),
+          cancelled: () => seq !== pickSeq.current.get(key),
+          since: readAt,
+        });
         if (seq !== pickSeq.current.get(key)) return;
       }
       resolvedRows.current.set(name, row);

@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LiveEvents, LiveEventsProvider, readUntil, useLiveSubjects } from "./live-events";
 import { emitChange, FakeSource, installFakeEventSource, markReady, streamSubjects } from "./live-events.test-support";
 
+/** Wait one microtask, the tick in which `LiveEvents` reopens its stream. */
 const tick = () => new Promise<void>((resolve) => queueMicrotask(resolve));
 
 describe("LiveEvents", () => {
@@ -199,7 +200,8 @@ describe("readUntil", () => {
       const client = new QueryClient();
       const live = new LiveEvents(client, "/live");
       const read = vi.fn().mockResolvedValueOnce("listing").mockResolvedValueOnce("listing").mockResolvedValue("listed");
-      const result = readUntil(live, ["listings:me"], read, (value) => value === "listed", 120_000, () => new Error("late"), () => false, Date.now());
+      const result = readUntil(live, { subjects: ["listings:me"], read, done: (value) => value === "listed",
+        deadlineMs: 120_000, timeout: () => new Error("late"), cancelled: () => false, since: Date.now() });
       await vi.advanceTimersByTimeAsync(60_000);
       expect(read).not.toHaveBeenCalled();
       FakeSource.instances[0].emit("ready");
@@ -222,7 +224,8 @@ describe("readUntil", () => {
     try {
       const live = new LiveEvents(new QueryClient(), "/live");
       const read = vi.fn();
-      const result = readUntil(live, ["listings:me"], read, () => false, 120_000, () => new Error("late"), () => false, Date.now());
+      const result = readUntil(live, { subjects: ["listings:me"], read, done: () => false,
+        deadlineMs: 120_000, timeout: () => new Error("late"), cancelled: () => false, since: Date.now() });
       const settled = expect(result).rejects.toThrow("late");
       await vi.advanceTimersByTimeAsync(120_000);
       await settled;
@@ -244,6 +247,7 @@ describe("LiveEventsProvider", () => {
     let finished = false;
     const read = vi.fn(async () => (finished ? [] : ["job:a"]));
     let mode: "visible" | "hidden" = "visible";
+    /** Mount the query client, an `<Activity>` the test hides and shows, and the stream. */
     const wrapper = ({ children }: { children: ReactNode }) => (
       <QueryClientProvider client={client}><Activity mode={mode}><LiveEventsProvider>{children}</LiveEventsProvider></Activity></QueryClientProvider>
     );

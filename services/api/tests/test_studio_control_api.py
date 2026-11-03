@@ -24,6 +24,7 @@ from ge_api.testing import as_user
 from ge_core.adapters.litellm_proxy import LiteLlmProxyClient
 from ge_core.adapters.local_secrets import LocalFileSecretStore
 from ge_core.adapters.self_hosted_probe import HttpResponse
+from ge_core.adapters.studio_control import StudioLoadProgress
 from ge_core.config import RelaySettings
 
 FIXTURES = (
@@ -491,7 +492,7 @@ async def test_the_follower_stores_a_running_loads_progress_and_the_read_serves_
 
     async def stored() -> None:
         """Wait until the follower has committed Studio's progress."""
-        while job.stored != progress:
+        while job.stored != StudioLoadProgress(**progress):
             await asyncio.sleep(0.01)
 
     await asyncio.wait_for(stored(), timeout=2)

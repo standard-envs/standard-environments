@@ -47,6 +47,7 @@ export function installFakeEventSource(): void {
 /** A query client and a wrapper that mounts the tab's live stream around a hook. */
 export function liveWrapper() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
+  /** Mount the query client and the tab's live stream around `children`. */
   const Wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={client}>
       <LiveEventsProvider>{children}</LiveEventsProvider>
