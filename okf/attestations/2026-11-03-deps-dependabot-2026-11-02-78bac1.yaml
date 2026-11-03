@@ -1,0 +1,35 @@
+- note: "okf/research/aikido-2026-10-20.md"
+  by: "claude/deps-dependabot-2026-11-02"
+  at: "2026-11-03T00:06:38Z"
+  kind: reread
+  status: pass
+  method: "Read the Release-age exceptions and Overrides passages against web/pnpm-workspace.yaml (no minimumReleaseAgeExclude after this change), ramp-up/package.json (next 16.4.1) and ramp-up/pnpm-workspace.yaml (its 16.4.1 exemptions, unchanged), web/package.json (next and eslint-config-next 16.4.2, npm publish date 2026-10-15) and landing/pnpm-lock.yaml (wrangler 4.151.2 resolves miniflare 5.20261019.0-beta, which declares sharp 0.35.5; landing's sharp override stays). The advisory table and the rest of the note were not re-read."
+  details: "web takes Next 16.4.2 and drops its 16.4.1 age exemptions; ramp-up keeps them. The sharp floor sentence names the miniflare that wrangler 4.151.2 brings."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/deps-dependabot-2026-11-02"
+  at: "2026-11-03T00:06:39Z"
+  kind: reread
+  status: pass
+  method: "Read the pin sentence against services/zero/package.json and package-lock.json (@google-cloud/cloud-sql-connector 1.12.1, @rocicorp/zero 1.10.0 unchanged, packageManager npm@10.9.8). The rest of the note was not re-read."
+  details: "Cloud SQL Node connector 1.12.0 -> 1.12.1; Zero stays at 1.10.0."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/deps-dependabot-2026-11-02"
+  at: "2026-11-03T00:06:40Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because landing/package.json and landing/pnpm-lock.yaml changed (astro 7.4.1, @astrojs/mdx 8.1.0, @astrojs/check 0.9.11, worker-mailer 1.3.0, wrangler 4.151.2). Searched the note for wrangler, astro, worker-mailer and landing: the landing deploy paragraph names the build and deploy commands but no package version. The rest of the note was not read."
+  details: "Landing dependency pins move; the note names no version, so its text is unchanged."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/deps-dependabot-2026-11-02"
+  at: "2026-11-03T00:06:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because web/package.json changed (patch and minor pins for next, react, react-dom, @assistant-ui/react, @tanstack/react-query, lucide-react, vitest, jsdom and testing-library). Searched the note for those package names and their versions: it mentions the assistant-ui panel and jsdom tests but names no version. The rest of the note was not read."
+  details: "Web dependency pins move; the note names no version, so its text is unchanged."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/deps-dependabot-2026-11-02"
+  at: "2026-11-03T00:07:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because okf/architectures/zero-display-sync.md changed, whose only edit is the Cloud SQL Node connector pin 1.12.0 -> 1.12.1. Searched this note for connector, cloud-sql, 1.12 and zero-display-sync; the only hit is its sources list linking that note (line 11), and nothing names the connector version. The rest of the note was not read."
+  details: "A pinned version in a note it links moved; nothing this note states changes."
