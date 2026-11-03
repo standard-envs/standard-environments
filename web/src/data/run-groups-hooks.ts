@@ -106,17 +106,13 @@ export function useRunGroupRetryState(
  *  focus; no table holds readiness, and a launch is refused server-side when a lane is not ready. */
 export function useExecutionLanes(devUserId: string, enabled = true) {
   return useQuery({
-    queryKey: executionLanesKey(devUserId),
+    queryKey: ["run-group-lane-readiness", devUserId] as const,
     queryFn: ({ signal }) => fetchRunGroupLaneReadiness(signal),
     refetchOnWindowFocus: true,
     enabled,
   });
 }
 
-/** The lane readiness query's key, for a launch that re-reads it on submit. */
-export function executionLanesKey(devUserId: string) {
-  return ["run-group-lane-readiness", devUserId] as const;
-}
 
 /** A lane's display name, or the raw provider for one the registry no longer lists. */
 export function laneLabel(

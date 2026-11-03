@@ -9,7 +9,7 @@ from collections import defaultdict
 from collections.abc import Awaitable, Callable, Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from typing import Any, Literal, cast
+from typing import Any, Literal, TypeGuard, get_args
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -63,6 +63,11 @@ REST_READS: dict[
 ] = {"analysis": _rest_readable_analyses}
 
 
+def _is_resource_kind(kind: str) -> TypeGuard[ResourceKind]:
+    """Whether *kind* names a `sync_reads` rule; a `sync` row is checked, not cast."""
+    return kind in get_args(ResourceKind)
+
+
 async def readable_subjects(
     session: AsyncSession, principal: Principal, subjects: Iterable[str]
 ) -> frozenset[str]:
@@ -82,10 +87,8 @@ async def readable_subjects(
                 continue
             if rule == "rest":
                 rest[kind].add(resource_id)
-            else:
-                asked.append(
-                    SyncResource(kind=cast(ResourceKind, kind), id=resource_id)
-                )
+            elif _is_resource_kind(kind):
+                asked.append(SyncResource(kind=kind, id=resource_id))
     for kind, ids in rest.items():
         allowed.update(
             f"{kind}:{i}" for i in await REST_READS[kind](session, principal, ids)
