@@ -230,6 +230,8 @@ export function buildModel(d: Board): Model {
   // Twin names keep their orgs less the start every such org shares, since the 88 px axis would print only
   // that start (Writing Output Bench's `writing-article/x` and `writing-landing/x` all cut to `writing-ar…`).
   const twins = new Set(d.tasks.filter((t) => sharing.get(t.name)! > 1).map((t) => t.task));
+  // Review finding (PR 1418, twins from unrelated org families keep their full org/name) does not hold:
+  // of 18 stored boards (production, read-only, 2026-11-02) one has twins, and all 12 share `writing-`.
   const lead = sharedStart([...twins]);
   /** A task's name with the org start every twin shares left out. */
   const shown = (t: string) => (twins.has(t) ? full(t).slice(lead.length) : full(t));
