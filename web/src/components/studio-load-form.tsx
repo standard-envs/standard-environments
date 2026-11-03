@@ -404,6 +404,7 @@ export function StudioLoadForm({
       let next = dirty
         ? await onLoad(endpointId, model.gatewayAlias, request)
         : await onLoadProgress(endpointId, model.gatewayAlias);
+      if (token !== followTokenRef.current) throw new Error("Settings editor changed during load.");
       // The server owns the wait and load deadlines; keep tracking its outcome,
       // re-reading on each change it records to the viewer's endpoints.
       if (next?.state === "loading") {

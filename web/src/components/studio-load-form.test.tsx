@@ -737,6 +737,30 @@ describe("StudioLoadForm settings wait", () => {
     expect(await outcome).toBe("Settings editor changed during load.");
     expect(onLoadProgress).toHaveBeenCalledOnce();
   });
+
+  it("opens no settings wait when the form unmounts before the first progress reply", async () => {
+    vi.useFakeTimers();
+    const base = model();
+    const onController = vi.fn();
+    let reply: (status: StudioLoadStatus) => void = () => undefined;
+    const onLoadProgress = vi.fn(() => new Promise<StudioLoadStatus>((resolve) => { reply = resolve; }));
+    const view = renderLive(<StudioLoadForm
+      endpointId={ENDPOINT_ID}
+      model={model({ loaded: true, loadOptions: { ...base.loadOptions!, settings: {
+        cache_type_kv: "q8_0", speculative_type: "off", gpu_memory_mode: "auto",
+        llama_extra_args: ["--flash-attn", "on"],
+      } } })}
+      onLoad={vi.fn()} onUnload={vi.fn()} onLoadProgress={onLoadProgress}
+      onLoaded={vi.fn()} onController={onController}
+    />);
+    const applied = onController.mock.lastCall![0].apply() as Promise<void>;
+    const outcome = applied.then(() => "resolved", (error: Error) => error.message);
+    view.rerender(<></>);
+    await act(async () => { reply(idleStatus("loading")); await vi.advanceTimersByTimeAsync(0); });
+    expect(streamSubjects()).toEqual([]);
+    expect(await outcome).toBe("Settings editor changed during load.");
+    expect(onLoadProgress).toHaveBeenCalledOnce();
+  });
 });
 
 describe("StudioLoadForm idle progress (PR 409 round 2 finding 2)", () => {
