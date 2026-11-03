@@ -645,6 +645,21 @@ def test_length_bias_ranks_rewards_as_well_as_tokens_inside_each_task():
     assert length_bias(rows)["rho"] == pytest.approx(1.0)
 
 
+def test_length_bias_needs_five_ranked_trials_after_same_length_tasks_drop():
+    """Two tasks of two trials each and one single-trial task make five points but
+    four ranked trials, below the five the statistic needs."""
+    rows = []
+    for t, (tokens, rewards) in enumerate(
+        [([900, 950], [0.2, 0.6]), ([800, 990], [0.1, 0.9]), ([700], [0.5])]
+    ):
+        for j, (tok, reward) in enumerate(zip(tokens, rewards, strict=True)):
+            rows += [
+                TrialValue("c0", f"dev-admin/t{t}", "reward", reward, f"{t}-{j}"),
+                TrialValue("c0", f"dev-admin/t{t}", "output_tokens", tok, f"{t}-{j}"),
+            ]
+    assert length_bias(rows) is None
+
+
 def test_rasch_stores_how_many_tasks_place_each_group():
     """A group on one scored task stores tasks = 1 beside four that ran twenty, so the
     card can say so; four groups close together are not flagged for it."""

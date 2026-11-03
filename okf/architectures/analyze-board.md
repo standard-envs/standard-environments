@@ -369,7 +369,7 @@ and 0.7, pass@k and pass^k when tasks repeat, paired comparisons with Holm-adjus
 an omnibus test (the card's verdict says whether the Friedman test and the ANOVA agree, or that one could not be computed, and
 names up to three pairs that hold after the Holm adjustment, or says none does), rank intervals and tiers, task discrimination and correlation, a Rasch
 fit and length bias (2026-11-03: within each task, output tokens and reward both ranked, from five
-trials, the p-value clustered by task). Also from 2026-11-03: a task's discrimination is stored as none when
+ranked trials (counted after same-length tasks drop out), the p-value clustered by task). Also from 2026-11-03: a task's discrimination is stored as none when
 it is saturated or its scores do not vary (sd under 1e-9) and carries `discrimination_significant`
 (Benjamini-Hochberg across tasks over `_correlation_p`); `task_corr_marks` lists the pairs at r >= 0.9
 that the same test holds significant and the number of such pairs chance alone would give.

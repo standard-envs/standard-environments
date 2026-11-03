@@ -53,3 +53,10 @@
   status: pass
   method: "Re-read the Where the time goes and task-discrimination sentences against the t-split caption in board-cards.tsx and taskQuality in board-charts.ts on this branch; the rest of the note was stamped earlier on this branch."
   details: "Round 4 on PR 1437: the time split names its denominator as the three phases, and a flat rest is named among the reasons a task has no discrimination."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix-analyze-card-fixes"
+  at: "2026-11-03T16:30:18Z"
+  kind: reread
+  status: pass
+  method: "Re-read the length-bias sentence against length_bias's ranked-trial minimum on this branch; the rest of the note was stamped earlier on this branch."
+  details: "Round 5 on PR 1437: length bias's five-trial minimum counts ranked trials."

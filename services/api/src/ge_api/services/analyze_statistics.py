@@ -176,7 +176,9 @@ def _correlation_p(
         order = np.array(list(permutations(range(k))))
         return _ordering_shares(zx, zy, observed, order, threshold)
     # The t test gives p = 0 for two 14-group rows only one group solved (r = 1);
-    # the orderings give 1/14, so t is held to that tie floor.
+    # the orderings give 1/14, so t is held to that tie floor. Review finding (PR 1437):
+    # on the 8-to-17-group stored boards, t sits within 26% of a 100,000-ordering tail,
+    # moving three tasks across Benjamini-Hochberg's line both ways (2026-11-03).
     p = np.maximum(_r_pvalue(observed, k), np.maximum(_tie_floor(x), _tie_floor(y)))
     if threshold is None:
         return p, np.zeros(len(x))
@@ -639,7 +641,7 @@ def _agreement(xs: Sequence[float], ys: Sequence[float]) -> dict[str, Any]:
 
 def length_bias(values: Iterable[TrialValue]) -> dict[str, Any] | None:
     """Within-task rank correlation of output tokens with reward, p clustered by task;
-    none below five trials or two tasks whose trials differ in length."""
+    none below five ranked trials or two tasks whose trials differ in length."""
     by_trial: dict[str, dict[str, Any]] = defaultdict(dict)
     for row in values:
         if row.value is not None and row.key in ("reward", LENGTH_KEY):
@@ -668,7 +670,8 @@ def length_bias(values: Iterable[TrialValue]) -> dict[str, Any] | None:
     y = np.concatenate([g[1] for g in groups])
     clusters = [g for g in groups if (g[0] ** 2).sum() > 0]
     sxx = float((x**2).sum())
-    if len(clusters) < 2 or sxx == 0 or y.std() == 0:
+    ranked = sum(len(gx) for gx, _ in clusters)
+    if len(clusters) < 2 or ranked < 5 or sxx == 0 or y.std() == 0:
         return None
     beta = float((x * y).sum()) / sxx
     scores = [float((gx * (gy - beta * gx)).sum()) for gx, gy in clusters]
@@ -684,7 +687,7 @@ def length_bias(values: Iterable[TrialValue]) -> dict[str, Any] | None:
     return {
         "rho": num(np.corrcoef(cx, cy)[0, 1]) if cy.std() > 0 else None,
         "p": num(p),
-        "n": sum(len(gx) for gx, _ in clusters),
+        "n": ranked,
         "tasks": g,
         # Review finding (PR 1437, plot only ranked tasks) left as is: the scatter is
         # raw tokens against raw reward, never the within-task ranks rho uses, so it
