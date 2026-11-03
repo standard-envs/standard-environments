@@ -784,7 +784,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
       selected={custom ? selected : lineup} select={custom ? select : selectLineup} limit={BOARD_LINEUP}
       actions={(runGroups, computedAt) => <ExportControl lineup={runGroups} userId={identity.userId} computedAt={computedAt} />}
       attention={(model, computedAt) => <WorthAnalyzing model={model} board={boardSource} source={source} computedAt={computedAt} userId={identity.userId ?? ""} />} /> : null}
-    {workspace === "analysis" ? <AnalyzeIssues source={source} reports={reports.map((found) => `${found.data?.newest?.analysisId}:${found.data?.newest?.status}`).join()} /> : null}
+    {workspace === "analysis" ? <AnalyzeIssues source={source} reports={reports.map((found) => ({ analysisId: found.data?.newest?.analysisId, status: found.data?.newest?.status }))} /> : null}
     {workspace === "analysis" ? <div ref={viewedReport} className={`scroll-mt-24 ${viewedId ? "min-h-screen" : ""}`}><AnalysisWorkspace chosen={chosen} reports={reports} hasPrompts={hasPrompts} openRecommendations={openRecommendations} pick={pick} listsOpen={listsOpen} setListOpen={(id, open) => setListsOpen((prev) => { const next = new Set(prev); if (open) next.add(id); else next.delete(id); return next; })} onDeleted={dismissDeletedAnalyses} /></div> : null}
   </section>;
 }

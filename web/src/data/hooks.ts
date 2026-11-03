@@ -1009,7 +1009,7 @@ export function useForkComparison(
 ): Workspace {
   const queryClient = useQueryClient();
   // Set by a gate start until the draft shows it running; the start's job is the change.
-  const [gateStarted, setGateStarted] = useState<string | null>(null);
+  const [gateStarted, setGateStarted] = useState<{ draftId: string; devUserId: string } | null>(null);
   const draftKey = queryKeys.forkComparisonDraft(draftId, devUserId);
   const draft = useQuery({
     queryKey: draftKey,
@@ -1018,7 +1018,7 @@ export function useForkComparison(
     enabled: Boolean(draftId) && Boolean(devUserId),
   });
   const gateActive = draft.data?.gateRun.active ?? false;
-  const startedHere = gateStarted === `${draftId}\u0000${devUserId}`;
+  const startedHere = gateStarted?.draftId === draftId && gateStarted.devUserId === devUserId;
   if (startedHere && gateActive) setGateStarted(null);
   useEffect(() => {
     if (!startedHere) return;
@@ -1075,7 +1075,7 @@ export function useForkComparison(
     onError: () =>
       queryClient.invalidateQueries({ queryKey: draftKey }),
     onSuccess: () => {
-      setGateStarted(`${draftId}\u0000${devUserId}`);
+      setGateStarted({ draftId, devUserId });
       return Promise.all([
         queryClient.invalidateQueries({ queryKey: draftKey }),
         queryClient.invalidateQueries({

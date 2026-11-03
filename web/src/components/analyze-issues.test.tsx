@@ -59,7 +59,7 @@ function serve(...issues: unknown[]) {
 
 /** The panel inside a query client, fresh unless a rerender passes the same one. */
 function panel(client = new QueryClient({ defaultOptions: { queries: { retry: false } } })): ReactNode {
-  return <QueryClientProvider client={client}><LiveEventsProvider><AnalyzeIssues source={customBenchmarkSource(BENCHMARK)} reports="a1:ready" /></LiveEventsProvider></QueryClientProvider>;
+  return <QueryClientProvider client={client}><LiveEventsProvider><AnalyzeIssues source={customBenchmarkSource(BENCHMARK)} reports={[{ analysisId: "a1", status: "ready" }]} /></LiveEventsProvider></QueryClientProvider>;
 }
 
 beforeEach(() => { installFakeEventSource(); zero.rows = undefined; zero.asked = []; navigation.isAdmin = true; navigation.replace.mockClear(); });
@@ -195,7 +195,7 @@ it("lets the replica move a listed issue, and keeps the list while it is revoked
 it("shows no row of the previous source while another source loads", async () => {
   serve(wire());
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const shown = (benchmark: string) => <QueryClientProvider client={client}><LiveEventsProvider><AnalyzeIssues source={customBenchmarkSource(benchmark)} reports="a1:ready" /></LiveEventsProvider></QueryClientProvider>;
+  const shown = (benchmark: string) => <QueryClientProvider client={client}><LiveEventsProvider><AnalyzeIssues source={customBenchmarkSource(benchmark)} reports={[{ analysisId: "a1", status: "ready" }]} /></LiveEventsProvider></QueryClientProvider>;
   const view = render(shown(BENCHMARK));
   await screen.findByRole("heading", { name: "Issues · 1 open, 0 resolved" });
   vi.stubGlobal("fetch", vi.fn(() => new Promise(() => undefined)));

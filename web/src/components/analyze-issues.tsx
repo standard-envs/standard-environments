@@ -100,15 +100,18 @@ function IssueRow({ issue, refinable }: { issue: ImprovementIssue; refinable: bo
   </li>;
 }
 
+/** One benchmark analysis whose newest report the issues list follows. */
+export type IssuesReport = { readonly analysisId?: string; readonly status?: string };
+
 /** What analyses found on this benchmark across runs, known to each new analysis.
  *  *reports* moves when an analysis is filed, so its issues appear without a reload. */
-export function AnalyzeIssues({ source, reports }: { source: BenchmarkSource; reports: string }) {
+export function AnalyzeIssues({ source, reports }: { source: BenchmarkSource; reports: readonly IssuesReport[] }) {
   const { identity, capabilities } = useIdentity();
   const refinable = capabilities.isAdmin && source.kind === "custom";
-  const issuesOptions = issuesQuery(identity.userId, source, reports);
+  const issuesOptions = issuesQuery(identity.userId, source, reports.map((report) => `${report.analysisId}:${report.status}`).join());
   const listed = useQuery(issuesOptions);
   // A report's findings are recorded after it reads ready, and that write notifies its `analysis:` subject.
-  useLiveSubjects(reports.split(",").map((report) => liveSubject.analysis(report.split(":")[0]?.replace(/^undefined$/, ""))), issuesOptions.queryKey);
+  useLiveSubjects(reports.map((report) => liveSubject.analysis(report.analysisId)), issuesOptions.queryKey);
   const ids = useMemo(() => (listed.data ?? []).slice(0, LIVE_ROWS).map((issue) => issue.issueId), [listed.data]);
   const live = useZeroImprovementIssues(ids, ids.length > 0);
   const issues = useMemo(() => withLiveState(listed.data ?? [], Array.isArray(live) ? live : []), [listed.data, live]);

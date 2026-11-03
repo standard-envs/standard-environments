@@ -4777,7 +4777,7 @@ describe("stored CLI lists (main VM)", () => {
     const onTargetsChange = vi.fn();
     installFakeEventSource();
     const { Wrapper } = liveWrapper();
-    render(
+    const view = render(
       <Wrapper>
         <AgentSelector
           agents={[verdictOf(loads[0]!)]}
@@ -4789,7 +4789,9 @@ describe("stored CLI lists (main VM)", () => {
         />
       </Wrapper>,
     );
-    return { onLoadAgentModels, onTargetsChange };
+    /** Unmount the selector and keep the tab's live stream mounted. */
+    const unmountSelector = () => view.rerender(<Wrapper>{null}</Wrapper>);
+    return { onLoadAgentModels, onTargetsChange, unmountSelector };
   };
   const listingRow = codex({ freshness: "unavailable", reason: "listing", models: [] });
 
@@ -4829,6 +4831,24 @@ describe("stored CLI lists (main VM)", () => {
       );
       expect(view.onLoadAgentModels).toHaveBeenCalledTimes(3);
       expect(screen.queryByText(/main VM is listing/)).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("drops a pick's listing wait when the selector unmounts", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const view = pickWhileListing([listingRow]);
+
+      await userEvent.selectOptions(screen.getByRole("combobox", { name: "Harness" }), "codex");
+      expect(await screen.findByText(/main VM is listing this sign-in's models/)).toBeVisible();
+      expect(streamSubjects()).toEqual([expect.stringMatching(/^listings:/)]);
+      view.unmountSelector();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1);
+      });
+      expect(streamSubjects()).toEqual([]);
     } finally {
       vi.useRealTimers();
     }

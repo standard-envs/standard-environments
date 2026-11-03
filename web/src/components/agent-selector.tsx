@@ -989,6 +989,12 @@ export function AgentSelector({
   // Picks of different harnesses all land; a newer pick of the same harness,
   // or any newer pick once one target fills the selector, supersedes.
   const pickSeq = useRef(new Map<string, number>());
+  // Ends a pick's listing wait, and its live subscription, once a newer pick or unmount supersedes it.
+  const pickWaits = useRef(new Map<string, AbortController>());
+  useEffect(() => {
+    const waits = pickWaits.current;
+    return () => { for (const wait of waits.values()) wait.abort(); };
+  }, []);
   // Rows picks resolved, for a sibling pick landing before `rows` catches up.
   const resolvedRows = useRef(new Map<string, AgentRosterEntry>());
 
@@ -997,6 +1003,9 @@ export function AgentSelector({
     const key = maxTargets === 1 ? "" : name;
     const seq = (pickSeq.current.get(key) ?? 0) + 1;
     pickSeq.current.set(key, seq);
+    pickWaits.current.get(key)?.abort();
+    pickWaits.current.delete(key);
+    let wait: AbortController | undefined;
     const loaded = rowNamed(rows, name);
     if (loaded && !catalogIsListing(loaded)) {
       addHarness(name, loaded, targetRows, targets);
@@ -1017,6 +1026,8 @@ export function AgentSelector({
         if (seq !== pickSeq.current.get(key)) return;
         setPickRefusal(`${name}: ${catalogUnavailableReasonLabel("listing")}`);
         const listings = liveSubject.listings(viewerId);
+        wait = new AbortController();
+        pickWaits.current.set(key, wait);
         row = await readUntil(live, {
           subjects: listings ? [listings] : [],
           read: () => onLoadAgentModels(name),
@@ -1025,6 +1036,7 @@ export function AgentSelector({
           timeout: () => new Error(listingStalledMessage(name)),
           cancelled: () => seq !== pickSeq.current.get(key),
           since: readAt,
+          signal: wait.signal,
         });
         if (seq !== pickSeq.current.get(key)) return;
       }
@@ -1035,10 +1047,11 @@ export function AgentSelector({
       const known = new Map([...resolvedRows.current, ...view.rows]).set(name, row);
       addHarness(name, row, [...known.values()], view.targets);
     } catch (error) {
-      if (seq !== pickSeq.current.get(key)) return;
+      if (seq !== pickSeq.current.get(key) || wait?.signal.aborted) return;
       setPendingHarness("");
       setPickRefusal(`${name}: ${error instanceof Error ? error.message : String(error)}`);
     } finally {
+      if (wait && pickWaits.current.get(key) === wait) pickWaits.current.delete(key);
       setLoadingHarnesses((loading) => loading.filter((n) => n !== name));
     }
   }
