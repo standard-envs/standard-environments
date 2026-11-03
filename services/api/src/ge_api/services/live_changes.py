@@ -22,9 +22,8 @@ HEARTBEAT_SECONDS = 15
 
 logger = logging.getLogger(__name__)
 
-#: Who may hear each subject kind: `sync` uses the Zero/REST read rule of that name,
-#: `self` is the viewer's own id (jobs under `user`, rarer owned rows apart so a busy
-#: run wakes none of them), `open` names no row. The next kind is one row here.
+#: Who may hear each subject kind: `sync` uses the Zero/REST rule of that name, `self`
+#: only the viewer's own id (rarer owned rows apart from `user`), `open` names no row.
 LIVE_KINDS: dict[str, Literal["sync", "self", "open"]] = {
     "job": "sync",
     "trial": "sync",

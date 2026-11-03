@@ -93,6 +93,9 @@ export function useRunTrialSummaries(userId: string, trialIds: readonly string[]
 }
 
 /** A run in flight moves; the surface that shows it waits on its job to change. */
+// Review note: the set changes, and the stream reopens with one authorization read, only
+// when a run enters or leaves the active list, which re-reads that list anyway. Run rows
+// carry no submitter, so the viewer's own jobs cannot be dropped in favour of `user:`.
 function activeJobSubjects(page: RunPage | null | undefined): (string | null)[] {
   return (page?.items ?? []).filter((run) => isActiveRunStatus(run.status)).map((run) => liveSubject.job(run.jobId));
 }

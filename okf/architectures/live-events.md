@@ -43,6 +43,7 @@ one LISTEN connection per replica, and the SSE response shape of the Task QA str
   holds its next one for `BATCH_SECONDS` (1 s), so a burst of writes costs one re-read a
   second. No page re-reads on a timer.
 - If a tab's live stream drops, the page re-reads once when it reconnects, then waits again.
+  A hidden tab holds no stream; showing it reopens the stream and re-reads once.
 - A stream carries only subject names ("this changed"), never data. Access is checked once,
   when the tab subscribes, with the read rules Zero and REST use (`sync_reads`). A subject
   the viewer may not read is dropped from the stream without an error, so that page simply
@@ -98,6 +99,11 @@ stream once, and the old stream stays open until the new one sends `ready`, so n
 falls between them. `readUntil` and `waitForQuery` serve the two imperative waits (a first
 pick, a relist) the same way, each with its own deadline and no timer re-read.
 
+A dropped connection is retried by `EventSource` itself. A stream the API refuses (an HTTP
+error status) is reopened after 2 s, doubling to at most 30 s with up to 25% jitter, and
+the delay starts over once a stream sends `ready`. While `document.visibilityState` is
+`hidden` the provider closes the stream and keeps its subscriptions.
+
 A page reads a row and then subscribes, so a change can land in between. Two rules close
 that gap. When a stream sends `ready`, every subscription whose subject that stream newly
 hears re-reads once. When a subscription joins a stream that already hears its subject, it
@@ -117,8 +123,16 @@ stores it when it changed, one `model_endpoints` column per Studio field
 (`studio_load_phase`, `studio_load_bytes_loaded`, `studio_load_bytes_total`,
 `studio_load_fraction`). The `model_endpoints` trigger turns that write into an `endpoints:`
 event, the load form re-reads the progress route on it, and the route serves the stored row
-instead of asking Studio. The load task clears the columns with its lease. Load state and errors still live in the
-process-local job registry, as before.
+instead of asking Studio. The load task clears the columns with its lease. Load state and
+errors still live in the process-local job registry, as before. A failed write is retried on
+the next tick.
+
+A load whose job died with its process (a deploy or crash mid-load) is adopted by the next
+progress read that finds Studio loading with no job for that endpoint: the read stores the
+progress, registers a job for the follower, and the follower ends that job when Studio goes
+idle, clearing the columns so the page hears the end. The load form retries a failed
+progress read after 1, 2 and 4 s before it gives up; that retries a failed request and never
+re-reads an unchanged load.
 
 ## Out of scope
 

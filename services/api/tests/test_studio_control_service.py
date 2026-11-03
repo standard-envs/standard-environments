@@ -225,3 +225,59 @@ def test_saved_request_round_trips_through_registry_options() -> None:
         "--flash-attn",
         "on",
     ]
+
+
+async def test_a_failed_progress_write_does_not_end_the_follower(monkeypatch) -> None:
+    """One failed row write leaves the follower running; the next tick stores it."""
+    import asyncio
+    from datetime import UTC, datetime
+    from uuid import uuid4
+
+    from ge_api.services import studio_control
+    from ge_core.adapters.studio_control import StudioLoadProgress
+
+    monkeypatch.setattr(studio_control, "_FOLLOW_SECONDS", 0)
+    progress = StudioLoadProgress(
+        phase="loading_weights", bytes_loaded=50, bytes_total=100, fraction=0.5
+    )
+
+    async def fetch(*_: object) -> StudioLoadProgress:
+        """Answer every progress read with one running load's snapshot."""
+        return progress
+
+    monkeypatch.setattr(studio_control, "fetch_load_progress", fetch)
+    job = studio_control.StudioLoadJob(
+        load_request_id="r",
+        gateway_alias="a",
+        started_at=datetime.now(UTC),
+        follow=(object(), object()),  # type: ignore[arg-type]
+    )
+    writes: list[object] = []
+
+    class Session:
+        """A session whose first write fails the way a dropped connection does."""
+
+        async def __aenter__(self) -> Session:
+            """Open the session."""
+            return self
+
+        async def __aexit__(self, *_: object) -> bool:
+            """Close the session without swallowing an error."""
+            return False
+
+        async def execute(self, statement: object) -> None:
+            """Fail the first write, then record each one."""
+            writes.append(statement)
+            if len(writes) == 1:
+                raise ConnectionError("database went away")
+
+        async def commit(self) -> None:
+            """Commit, and let the load finish so the follower exits."""
+            job.state = "loaded"
+
+    await asyncio.wait_for(
+        studio_control._follow_loads({uuid4(): job}, Session),  # type: ignore[arg-type]
+        timeout=2,
+    )
+    assert len(writes) == 2
+    assert job.stored == studio_control._stored_progress(job, progress)

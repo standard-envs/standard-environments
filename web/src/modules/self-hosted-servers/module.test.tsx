@@ -749,10 +749,8 @@ describe("studio load/unload (ticket 144, studio-load layer 2)", () => {
     expect(loadProgress).not.toHaveBeenCalled();
     const [subject] = streamSubjects();
     expect(subject).toMatch(/^endpoints:/);
-    for (let i = 0; i < 4; i += 1) {
-      await act(async () => { emitChange([subject!]); await vi.advanceTimersByTimeAsync(0); });
-    }
-    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    // One change's read fails, and its retries after 1, 2 and 4 s fail too.
+    await act(async () => { emitChange([subject!]); await vi.advanceTimersByTimeAsync(7_000); });
     expect(load).toHaveBeenCalledTimes(1);
     expect(loadProgress).toHaveBeenCalledTimes(4);
     expect(refresh).not.toHaveBeenCalled();

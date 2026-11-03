@@ -158,6 +158,26 @@ def _ensure_follower(
         _followers[id(jobs)] = asyncio.create_task(_follow_loads(jobs, sessionmaker))
 
 
+async def _store_progress(
+    sessionmaker: async_sessionmaker[AsyncSession],
+    endpoint_id: UUID,
+    job: StudioLoadJob,
+    stored: dict | None,
+) -> None:
+    """Write `stored` to the endpoint row while `job`'s lease still holds it."""
+    async with sessionmaker() as session:
+        await session.execute(
+            sa.update(ModelEndpoint)
+            .where(
+                ModelEndpoint.endpoint_id == endpoint_id,
+                ModelEndpoint.studio_load_expires_at == job.lease_until,
+            )
+            .values(**_progress_columns(stored))
+        )
+        await session.commit()
+    job.stored = stored
+
+
 async def _follow_loads(
     jobs: dict[UUID, StudioLoadJob],
     sessionmaker: async_sessionmaker[AsyncSession],
@@ -178,20 +198,19 @@ async def _follow_loads(
                         live = await fetch_load_progress(*job.follow)
                     except Exception:
                         logger.debug("load progress unavailable for %s", endpoint_id)
-                stored = _stored_progress(job, live)
+                # An adopted load has no task to end it; Studio going idle ends it.
+                ended = job.task is None and live is not None and live.phase is None
+                stored = None if ended else _stored_progress(job, live)
                 if stored == job.stored or job.state != "loading":
                     continue
-                async with sessionmaker() as session:
-                    await session.execute(
-                        sa.update(ModelEndpoint)
-                        .where(
-                            ModelEndpoint.endpoint_id == endpoint_id,
-                            ModelEndpoint.studio_load_expires_at == job.lease_until,
-                        )
-                        .values(**_progress_columns(stored))
-                    )
-                    await session.commit()
-                job.stored = stored
+                try:
+                    await _store_progress(sessionmaker, endpoint_id, job, stored)
+                except Exception:
+                    # `stored` stays unchanged, so the next tick writes it again.
+                    logger.warning("storing load progress failed for %s", endpoint_id)
+                    continue
+                if ended:
+                    jobs.pop(endpoint_id, None)
     finally:
         if _followers.get(id(jobs)) is asyncio.current_task():
             del _followers[id(jobs)]
@@ -734,6 +753,7 @@ async def progress(
     gateway_alias: str,
     *,
     jobs: dict[UUID, StudioLoadJob],
+    sessionmaker: async_sessionmaker[AsyncSession],
 ) -> StudioProgressView:
     """The process-local job when it matches this alias, else a state
     derived from Studio's own live status and progress."""
@@ -801,6 +821,24 @@ async def progress(
         if job is not None:
             jobs.pop(endpoint.endpoint_id, None)
         state = "loading"
+        if endpoint.endpoint_id not in jobs:
+            # A load no job follows (its process restarted) is followed from here;
+            # storing it now means its end always changes the row the page waits on.
+            adopted = StudioLoadJob(
+                "adopted",
+                gateway_alias,
+                datetime.now(UTC),
+                lease_until=endpoint.studio_load_expires_at,
+                follow=(default_transport, target),
+            )
+            await _store_progress(
+                sessionmaker,
+                endpoint.endpoint_id,
+                adopted,
+                _stored_progress(adopted, live),
+            )
+            jobs[endpoint.endpoint_id] = adopted
+            _ensure_follower(jobs, sessionmaker)
     else:
         if job is not None:
             jobs.pop(endpoint.endpoint_id, None)

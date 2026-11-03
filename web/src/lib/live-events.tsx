@@ -23,6 +23,9 @@ export class LiveEvents {
   private stopCache: (() => void) | undefined;
   private dropped = false;
   private scheduled = false;
+  private hidden = false;
+  // Refused reopens since the last ready stream; each one waits twice as long.
+  private refusals = 0;
   private retry: ReturnType<typeof setTimeout> | undefined;
 
   /** Hold the query client whose reads this stream re-runs; nothing starts until a subscription. */
@@ -60,6 +63,21 @@ export class LiveEvents {
     this.changedAt.clear();
     this.fetchedAt.clear();
     this.dropped = false;
+    this.hidden = false;
+    this.refusals = 0;
+  }
+
+  /** Hold no stream while the tab is hidden; showing it reopens and re-reads everything once. */
+  setHidden(hidden: boolean): void {
+    if (hidden === this.hidden) return;
+    this.hidden = hidden;
+    if (!hidden) return this.schedule();
+    clearTimeout(this.retry);
+    this.retire();
+    if (this.stream) this.dropped = true;
+    this.stream?.close();
+    this.stream = undefined;
+    this.streamSet = "";
   }
 
   /** Reopen once per tick however many queries mounted or left in it. */
@@ -75,6 +93,7 @@ export class LiveEvents {
   /** Open a stream for the current subject set; older ones close once the new one is ready,
    *  so no change falls in a gap between them. */
   private open(): void {
+    if (this.hidden) return;
     const subjects = [...new Set([...this.subscriptions].flatMap((s) => [...s.subjects]))].sort();
     const set = subjects.join("\n");
     if (set === this.streamSet && this.stream) return;
@@ -94,6 +113,7 @@ export class LiveEvents {
     stream.addEventListener("ready", () => {
       if (stream !== this.stream) return;
       this.retire();
+      this.refusals = 0;
       // A subject this stream newly hears was read before the server listened for it.
       const fresh = new Set(subjects.filter((subject) => !this.readySet.has(subject)));
       this.readySet = new Set(subjects);
@@ -113,7 +133,9 @@ export class LiveEvents {
       // EventSource retries a dropped connection itself; an HTTP refusal closes it.
       if (stream.readyState === EventSource.CLOSED && stream === this.stream) {
         this.stream = undefined;
-        this.retry = setTimeout(() => this.open(), 2000);
+        const delay = Math.min(2000 * 2 ** this.refusals, 30_000);
+        this.refusals += 1;
+        this.retry = setTimeout(() => this.open(), delay * (1 + Math.random() / 4));
       }
     };
   }
@@ -150,7 +172,15 @@ const LiveEventsContext = createContext<LiveEvents | null>(null);
 export function LiveEventsProvider({ children }: { children: ReactNode }) {
   const client = useQueryClient();
   const [live] = useState(() => new LiveEvents(client));
-  useEffect(() => () => live.close(), [live]);
+  useEffect(() => {
+    const onVisibility = () => live.setHidden(document.visibilityState === "hidden");
+    onVisibility();
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibility);
+      live.close();
+    };
+  }, [live]);
   return <LiveEventsContext.Provider value={live}>{children}</LiveEventsContext.Provider>;
 }
 

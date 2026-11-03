@@ -4021,10 +4021,8 @@ describe("Studio load form (studio-load layer 2)", () => {
     await vi.advanceTimersByTimeAsync(0);
     const [subject] = streamSubjects();
     expect(subject).toMatch(/^endpoints:/);
-    for (let i = 0; i < 4; i += 1) {
-      await act(async () => { emitChange([subject!]); await vi.advanceTimersByTimeAsync(0); });
-    }
-    await vi.advanceTimersByTimeAsync(0);
+    // One change's read fails, and its retries after 1, 2 and 4 s fail too.
+    await act(async () => { emitChange([subject!]); await vi.advanceTimersByTimeAsync(7_000); });
     expect(onLoadStudioProgress).toHaveBeenCalledTimes(4);
     expect(settled).toHaveBeenCalledWith("1a2b3c4d-0000-4000-8000-000000000001");
   });

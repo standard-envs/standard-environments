@@ -15,13 +15,27 @@ import { useIdentity } from "@/lib/identity";
 import { liveSubject, readUntil, useLiveEvents } from "@/lib/live-events";
 import { STUDIO_LOAD_HELP, type LoadFieldHelp } from "@/lib/studio-load-help";
 
-// Consecutive transient progress failures tolerated before giving up.
+// Retries of one failed progress read, after 1, 2 and 4 s, before giving up.
 const MAX_PROGRESS_FAILURES = 3;
 // Mirrors StudioLoadRequest (services/api schemas): 32 entries, 200 chars each.
 const MAX_EXTRA_ARGS = 32;
 const MAX_EXTRA_ARG_CHARS = 200;
 const ACTION_UNAVAILABLE = "Loading is not available in this view.";
 const IDLE_MESSAGE = "Load is no longer tracked; refresh the server to re-check.";
+
+/** Run `read`, retrying a failed attempt after 1, 2 and 4 s unless `stopped()`; only a
+ *  failed request is retried, so an unchanged load is never re-read on a timer. */
+function readWithRetries<T>(read: () => Promise<T>, stopped: () => boolean, retries = MAX_PROGRESS_FAILURES, delayMs = 1_000): Promise<T> {
+  return read().catch((error: unknown) => {
+    if (retries <= 0 || stopped()) throw error;
+    return new Promise<T>((resolve, reject) => {
+      setTimeout(() => {
+        if (stopped()) reject(error);
+        else readWithRetries(read, stopped, retries - 1, delayMs * 2).then(resolve, reject);
+      }, delayMs);
+    });
+  });
+}
 
 const FIELD =
   "h-6 w-full rounded-sm border border-border bg-bg px-1.5 font-mono text-[10.5px] text-text outline-none focus:border-accent disabled:opacity-50";
@@ -205,8 +219,6 @@ export function StudioLoadForm({
   const endpointsSubject = liveSubject.endpoints(identity.userId);
   // Removes the live subscription that re-reads progress while a load runs.
   const followStopRef = useRef<(() => void) | null>(null);
-  // Consecutive transient progress failures; reset on any real response.
-  const progressFailuresRef = useRef(0);
   // Bumped on every stop/restart; a response checks it against its own
   // capture to discard a stale reply from a superseded or unmounted wait.
   const followTokenRef = useRef(0);
@@ -246,7 +258,7 @@ export function StudioLoadForm({
 
   /** Re-read a running load's progress and reconcile terminal model identity changes. */
   function readProgress(token: number) {
-    onLoadProgress(endpointId, model.gatewayAlias)
+    readWithRetries(() => onLoadProgress(endpointId, model.gatewayAlias), () => followTokenRef.current !== token)
       .then(async (next) => {
         if (followTokenRef.current !== token) return;
         if (!next) {
@@ -254,7 +266,6 @@ export function StudioLoadForm({
           setStatus(idleStatus("failed", ACTION_UNAVAILABLE));
           return;
         }
-        progressFailuresRef.current = 0;
         setStatus(next);
         if (next.state === "loaded") {
           stopFollowing();
@@ -271,9 +282,6 @@ export function StudioLoadForm({
       })
       .catch((error: unknown) => {
         if (followTokenRef.current !== token) return;
-        progressFailuresRef.current += 1;
-        // A transient failure waits for the next change the server records.
-        if (progressFailuresRef.current <= MAX_PROGRESS_FAILURES) return;
         stopFollowing();
         setStatus(
           idleStatus(
@@ -281,8 +289,8 @@ export function StudioLoadForm({
             error instanceof Error ? error.message : "load progress failed",
           ),
         );
-        // The server-side load may have finished during these transient
-        // failures; a re-check reads the cached state honestly.
+        // The server-side load may have finished while the reads failed; a
+        // re-check reads the cached state honestly.
         onLoaded();
       });
   }
@@ -290,7 +298,6 @@ export function StudioLoadForm({
   /** Follow a running load: each change to the viewer's endpoints re-reads its progress. */
   function startFollowing(since: number) {
     stopFollowing();
-    progressFailuresRef.current = 0;
     const token = followTokenRef.current;
     if (live && endpointsSubject) {
       followStopRef.current = live.add([endpointsSubject], () => readProgress(token), since);
@@ -393,24 +400,17 @@ export function StudioLoadForm({
       // re-reading on each change it records to the viewer's endpoints.
       if (next?.state === "loading") {
         setStatus(next);
-        let failures = 0;
-        let last: StudioLoadStatus = next;
         next = await readUntil(live, endpointsSubject ? [endpointsSubject] : [], async () => {
           try {
-            const read = await onLoadProgress(endpointId, model.gatewayAlias);
-            failures = 0;
-            if (read?.state === "loading") {
-              last = read;
-              setStatus(read);
-            }
+            const read = await readWithRetries(
+              () => onLoadProgress(endpointId, model.gatewayAlias),
+              () => token !== followTokenRef.current,
+            );
+            if (read?.state === "loading") setStatus(read);
             return read;
           } catch (error) {
-            failures += 1;
-            if (failures > MAX_PROGRESS_FAILURES) {
-              await onLoaded();
-              throw error;
-            }
-            return last;
+            await onLoaded();
+            throw error;
           }
         }, (read) => read?.state !== "loading", null, () => new Error("unreachable"),
         () => token !== followTokenRef.current, since);

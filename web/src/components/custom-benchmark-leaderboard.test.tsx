@@ -205,14 +205,14 @@ it("uses the server page size for navigation and displayed ranges", async () => 
   await waitFor(() => expect(lastPageRead(fetch)).toContain("offset=0"));
 });
 
-it("refreshes even when no active group is visible on the first group page", async () => {
+it("reads the page once and re-reads nothing on a timer; Zero carries later changes", async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   try {
-    let reads = 0;
-    mount(() => page({ items: [row({ mean_score: ++reads === 1 ? 0.14 : 0.42 })] }));
+    const fetch = mount(() => page({ items: [row({ mean_score: 0.14 })] }));
     await screen.findAllByText("0.1400");
-    await act(() => vi.advanceTimersByTimeAsync(30_000));
-    expect(await screen.findByText("0.4200")).toBeInTheDocument();
+    const reads = fetch.mock.calls.length;
+    await act(() => vi.advanceTimersByTimeAsync(120_000));
+    expect(fetch).toHaveBeenCalledTimes(reads);
   } finally {
     vi.useRealTimers();
   }

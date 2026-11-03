@@ -130,6 +130,54 @@ describe("LiveEvents", () => {
     }
   });
 
+  it("backs off a refused stream's reopen, and starts over once a stream is ready", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(Math, "random").mockReturnValue(0);
+    try {
+      const live = new LiveEvents(client, "/live");
+      live.add(["job:a"], ["job", "a"]);
+      await vi.advanceTimersByTimeAsync(0);
+      const refuse = () => {
+        const stream = FakeSource.instances.at(-1)!;
+        stream.readyState = FakeSource.CLOSED;
+        stream.onerror?.();
+      };
+      for (const delay of [2_000, 4_000, 8_000]) {
+        const opened = FakeSource.instances.length;
+        refuse();
+        await vi.advanceTimersByTimeAsync(delay - 1);
+        expect(FakeSource.instances).toHaveLength(opened);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(FakeSource.instances).toHaveLength(opened + 1);
+      }
+      FakeSource.instances.at(-1)!.emit("ready");
+      const opened = FakeSource.instances.length;
+      refuse();
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(FakeSource.instances).toHaveLength(opened + 1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("holds no stream while the tab is hidden, and re-reads everything once it is shown", async () => {
+    const live = new LiveEvents(client, "/live");
+    live.add(["job:a"], ["job", "a"]);
+    await tick();
+    FakeSource.instances[0].emit("ready");
+    invalidate.mockClear();
+    live.setHidden(true);
+    expect(FakeSource.instances[0].closed).toBe(true);
+    live.add(["job:b"], ["job", "b"]);
+    await tick();
+    expect(FakeSource.instances).toHaveLength(1);
+    live.setHidden(false);
+    await tick();
+    expect(FakeSource.instances).toHaveLength(2);
+    FakeSource.instances[1].emit("ready");
+    expect(invalidate).toHaveBeenCalledTimes(2);
+  });
+
   it("closes the stream when the last subscription leaves", async () => {
     const live = new LiveEvents(client, "/live");
     const remove = live.add(["job:a"], ["job", "a"]);

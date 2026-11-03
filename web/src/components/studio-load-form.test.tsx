@@ -602,7 +602,7 @@ describe("StudioLoadForm progress race safety (PR 409 finding 5)", () => {
 });
 
 describe("StudioLoadForm progress retry (PR 409 round 2 finding 1)", () => {
-  it("rides out transient progress failures and ends loaded after a later success", async () => {
+  it("retries a failed progress read after 1 and 2 s, with no further change, and ends loaded", async () => {
     vi.useFakeTimers();
     const onLoad = vi.fn().mockResolvedValue(idleStatus("loading"));
     const onLoadProgress = vi
@@ -624,7 +624,11 @@ describe("StudioLoadForm progress retry (PR 409 round 2 finding 1)", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: /^load$/i }));
     await onLoad.mock.results[0]!.value;
-    for (let change = 0; change < 3; change += 1) await endpointsChanged();
+    await endpointsChanged();
+    expect(onLoadProgress).toHaveBeenCalledTimes(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+    expect(onLoadProgress).toHaveBeenCalledTimes(2);
+    await act(async () => { await vi.advanceTimersByTimeAsync(2_000); });
 
     expect(onLoadProgress).toHaveBeenCalledTimes(3);
     expect(onLoaded).toHaveBeenCalledTimes(1);
@@ -648,7 +652,7 @@ describe("StudioLoadForm progress retry (PR 409 round 2 finding 1)", () => {
     expect(screen.getByText(failed.error)).toBeVisible();
   });
 
-  it("gives up after four consecutive progress failures and re-checks via onLoaded", async () => {
+  it("gives up after a read and three retries fail, and re-checks via onLoaded", async () => {
     vi.useFakeTimers();
     const onLoad = vi.fn().mockResolvedValue(idleStatus("loading"));
     const onLoadProgress = vi.fn().mockRejectedValue(new Error("network blip"));
@@ -666,8 +670,8 @@ describe("StudioLoadForm progress retry (PR 409 round 2 finding 1)", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: /^load$/i }));
     await onLoad.mock.results[0]!.value;
-    for (let change = 0; change < 4; change += 1) await endpointsChanged();
-    await vi.advanceTimersByTimeAsync(0);
+    await endpointsChanged();
+    await act(async () => { await vi.advanceTimersByTimeAsync(7_000); });
 
     expect(onLoadProgress).toHaveBeenCalledTimes(4);
     expect(screen.getByText("network blip")).toBeInTheDocument();
