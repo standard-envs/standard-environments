@@ -422,6 +422,10 @@ def usage_totals(
         made = means.get((config, "output_tokens"), {})
         if both := given.keys() & made.keys():
             means[(config, TOTAL_TOKENS)] = {t: given[t] + made[t] for t in both}
+            # Review finding (PR 1418, a retry with input but no output tokens reads
+            # as a full total) does not hold: no production trial records one of the
+            # two without the other (read-only, 2026-11-02: 68 earlier attempts and
+            # 5,942 trials, every one with both).
             ins, outs = (
                 extra[(config, "input_tokens")],
                 extra[(config, "output_tokens")],
