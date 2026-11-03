@@ -304,7 +304,8 @@ holds, for every two run groups and measure, both totals over only the tasks bot
 Total tokens is input plus output, on the tasks that record both. A round's total sums
 the counted runs' own means only. What their earlier, retried attempts spent (`RETRIED`)
 is stored beside it: `retried` is each task's retried spend divided over its counted runs,
-summed, and `retried_tasks` counts the tasks that had any. Each receipt the projector
+summed, and `retried_tasks` counts the tasks that had any, one whose earlier attempt
+recorded no usage included (16 of 84 on production, 2026-11-02). Each receipt the projector
 stores on a run's outcome (`trial_outcomes.usage`) counts once per run group and task, at
 its own `trial_metric_values` row. The leaderboard's usage still charges a run its
 retries; the principal asked for the board's rounds to count the counted attempts only,

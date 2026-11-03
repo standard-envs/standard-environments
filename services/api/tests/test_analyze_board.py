@@ -1093,6 +1093,39 @@ async def test_a_rounds_usage_keeps_retried_spend_beside_the_counted_runs(
     assert rounds["total_tokens"]["retried"] == pytest.approx(100 + 10)
 
 
+async def test_a_retry_that_recorded_no_usage_still_makes_its_task_one_with_a_retry(
+    session, users
+):
+    """An earlier attempt whose agent started but recorded no usage (16 of 84 on
+    production, 2026-11-02) adds no spend; its task still counts as one with a retry."""
+    benchmark, tasks = await _benchmark(session, 1)
+    group = await _launch(session, benchmark, tasks, tasks)
+    failed, bare = await _trial(session, group, tasks[0], reward=None, failed=True)
+    # Shaped as production's 16: an agent start in Harbor's payload, no cost or tokens.
+    started = (FINISHED - timedelta(seconds=30)).isoformat()
+    bare.harbor_payload = {
+        **bare.harbor_payload,
+        "agent_execution": {"started_at": started},
+    }
+    await _trial(
+        session,
+        group,
+        tasks[0],
+        reward=0.5,
+        tokens=(200, 160, 20),
+        cost=2,
+        retry_of=failed,
+        member=False,
+    )
+    await drain_score_queue(session)
+    board = await _rebuilt(session, benchmark)
+    rounds = {r["key"]: r for r in board["usage"]["rounds"]}
+    assert rounds["cost_usd"]["total"] == pytest.approx(2)
+    assert rounds["cost_usd"]["retried"] == 0
+    assert rounds["cost_usd"]["retried_tasks"] == 1
+    assert rounds["total_tokens"]["retried_tasks"] == 1
+
+
 async def test_a_regraded_run_counts_as_regraded(client, session, users):
     """The board counts a run graded twice once, as regraded, whichever of its grades
     the leaderboard counts."""

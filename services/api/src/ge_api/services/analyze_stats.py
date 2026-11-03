@@ -401,8 +401,11 @@ def usage_totals(
 ) -> dict[str, Any]:
     """Each run group's one-round usage (its counted runs' task means, summed, with the
     `RETRIED` spend per run beside it) and each pair's sums over the tasks both have."""
-    spent = {(r["config"], r["task"], r["key"]): r["spent"] for r in retried}
-    # A task had a retry whatever the retry spent: one recorded 0 reasoning tokens.
+    spent = {
+        (r["config"], r["task"], r["key"]): r["spent"] for r in retried if r["key"]
+    }
+    # A task had a retry whatever the retry spent: one recorded 0 reasoning tokens, and
+    # 16 of 84 recorded no usage at all (production, 2026-11-02).
     had: dict[str, set[str]] = {}
     for r in retried:
         had.setdefault(r["config"], set()).add(r["task"])
