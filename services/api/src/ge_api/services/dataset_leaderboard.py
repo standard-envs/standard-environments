@@ -1241,7 +1241,7 @@ async def dataset_leaderboard(
     if result_rows and result_rows[0]["progress_config"] is not None:
         candidate = result_rows[0]
         nearest_incomplete_round = DatasetLeaderboardProgressRead(
-            configuration=_progress_configuration(
+            configuration=progress_configuration(
                 candidate["progress_config"],
                 candidate["progress_config_digest"],
                 candidate["progress_judges"],
@@ -1297,7 +1297,7 @@ def _contributors(
     ]
 
 
-def _progress_configuration(
+def progress_configuration(
     document: dict[str, Any],
     digest: str,
     judges: list[dict[str, Any]],

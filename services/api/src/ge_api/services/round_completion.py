@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-from collections.abc import Mapping
-from dataclasses import dataclass
+import json
+from collections import Counter
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
@@ -17,6 +19,9 @@ from sqlalchemy.orm import aliased, selectinload
 from ge_api.db.tables import (
     Campaign,
     CampaignTask,
+    CanonicalDatasetTask,
+    CustomBenchmark,
+    CustomBenchmarkTask,
     JobCredential,
     JobGatewayRoute,
     JobSubmission,
@@ -24,6 +29,8 @@ from ge_api.db.tables import (
     Trial,
     UserCredential,
 )
+from ge_api.db.tables.harness_releases import HarnessReleaseRow
+from ge_api.db.tables.identity import User
 from ge_api.db.tables.model_routes import JobModelRoute
 from ge_api.db.tables.run_groups import (
     RunGroup,
@@ -32,6 +39,10 @@ from ge_api.db.tables.run_groups import (
 )
 from ge_api.schemas import (
     RUN_GROUP_SUBSET_LIMIT,
+    BenchmarkLeaderboardPage,
+    BenchmarkLeaderboardRow,
+    DatasetLeaderboardContributorRead,
+    DatasetLeaderboardMissingTaskRead,
     DatasetLeaderboardProgressConfigurationRead,
     DatasetLeaderboardProgressRead,
     JobEnvSelectors,
@@ -42,13 +53,25 @@ from ge_api.schemas import (
     SandboxSelection,
 )
 from ge_api.services.agents import gateway_selection_id
-from ge_api.services.dataset_leaderboard import dataset_leaderboard
+from ge_api.services.custom_benchmark_leaderboard import benchmark_leaderboard
+from ge_api.services.dataset_leaderboard import (
+    contributor_label,
+    dataset_leaderboard,
+    progress_configuration,
+)
 from ge_api.services.evaluation_config import PROVIDER_DEFAULT
+from ge_api.services.group_owners import benchmark_owner
 from ge_api.services.harness_releases import freeze_launch_versions
 from ge_api.services.jobs import (
     grading_evidence_refusal,
     grading_replacement_is_active,
     replacement_gradings,
+)
+from ge_api.services.leaderboard_groups import saved_groups
+from ge_api.services.leaderboard_model_groups import (
+    ModelGroupOwner,
+    model_group_context,
+    model_group_page,
 )
 from ge_api.services.regrade import (
     latest_task_versions,
@@ -118,11 +141,46 @@ class RoundRegrade:
 @dataclass(frozen=True, slots=True)
 class RoundCompletion:
     """The incomplete round, the run-group requests that re-run its missing tasks,
-    and the tasks whose agent output only needs grading again."""
+    the tasks whose agent output only needs grading again, and the CLI versions."""
 
     progress: DatasetLeaderboardProgressRead
     requests: list[RunGroupSubmitRequest]
     regrades: list[RoundRegrade]
+    #: The CLI versions this round admits, newest first, and the one planned.
+    harness_versions: list[str] = field(default_factory=list)
+    harness_version: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class TaskSource:
+    """Where a completion's runs launch from: a published dataset or a private
+    benchmark, exactly one of them, as `RunGroupSubmitRequest` names it."""
+
+    dataset_id: UUID | None = None
+    custom_benchmark_id: UUID | None = None
+
+    def holds(self) -> sa.ColumnElement[bool]:
+        """The run groups launched over this source."""
+        if self.custom_benchmark_id is not None:
+            return RunGroup.custom_benchmark_id == self.custom_benchmark_id
+        return RunGroup.dataset_id == self.dataset_id
+
+
+@dataclass(frozen=True, slots=True)
+class RoundGap:
+    """One incomplete round from any leaderboard view: its progress, the current
+    tasks it misses, and the stored digests and rules that may fill it."""
+
+    source: TaskSource
+    progress: DatasetLeaderboardProgressRead
+    missing: list[UUID]
+    digests: frozenset[str]
+    #: A pooled row's admitted CLI versions per harness; None keeps the round's own.
+    admitted: dict[str, list[str]] | None = None
+    #: Identity of a private or model-group row, so two owners never share a key.
+    row_key: str = ""
+    judges: list[dict[str, Any]] = field(default_factory=list)
+    credential_sources: list[str] = field(default_factory=list)
 
 
 async def round_completion(
@@ -146,45 +204,78 @@ async def round_completion(
         raise RoundCompletionRefused(
             "the incomplete rounds changed since this page loaded; refresh and retry"
         )
+    gap = RoundGap(
+        TaskSource(dataset_id=dataset_id),
+        progress,
+        missing,
+        frozenset({progress.configuration.stored_digest}),
+    )
+    return await complete_gap(
+        session,
+        principal,
+        gap,
+        harness_versions_enabled=harness_versions_enabled,
+        storage=storage,
+        judge=judge,
+    )
+
+
+async def complete_gap(
+    session: AsyncSession,
+    principal: Principal,
+    gap: RoundGap,
+    *,
+    harness_versions_enabled: bool,
+    storage: ObjectStorage,
+    judge: JudgeOverride | None = None,
+    harness_version: str | None = None,
+) -> RoundCompletion:
+    """Plan the run groups and regrades that fill `gap` with its model locked, under
+    `judge` and the chosen admitted `harness_version` when given."""
+    progress, missing = gap.progress, gap.missing
     if not harness_versions_enabled:
         raise RoundCompletionRefused(
             "this deployment cannot pin a CLI version, so it cannot match the round"
         )
-    in_flight = await _tasks_in_flight(session, principal, dataset_id)
+    in_flight = await _tasks_in_flight(session, principal, gap.source)
     remaining = [task for task in missing if task not in in_flight]
     if not remaining:
         raise RoundCompletionRefused(
             "a completion of these tasks is still running (run group"
             f" {in_flight[missing[0]]}); it fills the round when it finishes"
         )
-    claimed = await _tasks_in_campaigns(session, dataset_id, progress.configuration)
-    remaining = [task for task in remaining if task not in claimed]
-    if not remaining:
-        raise RoundCompletionRefused(
-            "a campaign holds these tasks; it fills the round when it ends"
+    if gap.source.dataset_id is not None:
+        claimed = await _tasks_in_campaigns(
+            session, gap.source.dataset_id, progress.configuration, gap
         )
+        remaining = [task for task in remaining if task not in claimed]
+        if not remaining:
+            raise RoundCompletionRefused(
+                "a campaign holds these tasks; it fills the round when it ends"
+            )
     if judge is not None and judge.credential_id is not None:
         await _caller_credential(session, principal, judge.credential_id)
     regrades, regrading = await _regradable(
-        session, principal, progress.configuration.stored_digest, remaining, storage
+        session, principal, gap.digests, remaining, storage
     )
     remaining = [task for task in remaining if task not in regrades.keys() | regrading]
     if not remaining and not regrades:
         raise RoundCompletionRefused(
             "these tasks' regrades are still running; they fill the round when done"
         )
+    planned_regrades = [RoundRegrade(task, trial) for task, trial in regrades.items()]
     if not remaining:
-        return RoundCompletion(
-            progress,
-            [],
-            [RoundRegrade(task, trial) for task, trial in regrades.items()],
-        )
-    job = await _source_job(session, principal, progress.configuration.stored_digest)
+        version = progress.configuration.harness_version
+        return RoundCompletion(progress, [], planned_regrades, [version], version)
+    job, document, digest = await _source_job(session, principal, gap.digests)
+    configuration, choices = await _launch_configuration(
+        session, gap, document, digest, harness_version
+    )
     run = await _replayed_launch(
         session,
         principal,
         job,
-        progress,
+        configuration,
         max_spend_per_run_usd=await _own_launch_spend_limit(session, principal, job),
         judge=judge,
     )
@@ -199,7 +290,7 @@ async def round_completion(
         )
     except RoundCompletionRefused as exc:
         raise RoundCompletionRefused(
-            f"{progress.configuration.harness} {progress.configuration.harness_version}"
+            f"{configuration.harness} {configuration.harness_version}"
             f" can no longer be launched: {exc}"
         ) from exc
     requests = []
@@ -207,25 +298,83 @@ async def round_completion(
         chunk = remaining[start : start + RUN_GROUP_SUBSET_LIMIT]
         requests.append(
             RunGroupSubmitRequest(
-                dataset_id=dataset_id,
+                dataset_id=gap.source.dataset_id,
+                custom_benchmark_id=gap.source.custom_benchmark_id,
                 selection=RunGroupSubsetSelection(mode="subset", task_ids=chunk),
                 idempotency_key=await _completion_key(
-                    session, principal, progress.round_number, chunk, run
+                    session, principal, progress.round_number, chunk, run, gap.row_key
                 ),
                 run=run,
             )
         )
+    if gap.admitted is not None:
+        progress = progress.model_copy(update={"configuration": configuration})
     return RoundCompletion(
         progress,
         requests,
-        [RoundRegrade(task, trial) for task, trial in regrades.items()],
+        planned_regrades,
+        choices,
+        configuration.harness_version,
+    )
+
+
+async def _launch_configuration(
+    session: AsyncSession,
+    gap: RoundGap,
+    document: dict[str, Any],
+    digest: str,
+    harness_version: str | None,
+) -> tuple[DatasetLeaderboardProgressConfigurationRead, list[str]]:
+    """The configuration the completion replays and the CLI versions it may pin: the
+    round's own for an exact round, else the source run's under an admitted version."""
+    if gap.admitted is None:
+        configuration = gap.progress.configuration
+        if harness_version not in (None, configuration.harness_version):
+            raise RoundCompletionRefused(
+                f"this round keeps its CLI version, {configuration.harness}"
+                f" {configuration.harness_version}"
+            )
+        return configuration, [configuration.harness_version]
+    harness = document["harness"]
+    choices = await _newest_first(session, harness, gap.admitted.get(harness, []))
+    chosen = harness_version or document["harness_version"]
+    if chosen not in choices:
+        raise RoundCompletionRefused(
+            f"{harness} {chosen} is not a version this group admits"
+            f" ({', '.join(choices) or 'none'})"
+        )
+    configuration = progress_configuration(
+        {**document, "harness_version": chosen},
+        digest,
+        gap.judges,
+        gap.credential_sources,
+    )
+    return configuration, choices
+
+
+async def _newest_first(
+    session: AsyncSession, harness: str, versions: list[str]
+) -> list[str]:
+    """`versions` by their cataloged release date, newest first, then by text."""
+    rows = await session.execute(
+        sa.select(HarnessReleaseRow.version, HarnessReleaseRow.published_at).where(
+            HarnessReleaseRow.harness == harness,
+            HarnessReleaseRow.version.in_(versions),
+        )
+    )
+    published = {version: at for version, at in rows.all()}
+    oldest = datetime.min.replace(tzinfo=UTC)
+    return sorted(
+        dict.fromkeys(versions),
+        key=lambda version: (published.get(version) or oldest, version),
+        reverse=True,
     )
 
 
 async def _regradable(
     session: AsyncSession,
     principal: Principal,
-    config_digest: str,
+    config_digests: frozenset[str],
     tasks: list[UUID],
     storage: ObjectStorage,
 ) -> tuple[dict[UUID, UUID], set[UUID]]:
@@ -240,7 +389,7 @@ async def _regradable(
         .join(Task, Task.task_id == Trial.task_id)
         .where(
             Trial.task_digest == Task.digest,
-            Trial.evaluation_config_digest == config_digest,
+            Trial.evaluation_config_digest.in_(config_digests),
             Trial.task_id.in_(tasks),
             Trial.submitted_by == principal.user_id,
             # Harbor records a multi-step trial's agent results per step.
@@ -369,13 +518,321 @@ async def _round_gap(
     return progress, missing
 
 
+async def private_round_gap(
+    session: AsyncSession,
+    principal: Principal,
+    benchmark: CustomBenchmark,
+    *,
+    configuration_id: str,
+    round_number: int,
+    group_id: UUID | None,
+    partition_id: str | None,
+    missing_limit: int,
+    missing_offset: int,
+) -> RoundGap:
+    """A private Standard row's next round on the current revision or saved group;
+    a group whose next run could never count toward this row is refused."""
+    page = await benchmark_leaderboard(
+        session,
+        benchmark,
+        principal,
+        revision=None,
+        limit=1,
+        offset=0,
+        group_id=group_id,
+        partition_id=partition_id,
+        include_usage=False,
+    )
+    group = next(
+        (
+            group
+            for group in saved_groups(
+                await benchmark_owner(benchmark).definitions(session)
+            )
+            if page.group_id is not None and group.group_id == page.group_id
+        ),
+        None,
+    )
+    if group is not None and group.run_group_ids is not None:
+        raise RoundCompletionRefused(
+            "this comparison counts only the runs chosen in its settings,"
+            " so a new run would not fill it"
+        )
+    if group is not None and group.task_versions == "separate":
+        raise RoundCompletionRefused(
+            "this comparison keeps task versions separate, so a new run forms"
+            " its own partition instead of filling this one"
+        )
+    return await _row_gap(
+        session,
+        page,
+        lambda row: row.configuration_id == configuration_id,
+        round_number,
+        TaskSource(custom_benchmark_id=benchmark.benchmark_id),
+        admitted=group.harness_versions if group is not None else None,
+        task_range=(
+            (group.task_version_from, group.task_version_to)
+            if group is not None
+            else None
+        ),
+        row_key=json.dumps(
+            [
+                "custom",
+                str(benchmark.benchmark_id),
+                str(page.group_id),
+                page.partition_id,
+                configuration_id,
+            ]
+        ),
+        missing_limit=missing_limit,
+        missing_offset=missing_offset,
+    )
+
+
+async def model_group_round_gap(
+    session: AsyncSession,
+    owner: ModelGroupOwner,
+    *,
+    model_group_id: UUID,
+    round_number: int,
+    missing_limit: int,
+    missing_offset: int,
+) -> RoundGap:
+    """A model group's next round, on a private benchmark or a dataset audience,
+    under the group's admitted CLI versions and task versions."""
+    context = await model_group_context(session, owner)
+    group = next((g for g in context.groups if g.group_id == model_group_id), None)
+    if group is None:
+        raise RoundCompletionRefused(
+            "this model group was removed; refresh the leaderboard"
+        )
+    page = await model_group_page(
+        session, context, limit=1, include_usage=False, use_prepared=False
+    )
+    return await _row_gap(
+        session,
+        page,
+        lambda row: getattr(row, "model_group_id", None) == model_group_id,
+        round_number,
+        (
+            TaskSource(custom_benchmark_id=owner.owner_id)
+            if owner.benchmark is not None
+            else TaskSource(dataset_id=owner.owner_id)
+        ),
+        admitted=group.harness_versions,
+        task_range=(group.task_version_from, group.task_version_to),
+        row_key=json.dumps(
+            ["model-group", str(owner.owner_id), owner.kind, str(model_group_id)]
+        ),
+        missing_limit=missing_limit,
+        missing_offset=missing_offset,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class _CurrentTask:
+    """The task a launch runs now for one scored task key."""
+
+    task_id: UUID
+    name: str
+    version: int
+
+
+async def _row_gap(
+    session: AsyncSession,
+    page: BenchmarkLeaderboardPage,
+    matches: Callable[[BenchmarkLeaderboardRow], bool],
+    round_number: int,
+    source: TaskSource,
+    *,
+    admitted: dict[str, list[str]] | None,
+    task_range: tuple[int, int] | None,
+    row_key: str,
+    missing_limit: int,
+    missing_offset: int,
+) -> RoundGap:
+    """The matching row's next round on a live `page`, offered only while that round
+    is partly covered and every missing task has a current task that can count."""
+    row = next((row for row in page.scored_rows if matches(row)), None)
+    in_round = (
+        [e for e in row.evidence if e.round_number == round_number]
+        if row is not None and row.completed_rounds + 1 == round_number
+        else []
+    )
+    covered = {e.task_key for e in in_round}
+    missing_keys = [key for key in page.task_keys if key not in covered]
+    if not in_round or not missing_keys:
+        raise RoundCompletionRefused(
+            "this round is complete or no longer offered; refresh the leaderboard"
+        )
+    current, names = await _current_tasks(session, source, page.task_keys)
+    if absent := [names.get(key, key) for key in missing_keys if key not in current]:
+        raise RoundCompletionRefused(
+            f"{', '.join(absent)} is no longer in this benchmark, so the round"
+            " cannot be filled"
+        )
+    missing = [current[key] for key in missing_keys]
+    if task_range is not None:
+        low, high = task_range
+        if outside := [t for t in missing if not low <= t.version <= high]:
+            raise RoundCompletionRefused(
+                f"{', '.join(f'{t.name} v{t.version}' for t in outside)} is outside"
+                f" this group's task versions v{low}–v{high}, so a run could never"
+                " count; widen the group's task versions first"
+            )
+    stats = await _round_trials(session, [e.trial_id for e in in_round])
+    progress = DatasetLeaderboardProgressRead(
+        configuration=progress_configuration(
+            stats.document, stats.digest, stats.judges, stats.credential_sources
+        ),
+        contributors=stats.contributors,
+        round_number=round_number,
+        covered_task_count=len(covered),
+        older_version_task_count=sum(
+            1
+            for e in in_round
+            if e.task_key in current
+            and e.task_version is not None
+            and e.task_version < current[e.task_key].version
+        ),
+        task_count=len(page.task_keys),
+        latest_completed_at=stats.latest,
+        score_so_far=sum(e.score for e in in_round) / len(in_round),
+        missing_task_total=len(missing),
+        missing_task_limit=missing_limit,
+        missing_task_offset=missing_offset,
+        missing_tasks=[
+            DatasetLeaderboardMissingTaskRead(
+                task_id=task.task_id, name=task.name, task_version=task.version
+            )
+            for task in missing[missing_offset : missing_offset + missing_limit]
+        ],
+    )
+    return RoundGap(
+        source,
+        progress,
+        [task.task_id for task in missing],
+        frozenset(e.configuration_id for e in row.evidence if e.configuration_id)
+        if row is not None
+        else frozenset(),
+        admitted,
+        row_key,
+        stats.judges,
+        stats.credential_sources,
+    )
+
+
+async def _current_tasks(
+    session: AsyncSession, source: TaskSource, keys: list[str]
+) -> tuple[dict[str, _CurrentTask], dict[str, str]]:
+    """Each scored task key's current task in `source` (the same task, else its
+    family's member), and every key's task name for a refusal."""
+    keyed = {
+        str(task.task_id): task
+        for task in await session.scalars(
+            sa.select(Task).where(Task.task_id.in_([UUID(key) for key in keys]))
+        )
+    }
+    families = {(task.org, task.name) for task in keyed.values()}
+    if source.custom_benchmark_id is not None:
+        members = sa.select(Task, Task.name).join(
+            CustomBenchmarkTask,
+            sa.and_(
+                CustomBenchmarkTask.task_id == Task.task_id,
+                CustomBenchmarkTask.benchmark_id == source.custom_benchmark_id,
+            ),
+        )
+    else:
+        members = sa.select(Task, CanonicalDatasetTask.harbor_name).join(
+            CanonicalDatasetTask,
+            sa.and_(
+                CanonicalDatasetTask.task_id == Task.task_id,
+                CanonicalDatasetTask.task_digest == Task.digest,
+                CanonicalDatasetTask.dataset_id == source.dataset_id,
+            ),
+        )
+    rows = (
+        await session.execute(
+            members.where(sa.tuple_(Task.org, Task.name).in_(families))
+        )
+    ).all()
+    by_id = {task.task_id: (task, name) for task, name in rows}
+    by_family = {(task.org, task.name): (task, name) for task, name in rows}
+    current = {}
+    for key, task in keyed.items():
+        hit = by_id.get(task.task_id) or by_family.get((task.org, task.name))
+        if hit is not None:
+            member, name = hit
+            current[key] = _CurrentTask(member.task_id, name, member.version)
+    return current, {key: task.name for key, task in keyed.items()}
+
+
+@dataclass(frozen=True, slots=True)
+class _RoundTrials:
+    """What a round's covered trials say about it: its newest configuration, its
+    judges and routes, its contributors, and when it last finished."""
+
+    document: dict[str, Any]
+    digest: str
+    judges: list[dict[str, Any]]
+    credential_sources: list[str]
+    contributors: list[DatasetLeaderboardContributorRead]
+    latest: datetime
+
+
+async def _round_trials(session: AsyncSession, trial_ids: list[UUID]) -> _RoundTrials:
+    """Read the round's covered trials once, newest first."""
+    finished = sa.func.coalesce(Trial.finished_at, Trial.started_at)
+    rows = (
+        await session.execute(
+            sa.select(
+                Trial.evaluation_config,
+                Trial.evaluation_config_digest,
+                Trial.credential_source,
+                finished,
+                Trial.submitted_by,
+                User.display_name,
+            )
+            .outerjoin(User, User.user_id == Trial.submitted_by)
+            .where(Trial.trial_id.in_(trial_ids))
+            .order_by(finished.desc().nulls_last(), Trial.trial_id)
+        )
+    ).all()
+    judges = Counter(
+        json.dumps(config["judge"], sort_keys=True)
+        for config, *_ in rows
+        if isinstance(config.get("judge"), dict)
+    )
+    shares = Counter((user, name) for *_, user, name in rows)
+    document, digest, _, latest, _, _ = rows[0]
+    return _RoundTrials(
+        document=document,
+        digest=digest,
+        judges=[
+            {"judge": json.loads(judge), "trial_count": count}
+            for judge, count in judges.most_common()
+        ],
+        credential_sources=sorted(
+            {source.value for _, _, source, *_ in rows if source is not None}
+        ),
+        contributors=[
+            DatasetLeaderboardContributorRead(
+                name=contributor_label(name, attributed=user is not None),
+                task_count=count,
+            )
+            for (user, name), count in shares.most_common()
+        ],
+        latest=latest,
+    )
+
+
 async def _source_job(
-    session: AsyncSession, principal: Principal, config_digest: str
-) -> JobSubmission:
-    """The newest replayable job that produced this digest: a round can hold several
-    routes, so one the caller holds comes first, then one naming no credential."""
+    session: AsyncSession, principal: Principal, config_digests: frozenset[str]
+) -> tuple[JobSubmission, dict[str, Any], str]:
+    """The newest replayable job that produced one of these digests, with that digest
+    and its stored configuration: one the caller's route holds first, then no route."""
     produced = (
-        Trial.evaluation_config_digest == config_digest,
+        Trial.evaluation_config_digest.in_(config_digests),
         JobSubmission.kind == HARBOR_RUN_KIND,
     )
     # An own-key gateway run names its key on the route, not as a job credential.
@@ -425,7 +882,15 @@ async def _source_job(
             execution_snapshot(job)
         except RunGroupRefused:
             continue
-        return job
+        document, digest = (
+            await session.execute(
+                sa.select(Trial.evaluation_config, Trial.evaluation_config_digest)
+                .where(Trial.job_id == job.job_id, *produced[:1])
+                .order_by(Trial.finished_at.desc().nulls_last())
+                .limit(1)
+            )
+        ).one()
+        return job, document, digest
     retired = (
         ()
         if jobs
@@ -458,14 +923,13 @@ async def _replayed_launch(
     session: AsyncSession,
     principal: Principal,
     job: JobSubmission,
-    progress: DatasetLeaderboardProgressRead,
+    configuration: DatasetLeaderboardProgressConfigurationRead,
     *,
     max_spend_per_run_usd: float | None = None,
     judge: JudgeOverride | None = None,
 ) -> RunGroupLaunchRequest:
-    """The source job's launch narrowed to the round's target, pinned to its observed
+    """The source job's launch narrowed to the round's target, pinned to the planned
     CLI version, and under `judge` instead of the source's judge when given."""
-    configuration = progress.configuration
     harness, harness_version = configuration.harness, configuration.harness_version
     snapshot = execution_snapshot(job)
     entries = job.harbor_job_config.get("agents") or []
@@ -679,7 +1143,7 @@ async def _own_credential(
 
 
 async def _tasks_in_flight(
-    session: AsyncSession, principal: Principal, dataset_id: UUID
+    session: AsyncSession, principal: Principal, source: TaskSource
 ) -> dict[UUID, UUID]:
     """Each task one of this caller's completions is still running, retries included
     (the slot's current execution), mapped to its group: never planned twice."""
@@ -696,7 +1160,7 @@ async def _tasks_in_flight(
         )
         .where(
             RunGroup.submitted_by == principal.user_id,
-            RunGroup.dataset_id == dataset_id,
+            source.holds(),
             RunGroup.idempotency_key.startswith(_KEY_PREFIX),
             JobSubmission.status.not_in(_TERMINAL),
             sa.or_(
@@ -712,6 +1176,7 @@ async def _tasks_in_campaigns(
     session: AsyncSession,
     dataset_id: UUID,
     configuration: DatasetLeaderboardProgressConfigurationRead,
+    gap: RoundGap,
 ) -> set[UUID]:
     """Tasks a starting or live campaign of this round holds, so nobody pays for one
     twice: by its digest once a task scored, and by its setup before that."""
@@ -732,22 +1197,28 @@ async def _tasks_in_campaigns(
             CampaignTask.state.in_(("claimed", "running")),
         )
     )
+
     # Review finding shown invalid: an unscored campaign matches without provider or
     # options. No harness, version, effort and model runs on two providers in the data,
     # and these stored shapes differ. A false match only waits for the first score,
     # while a false mismatch pays for that task twice.
+    def admits(harness: str, version: str) -> bool:
+        """Whether a campaign's CLI release counts toward this round."""
+        if gap.admitted is None:
+            return (harness, version) == (
+                configuration.harness,
+                configuration.harness_version,
+            )
+        return version in gap.admitted.get(harness, ())
+
     return {
         task_id
         for task_id, digest, harness, version, provider, model, effort in rows
-        if digest == configuration.stored_digest
+        if digest in gap.digests
         or (
             digest is None
-            and (harness, version, effort or PROVIDER_DEFAULT)
-            == (
-                configuration.harness,
-                configuration.harness_version,
-                configuration.reasoning_effort,
-            )
+            and admits(harness, version)
+            and (effort or PROVIDER_DEFAULT) == configuration.reasoning_effort
             and _is_round_model(f"{provider}/{model}", configuration.model_name)
         )
     }
@@ -759,6 +1230,7 @@ async def _completion_key(
     round_number: int,
     tasks: list[UUID],
     run: RunGroupLaunchRequest,
+    row_key: str = "",
 ) -> str:
     """One key per attempt at this exact plan: a double click replays one group, and
     a later attempt (after an earlier one finished) gets a fresh key."""
@@ -768,6 +1240,8 @@ async def _completion_key(
             str(round_number),
             run.model_dump_json(),
             *sorted(map(str, tasks)),
+            # Empty for a public Standard round, so its existing keys do not move.
+            *([row_key] if row_key else []),
         ]
     )
     prefix = _KEY_PREFIX + hashlib.sha256(material.encode()).hexdigest()[:48]

@@ -225,6 +225,20 @@ it("shows an unfinished group's figures so far in the lighter font, with no rank
   expect(within(line).queryByText(/partial|Unfinished|Next/)).not.toBeInTheDocument();
 });
 
+it("offers the closest partly covered group round under the group's name and completes it as that group", /** Model groups pick up a group's round, as Standard picks up a setup's. */ async () => {
+  modelUrl();
+  const unfinished = row({ model_group_id: SECOND, model_group_name: "So far", rank: null, mean_score: 0.5, completed_rounds: 0, covered_tasks: 1, next_round_covered_tasks: 1, pass_at_k: {}, unfinished: true });
+  const { fetch } = mount(/** Return one ranked and one unfinished group, and the group's plan. */ (url) => url.includes("/settings") ? settings() : url.includes("/completion") ? { progress: { missing_task_total: 1 }, requests: [{}] } : page({ items: [row({ next_round_covered_tasks: 0 }), unfinished], total: 2, incomplete: [unfinished] }));
+  const round = await screen.findByRole("region", { name: "Incomplete benchmark round" });
+  expect(within(round).getByRole("heading")).toHaveTextContent("Closest incomplete round · So far");
+  expect(round).toHaveTextContent("1/2 tasks complete · 1 remaining");
+  fireEvent.click(within(round).getByRole("button", { name: "Complete this round (1 task)" }));
+  await screen.findByRole("group", { name: "Confirm round completion" });
+  expect(fetch.mock.calls.map(([url]) => String(url)).find((url) => url.includes("/completion"))).toContain(
+    `/custom-benchmarks/${ID}/leaderboard/model-groups/completion?model_group_id=${SECOND}&round_number=1`,
+  );
+});
+
 it("keeps a ranked mean at four digits when an unranked group's mean so far matches it", /** Only ranks share a displayed mean; an unfinished row holds none. */ async () => {
   modelUrl();
   const unfinished = row({ model_group_id: SECOND, model_group_name: "So far", rank: null, completed_rounds: 0, covered_tasks: 1, pass_at_k: {}, unfinished: true });

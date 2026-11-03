@@ -26,6 +26,11 @@ from ge_api.deps import (
     DbSession,
     LiveRelays,
 )
+from ge_api.routers.round_completion_http import (
+    admitted_round_read,
+    completion_read,
+    judge_override,
+)
 from ge_api.schemas import (
     AnalyzeBoardQuery,
     AnalyzeBoardRead,
@@ -39,6 +44,7 @@ from ge_api.schemas import (
     CustomBenchmarkRoundsPage,
     CustomBenchmarkTaskRead,
     CustomBenchmarkWrite,
+    DatasetLeaderboardProgressRead,
     DeletionConfirm,
     GroupWatch,
     LeaderboardComparisonGroup,
@@ -46,6 +52,7 @@ from ge_api.schemas import (
     LeaderboardGroupsSummary,
     LeaderboardGroupsWrite,
     Page,
+    RoundCompletionRead,
     TaxonomyAxisRead,
     TaxonomyRegistryRead,
     TaxonomyTermRead,
@@ -96,6 +103,11 @@ from ge_api.services.custom_benchmarks import (
 )
 from ge_api.services.leaderboard_settings import read_settings, write_settings
 from ge_api.services.leaderboard_sort import parse_sort
+from ge_api.services.round_completion import (
+    RoundCompletion,
+    complete_gap,
+    private_round_gap,
+)
 from ge_api.services.run_groups import RunGroupRefused
 from ge_api.services.stored_leaderboard import stored_groups_summary
 from ge_api.services.task_reads import task_reads
@@ -589,6 +601,102 @@ async def read_benchmark_leaderboard(
         raise http_error(exc) from exc
     except BenchmarkRevisionNotFound as exc:
         raise HTTPException(404, detail=str(exc)) from exc
+
+
+@router.get(
+    "/{benchmark_id}/leaderboard/round-gap",
+    response_model=DatasetLeaderboardProgressRead,
+    responses={**_ERRORS},
+    summary="The tasks one private Standard row's next round still misses",
+)
+async def read_private_round_gap(
+    benchmark_id: UUID,
+    principal: CurrentUser,
+    session: DbSession,
+    settings: ApiConfig,
+    configuration_id: Annotated[str, Query(min_length=1, max_length=256)],
+    round_number: Annotated[int, Query(ge=1)],
+    group_id: UUID | None = None,
+    partition_id: str | None = None,
+    missing_limit: Annotated[int, Query(ge=1)] = 20,
+    missing_offset: Annotated[int, Query(ge=0)] = 0,
+) -> DatasetLeaderboardProgressRead:
+    """The row's round as the completion panel lists it; 409 when it is not offered."""
+
+    async def gap() -> DatasetLeaderboardProgressRead:
+        """Read the row's round on the current revision."""
+        row = await owned_detail(session, principal, benchmark_id)
+        found = await private_round_gap(
+            session,
+            principal,
+            row.benchmark,
+            configuration_id=configuration_id,
+            round_number=round_number,
+            group_id=group_id,
+            partition_id=partition_id,
+            missing_limit=min(missing_limit, settings.max_page_size),
+            missing_offset=missing_offset,
+        )
+        return found.progress
+
+    try:
+        return await admitted_round_read(principal, gap)
+    except CustomBenchmarkNotFound as exc:
+        raise http_error(exc) from exc
+
+
+@router.get(
+    "/{benchmark_id}/leaderboard/completion",
+    response_model=RoundCompletionRead,
+    responses={**_ERRORS},
+    summary="Run-group requests that complete one private Standard row's round",
+)
+async def read_private_round_completion(
+    benchmark_id: UUID,
+    principal: CurrentUser,
+    session: DbSession,
+    settings: ApiConfig,
+    services: CoreServices,
+    configuration_id: Annotated[str, Query(min_length=1, max_length=256)],
+    round_number: Annotated[int, Query(ge=1)],
+    group_id: UUID | None = None,
+    partition_id: str | None = None,
+    harness_version: Annotated[str | None, Query(max_length=128)] = None,
+    judge: Annotated[list[str] | None, Query(max_length=8)] = None,
+    judge_credential_id: UUID | None = None,
+) -> RoundCompletionRead:
+    """The row's round replayed on the caller's credentials with its model locked,
+    under another judge or admitted CLI version when given; 409 says why not."""
+    override = judge_override(judge, judge_credential_id)
+
+    async def plan() -> RoundCompletion:
+        """Find the row's round, then plan the work that fills it."""
+        row = await owned_detail(session, principal, benchmark_id)
+        found = await private_round_gap(
+            session,
+            principal,
+            row.benchmark,
+            configuration_id=configuration_id,
+            round_number=round_number,
+            group_id=group_id,
+            partition_id=partition_id,
+            missing_limit=settings.max_page_size,
+            missing_offset=0,
+        )
+        return await complete_gap(
+            session,
+            principal,
+            found,
+            harness_versions_enabled=services.settings.harness_versions_enabled,
+            storage=services.storage,
+            judge=override,
+            harness_version=harness_version,
+        )
+
+    try:
+        return completion_read(await admitted_round_read(principal, plan))
+    except CustomBenchmarkNotFound as exc:
+        raise http_error(exc) from exc
 
 
 @router.get(

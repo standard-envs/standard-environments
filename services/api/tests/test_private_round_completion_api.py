@@ -1,0 +1,377 @@
+"""Complete this round on a private benchmark's Standard rows and on model groups."""
+
+from __future__ import annotations
+
+from uuid import UUID, uuid4
+
+import sqlalchemy as sa
+from leaderboard_groups_support import store_groups
+from run_groups_api_support import USER, _children, _versioned_codex_launch
+from test_round_completion_api import ROUND_DIGEST, _score
+
+from ge_api.db.tables import CustomBenchmark, CustomBenchmarkTask, Task
+from ge_api.services.run_groups import execution_snapshot
+from ge_api.testing import as_user
+
+#: The digest a 0.156.1 attempt of the same model stores under; the CLI is identity.
+NEWER_DIGEST = "sha256:" + "6" * 64
+
+
+async def _private_source(client, session, fake_catalogs, *, count: int = 2):
+    """A private benchmark over `count` accepted tasks, launched once through
+    `POST /run-groups` on codex 0.155.0, whose first task scored."""
+    request = await _versioned_codex_launch(
+        client, session, fake_catalogs, enabled=True, count=count
+    )
+    body = request(
+        "private-round-source",
+        run={
+            "harness_versions": {"codex": "0.155.0"},
+            "agent_options": {"reasoning_effort": "high"},
+        },
+    )
+    benchmark = CustomBenchmark(
+        owner_id=USER,
+        name=f"private-round-{uuid4().hex[:6]}",
+        domain_keys=["software_computing"],
+        capability_keys=["coding_software_maintenance"],
+        taxonomy_version="v1",
+    )
+    session.add(benchmark)
+    await session.flush()
+    tasks = []
+    for ordinal, task_id in enumerate(body["selection"]["task_ids"]):
+        task = await session.get(Task, UUID(task_id))
+        assert task is not None
+        tasks.append(task)
+        session.add(
+            CustomBenchmarkTask(
+                benchmark_id=benchmark.benchmark_id,
+                ordinal=ordinal,
+                task_id=task.task_id,
+                task_digest=task.digest,
+            )
+        )
+    await session.commit()
+    del body["dataset_id"]
+    body["custom_benchmark_id"] = str(benchmark.benchmark_id)
+    created = await client.post("/run-groups", json=body, headers=as_user(USER))
+    assert created.status_code == 202, created.text
+    children = await _children(session, created)
+    await _score(session, children[0], harness_version="0.155.0")
+    return benchmark, tasks, children, request
+
+
+def _standard_url(benchmark, **params) -> tuple[str, dict]:
+    """The private Standard completion route and its row identity."""
+    return (
+        f"/custom-benchmarks/{benchmark.benchmark_id}/leaderboard/completion",
+        {"configuration_id": ROUND_DIGEST, "round_number": 1, **params},
+    )
+
+
+async def _standard_page(client, benchmark) -> dict:
+    """The benchmark's Standard leaderboard as its owner reads it."""
+    response = await client.get(
+        f"/custom-benchmarks/{benchmark.benchmark_id}/leaderboard",
+        headers=as_user(USER),
+    )
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+async def test_a_private_round_completion_launches_over_the_benchmark_and_fills_it(
+    client, session, users, fake_catalogs
+) -> None:
+    """The plan names the benchmark and its missing member, pins the round's CLI, and
+    its scored run completes the Standard round."""
+    benchmark, tasks, children, _ = await _private_source(
+        client, session, fake_catalogs
+    )
+    [unfinished] = (await _standard_page(client, benchmark))["incomplete"]
+    assert (unfinished["configuration_id"], unfinished["covered_tasks"]) == (
+        ROUND_DIGEST,
+        1,
+    )
+    gap = await client.get(
+        f"/custom-benchmarks/{benchmark.benchmark_id}/leaderboard/round-gap",
+        params={"configuration_id": ROUND_DIGEST, "round_number": 1},
+        headers=as_user(USER),
+    )
+    assert gap.status_code == 200, gap.text
+    assert [task["task_id"] for task in gap.json()["missing_tasks"]] == [
+        str(tasks[1].task_id)
+    ]
+
+    url, params = _standard_url(benchmark)
+    plan = await client.get(url, params=params, headers=as_user(USER))
+
+    assert plan.status_code == 200, plan.text
+    body = plan.json()
+    assert (body["harness_versions"], body["harness_version"]) == (
+        ["0.155.0"],
+        "0.155.0",
+    )
+    [request] = body["requests"]
+    assert request["custom_benchmark_id"] == str(benchmark.benchmark_id)
+    assert request["dataset_id"] is None
+    assert request["selection"]["task_ids"] == [str(tasks[1].task_id)]
+    assert request["run"]["harness_versions"] == {"codex": "0.155.0"}
+    launched = await client.post("/run-groups", json=request, headers=as_user(USER))
+    assert launched.status_code == 202, launched.text
+    [child] = await _children(session, launched)
+    assert execution_snapshot(child).targets == execution_snapshot(children[0]).targets
+    again = await client.get(url, params=params, headers=as_user(USER))
+    assert again.status_code == 409
+    assert "still running" in again.json()["detail"]
+
+    await _score(session, child, harness_version="0.155.0")
+
+    page = await _standard_page(client, benchmark)
+    assert page["incomplete"] == []
+    [row] = page["items"]
+    assert (row["configuration_id"], row["completed_rounds"]) == (ROUND_DIGEST, 1)
+
+
+async def test_an_exact_round_refuses_another_cli_version(
+    client, session, users, fake_catalogs
+) -> None:
+    """A Standard row is one exact setup, so its CLI version is not a choice."""
+    benchmark, *_ = await _private_source(client, session, fake_catalogs)
+    url, params = _standard_url(benchmark, harness_version="0.156.1")
+
+    response = await client.get(url, params=params, headers=as_user(USER))
+
+    assert response.status_code == 409
+    assert "keeps its CLI version" in response.json()["detail"]
+
+
+async def test_a_round_that_is_not_the_rows_next_one_is_refused(
+    client, session, users, fake_catalogs
+) -> None:
+    """A stale panel asking for another round number is sent to refresh."""
+    benchmark, *_ = await _private_source(client, session, fake_catalogs)
+    url, params = _standard_url(benchmark, round_number=2)
+
+    response = await client.get(url, params=params, headers=as_user(USER))
+
+    assert response.status_code == 409
+    assert "refresh the leaderboard" in response.json()["detail"]
+
+
+async def test_a_comparison_that_keeps_task_versions_separate_is_refused(
+    client, session, users, fake_catalogs
+) -> None:
+    """A new run forms its own partition there, so it could never fill the row."""
+    benchmark, tasks, *_ = await _private_source(client, session, fake_catalogs)
+    group_id = str(uuid4())
+    await store_groups(
+        session,
+        benchmark,
+        [
+            {
+                "group_id": group_id,
+                "name": "Separate versions",
+                "legacy": False,
+                "task_ids": [str(task.task_id) for task in tasks],
+                "run_group_ids": None,
+                "task_version_from": 1,
+                "task_version_to": 1,
+                "harness_versions": {"codex": ["0.155.0"]},
+                "task_versions": "separate",
+                "harnesses": "combine",
+                "harness_version_mode": "combine",
+                "task_families": {
+                    str(task.task_id): [task.org, task.name] for task in tasks
+                },
+            }
+        ],
+    )
+    await session.commit()
+    url, params = _standard_url(
+        benchmark, configuration_id='["openai", "gpt-5.4-mini", "high"]'
+    )
+
+    response = await client.get(
+        url, params={**params, "group_id": group_id}, headers=as_user(USER)
+    )
+
+    assert response.status_code == 409, response.text
+    assert "keeps task versions separate" in response.json()["detail"]
+
+
+def _model_group(**changes) -> dict:
+    """The round's model, admitting two codex releases over task version 1."""
+    return {
+        "group_id": str(uuid4()),
+        "name": "Mini high",
+        "model_provider": "openai",
+        "model_name": "gpt-5.4-mini",
+        "reasoning_effort": "high",
+        "task_version_from": 1,
+        "task_version_to": 1,
+        "harness_versions": {"codex": ["0.155.0", "0.156.1"]},
+        **changes,
+    }
+
+
+async def _save_model_group(client, base: str, group: dict, **params) -> None:
+    """Save one model group over every offered task, as the editor does."""
+    settings = await client.get(
+        f"{base}/settings", params=params, headers=as_user(USER)
+    )
+    assert settings.status_code == 200, settings.text
+    saved = await client.put(
+        f"{base}/settings",
+        params=params,
+        json={
+            "version": settings.json()["version"],
+            "task_ids": [task["task_id"] for task in settings.json()["tasks"]],
+            "groups": [group],
+        },
+        headers=as_user(USER),
+    )
+    assert saved.status_code == 200, saved.text
+
+
+async def _model_row(client, base: str, **params) -> dict:
+    """The one model group row its owner reads."""
+    page = await client.get(base, params=params, headers=as_user(USER))
+    assert page.status_code == 200, page.text
+    [row] = page.json()["items"]
+    return row
+
+
+async def test_a_benchmark_model_group_offers_its_admitted_versions_and_fills(
+    client, session, users, fake_catalogs
+) -> None:
+    """The plan offers the group's versions newest first, pre-set to the source run's,
+    pins the one picked, and that run completes the group's round."""
+    benchmark, tasks, _, _ = await _private_source(client, session, fake_catalogs)
+    base = f"/custom-benchmarks/{benchmark.benchmark_id}/leaderboard/model-groups"
+    group = _model_group()
+    await _save_model_group(client, base, group)
+    params = {"model_group_id": group["group_id"], "round_number": 1}
+
+    plan = await client.get(f"{base}/completion", params=params, headers=as_user(USER))
+
+    assert plan.status_code == 200, plan.text
+    assert (plan.json()["harness_versions"], plan.json()["harness_version"]) == (
+        ["0.156.1", "0.155.0"],
+        "0.155.0",
+    )
+    picked = await client.get(
+        f"{base}/completion",
+        params={**params, "harness_version": "0.156.1"},
+        headers=as_user(USER),
+    )
+    assert picked.status_code == 200, picked.text
+    [request] = picked.json()["requests"]
+    assert picked.json()["progress"]["configuration"]["harness_version"] == "0.156.1"
+    assert request["run"]["harness_versions"] == {"codex": "0.156.1"}
+    assert request["selection"]["task_ids"] == [str(tasks[1].task_id)]
+    unadmitted = await client.get(
+        f"{base}/completion",
+        params={**params, "harness_version": "0.154.0"},
+        headers=as_user(USER),
+    )
+    assert unadmitted.status_code == 409
+    assert "not a version this group admits" in unadmitted.json()["detail"]
+
+    launched = await client.post("/run-groups", json=request, headers=as_user(USER))
+    assert launched.status_code == 202, launched.text
+    [child] = await _children(session, launched)
+    await _score(session, child, harness_version="0.156.1", digest=NEWER_DIGEST)
+
+    row = await _model_row(client, base)
+    assert (row["completed_rounds"], row["covered_tasks"]) == (1, 2)
+
+
+async def test_a_dataset_model_group_completion_launches_over_the_dataset(
+    client, session, users, fake_catalogs
+) -> None:
+    """A dataset audience's group plans a dataset launch of its missing task."""
+    request = await _versioned_codex_launch(
+        client, session, fake_catalogs, enabled=True, count=2
+    )
+    created = await client.post(
+        "/run-groups",
+        json=request(
+            "dataset-model-group",
+            run={
+                "harness_versions": {"codex": "0.155.0"},
+                "agent_options": {"reasoning_effort": "high"},
+            },
+        ),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    children = await _children(session, created)
+    await _score(session, children[0], harness_version="0.155.0")
+    dataset_id = request("unused")["dataset_id"]
+    base = f"/datasets/{dataset_id}/leaderboard/model-groups"
+    group = _model_group()
+    await _save_model_group(client, base, group, kind="custom")
+
+    gap = await client.get(
+        f"{base}/round-gap",
+        params={"model_group_id": group["group_id"], "round_number": 1},
+        headers=as_user(USER),
+    )
+    plan = await client.get(
+        f"{base}/completion",
+        params={"model_group_id": group["group_id"], "round_number": 1},
+        headers=as_user(USER),
+    )
+
+    assert gap.status_code == 200, gap.text
+    assert gap.json()["missing_task_total"] == 1
+    assert plan.status_code == 200, plan.text
+    [planned] = plan.json()["requests"]
+    assert planned["dataset_id"] == dataset_id
+    assert planned["custom_benchmark_id"] is None
+    assert planned["selection"]["task_ids"] == [str(children[1].task_id)]
+
+
+async def test_a_missing_task_outside_the_groups_versions_is_refused_by_name(
+    client, session, users, fake_catalogs
+) -> None:
+    """Its current version could never count toward the group, so nothing launches."""
+    benchmark, tasks, _, _ = await _private_source(client, session, fake_catalogs)
+    base = f"/custom-benchmarks/{benchmark.benchmark_id}/leaderboard/model-groups"
+    group = _model_group()
+    await _save_model_group(client, base, group)
+    newer = Task(
+        org=tasks[1].org,
+        name=tasks[1].name,
+        version=2,
+        digest="sha256:" + "7" * 64,
+        archive_digest="sha256:" + "8" * 64,
+        contributor_id=tasks[1].contributor_id,
+        title=tasks[1].title,
+        state=tasks[1].state,
+        provenance=tasks[1].provenance,
+        visibility=tasks[1].visibility,
+    )
+    session.add(newer)
+    await session.flush()
+    await session.execute(
+        sa.update(CustomBenchmarkTask)
+        .where(
+            CustomBenchmarkTask.benchmark_id == benchmark.benchmark_id,
+            CustomBenchmarkTask.task_id == tasks[1].task_id,
+        )
+        .values(task_id=newer.task_id, task_digest=newer.digest)
+    )
+    await session.commit()
+
+    response = await client.get(
+        f"{base}/completion",
+        params={"model_group_id": group["group_id"], "round_number": 1},
+        headers=as_user(USER),
+    )
+
+    assert response.status_code == 409, response.text
+    detail = response.json()["detail"]
+    assert f"{tasks[1].name} v2" in detail
+    assert "outside this group's task versions v1–v1" in detail

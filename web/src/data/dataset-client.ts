@@ -337,6 +337,26 @@ const datasetLeaderboardContributorsWireSchema = z.array(z.object({
   task_count: z.number().int().positive(),
 })).default([]);
 
+/** One incomplete round as every leaderboard view's progress answers it. */
+const datasetLeaderboardProgressWireSchema = z.object({
+  configuration: datasetLeaderboardProgressConfigurationWireSchema,
+  contributors: datasetLeaderboardContributorsWireSchema,
+  round_number: z.number().int().positive(),
+  covered_task_count: z.number().int().positive(),
+  older_version_task_count: z.number().int().nonnegative().default(0),
+  task_count: z.number().int().positive(),
+  latest_completed_at: z.string().datetime({ offset: true }),
+  score_so_far: z.number().nullable().default(null),
+  missing_task_total: z.number().int().positive(),
+  missing_task_limit: z.number().int().positive(),
+  missing_task_offset: z.number().int().nonnegative(),
+  missing_tasks: z.array(z.object({
+    task_id: z.string().uuid(),
+    name: z.string().min(1),
+    task_version: z.number().int().positive().default(1),
+  })),
+});
+
 const datasetLeaderboardWireSchema = z.object({
   items: z.array(z.object({
     configuration: leaderboardConfigurationWireSchema,
@@ -364,24 +384,7 @@ const datasetLeaderboardWireSchema = z.object({
   incomplete_round_offset: z.number().int().nonnegative().optional(),
   scores_updating: z.boolean().default(false),
   scores_stale: z.boolean().default(false),
-  nearest_incomplete_round: z.object({
-    configuration: datasetLeaderboardProgressConfigurationWireSchema,
-    contributors: datasetLeaderboardContributorsWireSchema,
-    round_number: z.number().int().positive(),
-    covered_task_count: z.number().int().positive(),
-    older_version_task_count: z.number().int().nonnegative().default(0),
-    task_count: z.number().int().positive(),
-    latest_completed_at: z.string().datetime({ offset: true }),
-    score_so_far: z.number().nullable().default(null),
-    missing_task_total: z.number().int().positive(),
-    missing_task_limit: z.number().int().positive(),
-    missing_task_offset: z.number().int().nonnegative(),
-    missing_tasks: z.array(z.object({
-      task_id: z.string().uuid(),
-      name: z.string().min(1),
-      task_version: z.number().int().positive().default(1),
-    })),
-  }).nullable().optional(),
+  nearest_incomplete_round: datasetLeaderboardProgressWireSchema.nullable().optional(),
 });
 
 /** Map the wire contributor shares to the client shape, keeping the API's order. */
@@ -407,6 +410,30 @@ export function leaderboardConfigurationFromWire(
   wire: z.infer<typeof leaderboardConfigurationWireSchema>,
 ): LeaderboardConfiguration {
   return { ...evaluationModelConfigurationFromWire(wire), judges: wire.judges.map(roundJudgeFromWire) };
+}
+
+/** A round's progress, from the wire. */
+function progressFromWire(
+  wire: z.infer<typeof datasetLeaderboardProgressWireSchema>,
+): DatasetLeaderboardProgress {
+  return {
+    configuration: leaderboardProgressConfigurationFromWire(wire.configuration),
+    contributors: contributorsFromWire(wire.contributors),
+    roundNumber: wire.round_number,
+    coveredTaskCount: wire.covered_task_count,
+    olderVersionTaskCount: wire.older_version_task_count,
+    taskCount: wire.task_count,
+    latestCompletedAt: wire.latest_completed_at,
+    scoreSoFar: wire.score_so_far,
+    missingTaskTotal: wire.missing_task_total,
+    missingTaskLimit: wire.missing_task_limit,
+    missingTaskOffset: wire.missing_task_offset,
+    missingTasks: wire.missing_tasks.map((task) => ({
+      taskId: task.task_id,
+      name: task.name,
+      taskVersion: task.task_version,
+    })),
+  };
 }
 
 function leaderboardProgressConfigurationFromWire(
@@ -716,26 +743,9 @@ async function readDatasetLeaderboard(path: string, signal?: AbortSignal): Promi
     incompleteRoundOffset: page.incomplete_round_offset ?? 0,
     scoresUpdating: page.scores_updating,
     scoresStale: page.scores_stale,
-    nearestIncompleteRound: page.nearest_incomplete_round ? {
-      configuration: leaderboardProgressConfigurationFromWire(
-        page.nearest_incomplete_round.configuration,
-      ),
-      contributors: contributorsFromWire(page.nearest_incomplete_round.contributors),
-      roundNumber: page.nearest_incomplete_round.round_number,
-      coveredTaskCount: page.nearest_incomplete_round.covered_task_count,
-      olderVersionTaskCount: page.nearest_incomplete_round.older_version_task_count,
-      taskCount: page.nearest_incomplete_round.task_count,
-      latestCompletedAt: page.nearest_incomplete_round.latest_completed_at,
-      scoreSoFar: page.nearest_incomplete_round.score_so_far,
-      missingTaskTotal: page.nearest_incomplete_round.missing_task_total,
-      missingTaskLimit: page.nearest_incomplete_round.missing_task_limit,
-      missingTaskOffset: page.nearest_incomplete_round.missing_task_offset,
-      missingTasks: page.nearest_incomplete_round.missing_tasks.map((task) => ({
-        taskId: task.task_id,
-        name: task.name,
-        taskVersion: task.task_version,
-      })),
-    } : null,
+    nearestIncompleteRound: page.nearest_incomplete_round
+      ? progressFromWire(page.nearest_incomplete_round)
+      : null,
     items: page.items.map((row) => ({
       configuration: leaderboardConfigurationFromWire(row.configuration),
       contributors: contributorsFromWire(row.contributors),
@@ -767,6 +777,12 @@ export type RoundCompletion =
       readonly requests: readonly Record<string, unknown>[];
       /** Missing tasks whose agent finished: regrade these trials instead. */
       readonly regrades: readonly RoundRegrade[];
+      /** CLI versions that fill the round, newest first, and the one planned. */
+      readonly harnessVersions?: readonly string[];
+      readonly harnessVersion?: string | null;
+      /** The planned configuration and missing tasks, when the server sent them. */
+      readonly configuration?: DatasetLeaderboardProgressConfiguration;
+      readonly missingTasks?: readonly DatasetLeaderboardMissingTask[];
     }
   | { readonly kind: "refused"; readonly reason: string; readonly judgeReplaceable: boolean };
 
@@ -782,36 +798,77 @@ export interface CompletionJudge {
   readonly credentialId: string | null;
 }
 
+/** Which incomplete round a completion fills: the public panel's position, a private
+ *  Standard row's next round, or a model group's next round. */
+export type RoundTarget =
+  | { readonly kind: "dataset"; readonly datasetId: string; readonly configDigest: string; readonly incompleteOffset: number }
+  | {
+      readonly kind: "standard";
+      readonly benchmarkId: string;
+      readonly configurationId: string;
+      readonly roundNumber: number;
+      readonly groupId: string | null;
+      readonly partitionId: string | null;
+    }
+  | {
+      readonly kind: "modelGroup";
+      readonly ownerKind: "dataset" | "custom";
+      readonly ownerId: string;
+      readonly audience: "custom" | "public";
+      readonly modelGroupId: string;
+      readonly roundNumber: number;
+    };
+
+/** The target's route under `leaf` (`completion` or `round-gap`) and its round identity. */
+function roundRoute(target: RoundTarget, leaf: "completion" | "round-gap"): { path: string; params: URLSearchParams } {
+  if (target.kind === "dataset") {
+    return {
+      path: `/datasets/${encodeURIComponent(target.datasetId)}/leaderboard/${leaf}`,
+      params: new URLSearchParams({ config_digest: target.configDigest, incomplete_offset: String(target.incompleteOffset) }),
+    };
+  }
+  if (target.kind === "standard") {
+    const params = new URLSearchParams({ configuration_id: target.configurationId, round_number: String(target.roundNumber) });
+    if (target.groupId) params.set("group_id", target.groupId);
+    if (target.partitionId) params.set("partition_id", target.partitionId);
+    return { path: `/custom-benchmarks/${encodeURIComponent(target.benchmarkId)}/leaderboard/${leaf}`, params };
+  }
+  const params = new URLSearchParams({ model_group_id: target.modelGroupId, round_number: String(target.roundNumber) });
+  if (target.ownerKind === "dataset") params.set("kind", target.audience);
+  const owner = target.ownerKind === "dataset" ? "datasets" : "custom-benchmarks";
+  return { path: `/${owner}/${encodeURIComponent(target.ownerId)}/leaderboard/model-groups/${leaf}`, params };
+}
+
 const roundCompletionWireSchema = z.object({
-  progress: z.object({ missing_task_total: z.number().int().positive() }),
+  progress: z.object({
+    missing_task_total: z.number().int().positive(),
+    configuration: datasetLeaderboardProgressConfigurationWireSchema.optional(),
+    missing_tasks: datasetLeaderboardProgressWireSchema.shape.missing_tasks.optional(),
+  }),
   requests: z.array(z.record(z.string(), z.unknown())),
   regrades: z
     .array(z.object({ task_id: z.string().uuid(), trial_id: z.string().uuid() }))
     .default([]),
+  harness_versions: z.array(z.string()).default([]),
+  harness_version: z.string().nullable().default(null),
 });
 
-/** The work that completes the round at this panel position, under the round's
- *  own judge or `judge` when one was chosen. */
+/** The work that completes `target`'s round, under the round's own judge or `judge`
+ *  when one was chosen, and on `harnessVersion` when the round admits a choice. */
 export async function fetchRoundCompletion(
-  datasetId: string,
-  configDigest: string,
-  incompleteOffset: number,
+  target: RoundTarget,
   judge: CompletionJudge | null = null,
+  harnessVersion: string | null = null,
 ): Promise<RoundCompletion> {
-  const params = new URLSearchParams({
-    config_digest: configDigest,
-    incomplete_offset: String(incompleteOffset),
-  });
+  const { path, params } = roundRoute(target, "completion");
   if (judge) {
     for (const [name, value] of Object.entries(judge.env)) {
       params.append("judge", `${name}=${value}`);
     }
     if (judge.credentialId) params.set("judge_credential_id", judge.credentialId);
   }
-  const response = await fetch(
-    `${API_BASE_URL}/datasets/${encodeURIComponent(datasetId)}/leaderboard/completion?${params}`,
-    { method: "GET" },
-  );
+  if (harnessVersion) params.set("harness_version", harnessVersion);
+  const response = await fetch(`${API_BASE_URL}${path}?${params}`, { method: "GET" });
   const payload: unknown = await response.json().catch(() => null);
   if (response.status === 409) {
     // Only the round's judge route refuses: the page offers another judge.
@@ -844,7 +901,40 @@ export async function fetchRoundCompletion(
       taskId: item.task_id,
       trialId: item.trial_id,
     })),
+    harnessVersions: wire.harness_versions,
+    harnessVersion: wire.harness_version,
+    ...(wire.progress.configuration
+      ? { configuration: leaderboardProgressConfigurationFromWire(wire.progress.configuration) }
+      : {}),
+    ...(wire.progress.missing_tasks
+      ? {
+          missingTasks: wire.progress.missing_tasks.map((task) => ({
+            taskId: task.task_id,
+            name: task.name,
+            taskVersion: task.task_version,
+          })),
+        }
+      : {}),
   };
+}
+
+/** A private or model-group round's progress with one page of its missing tasks,
+ *  read when the panel's list opens; a round no longer offered answers its reason. */
+export async function fetchRoundGap(
+  target: Exclude<RoundTarget, { kind: "dataset" }>,
+  missingOffset: number,
+  missingLimit = 20,
+): Promise<DatasetLeaderboardProgress | { readonly refused: string }> {
+  const { path, params } = roundRoute(target, "round-gap");
+  params.set("missing_limit", String(missingLimit));
+  params.set("missing_offset", String(missingOffset));
+  const response = await fetch(`${API_BASE_URL}${path}?${params}`, { method: "GET" });
+  const payload: unknown = await response.json().catch(() => null);
+  if (response.status === 409) return { refused: requestErrorDetail(payload, 409, "Run group") };
+  if (!response.ok) {
+    throw new ApiRequestError(requestErrorDetail(payload, response.status, "Run group"), response.status);
+  }
+  return progressFromWire(datasetLeaderboardProgressWireSchema.parse(payload));
 }
 
 export const MAX_INLINE_COMPLETED_ROUNDS = 1_000;

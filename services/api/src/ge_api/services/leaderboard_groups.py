@@ -1063,4 +1063,4 @@ async def group_page(
         ignore_task_versions=group.task_versions == "combine",
         scores_updating=updating,
         scores_stale=stale,
-    )
+    ).with_scored([*ranked, *progress], task_keys)

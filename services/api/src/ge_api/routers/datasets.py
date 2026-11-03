@@ -23,7 +23,6 @@ from uuid import UUID
 
 import sqlalchemy as sa
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
-from pydantic import ValidationError
 
 from ge_api import leaderboard_admission
 from ge_api.db.tables import (
@@ -35,6 +34,11 @@ from ge_api.db.tables import (
     TaskTaxonomyRegistryTerm,
 )
 from ge_api.deps import ApiConfig, CoreServices, CurrentUser, DbSession, OptionalUser
+from ge_api.routers.round_completion_http import (
+    admitted_round_read,
+    completion_read,
+    judge_override,
+)
 from ge_api.schemas import (
     AnalyzeBoardQuery,
     AnalyzeBoardRead,
@@ -53,10 +57,8 @@ from ge_api.schemas import (
     DatasetRead,
     DatasetTaskRead,
     GroupWatch,
-    JobEnvSelectors,
     Page,
     RoundCompletionRead,
-    RoundRegradeRead,
 )
 from ge_api.services.analyze_stats import (
     AnalyzeStatsUnavailable,
@@ -96,21 +98,12 @@ from ge_api.services.dataset_reads import (
 )
 from ge_api.services.leaderboard_scoring import BenchmarkRevisionNotFound
 from ge_api.services.leaderboard_sort import parse_sort
-from ge_api.services.regrade import RegradeEligibilityUnavailable
-from ge_api.services.round_completion import (
-    JudgeOverride,
-    JudgeRouteRefused,
-    RoundCompletionRefused,
-    round_completion,
-)
+from ge_api.services.round_completion import RoundCompletion, round_completion
 from ge_api.services.task_reads import task_reads
 from ge_api.services.watched_groups import is_watched, set_watched
 from ge_core.task_taxonomy import TAXONOMY_REGISTRY, TaxonomyAxis
 
 router = APIRouter(prefix="/datasets", tags=["datasets"])
-#: Round completion replays a round on the caller's credentials, so it keeps the 30 s
-#: deadline it had before the leaderboard deadline was removed.
-_ROUND_COMPLETION_DEADLINE_SECONDS = 30.0
 
 
 def _summary(row: PublicationRow) -> DatasetRead:
@@ -635,91 +628,28 @@ async def get_round_completion(
 ) -> RoundCompletionRead:
     """The round at this panel position replayed on the caller's credentials,
     under another judge when `judge` is given; 409 says why it cannot match."""
-    override = _judge_override(judge, judge_credential_id)
-    principal_slot = leaderboard_admission.PRINCIPAL_SLOTS.setdefault(
-        principal.user_id, asyncio.Semaphore(1)
-    )
-    try:
-        async with asyncio.timeout(_ROUND_COMPLETION_DEADLINE_SECONDS):
-            async with leaderboard_admission.admission(principal_slot):
-                if not await publication_exists(session, dataset_id):
-                    raise HTTPException(
-                        status_code=status.HTTP_404_NOT_FOUND,
-                        detail=f"no dataset {dataset_id}",
-                    )
-                completion = await round_completion(
-                    session,
-                    principal,
-                    dataset_id,
-                    config_digest=config_digest,
-                    incomplete_offset=incomplete_offset,
-                    page_size=settings.max_page_size,
-                    harness_versions_enabled=services.settings.harness_versions_enabled,
-                    storage=services.storage,
-                    judge=override,
-                )
-    except JudgeRouteRefused as exc:
-        # The page offers another judge for this one; any other refusal stays a string.
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail={"reason": str(exc), "judge_replaceable": True},
-        ) from exc
-    except RoundCompletionRefused as exc:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT, detail=str(exc)
-        ) from exc
-    except TimeoutError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="round completion query exceeded its deadline",
-            headers={"Retry-After": "1"},
-        ) from exc
-    except RegradeEligibilityUnavailable as exc:
-        # An unreadable task bundle is an outage to retry, never a rerun of the task.
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=str(exc),
-            headers={"Retry-After": "5"},
-        ) from exc
-    return RoundCompletionRead(
-        progress=completion.progress,
-        requests=completion.requests,
-        regrades=[
-            RoundRegradeRead(task_id=item.task_id, trial_id=item.trial_id)
-            for item in completion.regrades
-        ],
-    )
+    override = judge_override(judge, judge_credential_id)
 
+    async def plan() -> RoundCompletion:
+        """Plan the completion once the publication is known to exist."""
+        if not await publication_exists(session, dataset_id):
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"no dataset {dataset_id}",
+            )
+        return await round_completion(
+            session,
+            principal,
+            dataset_id,
+            config_digest=config_digest,
+            incomplete_offset=incomplete_offset,
+            page_size=settings.max_page_size,
+            harness_versions_enabled=services.settings.harness_versions_enabled,
+            storage=services.storage,
+            judge=override,
+        )
 
-def _judge_override(
-    selectors: list[str] | None, credential_id: UUID | None
-) -> JudgeOverride | None:
-    """The completion's chosen judge, validated like a launch's `env`; None keeps
-    the round's own judge."""
-    if not selectors:
-        if credential_id is not None:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail="judge_credential_id needs judge selectors",
-            )
-        return None
-    env: dict[str, str] = {}
-    for selector in selectors:
-        name, separator, value = selector.partition("=")
-        if not separator or not name or not value or name in env:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail=f"judge selector {selector!r} is not one NAME=value",
-            )
-        env[name] = value
-    try:
-        validated = JobEnvSelectors.from_mapping(env).as_mapping()
-    except ValidationError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail=f"not a reviewed judge: {exc.errors()[0]['msg']}",
-        ) from exc
-    return JudgeOverride(env=validated, credential_id=credential_id)
+    return completion_read(await admitted_round_read(principal, plan))
 
 
 @router.get(

@@ -1,0 +1,63 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/private-round-completion"
+  at: "2026-11-03T18:18:53Z"
+  kind: reread
+  status: pass
+  method: "Re-read each note's round-completion text (custom-benchmarks Overall leaderboard: Model groups and the new Complete this round paragraph; run-submission's Complete this round paragraph; dataset-taxonomy-publication's Complete this round paragraph) against services/round_completion.py, routers/round_completion_http.py, routers/custom_benchmarks.py, routers/leaderboard_model_groups.py, routers/datasets.py and web/src/components/round-completion.tsx; other sections were not re-read."
+  details: "Complete this round now covers private Standard rows (current revision), private and dataset model groups, with a CLI version choice for pooled rows and named refusals; the public route shares its HTTP helper and reads the spend limit only on a gateway confirm."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/private-round-completion"
+  at: "2026-11-03T18:18:53Z"
+  kind: reread
+  status: pass
+  method: "Re-read each note's round-completion text (custom-benchmarks Overall leaderboard: Model groups and the new Complete this round paragraph; run-submission's Complete this round paragraph; dataset-taxonomy-publication's Complete this round paragraph) against services/round_completion.py, routers/round_completion_http.py, routers/custom_benchmarks.py, routers/leaderboard_model_groups.py, routers/datasets.py and web/src/components/round-completion.tsx; other sections were not re-read."
+  details: "Complete this round now covers private Standard rows (current revision), private and dataset model groups, with a CLI version choice for pooled rows and named refusals; the public route shares its HTTP helper and reads the spend limit only on a gateway confirm."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/private-round-completion"
+  at: "2026-11-03T18:18:53Z"
+  kind: reread
+  status: pass
+  method: "Re-read each note's round-completion text (custom-benchmarks Overall leaderboard: Model groups and the new Complete this round paragraph; run-submission's Complete this round paragraph; dataset-taxonomy-publication's Complete this round paragraph) against services/round_completion.py, routers/round_completion_http.py, routers/custom_benchmarks.py, routers/leaderboard_model_groups.py, routers/datasets.py and web/src/components/round-completion.tsx; other sections were not re-read."
+  details: "Complete this round now covers private Standard rows (current revision), private and dataset model groups, with a CLI version choice for pooled rows and named refusals; the public route shares its HTTP helper and reads the spend limit only on a gateway confirm."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/private-round-completion"
+  at: "2026-11-03T18:18:55Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because run-submission.md or custom-benchmarks.md changed. Searched each for round completion, leaderboard/completion, round-gap, scored rows, the campaign hold check and progress configuration; none states a claim about them. The notes were not re-read."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/private-round-completion"
+  at: "2026-11-03T18:18:55Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because run-submission.md or custom-benchmarks.md changed. Searched each for round completion, leaderboard/completion, round-gap, scored rows, the campaign hold check and progress configuration; none states a claim about them. The notes were not re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/private-round-completion"
+  at: "2026-11-03T18:18:55Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because run-submission.md or custom-benchmarks.md changed. Searched each for round completion, leaderboard/completion, round-gap, scored rows, the campaign hold check and progress configuration; none states a claim about them. The notes were not re-read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/private-round-completion"
+  at: "2026-11-03T18:18:55Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because run-submission.md or custom-benchmarks.md changed. Searched each for round completion, leaderboard/completion, round-gap, scored rows, the campaign hold check and progress configuration; none states a claim about them. The notes were not re-read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/private-round-completion"
+  at: "2026-11-03T18:18:55Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because run-submission.md or custom-benchmarks.md changed. Searched each for round completion, leaderboard/completion, round-gap, scored rows, the campaign hold check and progress configuration; none states a claim about them. The notes were not re-read."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/private-round-completion"
+  at: "2026-11-03T18:18:55Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because run-submission.md or custom-benchmarks.md changed. Searched each for round completion, leaderboard/completion, round-gap, scored rows, the campaign hold check and progress configuration; none states a claim about them. The notes were not re-read."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/private-round-completion"
+  at: "2026-11-03T18:18:55Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because run-submission.md or custom-benchmarks.md changed. Searched each for round completion, leaderboard/completion, round-gap, scored rows, the campaign hold check and progress configuration; none states a claim about them. The notes were not re-read."

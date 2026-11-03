@@ -110,8 +110,9 @@ async def _score(
     *,
     harness_version: str,
     credential_source: CredentialSource = CredentialSource.BYO_API_KEY,
+    digest: str = ROUND_DIGEST,
 ) -> None:
-    """Score `job` as the production ingest does, under ROUND_DIGEST."""
+    """Score `job` as the production ingest does, under `digest`."""
     job.status = RunStatus.SUCCEEDED
     session.add(
         Job(
@@ -147,7 +148,7 @@ async def _score(
                 "effort": "provider_default",
             },
         },
-        evaluation_config_digest=ROUND_DIGEST,
+        evaluation_config_digest=digest,
         submitted_by=job.submitted_by,
         credential_source=credential_source,
         harbor_payload={"_ge_evidence_authority": "batch_attested"},
@@ -1884,7 +1885,11 @@ async def test_a_campaign_with_no_effort_matches_a_provider_default_round(
     client, session, users, fake_catalogs
 ) -> None:
     """A launch with no effort locks null, and its round's document says the default."""
-    from ge_api.services.round_completion import _tasks_in_campaigns
+    from ge_api.services.round_completion import (
+        RoundGap,
+        TaskSource,
+        _tasks_in_campaigns,
+    )
 
     dataset_id, children, _ = await _round_source(client, session, fake_catalogs)
     await _held_by_campaign(
@@ -1898,7 +1903,9 @@ async def test_a_campaign_with_no_effort_matches_a_provider_default_round(
         model_name="gpt-5.4-mini",
     )
 
-    held = await _tasks_in_campaigns(session, dataset_id, configuration)
+    gap = RoundGap(TaskSource(dataset_id), None, [], frozenset({ROUND_DIGEST}))  # type: ignore[arg-type]
+
+    held = await _tasks_in_campaigns(session, dataset_id, configuration, gap)
 
     assert held == {children[1].task_id}
 

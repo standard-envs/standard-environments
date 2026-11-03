@@ -6,10 +6,11 @@ from uuid import UUID
 
 import sqlalchemy as sa
 from fastapi import APIRouter, HTTPException, Query
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api import leaderboard_admission
 from ge_api.db.tables import CustomBenchmark, LeaderboardModelSettings
-from ge_api.deps import ApiConfig, CurrentUser, DbSession
+from ge_api.deps import ApiConfig, CoreServices, CurrentUser, DbSession
 from ge_api.leaderboard_model_schemas import (
     LeaderboardModelDefault,
     LeaderboardModelPage,
@@ -18,6 +19,12 @@ from ge_api.leaderboard_model_schemas import (
     ModelGroupAudience,
 )
 from ge_api.routers.custom_benchmarks import http_error
+from ge_api.routers.round_completion_http import (
+    admitted_round_read,
+    completion_read,
+    judge_override,
+)
+from ge_api.schemas import DatasetLeaderboardProgressRead, RoundCompletionRead
 from ge_api.services.benchmark_access import benchmark_access
 from ge_api.services.custom_benchmarks import (
     CustomBenchmarkConflict,
@@ -38,8 +45,50 @@ from ge_api.services.leaderboard_model_groups import (
 )
 from ge_api.services.leaderboard_scoring import BenchmarkRevisionNotFound
 from ge_api.services.leaderboard_sort import parse_sort
+from ge_api.services.round_completion import (
+    RoundCompletion,
+    complete_gap,
+    model_group_round_gap,
+)
+from ge_core.ports.identity import Principal
 
 router = APIRouter(tags=["leaderboard-model-groups"])
+
+
+async def _owner(
+    session: AsyncSession,
+    principal: Principal,
+    owner_id: UUID,
+    *,
+    dataset: bool,
+    kind: str = "custom",
+    save: bool = False,
+) -> ModelGroupOwner:
+    """The dataset audience's or benchmark's setup owner, under existing permissions;
+    a save locks a live benchmark it may edit."""
+    benchmark = None
+    if dataset:
+        if not await publication_exists(session, owner_id):
+            raise CustomBenchmarkNotFound("no such dataset")
+    else:
+        benchmark = await load_owned(
+            session, principal, owner_id, edit=save, for_update=save
+        )
+        if save:
+            require_live(benchmark)
+    can_edit = True
+    if benchmark is not None:
+        can_edit = bool(
+            await session.scalar(
+                sa.select(
+                    sa.exists().where(
+                        CustomBenchmark.benchmark_id == owner_id,
+                        benchmark_access(principal, edit=True),
+                    )
+                )
+            )
+        )
+    return ModelGroupOwner(owner_id, principal, benchmark, kind, can_edit)
 
 
 async def _operation(
@@ -63,29 +112,9 @@ async def _operation(
     try:
         parsed = parse_sort(sort.split(",") if sort else [])
         async with leaderboard_admission.admission(slot):
-            benchmark = None
-            if dataset:
-                if not await publication_exists(session, owner_id):
-                    raise CustomBenchmarkNotFound("no such dataset")
-            else:
-                benchmark = await load_owned(
-                    session, principal, owner_id, edit=save, for_update=save
-                )
-                if save:
-                    require_live(benchmark)
-            can_edit = True
-            if benchmark is not None:
-                can_edit = bool(
-                    await session.scalar(
-                        sa.select(
-                            sa.exists().where(
-                                CustomBenchmark.benchmark_id == owner_id,
-                                benchmark_access(principal, edit=True),
-                            )
-                        )
-                    )
-                )
-            owner = ModelGroupOwner(owner_id, principal, benchmark, kind, can_edit)
+            owner = await _owner(
+                session, principal, owner_id, dataset=dataset, kind=kind, save=save
+            )
             if save:
                 if not owner.editable():
                     raise DatasetGroupForbidden(
@@ -303,4 +332,207 @@ async def preview_dataset(
     """Preview the chosen dataset audience without changing its saved setup."""
     return await _operation(
         owner_id, principal, session, dataset=True, kind=kind, body=body
+    )
+
+
+async def _round_gap_read(
+    session: AsyncSession,
+    principal: Principal,
+    owner_id: UUID,
+    *,
+    dataset: bool,
+    kind: str,
+    model_group_id: UUID,
+    round_number: int,
+    missing_limit: int,
+    missing_offset: int,
+) -> DatasetLeaderboardProgressRead:
+    """One model group's round as the completion panel lists it."""
+
+    async def gap() -> DatasetLeaderboardProgressRead:
+        """Read the group's round from a live page."""
+        owner = await _owner(session, principal, owner_id, dataset=dataset, kind=kind)
+        found = await model_group_round_gap(
+            session,
+            owner,
+            model_group_id=model_group_id,
+            round_number=round_number,
+            missing_limit=missing_limit,
+            missing_offset=missing_offset,
+        )
+        return found.progress
+
+    try:
+        return await admitted_round_read(principal, gap)
+    except CustomBenchmarkNotFound as exc:
+        raise http_error(exc) from exc
+
+
+async def _completion_read(
+    session: AsyncSession,
+    principal: Principal,
+    services: CoreServices,
+    owner_id: UUID,
+    *,
+    dataset: bool,
+    kind: str,
+    model_group_id: UUID,
+    round_number: int,
+    page_size: int,
+    harness_version: str | None,
+    judge: list[str] | None,
+    judge_credential_id: UUID | None,
+) -> RoundCompletionRead:
+    """One model group's round replayed with its model locked, on the caller's
+    credentials and under the chosen judge and admitted CLI version."""
+    override = judge_override(judge, judge_credential_id)
+
+    async def plan() -> RoundCompletion:
+        """Find the group's round, then plan the work that fills it."""
+        owner = await _owner(session, principal, owner_id, dataset=dataset, kind=kind)
+        found = await model_group_round_gap(
+            session,
+            owner,
+            model_group_id=model_group_id,
+            round_number=round_number,
+            missing_limit=page_size,
+            missing_offset=0,
+        )
+        return await complete_gap(
+            session,
+            principal,
+            found,
+            harness_versions_enabled=services.settings.harness_versions_enabled,
+            storage=services.storage,
+            judge=override,
+            harness_version=harness_version,
+        )
+
+    try:
+        return completion_read(await admitted_round_read(principal, plan))
+    except CustomBenchmarkNotFound as exc:
+        raise http_error(exc) from exc
+
+
+@router.get(
+    "/custom-benchmarks/{owner_id}/leaderboard/model-groups/round-gap",
+    response_model=DatasetLeaderboardProgressRead,
+)
+async def benchmark_round_gap(
+    owner_id: UUID,
+    principal: CurrentUser,
+    session: DbSession,
+    config: ApiConfig,
+    model_group_id: UUID,
+    round_number: Annotated[int, Query(ge=1)],
+    missing_limit: Annotated[int, Query(ge=1)] = 20,
+    missing_offset: Annotated[int, Query(ge=0)] = 0,
+) -> DatasetLeaderboardProgressRead:
+    """The tasks a benchmark model group's next round still misses."""
+    return await _round_gap_read(
+        session,
+        principal,
+        owner_id,
+        dataset=False,
+        kind="custom",
+        model_group_id=model_group_id,
+        round_number=round_number,
+        missing_limit=min(missing_limit, config.max_page_size),
+        missing_offset=missing_offset,
+    )
+
+
+@router.get(
+    "/custom-benchmarks/{owner_id}/leaderboard/model-groups/completion",
+    response_model=RoundCompletionRead,
+)
+async def benchmark_round_completion(
+    owner_id: UUID,
+    principal: CurrentUser,
+    session: DbSession,
+    config: ApiConfig,
+    services: CoreServices,
+    model_group_id: UUID,
+    round_number: Annotated[int, Query(ge=1)],
+    harness_version: Annotated[str | None, Query(max_length=128)] = None,
+    judge: Annotated[list[str] | None, Query(max_length=8)] = None,
+    judge_credential_id: UUID | None = None,
+) -> RoundCompletionRead:
+    """Run-group requests that complete a benchmark model group's next round."""
+    return await _completion_read(
+        session,
+        principal,
+        services,
+        owner_id,
+        dataset=False,
+        kind="custom",
+        model_group_id=model_group_id,
+        round_number=round_number,
+        page_size=config.max_page_size,
+        harness_version=harness_version,
+        judge=judge,
+        judge_credential_id=judge_credential_id,
+    )
+
+
+@router.get(
+    "/datasets/{owner_id}/leaderboard/model-groups/round-gap",
+    response_model=DatasetLeaderboardProgressRead,
+)
+async def dataset_round_gap(
+    owner_id: UUID,
+    principal: CurrentUser,
+    session: DbSession,
+    config: ApiConfig,
+    model_group_id: UUID,
+    round_number: Annotated[int, Query(ge=1)],
+    kind: ModelGroupAudience = "custom",
+    missing_limit: Annotated[int, Query(ge=1)] = 20,
+    missing_offset: Annotated[int, Query(ge=0)] = 0,
+) -> DatasetLeaderboardProgressRead:
+    """The tasks a dataset audience's model group still misses in its next round."""
+    return await _round_gap_read(
+        session,
+        principal,
+        owner_id,
+        dataset=True,
+        kind=kind,
+        model_group_id=model_group_id,
+        round_number=round_number,
+        missing_limit=min(missing_limit, config.max_page_size),
+        missing_offset=missing_offset,
+    )
+
+
+@router.get(
+    "/datasets/{owner_id}/leaderboard/model-groups/completion",
+    response_model=RoundCompletionRead,
+)
+async def dataset_round_completion(
+    owner_id: UUID,
+    principal: CurrentUser,
+    session: DbSession,
+    config: ApiConfig,
+    services: CoreServices,
+    model_group_id: UUID,
+    round_number: Annotated[int, Query(ge=1)],
+    kind: ModelGroupAudience = "custom",
+    harness_version: Annotated[str | None, Query(max_length=128)] = None,
+    judge: Annotated[list[str] | None, Query(max_length=8)] = None,
+    judge_credential_id: UUID | None = None,
+) -> RoundCompletionRead:
+    """Run-group requests that complete a dataset model group's next round."""
+    return await _completion_read(
+        session,
+        principal,
+        services,
+        owner_id,
+        dataset=True,
+        kind=kind,
+        model_group_id=model_group_id,
+        round_number=round_number,
+        page_size=config.max_page_size,
+        harness_version=harness_version,
+        judge=judge,
+        judge_credential_id=judge_credential_id,
     )

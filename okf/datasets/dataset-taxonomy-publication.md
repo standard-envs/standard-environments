@@ -613,7 +613,13 @@ model locked, each task as a re-run or a regrade, and the round's judge or the
 launcher's judge picker; a judge change re-plans inside the open confirm. A refusal only
 the round's judge route causes (the caller holds no credential of its provider and kind)
 answers 409 with `{"reason", "judge_replaceable": true}` instead of a string, and the
-confirm opens with the model locked, that reason shown and "Choose another judge" picked.
+confirm opens with the model locked, that reason shown and "Choose another judge" picked. Since 2026-11-03 the route's admission, deadline, judge parsing and 409/503 shapes live
+in `routers/round_completion_http.py`, which the private and model-group completions share;
+the response adds `harness_versions` (the round's one version here) and `harness_version`.
+The panel moved to `web/src/components/round-completion.tsx` unchanged, except that its
+spend-limit setting is read when a gateway confirm opens rather than when the panel shows.
+A dataset card's Model groups view (`Yours` and `Public`) offers its groups' rounds the same
+way (`okf/datasets/custom-benchmarks.md`, "Complete this round").
 
 The dataset Tasks view alone enables its task page, taxonomy facets and membership
 count queries. Runs and Analyze keep the dataset header read without those task reads.

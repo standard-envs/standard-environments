@@ -851,7 +851,11 @@ describe("BenchmarksPage", () => {
 
       await user.click(await screen.findByRole("button", { name: "Complete this round (4 tasks)" }));
 
-      expect(preview).toHaveBeenCalledWith(APEX_AGENTS.id, `sha256:${"c".repeat(64)}`, 0, null);
+      expect(preview).toHaveBeenCalledWith(
+        { kind: "dataset", datasetId: APEX_AGENTS.id, configDigest: `sha256:${"c".repeat(64)}`, incompleteOffset: 0 },
+        null,
+        null,
+      );
       expect(await screen.findByRole("group", { name: "Confirm round completion" })).toHaveTextContent(
         "Launches the 4 tasks this round is missing with its model locked (codex 0.159.2, high) on your own credential.",
       );
@@ -1051,7 +1055,7 @@ describe("BenchmarksPage", () => {
       const user = userEvent.setup();
       stubJudgePicker();
       vi.spyOn(datasetApi, "fetchRoundCompletion").mockImplementation(
-        async (_dataset, _digest, _offset, judge) => judge
+        async (_target, judge) => judge
           ? { kind: "ready", missingTaskCount: 2, requests: [{ idempotency_key: "with-judge" }], regrades: [] }
           : {
               kind: "refused",
@@ -1087,7 +1091,7 @@ describe("BenchmarksPage", () => {
       const user = userEvent.setup();
       stubJudgePicker();
       const plan = vi.spyOn(datasetApi, "fetchRoundCompletion").mockImplementation(
-        async (_dataset, _digest, _offset, judge) => ({
+        async (_target, judge) => ({
           kind: "ready",
           missingTaskCount: 2,
           requests: [{ idempotency_key: judge ? "with-judge" : "round-judge" }],
@@ -1113,13 +1117,17 @@ describe("BenchmarksPage", () => {
       };
       await waitFor(() => {
         expect(plan).toHaveBeenLastCalledWith(
-          APEX_AGENTS.id,
-          `sha256:${"c".repeat(64)}`,
-          0,
+          {
+            kind: "dataset",
+            datasetId: APEX_AGENTS.id,
+            configDigest: `sha256:${"c".repeat(64)}`,
+            incompleteOffset: 0,
+          },
           expect.objectContaining({ credentialId: JUDGE_CREDENTIAL_ID }),
+          null,
         );
       });
-      const judge = plan.mock.lastCall?.[3];
+      const judge = plan.mock.lastCall?.[1];
       expect(judge?.env).toMatchObject(chosen.env);
       await user.click(await screen.findByRole("button", { name: "Launch 2 tasks" }));
 

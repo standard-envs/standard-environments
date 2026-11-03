@@ -1,0 +1,162 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import * as datasetApi from "@/data/dataset-client";
+import * as runGroupsApi from "@/data/run-groups-client";
+import { leaderboardConfigurationFromWire, leaderboardConfigurationWireSchema } from "@/data/dataset-client";
+import { roundWire } from "@/data/custom-benchmark-rounds.test-support";
+
+import { RowRoundProgress, incompleteRowRounds, type RoundRow, type RowRound } from "./round-completion";
+
+const TASK = "0d6f3c1e-9a2b-4c7d-8e5f-1a2b3c4d5e6f";
+const CONFIGURATION = leaderboardConfigurationFromWire(leaderboardConfigurationWireSchema.parse(roundWire().configuration));
+
+/** A leaderboard row as the private and model-group pages carry it. */
+function row(overrides: Partial<RoundRow> = {}): RoundRow {
+  return {
+    configuration: CONFIGURATION,
+    completed_rounds: 0,
+    covered_tasks: 3,
+    next_round_covered_tasks: 0,
+    task_count: 4,
+    mean_score: 0.5,
+    evidence: [],
+    ...overrides,
+  };
+}
+
+/** The private Standard target a row's round completes. */
+function standard(roundNumber: number): RowRound["target"] {
+  return {
+    kind: "standard", benchmarkId: "bm-1", configurationId: `row-${roundNumber}`, roundNumber,
+    groupId: null, partitionId: null,
+  };
+}
+
+/** Render the panel for `rounds` inside a query client. */
+function mount(rounds: readonly RowRound[]) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={client}>
+      <RowRoundProgress rounds={rounds} runsHref={(groupId) => `/benchmarks/custom/bm-1?view=runs&group=${groupId}`} />
+    </QueryClientProvider>,
+  );
+}
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+describe("incompleteRowRounds", () => {
+  it("offers each row's partly covered next round, most covered first", () => {
+    const rounds = incompleteRowRounds(
+      [
+        row({ covered_tasks: 1 }),
+        row({ covered_tasks: 4 }),
+        row({
+          completed_rounds: 1, covered_tasks: 4, next_round_covered_tasks: 2,
+          evidence: [{ round_number: 2, score: 0.2 }, { round_number: 2, score: 0.4 }, { round_number: 1, score: 1 }],
+        }),
+      ],
+      (_row, roundNumber) => standard(roundNumber),
+    );
+
+    expect(rounds.map((round) => [round.roundNumber, round.coveredTaskCount])).toEqual([[2, 2], [1, 1]]);
+    // A later round means only its own grades, never the complete rounds' mean.
+    expect(rounds[0]?.scoreSoFar).toBeCloseTo(0.3);
+    expect(rounds[1]?.scoreSoFar).toBe(0.5);
+  });
+});
+
+describe("RowRoundProgress", () => {
+  it("plans the row's round, offers the group's CLI versions, and posts the picked plan", async () => {
+    const user = userEvent.setup();
+    const request = { idempotency_key: "complete-round:private", selection: { mode: "subset", task_ids: [TASK] }, run: {} };
+    const plan = vi.spyOn(datasetApi, "fetchRoundCompletion").mockImplementation(async (_target, _judge, version) => ({
+      kind: "ready",
+      missingTaskCount: 1,
+      requests: [{ ...request, run: { harness_versions: { codex: version ?? "0.155.0" } } }],
+      regrades: [],
+      harnessVersions: ["0.156.1", "0.155.0"],
+      harnessVersion: version ?? "0.155.0",
+      missingTasks: [{ taskId: TASK, name: "task-1", taskVersion: 1 }],
+    }));
+    const submit = vi.spyOn(runGroupsApi, "submitRunGroupBody").mockResolvedValue(
+      { groupId: "11111111-1111-4111-8111-111111111111" } as runGroupsApi.RunGroup,
+    );
+    const gap = vi.spyOn(datasetApi, "fetchRoundGap");
+    mount(incompleteRowRounds([row()], (_row, roundNumber) => standard(roundNumber)));
+
+    const round = screen.getByRole("region", { name: "Incomplete benchmark round" });
+    expect(round).toHaveTextContent("Closest incomplete round");
+    expect(round).toHaveTextContent("3/4 tasks complete · 1 remaining");
+    // The missing list is read only when opened, so the panel at rest reads nothing.
+    expect(gap).not.toHaveBeenCalled();
+    await user.click(within(round).getByRole("button", { name: "Complete this round (1 task)" }));
+
+    const confirm = await screen.findByRole("group", { name: "Confirm round completion" });
+    expect(plan).toHaveBeenLastCalledWith(standard(1), null, null);
+    expect(within(confirm).getByRole("link", { name: "task-1" })).toHaveAttribute("href", `/tasks/${TASK}`);
+    await user.selectOptions(within(confirm).getByRole("combobox", { name: "CLI version" }), "0.156.1");
+    await waitFor(() => expect(plan).toHaveBeenLastCalledWith(standard(1), null, "0.156.1"));
+    await user.click(within(confirm).getByRole("button", { name: "Launch 1 task" }));
+
+    await waitFor(() => expect(submit).toHaveBeenCalledWith({ ...request, run: { harness_versions: { codex: "0.156.1" } } }));
+    expect(await screen.findByRole("link", { name: "Open run group" })).toHaveAttribute(
+      "href", "/benchmarks/custom/bm-1?view=runs&group=11111111-1111-4111-8111-111111111111",
+    );
+  });
+
+  it("keeps an exact round's one CLI version without a choice", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(datasetApi, "fetchRoundCompletion").mockResolvedValue({
+      kind: "ready", missingTaskCount: 1, requests: [{}], regrades: [],
+      harnessVersions: ["0.155.0"], harnessVersion: "0.155.0",
+    });
+    mount(incompleteRowRounds([row()], (_row, roundNumber) => standard(roundNumber)));
+
+    await user.click(screen.getByRole("button", { name: "Complete this round (1 task)" }));
+
+    await screen.findByRole("group", { name: "Confirm round completion" });
+    expect(screen.queryByRole("combobox", { name: "CLI version" })).not.toBeInTheDocument();
+  });
+
+  it("reads the missing tasks when the list opens, and names a round no longer offered", async () => {
+    const user = userEvent.setup();
+    const gap = vi.spyOn(datasetApi, "fetchRoundGap").mockResolvedValue({
+      refused: "this round is complete or no longer offered; refresh the leaderboard",
+    });
+    mount(incompleteRowRounds([row()], (_row, roundNumber) => standard(roundNumber)));
+
+    await user.click(screen.getByText("1 missing task"));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("refresh the leaderboard");
+    expect(gap).toHaveBeenCalledWith(standard(1), 0);
+  });
+
+  it("pages between incomplete rounds and heads a model group's with its name", async () => {
+    const user = userEvent.setup();
+    const rounds = incompleteRowRounds(
+      [row({ covered_tasks: 3 }), row({ covered_tasks: 2 })],
+      (_row, roundNumber) => standard(roundNumber),
+      () => "Mini high",
+    );
+    mount(rounds.map((round, index) => ({ ...round, key: `${round.key}:${index}` })));
+
+    expect(screen.getByRole("heading", { name: "Closest incomplete round · Mini high" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Next incomplete round" }));
+
+    expect(screen.getByRole("heading", { name: "Incomplete round · Mini high" })).toBeInTheDocument();
+    expect(screen.getByText("2/4 tasks complete · 2 remaining")).toBeInTheDocument();
+    expect(screen.getByText("2 of 2 incomplete rounds")).toBeInTheDocument();
+  });
+
+  it("shows nothing when no round is partly covered", () => {
+    mount(incompleteRowRounds([row({ covered_tasks: 4 })], (_row, roundNumber) => standard(roundNumber)));
+
+    expect(screen.queryByRole("region", { name: "Incomplete benchmark round" })).not.toBeInTheDocument();
+  });
+});
