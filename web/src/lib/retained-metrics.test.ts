@@ -42,6 +42,7 @@ it("counts fully costed runs, so every run having a partial cost does not read a
   expect(retainedRunCostsLabel(runs)).toBe("$0.9974 estimated · partial");
 });
 
+/** A run mixing retained trajectories with counter-only jobs reads one partial total, no counts. */
 it("sums retained and counter-only token totals as one partial figure", () => {
   const [input] = retainedRunTokenCounts(partial, [{ retainedMetrics: partial }, { inputTokens: 100 }]);
   expect(input.text).toBe("4,747,616 · partial");

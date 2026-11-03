@@ -305,11 +305,9 @@ function GroupRow({
   const taskNames = new Map(group.children.map((child) => [child.taskId, child.taskName]));
   /** The task's org/name as the group ran it, else its short id. */
   const taskLabel = (taskId: string) => taskNames.get(taskId) ?? `task ${taskId.slice(0, 8)}`;
-  const cohort = useRunGroupCohort(
-    devUserId,
-    group.groupId,
-    expanded && !hasNonterminalChild && group.comparisonFingerprint != null,
-  );
+  /** A cohort exists once every trial of a fingerprinted group is graded; both the fetch and the box read it. */
+  const showCohort = !hasNonterminalChild && group.comparisonFingerprint != null;
+  const cohort = useRunGroupCohort(devUserId, group.groupId, expanded && showCohort);
   const lineage = useRunGroupLineage(
     devUserId,
     group.groupId,
@@ -573,7 +571,7 @@ function GroupRow({
                 </div>
               </FourRowScroll>
             )}
-            {group.comparisonFingerprint == null || hasNonterminalChild ? null : (
+            {!showCohort ? null : (
               <section className="mt-2 rounded border border-border-soft p-2">
                 <span className="section-label">comparable cohort</span>
                 {cohort.error ? (

@@ -160,6 +160,8 @@ function RoundRow({
 }) {
   const { configuration } = round;
   const tasks = coverage(round.coveredTasks, round.taskCount);
+  // Tasks that reported cost, kept beside the label: a fully recorded total carries no "· partial",
+  // so this suffix (like the time column's) is the only sign some tasks reported none.
   const costCoverage = coverage(round.costCoveredTasks, round.coveredTasks);
   const completeTokens = round.tokenCoveredTasks === round.coveredTasks;
   return (
