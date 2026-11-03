@@ -408,6 +408,7 @@ async def test_a_pause_during_launch_preparation_stops_the_submit(
     calls = 0
 
     async def pause_while_preparing(session_arg, launched_job, spec, *ids):
+        """Capture as usual, then pause the group on the chosen preparation step."""
         nonlocal calls
         await capture(session_arg, launched_job, spec, *ids)
         calls += 1
@@ -488,6 +489,7 @@ async def test_a_pause_during_runner_preparation_stops_the_submit(
     prepare = service._prepared_launch_runner  # noqa: SLF001
 
     async def pause_while_inspecting(launched_job, session_arg):
+        """Pause the group while the runner image is inspected, then prepare."""
         # Flushed, as the API's committed pause is already in the table.
         (await session_arg.get(RunGroup, group_id)).paused_at = datetime.now(UTC)
         await session_arg.flush()

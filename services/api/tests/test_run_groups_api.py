@@ -3032,6 +3032,53 @@ async def test_a_partly_retried_cancelled_group_keeps_its_fail_fast_slots(
     assert state.json()["retryable_count"] == 8
 
 
+async def test_a_cancel_that_finishes_after_the_reopen_stays_retryable(
+    client, session, users
+) -> None:
+    """A run the cancel stamped but the worker had not yet sealed when the retry
+    reopened the group stays retryable once it ends cancelled."""
+    dataset_id, tasks = await _benchmark(session, count=2)
+    created = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="retry-cancelled-late"),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    group_id = UUID(created.json()["group_id"])
+    failed, queued = [
+        await session.get(JobSubmission, UUID(child["job_id"]))
+        for child in created.json()["children"]
+    ]
+    assert failed is not None and queued is not None
+    failed.status = failed.terminal_status = RunStatus.FAILED
+    failed.finished_at = datetime(2026, 11, 3, 12, 0, tzinfo=UTC)
+    await session.commit()
+    cancelled = await client.post(
+        f"/run-groups/{group_id}/cancel", headers=as_user(USER)
+    )
+    assert cancelled.status_code == 202, cancelled.text
+
+    # The queued job is stamped but still pending: the worker has not sealed it yet.
+    retried = await client.post(
+        f"/run-groups/{group_id}/retry",
+        json={"idempotency_key": "retry-cancelled-late-1", "max_replacements": 16},
+        headers=as_user(USER),
+    )
+    await session.refresh(queued)
+    queued.status = queued.terminal_status = RunStatus.CANCELLED
+    queued.finished_at = datetime.now(UTC)
+    await session.commit()
+    state = await client.get(
+        f"/run-groups/{group_id}/retry-state", headers=as_user(USER)
+    )
+
+    assert retried.status_code == 202, retried.text
+    assert retried.json()["created_count"] == 4
+    assert queued.cancel_requested_at is not None
+    assert state.status_code == 200, state.text
+    assert state.json()["retryable_count"] == 4
+
+
 async def test_retrying_a_cancelled_group_reruns_what_it_stopped_and_reopens_it(
     client, session, users
 ) -> None:

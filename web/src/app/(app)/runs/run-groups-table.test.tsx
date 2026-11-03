@@ -1813,6 +1813,58 @@ it("labels a paused group paused while only running trials are left", async () =
   expect(await screen.findByText("paused")).toBeInTheDocument();
 });
 
+it("labels a paused group paused while only automatic retries remain", async () => {
+  const failedChildren = groupWire().children.map((child) => ({ ...child, status: "failed" }));
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue(
+      pageResponse(
+        groupWire({
+          paused_at: "2026-11-03T16:00:00Z",
+          children: failedChildren,
+          progress: { ...groupWire().progress, queued_count: 0, running_count: 0, failed_count: 2 },
+        }),
+      ),
+    ),
+  );
+  renderTable();
+
+  // The summary chip; each child row keeps its own "failed" status.
+  expect(await screen.findByText("paused")).toBeInTheDocument();
+});
+
+it("disables Cancel while a Pause request is in flight", async () => {
+  const fetchMock = vi.fn((input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.endsWith("/pause")) return new Promise<Response>(() => {});
+    if (url.endsWith("/retry-state")) {
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({ active_count: 0, pending_count: 0, retryable_count: 0, unavailable_count: 0 }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      );
+    }
+    if (url.includes("/lineage?")) {
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({ items: [], total: 0, limit: 50, next_cursor: null }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      );
+    }
+    return Promise.resolve(pageResponse(groupWire()));
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  renderTable();
+
+  fireEvent.click(await screen.findByText("63e9790c"));
+  fireEvent.click(await screen.findByRole("button", { name: "Pause group" }));
+
+  expect(await screen.findByRole("button", { name: "Pausing…" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Cancel group" })).toBeDisabled();
+});
+
 it("offers Pause and Cancel while only automatic retries remain", async () => {
   const failedChildren = groupWire().children.map((child) => ({ ...child, status: "failed" }));
   const fetchMock = vi.fn((input: RequestInfo | URL) => {

@@ -346,6 +346,8 @@ function GroupRow({
       pause ? pauseRunGroup(group.groupId) : resumeRunGroup(group.groupId),
     onSuccess: refreshGroup,
   });
+  /** Pause and Cancel race for the group row, so neither is offered while the other runs. */
+  const controlPending = pausing.isPending || cancellation.isPending;
   const paused = Boolean(group.pausedAt) && !group.cancelRequestedAt;
   // A custom benchmark's Run scores lists the new run too, so its read goes stale with it.
   const rerun = useRunAgain(() =>
@@ -656,7 +658,7 @@ function GroupRow({
                 {mayControl && (paused || hasStoppableWork) ? (
                   <button
                     type="button"
-                    disabled={pausing.isPending}
+                    disabled={controlPending}
                     onClick={() => pausing.mutate(!paused)}
                     title={
                       paused
@@ -673,7 +675,7 @@ function GroupRow({
                 {hasStoppableWork && mayControl ? (
                   <button
                     type="button"
-                    disabled={cancellation.isPending}
+                    disabled={controlPending}
                     onClick={() => { if (mayControl) cancellation.mutate(); }}
                     title="Stops queued trials; running trials finish and grade."
                     className="w-fit rounded border border-warn px-2 py-1 text-warn disabled:opacity-40"
@@ -1220,17 +1222,13 @@ const CHILD_STATUS_TONE: Readonly<Record<RunStatus, ChipProps["tone"]>> = {
   cancelled: "warn",
 };
 
-/** The group's one status chip: paused while it holds queued work, else its busiest stage or end state. */
+/** The group's one status chip: paused until resumed, else its busiest stage or end state. */
 function groupSummary(group: RunGroup): {
   label: string;
   tone: ChipProps["tone"];
 } {
-  if (
-    group.pausedAt &&
-    !group.cancelRequestedAt &&
-    group.progress.queuedCount + group.progress.runningCount > 0
-  )
-    return { label: "paused", tone: "warn" };
+  // A pause also holds retries the list cannot count, so it shows until resumed.
+  if (group.pausedAt && !group.cancelRequestedAt) return { label: "paused", tone: "warn" };
   if (group.progress.runningCount > 0) {
     if (activeAgentCount(group) > 0) return { label: "running", tone: STAGE_TONE.running };
     if (group.progress.gradingCount > 0) return { label: "grading", tone: STAGE_TONE.grading };

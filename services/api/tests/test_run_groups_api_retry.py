@@ -357,7 +357,7 @@ async def test_a_trial_left_running_by_a_group_cancel_is_not_retried_when_it_fai
 
     assert before.status_code == 200, before.text
     # The scheduler retries nothing in a cancelled group; retrying the group itself
-    # (principal, 2026-11-03) reruns the failure under its own reason.
+    # reruns the failure under its own reason.
     assert {
         (item["automatic_retry_state"], item["operator_retry_reason"])
         for item in before.json()["items"]
@@ -383,7 +383,7 @@ async def test_an_operator_retry_of_a_cancelled_group_reruns_a_later_failure(
     client, session, users
 ) -> None:
     """A trial the cancel let finish that then failed is offered and rerun when the
-    cancelled group is retried (principal, 2026-11-03), and the group reopens."""
+    cancelled group is retried, and the group reopens."""
     dataset_id, tasks = await _benchmark(session, count=1)
     created = await client.post(
         "/run-groups",

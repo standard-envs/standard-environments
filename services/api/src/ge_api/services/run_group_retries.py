@@ -198,7 +198,7 @@ _CANCEL_RETRYABLE = (RunStatus.FAILED, RunStatus.CANCELLED)
 
 def _cancel_stopped_clause(group: RunGroup) -> sa.ColumnElement[bool]:
     """Runs this group's cancel stopped: every failed or cancelled one while it is
-    cancelled, and once a retry reopened it, those that ended before that reopen."""
+    cancelled; once reopened, those stamped before the reopen or cancelled before it."""
     stopped = JobSubmission.status.in_(_CANCEL_RETRYABLE)
     if group.cancel_requested_at is not None:
         return stopped
@@ -207,10 +207,12 @@ def _cancel_stopped_clause(group: RunGroup) -> sa.ColumnElement[bool]:
     # An unstamped failure stays with Retry failed and the scheduler, as on any group.
     return sa.and_(
         stopped,
-        JobSubmission.finished_at <= group.reopened_at,
         sa.or_(
-            JobSubmission.status == RunStatus.CANCELLED,
-            JobSubmission.cancel_requested_at.is_not(None),
+            JobSubmission.cancel_requested_at <= group.reopened_at,
+            sa.and_(
+                JobSubmission.status == RunStatus.CANCELLED,
+                JobSubmission.finished_at <= group.reopened_at,
+            ),
         ),
     )
 
@@ -221,14 +223,15 @@ def _cancel_stopped(group: RunGroup, source: JobSubmission) -> bool:
         return False
     if group.cancel_requested_at is not None:
         return True
-    return (
-        group.reopened_at is not None
-        and source.finished_at is not None
-        and source.finished_at <= group.reopened_at
-        and (
-            source.status is RunStatus.CANCELLED
-            or source.cancel_requested_at is not None
-        )
+    reopened = group.reopened_at
+    if reopened is None:
+        return False
+    stamped = source.cancel_requested_at
+    finished = source.finished_at
+    return (stamped is not None and stamped <= reopened) or (
+        source.status is RunStatus.CANCELLED
+        and finished is not None
+        and finished <= reopened
     )
 
 
