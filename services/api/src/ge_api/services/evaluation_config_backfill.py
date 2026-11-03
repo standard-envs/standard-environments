@@ -61,12 +61,32 @@ async def backfill_evaluation_configs(
     dry_run: bool = False,
     after: UUID | None = None,
 ) -> EvaluationConfigBackfillReport:
-    """Populate only missing trial configuration identities, in stable pages."""
+    """Populate missing trial configuration identities, and re-prove a regrade proven
+    under a credential source other than its source agent job's, in stable pages."""
+    regrade, source = sa.orm.aliased(JobSubmission), sa.orm.aliased(JobSubmission)
+    misstamped = (
+        sa.exists()
+        .where(
+            regrade.job_id == Trial.job_id,
+            source.job_id == regrade.source_agent_job_id,
+            source.credential_source.is_not(None),
+            source.credential_source != CredentialSource.UNKNOWN,
+        )
+        .where(
+            Trial.evaluation_config["credential_source"].astext
+            != sa.cast(source.credential_source, sa.Text)
+        )
+    )
     query = (
         sa.select(Trial)
         .where(
-            Trial.evaluation_config.is_(None),
-            Trial.evaluation_config_digest.is_(None),
+            sa.or_(
+                sa.and_(
+                    Trial.evaluation_config.is_(None),
+                    Trial.evaluation_config_digest.is_(None),
+                ),
+                misstamped,
+            )
         )
         .order_by(Trial.trial_id)
     )
@@ -334,12 +354,14 @@ async def backfill_evaluation_configs(
             projected.append(trial.trial_id)
             continue
         config, digest = document
+        read_digest = trial.evaluation_config_digest
         updated = await session.scalar(
             sa.update(Trial)
             .where(
                 Trial.trial_id == trial.trial_id,
-                Trial.evaluation_config.is_(None),
-                Trial.evaluation_config_digest.is_(None),
+                # Unchanged since read: still empty, or still the stamp being re-proven.
+                Trial.evaluation_config_digest.is_not_distinct_from(read_digest),
+                *((Trial.evaluation_config.is_(None),) if read_digest is None else ()),
                 Trial.job_id == trial.job_id,
                 Trial.harbor_payload == payload,
                 Trial.credential_source == trial.credential_source,

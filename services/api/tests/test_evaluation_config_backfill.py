@@ -17,6 +17,7 @@ from ge_api.db.tables import (
     UserCredential,
 )
 from ge_api.services import evaluation_config_backfill as backfill_service
+from ge_api.services.evaluation_config import evaluation_config
 from ge_api.services.evaluation_config_backfill import backfill_evaluation_configs
 from ge_api.services.results import ingest_trial_result
 from ge_core.models.credential import (
@@ -1269,6 +1270,65 @@ async def test_backfill_proves_an_api_key_judged_regrade_under_its_agents_sign_i
     assert trial.trial_id in report.projected_trial_ids
     assert trial.evaluation_config is not None
     assert trial.evaluation_config["credential_source"] == "byo_oauth"
+
+
+async def test_backfill_reproves_a_regrade_stamped_with_its_judges_source(
+    session, users
+) -> None:
+    """Nine production regrades (2026-11-03) state a sign-in judge's `byo_oauth` though
+    their agent ran otherwise; the backfill restates it and their digest holds."""
+    source_job_id, regrade_job_id, root_id = uuid4(), uuid4(), uuid4()
+    session.add(
+        JobSubmission(
+            job_id=source_job_id,
+            env=[],
+            credentials=[],
+            submitted_by="dev-admin",
+            status=RunStatus.SUCCEEDED,
+            environment="gcpbatch",
+            credential_source=CredentialSource.BYO_API_KEY,
+            harbor_job_config={"agents": [{"name": "codex"}]},
+        )
+    )
+    await session.flush()
+    session.add(Job(job_id=source_job_id, n_total_trials=1))
+    await session.flush()
+    session.add(_trial(trial_id=root_id, job_id=source_job_id))
+    await session.flush()
+    session.add(
+        JobSubmission(
+            job_id=regrade_job_id,
+            env=[],
+            credentials=[],
+            submitted_by="dev-admin",
+            status=RunStatus.SUCCEEDED,
+            environment="gcpbatch",
+            credential_source=CredentialSource.BYO_OAUTH,
+            retry_of_trial_id=root_id,
+            source_agent_job_id=source_job_id,
+            harbor_job_config={"agents": [{"name": "codex"}]},
+        )
+    )
+    await session.flush()
+    session.add(Job(job_id=regrade_job_id, n_total_trials=1))
+    await session.flush()
+    trial = _trial(job_id=regrade_job_id, credential_source=CredentialSource.BYO_OAUTH)
+    stale = evaluation_config(
+        trial.harbor_payload, credential_source=CredentialSource.BYO_OAUTH
+    )
+    assert stale is not None
+    trial.evaluation_config, trial.evaluation_config_digest = stale
+    session.add(trial)
+    await session.flush()
+
+    report = await backfill_evaluation_configs(session)
+
+    await session.refresh(trial)
+    assert trial.trial_id in report.projected_trial_ids
+    assert trial.evaluation_config is not None
+    assert trial.evaluation_config["credential_source"] == "byo_api_key"
+    # The digest leaves credential_source out (ROUND_EXCLUDED_KEYS), so no round moves.
+    assert trial.evaluation_config_digest == stale[1]
 
 
 async def test_backfill_regrade_without_source_lineage_is_unresolved(
