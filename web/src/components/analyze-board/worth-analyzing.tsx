@@ -9,7 +9,7 @@ import { analyzeBoardKey, boardSourceKey, fetchBoardNewTrials, type BoardSource 
 import { issuesQuery, type ImprovementIssue } from "@/data/improvement-issues";
 import type { BenchmarkSource } from "@/data/run-groups-client";
 
-import { failedBy, type Model } from "./board-model";
+import { failedBy, fmt, say, type Model } from "./board-model";
 
 /** How many tasks each run group's line names; the board's task charts hold the rest. */
 const SHOWN_TASKS = 3;
@@ -18,8 +18,8 @@ const SHOWN_TASKS = 3;
 export interface WorthRow {
   id: string;
   fresh: number;
-  /** The tasks furthest under the field median, worst first, with their open issues. */
-  tasks: { task: string; gap: number; issues: number }[];
+  /** The tasks furthest under the field median, worst first: their score, the median and their open issues. */
+  tasks: { task: string; mean: number; median: number; issues: number }[];
   agent: number;
   system: number;
 }
@@ -34,7 +34,7 @@ export function worthRows(m: Model, fresh: ReadonlySet<string>, issues: readonly
     const under = m.cells("reward", id).flatMap((cell) => {
       const median = m.taskField("reward", cell.task)?.median;
       return median != null && cell.mean < median
-        ? [{ task: cell.task, gap: cell.mean - median, issues: open.filter((issue) => issue.tasks.includes(cell.task)).length }]
+        ? [{ task: cell.task, mean: cell.mean, median, issues: open.filter((issue) => issue.tasks.includes(cell.task)).length }]
         : [];
     });
     /** How many of this run group's trials failed by *who*. */
@@ -43,11 +43,18 @@ export function worthRows(m: Model, fresh: ReadonlySet<string>, issues: readonly
       .reduce((sum, row) => sum + row.trials, 0);
     return [{
       id, fresh: held,
-      tasks: under.sort((a, b) => a.gap - b.gap).slice(0, SHOWN_TASKS),
+      tasks: under.sort((a, b) => a.mean - a.median - (b.mean - b.median)).slice(0, SHOWN_TASKS),
       agent: count("agent"),
       system: count("system"),
     }];
   }).sort((a, b) => b.fresh - a.fresh);
+}
+
+/** A score and its field median as printed, a decimal longer while they read alike (0.51 against 0.5125). */
+function apart(mean: number, median: number): [string, string] {
+  let [a, b] = [fmt("fraction", mean), fmt("fraction", median)];
+  for (let d = 3; a === b && d <= 6; d++) [a, b] = [mean.toFixed(d), median.toFixed(d)];
+  return [a, b];
 }
 
 /** One run group's line: its new trials, its worst tasks and its failures. */
@@ -56,10 +63,10 @@ function WorthLine({ m, row }: { m: Model; row: WorthRow }) {
   return <li>
     <span className="font-medium">{m.label[row.id]}</span>
     <span className="text-muted"> · {row.fresh} new{failures ? ` · failed: ${failures}` : ""}</span>
-    {row.tasks.length ? <ul className="ml-4 text-muted">{row.tasks.map((found) => <li key={found.task}>
-      {m.taskShort(found.task)} <span className="font-mono">{Math.abs(found.gap).toFixed(2)}</span> under the median
+    {row.tasks.length ? <ul className="ml-4 text-muted">{row.tasks.map((found) => { const [score, median] = apart(found.mean, found.median); return <li key={found.task}>
+      {m.taskName(found.task)} scored <span className="font-mono">{score}</span>, field median <span className="font-mono">{median}</span>
       {found.issues ? ` · ${found.issues} open issue${found.issues === 1 ? "" : "s"}` : ""}
-    </li>)}</ul> : null}
+    </li>; })}</ul> : null}
   </li>;
 }
 
@@ -104,7 +111,7 @@ export function WorthAnalyzing({ model, board, source, computedAt, userId }: {
         : null}
     </div>
     {rows.length ? <details className="text-sm">
-      <summary>Where to look ({rows.length} run group{rows.length === 1 ? "" : "s"})</summary>
+      <summary>{say(model, `Where to look (${rows.length} run group${rows.length === 1 ? "" : "s"})`)}</summary>
       <ul className="mt-1 space-y-1">{rows.map((row) => <WorthLine key={row.id} m={model} row={row} />)}</ul>
     </details> : null}
   </section>;

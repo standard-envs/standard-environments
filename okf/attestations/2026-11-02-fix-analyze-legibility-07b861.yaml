@@ -1,0 +1,27 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/fix-analyze-legibility"
+  at: "2026-11-02T23:52:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because it cites analyze-board.md as a source. Searched it for analyze-board, Analyze, run group, lineup and label: its one Analyze sentence (a finished campaign becomes a leaderboard and Analyze row) is unaffected by this web-only change. The rest of the note was not read."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix-analyze-legibility"
+  at: "2026-11-03T00:02:50Z"
+  kind: reread
+  status: pass
+  method: "Read the fraction-format and axis-tick passage against fmt in board-model.ts and tick/valueAxis in board-charts.ts after widening the third-decimal rule to 0.1; the rest of the note was covered by this PR's earlier record or not re-read."
+  details: "A fraction under 0.1 keeps a third decimal; axis ticks print to three significant digits."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix-analyze-legibility"
+  at: "2026-11-03T01:11:29Z"
+  kind: reread
+  status: pass
+  method: "Re-read every passage this PR added or changed, at 274733c, against the code: the usage split and retried/retried_tasks (usage_totals and RETRIED in analyze_stats.py and analyze_queries.py), the start-up pass over group, dataset and SETUP_KINDS boards in one transaction (backfill_board_sections, USAGE_ROUND_FIELDS), the web's drop of retries-in usage (analyze-board.ts) and REBUILDING, Per round, Retries per round and Shared-task totals (board-cards.tsx, board-charts.ts), Worth analyzing's printed score and median (worth-analyzing.tsx), labels and their tie-break order, twin task names and say() (board-model.ts), the (i) rule, the All/Lineup switch, the widens cards and the lineup line (analyze-board.tsx), the 30-task windows and 88 px task names, ties, the correlation count, and the reran() gates on pass@k and the rerun card. The rest of the note was not re-read."
+  details: "Per round and Shared-task totals sum counted attempts only, retried spend stored beside each round and drawn by Retries per round; the start-up pass also marks retries-in rounds, model setups' boards included; the lineup line names a chart set to Lineup as the exception; this replaces the PR's first record, written before the retries split."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix-analyze-legibility"
+  at: "2026-11-03T01:32:31Z"
+  kind: reread
+  status: pass
+  method: "Re-read the usage passage (retried and retried_tasks) against RETRIED's left join in analyze_queries.py and usage_totals' keyed spend and retried-task set in analyze_stats.py after a retry with no recorded usage was made to count; the rest of the note is covered by this PR's earlier record."
+  details: "retried_tasks counts a task whose earlier attempt recorded no usage."

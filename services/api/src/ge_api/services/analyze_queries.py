@@ -272,7 +272,8 @@ SELECT o.task_org || '/' || o.task_name AS task, o.task_org, o.task_name,
 """
 
 #: Configuration × task × usage key: what the counted runs' earlier, retried attempts
-#: spent, each once, from the receipts the projector stores on each run's outcome.
+#: spent, each once, from the receipts the projector stores on each run's outcome; an
+#: attempt that recorded no usage gives one row with no key, so its task still retried.
 RETRIED = (
     BASE
     + """
@@ -285,7 +286,7 @@ RETRIED = (
    WHERE c.outcome_class = 'scored'
      AND CAST(e->>'receipt_trial_id' AS uuid) <> c.root_trial_id)
 SELECT e.config, e.task, x.metric_key AS key, sum(x.value) AS spent
-  FROM earlier e JOIN trial_metric_values x
+  FROM earlier e LEFT JOIN trial_metric_values x
     ON x.trial_id = e.receipt AND x.complete
    AND x.metric_key = ANY(CAST(:usage AS text[]))
  GROUP BY 1, 2, 3 ORDER BY 1, 2, 3

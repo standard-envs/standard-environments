@@ -68,7 +68,7 @@ it("names the tasks furthest under the field median, worst first, with their ope
   const [row] = worthRows(shaped, new Set(["trial-0a"]), [issue([tasks[0]]), issue([tasks[0]], "resolved"), issue(["elsewhere/task"])]);
 
   expect(row.tasks.map((found) => found.task)).toEqual(tasks);
-  expect(row.tasks[0].gap).toBeCloseTo(-0.5);
+  expect(row.tasks[0].mean - row.tasks[0].median).toBeCloseTo(-0.5);
   expect(row.tasks[0].issues).toBe(1);
   expect(row.tasks[1].issues).toBe(0);
 });
@@ -178,4 +178,28 @@ it("offers no launch when none of the new trials are the reader's to send", asyn
   const card = await screen.findByRole("region", { name: "Worth analyzing" });
   expect(card.textContent).toContain("1 of 4 trials");
   expect(within(card).queryByRole("button")).toBeNull();
+});
+
+it("says what a task scored and the field's median, not a bare gap under it", async () => {
+  const m = model(), id = m.ids[0], task = m.tasks[0];
+  const shaped = model({
+    cells: [{ config: id, task, key: "reward", mean: 0, n: 1, lo: null, hi: null, sd: null }],
+    task_field: [{ key: "reward", task, mean: 1, median: 1, n: 2, lo: null, hi: null, q1: null, q3: null }],
+  });
+  mount(shaped, (url) => url.includes("new-trials") ? { trial_ids: ["trial-0a"], launch_job_ids: [], launch_trial_ids: [] } : []);
+  const card = await screen.findByRole("region", { name: "Worth analyzing" });
+  expect(card.textContent).toContain(`${shaped.taskName(task)} scored 0.00, field median 1.00`);
+  expect(card.textContent).not.toContain("under the median");
+});
+
+it("prints a score and median that round alike with the decimals that tell them apart", async () => {
+  // Production's code-review board lists ge-x543 at 0.51 against a field median of 0.5125 (2026-11-02).
+  const m = model(), id = m.ids[0], task = m.tasks[0];
+  const shaped = model({
+    cells: [{ config: id, task, key: "reward", mean: 0.51, n: 1, lo: null, hi: null, sd: null }],
+    task_field: [{ key: "reward", task, mean: 0.5125, median: 0.5125, n: 2, lo: null, hi: null, q1: null, q3: null }],
+  });
+  mount(shaped, (url) => url.includes("new-trials") ? { trial_ids: ["trial-0a"], launch_job_ids: [], launch_trial_ids: [] } : []);
+  const card = await screen.findByRole("region", { name: "Worth analyzing" });
+  expect(card.textContent).toContain(`${shaped.taskName(task)} scored 0.510, field median 0.512`);
 });

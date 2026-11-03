@@ -49,12 +49,17 @@ export const boardSchema = z.object({
   // `task` is the `org/name` key every cell and statistic uses; `name` is what the page shows.
   tasks: z.array(z.object({ task: z.string(), org: z.string().nullable(), name: z.string(), case: z.string().nullable() })),
   cells: z.array(z.object({ config: z.string(), task: z.string(), key: z.string(), mean: z.number(), n: z.number(), lo: num, hi: num, sd: num })),
-  // Each run group's one-round usage and each pair's sums over the tasks both ran; a board
-  // stored before them has none until its rebuild.
+  // Each run group's one-round usage with its retried attempts' spend beside it, and each pair's sums
+  // over the tasks both ran; a board stored before them, or with retries inside its totals, has none until its rebuild.
   usage: z.object({
-    rounds: z.array(z.object({ config: z.string(), key: z.string(), total: z.number(), tasks: z.number() })),
+    rounds: z.array(z.object({ config: z.string(), key: z.string(), total: z.number(), tasks: z.number(),
+      retried: z.number().optional(), retried_tasks: z.number().optional() })),
     shared: z.array(z.object({ a: z.string(), b: z.string(), key: z.string(), tasks: z.number(), a_total: z.number(), b_total: z.number() })),
-  }).optional(),
+  // Review finding (PR 1418, a round with `retried` but no `retried_tasks`) does not hold: `usage_totals`
+  // writes both keys in one dict and no build before it wrote either, so a stored round has both or
+  // neither (production, read-only, 2026-11-02: 13 boards with neither, none with one). `retried` alone
+  // tells an old round from a current one; the server names both so a later field marks old boards too.
+  }).optional().transform((u) => (u?.rounds.every((r) => r.retried !== undefined) ? u : undefined)),
   // The run groups the field statistics compare and how many tasks they all share; a board stored before it has none.
   compared: z.object({ configs: z.array(z.string()), tasks: z.number() }).optional(),
   configs: z.array(z.object({ config: z.string(), key: z.string(), value: num, mean: num, sd: num, ci_low: num, ci_high: num, attempts: num, ...spread })),

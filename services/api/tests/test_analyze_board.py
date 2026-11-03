@@ -1046,9 +1046,11 @@ async def test_a_regraded_runs_measurements_come_from_its_run_not_the_regrade(
     assert 9999 not in cells.values()
 
 
-async def test_a_rounds_usage_adds_what_the_runs_retried_attempts_spent(session, users):
-    """Per round charges a run its retried attempt's spend too, as the leaderboard's
-    usage does (cost 1 + 2); the per-trial cost cell stays the run's own 2."""
+async def test_a_rounds_usage_keeps_retried_spend_beside_the_counted_runs(
+    session, users
+):
+    """Per round sums the counted run's own spend (cost 2), and the retried attempt's
+    spend (cost 1) is stored beside it, on the one task that had a retry."""
     benchmark, tasks = await _benchmark(session, 1)
     group = await _launch(session, benchmark, tasks, tasks)
     failed, _ = await _trial(
@@ -1081,9 +1083,47 @@ async def test_a_rounds_usage_adds_what_the_runs_retried_attempts_spent(session,
     board = await _rebuilt(session, benchmark)
     cells = {c["key"]: c["mean"] for c in board["cells"]}
     assert cells["cost_usd"] == pytest.approx(2)
-    rounds = {r["key"]: r["total"] for r in board["usage"]["rounds"]}
-    assert rounds["cost_usd"] == pytest.approx(3)
-    assert rounds["input_tokens"] == pytest.approx(cells["input_tokens"] + 100)
+    rounds = {r["key"]: r for r in board["usage"]["rounds"]}
+    assert rounds["cost_usd"]["total"] == pytest.approx(2)
+    assert rounds["cost_usd"]["retried"] == pytest.approx(1)
+    assert rounds["cost_usd"]["retried_tasks"] == 1
+    assert rounds["input_tokens"]["total"] == pytest.approx(cells["input_tokens"])
+    assert rounds["input_tokens"]["retried"] == pytest.approx(100)
+    # Total tokens' retries are the retried input (100) plus output (10), as its total.
+    assert rounds["total_tokens"]["retried"] == pytest.approx(100 + 10)
+
+
+async def test_a_retry_that_recorded_no_usage_still_makes_its_task_one_with_a_retry(
+    session, users
+):
+    """An earlier attempt whose agent started but recorded no usage (16 of 84 on
+    production, 2026-11-02) adds no spend; its task still counts as one with a retry."""
+    benchmark, tasks = await _benchmark(session, 1)
+    group = await _launch(session, benchmark, tasks, tasks)
+    failed, bare = await _trial(session, group, tasks[0], reward=None, failed=True)
+    # Shaped as production's 16: an agent start in Harbor's payload, no cost or tokens.
+    started = (FINISHED - timedelta(seconds=30)).isoformat()
+    bare.harbor_payload = {
+        **bare.harbor_payload,
+        "agent_execution": {"started_at": started},
+    }
+    await _trial(
+        session,
+        group,
+        tasks[0],
+        reward=0.5,
+        tokens=(200, 160, 20),
+        cost=2,
+        retry_of=failed,
+        member=False,
+    )
+    await drain_score_queue(session)
+    board = await _rebuilt(session, benchmark)
+    rounds = {r["key"]: r for r in board["usage"]["rounds"]}
+    assert rounds["cost_usd"]["total"] == pytest.approx(2)
+    assert rounds["cost_usd"]["retried"] == 0
+    assert rounds["cost_usd"]["retried_tasks"] == 1
+    assert rounds["total_tokens"]["retried_tasks"] == 1
 
 
 async def test_a_regraded_run_counts_as_regraded(client, session, users):
@@ -2741,6 +2781,22 @@ def _usage_cell(config: str, task: str, key: str, mean: float) -> dict[str, obje
         "hi": mean,
         "sd": None,
     }
+
+
+def test_a_task_whose_retry_spent_nothing_on_a_measure_still_counts_as_retried():
+    """A retried attempt that recorded 0 reasoning tokens (as one on RandomBench did,
+    2026-11-02) still makes its task one with a retry on that measure."""
+    from ge_api.services.analyze_stats import usage_totals
+
+    cells = [_usage_cell("a", "o/A", k, 1.0) for k in ("cost_usd", "reasoning_tokens")]
+    retried = [
+        {"config": "a", "task": "o/A", "key": "cost_usd", "spent": 0.5},
+        {"config": "a", "task": "o/A", "key": "reasoning_tokens", "spent": 0.0},
+    ]
+    rounds = {r["key"]: r for r in usage_totals(cells, ["a"], retried)["rounds"]}
+    assert rounds["reasoning_tokens"]["retried"] == 0
+    assert rounds["reasoning_tokens"]["retried_tasks"] == 1
+    assert rounds["cost_usd"]["retried_tasks"] == 1
 
 
 def test_usage_totals_sum_each_run_groups_tasks_and_pair_only_shared_ones():
