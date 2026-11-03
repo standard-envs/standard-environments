@@ -155,4 +155,5 @@ it("uses retained token coverage when legacy task totals are incomplete", async 
   })]);
   expect(table).toHaveTextContent("250 · partial");
   expect(table).toHaveTextContent("25 · partial");
+  expect(table).not.toHaveTextContent(/trajectories/);
 });
