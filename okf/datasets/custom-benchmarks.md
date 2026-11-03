@@ -1309,7 +1309,7 @@ Pages stored before earlier retried attempts were left out (2026-11-03) lack `us
 (`analyze_stats.PAGE_ROW_FIELDS`), so `mark_pages_missing_row_fields` marks them once at the
 score worker's start (11 pages on production) and their owners rebuild them. The same start
 runs `score_projection.queue_lineage_retained`, which queues each family whose stored
-`trial_outcomes.retained_*` still sums a run's earlier attempts (40 families on production);
+`trial_outcomes.retained_*` still sums a run's earlier attempts (70 families on production);
 re-projected, a family no longer matches, so an older worker draining it mid-deploy cannot
 leave it stale. Public round rows and Run scores read those columns.
 These accounting rules apply to every private execution lane and do not change ranking.

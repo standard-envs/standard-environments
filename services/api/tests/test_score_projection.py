@@ -1223,3 +1223,51 @@ async def test_a_lineage_whose_stored_retained_differs_only_in_coverage_is_queue
     repaired = await _outcome(session, counted)
     assert repaired.retained_missing_trajectory_inventory == original
     assert await queue_lineage_retained(sessions) == 0
+
+
+async def test_a_lineage_whose_unknown_receipt_marked_it_partial_is_repaired(
+    session, users
+):
+    """A started earlier launch with no trial is stored as a receipt with no id; the
+    old rule summed it into the lineage's inventory, so start-up repairs that set."""
+    from ge_api.services.score_projection import project_queued, queue_lineage_retained
+
+    _benchmark_row, task, group = await _family(session)
+    graded = await _replaced_slot(
+        session, group, task, reward=0.6, tokens=(200, 160, 20), cost=2
+    )
+    graded.harbor_payload = {
+        **graded.harbor_payload,
+        RETAINED_METRICS_KEY: {"total_trajectories": 1, "known_prompt_tokens": 40},
+    }
+    await _commit(session)
+    sessions = _sessions(session)
+    stored = await _outcome(session, graded)
+    original = stored.retained_missing_trajectory_inventory
+    # As `usage_by_root` stored a started, trial-less launch under the old rule.
+    unknown = {
+        "receipt_trial_id": None,
+        "retained_metrics": dict.fromkeys(
+            stored.usage["usage_receipts"][0]["retained_metrics"]
+        ),
+        "source_input_tokens": None,
+        "source_output_tokens": None,
+        "source_cached_input_tokens": None,
+        "source_cost_usd": None,
+    }
+    await session.execute(
+        sa.update(TrialOutcome)
+        .where(TrialOutcome.trial_id == graded.trial_id)
+        .values(
+            usage={
+                **stored.usage,
+                "usage_receipts": [*stored.usage["usage_receipts"], unknown],
+            },
+            retained_missing_trajectory_inventory=not original,
+        )
+    )
+    await _commit(session)
+    await project_queued(sessions)
+    repaired = await _outcome(session, graded)
+    assert repaired.retained_missing_trajectory_inventory == original
+    assert await queue_lineage_retained(sessions) == 0

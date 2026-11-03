@@ -68,3 +68,10 @@
   status: pass
   method: "Re-read the superseded-attempts paragraph (lines 543-551) and the stored-page and retained-usage paragraph (lines 1305-1316) against score_projection.queue_lineage_retained and project_queued, leaderboard_usage.counted_usage and dataset_leaderboard.lineage_metrics; the migration was replaced by the start-up pass. Other sections were not re-read."
   details: "Retained usage now names the counted attempt only, and the repair of stored retained_* is the start-up pass queue_lineage_retained (40 families on production) instead of a migration."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/fix-round-excludes-retries"
+  at: "2026-11-03T07:21:38Z"
+  kind: reread
+  status: pass
+  method: "Re-read the retained-usage repair sentences (lines 1305-1316) against score_projection.counted_retained, _lineage_retained_stale and queue_lineage_retained; production count re-measured read-only (70 families). Other sections were not re-read."
+  details: "The repair count is 70 families: a started launch with no trial counts as another receipt of the lineage."

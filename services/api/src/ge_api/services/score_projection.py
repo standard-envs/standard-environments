@@ -883,8 +883,8 @@ def counted_retained() -> Any:
 
 
 def _lineage_retained_stale() -> Any:
-    """Families with an outcome whose run has an earlier attempt and whose stored
-    retained columns differ from `counted_retained`'s."""
+    """Families with an outcome whose run has any other receipt (an earlier attempt, or
+    a started launch with no trial) and whose stored retained columns differ."""
     expected = counted_retained()
     root = sa.orm.aliased(TrialOutcome, name="retained_lineage_root")
     receipt = (
@@ -896,8 +896,9 @@ def _lineage_retained_stale() -> Any:
         sa.select(sa.literal(1))
         .select_from(receipt)
         .where(
-            receipt.c.value["receipt_trial_id"].astext
-            != sa.cast(root.trial_id, sa.Text)
+            receipt.c.value["receipt_trial_id"].astext.is_distinct_from(
+                sa.cast(root.trial_id, sa.Text)
+            )
         )
         .exists()
     )
@@ -924,8 +925,8 @@ def _lineage_retained_stale() -> Any:
 async def queue_lineage_retained(sessions: async_sessionmaker[AsyncSession]) -> int:
     """Queue each family whose stored retained usage still sums a run's earlier
     attempts, as projected before 2026-11-03; returns how many."""
-    # Read-only on production (2026-11-03): 40 families, 0.8 s; of 4,889 stored outcomes
-    # only the 50 with an earlier attempt differ on a count; re-projected, one matches.
+    # Read-only on production (2026-11-03): 70 families, 0.7 s; no stored outcome whose
+    # run has no other receipt differs, so a re-projected family no longer matches.
     return await _queue_families(sessions, _lineage_retained_stale())
 
 
