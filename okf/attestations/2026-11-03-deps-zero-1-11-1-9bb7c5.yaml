@@ -3,7 +3,7 @@
   at: "2026-11-03T01:29:12Z"
   kind: reread
   status: pass
-  method: "Read the pin paragraph against services/zero/package.json and package-lock.json (@rocicorp/zero 1.11.1), web/package.json and pnpm-lock.yaml (1.11.1), services/zero/Dockerfile (ghcr.io/rocicorp/zero:1.11.1@sha256:b27fe690...), deploy.yml's Zero step (released before the web) and web/src/lib/zero-reads.tsx (useZeroRows and useZeroAnalysisFiles wait for a complete resultType; useZeroDisplay shows a row as it arrives; the client is built with kvStore \"mem\"). The 1.11 client and cached-result facts are from Zero's 1.11 release notes. The rest of the note was not re-read, and the 2026-10-28 measurements were taken on 1.10.0 and not re-run."
+  method: "Read the pin paragraph against services/zero/package.json and package-lock.json (@rocicorp/zero 1.11.1), web/package.json and pnpm-lock.yaml (1.11.1), services/zero/Dockerfile (ghcr.io/rocicorp/zero:1.11.1@sha256:b27fe690...), deploy.yml's Zero step (released before the web) and web/src/lib/zero-reads.tsx (useZeroRows and useZeroAnalysisFiles wait for a complete resultType; useZeroDisplay and zero-leaderboard-page.ts's useOwnedZeroLeaderboardPage show a row as it arrives; the client is built with kvStore \"mem\"). The 1.11 client and cached-result facts are from Zero's 1.11 release notes. The rest of the note was not re-read, and the 2026-10-28 measurements were taken on 1.10.0 and not re-run."
   details: "Zero 1.10.0 -> 1.11.1; the paragraph says 1.11 clients need a 1.11 cache (Deploy releases Zero first) and which zero-reads.tsx reads wait for complete (lists) and which show cached rows as they did unknown ones (single-row display hooks)."
 - note: "okf/research/aikido-2026-10-20.md"
   by: "claude/deps-zero-1-11-1"
