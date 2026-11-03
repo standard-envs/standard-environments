@@ -95,4 +95,25 @@ On Node 24.22.1, parsing `a=b` followed by 20,000 empty cookie attributes raises
 The same input on 7.30.1 returns the cookie `a=b`.
 The probe and results are retained under `/Users/djb/.cache/ge-security-evidence/52083655/`.
 This demonstrates the library flaw and its fix; it does not demonstrate a reachable application attack.
-Application suites, production builds, image rebuilds, deployment and an Aikido rescan were not run for this local dependency change.
+No full application suite, production web build, image rebuild, deployment or Aikido rescan was run.
+
+## Publication checks
+
+The pre-push hook passes dependency policy, strict OKF validation, impact and freshness, web TypeScript and ESLint, and the 117-test filesystem guard.
+ESLint reports two existing unused-variable warnings in unchanged tests, with no errors.
+Its selected Python session reports 350 passed and one failure in `test_the_image_ships_only_what_a_plugin_runs_from`.
+That test expects three staged plugins, but the repository also ships `benchmark-builder`.
+The test fails identically when run alone on both the fix and unchanged `origin/main` (`a55c60c18a`), each with a freshly created test database.
+The image builder and test have identical hashes across those commits.
+
+| Focused consumer check | Result |
+| --- | --- |
+| Five web Zero test files | 49 passed |
+| Landing Astro diagnostics | 79 files, zero errors, warnings or hints |
+| Landing build tests, including a real static site build | 18 passed |
+
+The baseline failure stops the hook before the full web and landing suites.
+The remaining checks above cover the affected consumers; the broader suites remain unrun.
+Publication uses the repository's documented baseline-red `--no-verify` exception and records the failure in the PR description.
+The independent headless review covers the implementation commit `cefc5085f`; this follow-up changes only this verification record.
+Commands and outputs remain in the worktree's ignored `.review/` directory.
