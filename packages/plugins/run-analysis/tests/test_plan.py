@@ -426,6 +426,19 @@ def test_digest_of_a_trial_with_nothing_to_download_lists_what_was_left_out(api,
     assert "Run ra_fetch.py again" not in only["note"] and only["omitted_files"][0]["reason"] == "archive"
 
 
+def test_facts_and_report_count_the_run_files_staged_without_their_record(api, out, capsys):
+    """An in-app run stages what records alone, and its listing counts the rest
+    (`plugin_inputs._stage_trial`), so a file absent from raw/ is not taken as never written."""
+    route = f"/trials/{TRIAL_PASSED_ONCE}/files"
+    api.world[route] = {**WORLD[route], "omitted_unrecorded": 5}
+    index = fetch(out, EARLY)
+    plan(out, capsys)
+    (only,) = facts(out, index, TASK_PASSED_ONCE)["executions"]
+
+    assert only["unrecorded_files"] == 5
+    assert "5 more the platform keeps but does not record" in ra_report.Run(out).download_line()
+
+
 def test_the_plan_names_every_group_that_gets_an_agent_including_report_only_groups(api, out, capsys):
     """The plan names every group that gets an agent including report only groups."""
     index = fetch(out, EARLY, LATE, RERUN)

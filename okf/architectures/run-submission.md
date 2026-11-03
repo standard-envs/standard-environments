@@ -2499,7 +2499,8 @@ folder or a step folder: `agent/trajectory.json`, `*.log`, `exception.txt`, `ima
 `result.json`. Since 2026-11-02 (`RECORD_VERSION` 2) an agent folder, in a trial or a step, that
 holds no `trajectory.json` is a run that failed, and its CLI's own log records too, under the name
 the harness registry gives it (`HarnessLiveProfile.agent_log_name`, `trial_records.recorded`).
-Other raw agent output, `sessions/`, `state/`, `artifacts/` and binary files stay in storage alone. Rows hold what a reader of the file is served, scrubbed, so a digest cited from rows
+Other raw agent output, `sessions/`, `state/`, `artifacts/` and binary files stay in storage alone;
+a stored tree names `.patch`, `.diff` and `.sql` text since 2026-11-02, so a verifier's `model.patch` records. Rows hold what a reader of the file is served, scrubbed, so a digest cited from rows
 is the file's; Postgres cannot hold NUL or an unpaired surrogate, so those read as U+FFFD and `?`.
 The worker copies at the end of a run's workflow in batches of about 1 MiB, each in its own
 transaction, and makes the copy current only once whole, so a reader never sees part of one.
@@ -2609,9 +2610,9 @@ The import records that store's scope beside its private snapshot digest; the co
   route's own code (`ge_core.file_scrub`) and places it under `files/<trial_id>/`, in the
   trusted parent before the agent starts (`plugin_exec.stage_run_files`). A local lane's
   tree is the exception: the job cannot reach that host, so the worker uploads a scrubbed
-  copy. Since 2026-11-02 a plugin run gets what records as rows alone, on every lane, by the
-  record writer's own rule (`trial_records.recorded`): trajectories, logs, grading output, and a
-  failed run's CLI log. The workspace under `artifacts/`, state records, configs, a CLI's data
+  copy. Since 2026-11-02 a plugin run gets only the files the record writer names, on every
+  lane (`trial_records.recorded`): trajectories, logs, grading output, and a failed run's CLI
+  log; a binary one among them stages with no row. The workspace under `artifacts/`, state records, configs, a CLI's data
   folder and a native log beside an ATIF stay in storage. The recorded listing counts them under
   `omitted_unrecorded`, and a regrade still reads every file. Its named objects sit beside each other under `plugin-runs/<analysis_id>/`: the
   result document `result.json` (`plugin_exec.result_name`) and the run's traces under

@@ -47,3 +47,52 @@
   status: pass
   method: "Re-read task-qa.md's run-folder staging paragraph, run-submission.md's Trial records paragraph and its plugin-inputs sentences in Where run files live, ge-analyze-implementation.md's Trial records addition, and run-analysis-evals.md's suggestion-check step bullet and Dataset 0.10.0 entry against trial_records.recorded, agent_log, RECORD_VERSION, plugin_inputs._stage_trial, ra_fetch.RecordedApi.download and generate.steps. The 7036925a figures were re-measured read-only through trial_records.recorded on 2026-11-02 (2,660 files, 169.7 MiB). The rest of each note was not re-read."
   details: "Plugin jobs stage what trial_records.recorded names; a failed run's CLI log records under its registry name (RECORD_VERSION 2); the replay hard-links staged files; ra-6596d796 has no check step because its inputs hold no criterion files."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/analysis-reads-records"
+  at: "2026-11-03T02:43:57Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because task-qa.md, dataset-loading-pipeline.md or ge-analyze-implementation.md changed. Searched each for _TEXT_SUFFIXES, previewable, .patch, .sql, unrecorded, omitted_, staged run, run-files, plugin_inputs, recorded(, RECORD_VERSION and hard-link: one unrelated match (workflow.patched in temporal-orchestration.md). The bodies were not re-read."
+  details: "Staging names the record writer's files; .patch/.diff/.sql list as text in stored trees; run-analysis reports the not-recorded count. None of these notes describes those."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/analysis-reads-records"
+  at: "2026-11-03T02:43:57Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because task-qa.md, dataset-loading-pipeline.md or ge-analyze-implementation.md changed. Searched each for _TEXT_SUFFIXES, previewable, .patch, .sql, unrecorded, omitted_, staged run, run-files, plugin_inputs, recorded(, RECORD_VERSION and hard-link: one unrelated match (workflow.patched in temporal-orchestration.md). The bodies were not re-read."
+  details: "Staging names the record writer's files; .patch/.diff/.sql list as text in stored trees; run-analysis reports the not-recorded count. None of these notes describes those."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "claude/analysis-reads-records"
+  at: "2026-11-03T02:43:57Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because task-qa.md, dataset-loading-pipeline.md or ge-analyze-implementation.md changed. Searched each for _TEXT_SUFFIXES, previewable, .patch, .sql, unrecorded, omitted_, staged run, run-files, plugin_inputs, recorded(, RECORD_VERSION and hard-link: one unrelated match (workflow.patched in temporal-orchestration.md). The bodies were not re-read."
+  details: "Staging names the record writer's files; .patch/.diff/.sql list as text in stored trees; run-analysis reports the not-recorded count. None of these notes describes those."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/analysis-reads-records"
+  at: "2026-11-03T02:43:57Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because task-qa.md, dataset-loading-pipeline.md or ge-analyze-implementation.md changed. Searched each for _TEXT_SUFFIXES, previewable, .patch, .sql, unrecorded, omitted_, staged run, run-files, plugin_inputs, recorded(, RECORD_VERSION and hard-link: one unrelated match (workflow.patched in temporal-orchestration.md). The bodies were not re-read."
+  details: "Staging names the record writer's files; .patch/.diff/.sql list as text in stored trees; run-analysis reports the not-recorded count. None of these notes describes those."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/analysis-reads-records"
+  at: "2026-11-03T02:43:58Z"
+  kind: reread
+  status: pass
+  method: "Re-read task-qa.md's run-folder staging paragraph, run-submission.md's Trial records paragraph and plugin-inputs sentences, and dataset-loading-pipeline.md's manifest previewable paragraph against trial_records.recorded, plugin_inputs._stage_trial, trial_artifacts._TEXT_SUFFIXES and _manifest_row, ra_fetch.list_files and fetch_trial, ra_plan.execution_facts and ra_report.download_line. The .patch/.sql paths come from a read-only scan of 7036925a on 2026-11-02. The rest of each note was not re-read."
+  details: "Binary files under recorded paths stage with no row; stored trees name .patch/.diff/.sql text; run-analysis carries omitted_unrecorded into facts and the report."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/analysis-reads-records"
+  at: "2026-11-03T02:43:58Z"
+  kind: reread
+  status: pass
+  method: "Re-read task-qa.md's run-folder staging paragraph, run-submission.md's Trial records paragraph and plugin-inputs sentences, and dataset-loading-pipeline.md's manifest previewable paragraph against trial_records.recorded, plugin_inputs._stage_trial, trial_artifacts._TEXT_SUFFIXES and _manifest_row, ra_fetch.list_files and fetch_trial, ra_plan.execution_facts and ra_report.download_line. The .patch/.sql paths come from a read-only scan of 7036925a on 2026-11-02. The rest of each note was not re-read."
+  details: "Binary files under recorded paths stage with no row; stored trees name .patch/.diff/.sql text; run-analysis carries omitted_unrecorded into facts and the report."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/analysis-reads-records"
+  at: "2026-11-03T02:43:58Z"
+  kind: reread
+  status: pass
+  method: "Re-read task-qa.md's run-folder staging paragraph, run-submission.md's Trial records paragraph and plugin-inputs sentences, and dataset-loading-pipeline.md's manifest previewable paragraph against trial_records.recorded, plugin_inputs._stage_trial, trial_artifacts._TEXT_SUFFIXES and _manifest_row, ra_fetch.list_files and fetch_trial, ra_plan.execution_facts and ra_report.download_line. The .patch/.sql paths come from a read-only scan of 7036925a on 2026-11-02. The rest of each note was not re-read."
+  details: "Binary files under recorded paths stage with no row; stored trees name .patch/.diff/.sql text; run-analysis carries omitted_unrecorded into facts and the report."

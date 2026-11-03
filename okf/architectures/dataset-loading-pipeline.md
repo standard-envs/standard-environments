@@ -854,7 +854,9 @@ listed from its manifest exactly like a batch job's, on a host that does not hol
 
 Without opening a file, a manifest row decides `previewable` from its path: a text media type,
 or a suffix in `_TEXT_SUFFIXES` (`.jsonl`, `.log`, `.yaml`, an extensionless name, and the
-rest). That is looser than sniffing, which is safe because the content route opens the real
+rest). Since 2026-11-02 that list holds `.patch`, `.diff` and `.sql`. A verifier's `model.patch`
+and `answer.sql` are text: a host's byte sniff previewed them, but their shipped tree listed them
+as binary, so their records dropped them. That is looser than sniffing, which is safe because the content route opens the real
 file and applies the real checks, so a row that says previewable and turns out to be binary
 fails closed with 404 rather than serving unscrubbed or compressed bytes. It is also stricter
 in one direction: magic bytes are invisible to it, so a compressed container named `.txt` is

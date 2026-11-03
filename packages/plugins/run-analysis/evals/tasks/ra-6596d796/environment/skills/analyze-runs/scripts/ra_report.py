@@ -389,6 +389,11 @@ class Run:
             f"{sum(f['count'] for f in files)} files, {sum(f['bytes'] for f in files) / 1e6:.1f} MB downloaded;"
             f" {omitted} files left on the platform (archives and files it does not serve)."
         )
+        if unrecorded := sum(f.get("unrecorded", 0) for f in files):
+            line += (
+                f" {unrecorded} more the platform keeps but does not record (the workspace, configs,"
+                " container state) were not staged."
+            )
         if unreadable:
             line += (
                 f" {unreadable} executions' files were not readable with this key (another contributor's runs);"

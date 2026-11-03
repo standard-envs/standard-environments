@@ -575,7 +575,7 @@ def test_recorded_inputs_replay_the_same_index_and_files(api, tmp_path, capsys):
 
 def test_a_replay_holds_each_staged_file_once_and_can_run_again(api, tmp_path, capsys):
     """A Cloud Run job's filesystem is held in memory, so raw/ links each staged file
-    instead of copying it; the inputs stay whole for the final check's second replay."""
+    instead of copying it; the inputs stay whole for a second replay."""
     import os
 
     recorded = _recording(WORLD, tmp_path / "inputs")

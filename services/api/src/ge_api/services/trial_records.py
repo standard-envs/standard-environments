@@ -44,7 +44,7 @@ from ge_api.services.trial_artifacts import (
     trajectory_parts,
 )
 from ge_core import file_scrub
-from ge_core.native_projection_registry import live_profile_for
+from ge_core.native_projection_registry import agent_log_name
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
 
@@ -97,17 +97,13 @@ def record_kind(path: str, trial_name: str) -> str | None:
     )
 
 
-def agent_log(agent_name: str) -> str:
-    """The CLI's own log under `agent/`, by the harness registry's name for it."""
-    row = live_profile_for(agent_name)
-    return row.agent_log_name if row else f"{agent_name}.txt"
-
-
 def recorded(paths: Iterable[str], trial_name: str, agent_name: str) -> dict[str, str]:
     """The kind each of *paths* records as: what `RECORDED_PATHS` names, plus the CLI's
     own log in an agent folder with no ATIF, which holds a run that failed."""
+    # Review (pre-push, 2026-11-02), edge: a listed trajectory.json the platform will
+    # not serve counts its run as finished; only a protected slice refuses one: none is.
     listed = set(paths)
-    log = f"agent/{agent_log(agent_name)}"
+    log = f"agent/{agent_log_name(agent_name)}"
     kinds: dict[str, str] = {}
     for path in listed:
         kind = record_kind(path, trial_name)
