@@ -124,9 +124,9 @@ file alone does not reproduce the production worker.
 | Temporal pairs | `/etc/ge/temporal/{main-api,main-worker}/`, uid 65532, mode 0400, mounted read-only into the API and worker |
 | Logs | Cloud Logging through Docker's `gcplogs` driver, labelled `com.docker.compose.service` |
 
-Terraform delivers the three files as instance metadata, so a changed
-`startup.sh` takes effect at the next boot (or `sudo google_metadata_script_runner startup`),
-and so does a changed compose file. Releases never go through metadata: the deployer can
+Terraform delivers the three files as instance metadata. A change to any of them reaches the
+VM only after a Terraform apply, and then at the next boot or through the VM step that kind of
+change needs ("After a merge that changes the VM's config" under step 3). Releases never go through metadata: the deployer can
 write the release bucket and read the VM's guest attributes, nothing else, so it cannot
 change `startup-script`. The VM's own account only reads the bucket.
 
@@ -267,6 +267,67 @@ gcloud compute ssh ge-dev-main --zone us-east1-b --tunnel-through-iap \
 ```
 
 It ends by starting `ge-release.service`, which waits for the first release.
+
+### After a merge that changes the VM's config
+
+No workflow applies Terraform. Deploy writes the release bucket and nothing else. A merge that
+touches `infra/main-vm/` or `infra/control-plane/dev/` reaches the VM only through the two steps
+below. Until both run, the VM keeps its old copy and nothing reports the difference. On 2026-11-03 the API had the landing KV
+token but not the account and namespace IDs that #1415 added to `compose.yaml`, so it skipped
+every push and logged nothing.
+
+1. From the fast-forwarded root `main`, plan with the Terraform that `mise.toml` pins (a newer
+   Homebrew build fails `required_version`), read the plan, then apply that plan file. A
+   metadata change applies in place and does not reboot the VM.
+
+   ```
+   mkdir -p $HOME/.cache/ge-tf
+   mise exec -- terraform -chdir=infra/control-plane/dev plan -out=$HOME/.cache/ge-tf/main.tfplan
+   mise exec -- terraform -chdir=infra/control-plane/dev apply $HOME/.cache/ge-tf/main.tfplan
+   ```
+
+2. Run the VM step for what changed:
+
+   | What changed | VM step | What restarts |
+   |---|---|---|
+   | `compose.yaml` only | Copy the compose file into place (below) | The containers whose compose entry changed |
+   | A new `ge-main-control-plane-env` version | Rewrite `/etc/ge/control-plane.env` (below) | Every container that loads it (`api`, `worker`, `score-worker`, `finish-worker`, `identity-sync`). The API is down until its new container serves. `web` and the tunnel stay up |
+   | A new `ge-main-web-env` version | Rewrite `/etc/ge/web.env` from it the same way | `web` only |
+   | `startup.sh`, `ge-release.sh`, a `release.conf` value, runner trust, the tunnel token or the `cloudflared` pin | Rerun the boot script (above) | What changed. The rerun also rewrites both env files from their latest secret versions, so a container that loads a changed one is recreated too. `cloudflared` restarts only for a new token, unit or package (including one a failed earlier run wrote), or when it is not running |
+
+   The API and worker read Temporal client pairs only when they start, so rotating the pairs
+   ends in a VM restart (temporal-server runbook), not in either step here.
+
+Copy the compose file, show its diff, and let `ge-release` apply it:
+
+```
+gcloud compute ssh ge-dev-main --zone us-east1-b --tunnel-through-iap --command 'sudo bash -c "set -e
+curl -fsS -H Metadata-Flavor:Google http://metadata.google.internal/computeMetadata/v1/instance/attributes/ge-compose >/opt/ge/compose.yaml.new
+diff /opt/ge/compose.yaml /opt/ge/compose.yaml.new || true
+mv /opt/ge/compose.yaml.new /opt/ge/compose.yaml
+systemctl restart --no-block ge-release"'
+```
+
+Rewrite the control-plane env file from the secret's latest version:
+
+```
+gcloud compute ssh ge-dev-main --zone us-east1-b --tunnel-through-iap --command 'sudo bash -c "set -e; umask 077
+gcloud secrets versions access latest --secret=ge-main-control-plane-env >/etc/ge/control-plane.env.new
+mv /etc/ge/control-plane.env.new /etc/ge/control-plane.env
+systemctl restart --no-block ge-release"'
+```
+
+A restarted `ge-release` re-reads the current release and runs `docker compose up -d`. Compose
+recreates only the containers whose resolved config changed, and an env file is part of the
+config of every service that loads it. Check that only the expected containers are new with
+`sudo docker ps --format '{{.Names}} {{.CreatedAt}}'`, and that the tunnel kept running with
+`systemctl show cloudflared -p ActiveEnterTimestamp`. On 2026-11-03 #1415's compose change
+recreated only `api`, which served again 30 seconds after the restart, and the tunnel kept
+running.
+
+Older boot scripts restarted `cloudflared` on every run, and `dev.general-environments.ai`
+showed Cloudflare's error 1033 until the tunnel reconnected. A rerun made only to apply an env
+change took the site down that way at 01:07 UTC on 2026-11-03.
 
 ## 4. Release
 
