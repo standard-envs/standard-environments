@@ -65,6 +65,9 @@ async def machine_result_roles(
         sa.select(
             membership.c.job_id,
             RunGroupTask.machine_result_role,
+            # Review note: a launch keeping a review snapshot has one attempt per model;
+            # `prepare_run_group` refuses any other, and production holds none
+            # (2026-11-03), so the snapshot alone says a review can come.
             RunGroupTask.review_snapshot.is_not(None),
         ).join(
             RunGroupTask,
