@@ -14,7 +14,7 @@ export const context = {
   editable_paths: [],
 };
 
-vi.mock("@/data/custom-benchmark-leaderboard", () => ({ fetchLeaderboardGroupsSummary: vi.fn(async () => ({ groups: [{ group_id: "comparison" }] })), fetchBenchmarkLeaderboard: vi.fn(async () => ({ partition_id: "partition" })) }));
+vi.mock("@/data/custom-benchmark-leaderboard", async (importOriginal) => ({ ...await importOriginal<typeof import("@/data/custom-benchmark-leaderboard")>(), fetchLeaderboardGroupsSummary: vi.fn(async () => ({ groups: [{ group_id: "comparison" }] })), fetchBenchmarkLeaderboard: vi.fn(async () => ({ partition_id: "partition" })) }));
 
 vi.mock("@/lib/identity", () => ({
   useIdentity: () => ({

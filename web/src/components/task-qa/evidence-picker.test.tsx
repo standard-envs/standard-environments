@@ -29,7 +29,7 @@ vi.mock("@/data/task-qa-client", async (importOriginal) => ({
       : path.includes("/task-runs") ? { items: [], next_offset: null } : []),
 }));
 
-vi.mock("@/data/custom-benchmark-leaderboard", () => ({ fetchLeaderboardGroupsSummary: async () => ({ archived: false, groups: [{ group_id: "empty", name: "Empty group", legacy: false, unavailable: false, task_ids: [], run_group_ids: null, task_version_from: 1, task_version_to: 1, harness_versions: {}, task_versions: "combine", harnesses: "combine", harness_version_mode: "combine" }] }) }));
+vi.mock("@/data/custom-benchmark-leaderboard", async (importOriginal) => ({ ...await importOriginal<typeof import("@/data/custom-benchmark-leaderboard")>(), fetchLeaderboardGroupsSummary: async () => ({ archived: false, groups: [{ group_id: "empty", name: "Empty group", legacy: false, unavailable: false, task_ids: [], run_group_ids: null, task_version_from: 1, task_version_to: 1, harness_versions: {}, task_versions: "combine", harnesses: "combine", harness_version_mode: "combine" }] }) }));
 
 /** Repository sessions show the Prompts ticks read-only, with why any cannot be edited. */
 it("lists the Prompts ticks read-only with unavailable reasons and a Prompts link", async () => {

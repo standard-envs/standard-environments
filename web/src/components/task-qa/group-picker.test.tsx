@@ -9,10 +9,12 @@ import {
 } from "./evidence-selection";
 import { GroupPicker } from "./group-picker";
 import { type QaContext } from "@/data/task-qa-client";
-vi.mock("@/data/custom-benchmark-leaderboard", () => ({ fetchLeaderboardGroupsSummary: async () => catalog() }));
+vi.mock("@/data/custom-benchmark-leaderboard", async (importOriginal) => ({ ...await importOriginal<typeof import("@/data/custom-benchmark-leaderboard")>(), fetchLeaderboardGroupsSummary: async () => catalog() }));
 vi.mock("@/lib/identity", () => ({
   useIdentity: () => ({ identity: { userId: "owner" } }),
 }));
+let opening: "custom" | null = "custom";
+vi.mock("@/data/leaderboard-model-groups", async (importOriginal) => ({ ...await importOriginal<typeof import("@/data/leaderboard-model-groups")>(), fetchModelGroupDefault: async () => opening }));
 vi.mock("@/data/task-qa-client", async (importOriginal) => ({ ...await importOriginal<typeof import("@/data/task-qa-client")>(), qaRequest: async () => inventory() }));
 const context: QaContext = {
   group_ids: [],
@@ -24,7 +26,7 @@ const context: QaContext = {
 const catalogData = { archived: false, groups: [{ group_id: "group", name: "Code review", legacy: false, unavailable: false, task_ids: ["task"], run_group_ids: null as string[] | null, task_version_from: 1, task_version_to: 1, harness_versions: {}, task_versions: "combine", harnesses: "combine", harness_version_mode: "combine" }] };
 let catalog = async () => catalogData;
 let inventory: () => Promise<EvidenceChoices> = async () => data;
-beforeEach(() => { catalog = async () => catalogData; inventory = async () => data; localStorage.clear(); window.history.replaceState(null, "", "/"); });
+beforeEach(() => { opening = "custom"; catalog = async () => catalogData; inventory = async () => data; localStorage.clear(); window.history.replaceState(null, "", "/"); });
 afterEach(cleanup);
 
 const data: EvidenceChoices = {
@@ -602,4 +604,12 @@ it("keeps a stored model key filter valid on a group that lists model groups", (
   const stored = { comparison_id: "models", model: "", harness: "", version: "", run_id: "", model_keys: ["canonical-a:high"], task_ids: null };
   expect(filterExecutions(withModelGroups(), stored)).toEqual([]);
   expect(filterExecutions(withModelGroups(), { ...stored, model_keys: ["late"] }).map((row) => row.trial_id)).toEqual(["trial-b"]);
+});
+
+it("opens on the Standard group when the setup opens on Standard and no grouping is remembered", async () => {
+  opening = null;
+  inventory = async () => withModelGroups();
+  render(<QueryClientProvider client={new QueryClient()}><Harness /></QueryClientProvider>);
+  fireEvent.click(await screen.findByRole("button", { name: "Use active group · Code review" }));
+  expect(screen.getByLabelText("Evidence group")).toHaveValue("group");
 });

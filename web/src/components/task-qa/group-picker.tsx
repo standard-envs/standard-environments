@@ -13,7 +13,7 @@ import { useIdentity } from "@/lib/identity";
 import { displayModelName } from "@/lib/self-hosted";
 import { useEffect, useRef } from "react";
 import { useLeaderboardGroupSelection } from "@/lib/leaderboard-group-selection";
-import { useLeaderboardGrouping } from "@/lib/leaderboard-grouping";
+import { useGroupingChoice } from "@/components/leaderboard-model-groups";
 
 import { MAX_SELECTED_RUNS, MAX_SELECTED_EXECUTION_IDENTITIES, emptyFilter, executionContext, clearRunEvidence, filterExecutions, rowIdentityCount, type EvidenceChoices } from "./evidence-selection";
 
@@ -31,7 +31,8 @@ export function GroupPicker({
 }) {
   const { identity } = useIdentity();
   const navigation = useLeaderboardGroupSelection(identity.userId, benchmarkId);
-  const { grouping, chooseGrouping } = useLeaderboardGrouping(identity.userId, "custom", benchmarkId);
+  // The same grouping Analyze and the Leaderboard open on: the remembered choice, else the setup's opening view.
+  const { models: groupingModels, chooseGrouping } = useGroupingChoice({ benchmarkId, devUserId: identity.userId ?? "", ownerKind: "custom" });
   const catalog = useQuery({
     queryKey: [...customBenchmarkKeys.leaderboard(identity.userId, benchmarkId), "groups-summary"],
     queryFn: /** Read the saved-group catalog shared with Leaderboard and Analyze. */ ({ signal }) => fetchLeaderboardGroupsSummary(benchmarkId, signal),
@@ -56,9 +57,9 @@ export function GroupPicker({
   const retry = catalog.error ? catalog.refetch : query.refetch;
   const filter = draft.evidence_filter ?? { ...emptyFilter, comparison_id: draft.analyze_selection?.group_id ?? "" };
   const defaultGroup = catalog.data?.groups[0]?.group_id;
-  // A benchmark with saved model groups opens on them unless the viewer chose Standard, as the Leaderboard does.
+  // A benchmark with saved model groups opens on them when the page's grouping is Model groups.
   const hasModelGroups = Boolean(query.data?.groups.some((group) => group.id === "models" && !group.unavailable));
-  const opensOnModels = hasModelGroups && grouping !== "standard";
+  const opensOnModels = hasModelGroups && groupingModels === true;
   const sharedGroup = opensOnModels ? "models" : navigation.groupId ?? defaultGroup;
   const initialGroup = useRef<{ id: string | null } | undefined>(undefined);
   const observedGroup = useRef<string | null | undefined>(undefined);
@@ -68,7 +69,7 @@ export function GroupPicker({
     if (!navigation.hydrated) return;
     initialGroup.current ??= { id: navigation.groupId };
     if (observedGroup.current === undefined) {
-      if (!query.data) return;
+      if (!query.data || (hasModelGroups && groupingModels === undefined)) return;
       const initial = opensOnModels ? "models" : initialGroup.current.id ?? defaultGroup;
       if (!initial) return;
       observedGroup.current = initial;
@@ -85,7 +86,7 @@ export function GroupPicker({
     if (filter.comparison_id === sharedGroup) return;
     const next = { ...emptyFilter, comparison_id: sharedGroup };
     onChange(executionContext(draft, filterExecutions(query.data, next), next, selectionRunLimit, selectionIdentityLimit));
-  }, [query, opensOnModels, catalog.isFetching, catalog.error, sharedGroup, defaultGroup, navigation.hydrated, navigation.groupId, filter.comparison_id, draft, onChange, selectionRunLimit, selectionIdentityLimit]);
+  }, [query, opensOnModels, hasModelGroups, groupingModels, catalog.isFetching, catalog.error, sharedGroup, defaultGroup, navigation.hydrated, navigation.groupId, filter.comparison_id, draft, onChange, selectionRunLimit, selectionIdentityLimit]);
   /** Apply one filter change to the loaded snapshot and clear narrower choices. */
   function change(patch: Partial<QaEvidenceFilter>) {
     if (!query.data) return;
@@ -183,8 +184,8 @@ export function GroupPicker({
             const value = event.target.value;
             observedGroup.current = value === "all" ? sharedGroup : value;
             // The group chosen here is the grouping the Leaderboard and Analyze then follow.
-            if (value === "models" && grouping !== "models") chooseGrouping("models");
-            else if (value !== "all" && value !== "models" && hasModelGroups && grouping !== "standard") chooseGrouping("standard");
+            if (value === "models" && groupingModels !== true) chooseGrouping("models");
+            else if (value !== "all" && value !== "models" && hasModelGroups && groupingModels !== false) chooseGrouping("standard");
             if (value !== "all" && value !== "models" && value !== sharedGroup) navigation.chooseComparison(value);
             change({ ...emptyFilter, comparison_id: value });
           }}

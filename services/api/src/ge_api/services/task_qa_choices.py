@@ -40,6 +40,7 @@ from ge_api.services.evaluation_config import PROVIDER_DEFAULT, public_reasoning
 from ge_api.services.leaderboard_groups import classify_executions, read_groups
 from ge_api.services.leaderboard_model_groups import (
     ModelGroupOwner,
+    default_audience,
     group_comparison,
     model_group_context,
     setup_families,
@@ -231,9 +232,11 @@ async def _model_group_choice(
     choices: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
     """The saved model groups as one choice with a part per group; none when unsaved."""
-    context = await model_group_context(
-        db, ModelGroupOwner(benchmark.benchmark_id, principal, benchmark)
-    )
+    owner = ModelGroupOwner(benchmark.benchmark_id, principal, benchmark)
+    # One indexed read, as the Leaderboard's opening view, before the context's evidence reads.
+    if await default_audience(db, {"custom": owner}) is None:
+        return []
+    context = await model_group_context(db, owner)
     if not context.groups:
         return []
     if (

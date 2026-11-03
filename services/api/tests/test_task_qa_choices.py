@@ -1053,3 +1053,22 @@ async def test_a_benchmark_with_no_saved_model_group_lists_none(session, client,
         session, Principal(user_id=OWNER, role=Role.CONTRIBUTOR), benchmark.benchmark_id
     )
     assert all(group["id"] != "models" for group in result["groups"])
+
+
+async def test_choices_skip_the_model_group_read_without_saved_groups(
+    session, client, users, monkeypatch
+):
+    """A benchmark with no saved model group pays no model-group context read."""
+    from ge_api.services import task_qa_choices
+
+    benchmark, _, _ = await seed_comparison_evidence(session)
+
+    async def unexpected(*_args, **_kwargs):
+        """Fail when the picker builds a model-group context it will discard."""
+        raise AssertionError("model_group_context read without saved groups")
+
+    monkeypatch.setattr(task_qa_choices, "model_group_context", unexpected)
+    result = await evidence_choices(
+        session, Principal(user_id=OWNER, role=Role.CONTRIBUTOR), benchmark.benchmark_id
+    )
+    assert all(group["id"] != "models" for group in result["groups"])
