@@ -36,6 +36,23 @@ it("keeps a space between a removed word and the kept word after it", () => {
   expect(page.querySelector("p")!.textContent).toBe("The quick cat");
 });
 
+it("keeps a space between the last kept word and a removed word after it", () => {
+  const page = parsed(markRedline(frozen("<p>The cat sat</p>"), frozen("<p>The cat</p>"))!.html);
+
+  expect(page.querySelector("p del.ge-redline")!.textContent).toBe("sat");
+  expect(page.querySelector("p")!.textContent).toBe("The cat sat");
+});
+
+it("keeps each button's label to its own button", () => {
+  const page = parsed(markRedline(frozen("<div><button>Accept</button><button>Cancel</button></div>"),
+    frozen("<div><button></button><button>Cancel</button></div>"))!.html);
+  const removed = page.querySelector("del.ge-redline")!;
+
+  expect(removed.textContent).toBe("Accept");
+  expect([removed.parentElement!.tagName, removed.nextElementSibling!.textContent]).toEqual(["DIV", "Cancel"]);
+  expect(page.querySelectorAll("button .ge-redline")).toHaveLength(0);
+});
+
 it("keeps marks visible when the page's own styles would hide ins or del", () => {
   const hiding = "<style>ins{display:none}del{opacity:0;visibility:hidden}.menu{visibility:hidden}"
     + "#article ins{display:none!important}#article del{opacity:0!important}</style>";

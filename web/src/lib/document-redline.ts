@@ -3,8 +3,9 @@ import { diffSequence, tokens } from "./text-diff";
 // Text a reader never sees as page copy, including under `hidden`; svg text cannot hold HTML marks.
 const HIDDEN = new Set(["STYLE", "SCRIPT", "NOSCRIPT", "TEMPLATE", "TEXTAREA", "TITLE"]);
 const UNMARKED = "svg, [hidden]";
-// Elements whose text reads as one unit, so inline markup inside them never splits words.
-const BLOCKS = "address,article,aside,blockquote,caption,dd,details,div,dl,dt,figcaption,figure,footer,form,"
+// Elements whose text reads as one unit, so inline markup inside them never splits words; a button
+// is one too, so a label never moves to the control beside it.
+const BLOCKS = "address,article,aside,blockquote,button,caption,dd,details,div,dl,dt,figcaption,figure,footer,form,"
   + "h1,h2,h3,h4,h5,h6,header,li,main,nav,ol,p,pre,section,summary,table,tbody,td,tfoot,th,thead,tr,ul";
 // A removed block goes inside these, since a sibling of a cell or item breaks its table or list.
 const CONTAINED = new Set(["LI", "TD", "TH", "TR", "DT", "DD", "TBODY", "THEAD", "TFOOT", "CAPTION", "SUMMARY"]);
@@ -139,8 +140,8 @@ export function markRedline(original: string, revised: string): MarkedRedline | 
       const push = (kind: "equal" | "insert" | "delete", text: string) => {
         const last = parts.at(-1);
         if (last && last.kind === kind) { last.text += space + text; space = ""; return; }
-        // The revised text has no space where a word was removed, so a struck word gets one before kept text.
-        if (last?.kind === "delete" && kind === "equal" && !space) space = " ";
+        // The revised text has no space where a word was removed, so a struck word and kept text get one.
+        if (!space && last && (last.kind === "delete" ? kind === "equal" : kind === "delete" && last.kind === "equal")) space = " ";
         if (space) { if (last?.kind === "equal") last.text += space; else parts.push({ kind: "equal", text: space }); space = ""; }
         parts.push({ kind, text });
       };
@@ -163,6 +164,8 @@ export function markRedline(original: string, revised: string): MarkedRedline | 
   function placeRemoved(block: Block, anchor: Block | undefined) {
     counts.removed += block.words.length;
     const removed = mark("del", said(block), true);
+    // With no kept text after it, a removed block goes at the page's end (PR 1414 review): last in
+    // reading order, where it stood, though outside any container it had.
     if (!anchor) { after.body.append(removed); return; }
     let top: Node = anchor.nodes[0];
     while (top.parentNode && top.parentNode !== anchor.element) top = top.parentNode;

@@ -260,13 +260,14 @@ The reader's three views are Original, Full revised output and Redline. Redline 
 revised page with its text changes marked, computed in the browser
 (`web/src/lib/document-redline.ts`) from the two frozen documents, so every prepared round
 gets it without re-preparing. `DOMParser` reads both documents without running anything.
-Their visible text is grouped by block element (paragraph, heading, list item, cell) and
+Their visible text is grouped by block element (paragraph, heading, list item, cell, button) and
 diffed by words (Myers, `web/src/lib/text-diff.ts`), block by block and then inside each
 changed pair, so inline markup added around or inside unchanged words marks nothing (a
 word runs on through an element that wraps the next text; a `<br>`, an image or
 whitespace still ends it). Added words
 are wrapped in `<ins>` and removed ones placed as `<del>` where they stood; a removed
-block sits on its own line before the next unchanged block. A paired block keeping under
+block sits on its own line before the next unchanged block, or at the page's end when no kept
+text follows it. A paired block keeping under
 half its words shows the old block struck through, then the new one highlighted; a
 shared-word count bounds that first, so a rewritten block is never diffed word by word.
 If marking throws, Redline shows the frozen text redline and says the page could not be
