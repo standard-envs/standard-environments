@@ -607,7 +607,10 @@ def test_length_bias_takes_rho_over_tasks_whose_trials_differ_in_length():
             TrialValue("c0", "dev-admin/same", "reward", reward, f"s-{j}"),
             TrialValue("c0", "dev-admin/same", "output_tokens", 500, f"s-{j}"),
         ]
-    assert length_bias(rows)["rho"] == pytest.approx(alone["rho"])
+    bias = length_bias(rows)
+    assert bias["rho"] == pytest.approx(alone["rho"])
+    # The label's counts describe one sample: the 24 trials in the 6 ranked tasks.
+    assert (bias["n"], bias["tasks"]) == (24, 6)
 
 
 def test_rasch_stores_how_many_tasks_place_each_group():

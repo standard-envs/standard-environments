@@ -655,7 +655,7 @@ def length_bias(values: Iterable[TrialValue]) -> dict[str, Any] | None:
     return {
         "rho": num(np.corrcoef(cx, cy)[0, 1]) if cy.std() > 0 else None,
         "p": num(p),
-        "n": len(points),
+        "n": sum(len(gx) for gx, _ in clusters),
         "tasks": g,
         "points": [[num(t), num(r)] for _, t, r in points],
     }

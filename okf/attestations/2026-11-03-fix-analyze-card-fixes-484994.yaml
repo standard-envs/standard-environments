@@ -25,3 +25,10 @@
   status: pass
   method: "Re-read the measured-verdicts section against comparison_verdicts._measure_rows and family_p, and the analyze-board statistics paragraph and card-rule bullets against _correlation_p, family_p, rasch's tasks and length_bias on this branch."
   details: "Equal-gap pairs join Holm families with the sign test p; duplicate and discrimination tests count orderings exactly up to seven groups, else a tie-floored t test; Rasch stores task counts in place of too_few_tasks."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix-analyze-card-fixes"
+  at: "2026-11-03T15:54:08Z"
+  kind: reread
+  status: pass
+  method: "Re-read the length-bias sentence against length_bias's returned n, tasks and rho on this branch; the rest of the note was stamped earlier on this branch."
+  details: "Length bias counts n over the tasks whose trials differ in length, as its tasks count does (gitar-bot finding on PR 1437)."

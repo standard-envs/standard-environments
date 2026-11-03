@@ -382,8 +382,8 @@ pairs, since its smallest p is 0.001. A pair whose differences are all equal and
 1e-9, so float noise counts) stores `p_t` none and joins its Holm family, the tiers and the comparison
 verdicts (`comparison_verdicts._measure_rows`) with its exact sign test p (`family_p`: 2 / 2**n), so it
 decides from six tasks up; `cvar20_flat` flags a one-valued tail; `irt_ability` carries each group's
-`tasks`, the scored tasks that place it; and length bias takes rho over the tasks whose trials differ in
-length.
+`tasks`, the scored tasks that place it; and length bias takes rho, its p and its trial count `n` over the tasks
+whose trials differ in length, so the card's "n trials in k tasks" describes one sample.
 On a model setup's board (2026-11-02), `compared_set` receives every model group with
 attempts, complete or not, as its complete set. Its field statistics therefore compare all of
 those groups over the tasks every one of them has a reward on, as a Standard board compares its
