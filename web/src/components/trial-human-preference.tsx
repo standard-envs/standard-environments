@@ -32,6 +32,8 @@ export function TrialHumanPreference({ trialId, role, reviewEnabled, taskId, tas
   taskId: string | null; taskName: string | null; devUserId: string;
 }) {
   const integrity = ranksByPreference(role) && reviewEnabled === true;
+  // Review note: read on each visit and after the reader's own save; a peer's save or a
+  // later preparation shows on the next visit, since derived reads may lag (2026-11-02).
   const read = useQuery({
     queryKey: humanReviewKeys.trial(devUserId, trialId),
     queryFn: ({ signal }) => fetchTrialHumanReview(trialId, signal),

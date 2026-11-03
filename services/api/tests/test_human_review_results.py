@@ -1,5 +1,7 @@
 """Saved review decisions read back onto the trials and runs they judged."""
 
+from uuid import uuid4
+
 import pytest
 import sqlalchemy as sa
 from human_review_artifact_fixtures import prepare_as_worker
@@ -16,7 +18,15 @@ from test_human_reviews import (
     _stub_preparation,
 )
 
-from ge_api.db.tables import JobSubmission, RunGroup, RunGroupTask, Task, Trial
+from ge_api.db.tables import (
+    JobSubmission,
+    RunGroup,
+    RunGroupAttemptCurrentExecution,
+    RunGroupAttemptExecution,
+    RunGroupTask,
+    Task,
+    Trial,
+)
 from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
 from ge_api.db.tables.human_reviews import HumanReviewCandidate, HumanReviewSample
 from ge_api.db.tables.jobs import REPLACE_GRADING
@@ -226,7 +236,7 @@ async def test_a_run_that_can_never_enter_a_round_does_not_await_one(
     assert run["human_preference"] == _counts(0, 0, review_enabled=False)
 
 
-@pytest.mark.parametrize("saved", [False, True])
+@pytest.mark.parametrize("saved", [None, "favorite", "skip"])
 async def test_a_purged_run_awaits_no_review_but_keeps_the_decisions_it_got(
     client, session, users, monkeypatch, bundle_storage, api_app, saved
 ):
@@ -244,7 +254,9 @@ async def test_a_purged_run_awaits_no_review_but_keeps_the_decisions_it_got(
     path, opened = await _open(client, group_id, task_id)
     favorite = opened["candidates"][0]["candidate_id"]
     if saved:
-        await _save(client, path, opened, "favorite", [favorite])
+        await _save(
+            client, path, opened, saved, [favorite] if saved == "favorite" else []
+        )
     trial = await session.get(Trial, await _trial_of(session, favorite))
     # What `run_purge` leaves: the trial row stays, the job is stamped purged.
     await session.execute(
@@ -260,7 +272,12 @@ async def test_a_purged_run_awaits_no_review_but_keeps_the_decisions_it_got(
     )
 
     assert read.status_code == 200, read.text
-    expected = _counts(1, 1) if saved else _counts(0, 0, review_enabled=False)
+    # A skip judges nothing, so it counts in neither tally, but it is still history.
+    expected = {
+        None: _counts(0, 0, review_enabled=False),
+        "favorite": _counts(1, 1),
+        "skip": _counts(0, 0),
+    }[saved]
     assert read.json()["human_preference"] == expected
 
 
@@ -292,6 +309,82 @@ async def test_a_run_preparation_recorded_unavailable_awaits_no_review(
     by_job = {i["job_id"]: i["human_preference"] for i in runs.json()["items"]}
     assert by_job[str(skipped.job_id)] == _counts(0, 0, review_enabled=False)
     assert by_job[str(peer.job_id)] == _counts(0, 0)
+
+
+async def test_a_run_a_rerun_superseded_awaits_no_review(
+    client, session, users, monkeypatch, bundle_storage, api_app
+):
+    """An operator rerun moves the slot to a replacement job; the original stays a
+    member of its group, but no round can take it, so its row reads the grader."""
+    del users
+    _, task, body = await _benchmark(session, role="execution_integrity")
+    _, [(slot, current, _)] = await _launch(client, session, body, ["nop"])
+    _stub_preparation(monkeypatch, bundle_storage, api_app)
+    source = await session.get(JobSubmission, current.job_id)
+    # As `test_human_review_across_groups` writes an operator rerun of one slot.
+    replacement = JobSubmission(
+        job_id=uuid4(),
+        submitted_by=OWNER,
+        task_id=source.task_id,
+        status=RunStatus.RUNNING,
+        environment=source.environment,
+        harbor_job_config=source.harbor_job_config,
+    )
+    session.add(replacement)
+    await session.flush()
+    session.add(
+        RunGroupAttemptExecution(
+            slot_id=slot.slot_id,
+            group_id=slot.group_id,
+            task_id=slot.task_id,
+            attempt_number=1,
+            job_id=replacement.job_id,
+            predecessor_attempt_number=0,
+            predecessor_job_id=source.job_id,
+        )
+    )
+    await session.flush()
+    held = await session.get(RunGroupAttemptCurrentExecution, slot.slot_id)
+    held.attempt_number, held.job_id = 1, replacement.job_id
+    await session.commit()
+
+    runs = await client.get(
+        "/runs", params={"task_id": str(task.task_id)}, headers=as_user(OWNER)
+    )
+
+    by_job = {i["job_id"]: i["human_preference"] for i in runs.json()["items"]}
+    assert by_job[str(source.job_id)] == _counts(0, 0, review_enabled=False)
+
+
+async def test_the_trial_review_read_resolves_what_the_trial_grades_once(
+    client, session, users, monkeypatch, bundle_storage, api_app
+):
+    """One lookup of the run a trial grades serves the whole decisions read."""
+    from ge_api.services import human_review_results
+
+    await _cohort(
+        client,
+        session,
+        users,
+        monkeypatch,
+        bundle_storage,
+        api_app,
+        role="execution_integrity",
+    )
+    trial_id = await session.scalar(sa.select(Trial.trial_id).limit(1))
+    calls = []
+    lookup = human_review_results.graded_runs
+
+    async def counted(*args, **kwargs):
+        """Record each lineage lookup before running it."""
+        calls.append(args)
+        return await lookup(*args, **kwargs)
+
+    monkeypatch.setattr(human_review_results, "graded_runs", counted)
+    read = await client.get(f"/trials/{trial_id}/human-review", headers=as_user(OWNER))
+
+    assert read.status_code == 200, read.text
+    assert len(calls) == 1
 
 
 async def test_anyone_who_can_open_the_trial_sees_another_reviewers_decision(

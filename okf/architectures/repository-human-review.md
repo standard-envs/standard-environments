@@ -274,12 +274,13 @@ then shows the grader's result alone, like a run no group launched.
   the run's output: the launch kept a review snapshot (a task that sets
   `human_review_enabled = false` keeps its role, but no round is ever prepared for it) and
   a round can still take it. None can once the run failed, was cancelled or was purged
-  (`NEVER_REVIEWED` in `human_review_results.py`, which preparation also reads), nor once
+  (`NEVER_REVIEWED` in `human_review_contract.py`, which preparation also reads), once a
+  rerun superseded it (it holds no slot any more), nor once
   preparation recorded every slot the run holds unavailable for a reason of the run's own:
   any reason but the waiting-artifact codes, the rule the review's unavailable count reads,
   and only from coverage written after the run took its slot (production, 2026-11-03: two
-  runs recorded `invalid_completion`). A run people decided on before it closed keeps
-  `review_enabled` and its counts. A local Docker job holding several slots closes only
+  runs recorded `invalid_completion`). A run with any saved decision, a skip included,
+  keeps `review_enabled` and its counts once it closes. A local Docker job holding several slots closes only
   when all of them are unavailable; production jobs hold one. Each page costs four
   queries, not one per row (the coverage read took about 1 ms for every review job; about
   2 ms for the regrade lookup on a 50-run page, production 2026-11-03). A run counts each

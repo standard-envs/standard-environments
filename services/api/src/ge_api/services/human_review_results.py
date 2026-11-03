@@ -31,16 +31,14 @@ from ge_api.schemas import (
     TrialHumanReviewDecisionRead,
     TrialHumanReviewRead,
 )
-from ge_api.services.human_review_contract import WAITING_ARTIFACT_CODES
+from ge_api.services.human_review_contract import (
+    NEVER_REVIEWED,
+    WAITING_ARTIFACT_CODES,
+)
 from ge_api.services.run_group_membership import group_job_membership
 from ge_api.services.visibility import public_task_trial_clause, trial_visible_to
 from ge_core.human_review import MachineResultRole
 from ge_core.ports.identity import Principal
-from ge_core.ports.runner import RunStatus
-
-#: Run outcomes preparation never makes a candidate, whatever artifacts they left;
-#: a purged run (`purged_at`) never becomes one either.
-NEVER_REVIEWED = frozenset({RunStatus.CANCELLED, RunStatus.FAILED})
 
 
 class Launch(NamedTuple):
@@ -113,7 +111,7 @@ async def machine_result_roles(
         .join(JobSubmission, JobSubmission.job_id == membership.c.job_id)
     )
     launches = {job_id: Launch(*launch) for job_id, *launch in rows}
-    closed = await _recorded_unavailable(
+    closed = await _closed_runs(
         session,
         {job for job, launch in launches.items() if launch.reviewed and launch.open},
     )
@@ -123,11 +121,9 @@ async def machine_result_roles(
     }
 
 
-async def _recorded_unavailable(
-    session: AsyncSession, job_ids: Collection[UUID]
-) -> set[UUID]:
-    """Jobs every slot of which preparation recorded, after the job took it, as
-    unavailable for a reason of the run's own (`_unavailable_count`'s rule)."""
+async def _closed_runs(session: AsyncSession, job_ids: Collection[UUID]) -> set[UUID]:
+    """Jobs no round can take: superseded by a rerun (holding no slot now), or with
+    every slot recorded unavailable for good by preparation after the job took it."""
     if not job_ids:
         return set()
     current = RunGroupAttemptCurrentExecution
@@ -160,7 +156,8 @@ async def _recorded_unavailable(
             slots.c.job_id
         )
     )
-    return {job for job, closed in rows if closed}
+    holding = {job: closed for job, closed in rows}
+    return {job for job in job_ids if holding.get(job, True)}
 
 
 def _saved_decisions(key: Any, keys: Collection[UUID]) -> sa.Select[Any]:
@@ -215,9 +212,9 @@ def _saved_decisions(key: Any, keys: Collection[UUID]) -> sa.Select[Any]:
 
 async def _tallies(
     session: AsyncSession, key: Any, keys: Collection[UUID]
-) -> dict[UUID, tuple[int, int]]:
-    """`(preferred, decided)` per key, one per decision even when a run shows several
-    outputs in it; a skip judges nothing, so it is in neither."""
+) -> dict[UUID, tuple[int, int, int]]:
+    """`(preferred, decided, saved)` per key, one per decision even when a run shows
+    several outputs in it; a skip judges nothing, so it is only in `saved`."""
     if not keys:
         return {}
     decisions = _saved_decisions(key, keys).subquery()
@@ -229,17 +226,21 @@ async def _tallies(
             sa.func.count(sa.distinct(presentation)).filter(
                 decisions.c.outcome != "skip"
             ),
+            sa.func.count(sa.distinct(presentation)),
         ).group_by(decisions.c.key)
     )
-    return {row[0]: (row[1], row[2]) for row in rows}
+    return {row[0]: (row[1], row[2], row[3]) for row in rows}
 
 
-def _preference(launch: Launch, counts: tuple[int, int]) -> HumanPreferenceRead:
+_NONE_SAVED = (0, 0, 0)
+
+
+def _preference(launch: Launch, counts: tuple[int, int, int]) -> HumanPreferenceRead:
     """The read a list row carries; a run no round can take still shows the decisions
     it got before it closed (a purge after review), and awaits none otherwise."""
     return HumanPreferenceRead(
         machine_result_role=launch.role,
-        review_enabled=launch.reviewed and (launch.open or counts[1] > 0),
+        review_enabled=launch.reviewed and (launch.open or counts[2] > 0),
         preferred_count=counts[0],
         decided_count=counts[1],
     )
@@ -257,7 +258,7 @@ async def run_preferences(
     )
     counts = await _tallies(session, HumanReviewSample.job_id, roles)
     return {
-        job_id: _preference(roles[run], counts.get(run, (0, 0)))
+        job_id: _preference(roles[run], counts.get(run, _NONE_SAVED))
         for job_id, run in run_of.items()
         if run in roles
     }
@@ -272,12 +273,22 @@ async def trial_preferences(
     graded = await graded_runs(
         session, principal, Trial.trial_id, {t for t, _ in trials}
     )
-    run_of = {
-        trial_id: graded.get(trial_id, (trial_id, job)) for trial_id, job in trials
-    }
+    return await _run_trial_preferences(
+        session,
+        {trial_id: graded.get(trial_id, (trial_id, job)) for trial_id, job in trials},
+    )
+
+
+async def _run_trial_preferences(
+    session: AsyncSession, run_of: dict[UUID, tuple[UUID, UUID | None]]
+) -> dict[UUID, HumanPreferenceRead]:
+    """Each trial's read from the `(run trial, run job)` it was resolved to."""
     roles = await machine_result_roles(
         session, {job for _, job in run_of.values() if job is not None}
     )
+    # Review note: a trial takes its job's launch state. Production jobs hold one slot
+    # (24 of 24, 2026-11-03); only a local Docker job holds several, and telling which
+    # slot a trial filled needs each trial's Harbor payload, so that lane is not split.
     launched = {
         trial_id: (run, roles[job])
         for trial_id, (run, job) in run_of.items()
@@ -287,7 +298,7 @@ async def trial_preferences(
         session, HumanReviewSample.trial_id, {run for run, _ in launched.values()}
     )
     return {
-        trial_id: _preference(launch, counts.get(run, (0, 0)))
+        trial_id: _preference(launch, counts.get(run, _NONE_SAVED))
         for trial_id, (run, launch) in launched.items()
     }
 
@@ -298,7 +309,7 @@ async def trial_preference(
     trial_id: UUID,
     job_id: UUID | None,
 ) -> HumanPreferenceRead | None:
-    """One trial's read, for its detail and its decisions route."""
+    """One trial's read, for its detail."""
     return (await trial_preferences(session, principal, [(trial_id, job_id)])).get(
         trial_id
     )
@@ -311,10 +322,13 @@ async def trial_review(
     regrade reads, and opens, the run it grades. The caller has authorized the trial."""
     graded = await graded_runs(session, principal, Trial.trial_id, [trial_id])
     run_trial, run_job = graded.get(trial_id, (trial_id, job_id))
+    preferences = await _run_trial_preferences(
+        session, {trial_id: (run_trial, run_job)}
+    )
     return TrialHumanReviewRead(
         trial_id=trial_id,
         job_id=run_job,
-        human_preference=await trial_preference(session, principal, run_trial, run_job),
+        human_preference=preferences.get(trial_id),
         decisions=await _decisions(session, run_trial),
     )
 

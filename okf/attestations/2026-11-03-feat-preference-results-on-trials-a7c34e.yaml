@@ -152,3 +152,10 @@
   status: pass
   method: "Re-read the review_enabled bullet and the opt-out bullet against human_review_results.py (_recorded_unavailable, machine_result_roles), human_review_access.py _unavailable_count, human_review_contract.py WAITING_ARTIFACT_CODES and human_review_preparation.py _match_slot and _prepare_cohort. Other sections were not re-read."
   details: "Review round 8: a run whose every slot preparation recorded unavailable (any reason but the waiting-artifact codes, from coverage newer than the slot's current execution) awaits no review."
+- note: "okf/architectures/repository-human-review.md"
+  by: "claude/feat-preference-results-on-trials"
+  at: "2026-11-03T06:25:49Z"
+  kind: reread
+  status: pass
+  method: "Re-read the review_enabled bullet of Reading results against human_review_results.py (_closed_runs, _tallies, _preference, trial_review), human_review_contract.py (NEVER_REVIEWED, WAITING_ARTIFACT_CODES) and human_review_preparation.py _match_slot. Other sections were not re-read."
+  details: "Review round 9: a superseded run awaits no review; a saved skip keeps a closed run's history; the outcome rule moved to human_review_contract.py."
