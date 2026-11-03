@@ -33,6 +33,7 @@ from ge_api.services.trial_records import (
     record_kind,
     recorded,
     recorded_file,
+    recorded_paths,
     recorded_steps,
     recorded_window,
     save_trial_records,
@@ -387,6 +388,41 @@ async def test_a_failed_runs_logs_record_at_any_depth(
     assert f"{agent}/opencode/xdg-data/opencode/opencode.db" not in files
     assert f"{agent}/opencode/xdg-data/opencode/storage/session-1" not in files
     assert "steps/review/agent/antigravity-stream.jsonl" not in files
+
+
+async def test_a_stored_trees_walk_reads_its_manifest_once(
+    session, users, tmp_path, api_app, monkeypatch
+):
+    """Review (pre-push, 2026-11-03): a failed agent folder is walked whole, so the
+    walk must not re-read and re-scrub a stored tree's manifest for each directory."""
+    from ge_api.services import trial_artifacts
+
+    trial, _job, lane_outputs = await _stored_trial(session, tmp_path)
+    storage = api_app.state.services.storage
+    resolved = await resolve_trial_artifacts(
+        session,
+        Principal(user_id=RUNNER, role=Role.CONTRIBUTOR),
+        trial.trial_id,
+        storage=storage,
+        original_storage=storage,
+        lane_output_storage=lane_outputs,
+    )
+    assert resolved is not None and resolved.tree is not None
+    reads: list[bool] = []
+    manifest_rows = trial_artifacts._manifest_run_rows
+
+    def counted(stored):  # noqa: ANN001, ANN202
+        """Read the manifest, noting each read."""
+        reads.append(True)
+        return manifest_rows(stored)
+
+    monkeypatch.setattr(trial_artifacts, "_manifest_run_rows", counted)
+    try:
+        paths = recorded_paths(resolved)
+    finally:
+        await resolved.aclose()
+
+    assert paths and len(reads) == 1
 
 
 async def test_a_shipped_tree_records_like_a_local_one(

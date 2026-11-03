@@ -37,9 +37,9 @@ from ge_api.services.transcript_projection import run_in_projection_slot
 from ge_api.services.trial_artifacts import (
     ResolvedTrialArtifacts,
     TrialFileRead,
-    list_run_files,
     locate_trial_artifacts,
     open_run_file_download,
+    run_file_pages,
     trajectory_parts,
 )
 from ge_core import file_scrub
@@ -155,12 +155,14 @@ def recorded_paths(
     only: anything else is binary. Blocking."""
     name = resolved.trial_dir.name
     found: list[TrialFileRead] = []
-    # An agent folder with no readable ATIF is walked whole, for its CLI's nested logs.
+    # An agent folder with no readable ATIF is walked whole, for its CLI's nested logs;
+    # a stored tree's manifest is read once for every directory the walk lists.
     failed: list[str] = []
+    listing_of = run_file_pages(resolved)
     pending = [""]
     while pending:
         directory = pending.pop()
-        listing = list_run_files(resolved, directory)
+        listing = listing_of(directory)
         found += listing.files
         atif = directory.removesuffix("agent") + ATIF
         if locate(directory, name)[1] == "agent" and atif not in {
