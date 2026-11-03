@@ -497,7 +497,7 @@ Analyze's Metrics tab follows the Leaderboard's grouping (`useGroupingChoice`: t
 remembered choice for that benchmark or dataset, else the saved setup's opening view, and a dataset's
 `leaderboard_models_audience`), reads the setup's settings under the Leaderboard's own
 query key, and under Model groups draws the setup's board with its own lineup
-(`model_lineup`) and no Standard group bar. A setup with no saved group, one whose saved
+(`model_lineup`, ids `group:<saved group id>`, matched to the board's rows by group name) and no Standard group bar. The GE Analyze tab of a private benchmark follows the same grouping and lists the saved model groups as its rows, one read of the model page under its own key (`analyze-rows`); Task QA's handoff names the ticked groups. A setup with no saved group, one whose saved
 tasks are unavailable, no stored board or one the viewer may not read shows Standard with
 a note saying why; Refresh under Model groups reads the settings and the setup's board
 again, so a group saved or a board built since replaces the note. On a dataset, the settings

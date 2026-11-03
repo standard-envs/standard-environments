@@ -394,10 +394,25 @@ catalog triggers an inventory read before staging. If current group membership d
 from the exact draft, the picker labels it retained evidence and offers Update from group;
 Apply retains those displayed sources, including older contexts without an explicit job map.
 Empty drafts offer Use active group without staging evidence automatically.
+`evidence_choices` adds one "Model groups" group when the benchmark has saved model groups:
+its `parts` are the saved groups, each listing the executions the group's rule admits
+(`group_comparison`, the predicate the model page uses) of the exact provider, model and
+effort it names, and an execution can sit in two parts. The picker lists the parts as its
+Models choices, a ticked part's id goes into the frozen `model_keys` filter (stored filters
+holding model-key digests keep working on Standard groups), and the group opens first
+unless the viewer chose Standard (choosing a group in the picker sets that grouping).
 Apply is required to change a retained chat.
 
 Private benchmark Analyze Metrics and GE Analyze pass their selected model/reasoning
-rows, individual runs and baseline into new Task QA chats. The server reuses canonical
+rows (under Model groups, the selected saved model groups) and individual runs into new
+Task QA chats, with no baseline: each frozen row states its own score, and a chat stored
+before 2026-11-03 keeps its `baseline_id`, ignored (`QaAnalyzeSelection` drops it, and
+`retain_analyze_snapshot` compares selections without it). The selection names its
+`grouping` (`standard`, the default, or `models`) and `ROW_SOURCES` in
+`task_qa_analyze.py` resolves it: Standard reads the saved group's leaderboard page
+(`row:<configuration id>`), Models the setup's model page (`group:<model group id>`, since
+two groups of one model share a configuration id; no group or partition). A model row's
+snapshot carries `model_group`, the group's name. The server reuses canonical
 leaderboard eligibility and checks the exact graded-attempt checksum before freezing
 row identity, harness configuration and membership; unbalanced graded attempts remain
 included. Each frozen row, or run narrowed from one, states `mean_score` and
@@ -415,7 +430,7 @@ Analyze evidence before locking the session, then reread its revision under lock
 and reject intervening edits or turns before saving. Pending off-page selections block
 handoff until every selected row is resolved; clearing the active group resolves its
 canonical default before preview or creation. Public dataset Analyze has no handoff.
-A used handoff leaves its rows in the URL for Analyze, so the browser records them and
+A used handoff leaves its rows in the URL (`compare`, or `model_lineup` under Models) for Analyze, so the browser records them and
 New starts a plain conversation until Analyze publishes a selection again.
 
 Private benchmark evidence starts with a saved leaderboard group or all benchmark

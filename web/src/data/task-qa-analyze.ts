@@ -13,7 +13,15 @@ function key(userId: string, benchmarkId: string) { return `ge.task-qa-analyze:$
 /** The rows a used handoff left in the URL, recorded so they read as no new request. */
 function usedKey(storageKey: string) { return `${storageKey}:used`; }
 
-/** Compare two `compare` lists by their rows, whatever order the URL holds them in. */
+/** The URL field each grouping keeps its ticked rows in. */
+const ROW_FIELD = { standard: "compare", models: "model_lineup" } as const;
+
+/** The field a saved handoff's rows live in, from the JSON the handoff was saved as. */
+function rowField(saved: string | null | undefined) {
+  try { return ROW_FIELD[JSON.parse(saved ?? "null")?.grouping === "models" ? "models" : "standard"]; } catch { return ROW_FIELD.standard; }
+}
+
+/** Compare two row lists by their rows, whatever order the URL holds them in. */
 function rowsKey(rows: string[]) { return JSON.stringify([...rows].sort()); }
 
 /** Observe Analyze changes while Task QA remains mounted in another tab. */
@@ -52,7 +60,8 @@ export function forgetQaAnalyzeSelection(userId: string, benchmarkId: string) {
   const storageKey = key(userId, benchmarkId);
   pending.set(storageKey, (pending.get(storageKey) ?? 0) + 1);
   try {
-    localStorage.setItem(usedKey(storageKey), rowsKey(new URLSearchParams(window.location.search).getAll("compare").filter(Boolean)));
+    const field = rowField(localStorage.getItem(storageKey));
+    localStorage.setItem(usedKey(storageKey), rowsKey(new URLSearchParams(window.location.search).getAll(field).filter(Boolean)));
     localStorage.removeItem(storageKey);
     window.dispatchEvent(new Event("ge-task-qa-analyze"));
   } catch { /* Without browser storage there is no saved handoff to drop. */ }
@@ -74,32 +83,34 @@ export function useQaAnalyzeSelection(userId: string, benchmarkId?: string, enab
     const parsed = saved ? JSON.parse(saved) : undefined;
     if (Array.isArray(parsed?.candidate_ids)) selection = parsed;
   } catch { /* The preview query reports invalid browser preferences. */ }
+  // Model groups has one setup per benchmark, so it resolves no Standard group or partition.
+  const models = selection?.grouping === "models";
+  const field = ROW_FIELD[models ? "models" : "standard"];
   const catalog = useQuery({
     queryKey: [...customBenchmarkKeys.leaderboard(userId, benchmarkId ?? ""), "groups-summary"],
-    enabled: enabled && Boolean(benchmarkId && selection && !navigation.groupId),
+    enabled: enabled && Boolean(benchmarkId && selection && !models && !navigation.groupId),
     queryFn: ({ signal }) => fetchLeaderboardGroupsSummary(benchmarkId!, signal),
     refetchOnWindowFocus: false,
   });
-  const resolvingGroup = Boolean(selection && !navigation.groupId && (catalog.isPending || catalog.isFetching));
+  const resolvingGroup = Boolean(selection && !models && !navigation.groupId && (catalog.isPending || catalog.isFetching));
   const effectiveGroupId = navigation.groupId ?? catalog.data?.groups[0]?.group_id;
   const defaultPartition = useQuery({
     queryKey: [...customBenchmarkKeys.leaderboard(userId, benchmarkId ?? ""), effectiveGroupId, null, null, 0],
-    enabled: enabled && Boolean(benchmarkId && selection && effectiveGroupId && !navigation.partitionId) && !resolvingGroup,
+    enabled: enabled && Boolean(benchmarkId && selection && !models && effectiveGroupId && !navigation.partitionId) && !resolvingGroup,
     queryFn: /** Resolve the partition Analyze shows when no explicit partition is selected. */ ({ signal }) => fetchBenchmarkLeaderboard(benchmarkId!, { groupId: effectiveGroupId, partitionId: null, revision: null, offset: 0, signal }),
     retry: false,
     refetchOnWindowFocus: false,
   });
-  const resolvingDefault = resolvingGroup || Boolean(selection && !navigation.partitionId && (defaultPartition.isPending || defaultPartition.isFetching));
-  const resolutionError = (!navigation.groupId && catalog.error) || (!navigation.partitionId && defaultPartition.error);
+  const resolvingDefault = resolvingGroup || Boolean(selection && !models && !navigation.partitionId && (defaultPartition.isPending || defaultPartition.isFetching));
+  const resolutionError = !models && ((!navigation.groupId && catalog.error) || (!navigation.partitionId && defaultPartition.error));
   const effectivePartitionId = navigation.partitionId ?? defaultPartition.data?.partition_id ?? null;
   const params = new URLSearchParams(saved === null || typeof window === "undefined" ? "" : window.location.search);
-  const listed = params.getAll("compare").filter(Boolean);
+  const listed = params.getAll(field).filter(Boolean);
   // Analyze keeps its rows in the URL, so only a newly saved handoff revives used ones.
   const requested = !saved && used === rowsKey(listed) ? [] : listed;
-  const changed = params.has("compare") && JSON.stringify([...requested].sort()) !== JSON.stringify([...(selection?.candidate_ids ?? [])].sort());
-  const effectiveBaseline = params.get("baseline") ?? (params.has("compare") ? requested[0] : selection?.baseline_id);
-  const mismatch = selection && !resolvingDefault && (selection.group_id !== effectiveGroupId || selection.partition_id !== effectivePartitionId);
-  const unavailable = changed || mismatch || (selection && effectiveBaseline !== selection.baseline_id);
+  const changed = params.has(field) && JSON.stringify([...requested].sort()) !== JSON.stringify([...(selection?.candidate_ids ?? [])].sort());
+  const mismatch = !models && selection && !resolvingDefault && (selection.group_id !== effectiveGroupId || selection.partition_id !== effectivePartitionId);
+  const unavailable = changed || mismatch;
   const query = useQuery({
     queryKey: ["task-qa-analyze-context", userId, benchmarkId, saved],
     enabled: enabled && Boolean(benchmarkId && saved) && !unavailable && !resolvingDefault && !resolutionError,
@@ -110,8 +121,8 @@ export function useQaAnalyzeSelection(userId: string, benchmarkId?: string, enab
   return { ...query, selected: Boolean(saved || requested.length),
     data: unavailable || resolvingDefault || resolutionError ? undefined : query.data,
     isPending: !resolutionError && (resolvingDefault || (!unavailable && query.isPending)),
-    refetch: !navigation.groupId && catalog.error ? catalog.refetch : !navigation.partitionId && defaultPartition.error ? defaultPartition.refetch : query.refetch,
-    error: resolutionError || (unavailable ? new Error("Open Analyze to resolve the selected rows and baseline for the active leaderboard group.") : query.error) };
+    refetch: !models && !navigation.groupId && catalog.error ? catalog.refetch : !models && !navigation.partitionId && defaultPartition.error ? defaultPartition.refetch : query.refetch,
+    error: resolutionError || (unavailable ? new Error("Open Analyze to resolve the selected rows for the active leaderboard group.") : query.error) };
 }
 
 export type QaAnalyzeHandoff = ReturnType<typeof useQaAnalyzeSelection>;

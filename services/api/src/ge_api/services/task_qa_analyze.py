@@ -2,12 +2,14 @@
 
 import hashlib
 import json
+from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
 
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api.db.tables import CustomBenchmark
 from ge_api.leaderboard_budget import MAX_READ_ROWS, LeaderboardCapacityExceeded
 from ge_api.services.custom_benchmark_leaderboard import (
     BenchmarkRevisionNotFound,
@@ -16,8 +18,76 @@ from ge_api.services.custom_benchmark_leaderboard import (
 from ge_api.services.custom_benchmarks import CustomBenchmarkNotFound, load_owned
 from ge_api.services.group_owners import benchmark_owner
 from ge_api.services.leaderboard_groups import saved_groups
+from ge_api.services.leaderboard_model_groups import (
+    ModelGroupOwner,
+    model_group_context,
+    model_group_page,
+)
 from ge_api.task_qa_schemas import QaAnalyzeSelection, QaContext
 from ge_core.ports.identity import Principal
+
+
+@dataclass(frozen=True)
+class ResolvedRows:
+    """The rows one grouping shows for a selection, and the revision read."""
+
+    revision: str
+    partition_id: str | None
+    group_name: str
+    rows: dict[str, Any]
+
+
+async def _standard_rows(
+    db: AsyncSession,
+    principal: Principal,
+    benchmark: CustomBenchmark,
+    selection: QaAnalyzeSelection,
+) -> ResolvedRows:
+    """The saved Standard group's rows, by configuration."""
+    page = await read_leaderboard(
+        db,
+        benchmark,
+        principal,
+        revision=selection.revision,
+        group_id=selection.group_id,
+        partition_id=selection.partition_id,
+        limit=MAX_READ_ROWS,
+        offset=0,
+        include_usage=False,
+    )
+    stored = await benchmark_owner(benchmark).definitions(db)
+    group = next(
+        (g for g in saved_groups(stored) if g.group_id == selection.group_id), None
+    )
+    return ResolvedRows(
+        page.revision,
+        page.partition_id,
+        group.name if group else "Leaderboard group",
+        {f"row:{row.configuration_id}": row for row in [*page.items, *page.incomplete]},
+    )
+
+
+async def _model_rows(
+    db: AsyncSession,
+    principal: Principal,
+    benchmark: CustomBenchmark,
+    selection: QaAnalyzeSelection,
+) -> ResolvedRows:
+    """The saved model groups' rows, by group, as two can share a model."""
+    context = await model_group_context(
+        db, ModelGroupOwner(benchmark.benchmark_id, principal, benchmark)
+    )
+    page = await model_group_page(db, context, limit=MAX_READ_ROWS, include_usage=False)
+    return ResolvedRows(
+        page.revision,
+        None,
+        "Model groups",
+        {f"group:{row.model_group_id}": row for row in [*page.incomplete, *page.items]},
+    )
+
+
+#: One row source per grouping; the next grouping is a row here.
+ROW_SOURCES = {"standard": _standard_rows, "models": _model_rows}
 
 
 async def analyze_context(
@@ -29,16 +99,8 @@ async def analyze_context(
     """Resolve selected rows without widening their exact eligible attempt set."""
     try:
         benchmark = await load_owned(db, principal, benchmark_id)
-        page = await read_leaderboard(
-            db,
-            benchmark,
-            principal,
-            revision=selection.revision,
-            group_id=selection.group_id,
-            partition_id=selection.partition_id,
-            limit=MAX_READ_ROWS,
-            offset=0,
-            include_usage=False,
+        resolved = await ROW_SOURCES[selection.grouping](
+            db, principal, benchmark, selection
         )
     except CustomBenchmarkNotFound as exc:
         raise HTTPException(404, "Private benchmark not found") from exc
@@ -51,15 +113,13 @@ async def analyze_context(
             503, "Could not resolve Analyze evidence; retry after refreshing Analyze"
         ) from exc
     if (
-        page.revision != selection.revision
-        or page.partition_id != selection.partition_id
+        resolved.revision != selection.revision
+        or resolved.partition_id != selection.partition_id
     ):
         raise HTTPException(
             409, "Analyze group changed; refresh Analyze and select evidence again"
         )
-    rows = {
-        f"row:{row.configuration_id}": row for row in [*page.items, *page.incomplete]
-    }
+    rows = resolved.rows
     chosen = []
     jobs: dict[str, set[str]] = {}
     tasks: set[str] = set()
@@ -98,6 +158,11 @@ async def analyze_context(
                 ),
                 "run_ids": sorted({str(item.group_id) for item in evidence}),
                 "trial_ids": sorted({str(item.trial_id) for item in evidence}),
+                **(
+                    {"model_group": row.model_group_name}
+                    if hasattr(row, "model_group_name")
+                    else {}
+                ),
             }
         )
     digest = hashlib.sha256(
@@ -107,12 +172,6 @@ async def analyze_context(
         raise HTTPException(
             409, "Analyze attempts changed; refresh Analyze before using this selection"
         )
-    if selection.baseline_id not in selection.candidate_ids:
-        raise HTTPException(422, "The Analyze baseline must be selected")
-    stored = await benchmark_owner(benchmark).definitions(db)
-    group = next(
-        (g for g in saved_groups(stored) if g.group_id == selection.group_id), None
-    )
     return {
         **QaContext().model_dump(mode="json"),
         "task_ids": sorted(tasks),
@@ -121,10 +180,7 @@ async def analyze_context(
         "trial_ids": sorted(trials),
         "analysis_ids": list(map(str, selection.analysis_ids)),
         "analyze_selection": selection.model_dump(mode="json"),
-        "analyze_snapshot": {
-            "group_name": group.name if group else "Leaderboard group",
-            "rows": chosen,
-        },
+        "analyze_snapshot": {"group_name": resolved.group_name, "rows": chosen},
     }
 
 
@@ -183,7 +239,15 @@ def retain_analyze_snapshot(
     # Permission-only edits retain immutable evidence and its source revision,
     # including after the group changes or disappears.
     if previous.get("analyze_snapshot") and all(
-        context.get(field) == previous.get(field) for field in fields
+        _selection_form(context.get(field)) == _selection_form(previous.get(field))
+        for field in fields
     ):
         return {**context, "analyze_snapshot": previous["analyze_snapshot"]}
     return context
+
+
+def _selection_form(value: Any) -> Any:
+    """A selection stored before the baseline or grouping equals its current form."""
+    if isinstance(value, dict) and "candidate_ids" in value:
+        return QaAnalyzeSelection.model_validate(value).model_dump(mode="json")
+    return value

@@ -19659,11 +19659,6 @@
             "title": "Analysis Ids",
             "type": "array"
           },
-          "baseline_id": {
-            "maxLength": 200,
-            "title": "Baseline Id",
-            "type": "string"
-          },
           "candidate_ids": {
             "items": {
               "type": "string"
@@ -19679,8 +19674,24 @@
             "type": "string"
           },
           "group_id": {
-            "format": "uuid",
-            "title": "Group Id",
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Id"
+          },
+          "grouping": {
+            "default": "standard",
+            "enum": [
+              "standard",
+              "models"
+            ],
+            "title": "Grouping",
             "type": "string"
           },
           "partition_id": {
@@ -19703,10 +19714,8 @@
           }
         },
         "required": [
-          "group_id",
           "revision",
           "candidate_ids",
-          "baseline_id",
           "evidence_digest"
         ],
         "title": "QaAnalyzeSelection",
@@ -20138,6 +20147,20 @@
             "title": "Name",
             "type": "string"
           },
+          "parts": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/QaEvidencePart"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parts"
+          },
           "unavailable": {
             "title": "Unavailable",
             "type": "boolean"
@@ -20150,6 +20173,34 @@
           "choices"
         ],
         "title": "QaEvidenceGroup",
+        "type": "object"
+      },
+      "QaEvidencePart": {
+        "additionalProperties": false,
+        "description": "One saved model group within the Model groups choice.",
+        "properties": {
+          "choices": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Choices",
+            "type": "array"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "choices"
+        ],
+        "title": "QaEvidencePart",
         "type": "object"
       },
       "QaFeedback": {

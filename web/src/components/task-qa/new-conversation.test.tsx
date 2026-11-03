@@ -94,9 +94,9 @@ it("opens a new conversation from New and selects it before history refreshes", 
 /** Analyze's rows stay in the URL after a chat used them, and they are no new request. */
 it("starts a plain conversation after a handoff whose rows stay in the URL", async () => {
   const preview = await analyzePreview();
-  const saved = JSON.parse(localStorage.getItem(HANDOFF)!) as { candidate_ids: string[]; baseline_id: string };
+  const saved = JSON.parse(localStorage.getItem(HANDOFF)!) as { candidate_ids: string[] };
   const rows = saved.candidate_ids.map((id) => `compare=${encodeURIComponent(id)}`).join("&");
-  window.history.pushState({}, "", `?view=qa&${rows}&baseline=${encodeURIComponent(saved.baseline_id)}`);
+  window.history.pushState({}, "", `?view=qa&${rows}`);
   serveBenchmark(async () => preview);
   localStorage.removeItem("ge.task-qa:admin:benchmark");
   const user = userEvent.setup();

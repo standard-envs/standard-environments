@@ -13,6 +13,7 @@ import { useIdentity } from "@/lib/identity";
 import { displayModelName } from "@/lib/self-hosted";
 import { useEffect, useRef } from "react";
 import { useLeaderboardGroupSelection } from "@/lib/leaderboard-group-selection";
+import { useLeaderboardGrouping } from "@/lib/leaderboard-grouping";
 
 import { MAX_SELECTED_RUNS, MAX_SELECTED_EXECUTION_IDENTITIES, emptyFilter, executionContext, clearRunEvidence, filterExecutions, rowIdentityCount, type EvidenceChoices } from "./evidence-selection";
 
@@ -30,6 +31,7 @@ export function GroupPicker({
 }) {
   const { identity } = useIdentity();
   const navigation = useLeaderboardGroupSelection(identity.userId, benchmarkId);
+  const { grouping, chooseGrouping } = useLeaderboardGrouping(identity.userId, "custom", benchmarkId);
   const catalog = useQuery({
     queryKey: [...customBenchmarkKeys.leaderboard(identity.userId, benchmarkId), "groups-summary"],
     queryFn: /** Read the saved-group catalog shared with Leaderboard and Analyze. */ ({ signal }) => fetchLeaderboardGroupsSummary(benchmarkId, signal),
@@ -54,7 +56,10 @@ export function GroupPicker({
   const retry = catalog.error ? catalog.refetch : query.refetch;
   const filter = draft.evidence_filter ?? { ...emptyFilter, comparison_id: draft.analyze_selection?.group_id ?? "" };
   const defaultGroup = catalog.data?.groups[0]?.group_id;
-  const sharedGroup = navigation.groupId ?? defaultGroup;
+  // A benchmark with saved model groups opens on them unless the viewer chose Standard, as the Leaderboard does.
+  const hasModelGroups = Boolean(query.data?.groups.some((group) => group.id === "models" && !group.unavailable));
+  const opensOnModels = hasModelGroups && grouping !== "standard";
+  const sharedGroup = opensOnModels ? "models" : navigation.groupId ?? defaultGroup;
   const initialGroup = useRef<{ id: string | null } | undefined>(undefined);
   const observedGroup = useRef<string | null | undefined>(undefined);
   const requestedGroup = useRef<string | undefined>(undefined);
@@ -63,7 +68,8 @@ export function GroupPicker({
     if (!navigation.hydrated) return;
     initialGroup.current ??= { id: navigation.groupId };
     if (observedGroup.current === undefined) {
-      const initial = initialGroup.current.id ?? defaultGroup;
+      if (!query.data) return;
+      const initial = opensOnModels ? "models" : initialGroup.current.id ?? defaultGroup;
       if (!initial) return;
       observedGroup.current = initial;
     }
@@ -79,7 +85,7 @@ export function GroupPicker({
     if (filter.comparison_id === sharedGroup) return;
     const next = { ...emptyFilter, comparison_id: sharedGroup };
     onChange(executionContext(draft, filterExecutions(query.data, next), next, selectionRunLimit, selectionIdentityLimit));
-  }, [query, catalog.isFetching, catalog.error, sharedGroup, defaultGroup, navigation.hydrated, navigation.groupId, filter.comparison_id, draft, onChange, selectionRunLimit, selectionIdentityLimit]);
+  }, [query, opensOnModels, catalog.isFetching, catalog.error, sharedGroup, defaultGroup, navigation.hydrated, navigation.groupId, filter.comparison_id, draft, onChange, selectionRunLimit, selectionIdentityLimit]);
   /** Apply one filter change to the loaded snapshot and clear narrower choices. */
   function change(patch: Partial<QaEvidenceFilter>) {
     if (!query.data) return;
@@ -131,6 +137,7 @@ export function GroupPicker({
     rowIdentityCount(matching) >
     (data.max_selected_execution_identities ?? MAX_SELECTED_EXECUTION_IDENTITIES));
   const group = data.groups.find((group) => group.id === filter.comparison_id);
+  const parts = group?.parts ?? null;
   const base = filterExecutions(data, {
     ...filter,
     model: "",
@@ -140,16 +147,17 @@ export function GroupPicker({
     model_keys: null,
     task_ids: null,
   });
-  const modelRows = base.filter(
-    (row) => (!filter.model || row.model === filter.model) &&
-      (filter.model_keys == null || filter.model_keys.includes(row.model_key ?? row.model)) &&
-      (filter.task_ids == null || filter.task_ids.includes(row.task_id)),
-  );
-  const models = [...new Map(base.map((row) => [row.model_key ?? row.model, row])).entries()];
+  const modelRows = filterExecutions(data, { ...filter, harness: "", version: "", run_id: "" });
+  const models = [...new Map(base.map((row) => [row.model_key ?? row.model, row])).entries()].map(([key, row]) => {
+    const name = `${row.model_name ?? displayModelName(row.model) ?? row.model}${row.reasoning_effort ? ` · ${row.reasoning_effort}` : ""}`;
+    return { key, name, provider: row.model_provider, label: `Evidence model ${name}${row.model_provider ? ` · ${row.model_provider}` : ""}`, model: row.model };
+  });
+  // Model groups lists its saved groups where other groups list the models their executions ran.
+  const choices = parts ? parts.map((part) => ({ key: part.id, name: part.name, provider: null, label: `Evidence model group ${part.name}`, model: "" })) : models;
   const tasks = [...new Map(base.map((row) => [row.task_id,
     `${row.task_org ? `${row.task_org}/` : ""}${row.task_name}${row.task_version == null ? "" : ` · v${row.task_version}`}`,
   ])).entries()];
-  const selectedModels = filter.model_keys ?? models.filter(([, row]) => !filter.model || row.model === filter.model).map(([key]) => key);
+  const selectedModels = filter.model_keys ?? choices.filter((choice) => parts || !filter.model || choice.model === filter.model).map((choice) => choice.key);
   const selectedTasks = filter.task_ids ?? tasks.map(([id]) => id);
   const harnessRows = modelRows.filter(
     (row) => !filter.harness || row.harness === filter.harness,
@@ -172,9 +180,13 @@ export function GroupPicker({
           value={filter.comparison_id}
           className="min-w-0 flex-1 rounded border border-border-soft bg-surface p-2"
           onChange={(event) => {
-            observedGroup.current = event.target.value === "all" ? sharedGroup : event.target.value;
-            if (event.target.value !== "all" && event.target.value !== sharedGroup) navigation.chooseComparison(event.target.value);
-            change({ ...emptyFilter, comparison_id: event.target.value });
+            const value = event.target.value;
+            observedGroup.current = value === "all" ? sharedGroup : value;
+            // The group chosen here is the grouping the Leaderboard and Analyze then follow.
+            if (value === "models" && grouping !== "models") chooseGrouping("models");
+            else if (value !== "all" && value !== "models" && hasModelGroups && grouping !== "standard") chooseGrouping("standard");
+            if (value !== "all" && value !== "models" && value !== sharedGroup) navigation.chooseComparison(value);
+            change({ ...emptyFilter, comparison_id: value });
           }}
         >
           <option value="" disabled>
@@ -208,21 +220,20 @@ export function GroupPicker({
         <>
         <div className="grid gap-3 sm:grid-cols-2">
           <details className="min-w-0">
-            <summary className="cursor-pointer">Models ({selectedModels.length}/{models.length})</summary>
+            <summary className="cursor-pointer">Models ({selectedModels.length}/{choices.length})</summary>
             <div className="max-h-48 space-y-1 overflow-y-auto py-2">
               <div className="flex gap-3 text-xs">
                 <button onClick={() => change({ model: "", model_keys: null, run_id: "" })}>All models</button>
                 <button onClick={() => change({ model: "", model_keys: [], run_id: "" })}>Clear models</button>
               </div>
-              {models.map(([key, row]) => (
-                <label key={key} className="flex items-start gap-2 py-1 text-xs">
-                  <input type="checkbox" aria-label={`Evidence model ${row.model_name ?? displayModelName(row.model) ?? row.model}${row.reasoning_effort ? ` · ${row.reasoning_effort}` : ""}${row.model_provider ? ` · ${row.model_provider}` : ""}`}
-                    checked={selectedModels.includes(key)} onChange={() => change({ model: "",
-                      model_keys: selectedModels.includes(key) ? selectedModels.filter((value) => value !== key) : [...selectedModels, key],
+              {choices.map((choice) => (
+                <label key={choice.key} className="flex items-start gap-2 py-1 text-xs">
+                  <input type="checkbox" aria-label={choice.label}
+                    checked={selectedModels.includes(choice.key)} onChange={() => change({ model: "",
+                      model_keys: selectedModels.includes(choice.key) ? selectedModels.filter((value) => value !== choice.key) : [...selectedModels, choice.key],
                       run_id: "" })} />
-                  <span className="min-w-0 break-words">{row.model_name ?? displayModelName(row.model) ?? row.model}
-                    {row.reasoning_effort ? ` · ${row.reasoning_effort}` : ""}
-                    {row.model_provider ? <span className="block text-muted">{row.model_provider}</span> : null}
+                  <span className="min-w-0 break-words">{choice.name}
+                    {choice.provider ? <span className="block text-muted">{choice.provider}</span> : null}
                   </span>
                 </label>
               ))}

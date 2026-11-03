@@ -33,7 +33,8 @@ The comparison pins source analysis IDs and manifest digests. Access to each sou
 is checked again when staging and reading it.
 
 Private-benchmark Metrics and GE Analyze carry selected model/reasoning rows,
-individual run drilldowns and the baseline into new Task QA chats. The server
+individual run drilldowns into new Task QA chats, with no baseline (under Model groups,
+the selected saved model groups). The server
 checks canonical group membership and the exact eligible graded-attempt checksum;
 existing chats retain evidence until Update from Analyze. Unresolved off-page
 selections block handoff, and public dataset Analyze keeps its existing workflow.

@@ -28,14 +28,22 @@ from ge_api.leaderboard_budget import (
     ReadBudget,
     capacity_error,
 )
+from ge_api.leaderboard_model_schemas import LeaderboardModelGroupDefinition
 from ge_api.schemas import (
     BenchmarkLeaderboardSettings,
     LeaderboardComparisonGroup,
     LeaderboardGroupsRead,
 )
+from ge_api.services.custom_benchmark_leaderboard import BenchmarkRevisionNotFound
 from ge_api.services.custom_benchmarks import CustomBenchmarkNotFound, load_owned
 from ge_api.services.evaluation_config import PROVIDER_DEFAULT, public_reasoning_effort
 from ge_api.services.leaderboard_groups import classify_executions, read_groups
+from ge_api.services.leaderboard_model_groups import (
+    ModelGroupOwner,
+    group_comparison,
+    model_group_context,
+    setup_families,
+)
 from ge_api.services.leaderboard_settings import read_settings
 from ge_api.services.run_groups import canonical_run_group_digest
 from ge_api.services.runs import config_agent_entries
@@ -68,6 +76,7 @@ async def evidence_choices(
         records = await _load_executions(db, principal, benchmark, budget)
         choices = _execution_choices(records)
         groups = await _group_choices(db, budget, settings, legacy, choices)
+        groups += await _model_group_choice(db, principal, benchmark, choices)
         result = {
             "groups": groups,
             "executions": choices,
@@ -213,6 +222,66 @@ async def _group_choices(
             }
         )
     return groups
+
+
+async def _model_group_choice(
+    db: AsyncSession,
+    principal: Principal,
+    benchmark: CustomBenchmark,
+    choices: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """The saved model groups as one choice with a part per group; none when unsaved."""
+    context = await model_group_context(
+        db, ModelGroupOwner(benchmark.benchmark_id, principal, benchmark)
+    )
+    if not context.groups:
+        return []
+    if (
+        len(context.groups) * max(len(choices), 1)
+        > leaderboard_budget.MAX_AGGREGATION_CELLS
+    ):
+        raise capacity_error()
+    try:
+        families = setup_families(context)
+    except BenchmarkRevisionNotFound:
+        return [
+            {"id": "models", "name": "Model groups", "unavailable": True, "choices": []}
+        ]
+    task_ids = [UUID(value) for value in families.values()]
+    parts = []
+    for group in context.groups:
+        admitted = await _admitted(
+            db, choices, families, group_comparison(group, task_ids), None
+        )
+        parts.append(
+            {
+                "id": str(group.group_id),
+                "name": group.name,
+                "choices": [
+                    index
+                    for index in sorted(admitted)
+                    if _is_model(choices[index], group)
+                ],
+            }
+        )
+    return [
+        {
+            "id": "models",
+            "name": "Model groups",
+            "unavailable": False,
+            "choices": sorted({index for part in parts for index in part["choices"]}),
+            "parts": parts,
+        }
+    ]
+
+
+def _is_model(choice: dict[str, Any], group: LeaderboardModelGroupDefinition) -> bool:
+    """Whether an execution ran the exact provider, model and effort a group names."""
+    return (
+        choice["model_provider"] == group.model_provider
+        and choice["model_name"] == group.model_name
+        and choice["reasoning_effort"] == group.reasoning_effort
+    )
 
 
 async def _load_executions(

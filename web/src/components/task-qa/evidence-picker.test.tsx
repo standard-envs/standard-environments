@@ -63,7 +63,7 @@ it("drops a collection's picks when Analyze changes its tasks", async () => {
   const row = { session_id: "analyze-prompts", context_revision: 1, context } as unknown as QaSession;
   const analyzeContext = {
     group_ids: ["new-run"], task_ids: ["new-task"], job_ids: [], analysis_ids: ["new-report"], editable_paths: [],
-    analyze_selection: { group_id: "group", partition_id: null, revision: "revision", candidate_ids: ["candidate"], baseline_id: "candidate", evidence_digest: "digest", analysis_ids: ["new-report"] },
+    analyze_selection: { group_id: "group", partition_id: null, revision: "revision", candidate_ids: ["candidate"], evidence_digest: "digest", analysis_ids: ["new-report"] },
   };
   const analyze = { data: analyzeContext, isFetching: false } as unknown as QaAnalyzeHandoff;
   const onSave = vi.fn();

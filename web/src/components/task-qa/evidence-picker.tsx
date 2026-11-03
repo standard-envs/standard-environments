@@ -86,7 +86,7 @@ export function EvidencePicker({
   /** Compare selector values after database JSON objects reorder their keys. */
   function selectionKey(context?: QaContext) {
     const selected = context?.analyze_selection;
-    return selected ? JSON.stringify([selected.group_id, selected.partition_id, selected.revision, [...selected.candidate_ids].sort(), selected.baseline_id, selected.evidence_digest, [...selected.analysis_ids].sort()]) : "";
+    return selected ? JSON.stringify([selected.grouping ?? "standard", selected.group_id, selected.partition_id, selected.revision, [...selected.candidate_ids].sort(), selected.evidence_digest, [...selected.analysis_ids].sort()]) : "";
   }
   const oversized = draft.group_ids.length > MAX_SELECTED_RUNS ||
     executionIdentityCount(draft) > MAX_SELECTED_EXECUTION_IDENTITIES;

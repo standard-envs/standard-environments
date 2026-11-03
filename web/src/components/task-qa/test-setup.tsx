@@ -52,14 +52,25 @@ export function preparedRevision(objective: string) {
   discussion: { turn_ids: ["discussed"], omitted_turns: 0, omitted_bytes: 0 } };
 }
 
-/** Persist the exact rows and baseline used by benchmark-start scenarios. */
+/** Persist the exact rows used by benchmark-start scenarios. */
 export async function analyzePreview() {
-  const selection = { group_id: "comparison", partition_id: "partition", revision: "revision", candidate_ids: ["row:high", "row:medium"], baseline_id: "row:high", analysis_ids: [] };
+  const selection = { group_id: "comparison", partition_id: "partition", revision: "revision", candidate_ids: ["row:high", "row:medium"], analysis_ids: [] };
   await rememberQaAnalyzeSelection("admin", "benchmark", selection, ["trial-high", "trial-medium"]);
   const saved = JSON.parse(localStorage.getItem("ge.task-qa-analyze:admin:benchmark")!);
   return {
     ...context, group_ids: ["run"], selected_jobs: { run: ["job"] }, trial_ids: ["trial-high", "trial-medium"], analyze_selection: saved,
     analyze_snapshot: { group_name: "Shared comparison", rows: ["high", "medium"].map((effort) => ({ id: `row:${effort}`, configuration: { model_name: "gpt-6-luna", model_provider: "openai", reasoning_effort: effort, harness: "codex", harness_version: "1" }, run_ids: ["run"], trial_ids: [`trial-${effort}`] })) },
+  } satisfies qa.QaContext;
+}
+
+/** Persist a Model groups handoff as the Analyze tab writes it: no leaderboard group, one saved model group. */
+export async function modelsPreview() {
+  const selection = { grouping: "models" as const, group_id: null, partition_id: null, revision: "models-revision", candidate_ids: ["group:early"], analysis_ids: [] };
+  await rememberQaAnalyzeSelection("admin", "benchmark", selection, ["trial-early"]);
+  const saved = JSON.parse(localStorage.getItem("ge.task-qa-analyze:admin:benchmark")!);
+  return {
+    ...context, group_ids: ["run"], selected_jobs: { run: ["job"] }, trial_ids: ["trial-early"], analyze_selection: saved,
+    analyze_snapshot: { group_name: "Model groups", rows: [{ id: "group:early", model_group: "Early window", configuration: { model_name: "gpt-6-luna", model_provider: "openai", reasoning_effort: "high", harness: "codex", harness_version: "1" }, run_ids: ["run"], trial_ids: ["trial-early"] }] },
   } satisfies qa.QaContext;
 }
 

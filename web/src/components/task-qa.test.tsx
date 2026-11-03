@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
 import {
   analyzePreview,
+  modelsPreview,
   context,
   mount,
   preparedRevision,
@@ -761,7 +762,7 @@ it("distinguishes duplicate untitled and named conversations without session IDs
   expect(screen.queryByRole("option", { name: /session|named-one|named-two/ })).not.toBeInTheDocument();
 });
 
-it("seeds a fresh conversation with exact Analyze rows and baseline without sending a question", async () => {
+it("seeds a fresh conversation with exact Analyze rows without sending a question", async () => {
   const preview = await analyzePreview();
   const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
   vi.mocked(qa.qaRequest).mockImplementation(async (path, method, body, ...args) => {
@@ -778,7 +779,8 @@ it("seeds a fresh conversation with exact Analyze rows and baseline without send
   mount("benchmark");
   await user.click(screen.getByRole("button", { name: "Task QA" }));
   await screen.findByText("Shared comparison", { selector: "strong" });
-  expect(screen.getByText(/Baseline · gpt-6-luna · high/)).toBeInTheDocument();
+  expect(screen.getByText(/gpt-6-luna · high · 1 attempt/)).toBeInTheDocument();
+  expect(screen.queryByText(/Baseline/)).not.toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Start conversation" }));
   await screen.findByRole("textbox", { name: "Message Task QA" });
   const created = vi.mocked(qa.qaRequest).mock.calls.find(([path, method]) => path === "/sessions" && method === "POST")![2] as { context: qa.QaContext };
@@ -813,17 +815,17 @@ it("preserves an existing conversation until Update from Analyze explicitly appl
 });
 
 
-it.each(["group", "rows", "baseline", "partition"])("blocks new conversations when the active %s no longer matches resolved Analyze evidence", async (changed) => {
+it.each(["group", "rows", "partition"])("blocks new conversations when the active %s no longer matches resolved Analyze evidence", async (changed) => {
   await analyzePreview();
   if (changed === "group") localStorage.setItem("ge.leaderboard-group:admin:benchmark", JSON.stringify(["different-group", null]));
   else if (changed === "partition") localStorage.setItem("ge.leaderboard-group:admin:benchmark", JSON.stringify(["comparison", "different-partition"]));
-  else window.history.replaceState(null, "", changed === "rows" ? "/?compare=row:unresolved" : "/?baseline=row:medium");
+  else window.history.replaceState(null, "", "/?compare=row:unresolved");
   const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
   vi.mocked(qa.qaRequest).mockImplementation(async (path, ...args) => path.startsWith("/sessions?") ? { items: [], next_offset: null } : previous(path, ...args));
   const user = userEvent.setup();
   mount("benchmark");
   await user.click(screen.getByRole("button", { name: "Task QA" }));
-  await screen.findByText("Open Analyze to resolve the selected rows and baseline for the active leaderboard group.");
+  await screen.findByText("Open Analyze to resolve the selected rows for the active leaderboard group.");
   expect(screen.getByRole("button", { name: "Start conversation" })).toBeDisabled();
   expect(vi.mocked(qa.qaRequest).mock.calls.some(([path]) => path.endsWith("/analyze-context"))).toBe(false);
 });
@@ -832,7 +834,7 @@ it.each(["group", "rows", "baseline", "partition"])("blocks new conversations wh
 it("treats server-reordered Analyze selector keys as the same retained selection", async () => {
   const preview = await analyzePreview();
   const selected = preview.analyze_selection!;
-  const reordered: qa.QaAnalyzeSelection = { analysis_ids: selected.analysis_ids, evidence_digest: selected.evidence_digest, baseline_id: selected.baseline_id, candidate_ids: selected.candidate_ids, revision: selected.revision, partition_id: selected.partition_id, group_id: selected.group_id };
+  const reordered: qa.QaAnalyzeSelection = { analysis_ids: selected.analysis_ids, evidence_digest: selected.evidence_digest, grouping: selected.grouping, candidate_ids: selected.candidate_ids, revision: selected.revision, partition_id: selected.partition_id, group_id: selected.group_id };
   row = { ...row, turns: [], context: { ...preview, analyze_selection: reordered } };
   localStorage.setItem("ge.task-qa:admin:benchmark", "session");
   const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
@@ -847,7 +849,7 @@ it("treats server-reordered Analyze selector keys as the same retained selection
   await user.click(screen.getByRole("button", { name: "Task QA" }));
   await screen.findByText("Evidence");
   await waitFor(() => expect(queryClient.getQueryCache().findAll({ queryKey: ["task-qa-analyze-context"] })[0]?.state.status).toBe("success"));
-  expect(screen.getByText(/Baseline · gpt-6-luna · high/)).toBeInTheDocument();
+  expect(screen.getByText(/gpt-6-luna · high · 1 attempt/)).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Update from Analyze" })).not.toBeInTheDocument();
 });
 
@@ -870,26 +872,25 @@ it("rejects a stale Analyze selection after clearing the shared group to a diffe
     localStorage.removeItem("ge.leaderboard-group:admin:benchmark");
     window.dispatchEvent(new StorageEvent("storage", { key: "ge.leaderboard-group:admin:benchmark" }));
   });
-  await screen.findByText("Open Analyze to resolve the selected rows and baseline for the active leaderboard group.");
+  await screen.findByText("Open Analyze to resolve the selected rows for the active leaderboard group.");
   expect(screen.getByRole("button", { name: "Start conversation" })).toBeDisabled();
 });
 
 
-it.each(["default partition", "implicit baseline"])("blocks stale Analyze evidence after the %s changes", async (changed) => {
+it("blocks stale Analyze evidence after the default partition changes", async () => {
   await analyzePreview();
-  if (changed === "default partition") vi.mocked(fetchBenchmarkLeaderboard).mockResolvedValueOnce({ partition_id: "new-default" } as Awaited<ReturnType<typeof fetchBenchmarkLeaderboard>>);
-  else window.history.replaceState(null, "", "/?compare=row:medium&compare=row:high");
+  vi.mocked(fetchBenchmarkLeaderboard).mockResolvedValueOnce({ partition_id: "new-default" } as Awaited<ReturnType<typeof fetchBenchmarkLeaderboard>>);
   const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
   vi.mocked(qa.qaRequest).mockImplementation(async (path, ...args) => path.startsWith("/sessions?") ? { items: [], next_offset: null } : previous(path, ...args));
   mount("benchmark");
   await userEvent.setup().click(screen.getByRole("button", { name: "Task QA" }));
-  await screen.findByText("Open Analyze to resolve the selected rows and baseline for the active leaderboard group.");
+  await screen.findByText("Open Analyze to resolve the selected rows for the active leaderboard group.");
   expect(screen.getByRole("button", { name: "Start conversation" })).toBeDisabled();
   expect(vi.mocked(qa.qaRequest).mock.calls.some(([path]) => path.endsWith("/analyze-context"))).toBe(false);
 });
 
 
-it("waits for the canonical default partition before previewing an ordered implicit baseline", async () => {
+it("waits for the canonical default partition before previewing ordered rows", async () => {
   const preview = await analyzePreview();
   window.history.replaceState(null, "", "/?compare=row:high&compare=row:medium");
   let resolve!: (value: Awaited<ReturnType<typeof fetchBenchmarkLeaderboard>>) => void;
@@ -907,4 +908,30 @@ it("waits for the canonical default partition before previewing an ordered impli
   await act(async () => resolve({ partition_id: "partition" } as Awaited<ReturnType<typeof fetchBenchmarkLeaderboard>>));
   await screen.findByText("Shared comparison", { selector: "strong" });
   expect(screen.getByRole("button", { name: "Start conversation" })).toBeEnabled();
+});
+
+
+it("keeps a Model groups handoff available whatever compare and baseline say, and reads no Standard group", async () => {
+  const preview = await modelsPreview();
+  window.history.replaceState(null, "", "/?compare=row:unrelated&baseline=row:other");
+  const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
+  vi.mocked(qa.qaRequest).mockImplementation(async (path, ...args) => path.endsWith("/analyze-context") ? preview : path.startsWith("/sessions?") ? { items: [], next_offset: null } : previous(path, ...args));
+  mount("benchmark");
+  await userEvent.setup().click(screen.getByRole("button", { name: "Task QA" }));
+  await screen.findByText("Model groups", { selector: "strong" });
+  expect(screen.getByText(/Early window/)).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Start conversation" })).toBeEnabled();
+  expect(fetchBenchmarkLeaderboard).not.toHaveBeenCalled();
+});
+
+it("blocks a Model groups handoff once the Analyze lineup names other groups", async () => {
+  await modelsPreview();
+  window.history.replaceState(null, "", "/?model_lineup=group:late");
+  const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
+  vi.mocked(qa.qaRequest).mockImplementation(async (path, ...args) => path.startsWith("/sessions?") ? { items: [], next_offset: null } : previous(path, ...args));
+  mount("benchmark");
+  await userEvent.setup().click(screen.getByRole("button", { name: "Task QA" }));
+  await screen.findByText("Open Analyze to resolve the selected rows for the active leaderboard group.");
+  expect(screen.getByRole("button", { name: "Start conversation" })).toBeDisabled();
+  expect(vi.mocked(qa.qaRequest).mock.calls.some(([path]) => path.endsWith("/analyze-context"))).toBe(false);
 });

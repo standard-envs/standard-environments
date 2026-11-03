@@ -30,6 +30,8 @@ export interface EvidenceChoices {
     name: string;
     unavailable: boolean;
     choices: number[];
+    /** Model groups lists each saved group here; its ticks are part ids in `model_keys`. */
+    parts?: { id: string; name: string; choices: number[] }[] | null;
   }[];
   executions: EvidenceExecution[];
 }
@@ -49,12 +51,17 @@ export function filterExecutions(
   filter: QaEvidenceFilter,
 ) {
   const group = data.groups.find((group) => group.id === filter.comparison_id);
+  const parts = group?.parts;
+  const ticked = parts && filter.model_keys != null
+    ? new Set(parts.filter((part) => filter.model_keys!.includes(part.id)).flatMap((part) => part.choices))
+    : null;
   return (group?.choices ?? [])
+    .filter((index) => !ticked || ticked.has(index))
     .map((index) => data.executions[index])
     .filter(
       (row) =>
         (!filter.model || row.model === filter.model) &&
-        (filter.model_keys == null || filter.model_keys.includes(row.model_key ?? row.model)) &&
+        (parts || filter.model_keys == null || filter.model_keys.includes(row.model_key ?? row.model)) &&
         (filter.task_ids == null || filter.task_ids.includes(row.task_id)) &&
         (!filter.harness || row.harness === filter.harness) &&
         (!filter.version || row.version === filter.version) &&

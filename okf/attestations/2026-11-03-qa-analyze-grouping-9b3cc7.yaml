@@ -1,0 +1,88 @@
+- note: "okf/architectures/task-qa.md"
+  by: "claude/qa-analyze-grouping"
+  at: "2026-11-03T18:46:58Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Task QA handoff and evidence-picker paragraphs of task-qa.md, the Analyze selection, lineup and Task QA handoff sentences of custom-benchmarks.md, the Model groups paragraph of analyze-board.md and the Task QA handoff paragraph of ge-analyze-implementation.md against task_qa_analyze.py (ROW_SOURCES, retain_analyze_snapshot), task_qa_schemas.py (QaAnalyzeSelection, QaEvidencePart), task_qa_choices.py (_model_group_choice), benchmark-analyze.tsx, task-qa-analyze.ts and group-picker.tsx. The rest of each note was not re-read; no whole-note re-verification is attested."
+  details: "The Task QA handoff has no baseline and names its grouping; Model groups hands off saved model groups (group:<id>); Analyze's GE Analyze tab and the Task QA picker follow the viewer's grouping; the picker lists Model groups as parts."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/qa-analyze-grouping"
+  at: "2026-11-03T18:46:58Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Task QA handoff and evidence-picker paragraphs of task-qa.md, the Analyze selection, lineup and Task QA handoff sentences of custom-benchmarks.md, the Model groups paragraph of analyze-board.md and the Task QA handoff paragraph of ge-analyze-implementation.md against task_qa_analyze.py (ROW_SOURCES, retain_analyze_snapshot), task_qa_schemas.py (QaAnalyzeSelection, QaEvidencePart), task_qa_choices.py (_model_group_choice), benchmark-analyze.tsx, task-qa-analyze.ts and group-picker.tsx. The rest of each note was not re-read; no whole-note re-verification is attested."
+  details: "The Task QA handoff has no baseline and names its grouping; Model groups hands off saved model groups (group:<id>); Analyze's GE Analyze tab and the Task QA picker follow the viewer's grouping; the picker lists Model groups as parts."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/qa-analyze-grouping"
+  at: "2026-11-03T18:46:58Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Task QA handoff and evidence-picker paragraphs of task-qa.md, the Analyze selection, lineup and Task QA handoff sentences of custom-benchmarks.md, the Model groups paragraph of analyze-board.md and the Task QA handoff paragraph of ge-analyze-implementation.md against task_qa_analyze.py (ROW_SOURCES, retain_analyze_snapshot), task_qa_schemas.py (QaAnalyzeSelection, QaEvidencePart), task_qa_choices.py (_model_group_choice), benchmark-analyze.tsx, task-qa-analyze.ts and group-picker.tsx. The rest of each note was not re-read; no whole-note re-verification is attested."
+  details: "The Task QA handoff has no baseline and names its grouping; Model groups hands off saved model groups (group:<id>); Analyze's GE Analyze tab and the Task QA picker follow the viewer's grouping; the picker lists Model groups as parts."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/qa-analyze-grouping"
+  at: "2026-11-03T18:46:58Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Task QA handoff and evidence-picker paragraphs of task-qa.md, the Analyze selection, lineup and Task QA handoff sentences of custom-benchmarks.md, the Model groups paragraph of analyze-board.md and the Task QA handoff paragraph of ge-analyze-implementation.md against task_qa_analyze.py (ROW_SOURCES, retain_analyze_snapshot), task_qa_schemas.py (QaAnalyzeSelection, QaEvidencePart), task_qa_choices.py (_model_group_choice), benchmark-analyze.tsx, task-qa-analyze.ts and group-picker.tsx. The rest of each note was not re-read; no whole-note re-verification is attested."
+  details: "The Task QA handoff has no baseline and names its grouping; Model groups hands off saved model groups (group:<id>); Analyze's GE Analyze tab and the Task QA picker follow the viewer's grouping; the picker lists Model groups as parts."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/qa-analyze-grouping"
+  at: "2026-11-03T18:46:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because benchmark-analyze.tsx, openapi.json or a sibling note changed; not re-read. Searched each for analyze_selection, baseline_id, QaAnalyzeSelection, evidence-choices, analyze-context, model_lineup and Task QA handoff wording; the matches were unrelated handoffs (beast, verifier, ownership, auth) and none describes the Task QA Analyze handoff, its baseline or the evidence picker. The rest of each note was not read."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/qa-analyze-grouping"
+  at: "2026-11-03T18:46:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because benchmark-analyze.tsx, openapi.json or a sibling note changed; not re-read. Searched each for analyze_selection, baseline_id, QaAnalyzeSelection, evidence-choices, analyze-context, model_lineup and Task QA handoff wording; the matches were unrelated handoffs (beast, verifier, ownership, auth) and none describes the Task QA Analyze handoff, its baseline or the evidence picker. The rest of each note was not read."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "claude/qa-analyze-grouping"
+  at: "2026-11-03T18:46:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because benchmark-analyze.tsx, openapi.json or a sibling note changed; not re-read. Searched each for analyze_selection, baseline_id, QaAnalyzeSelection, evidence-choices, analyze-context, model_lineup and Task QA handoff wording; the matches were unrelated handoffs (beast, verifier, ownership, auth) and none describes the Task QA Analyze handoff, its baseline or the evidence picker. The rest of each note was not read."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/qa-analyze-grouping"
+  at: "2026-11-03T18:46:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because benchmark-analyze.tsx, openapi.json or a sibling note changed; not re-read. Searched each for analyze_selection, baseline_id, QaAnalyzeSelection, evidence-choices, analyze-context, model_lineup and Task QA handoff wording; the matches were unrelated handoffs (beast, verifier, ownership, auth) and none describes the Task QA Analyze handoff, its baseline or the evidence picker. The rest of each note was not read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/qa-analyze-grouping"
+  at: "2026-11-03T18:46:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because benchmark-analyze.tsx, openapi.json or a sibling note changed; not re-read. Searched each for analyze_selection, baseline_id, QaAnalyzeSelection, evidence-choices, analyze-context, model_lineup and Task QA handoff wording; the matches were unrelated handoffs (beast, verifier, ownership, auth) and none describes the Task QA Analyze handoff, its baseline or the evidence picker. The rest of each note was not read."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/qa-analyze-grouping"
+  at: "2026-11-03T18:46:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because benchmark-analyze.tsx, openapi.json or a sibling note changed; not re-read. Searched each for analyze_selection, baseline_id, QaAnalyzeSelection, evidence-choices, analyze-context, model_lineup and Task QA handoff wording; the matches were unrelated handoffs (beast, verifier, ownership, auth) and none describes the Task QA Analyze handoff, its baseline or the evidence picker. The rest of each note was not read."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/qa-analyze-grouping"
+  at: "2026-11-03T18:46:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because benchmark-analyze.tsx, openapi.json or a sibling note changed; not re-read. Searched each for analyze_selection, baseline_id, QaAnalyzeSelection, evidence-choices, analyze-context, model_lineup and Task QA handoff wording; the matches were unrelated handoffs (beast, verifier, ownership, auth) and none describes the Task QA Analyze handoff, its baseline or the evidence picker. The rest of each note was not read."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/qa-analyze-grouping"
+  at: "2026-11-03T18:46:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because benchmark-analyze.tsx, openapi.json or a sibling note changed; not re-read. Searched each for analyze_selection, baseline_id, QaAnalyzeSelection, evidence-choices, analyze-context, model_lineup and Task QA handoff wording; the matches were unrelated handoffs (beast, verifier, ownership, auth) and none describes the Task QA Analyze handoff, its baseline or the evidence picker. The rest of each note was not read."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/qa-analyze-grouping"
+  at: "2026-11-03T18:46:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because benchmark-analyze.tsx, openapi.json or a sibling note changed; not re-read. Searched each for analyze_selection, baseline_id, QaAnalyzeSelection, evidence-choices, analyze-context, model_lineup and Task QA handoff wording; the matches were unrelated handoffs (beast, verifier, ownership, auth) and none describes the Task QA Analyze handoff, its baseline or the evidence picker. The rest of each note was not read."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/qa-analyze-grouping"
+  at: "2026-11-03T18:46:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because benchmark-analyze.tsx, openapi.json or a sibling note changed; not re-read. Searched each for analyze_selection, baseline_id, QaAnalyzeSelection, evidence-choices, analyze-context, model_lineup and Task QA handoff wording; the matches were unrelated handoffs (beast, verifier, ownership, auth) and none describes the Task QA Analyze handoff, its baseline or the evidence picker. The rest of each note was not read."
