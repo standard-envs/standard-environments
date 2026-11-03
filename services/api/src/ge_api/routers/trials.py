@@ -79,11 +79,7 @@ from ge_api.services.credentials import (
     credential_health,
     unusable_reason,
 )
-from ge_api.services.human_review_results import (
-    trial_decisions,
-    trial_preference,
-    trial_preferences,
-)
+from ge_api.services.human_review_results import trial_preferences, trial_review
 from ge_api.services.jobs import (
     JobSubmissionRefused,
     judge_selectors_for_jobs,
@@ -1213,17 +1209,12 @@ async def get_trial_human_review(
     principal: CurrentUser, session: DbSession, trial_id: UUID
 ) -> TrialHumanReviewRead:
     """Every reviewer's current decision on each round that showed this trial's output,
-    readable by anyone who can open the trial (principal, 2026-11-02)."""
-    # Review (PR 1424), the principal's call: a reviewer may read peers' decisions here
-    # before voting. The plan's rules accept that weaker blindness ("anyonce can view it
-    # sounds right", 2026-11-02), so no vote-closing gate hides them.
+    readable by anyone who can open the trial."""
+    # Review note: peers' decisions are readable here before a reviewer votes. The
+    # product owner chose that weaker blindness for these reads (2026-11-02), so no
+    # vote-closing gate or reveal hides reviewer rows from a reader of the trial.
     trial = await _get_visible_trial(session, principal, trial_id)
-    return TrialHumanReviewRead(
-        trial_id=trial.trial_id,
-        job_id=trial.job_id,
-        human_preference=await trial_preference(session, trial.trial_id, trial.job_id),
-        decisions=await trial_decisions(session, trial.trial_id),
-    )
+    return await trial_review(session, trial.trial_id, trial.job_id)
 
 
 MAX_GRADING_REPORTS = 32

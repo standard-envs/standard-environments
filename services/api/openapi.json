@@ -53936,7 +53936,7 @@
     },
     "/trials/{trial_id}/human-review": {
       "get": {
-        "description": "Every reviewer's current decision on each round that showed this trial's output,\nreadable by anyone who can open the trial (principal, 2026-11-02).",
+        "description": "Every reviewer's current decision on each round that showed this trial's output,\nreadable by anyone who can open the trial.",
         "operationId": "getTrialHumanReview",
         "parameters": [
           {

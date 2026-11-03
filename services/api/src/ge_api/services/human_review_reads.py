@@ -8,7 +8,7 @@ from uuid import UUID
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import TrialReward
+from ge_api.db.tables import Trial, TrialReward
 from ge_api.db.tables.human_reviews import (
     HumanReviewCandidate,
     HumanReviewCollection,
@@ -39,6 +39,7 @@ from ge_api.services.human_review_access import (
     _waiting_state,
     sample_versions,
 )
+from ge_api.services.human_review_results import graded_runs
 from ge_api.services.run_group_membership import group_job_membership
 from ge_core.ports.identity import Principal
 
@@ -144,8 +145,11 @@ async def read_run_human_review(
     session: AsyncSession, principal: Principal, job_id: UUID
 ) -> HumanReviewRead:
     """Read the review of the task *job_id* ran, through the run group that launched it
-    or a slot it replaced; any run of a task opens the same round."""
-    membership = group_job_membership(job_ids=[job_id])
+    or a slot it replaced; any run of a task opens the same round, and a regrade opens
+    its run's (the group still authorizes the reader)."""
+    graded = await graded_runs(session, Trial.job_id, [job_id])
+    run_job = graded.get(job_id, (None, job_id))[1] or job_id
+    membership = group_job_membership(job_ids=[run_job])
     entry = (
         await session.execute(sa.select(membership.c.group_id, membership.c.task_id))
     ).first()

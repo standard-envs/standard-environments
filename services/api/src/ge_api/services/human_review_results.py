@@ -18,7 +18,11 @@ from ge_api.db.tables.human_reviews import (
     HumanReviewPresentation,
     HumanReviewSample,
 )
-from ge_api.schemas import HumanPreferenceRead, TrialHumanReviewDecisionRead
+from ge_api.schemas import (
+    HumanPreferenceRead,
+    TrialHumanReviewDecisionRead,
+    TrialHumanReviewRead,
+)
 from ge_api.services.run_group_membership import group_job_membership
 from ge_core.human_review import MachineResultRole
 
@@ -31,7 +35,7 @@ class Launch(NamedTuple):
     review_enabled: bool
 
 
-async def _graded_runs(
+async def graded_runs(
     session: AsyncSession, key: Any, keys: Collection[UUID]
 ) -> dict[UUID, tuple[UUID, UUID | None]]:
     """The run each regrade among *keys* grades, as `(trial_id, job_id)`: a regrade
@@ -159,7 +163,7 @@ async def run_preferences(
 ) -> dict[UUID, HumanPreferenceRead]:
     """One page of runs' declared role and saved preference counts, in three queries; a
     run no run group launched, and no regrade of one, has no entry."""
-    graded = await _graded_runs(session, Trial.job_id, job_ids)
+    graded = await graded_runs(session, Trial.job_id, job_ids)
     run_of = {job_id: graded.get(job_id, (None, job_id))[1] for job_id in job_ids}
     roles = await machine_result_roles(
         session, {run for run in run_of.values() if run is not None}
@@ -176,7 +180,7 @@ async def trial_preferences(
     session: AsyncSession, trials: Collection[tuple[UUID, UUID | None]]
 ) -> dict[UUID, HumanPreferenceRead]:
     """The same read for `(trial_id, job_id)` pairs, counted per trial."""
-    graded = await _graded_runs(session, Trial.trial_id, {t for t, _ in trials})
+    graded = await graded_runs(session, Trial.trial_id, {t for t, _ in trials})
     run_of = {
         trial_id: graded.get(trial_id, (trial_id, job)) for trial_id, job in trials
     }
@@ -204,15 +208,28 @@ async def trial_preference(
     return (await trial_preferences(session, [(trial_id, job_id)])).get(trial_id)
 
 
-async def trial_decisions(
+async def trial_review(
+    session: AsyncSession, trial_id: UUID, job_id: UUID | None
+) -> TrialHumanReviewRead:
+    """One trial's saved decisions and counts, and the run its review opens from; a
+    regrade reads, and opens, the run it grades. The caller has authorized the trial."""
+    graded = await graded_runs(session, Trial.trial_id, [trial_id])
+    run_trial, run_job = graded.get(trial_id, (trial_id, job_id))
+    return TrialHumanReviewRead(
+        trial_id=trial_id,
+        job_id=run_job,
+        human_preference=await trial_preference(session, run_trial, run_job),
+        decisions=await _decisions(session, run_trial),
+    )
+
+
+async def _decisions(
     session: AsyncSession, trial_id: UUID
 ) -> list[TrialHumanReviewDecisionRead]:
-    """Every reviewer's current decision on each round that shows *trial_id*'s output
-    (a regrade's run's), newest round first; the caller has already authorized it."""
-    graded = await _graded_runs(session, Trial.trial_id, [trial_id])
-    run = graded.get(trial_id, (trial_id, None))[0]
+    """Every reviewer's current decision on each round that shows *trial_id*'s output,
+    newest round first."""
     decisions = (
-        _saved_decisions(HumanReviewSample.trial_id, [run])
+        _saved_decisions(HumanReviewSample.trial_id, [trial_id])
         .add_columns(
             HumanReviewPresentation.reviewer_id,
             HumanReviewCollection.round_number,

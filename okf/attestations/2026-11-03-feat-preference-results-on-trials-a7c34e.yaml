@@ -117,3 +117,10 @@
   status: pass
   method: "Re-read Reading results against human_review_results.py (_graded_runs via trial_grades, run_preferences, trial_preferences, trial_decisions), trial-review.tsx (section mounted beside the verdict, role from trialDetailQuery), runs-hooks.ts invalidatePreferenceReads, runs-table.tsx sort title and task-sections.tsx dimension rule."
   details: "Review round 2: a regrade or another judge's grading reads the run it grades through trial_grades; pages cost three queries; the Human preference section takes its role from the detail read and survives an unreadable verdict; the task page names no dimension beside a preference; the Reward sort header says it orders by the grader; invalidations name key prefixes so the benchmark cache is not purged."
+- note: "okf/architectures/repository-human-review.md"
+  by: "claude/feat-preference-results-on-trials"
+  at: "2026-11-03T05:15:08Z"
+  kind: reread
+  status: pass
+  method: "Re-read the role paragraph of Reading results against human_review_results.py (graded_runs, trial_review) and human_review_reads.py read_run_human_review. Other sections were not re-read."
+  details: "Review round 3: a regrade's trial read returns its run's job_id, and /runs/{job_id}/human-review resolves a regrade to its run, so Review task outputs opens the review whose decisions it lists."

@@ -254,14 +254,16 @@ to choose the entry again rather than opening a dialog unasked.
 
 ## Reading results
 
-`services/human_review_results.py` reads saved decisions back onto the outputs they
+`services/api/src/ge_api/services/human_review_results.py` reads saved decisions back onto the outputs they
 judged. A decision counts when it is a presentation's current revision, and only for
 outputs of the versions its reviewer showed (`shown_task_ids`; an empty list, saved before
 versions were recorded, is every version). A skip judges nothing, so it is in neither
 count. A favorite chooses its candidate, and a tie chooses every candidate it names. The role comes from the launch's `RunGroupTask` through
 `group_job_membership`, so a run in no group has none. A regrade or another judge's
 grading joins no group, so it reads the run it grades through `trial_grades`: that run's
-role, counts and decisions, on its own trial page and in every list.
+role, counts and decisions, on its own trial page and in every list. Its Review task
+outputs, on the trial page or a runs-list menu, opens that run's review
+(`/runs/{job_id}/human-review` resolves it the same way; the group still authorizes).
 
 - `TrialRead.human_preference` (the trial list and `GET /trials/{id}`) and
   `RunRead.human_preference` (every runs list) carry the role, `review_enabled`,

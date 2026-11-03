@@ -182,7 +182,7 @@ async def test_a_launch_that_opted_out_of_review_does_not_await_one(
 async def test_anyone_who_can_open_the_trial_sees_another_reviewers_decision(
     client, session, users, monkeypatch, bundle_storage, api_app
 ):
-    """Approved 2026-11-02: a View recipient reads an Edit reviewer's favorite."""
+    """A View recipient reads an Edit reviewer's favorite."""
     _, group_id, task_id, _ = await _cohort(
         client,
         session,
@@ -296,6 +296,18 @@ async def test_a_regrade_reads_the_launch_and_decisions_of_the_run_it_grades(
     assert read.json()["human_preference"] == expected
     [decision] = read.json()["decisions"]
     assert decision["chosen"] is True
+    # Review task outputs opens the run these decisions were saved on, not the regrade.
+    assert read.json()["job_id"] == str(source.job_id)
+    review = await client.get(
+        f"/runs/{read.json()['job_id']}/human-review", headers=as_user(OWNER)
+    )
+    assert review.status_code == 200, review.text
+    # The regrade's own row in a runs list opens that same review from its menu.
+    from_row = await client.get(
+        f"/runs/{job.job_id}/human-review", headers=as_user(OWNER)
+    )
+    assert from_row.status_code == 200, from_row.text
+    assert from_row.json()["group_id"] == review.json()["group_id"]
     assert detail.json()["human_preference"] == expected
     assert [item["human_preference"] for item in listed.json()["items"]] == [expected]
     [run] = [item for item in runs.json()["items"] if item["job_id"] == str(job.job_id)]

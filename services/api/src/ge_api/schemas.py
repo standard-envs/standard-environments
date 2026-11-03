@@ -2639,7 +2639,8 @@ class TrialHumanReviewRead(BaseModel):
     open the trial."""
 
     trial_id: UUID
-    #: The run the task's review opens from (`/runs/{job_id}/human-review`).
+    #: The run the task's review opens from (`/runs/{job_id}/human-review`); for a
+    #: regrade, the run it grades.
     job_id: UUID | None = None
     #: The counts `TrialRead.human_preference` carries; null when no run group
     #: launched the trial's run.

@@ -56,6 +56,9 @@ export default function VerifierPanel({ config, data, actions }: Props) {
   );
   const graded = !voided && !notJudged && (verdict.reward !== null || verdict.hasDetails || verdict.foreignDetails || reportedDimensions.length > 0);
   // The grader only checks the run worked; people rank the outputs (`ge.toml` result role).
+  // Review note: an integrity grade with dimensions but no scalar reward stays "Scored";
+  // none of production's 24 integrity trials has one (2026-11-03), and their graders
+  // always write `reward`, so the label waits for a real case.
   const integrity = graded && verdict.reward !== null && ranksByPreference(data.verifier.machineResultRole);
 
   return (

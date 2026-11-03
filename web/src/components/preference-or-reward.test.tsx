@@ -16,7 +16,7 @@ function cell(wire: Parameters<typeof humanPreferenceFromWire>[0], trialId: stri
 
 describe("a run's reward cell", () => {
   it("reads an execution-integrity run's saved preference, linked to its decisions", () => {
-    // RunRead.human_preference of editorial-skills' favorite run after the 2026-11-02 decision.
+    // `RunRead.human_preference` as `run_preferences` writes it for a favorite run.
     cell({ machine_result_role: "execution_integrity", review_enabled: true, preferred_count: 1, decided_count: 1 });
     const link = screen.getByRole("link", { name: "Preferred 1 of 1" });
     expect(link).toHaveAttribute("href", `/trials/${TRIAL}#human-preference`);
