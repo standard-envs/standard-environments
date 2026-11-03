@@ -354,6 +354,41 @@ async def test_a_step_with_no_trajectory_records_its_cli_log(
     assert "steps/tests/agent/antigravity-conversation.db" not in files
 
 
+async def test_a_failed_runs_logs_record_at_any_depth(
+    session, users, tmp_path, api_app
+):
+    """A failed step keeps the logs, streams and stderr its CLI left, nested ones too
+    (pi's sessions, opencode's log folder); databases, data and a paired stream stay."""
+    trial, job = await _local_trial(session, tmp_path, steps={"review": CODEX_TRACE})
+    root = Path(job.output_dir) / TRIAL / "steps"
+    (root / "review" / "agent" / "antigravity-stream.jsonl").write_text('{"e":1}\n')
+    failed = root / "tests" / "agent"
+    data = failed / "opencode" / "xdg-data" / "opencode"
+    (failed / "pi" / "sessions").mkdir(parents=True)
+    (data / "log").mkdir(parents=True)
+    (data / "storage").mkdir()
+    session_log = "pi/sessions/2026-09-16T16-45-35-259Z_01a0ab1c.jsonl"
+    (failed / session_log).write_text('{"type":"session"}\n')
+    (data / "log" / "opencode.log").write_text("INFO service=server started\n")
+    (failed / "antigravity-cli.err").write_text("error: quota exhausted\n")
+    (data / "opencode.db").write_bytes(b"SQLite format 3\x00" + bytes(64))
+    (data / "storage" / "session-1").write_text("{}")
+    await session.commit()
+
+    await save_trial_records(
+        session, trial.trial_id, storage=api_app.state.services.storage
+    )
+
+    files = await _files(session, await _current(session, trial.trial_id))
+    agent = "steps/tests/agent"
+    for path in (session_log, "opencode/xdg-data/opencode/log/opencode.log"):
+        assert files[f"{agent}/{path}"].kind == "log", path
+    assert files[f"{agent}/antigravity-cli.err"].kind == "log"
+    assert f"{agent}/opencode/xdg-data/opencode/opencode.db" not in files
+    assert f"{agent}/opencode/xdg-data/opencode/storage/session-1" not in files
+    assert "steps/review/agent/antigravity-stream.jsonl" not in files
+
+
 async def test_a_shipped_tree_records_like_a_local_one(
     session, users, tmp_path, api_app
 ):

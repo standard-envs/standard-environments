@@ -61,7 +61,8 @@ saved group at a time.
 
 Since 2026-11-02 the analysis, Task QA and trace-to-skill jobs get those recorded files alone, not
 the whole run folder. An agent folder with no trajectory a copy can parse is a run that failed; its CLI's own log,
-by the harness registry's name, records as a log row and stages with the rest. What run group `7036925a`'s 254 trials stage fell from 3.35 GiB to
+by the harness registry's name, records as a log row and stages with the rest, and since 2026-11-03 so do
+its `.log`, `.err` and `.jsonl` files at any depth (antigravity's streams, pi's sessions). What run group `7036925a`'s 254 trials stage fell from 3.35 GiB to
 169.7 MiB, against the job's 8 GiB. Run-analysis 0.16.0 and trace-to-skill
 0.5.0 carry the change.
 

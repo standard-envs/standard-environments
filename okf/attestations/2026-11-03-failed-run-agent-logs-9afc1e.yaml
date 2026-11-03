@@ -1,0 +1,39 @@
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/failed-run-agent-logs"
+  at: "2026-11-03T04:49:03Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for CLI log, trial_records, record writer, failed run, .jsonl, FAILED_RUN_LOGS and agent folder: no match. The note was named only because task-qa.md changed; its body was not re-read."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "claude/failed-run-agent-logs"
+  at: "2026-11-03T04:49:03Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for CLI log, trial_records, record writer, failed run, .jsonl, FAILED_RUN_LOGS and agent folder: no match. The note was named only because task-qa.md changed; its body was not re-read."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/failed-run-agent-logs"
+  at: "2026-11-03T04:49:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for CLI log, trial_records, record writer, failed run, .jsonl, FAILED_RUN_LOGS and agent folder: no match. The note was named only because ge-analyze-implementation.md changed; its body was not re-read."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/failed-run-agent-logs"
+  at: "2026-11-03T04:49:05Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Trial records paragraph and the plugin-inputs bullet in Where run files live against services/trial_records.py (FAILED_RUN_LOGS, recorded unsure, recorded_paths walk) and plugin_inputs._stage_trial. Other sections were not re-read."
+  details: "RECORD_VERSION 3: a failed agent folder records its .log, .err and .jsonl files at any depth; the no-record fallback keeps only a CLI log beside an ATIF."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/failed-run-agent-logs"
+  at: "2026-11-03T04:49:05Z"
+  kind: reread
+  status: pass
+  method: "Re-read the plugin inputs paragraph against trial_records.recorded and plugin_inputs._stage_trial. Other sections were not re-read."
+  details: "A failed agent folder's .log, .err and .jsonl files now stage; the no-record fallback keeps only CLI logs."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/failed-run-agent-logs"
+  at: "2026-11-03T04:49:06Z"
+  kind: reread
+  status: pass
+  method: "Re-read the paragraph on recorded files against trial_records.recorded. Other sections were not re-read."
+  details: "Names the failed folder's .log, .err and .jsonl files beside its CLI log."

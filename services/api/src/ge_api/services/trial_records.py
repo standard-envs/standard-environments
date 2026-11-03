@@ -49,8 +49,8 @@ from ge_core.ports.storage import ObjectStorage
 
 logger = logging.getLogger(__name__)
 
-#: 2: an agent folder with no ATIF a copy can read records its CLI log.
-RECORD_VERSION = 2
+#: 3: an agent folder with no ATIF a copy can read also records its CLI's other logs.
+RECORD_VERSION = 3
 #: An agent folder's ATIF; a folder without one holds a run that failed.
 ATIF = "agent/trajectory.json"
 #: What a run file holds, by where it sits past its trial and step folders. The next
@@ -60,6 +60,9 @@ RECORDED_PATHS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("log", re.compile(r"[^/]+\.log|exception\.txt|image-build-[^/]+")),
     ("grading", re.compile(r"result\.json|verifier/.+")),
 )
+#: What else an agent folder with no ATIF records, at any depth: the logs, streams and
+#: stderr a failed CLI leaves (pi sessions, opencode's log folder; 2026-11-03 survey).
+FAILED_RUN_LOGS = re.compile(r"agent/.+\.(?:log|err|jsonl)")
 #: Directories a recorded file can sit in, read one at a time: a whole-folder listing
 #: stops at `MAX_RUN_FILES`, so thousands of retained outputs could hide a log.
 _WALKED = re.compile(r"|steps|agent|verifier(?:/.+)?")
@@ -101,9 +104,11 @@ def recorded(
     trial_name: str,
     agent_name: str,
     unreadable: Collection[str] = (),
+    unsure: Collection[str] = (),
 ) -> dict[str, str]:
     """The kind each of *paths* records as: what `RECORDED_PATHS` names, plus the CLI's
-    log in an agent folder with no ATIF, or only one no copy parses (*unreadable*)."""
+    logs in an agent folder with no ATIF, or only one no copy parses (*unreadable*), and
+    the CLI's own log beside an ATIF nothing has parsed yet (*unsure*)."""
     # Review (pre-push, 2026-11-02), edge: a listed trajectory.json the platform will
     # not serve counts its run as finished; only a protected slice refuses one: none is.
     listed = set(paths)
@@ -112,8 +117,12 @@ def recorded(
     kinds: dict[str, str] = {}
     for path in listed:
         kind = record_kind(path, trial_name)
-        failed = locate(path, trial_name)[1] == log
-        if kind is None and failed and path.removesuffix(log) + ATIF not in present:
+        inner = locate(path, trial_name)[1]
+        atif = path.removesuffix(inner) + ATIF
+        failed = inner == log or FAILED_RUN_LOGS.fullmatch(inner) is not None
+        if kind is None and (
+            (failed and atif not in present) or (inner == log and atif in unsure)
+        ):
             kind = "log"
         if kind is not None:
             kinds[path] = kind
@@ -146,11 +155,23 @@ def recorded_paths(
     only: anything else is binary. Blocking."""
     name = resolved.trial_dir.name
     found: list[TrialFileRead] = []
+    # An agent folder with no readable ATIF is walked whole, for its CLI's nested logs.
+    failed: list[str] = []
     pending = [""]
     while pending:
-        listing = list_run_files(resolved, pending.pop())
+        directory = pending.pop()
+        listing = list_run_files(resolved, directory)
         found += listing.files
-        pending += [path for path in listing.directories if walks(path, name)]
+        atif = directory.removesuffix("agent") + ATIF
+        if locate(directory, name)[1] == "agent" and atif not in {
+            row.path for row in listing.files if row.path not in unreadable
+        }:
+            failed.append(f"{directory}/")
+        pending += [
+            path
+            for path in listing.directories
+            if walks(path, name) or path.startswith(tuple(failed))
+        ]
     kinds = recorded((row.path for row in found), name, resolved.agent_name, unreadable)
     return [
         (row, kinds[row.path]) for row in found if row.previewable and row.path in kinds
