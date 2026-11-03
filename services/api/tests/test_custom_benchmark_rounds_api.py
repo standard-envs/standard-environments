@@ -850,10 +850,11 @@ async def test_mixed_retained_and_legacy_round_does_not_claim_full_usage(
     assert retained["missing_trajectory_inventory"] is True
 
 
-async def test_retry_round_retains_task_scoped_agent_receipts_once(
+async def test_retry_round_retains_only_the_counted_attempts_receipts(
     client, session, users
 ) -> None:
-    """Retry usage includes ancestors, excluding regrade copies and other tasks."""
+    """A round's retained usage is each task's counted attempt: not its retried
+    ancestors, regrade copies or other tasks' attempts."""
     benchmark, tasks = await _benchmark(session, count=2)
     group = await _group(session, benchmark, tasks)
     first, ancestor = await _trial(session, group, tasks[0], failed=True)
@@ -893,10 +894,32 @@ async def test_retry_round_retains_task_scoped_agent_receipts_once(
     row = (await _rounds(client, benchmark)).json()["items"][0]
     assert row["covered_tasks"] == 2
     retained = row["retained_metrics"]
-    assert retained["total_trajectories"] == 3
-    assert retained["known_prompt_tokens"] == 600
-    assert retained["estimated_trajectories"] == 3
-    assert abs(retained["estimated_cost_usd"] - 0.6) < 1e-12
+    assert retained["total_trajectories"] == 2
+    assert retained["known_prompt_tokens"] == 500
+    assert retained["estimated_trajectories"] == 2
+    assert abs(retained["estimated_cost_usd"] - 0.5) < 1e-12
+
+
+async def test_a_round_keeps_a_task_whose_earlier_attempt_left_no_trial(
+    client, session, users
+) -> None:
+    """A counted attempt is listed in the round whatever its earlier launch left."""
+    benchmark, tasks = await _benchmark(session, count=1)
+    group = await _group(session, benchmark, tasks)
+    leaf = await _replaced_slot(session, group, tasks[0], reward=1.0)
+    leaf.harbor_payload = {
+        **leaf.harbor_payload,
+        "_ge_retained_metrics": {
+            "total_trajectories": 1,
+            "observed_trajectories": 1,
+            "known_prompt_tokens": 70,
+            "prompt_tokens_covered_trajectories": 1,
+        },
+    }
+    await session.flush()
+    row = (await _rounds(client, benchmark)).json()["items"][0]
+    assert row["covered_tasks"] == 1
+    assert row["retained_metrics"]["known_prompt_tokens"] == 70
 
 
 async def test_same_task_siblings_keep_their_own_retained_usage(client, session, users):

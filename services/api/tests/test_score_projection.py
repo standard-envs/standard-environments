@@ -1134,3 +1134,52 @@ async def test_stored_usage_lists_receipts_in_a_stable_order(session, users):
     receipts = [r["receipt_trial_id"] for r in usage["usage_receipts"]]
     assert len(receipts) == 6
     assert receipts == sorted(receipts)
+
+
+async def test_the_round_migration_queues_each_family_with_an_earlier_attempt(
+    session, users
+):
+    """Only a family whose stored usage lists a receipt besides its own run's is queued
+    whole, and its projection leaves nothing queued behind it."""
+    from pathlib import Path
+    from runpy import run_path
+
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+
+    from ge_api.services.score_projection import project_queued
+
+    benchmark, tasks = await _benchmark(session, 2)
+    group = await _group(session, benchmark, tasks)
+    job, failed = await _trial(
+        session, group, tasks[0], reward=None, failed=True, tokens=(100, 80, 10), cost=1
+    )
+    failed.harbor_payload = {
+        **failed.harbor_payload,
+        "agent_execution": {
+            "started_at": failed.started_at.isoformat(),
+            "finished_at": failed.finished_at.isoformat(),
+        },
+    }
+    await _trial(session, group, tasks[0], reward=0.5, retry_of=job, member=False)
+    await _trial(session, group, tasks[1], reward=1.0)
+    await _commit(session)
+    assert await _queued(session, tasks[0]) == []
+    revision = run_path(
+        str(
+            Path(__file__).parents[1]
+            / "migrations/versions/20261103_round_excludes_retries.py"
+        )
+    )
+
+    def upgrade(connection):
+        """Apply the data migration on the test's connection."""
+        with Operations.context(MigrationContext.configure(connection)):
+            revision["upgrade"]()
+
+    await session.run_sync(lambda sync: upgrade(sync.connection()))
+    assert len(await _queued(session, tasks[0])) == 1
+    assert await _queued(session, tasks[1]) == []
+    assert await project_queued(_sessions(session)) >= 1
+    assert await _queued(session, tasks[0]) == []
+    assert await _queued(session, tasks[1]) == []

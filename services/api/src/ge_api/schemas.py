@@ -4067,9 +4067,13 @@ class LeaderboardRoundUsage(BaseModel):
 
 
 class BenchmarkLeaderboardUsage(BaseModel):
-    """Known agent usage over scored attempts, including their agent retry lineage."""
+    """Known agent usage over the scored attempts; their earlier retried attempts are
+    left out and counted in `retried_attempts`."""
 
     scored_attempts: int = Field(default=0, ge=0)
+    #: Earlier attempts of the scored runs the totals leave out; also the stamp that
+    #: marks a page stored before that (`PAGE_ROW_FIELDS`).
+    retried_attempts: int = Field(default=0, ge=0)
     rounds: int = Field(default=0, ge=0)
     per_round: LeaderboardRoundUsage | None = None
     retained_metrics: RetainedMetricsRead | None = None

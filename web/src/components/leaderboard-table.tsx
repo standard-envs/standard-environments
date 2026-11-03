@@ -79,7 +79,7 @@ export function Evidence({ row, benchmarkId, ownerKind = "custom" }: { row: Benc
       {row.usage?.per_round && <div className="my-2 whitespace-normal" title={leaderboardUsageTitle(row.usage)}>
         <p>{row.usage.rounds ? "Per round" : "So far"}: input tokens {leaderboardTokenLabel(row.usage.per_round.input_tokens)} · output tokens {leaderboardTokenLabel(row.usage.per_round.output_tokens)} · cached input {leaderboardTokenLabel(row.usage.per_round.cached_input_tokens)} (included in input)</p>
         <p>Average trial completion: {leaderboardDurationLabel(row.usage.average_completion_seconds)} · {row.usage.completion_duration_covered_attempts}/{row.usage.scored_attempts} attempts. Includes setup and grading; excludes queue time and earlier retries.</p>
-        <p>{row.usage.rounds ? `Means per complete round over ${row.usage.rounds} ${row.usage.rounds === 1 ? "round" : "rounds"}.` : "No complete round yet."} Across all {row.usage.scored_attempts} scored attempts, including underlying agent retries: {leaderboardTokenLabel(row.usage.total_tokens)} tokens · {leaderboardCostLabel(row.usage, row.usage.cost_usd)}. Total tokens = input + output.</p>
+        <p>{row.usage.rounds ? `Means per complete round over ${row.usage.rounds} ${row.usage.rounds === 1 ? "round" : "rounds"}.` : "No complete round yet."} Across all {row.usage.scored_attempts} scored attempts, earlier retried attempts not counted: {leaderboardTokenLabel(row.usage.total_tokens)} tokens · {leaderboardCostLabel(row.usage, row.usage.cost_usd)}. Total tokens = input + output.</p>
         <p>{row.usage.retained_metrics?.pricing_basis}</p>
       </div>}
       <p className="my-2 break-all">Configuration: {row.configuration_id}</p>

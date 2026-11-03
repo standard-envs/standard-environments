@@ -1,6 +1,8 @@
 """Postgres aggregates behind the Analyze board, over the trials a leaderboard group
 counts; the `BASE` queries share one set of binds, the others bind trial ids alone."""
 
+from ge_api.services.agent_receipts import EARLIER_RECEIPT_TEXT
+
 #: Counted trials' (config, task `org/name`, key, value) rows, then per-task cells:
 #: values from scored trials, `agent_failure` from agent failures too, void from none.
 BASE = """
@@ -284,13 +286,13 @@ RETRIED = (
    CROSS JOIN LATERAL jsonb_array_elements(
          COALESCE(r.usage->'usage_receipts', '[]')) e
    WHERE c.outcome_class = 'scored'
-     AND CAST(e->>'receipt_trial_id' AS uuid) <> c.root_trial_id)
+     AND {EARLIER})
 SELECT e.config, e.task, x.metric_key AS key, sum(x.value) AS spent
   FROM earlier e LEFT JOIN trial_metric_values x
     ON x.trial_id = e.receipt AND x.complete
    AND x.metric_key = ANY(CAST(:usage AS text[]))
  GROUP BY 1, 2, 3 ORDER BY 1, 2, 3
-"""
+""".replace("{EARLIER}", EARLIER_RECEIPT_TEXT)
 )
 
 #: Each descriptive table of the board document and the query that fills it.

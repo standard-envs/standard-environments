@@ -1,6 +1,7 @@
 """Leaderboard usage follows balanced scored evidence and preserves unknowns."""
 
 from datetime import timedelta
+from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
@@ -15,7 +16,18 @@ from test_custom_benchmark_rounds_api import (
 from test_leaderboard_groups import _preview, _settings
 
 from ge_api.db.tables import JobSubmission, RunGroupAttemptExecution, Trial
-from ge_api.services.leaderboard_usage import agent_seconds, aggregate_usage
+from ge_api.services.agent_receipts import (
+    EARLIER_RECEIPT_TEXT,
+    agent_receipt_lineage,
+    counted_receipt_sql,
+    split_receipts,
+)
+from ge_api.services.leaderboard_usage import (
+    agent_seconds,
+    aggregate_usage,
+    counted_usage,
+    usage_by_root,
+)
 from ge_core.harbor.attempt_outcome import AGENT_ENVIRONMENT_ERROR, ATTEMPT_FAILURE_KEY
 from ge_core.harbor.trajectory_metrics import (
     RETAINED_METRICS_KEY,
@@ -196,10 +208,11 @@ async def test_retained_metrics_project_with_trajectory_coverage(
 
 
 @pytest.mark.parametrize("retained", [False, True])
-async def test_retry_usage_sums_agent_receipts_and_regrade_preserves_original_timing(
+async def test_round_usage_counts_the_counted_attempt_not_its_retried_ones(
     client, session, users, retained
 ):
-    """Agent retries add spend once; later grading adds no usage or agent time."""
+    """An agent retry's earlier attempt adds no usage to the round (it is counted in
+    `retried_attempts`); later grading adds no usage or agent time."""
     benchmark, tasks = await _benchmark(session, 1)
     group = await _launch(session, benchmark, tasks, tasks)
     failed, first = await _trial(
@@ -254,9 +267,11 @@ async def test_retry_usage_sums_agent_receipts_and_regrade_preserves_original_ti
     assert row["evidence"][0]["trial_id"] == str(final.trial_id)
     usage = row["usage"]
     assert usage["scored_attempts"] == 1
-    assert usage["total_tokens"] == 330
-    assert usage["cached_input_tokens"] == 240
-    assert usage["cost_usd"] == 3
+    assert usage["total_tokens"] == 220
+    assert usage["cached_input_tokens"] == 160
+    assert usage["cost_usd"] == 2
+    assert usage["per_round"]["cost_usd"] == 2
+    assert usage["retried_attempts"] == 1
     assert usage["total_tokens_covered_attempts"] == 1
     assert usage["cost_complete_attempts"] == 1
     assert usage["average_agent_seconds"] == 90
@@ -298,9 +313,10 @@ async def test_a_launch_that_never_started_leaves_its_replacement_usage_complete
     assert usage["scored_attempts"] == 1
     assert usage["total_tokens"] == 220
     assert usage["cost_usd"] == 2
-    covered = 0 if launch_state in ("started", "grader unplaced") else 1
-    assert usage["total_tokens_covered_attempts"] == covered
-    assert usage["cost_complete_attempts"] == covered
+    # The counted attempt is whole whatever an earlier launch did or did not spend.
+    assert usage["total_tokens_covered_attempts"] == 1
+    assert usage["cost_complete_attempts"] == 1
+    assert usage["retried_attempts"] == 0
 
 
 def _failed_execution_payload(agent_execution):
@@ -343,8 +359,8 @@ def _failed_execution_payload(agent_execution):
 async def test_a_predecessor_whose_agent_never_started_leaves_usage_complete(
     client, session, users, agent_started
 ):
-    """A failed execution whose trial records no agent start spent no tokens, so its
-    replacement's usage stays complete; one whose agent started stays unknown."""
+    """A replacement's usage is its own whatever its predecessor spent; a predecessor
+    whose agent started is one `retried_attempts`; one that never ran, none."""
     benchmark, tasks = await _benchmark(session, 1)
     group = await _launch(session, benchmark, tasks, tasks)
     await _replaced_slot(
@@ -368,38 +384,54 @@ async def test_a_predecessor_whose_agent_never_started_leaves_usage_complete(
     usage = (await _read(client, benchmark)).json()["items"][0]["usage"]
     assert usage["scored_attempts"] == 1
     assert usage["total_tokens"] == 220 and usage["cost_usd"] == 2
-    covered = 0 if agent_started else 1
-    assert usage["total_tokens_covered_attempts"] == covered
-    assert usage["cost_complete_attempts"] == covered
+    assert usage["total_tokens_covered_attempts"] == 1
+    assert usage["cost_complete_attempts"] == 1
+    assert usage["retried_attempts"] == int(agent_started)
 
 
-def test_shared_predecessor_receipts_are_counted_once_across_scored_roots():
-    """Sibling replacements cannot charge their shared predecessor twice."""
-    shared = {
-        "receipt_trial_id": "shared",
-        "source_input_tokens": 100,
-        "source_output_tokens": 10,
-        "source_cost_usd": 1,
+def _stored(root, *receipts):
+    """A root's usage as `usage_by_root` stores it (string receipt ids), reduced to its
+    counted attempt as `populate_usage` does."""
+    stored = {"usage_receipts": list(receipts)}
+    return counted_usage(stored, UUID(root))
+
+
+def _receipt(identity, tokens, cost):
+    """One stored receipt entry, in the shape `usage_by_root` writes."""
+    return {
+        "receipt_trial_id": identity,
+        "source_input_tokens": tokens,
+        "source_output_tokens": tokens // 10,
+        "source_cost_usd": cost,
     }
-    first = {
-        "receipt_trial_id": "first",
-        "source_input_tokens": 200,
-        "source_output_tokens": 20,
-        "source_cost_usd": 2,
-    }
-    second = {
-        "receipt_trial_id": "second",
-        "source_input_tokens": 300,
-        "source_output_tokens": 30,
-        "source_cost_usd": 3,
-    }
+
+
+def test_roots_sharing_an_earlier_attempt_each_count_only_their_own():
+    """Two scored roots retried from one shared predecessor add nothing for it."""
+    one, two, shared = (str(uuid4()) for _ in range(3))
     usage = aggregate_usage(
-        [{"usage_receipts": [shared, first]}, {"usage_receipts": [shared, second]}]
+        [
+            _stored(one, _receipt(shared, 100, 1), _receipt(one, 200, 2)),
+            _stored(two, _receipt(shared, 100, 1), _receipt(two, 300, 3)),
+        ]
     )
     assert usage.scored_attempts == 2
-    assert usage.total_tokens == 660
-    assert usage.cost_usd == 6
+    assert usage.total_tokens == 550
+    assert usage.cost_usd == 5
     assert usage.cost_complete_attempts == 2
+    assert usage.retried_attempts == 1
+
+
+def test_an_unknown_earlier_attempt_does_not_make_the_counted_one_partial():
+    """A predecessor with no recorded usage leaves the counted attempt whole."""
+    one, shared = str(uuid4()), str(uuid4())
+    usage = aggregate_usage(
+        [_stored(one, {"receipt_trial_id": shared}, _receipt(one, 100, 1))]
+    )
+    assert usage.total_tokens == 110
+    assert usage.cost_usd == 1
+    assert usage.total_tokens_covered_attempts == 1
+    assert usage.cost_complete_attempts == 1
 
 
 def test_total_tokens_preserve_known_input_or_output_without_the_other_category():
@@ -415,32 +447,6 @@ def test_total_tokens_preserve_known_input_or_output_without_the_other_category(
     assert usage.output_tokens == 50
     assert usage.total_tokens == 350
     assert usage.total_tokens_covered_attempts == 1
-
-
-def test_unknown_shared_predecessor_keeps_every_dependent_attempt_partial():
-    """Unknown shared receipts keep every dependent attempt partial."""
-    shared = {"receipt_trial_id": "shared"}
-    first = {
-        "receipt_trial_id": "first",
-        "source_input_tokens": 100,
-        "source_output_tokens": 10,
-        "source_cost_usd": 1,
-    }
-    second = {
-        "receipt_trial_id": "second",
-        "source_input_tokens": 200,
-        "source_output_tokens": 20,
-        "source_cost_usd": 2,
-    }
-    usage = aggregate_usage(
-        [{"usage_receipts": [shared, first]}, {"usage_receipts": [shared, second]}]
-    )
-    assert usage.total_tokens == 330
-    assert usage.cost_usd == 3
-    assert usage.total_tokens_covered_attempts == 0
-    assert usage.input_covered_attempts == 0
-    assert usage.output_covered_attempts == 0
-    assert usage.cost_complete_attempts == 0
 
 
 def test_per_round_usage_divides_balanced_sample_totals_by_rounds():
@@ -475,3 +481,56 @@ def test_per_round_usage_divides_balanced_sample_totals_by_rounds():
     assert usage.per_round.completion_seconds == 90
     assert aggregate_usage([{}], rounds=1).per_round.cost_usd is None
     assert aggregate_usage([]).per_round is None
+
+
+async def test_the_three_forms_of_the_counted_attempt_split_one_lineage_alike(
+    client, session, users
+):
+    """`split_receipts`, `counted_receipt_sql` and `EARLIER_RECEIPT_TEXT` agree on which
+    receipts of a real lineage (stored by `usage_by_root`) are the counted one."""
+    benchmark, tasks = await _benchmark(session, 1)
+    group = await _launch(session, benchmark, tasks, tasks)
+    failed, first = await _trial(
+        session, group, tasks[0], reward=None, failed=True, tokens=(100, 80, 10), cost=1
+    )
+    _, root = await _trial(
+        session,
+        group,
+        tasks[0],
+        reward=0.5,
+        tokens=(200, 160, 20),
+        cost=2,
+        retry_of=failed,
+        member=False,
+    )
+    await session.flush()
+    stored = (await usage_by_root(session, [root.trial_id]))[root.trial_id]
+    counted, earlier = split_receipts(stored["usage_receipts"], str(root.trial_id))
+    assert [r["receipt_trial_id"] for r in counted] == [str(root.trial_id)]
+    assert earlier == {str(first.trial_id)}
+
+    roots = sa.select(
+        sa.literal(root.trial_id).label("root_trial_id"),
+        sa.literal(root.job_id).label("root_job_id"),
+    ).cte("parity_roots")
+    receipts, _ = agent_receipt_lineage(roots)
+    in_sql = set(
+        await session.scalars(
+            sa.select(receipts.c.receipt_trial_id).where(counted_receipt_sql(receipts))
+        )
+    )
+    assert in_sql == {root.trial_id}
+    in_text = set(
+        await session.scalars(
+            sa.text(
+                "SELECT CAST(e->>'receipt_trial_id' AS uuid) FROM (SELECT "
+                "CAST(:root AS uuid) AS root_trial_id) c, "
+                "jsonb_array_elements(CAST(:usage AS jsonb)) e WHERE "
+                + EARLIER_RECEIPT_TEXT
+            ).bindparams(
+                root=str(root.trial_id),
+                usage=__import__("json").dumps(stored["usage_receipts"]),
+            )
+        )
+    )
+    assert in_text == {first.trial_id}

@@ -983,3 +983,101 @@ async def test_a_board_whose_rounds_summed_retries_is_rebuilt(
     assert all("retried" in r for r in (await board()).content["usage"]["rounds"])
     await backfill_board_sections(sessions)
     assert not await marked()
+
+
+async def _retried_task(session, benchmark, tasks, *, replacement_reward):
+    """One task whose first attempt failed after spending (cost 5, 1000/100 tokens) and
+    whose retry (cost 2, 200/20 tokens) is the counted attempt."""
+    run = await _launch(session, benchmark, tasks, tasks)
+    failed, _ = await _trial(
+        session, run, tasks[0], reward=None, failed=True, tokens=(1000, 0, 100), cost=5
+    )
+    await _trial(
+        session,
+        run,
+        tasks[0],
+        reward=replacement_reward,
+        tokens=(200, 0, 20),
+        cost=2,
+        retry_of=failed,
+        member=False,
+    )
+
+
+@pytest.mark.parametrize("mode", ["revision", "group", "model"])
+async def test_a_complete_round_leaves_out_a_tasks_retried_attempts(
+    client, session, users, mode
+):
+    """A task's earlier retried attempt is in `retried_attempts`, not in the round."""
+    benchmark, tasks = await _benchmark(session, 1)
+    await _retried_task(session, benchmark, tasks, replacement_reward=1.0)
+    row = (await _page(client, benchmark, mode))["items"][0]
+    usage = row["usage"]
+    assert row["completed_rounds"] == 1
+    assert usage["retried_attempts"] == 1
+    assert usage["per_round"]["cost_usd"] == pytest.approx(2)
+    assert usage["per_round"]["total_tokens"] == pytest.approx(220)
+
+
+@pytest.mark.parametrize("mode", ["revision", "group", "model"])
+async def test_a_row_with_no_complete_round_leaves_out_retried_attempts(
+    client, session, users, mode
+):
+    """The covered-tasks mean of a row short of a round counts each counted attempt."""
+    benchmark, tasks = await _benchmark(session, 2)
+    await _retried_task(session, benchmark, tasks, replacement_reward=1.0)
+    row = (await _page(client, benchmark, mode))["incomplete"][0]
+    usage = row["usage"]
+    assert row["completed_rounds"] == 0
+    assert usage["retried_attempts"] == 1
+    assert usage["per_round"]["cost_usd"] == pytest.approx(2)
+    assert usage["per_round"]["total_tokens"] == pytest.approx(220)
+
+
+@pytest.mark.parametrize("kind", ["standard", "model"])
+async def test_a_page_stored_before_retries_were_left_out_is_rebuilt(
+    client, session, users, kind
+):
+    """The score worker's start marks a stored page whose rows lack `retried_attempts`
+    (built when a round summed retried attempts), once; its rebuild stores the field."""
+    from ge_api.services.analyze_stats import mark_pages_missing_row_fields
+
+    benchmark, tasks = await _benchmark(session, 1)
+    await _retried_task(session, benchmark, tasks, replacement_reward=1.0)
+    sessions = worker_sessions(session)
+    stored = await _stored(client, session, benchmark, kind)
+    setup = None if kind == "standard" else await _setup_row(session, benchmark)
+
+    async def marked():
+        """Whether the pass marked the page's board, and dirtied a model setup."""
+        marks = await marks_of(session, [stored.board_id])
+        board = stored.board_id in marks and marks[stored.board_id][1] == "data"
+        if setup is None:
+            return board
+        await session.refresh(setup)
+        return board and setup.dirty
+
+    def rows(page):
+        """Every row the page stores; a model page lists a group in both sections."""
+        return page["items"] + page["incomplete"]
+
+    assert all(r["usage"]["retried_attempts"] == 1 for r in rows(stored.page))
+    await mark_pages_missing_row_fields(sessions)
+    assert not await marked()
+    old = deepcopy(stored.page)
+    for row in rows(old):
+        del row["usage"]["retried_attempts"]
+    stored.page = old
+    await session.flush()
+    await mark_pages_missing_row_fields(sessions)
+    assert await marked()
+    if setup is None:
+        await rebuild_all_marked(sessions)
+        await session.refresh(stored)
+        page = stored.page
+    else:
+        await build_setup(session, setup)
+        page = await setup_page(session, setup)
+    assert all(r["usage"]["retried_attempts"] == 1 for r in rows(page))
+    await mark_pages_missing_row_fields(sessions)
+    assert not await marked()

@@ -1,0 +1,63 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix-round-excludes-retries"
+  at: "2026-11-03T06:09:44Z"
+  kind: reread
+  status: pass
+  method: "Re-read the usage-section paragraph (leaderboard charges retries) and the Per round paragraph against leaderboard_usage.aggregate_usage/counted_usage, agent_receipts.split_receipts and analyze_queries.RETRIED; leaderboard and focused usage tests pass. The rest of the note was not re-read."
+  details: "A leaderboard round leaves earlier retried attempts out, as Analyze's Per round already does."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/fix-round-excludes-retries"
+  at: "2026-11-03T06:09:45Z"
+  kind: reread
+  status: pass
+  method: "Re-read the usage accounting, retained-usage lineage and roundless-page paragraphs against leaderboard_usage.populate_usage, dataset_leaderboard.lineage_metrics, analyze_stats.PAGE_ROW_FIELDS and migration 20261103_round_excludes_retries; focused leaderboard, rounds and projection tests pass. Other sections were not re-read."
+  details: "Usage is each run's counted attempt; stored pages and retained_* columns are recomputed once at worker start."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/fix-round-excludes-retries"
+  at: "2026-11-03T06:09:46Z"
+  kind: reread
+  status: pass
+  method: "Re-read the trial_outcomes retained-usage and usage sentences against dataset_leaderboard.lineage_metrics and leaderboard_usage.counted_usage; the rest of the note was not re-read."
+  details: "Outcome retained columns hold the counted attempt's usage."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/fix-round-excludes-retries"
+  at: "2026-11-03T06:09:46Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each for per_round, usage_receipts, lineage_metrics, retained_ usage columns and aggregate_usage; none restates leaderboard usage or the counted-attempt rule (run-submission mentions only retained_output_ref). Not read in full."
+  details: "No change: named only because analyze-board, openapi.json or dataset_leaderboard changed."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/fix-round-excludes-retries"
+  at: "2026-11-03T06:09:46Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each for per_round, usage_receipts, lineage_metrics, retained_ usage columns and aggregate_usage; none restates leaderboard usage or the counted-attempt rule (run-submission mentions only retained_output_ref). Not read in full."
+  details: "No change: named only because analyze-board, openapi.json or dataset_leaderboard changed."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/fix-round-excludes-retries"
+  at: "2026-11-03T06:09:46Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each for per_round, usage_receipts, lineage_metrics, retained_ usage columns and aggregate_usage; none restates leaderboard usage or the counted-attempt rule (run-submission mentions only retained_output_ref). Not read in full."
+  details: "No change: named only because analyze-board, openapi.json or dataset_leaderboard changed."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/fix-round-excludes-retries"
+  at: "2026-11-03T06:09:46Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each for per_round, usage_receipts, lineage_metrics, retained_ usage columns and aggregate_usage; none restates leaderboard usage or the counted-attempt rule (run-submission mentions only retained_output_ref). Not read in full."
+  details: "No change: named only because analyze-board, openapi.json or dataset_leaderboard changed."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/fix-round-excludes-retries"
+  at: "2026-11-03T06:09:46Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each for per_round, usage_receipts, lineage_metrics, retained_ usage columns and aggregate_usage; none restates leaderboard usage or the counted-attempt rule (run-submission mentions only retained_output_ref). Not read in full."
+  details: "No change: named only because analyze-board, openapi.json or dataset_leaderboard changed."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/fix-round-excludes-retries"
+  at: "2026-11-03T06:09:46Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each for per_round, usage_receipts, lineage_metrics, retained_ usage columns and aggregate_usage; none restates leaderboard usage or the counted-attempt rule (run-submission mentions only retained_output_ref). Not read in full."
+  details: "No change: named only because analyze-board, openapi.json or dataset_leaderboard changed."

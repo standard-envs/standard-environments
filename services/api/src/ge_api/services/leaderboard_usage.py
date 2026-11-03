@@ -1,9 +1,9 @@
 """Usage and duration summaries over exactly the attempts selected for scoring."""
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping, Sequence
 from datetime import datetime
 from math import fsum
-from typing import Any
+from typing import Any, TypedDict, cast
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -18,12 +18,45 @@ from ge_api.schemas import (
     LeaderboardRoundUsage,
     RetainedMetricsRead,
 )
-from ge_api.services.agent_receipts import agent_receipt_lineage
+from ge_api.services.agent_receipts import agent_receipt_lineage, split_receipts
 from ge_api.services.retained_metrics import (
     combine_trial_summaries,
     retained_metrics_read,
 )
 from ge_core.harbor.trajectory_metrics import metric_number, metric_sum
+
+
+class UsageRow(TypedDict, total=False):
+    """One scored run's usage as `aggregate_usage` sums it: the root's own `source_*`
+    measurements, the counted attempt's receipts and the earlier attempts' ids. Stored
+    `usage_receipts` is not a key here; `counted_usage` is the only way in."""
+
+    counted_receipts: list[dict[str, Any]]
+    earlier_receipt_ids: list[str]
+    source_input_tokens: Any
+    source_output_tokens: Any
+    source_cached_input_tokens: Any
+    source_cost_usd: Any
+    source_started_at: Any
+    source_finished_at: Any
+    source_agent_execution: Any
+    source_step_count: Any
+    source_step_executions: Any
+    receipt_trial_id: Any
+    retained_metrics: Any
+
+
+def counted_usage(stored: dict[str, Any] | None, root_trial_id: UUID) -> UsageRow:
+    """A run's stored usage reduced to its counted attempt (`split_receipts`), with the
+    earlier attempts it leaves out named; no stored usage is an empty row."""
+    if stored is None:
+        return {}
+    row: dict[str, Any] = {k: v for k, v in stored.items() if k != "usage_receipts"}
+    if "usage_receipts" in stored:
+        counted, earlier = split_receipts(stored["usage_receipts"], str(root_trial_id))
+        row["counted_receipts"] = counted
+        row["earlier_receipt_ids"] = sorted(earlier)
+    return row  # type: ignore[return-value]
 
 
 def root_metric_columns(root: Any) -> list[Any]:
@@ -65,7 +98,7 @@ def elapsed(start: Any, end: Any) -> float | None:
         return None
 
 
-def agent_seconds(row: dict[str, Any]) -> float | None:
+def agent_seconds(row: Mapping[str, Any]) -> float | None:
     """Prefer the parent agent window, otherwise require every multistep window."""
     execution = row.get("source_agent_execution")
     if isinstance(execution, dict):
@@ -90,7 +123,7 @@ def agent_seconds(row: dict[str, Any]) -> float | None:
     )
 
 
-def _complete(summary: dict[str, Any], category: str) -> bool:
+def _complete(summary: Mapping[str, Any], category: str) -> bool:
     """Keep partial trajectory inventory from claiming complete attempt coverage."""
     total = summary.get("total_trajectories") or 0
     return bool(
@@ -101,7 +134,7 @@ def _complete(summary: dict[str, Any], category: str) -> bool:
 
 
 def _source_tokens(
-    source: dict[str, Any], kind: str, category: str
+    source: Mapping[str, Any], kind: str, category: str
 ) -> tuple[int | float | None, bool]:
     """Prefer retained subtotals without promoting incomplete trajectory coverage."""
     retained = source.get("retained_metrics")
@@ -121,7 +154,7 @@ def _source_tokens(
     )
 
 
-def _source_cost(source: dict[str, Any]) -> tuple[int | float | None, bool, bool]:
+def _source_cost(source: Mapping[str, Any]) -> tuple[int | float | None, bool, bool]:
     """Keep recorded and estimated receipt costs distinct with their own coverage."""
     retained = source.get("retained_metrics")
     summary = (
@@ -148,9 +181,10 @@ def _source_cost(source: dict[str, Any]) -> tuple[int | float | None, bool, bool
 
 
 def aggregate_usage(
-    rows: list[dict[str, Any]], rounds: int = 0
+    rows: Sequence[UsageRow], rounds: int = 0
 ) -> BenchmarkLeaderboardUsage:
-    """Sum distinct agent receipts and completion durations for scored roots."""
+    """Sum each scored run's counted attempt and completion duration; its earlier
+    retried attempts are counted in `retried_attempts` and add nothing."""
     result = BenchmarkLeaderboardUsage(scored_attempts=len(rows), rounds=rounds)
     summaries = []
     tokens: dict[str, list[int | float]] = {
@@ -161,8 +195,13 @@ def aggregate_usage(
     agent_durations = []
     completion_durations = []
     seen: set[UUID] = set()
+    earlier: set[str] = set()
     for row in rows:
-        sources = row.get("usage_receipts", [row])
+        earlier.update(row.get("earlier_receipt_ids", ()))
+        counted = row.get("counted_receipts")
+        sources: Sequence[Mapping[str, Any]] = (
+            cast(Sequence[Mapping[str, Any]], [row]) if counted is None else counted
+        )
         complete = {kind: bool(sources) for kind in tokens}
         total_complete = bool(sources)
         cost_complete = bool(sources)
@@ -227,6 +266,7 @@ def aggregate_usage(
     result.total_tokens = int(total_tokens) if total_tokens is not None else None
     if total_tokens is None:
         result.total_tokens_covered_attempts = 0
+    result.retried_attempts = len(earlier)
     result.cost_usd = metric_sum(costs)
     if result.cost_usd is None:
         result.cost_covered_attempts = result.cost_complete_attempts = 0
@@ -275,7 +315,7 @@ ROUND_FIELDS = (
 
 
 def covered_usage(
-    by_task: dict[str, list[dict[str, Any]]],
+    by_task: dict[str, list[UsageRow]],
 ) -> BenchmarkLeaderboardUsage:
     """Usage of a row with no complete round: totals over every scored attempt, and as
     `per_round` the sum of each covered task's mean."""
@@ -388,20 +428,21 @@ async def populate_usage(
         )
     }
     for row in rows:
-        selected: list[dict[str, Any]] = []
-        by_task: dict[str, list[dict[str, Any]]] = {}
+        selected: list[UsageRow] = []
+        by_task: dict[str, list[UsageRow]] = {}
         for evidence in row.evidence:
-            data = stored.get(roots[evidence.trial_id])
+            root_id = roots[evidence.trial_id]
+            data = stored.get(root_id)
             if data is not None:
-                data = dict(data)
                 evidence.completion_seconds = elapsed(
                     data["source_started_at"], data["source_finished_at"]
                 )
+            counted = counted_usage(data, root_id)
             if evidence.included:
-                selected.append(data or {})
+                selected.append(counted)
             # By the selected task `covered_tasks` counts: versions of one combine.
             key = evidence.task_key or str(evidence.task_id)
-            by_task.setdefault(key, []).append(data or {})
+            by_task.setdefault(key, []).append(counted)
         # With no complete round, the covered tasks' means stand in for one.
         row.usage = (
             aggregate_usage(selected, row.completed_rounds)

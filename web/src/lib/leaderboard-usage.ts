@@ -77,7 +77,7 @@ export function leaderboardCoveredUsageLine(row: { completed_rounds: number; cov
 export function leaderboardUsageTitle(usage?: LeaderboardUsage | null): string {
   if (!usage) return "Usage not recorded";
   return [
-    usage.rounds ? `Tokens, completion time and cost are means per complete round over ${usage.rounds} ${usage.rounds === 1 ? "round" : "rounds"} (${usage.scored_attempts} scored attempts, including underlying agent retries).` : "",
+    usage.rounds ? `Tokens, completion time and cost are means per complete round over ${usage.rounds} ${usage.rounds === 1 ? "round" : "rounds"} (${usage.scored_attempts} scored attempts; earlier retried attempts are not counted).` : "",
     `Input: ${usage.input_covered_attempts}/${usage.scored_attempts} complete attempts; output: ${usage.output_covered_attempts}/${usage.scored_attempts}; cached input: ${usage.cached_input_covered_attempts}/${usage.scored_attempts}.`,
     "Total tokens = input + output. Cached input is included in input.",
     `Cost: ${usage.cost_covered_attempts}/${usage.scored_attempts} attempts with known cost; ${usage.cost_complete_attempts}/${usage.scored_attempts} complete.`,
