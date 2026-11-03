@@ -1181,3 +1181,49 @@ async def test_a_family_whose_retained_usage_sums_an_earlier_attempt_is_queued_o
     assert (await _outcome(session, counted)).retained_known_prompt_tokens == 40
     assert await _queued(session, tasks[0]) == []
     assert await queue_lineage_retained(sessions) == 0
+
+
+async def test_a_lineage_whose_stored_retained_differs_only_in_coverage_is_queued(
+    session, users
+):
+    """Stored retained usage that matches the counted receipt's tokens but not its
+    inventory flag, as an earlier attempt's lineage left it, still queues the family."""
+    from ge_api.services.score_projection import project_queued, queue_lineage_retained
+
+    benchmark, tasks = await _benchmark(session, 1)
+    group = await _group(session, benchmark, tasks)
+    job, failed = await _trial(
+        session, group, tasks[0], reward=None, failed=True, tokens=(100, 80, 10), cost=1
+    )
+    failed.harbor_payload = {
+        **failed.harbor_payload,
+        "agent_execution": {
+            "started_at": failed.started_at.isoformat(),
+            "finished_at": failed.finished_at.isoformat(),
+        },
+    }
+    _, counted = await _trial(
+        session, group, tasks[0], reward=0.5, retry_of=job, member=False
+    )
+    counted.harbor_payload = {
+        **counted.harbor_payload,
+        RETAINED_METRICS_KEY: {"total_trajectories": 1, "known_prompt_tokens": 40},
+    }
+    await _commit(session)
+    sessions = _sessions(session)
+    stored = await _outcome(session, counted)
+    assert await queue_lineage_retained(sessions) == 0
+    # The earlier attempt had no inventory, so the lineage summary was marked partial.
+    await session.execute(
+        sa.update(TrialOutcome)
+        .where(TrialOutcome.trial_id == counted.trial_id)
+        .values(
+            retained_missing_trajectory_inventory=(
+                not stored.retained_missing_trajectory_inventory
+            )
+        )
+    )
+    await _commit(session)
+    assert await queue_lineage_retained(sessions) == 1
+    await project_queued(sessions)
+    assert await queue_lineage_retained(sessions) == 0

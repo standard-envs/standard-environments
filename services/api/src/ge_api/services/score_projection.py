@@ -42,6 +42,7 @@ from ge_api.services.metric_registry import (
 from ge_api.services.retained_metrics import (
     RETAINED_METRIC_FIELDS,
     RETAINED_METRIC_LABELS,
+    retained_metric_columns,
 )
 from ge_api.services.reward_policy import PREFERRED_REWARD_DIMENSION
 from ge_api.services.reward_rules import display_reward, reward_rows
@@ -849,43 +850,83 @@ async def queue_unstarted_receipts(sessions: async_sessionmaker[AsyncSession]) -
     return await _queue_families(sessions, stale)
 
 
-#: Retained columns a run's counted receipt sets; the old projector summed its lineage.
-# Review (PR 1429, compare cost too) does not hold: all 50 runs with an earlier attempt
-# on production differ here already (2026-11-03), and projection normalizes cost (1,897
-# single-attempt runs differ from their receipt), so cost would re-queue at every start.
-_RETAINED_COUNTED = (
-    "total_trajectories",
-    "known_prompt_tokens",
-    "known_completion_tokens",
-    "known_cached_tokens",
-)
-_STORED = ", ".join(f"o.retained_{name}" for name in _RETAINED_COUNTED)
-# Review (PR 1429, a malformed count aborts this scan) does not hold: stored receipts
-# hold validated counts (a payload count "1.5" stores the set as null), and the cast ran
-# over all production outcomes without error (2026-11-03).
-_RETAINED_STALE = sa.text(
-    f"""
-SELECT DISTINCT o.task_org, o.task_name
-  FROM trial_outcomes o JOIN trial_outcomes r ON r.trial_id = o.root_trial_id
-  LEFT JOIN LATERAL (SELECT e->'retained_metrics' AS m
-      FROM jsonb_array_elements(r.usage->'usage_receipts') e
-     WHERE e->>'receipt_trial_id' = CAST(r.trial_id AS text) LIMIT 1) c ON true
- WHERE jsonb_typeof(r.usage->'usage_receipts') = 'array'
-   AND EXISTS (SELECT 1 FROM jsonb_array_elements(r.usage->'usage_receipts') e
-                WHERE e->>'receipt_trial_id' <> CAST(r.trial_id AS text))
-   AND num_nonnulls({_STORED}) > 0
-   AND ({_STORED}) IS DISTINCT FROM ({
-        ", ".join(f"CAST(c.m->>'{name}' AS bigint)" for name in _RETAINED_COUNTED)
-    })"""
-)
+def counted_retained() -> Any:
+    """Each outcome's retained columns as the projector stores them from its run's
+    counted receipt alone (`retained_metric_columns`), read from the stored usage."""
+    root = sa.orm.aliased(TrialOutcome, name="retained_root")
+    receipt = (
+        sa.func.jsonb_array_elements(root.usage["usage_receipts"])
+        .table_valued(sa.column("value", JSONB))
+        .lateral("retained_receipt")
+    )
+    counted = (
+        sa.select(
+            TrialOutcome.trial_id.label("outcome_id"),
+            receipt.c.value["retained_metrics"].label("retained_metrics"),
+            receipt.c.value["source_cost_usd"].astext.label("cost_usd"),
+        )
+        .select_from(TrialOutcome)
+        .join(root, root.trial_id == TrialOutcome.root_trial_id)
+        .join(receipt, sa.true())
+        .where(
+            sa.func.jsonb_typeof(root.usage["usage_receipts"]) == "array",
+            receipt.c.value["receipt_trial_id"].astext
+            == sa.cast(root.trial_id, sa.Text),
+        )
+        .cte("retained_counted_receipt")
+    )
+    return (
+        sa.select(counted.c.outcome_id, *retained_metric_columns(counted))
+        .group_by(counted.c.outcome_id)
+        .subquery("retained_expected")
+    )
+
+
+def _lineage_retained_stale() -> Any:
+    """Families with an outcome whose run has an earlier attempt and whose stored
+    retained columns differ from `counted_retained`'s."""
+    expected = counted_retained()
+    root = sa.orm.aliased(TrialOutcome, name="retained_lineage_root")
+    receipt = (
+        sa.func.jsonb_array_elements(root.usage["usage_receipts"])
+        .table_valued(sa.column("value", JSONB))
+        .lateral("retained_earlier_receipt")
+    )
+    earlier = (
+        sa.select(sa.literal(1))
+        .select_from(receipt)
+        .where(
+            receipt.c.value["receipt_trial_id"].astext
+            != sa.cast(root.trial_id, sa.Text)
+        )
+        .exists()
+    )
+    stored = [
+        getattr(TrialOutcome, column.key)
+        for column in expected.c
+        if column.key != "outcome_id"
+    ]
+    return (
+        sa.select(TrialOutcome.task_org, TrialOutcome.task_name)
+        .join(expected, expected.c.outcome_id == TrialOutcome.trial_id)
+        .join(root, root.trial_id == TrialOutcome.root_trial_id)
+        .where(
+            sa.func.num_nonnulls(*stored) > 0,
+            earlier,
+            sa.or_(
+                *(column.is_distinct_from(expected.c[column.key]) for column in stored)
+            ),
+        )
+        .distinct()
+    )
 
 
 async def queue_lineage_retained(sessions: async_sessionmaker[AsyncSession]) -> int:
     """Queue each family whose stored retained usage still sums a run's earlier
     attempts, as projected before 2026-11-03; returns how many."""
-    # Read-only on production (2026-11-03): 40 families, 50 outcomes, 0.12 s; the 2,992
-    # runs with no earlier attempt all match, and a re-projected family no longer does.
-    return await _queue_families(sessions, _RETAINED_STALE)
+    # Read-only on production (2026-11-03): 40 families, 0.8 s; of 4,889 stored outcomes
+    # only the 50 with an earlier attempt differ on a count; re-projected, one matches.
+    return await _queue_families(sessions, _lineage_retained_stale())
 
 
 async def project_queued(sessions: async_sessionmaker[AsyncSession]) -> int:
