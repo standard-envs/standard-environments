@@ -136,6 +136,21 @@ it("marks nothing when the revision only wraps part of a word in inline markup",
   expect({ added: result.added, removed: result.removed }).toEqual({ added: 0, removed: 0 });
 });
 
+it("marks nothing when an empty or hidden inline element lands inside a word", () => {
+  const result = markRedline(frozen("<p>Say hello there</p>"), frozen("<p>Say hel<span></span>lo t<span hidden>x</span>here</p>"))!;
+
+  expect(parsed(result.html).querySelectorAll(".ge-redline")).toHaveLength(0);
+  expect({ added: result.added, removed: result.removed }).toEqual({ added: 0, removed: 0 });
+});
+
+it("shows a removed list item as its own struck item, apart from the kept one", () => {
+  const page = parsed(markRedline(frozen("<ul><li>Old point</li><li>Keep</li></ul>"), frozen("<ul><li>Keep</li></ul>"))!.html);
+  const items = [...page.querySelectorAll("ul > li")];
+
+  expect(items.map((item) => [item.querySelector("del.ge-redline-block")?.textContent ?? null, item.textContent]))
+    .toEqual([["Old point", "Old point"], [null, "Keep"]]);
+});
+
 it("keeps words on either side of a line break apart, and marks a changed word split by markup whole", () => {
   const result = markRedline(frozen("<p>hello<br>world wide</p>"), frozen("<p>hello<br>world w<b>id</b>er</p>"))!;
   const page = parsed(result.html);

@@ -7,8 +7,12 @@ const UNMARKED = "svg, [hidden]";
 // is one too, so a label never moves to the control beside it.
 const BLOCKS = "address,article,aside,blockquote,button,caption,dd,details,div,dl,dt,figcaption,figure,footer,form,"
   + "h1,h2,h3,h4,h5,h6,header,li,main,nav,ol,p,pre,section,summary,table,tbody,td,tfoot,th,thead,tr,ul";
+// Elements with no text that still split the words around them on the page.
+const BREAKS = new Set(["br", "hr", "img", "picture", "svg", "math", "video", "audio", "iframe", "canvas", "object", "embed", "input", "select", "textarea"]);
 // A removed block goes inside these, since a sibling of a cell or item breaks its table or list.
 const CONTAINED = new Set(["LI", "TD", "TH", "TR", "DT", "DD", "TBODY", "THEAD", "TFOOT", "CAPTION", "SUMMARY"]);
+// A removed item of one of these, before a kept item of the same kind, gets an item of its own.
+const ITEMS = new Set(["LI", "DT", "DD"]);
 const MARK = "ge-redline";
 // GitHub's word-highlight colours on each mark's own style attribute, where `!important` beats any
 // page rule; `inherit` keeps a mark hidden along with a part of the page the page itself hides.
@@ -18,8 +22,8 @@ const LOOK = {
   del: `background:#ffcecb!important;color:#1f2328!important;text-decoration:line-through!important;${SHOWN}`,
 };
 // The one rule a style attribute cannot say: room between a struck word and the word replacing it.
-// A page's own `ins.ge-redline` gets only this spacing (PR 1414 review): the look is on generated
-// marks alone, and a page can paint any text green with its own CSS whatever the class is called.
+// A page's own `ins.ge-redline` gets only this spacing: the look is on generated marks alone, and a
+// page can paint any text green with its own CSS whatever the class is called.
 const STYLE = `del.${MARK}+ins.${MARK}{margin-left:2px}`;
 
 /** A revised document with its changes marked, and how many words each side changed. */
@@ -49,17 +53,17 @@ function showsText(node: Node): boolean {
 function textBlocks(page: Document): Block[] {
   const walker = page.createTreeWalker(page.body, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
   const blocks: Block[] = [];
-  // A word runs on into the next text only through elements that wrap that text, so markup inside a
-  // word ("hel<em>lo</em>") keeps it one word while a <br>, an image or whitespace still ends it.
-  let open = false, entered: Element[] = [];
+  // Inline markup inside a word ("hel<em>lo</em>", an empty or hidden span) keeps it one word; only
+  // whitespace or an element that draws a boundary ends it.
+  let open = false;
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    if (node.nodeType === Node.ELEMENT_NODE) { entered.push(node as Element); continue; }
+    if (node.nodeType === Node.ELEMENT_NODE) { if (BREAKS.has((node as Element).localName)) open = false; continue; }
     const text = node as Text;
     if (!seen(text)) { if (!text.nodeValue?.trim()) open = false; continue; }
     const element = text.parentElement!.closest(BLOCKS) ?? page.body;
     if (blocks.at(-1)?.element !== element) { blocks.push({ element, nodes: [], words: [], pieces: new Map() }); open = false; }
     const block = blocks.at(-1)!, pieces: Piece[] = [];
-    let joins = open && entered.every((wrapper) => wrapper.contains(text));
+    let joins = open;
     for (const token of tokens(text.nodeValue!)) {
       if (!token.trim()) { pieces.push({ text: token, word: null, first: false }); joins = false; continue; }
       if (joins) block.words[block.words.length - 1] += token; else block.words.push(token);
@@ -69,7 +73,6 @@ function textBlocks(page: Document): Block[] {
     block.nodes.push(text);
     block.pieces.set(text, pieces);
     open = pieces.at(-1)?.word !== null;
-    entered = [];
   }
   return blocks;
 }
@@ -164,14 +167,21 @@ export function markRedline(original: string, revised: string): MarkedRedline | 
   function placeRemoved(block: Block, anchor: Block | undefined) {
     counts.removed += block.words.length;
     const removed = mark("del", said(block), true);
-    // With no kept text after it, a removed block goes at the page's end (PR 1414 review): last in
-    // reading order, where it stood, though outside any container it had.
+    // With no kept text after it, a removed block goes at the page's end: last in reading order,
+    // where it stood, though outside any container it had.
     if (!anchor) { after.body.append(removed); return; }
     let top: Node = anchor.nodes[0];
     while (top.parentNode && top.parentNode !== anchor.element) top = top.parentNode;
     let leading = true;
     for (let sibling = top.previousSibling; sibling && leading; sibling = sibling.previousSibling) leading = !showsText(sibling);
-    if (leading && anchor.element !== after.body && !CONTAINED.has(anchor.element.tagName)) {
+    const tag = anchor.element.tagName;
+    if (leading && ITEMS.has(tag) && block.element.tagName === tag) {
+      const item = after.createElement(tag.toLowerCase());
+      item.append(removed);
+      anchor.element.before(item);
+      return;
+    }
+    if (leading && anchor.element !== after.body && !CONTAINED.has(tag)) {
       anchor.element.before(removed);
       return;
     }
@@ -182,6 +192,8 @@ export function markRedline(original: string, revised: string): MarkedRedline | 
   let deleted: Block[] = [], inserted: Block[] = [];
   /** Mark one run of changed blocks: pairs word by word, then whole added or removed blocks. */
   const flush = (anchor: Block | undefined) => {
+    // Pairs go by position in the run: always a true diff, though an uneven run (one block dropped,
+    // the next edited) may strike more than the fewest words; matching by likeness costs pairs squared.
     const paired = Math.min(deleted.length, inserted.length);
     for (let index = 0; index < paired; index += 1) markPair(deleted[index], inserted[index]);
     for (const block of inserted.slice(paired)) added(block);

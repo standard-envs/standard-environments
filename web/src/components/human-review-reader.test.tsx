@@ -87,7 +87,7 @@ it("shows Redline as the revised page with its changes marked, in the same passi
     .toEqual(["The big cat sat", ["big"]]);
   expect(frame.getAttribute("srcdoc")).toContain("Content-Security-Policy");
   expect(screen.getByText(/1 word added, 0 words removed/)).toBeInTheDocument();
-  expect(screen.getByText(/a changed image, chart or diagram label, link target or style is not marked/)).toBeInTheDocument();
+  expect(screen.getByText(/a changed image, chart or diagram label, link target, style or spacing is not marked/)).toBeInTheDocument();
   expect(fetchHumanReviewDocument).not.toHaveBeenCalledWith(GROUP, TASK, IDS[2], "redline", expect.any(AbortSignal));
 });
 

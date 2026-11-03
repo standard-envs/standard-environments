@@ -6,7 +6,7 @@ export type DiffOp =
 
 /** Myers' shortest edit script from *a* to *b*, one op per element, in order. */
 export function diffSequence<T>(a: readonly T[], b: readonly T[]): DiffOp[] {
-  // No cap (PR 1414 review): the trace grows with the square of the edits, so cost sits in one huge
+  // No cap: the trace grows with the square of the edits, so cost sits in one huge
   // block that keeps most of its words (rewritten blocks skip this) or a page of thousands of changed
   // blocks. Measured: 20,000 words with a third replaced, 570 ms; 4,000 blocks all rewritten, 343 ms;
   // the heaviest real candidate, about 330 ms. Bound this when a real page is measured slow.
