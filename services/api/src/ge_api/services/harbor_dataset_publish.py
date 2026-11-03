@@ -449,7 +449,7 @@ async def _classify_license_diff(
         }
     )
     # A stored dateless manifest still matches the same revision curated with a
-    # resolved date: the publication row already holds that date.
+    # resolved date; the date is not rewritten, the 20261103 migration backfilled it.
     incoming_neutral = incoming.model_copy(
         update={
             "provenance": incoming.provenance.model_copy(

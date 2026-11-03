@@ -131,6 +131,10 @@ async def test_dateless_publication_accepts_the_same_revision_with_a_date(
     )
     first = await publisher.publish(dateless)
     assert first.status == "accepted"
+    held = datetime(2026, 2, 12, tzinfo=UTC)
+    row = await _published_row(session, first.dataset_identity)
+    row.source_published_at = held
+    await session.commit()
 
     dated = _revise_manifest(
         canonical_import,
@@ -143,6 +147,7 @@ async def test_dateless_publication_accepts_the_same_revision_with_a_date(
     assert await canonical_publication_count(session) == 1
     row = await _published_row(session, second.dataset_identity)
     assert row.manifest_digest == dateless.manifest_digest
+    assert row.source_published_at == held
 
 
 async def test_known_to_known_license_resubmission_is_still_refused(

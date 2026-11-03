@@ -1,0 +1,7 @@
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/catalog-dated-rerun-duplicate"
+  at: "2026-11-03T16:10:50Z"
+  kind: reread
+  status: pass
+  method: "Read the license-backfill passage and the publish row against _classify_license_diff and the new dateless-manifest test; did not re-read the rest of the note."
+  details: "Added the dateless-stored-manifest exception to the license backfill identity rule."
