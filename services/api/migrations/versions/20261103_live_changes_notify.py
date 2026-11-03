@@ -128,6 +128,12 @@ LIVE_TABLES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
             "judge_certification_reason",
             "requested_load_options",
             "context_length",
+            "declared_quantization",
+            "quantization",
+            "sampling_reasoning",
+            "sampling_temperature",
+            "sampling_top_k",
+            "sampling_top_p",
         ),
     ),
     (

@@ -25,13 +25,13 @@ export function useRunGroups(
   // working changes under its own subject, whoever launched it.
   useLiveSubjects([
     liveSubject.user(devUserId),
-    ...(groups.data?.items ?? []).filter(groupWorking).map((group) => liveSubject.runGroup(group.groupId)),
+    ...(groups.data?.items ?? []).filter(groupActive).map((group) => liveSubject.runGroup(group.groupId)),
   ], query.queryKey);
   return groups;
 }
 
-/** Whether a group still has tasks queued or running. */
-function groupWorking(group: { readonly progress: { readonly queuedCount: number; readonly runningCount: number } }) {
+/** Whether a group still has tasks queued or running: the one rule every run-group view follows. */
+export function groupActive(group: { readonly progress: { readonly queuedCount: number; readonly runningCount: number } }) {
   return group.progress.queuedCount > 0 || group.progress.runningCount > 0;
 }
 

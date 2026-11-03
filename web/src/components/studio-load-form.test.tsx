@@ -684,6 +684,34 @@ describe("StudioLoadForm progress retry (PR 409 round 2 finding 1)", () => {
   });
 });
 
+describe("StudioLoadForm progress order", () => {
+  it("never lets an older progress reply overwrite a newer one", async () => {
+    vi.useFakeTimers();
+    const onLoad = vi.fn().mockResolvedValue(idleStatus("loading"));
+    // Each read answers with what the server held when it was sent; the newest reply lands first.
+    let server = 0.2;
+    const pending: (() => void)[] = [];
+    const onLoadProgress = vi.fn(() => {
+      const fraction = server;
+      return new Promise<StudioLoadStatus>((resolve) =>
+        pending.push(() => resolve({ ...idleStatus("loading"), phase: "loading_weights", fraction })));
+    });
+    renderLive(
+      <StudioLoadForm endpointId={ENDPOINT_ID} model={model()} onLoad={onLoad} onUnload={vi.fn()}
+        onLoadProgress={onLoadProgress} onLoaded={vi.fn()} />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /^load$/i }));
+    await onLoad.mock.results[0]!.value;
+    await endpointsChanged();
+    server = 0.8;
+    await endpointsChanged();
+    for (let reply = 0; reply < 4 && pending.length > 0; reply += 1) {
+      await act(async () => { pending.pop()!(); await vi.advanceTimersByTimeAsync(0); });
+    }
+    expect(screen.getByRole("status")).toHaveTextContent("80%");
+  });
+});
+
 describe("StudioLoadForm settings wait", () => {
   it("drops its live subscription and rejects when the form unmounts mid-wait", async () => {
     vi.useFakeTimers();

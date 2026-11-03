@@ -82,6 +82,41 @@ describe("LiveEvents", () => {
     expect(invalidate).toHaveBeenLastCalledWith({ queryKey: ["job", "c"] });
   });
 
+  it("re-reads a subject that left the stream and came back, whichever stream was open meanwhile", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const live = new LiveEvents(client, "/live");
+      live.add(["job:a"], ["job", "a"]);
+      let removeB = live.add(["job:b"], ["job", "b"]);
+      await tick();
+      FakeSource.instances[0].emit("ready");
+      await client.fetchQuery({ queryKey: ["job", "b"], queryFn: () => 1 });
+      vi.setSystemTime(Date.now() + 1_000);
+      // Back before the narrower stream is ready: the old one still carries job:b.
+      removeB();
+      await tick();
+      FakeSource.instances[0].changed(["job:b"]);
+      invalidate.mockClear();
+      removeB = live.add(["job:b"], ["job", "b"]);
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: ["job", "b"] });
+      // Back after it: nothing heard job:c meanwhile, so its new stream's ready re-reads it.
+      const removeC = live.add(["job:c"], ["job", "c"]);
+      await tick();
+      FakeSource.instances.at(-1)!.emit("ready");
+      await client.fetchQuery({ queryKey: ["job", "c"], queryFn: () => 1 });
+      removeC();
+      await tick();
+      FakeSource.instances.at(-1)!.emit("ready");
+      invalidate.mockClear();
+      live.add(["job:c"], ["job", "c"]);
+      await tick();
+      FakeSource.instances.at(-1)!.emit("ready");
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: ["job", "c"] });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("re-reads a late subscriber whose read began before a change its stream already delivered", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     try {

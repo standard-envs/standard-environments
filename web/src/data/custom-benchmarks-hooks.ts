@@ -14,7 +14,7 @@ import {
 } from "./custom-benchmarks-client";
 import { fetchCustomBenchmarkRounds } from "./custom-benchmark-rounds-client";
 import { fetchRunGroup, type BenchmarkSource } from "./run-groups-client";
-import { useRunGroups } from "./run-groups-hooks";
+import { groupActive, useRunGroups } from "./run-groups-hooks";
 
 export const customBenchmarkKeys = {
   all: (devUserId: string) => ["custom-benchmarks", devUserId] as const,
@@ -80,11 +80,6 @@ export function useCustomBenchmarkMembers(
       }
     },
   });
-}
-
-/** Whether a run group still has tasks queued or running. */
-function groupActive(group: { readonly progress: { readonly queuedCount: number; readonly runningCount: number } }) {
-  return group.progress.queuedCount > 0 || group.progress.runningCount > 0;
 }
 
 /** Refresh members and scores for newly observed settled groups, including the first read,

@@ -68,7 +68,9 @@ or counter column that no page waits on sends nothing. The function calls
 notification only at commit, folds repeats within one transaction, and takes no row lock, so
 every writer (worker, API, Temporal activities) is covered without being edited. The next
 table is one more registry row. A purge or owned-run delete stamps `job_submissions.purged_at`,
-which is watched, so open run lists drop the row at its commit.
+which is watched, so open run lists drop the row at its commit. An owner's sampling or quantization
+edit (`sampling_*`, `quantization`, `declared_quantization` on `endpoint_models`) is watched
+too, so another tab's endpoint list re-reads it.
 
 | Kind | Key | Who may hear it |
 |---|---|---|
@@ -99,7 +101,9 @@ invalidates that key when one changes; falsy subjects subscribe to nothing, whic
 query waits only while it is queued or running. Subscriptions added in one tick reopen the
 stream once, and the old stream stays open until the new one sends `ready`, so no change
 falls between them. `readUntil` and `waitForQuery` serve the two imperative waits (a first
-pick, a relist) the same way, each with its own deadline and no timer re-read.
+pick, a relist) the same way, each with its own deadline and no timer re-read. They and the Studio
+load form's progress follow run one read at a time (`oneAtATime`): a change that lands
+mid-read asks for one more read after it, so an older reply never lands after a newer one.
 
 A dropped connection is retried by `EventSource` itself. A stream the API refuses (an HTTP
 error status) is reopened after 2 s, doubling to at most 30 s with up to 25% jitter, and

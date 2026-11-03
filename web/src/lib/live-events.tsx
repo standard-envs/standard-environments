@@ -116,6 +116,9 @@ export class LiveEvents {
       this.refusals = 0;
       // A subject this stream newly hears was read before the server listened for it.
       const fresh = new Set(subjects.filter((subject) => !this.readySet.has(subject)));
+      // Review note: a dropped subject leaves `readySet` here, at the narrower stream's ready;
+      // until then the old stream stays open and its frames feed `add`'s `missed` replay on a
+      // remount. Test: "re-reads a subject that left the stream and came back".
       this.readySet = new Set(subjects);
       if (this.dropped) this.rerun(() => true);
       else if (fresh.size > 0) this.rerun((s) => [...s.subjects].some((subject) => fresh.has(subject)));
@@ -221,6 +224,26 @@ export function waitForQuery(client: QueryClient, key: QueryKey, done: () => boo
   });
 }
 
+/** Run `read` on each call, one at a time: a call that lands mid-read runs it once more
+ *  after, so an older reply can never land after a newer one. `read` handles its own errors. */
+export function oneAtATime(read: () => Promise<void>): () => void {
+  let reading = false;
+  let again = false;
+  const run = (): void => {
+    if (reading) {
+      again = true;
+      return;
+    }
+    reading = true;
+    again = false;
+    void read().finally(() => {
+      reading = false;
+      if (again) run();
+    });
+  };
+  return run;
+}
+
 /** What `readUntil` waits on: `since` is when the caller's own last read began, and an
  *  aborted `signal` drops the subscription and rejects with its reason. */
 export type ReadUntilOptions<T> = {
@@ -250,29 +273,15 @@ export function readUntil<T>(live: LiveEvents | null, options: ReadUntilOptions<
       settle();
     };
     const aborted = () => finish(() => reject(signal?.reason));
-    // One read at a time: a change that lands mid-read asks for one more read after it.
-    let reading = false;
-    let again = false;
-    const attempt = () => {
+    const attempt = oneAtATime(async () => {
       if (settled) return;
-      if (reading) {
-        again = true;
-        return;
+      try {
+        const value = await read();
+        if (cancelled() || done(value)) finish(() => resolve(value));
+      } catch (error: unknown) {
+        finish(() => reject(error));
       }
-      reading = true;
-      again = false;
-      read().then(
-        (value) => {
-          reading = false;
-          if (cancelled() || done(value)) finish(() => resolve(value));
-          else if (again) attempt();
-        },
-        (error: unknown) => {
-          reading = false;
-          finish(() => reject(error));
-        },
-      );
-    };
+    });
     signal?.addEventListener("abort", aborted, { once: true });
     const deadline = deadlineMs === null ? undefined : setTimeout(() => finish(() => reject(timeout())), deadlineMs);
     const stop = live?.add(subjects, attempt, since);

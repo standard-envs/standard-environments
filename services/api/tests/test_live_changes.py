@@ -56,6 +56,14 @@ def _job(owner: str) -> JobSubmission:
     )
 
 
+def test_a_model_setting_edit_wakes_the_endpoint_list() -> None:
+    """Sampling and quantization edits change what the endpoint list shows."""
+    (watched,) = [c for table, _, c in _live_tables() if table == "endpoint_models"]
+    settings = {"declared_quantization", "quantization", "sampling_reasoning"}
+    settings |= {"sampling_temperature", "sampling_top_k", "sampling_top_p"}
+    assert settings <= set(watched)
+
+
 @pytest.mark.parametrize("row", _live_tables(), ids=lambda row: row[0])
 async def test_every_table_row_names_real_columns_and_has_both_triggers(
     session: AsyncSession, row

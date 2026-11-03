@@ -12,7 +12,7 @@ import { Button } from "@/components/ui/button";
 import { FieldHelp } from "@/components/ui/field-help";
 import type { EndpointModel, StudioLoadRequest, StudioLoadStatus } from "@/contracts";
 import { useIdentity } from "@/lib/identity";
-import { liveSubject, readUntil, useLiveEvents } from "@/lib/live-events";
+import { liveSubject, readUntil, useLiveEvents, oneAtATime } from "@/lib/live-events";
 import { STUDIO_LOAD_HELP, type LoadFieldHelp } from "@/lib/studio-load-help";
 
 // Retries of one failed progress read, after 1, 2 and 4 s, before giving up.
@@ -262,8 +262,8 @@ export function StudioLoadForm({
   useEffect(() => () => onActiveChangeRef.current?.(false), []);
 
   /** Re-read a running load's progress and reconcile terminal model identity changes. */
-  function readProgress(token: number) {
-    readWithRetries(() => onLoadProgress(endpointId, model.gatewayAlias), () => followTokenRef.current !== token)
+  function readProgress(token: number): Promise<void> {
+    return readWithRetries(() => onLoadProgress(endpointId, model.gatewayAlias), () => followTokenRef.current !== token)
       .then(async (next) => {
         if (followTokenRef.current !== token) return;
         if (!next) {
@@ -305,7 +305,10 @@ export function StudioLoadForm({
     stopFollowing();
     const token = followTokenRef.current;
     if (live && endpointsSubject) {
-      followStopRef.current = live.add([endpointsSubject], () => readProgress(token), since);
+      const follow = oneAtATime(async () => {
+        if (followTokenRef.current === token) await readProgress(token);
+      });
+      followStopRef.current = live.add([endpointsSubject], follow, since);
     }
   }
 
