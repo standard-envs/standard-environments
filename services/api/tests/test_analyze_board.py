@@ -2750,6 +2750,22 @@ def _usage_cell(config: str, task: str, key: str, mean: float) -> dict[str, obje
     }
 
 
+def test_a_task_whose_retry_spent_nothing_on_a_measure_still_counts_as_retried():
+    """A retried attempt that recorded 0 reasoning tokens (as one on RandomBench did,
+    2026-11-02) still makes its task one with a retry on that measure."""
+    from ge_api.services.analyze_stats import usage_totals
+
+    cells = [_usage_cell("a", "o/A", k, 1.0) for k in ("cost_usd", "reasoning_tokens")]
+    retried = [
+        {"config": "a", "task": "o/A", "key": "cost_usd", "spent": 0.5},
+        {"config": "a", "task": "o/A", "key": "reasoning_tokens", "spent": 0.0},
+    ]
+    rounds = {r["key"]: r for r in usage_totals(cells, ["a"], retried)["rounds"]}
+    assert rounds["reasoning_tokens"]["retried"] == 0
+    assert rounds["reasoning_tokens"]["retried_tasks"] == 1
+    assert rounds["cost_usd"]["retried_tasks"] == 1
+
+
 def test_usage_totals_sum_each_run_groups_tasks_and_pair_only_shared_ones():
     """A round sums a run group's own task means; a pair sums the tasks both ran."""
     from ge_api.services.analyze_stats import usage_totals

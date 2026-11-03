@@ -402,6 +402,10 @@ def usage_totals(
     """Each run group's one-round usage (its counted runs' task means, summed, with the
     `RETRIED` spend per run beside it) and each pair's sums over the tasks both have."""
     spent = {(r["config"], r["task"], r["key"]): r["spent"] for r in retried}
+    # A task had a retry whatever the retry spent: one recorded 0 reasoning tokens.
+    had: dict[str, set[str]] = {}
+    for r in retried:
+        had.setdefault(r["config"], set()).add(r["task"])
     means: dict[tuple[str, str], dict[str, float]] = {}
     extra: dict[tuple[str, str], dict[str, float]] = {}
     for cell in cells:
@@ -436,7 +440,7 @@ def usage_totals(
                         "total": fsum(tasks.values()),
                         "tasks": len(tasks),
                         "retried": fsum(added.values()),
-                        "retried_tasks": sum(1 for x in added.values() if x),
+                        "retried_tasks": len(tasks.keys() & had.get(config, set())),
                     }
                 )
     shared = []
