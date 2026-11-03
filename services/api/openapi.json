@@ -3444,7 +3444,7 @@
         "type": "object"
       },
       "BenchmarkLeaderboardUsage": {
-        "description": "Known agent usage over scored attempts, including their agent retry lineage.",
+        "description": "Known agent usage over the scored attempts; their earlier retried attempts are\nleft out and counted in `retried_attempts`.",
         "properties": {
           "agent_duration_covered_attempts": {
             "default": 0,
@@ -3571,6 +3571,12 @@
                 "type": "null"
               }
             ]
+          },
+          "retried_attempts": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Retried Attempts",
+            "type": "integer"
           },
           "rounds": {
             "default": 0,

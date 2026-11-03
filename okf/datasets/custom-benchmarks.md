@@ -547,7 +547,7 @@ slot still runs that predecessor: a succeeded batch job whose void trials were r
 keeps its counted trials, and the reruns (one-slot jobs) take the next rounds of the
 same group. A slot's failed
 attempts are therefore superseded once a later attempt succeeds: they count as attempts
-and retained usage but not as error trials, on private rounds and the public dataset
+but neither as error trials nor as retained usage, on private rounds and the public dataset
 leaderboard alike. Completed-round members name a
 replacement's group the same way. Only the owner's (or an admin's view of the owner's) groups count.
 Owner-only groups, trials and marked execution jobs remain visible only to their
@@ -570,8 +570,9 @@ coverage. Cost estimates prefer frozen job rates, then explicitly current advert
 catalog rates, and remain separate from
 recorded cost and reward-per-dollar metrics; missing steps or prices stay partial.
 The public dataset round reader shares this aggregation with private rounds.
-Retained usage includes distinct agent jobs in each selected task's retry lineage,
-including superseded executions. Regrades do not add another agent execution, and
+Retained usage is each selected task's counted attempt (2026-11-03): earlier agent jobs
+in its retry lineage, superseded executions included, add nothing (`lineage_metrics` keeps
+the root's own receipt). Regrades do not add another agent execution, and
 other tasks in an ancestor job do not contribute to this task's round. Grade and
 scalar metric authority remain attached to the selected trial.
 When a historical sibling has no trajectory inventory, the known estimate remains
@@ -1264,12 +1265,14 @@ balanced, deduplicated scored attempts. In a row with a complete round, attempts
 complete rounds and excluded evidence add no tokens or cost; a row with no complete round
 instead sums each covered task's mean over all of its attempts (below). Input, output and cached-input subtotals preserve unknown values;
 total tokens sums input and output, with cached input already included in input.
-Retained usage includes underlying agent retries, using the existing recorded and
-estimated costs and pricing basis. A predecessor job (agent retry source or replaced
+Usage is each scored run's counted attempt only (2026-11-03): the receipt whose trial is
+the run's root trial (`agent_receipts.split_receipts`, `counted_receipt_sql`); earlier
+retried attempts add no tokens or cost and are counted in `usage.retried_attempts`. It
+uses the existing recorded and estimated costs and pricing basis. A predecessor job (agent retry source or replaced
 slot execution) that left no trial and never started, or failed at the agent stage with a
 reason the retry registry classes as `capacity_unavailable` (never placed, such as
-`placement_no_capacity`; a grader-stage one already ran its agent), ran no agent, so it adds no usage; any other started job without a trial keeps its attempt
-partial on every lane (2026-10-25). A predecessor whose trial records no agent start (no
+`placement_no_capacity`; a grader-stage one already ran its agent), ran no agent, so it adds no usage. Since 2026-11-03 no predecessor changes a row's usage
+coverage at all (a started job without a trial once kept its attempt partial, 2026-10-25). A predecessor whose trial records no agent start (no
 `agent_execution.started_at` on the trial or a step), no tokens, no cost and no observed
 trajectory failed before its agent ran (environment or image) and adds no receipt either
 (`agent_receipts.agent_spent_sql`, 2026-11-02); the root's own receipt always stays. The score
@@ -1302,6 +1305,13 @@ excluded, for example ungraded, so no round completes. A row with nothing counte
 `—`, and `Not recorded` stays for usage an attempt did not record. Pages stored before this
 change are marked once at the score worker's start (`mark_roundless_pages`, 9 of 14 Standard
 pages and 0 of 1 model page on production) and rebuilt with the sum.
+Pages stored before earlier retried attempts were left out (2026-11-03) lack `usage.retried_attempts`
+(`analyze_stats.PAGE_ROW_FIELDS`), so `mark_pages_missing_row_fields` marks them once at the
+score worker's start (11 pages on production) and their owners rebuild them. The same start
+runs `score_projection.queue_lineage_retained`, which queues each family whose stored
+`trial_outcomes.retained_*` still sums a run's earlier attempts (70 families on production);
+re-projected, a family no longer matches, so an older worker draining it mid-deploy cannot
+leave it stale. Public round rows and Run scores read those columns.
 These accounting rules apply to every private execution lane and do not change ranking.
 
 Rank is descending mean of unchanged fractional scores over all complete rounds;

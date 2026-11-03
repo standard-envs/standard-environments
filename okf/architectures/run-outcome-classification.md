@@ -1827,12 +1827,14 @@ aggregation (`all_pass`, `any_pass`, `required_pass`, `threshold`) on the reward
 sentinel as 0.00 after agent output and as no grade without it. After a
 row changes, `ge-api score-projection-check --reward-map` prints each row's before/after
 and `--reward-map --requeue` re-projects the families it covers. Each eligible row also stores its sample-order key and its
-agent lineage's retained usage, one column per `RETAINED_METRIC_FIELDS` and per
+counted attempt's retained usage (earlier retried attempts add nothing since 2026-11-03,
+`lineage_metrics`), one column per `RETAINED_METRIC_FIELDS` and per
 `RETAINED_METRIC_LABELS` (`pricing_basis`, `recorded_cost_scope`,
 `missing_trajectory_inventory`), so a dataset round read from stored rows keeps recorded
 job-cost authority and partial-inventory coverage as the live path did. `ungraded` marks a
 terminal failure or ungraded attempt that Run scores counts as an error. A run's root
-trial stores `usage`, its own measurements and agent receipts, which leaderboard usage sums.
+trial stores `usage`, its own measurements and agent receipts across its retries, of which leaderboard usage sums only the counted
+attempt's and Analyze's Retries per round reads the others.
 
 Beside each outcome the projector stores `trial_metric_values`: tokens, cost, phase times,
 gateway counts, each scored reward dimension (`reward:<dimension>`), the criterion pass

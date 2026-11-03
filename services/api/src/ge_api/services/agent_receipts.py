@@ -1,6 +1,7 @@
 """Match scoped agent roots to unambiguous execution receipts across retries."""
 
 import functools
+from collections.abc import Iterable, Mapping
 from typing import Any
 
 import sqlalchemy as sa
@@ -30,6 +31,36 @@ _AGENT_RAN = (
     " || @.step_results[*].agent_execution.started_at != null"
     f" || @.{RETAINED_METRICS_KEY}.observed_trajectories > 0)"
 )
+
+
+#: Raw-SQL form of "an earlier attempt" for `jsonb_array_elements` aliased `e` over a
+#: counted run `c`; the other forms of `counted_receipt_sql` are tied to it by a test.
+EARLIER_RECEIPT_TEXT = "CAST(e->>'receipt_trial_id' AS uuid) <> c.root_trial_id"
+
+
+def counted_receipt_sql(receipts: Any) -> sa.ColumnElement[bool]:
+    """A run's counted attempt is the receipt whose trial is its root trial; every other
+    receipt of its lineage is an earlier, retried attempt."""
+    return receipts.c.receipt_trial_id == receipts.c.root_trial_id
+
+
+def split_receipts(
+    receipts: Iterable[Mapping[str, Any]], root_trial_id: str
+) -> tuple[list[Mapping[str, Any]], set[str]]:
+    """Stored `usage_receipts` split by `counted_receipt_sql`'s rule: the counted
+    attempt's receipts, and the ids of the earlier attempts left out."""
+    counted: list[Mapping[str, Any]] = []
+    earlier: set[str] = set()
+    for receipt in receipts:
+        identity = receipt.get("receipt_trial_id")
+        if identity == root_trial_id:
+            counted.append(receipt)
+        # Review (2026-11-03, an earlier job with no trial goes unlisted) stands: it has
+        # no trial to read spend from, and Analyze's RETRIED skips it too (a NULL id
+        # never differs from the root), so both pages leave it out alike.
+        elif identity is not None:
+            earlier.add(identity)
+    return counted, earlier
 
 
 def agent_spent_sql(trial: Any) -> sa.ColumnElement[bool]:

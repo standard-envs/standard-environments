@@ -682,7 +682,7 @@ it("shows per-round means, estimated costs with no partial label, independent ti
   expect(screen.getByText("20:00")).toBeInTheDocument();
   fireEvent.click(screen.getByText("Details", { selector: "summary" }));
   expect(screen.getByText(/cached input 80 \(included in input\)/)).toBeInTheDocument();
-  expect(screen.getByText(/Across all 20 scored attempts, including underlying agent retries: 220 tokens · \$0.50 estimated\. Total tokens/)).toBeInTheDocument();
+  expect(screen.getByText(/Across all 20 scored attempts, earlier retried attempts not counted: 220 tokens · \$0.50 estimated\. Total tokens/)).toBeInTheDocument();
   expect(screen.getByText(/Average trial completion: 2:00/)).toBeInTheDocument();
   expect(screen.getAllByTitle(/Cost: 19\/20 attempts with known cost; 18\/20 complete/).length).toBeGreaterThan(0);
 });

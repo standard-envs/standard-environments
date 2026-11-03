@@ -307,11 +307,12 @@ is stored beside it: `retried` is each task's retried spend divided over its cou
 summed, and `retried_tasks` counts the tasks that had any, one whose earlier attempt
 recorded no usage included (16 of 84 on production, 2026-11-02). Each receipt the projector
 stores on a run's outcome (`trial_outcomes.usage`) counts once per run group and task, at
-its own `trial_metric_values` row. The leaderboard's usage still charges a run its
-retries; the principal asked for the board's rounds to count the counted attempts only,
-with retries as their own measure (2026-11-02). On RandomBench (read-only, 2026-11-01)
+its own `trial_metric_values` row. The leaderboard's usage counts the same attempt:
+from 2026-11-03 a leaderboard round leaves earlier retried attempts out too
+(`agent_receipts.split_receipts`, one definition for both), so Analyze's Per round and a
+leaderboard's per-round cost agree and Retries per round is where retries show. On RandomBench (read-only, 2026-11-01)
 retries add 81 earlier attempts and $64.02, the leaderboard's $589.22 against the cells'
-$525.19; the query takes 85 to 334 ms on its 773 trials. A board stored before `usage` or
+$525.19 (the leaderboard no longer adds them); the query takes 85 to 334 ms on its 773 trials. A board stored before `usage` or
 `compared` has none until it is rebuilt, and the web drops a `usage` whose rounds lack
 `retried` the same way (`analyze-board.ts`), as their totals summed retries in. The
 worker's start-up pass (`project_queued`) marks every stored board whose `board` part lacks

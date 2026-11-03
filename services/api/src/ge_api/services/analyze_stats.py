@@ -1426,7 +1426,7 @@ async def mark_roundless_pages(sessions: async_sessionmaker[AsyncSession]) -> in
 
 #: The fields the current build writes into every stored leaderboard row; a page stored
 #: without one predates it, and `mark_pages_missing_row_fields` has it rebuilt once.
-PAGE_ROW_FIELDS = ("unfinished",)
+PAGE_ROW_FIELDS = ("unfinished", "usage.retried_attempts")
 
 
 def _missing_row_fields(table: str, key: str, page: str) -> str:

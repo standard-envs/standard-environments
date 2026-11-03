@@ -1134,3 +1134,140 @@ async def test_stored_usage_lists_receipts_in_a_stable_order(session, users):
     receipts = [r["receipt_trial_id"] for r in usage["usage_receipts"]]
     assert len(receipts) == 6
     assert receipts == sorted(receipts)
+
+
+async def test_a_family_whose_retained_usage_sums_an_earlier_attempt_is_queued_once(
+    session, users
+):
+    """A run whose stored retained usage still sums an earlier attempt, as projected
+    before 2026-11-03, queues its family at start-up; re-projected, it queues none."""
+    from ge_api.services.score_projection import project_queued, queue_lineage_retained
+
+    benchmark, tasks = await _benchmark(session, 2)
+    group = await _group(session, benchmark, tasks)
+    job, failed = await _trial(
+        session, group, tasks[0], reward=None, failed=True, tokens=(100, 80, 10), cost=1
+    )
+    failed.harbor_payload = {
+        **failed.harbor_payload,
+        "agent_execution": {
+            "started_at": failed.started_at.isoformat(),
+            "finished_at": failed.finished_at.isoformat(),
+        },
+        RETAINED_METRICS_KEY: {"total_trajectories": 1, "known_prompt_tokens": 100},
+    }
+    _, counted = await _trial(
+        session, group, tasks[0], reward=0.5, retry_of=job, member=False
+    )
+    counted.harbor_payload = {
+        **counted.harbor_payload,
+        RETAINED_METRICS_KEY: {"total_trajectories": 1, "known_prompt_tokens": 40},
+    }
+    await _trial(session, group, tasks[1], reward=1.0)
+    await _commit(session)
+    sessions = _sessions(session)
+    stored = await _outcome(session, counted)
+    assert stored.retained_known_prompt_tokens == 40
+    assert await queue_lineage_retained(sessions) == 0
+    # The older projector summed the earlier attempt's 100 prompt tokens in as well.
+    await session.execute(
+        sa.update(TrialOutcome)
+        .where(TrialOutcome.trial_id == counted.trial_id)
+        .values(retained_known_prompt_tokens=stored.retained_known_prompt_tokens + 100)
+    )
+    await _commit(session)
+    await project_queued(sessions)
+    assert (await _outcome(session, counted)).retained_known_prompt_tokens == 40
+    assert await _queued(session, tasks[0]) == []
+    assert await queue_lineage_retained(sessions) == 0
+
+
+async def test_a_lineage_whose_stored_retained_differs_only_in_coverage_is_queued(
+    session, users
+):
+    """Stored retained usage that matches the counted receipt's tokens but not its
+    inventory flag, as an earlier attempt's lineage left it, still queues the family."""
+    from ge_api.services.score_projection import project_queued, queue_lineage_retained
+
+    benchmark, tasks = await _benchmark(session, 1)
+    group = await _group(session, benchmark, tasks)
+    job, failed = await _trial(
+        session, group, tasks[0], reward=None, failed=True, tokens=(100, 80, 10), cost=1
+    )
+    failed.harbor_payload = {
+        **failed.harbor_payload,
+        "agent_execution": {
+            "started_at": failed.started_at.isoformat(),
+            "finished_at": failed.finished_at.isoformat(),
+        },
+    }
+    _, counted = await _trial(
+        session, group, tasks[0], reward=0.5, retry_of=job, member=False
+    )
+    counted.harbor_payload = {
+        **counted.harbor_payload,
+        RETAINED_METRICS_KEY: {"total_trajectories": 1, "known_prompt_tokens": 40},
+    }
+    await _commit(session)
+    sessions = _sessions(session)
+    original = (await _outcome(session, counted)).retained_missing_trajectory_inventory
+    assert await queue_lineage_retained(sessions) == 0
+    # The earlier attempt had no inventory, so the lineage summary was marked partial.
+    await session.execute(
+        sa.update(TrialOutcome)
+        .where(TrialOutcome.trial_id == counted.trial_id)
+        .values(retained_missing_trajectory_inventory=not original)
+    )
+    await _commit(session)
+    await project_queued(sessions)
+    repaired = await _outcome(session, counted)
+    assert repaired.retained_missing_trajectory_inventory == original
+    assert await queue_lineage_retained(sessions) == 0
+
+
+async def test_a_lineage_whose_unknown_receipt_marked_it_partial_is_repaired(
+    session, users
+):
+    """A started earlier launch with no trial is stored as a receipt with no id; the
+    old rule summed it into the lineage's inventory, so start-up repairs that set."""
+    from ge_api.services.score_projection import project_queued, queue_lineage_retained
+
+    _benchmark_row, task, group = await _family(session)
+    graded = await _replaced_slot(
+        session, group, task, reward=0.6, tokens=(200, 160, 20), cost=2
+    )
+    graded.harbor_payload = {
+        **graded.harbor_payload,
+        RETAINED_METRICS_KEY: {"total_trajectories": 1, "known_prompt_tokens": 40},
+    }
+    await _commit(session)
+    sessions = _sessions(session)
+    stored = await _outcome(session, graded)
+    original = stored.retained_missing_trajectory_inventory
+    # As `usage_by_root` stored a started, trial-less launch under the old rule.
+    unknown = {
+        "receipt_trial_id": None,
+        "retained_metrics": dict.fromkeys(
+            stored.usage["usage_receipts"][0]["retained_metrics"]
+        ),
+        "source_input_tokens": None,
+        "source_output_tokens": None,
+        "source_cached_input_tokens": None,
+        "source_cost_usd": None,
+    }
+    await session.execute(
+        sa.update(TrialOutcome)
+        .where(TrialOutcome.trial_id == graded.trial_id)
+        .values(
+            usage={
+                **stored.usage,
+                "usage_receipts": [*stored.usage["usage_receipts"], unknown],
+            },
+            retained_missing_trajectory_inventory=not original,
+        )
+    )
+    await _commit(session)
+    await project_queued(sessions)
+    repaired = await _outcome(session, graded)
+    assert repaired.retained_missing_trajectory_inventory == original
+    assert await queue_lineage_retained(sessions) == 0

@@ -36,6 +36,7 @@ from ge_api.schemas import (
 )
 from ge_api.services.agent_receipts import (
     agent_receipt_lineage,
+    counted_receipt_sql,
     replaces_its_ancestors,
 )
 from ge_api.services.evaluation_config import (
@@ -339,6 +340,7 @@ def compute_round_trials(
                 type_=JSONB,
             ).label("retained_metrics"),
         )
+        .where(counted_receipt_sql(receipts))
         .group_by(receipts.c.root_trial_id)
         .cte("agent_lineage_metrics")
         .prefix_with("MATERIALIZED")

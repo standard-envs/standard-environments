@@ -42,6 +42,7 @@ from ge_api.services.metric_registry import (
 from ge_api.services.retained_metrics import (
     RETAINED_METRIC_FIELDS,
     RETAINED_METRIC_LABELS,
+    retained_metric_columns,
 )
 from ge_api.services.reward_policy import PREFERRED_REWARD_DIMENSION
 from ge_api.services.reward_rules import display_reward, reward_rows
@@ -781,6 +782,22 @@ QUEUE_COLUMNS = (
 )
 
 
+async def _queue_families(
+    sessions: async_sessionmaker[AsyncSession], stale: Any
+) -> int:
+    """Queue each (org, name) family *stale* selects, whole, in one commit; returns how
+    many."""
+    async with sessions() as session:
+        families = (await session.execute(stale)).all()
+    if families:
+        async with sessions() as session, session.begin():
+            session.add_all(
+                ScoreRefreshQueue(task_org=org, task_name=name)
+                for org, name in families
+            )
+    return len(families)
+
+
 # Review finding (PR 1158, code-only changes leave scores stale) stands as designed: a
 # code-version hash was withdrawn by the principal (2026-10-22); after a projector,
 # TOOL_CLASSES or registry edit, run `ge-ingest score-projection-check --requeue`.
@@ -804,15 +821,7 @@ async def queue_stale_sentinels(sessions: async_sessionmaker[AsyncSession]) -> i
         )
         .distinct()
     )
-    async with sessions() as session:
-        families = (await session.execute(stale)).all()
-    if families:
-        async with sessions() as session, session.begin():
-            session.add_all(
-                ScoreRefreshQueue(task_org=org, task_name=name)
-                for org, name in families
-            )
-    return len(families)
+    return await _queue_families(sessions, stale)
 
 
 async def queue_unstarted_receipts(sessions: async_sessionmaker[AsyncSession]) -> int:
@@ -838,24 +847,98 @@ async def queue_unstarted_receipts(sessions: async_sessionmaker[AsyncSession]) -
         .where(receipt.trial_id != TrialOutcome.trial_id, ~agent_spent_sql(receipt))
         .distinct()
     )
-    async with sessions() as session:
-        families = (await session.execute(stale)).all()
-    if families:
-        async with sessions() as session, session.begin():
-            session.add_all(
-                ScoreRefreshQueue(task_org=org, task_name=name)
-                for org, name in families
+    return await _queue_families(sessions, stale)
+
+
+def counted_retained() -> Any:
+    """Each outcome's retained columns as the projector stores them from its run's
+    counted receipt alone (`retained_metric_columns`), read from the stored usage."""
+    root = sa.orm.aliased(TrialOutcome, name="retained_root")
+    receipt = (
+        sa.func.jsonb_array_elements(root.usage["usage_receipts"])
+        .table_valued(sa.column("value", JSONB))
+        .lateral("retained_receipt")
+    )
+    counted = (
+        sa.select(
+            TrialOutcome.trial_id.label("outcome_id"),
+            receipt.c.value["retained_metrics"].label("retained_metrics"),
+            receipt.c.value["source_cost_usd"].astext.label("cost_usd"),
+        )
+        .select_from(TrialOutcome)
+        .join(root, root.trial_id == TrialOutcome.root_trial_id)
+        .join(receipt, sa.true())
+        .where(
+            sa.func.jsonb_typeof(root.usage["usage_receipts"]) == "array",
+            receipt.c.value["receipt_trial_id"].astext
+            == sa.cast(root.trial_id, sa.Text),
+        )
+        .cte("retained_counted_receipt")
+    )
+    return (
+        sa.select(counted.c.outcome_id, *retained_metric_columns(counted))
+        .group_by(counted.c.outcome_id)
+        .subquery("retained_expected")
+    )
+
+
+def _lineage_retained_stale() -> Any:
+    """Families with an outcome whose run has any other receipt (an earlier attempt, or
+    a started launch with no trial) and whose stored retained columns differ."""
+    expected = counted_retained()
+    root = sa.orm.aliased(TrialOutcome, name="retained_lineage_root")
+    receipt = (
+        sa.func.jsonb_array_elements(root.usage["usage_receipts"])
+        .table_valued(sa.column("value", JSONB))
+        .lateral("retained_earlier_receipt")
+    )
+    earlier = (
+        sa.select(sa.literal(1))
+        .select_from(receipt)
+        .where(
+            receipt.c.value["receipt_trial_id"].astext.is_distinct_from(
+                sa.cast(root.trial_id, sa.Text)
             )
-    return len(families)
+        )
+        .exists()
+    )
+    stored = [
+        getattr(TrialOutcome, column.key)
+        for column in expected.c
+        if column.key != "outcome_id"
+    ]
+    return (
+        sa.select(TrialOutcome.task_org, TrialOutcome.task_name)
+        .join(expected, expected.c.outcome_id == TrialOutcome.trial_id)
+        .join(root, root.trial_id == TrialOutcome.root_trial_id)
+        .where(
+            sa.func.num_nonnulls(*stored) > 0,
+            earlier,
+            sa.or_(
+                *(column.is_distinct_from(expected.c[column.key]) for column in stored)
+            ),
+        )
+        .distinct()
+    )
+
+
+async def queue_lineage_retained(sessions: async_sessionmaker[AsyncSession]) -> int:
+    """Queue each family whose stored retained usage still sums a run's earlier
+    attempts, as projected before 2026-11-03; returns how many."""
+    # Read-only on production (2026-11-03): 70 families, 0.7 s; no stored outcome whose
+    # run has no other receipt differs, so a re-projected family no longer matches.
+    return await _queue_families(sessions, _lineage_retained_stale())
 
 
 async def project_queued(sessions: async_sessionmaker[AsyncSession]) -> int:
-    """Queue stale-sentinel and unstarted-receipt families, project every queue row
-    (failed too), backfill stored pages once; runs at worker start; families done."""
+    """Queue the start-up families (stale sentinels, unstarted receipts, lineage-summed
+    retained usage), project every queue row, backfill pages; returns families done."""
     sentinels = await queue_stale_sentinels(sessions)
     logger.info("queued stale sentinel families families=%d", sentinels)
     unstarted = await queue_unstarted_receipts(sessions)
     logger.info("queued unstarted receipt families families=%d", unstarted)
+    retained = await queue_lineage_retained(sessions)
+    logger.info("queued lineage retained families families=%d", retained)
     done = await _project_families(sessions, retry_failed=True)
     # Boards stored before pages, pages stored before attempt times or roundless usage,
     # and setups saved before they were stored are each marked once, no score change.

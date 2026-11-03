@@ -115,7 +115,7 @@ def _cost_complete(trial: Trial) -> bool:
     usage = aggregate_usage(
         [
             {
-                "usage_receipts": [
+                "counted_receipts": [
                     {
                         "receipt_trial_id": trial.trial_id,
                         "retained_metrics": trial.harbor_payload[RETAINED_METRICS_KEY],
