@@ -1,10 +1,9 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, renderHook, screen } from "@testing-library/react";
-import type { ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { JudgeControls } from "@/components/run-setup";
-import { LISTING_DEADLINE_MS, LISTING_POLL_MS } from "@/lib/harness-versions";
+import { LISTING_DEADLINE_MS } from "@/lib/harness-versions";
+import { emitChange, installFakeEventSource, liveWrapper, streamSubjects } from "@/lib/live-events.test-support";
 import * as api from "./client";
 import type { JudgeSourceCatalog } from "./client";
 import { queryKeys, useJudgeCatalog } from "./hooks";
@@ -26,49 +25,51 @@ const live: JudgeSourceCatalog = {
   models: [{ slug: "claude-sonnet-5-5", efforts: [] }],
 };
 
-/** A fresh query client for each mounted judge observer. */
+/** A fresh query client and live stream for each mounted judge observer. */
 function fixture(credentialId = "key-1") {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
-  /** Provide the isolated cache to the real hook. */
-  function Wrapper({ children }: { children: ReactNode }) {
-    return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
-  }
+  const { client, Wrapper } = liveWrapper();
   const view = renderHook(({ credential }) => useJudgeCatalog("contributor", credential), {
     initialProps: { credential: credentialId }, wrapper: Wrapper,
   });
   return { ...view, client };
 }
 
-beforeEach(() => { vi.useFakeTimers(); });
-afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
+beforeEach(() => { vi.useFakeTimers(); installFakeEventSource(); });
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
-it("polls a fresh judge credential until its own stored models arrive, then stops", async () => {
+it("re-reads a fresh judge credential when its listing is stored, never on a timer", async () => {
   const fetch = vi.spyOn(api, "fetchJudgeCatalog").mockResolvedValueOnce([pending]).mockResolvedValue([live]);
   const view = fixture();
   await act(async () => { await vi.advanceTimersByTimeAsync(1); });
   expect(view.result.current.data?.[0].reason).toBe("listing");
-  await act(async () => { await vi.advanceTimersByTimeAsync(LISTING_POLL_MS + 1); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(streamSubjects()).toEqual(["listings:contributor"]);
+  await act(async () => { emitChange(["listings:contributor"]); await vi.advanceTimersByTimeAsync(1); });
   expect(view.result.current.data?.[0].models).toEqual(live.models);
-  await act(async () => { await vi.advanceTimersByTimeAsync(LISTING_POLL_MS * 3); });
   expect(fetch).toHaveBeenCalledTimes(2);
+  await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+  expect(streamSubjects()).toEqual([]);
   view.unmount(); view.client.clear();
 });
 
-it.each(["credential_unusable", "provider_unavailable"])("stops polling a terminal provider result: %s", async (reason) => {
+it.each(["credential_unusable", "provider_unavailable"])("stops waiting on a terminal provider result: %s", async (reason) => {
   const fetch = vi.spyOn(api, "fetchJudgeCatalog").mockResolvedValueOnce([pending]).mockResolvedValue([{ ...pending, reason }]);
   const view = fixture();
   await act(async () => { await vi.advanceTimersByTimeAsync(1); });
-  await act(async () => { await vi.advanceTimersByTimeAsync(LISTING_POLL_MS * 3); });
+  await act(async () => { emitChange(["listings:contributor"]); await vi.advanceTimersByTimeAsync(1); });
   expect(fetch).toHaveBeenCalledTimes(2);
   expect(view.result.current.data?.[0].reason).toBe(reason);
+  await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+  expect(streamSubjects()).toEqual([]);
   view.unmount(); view.client.clear();
 });
 
-it("stops polling after a request error and resumes on explicit retry", async () => {
+it("keeps waiting through a failed re-read and recovers on explicit retry", async () => {
   const fetch = vi.spyOn(api, "fetchJudgeCatalog").mockResolvedValueOnce([pending]).mockRejectedValueOnce(new Error("offline")).mockResolvedValue([live]);
   const view = fixture();
   await act(async () => { await vi.advanceTimersByTimeAsync(1); });
-  await act(async () => { await vi.advanceTimersByTimeAsync(LISTING_POLL_MS * 3); });
+  await act(async () => { emitChange(["listings:contributor"]); await vi.advanceTimersByTimeAsync(1); });
   expect(fetch).toHaveBeenCalledTimes(2);
   expect(view.result.current.error?.message).toBe("offline");
   await act(async () => { await view.result.current.refetch(); });
@@ -83,13 +84,14 @@ it("bounds listing waits and resets them for retry and a changed credential", as
   await act(async () => { await vi.advanceTimersByTimeAsync(LISTING_DEADLINE_MS); });
   expect(view.result.current.data?.[0].listingWait?.stalled).toBe(true);
   expect(view.client.getQueryData<JudgeSourceCatalog[]>(queryKeys.judgeCatalog("contributor", "key-1"))?.[0].listingWait).toBeUndefined();
-  const count = fetch.mock.calls.length;
-  await act(async () => { await vi.advanceTimersByTimeAsync(LISTING_POLL_MS * 3); });
-  expect(fetch).toHaveBeenCalledTimes(count);
+  // A stalled wait hears nothing more until the viewer retries.
+  expect(streamSubjects()).toEqual([]);
+  expect(fetch).toHaveBeenCalledTimes(1);
   await act(async () => { await view.result.current.refetch(); });
   expect(view.result.current.data?.[0].listingWait?.stalled).toBe(false);
-  await act(async () => { await vi.advanceTimersByTimeAsync(LISTING_POLL_MS + 1); });
-  expect(fetch).toHaveBeenCalledTimes(count + 2);
+  await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+  expect(streamSubjects()).toEqual(["listings:contributor"]);
+  expect(fetch).toHaveBeenCalledTimes(2);
   view.rerender({ credential: "key-2" });
   await act(async () => { await vi.advanceTimersByTimeAsync(1); });
   expect(view.result.current.data?.[0].listingWait?.stalled).toBe(false);

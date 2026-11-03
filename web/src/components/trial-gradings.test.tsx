@@ -1,7 +1,8 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
+import { emitChange, installFakeEventSource, liveWrapper, streamSubjects } from "@/lib/live-events.test-support";
 import { TrialGradings } from "./trial-gradings";
 
 const ORIGINAL = "36af7554-ad7d-4141-b9bb-d31b12933aa0";
@@ -16,7 +17,7 @@ function row(trialId: string, purpose: string, counted: boolean, reward: number,
       raw: null, reasoning: null, description: null, status: "scored", error: null, attempts: null, kind: null, judge_agent: null, judge_model: null }] };
 }
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 /** Render the panel for `trialId` with `rows` served by the gradings route. */
 function mount(trialId: string, rows: unknown[]) {
@@ -49,22 +50,28 @@ it("lists a queued judge by its status before its grade arrives, with no link", 
   expect(within(pending).queryByRole("link")).toBeNull();
 });
 
-it("polls while a grading is queued or running and shows it once it finishes", async () => {
+it("re-reads a moving grading on its job's change, never on a timer, then stops listening", async () => {
+  vi.useFakeTimers();
+  installFakeEventSource();
   const queued = { ...row(OTHER, "additional", false, 0, "gpt-5.4-mini"), trial_id: null, job_status: "pending", reward: null, reward_dimension: null,
     rewards: [], criterion_results: [] };
   const done = row(OTHER, "additional", false, 0.4, "gpt-5.4-mini");
   const original = row(ORIGINAL, "original", true, 1, "gpt-5.4");
   let calls = 0;
   vi.stubGlobal("fetch", vi.fn(async () => Response.json((calls++ === 0) ? [original, queued] : [original, done])));
-  render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <TrialGradings trialId={ORIGINAL} devUserId="dev-contributor" />
-    </QueryClientProvider>,
-  );
+  const { Wrapper } = liveWrapper();
+  render(<TrialGradings trialId={ORIGINAL} devUserId="dev-contributor" />, { wrapper: Wrapper });
 
-  const table = await screen.findByRole("region", { name: "Gradings of this run" });
-  await vi.waitFor(() => expect(within(table).getAllByRole("row")[2]).toHaveTextContent("0.40"), { timeout: 4000 });
-  expect(calls).toBeGreaterThanOrEqual(2);
+  await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+  expect(calls).toBe(1);
+  await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
+  expect(calls).toBe(1);
+  expect(streamSubjects()).toEqual([`job:${OTHER}`, `trial:${ORIGINAL}`]);
+  await act(async () => { emitChange([`job:${OTHER}`]); await vi.advanceTimersByTimeAsync(1); });
+  expect(calls).toBe(2);
+  const table = screen.getByRole("region", { name: "Gradings of this run" });
+  expect(within(table).getAllByRole("row")[2]).toHaveTextContent("0.40");
+  expect(streamSubjects()).toEqual([]);
 });
 
 it("shows nothing for a run graded once", async () => {

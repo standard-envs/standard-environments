@@ -16,19 +16,16 @@ import { GROUP_OWNERS, type GroupOwnerKind } from "@/data/leaderboard-group-owne
 import { type BenchmarkLeaderboardPage, type ComparisonGroup, type LeaderboardGroups } from "@/data/custom-benchmark-leaderboard";
 
 /** Saved comparison group, its scores and the shared editor, read by the Leaderboard and Analyze tabs alike. */
-export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", isAdmin = false, devUserId, working = false, canEdit = true, enabled = true, poll = true, sort = [] }: {
+export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", isAdmin = false, devUserId, canEdit = true, enabled = true, sort = [] }: {
   /** The owner's id: a custom benchmark's, or a public dataset's when `ownerKind` is "dataset". */
   benchmarkId: string;
   ownerKind?: GroupOwnerKind;
   /** Whether the viewer may save a dataset's public groups. */
   isAdmin?: boolean;
   devUserId: string;
-  working?: boolean;
   canEdit?: boolean;
   /** False skips every read, for a view whose benchmark has no saved groups. */
   enabled?: boolean;
-  /** False reads scores once per comparison instead of on a timer. */
-  poll?: boolean;
   /** `column:asc|desc` items, first key first; empty keeps rank order. */
   sort?: readonly string[];
 }) {
@@ -181,7 +178,7 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
     enabled: enabled && navigationRestored && (groupId !== null || !groupsQuery.isPending) && !live.page && live.fallbackReady && (!owner.groupRequired || effectiveGroupId !== null),
     queryKey: pageKey({ groupId: effectiveGroupId, partitionId, revision, offset, sort: sortKey, freshAfter: live.freshAfter }),
     queryFn: /** Read scores for the named comparison, order and page. */ ({ signal }) => owner.page(benchmarkId, { revision, offset, signal, groupId: effectiveGroupId, partitionId, sort }),
-    refetchInterval: poll ? (working ? 10_000 : 30_000) : false,
+    // No timer: REST answers once while Zero shows no page, and Zero's stored row carries each later change.
     // A sort change keeps the prior page dimmed and aria-busy, as paging does; dropping it
     // would swap the table for "Loading leaderboard…" and unmount the header just clicked.
     placeholderData: /** Retain prior scores only within the same comparison. */ (previous, previousQuery) => partialMatchKey(previousQuery?.queryKey ?? [], pageKey({ groupId: effectiveGroupId, partitionId, freshAfter: live.freshAfter })) ? previous : undefined,

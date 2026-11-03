@@ -92,7 +92,7 @@ kind `unsloth_studio`.
 | `GET /props`, `/slots` | Not served by the Studio backend (401/404) | llama.cpp enrichment applies to the runtime port only |
 | `POST /v1/load` | `{model_path, max_seq_length, n_parallel, gguf_variant, cache_type_kv, speculative_type, gpu_memory_mode, llama_extra_args, force_cancel_active, load_request_id}` in; loaded `context_length`, `native_context_length`, `parallel_slots`, `status`, `model`, `display_name` out | Fires in a background task; the platform never awaits it inline |
 | `POST /v1/unload` | `{model_path, force_cancel_active}` in; `{status, model}` out, or `422` naming the missing field | Followed by the same `refresh_endpoint` probe as a manual refresh |
-| `GET /v1/load-progress` | `{phase, bytes_loaded, bytes_total, fraction}`; `phase: null` and zeroed bytes when idle | Polled by the launcher; combined with the process-local job state |
+| `GET /v1/load-progress` | `{phase, bytes_loaded, bytes_total, fraction}`; `phase: null` and zeroed bytes when idle | Read every 2 s for each running load by the API's one load follower, which stores it on `model_endpoints.studio_load_progress`; the load form re-reads that row on an `endpoints:` live event (2026-11-03) |
 
 Load settings, measured on 2026-10-07 against Studio with llama.cpp `b11443`
 (`.notes/plans/probes/2026-10-07-studio-load-settings/`, one `load_*.json` and

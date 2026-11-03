@@ -566,7 +566,7 @@ same rule as the transcript and stream paths, so a failing bucket is never a 200
 with an empty listing. CLI-imported snapshots keep their older rule that an
 unavailable store leaves the unavailable path. The job read is the one
 deliberate exception: `live_trial_refs` logs a listing failure and lists no live
-trials for that poll, since the page polls it every second. The docker lane reads
+trials for that read, since the page re-reads it on each change to the job. The docker lane reads
 the worker's files while this host holds the folder. The worker ships the folder
 (ticket 457, `_ship_local_output`) and, once that upload is verified and the row
 committed, removes it; on a host without it, the `job_provider_phases` row lets

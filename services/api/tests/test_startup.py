@@ -483,6 +483,7 @@ async def test_lifespan_closes_the_secret_store(monkeypatch, tmp_path) -> None:
 
 async def test_lifespan_listens_for_task_qa_events(monkeypatch) -> None:
     """Unwired streams still work on the shared timer, so only this catches it."""
+    from ge_api.services.live_changes import LIVE_CHANNEL, live_wakes
     from ge_api.services.site_counts import SITE_COUNTS_CHANNEL, SiteCountsPublisher
     from ge_api.services.task_qa_wakes import TASK_QA_EVENT_CHANNEL, task_qa_wakes
 
@@ -514,8 +515,11 @@ async def test_lifespan_listens_for_task_qa_events(monkeypatch) -> None:
         pass
 
     channels = seen["channels"]
-    assert set(channels) == {TASK_QA_EVENT_CHANNEL, SITE_COUNTS_CHANNEL}
+    assert set(channels) == {TASK_QA_EVENT_CHANNEL, SITE_COUNTS_CHANNEL, LIVE_CHANNEL}
     assert channels[TASK_QA_EVENT_CHANNEL] == task_qa_wakes.receive
+    # Pages wait on live changes; a reconnect resyncs them, since notices were lost.
+    assert channels[LIVE_CHANNEL] == live_wakes.receive
+    assert seen["on_reconnect"] == (live_wakes.resync,)
     # The landing's counts recount on catalog notifications through the same connection.
     assert channels[SITE_COUNTS_CHANNEL].__func__ is SiteCountsPublisher.receive
 

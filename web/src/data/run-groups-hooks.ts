@@ -1,5 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 
+import { liveSubject, useLiveSubjects } from "@/lib/live-events";
+
 import {
   fetchRunGroup,
   fetchRunGroupCohort,
@@ -11,72 +13,29 @@ import {
   type BenchmarkSource,
   type RunGroupLane,
 } from "./run-groups-client";
-import { isActiveRunStatus, type RunStatus } from "./runs-client";
-
-const ACTIVE_POLL_INTERVAL_MS = 5_000;
-const IDLE_POLL_INTERVAL_MS = 30_000;
-
-export function runGroupsPollingInterval(
-  items:
-    | readonly {
-        readonly progress: {
-          readonly queuedCount: number;
-          readonly runningCount: number;
-        };
-      }[]
-    | undefined,
-) {
-  return items?.some(
-    (group) =>
-      group.progress.queuedCount > 0 || group.progress.runningCount > 0,
-  )
-    ? ACTIVE_POLL_INTERVAL_MS
-    : IDLE_POLL_INTERVAL_MS;
-}
-
-export function runGroupLineagePollingInterval(
-  items:
-    | readonly {
-        readonly status: RunStatus;
-        readonly isCurrent: boolean;
-      }[]
-    | undefined,
-  enabled: boolean,
-) {
-  if (!enabled) return false;
-  return items?.some(
-    (execution) =>
-      execution.isCurrent && isActiveRunStatus(execution.status),
-  )
-    ? ACTIVE_POLL_INTERVAL_MS
-    : IDLE_POLL_INTERVAL_MS;
-}
-
-export function runGroupRetryStatePollingInterval(
-  state:
-    | { readonly activeCount: number; readonly pendingCount: number }
-    | undefined,
-  enabled: boolean,
-) {
-  if (!enabled) return false;
-  return state && (state.activeCount > 0 || state.pendingCount > 0)
-    ? ACTIVE_POLL_INTERVAL_MS
-    : false;
-}
 
 export function useRunGroups(
   devUserId: string,
   source: BenchmarkSource,
   page: { readonly limit: number; readonly offset: number },
 ) {
-  return useQuery({
-    ...runGroupsQuery(devUserId, source, page),
-    refetchInterval: (query) =>
-      runGroupsPollingInterval(query.state.data?.items),
-  });
+  const query = runGroupsQuery(devUserId, source, page);
+  const groups = useQuery(query);
+  // The viewer's own groups start and change under `user`; a listed group that is still
+  // working changes under its own subject, whoever launched it.
+  useLiveSubjects([
+    liveSubject.user(devUserId),
+    ...(groups.data?.items ?? []).filter(groupWorking).map((group) => liveSubject.runGroup(group.groupId)),
+  ], query.queryKey);
+  return groups;
 }
 
-/** Share the benchmark's current run page without adding a second polling owner. */
+/** Whether a group still has tasks queued or running. */
+function groupWorking(group: { readonly progress: { readonly queuedCount: number; readonly runningCount: number } }) {
+  return group.progress.queuedCount > 0 || group.progress.runningCount > 0;
+}
+
+/** Share the benchmark's current run page without adding a second live owner. */
 export function runGroupsQuery(devUserId: string, source: BenchmarkSource, page: { readonly limit: number; readonly offset: number }) {
   return {
     queryKey: ["run-groups", devUserId, sourceKey(source), page.limit, page.offset],
@@ -85,19 +44,15 @@ export function runGroupsQuery(devUserId: string, source: BenchmarkSource, page:
 }
 
 export function useRunGroup(devUserId: string, groupId?: string) {
+  const queryKey = ["run-group", devUserId, groupId];
+  useLiveSubjects([liveSubject.runGroup(groupId)], queryKey);
   return useQuery({
-    queryKey: ["run-group", devUserId, groupId],
+    queryKey,
     queryFn: ({ signal }) => {
       if (!groupId) throw new Error("run group ID is required");
       return fetchRunGroup(groupId, signal);
     },
     enabled: Boolean(groupId),
-    refetchInterval: (query) =>
-      query.state.data &&
-      (query.state.data.progress.queuedCount > 0 ||
-        query.state.data.progress.runningCount > 0)
-        ? ACTIVE_POLL_INTERVAL_MS
-        : IDLE_POLL_INTERVAL_MS,
   });
 }
 
@@ -106,13 +61,14 @@ export function useRunGroupCohort(
   groupId: string,
   enabled: boolean,
 ) {
+  const queryKey = ["run-group-cohort", devUserId, groupId];
+  useLiveSubjects([enabled && liveSubject.runGroup(groupId)], queryKey);
   return useQuery({
-    queryKey: ["run-group-cohort", devUserId, groupId],
+    queryKey,
     queryFn: ({ signal }) =>
       fetchRunGroupCohort(groupId, {}, signal),
     enabled,
     staleTime: 30_000,
-    refetchInterval: enabled ? IDLE_POLL_INTERVAL_MS : false,
   });
 }
 
@@ -122,13 +78,13 @@ export function useRunGroupLineage(
   page: { readonly limit: number; readonly cursor: string | null },
   enabled: boolean,
 ) {
+  const queryKey = ["run-group-lineage", devUserId, groupId, page.limit, page.cursor];
+  useLiveSubjects([enabled && liveSubject.runGroup(groupId)], queryKey);
   return useQuery({
-    queryKey: ["run-group-lineage", devUserId, groupId, page.limit, page.cursor],
+    queryKey,
     queryFn: ({ signal }) =>
       fetchRunGroupLineage(groupId, page, signal),
     enabled,
-    refetchInterval: (query) =>
-      runGroupLineagePollingInterval(query.state.data?.items, enabled),
   });
 }
 
@@ -137,23 +93,29 @@ export function useRunGroupRetryState(
   groupId: string,
   enabled: boolean,
 ) {
+  const queryKey = ["run-group-retry-state", devUserId, groupId];
+  useLiveSubjects([enabled && liveSubject.runGroup(groupId)], queryKey);
   return useQuery({
-    queryKey: ["run-group-retry-state", devUserId, groupId],
+    queryKey,
     queryFn: ({ signal }) => fetchRunGroupRetryState(groupId, signal),
     enabled,
-    refetchInterval: (query) =>
-      runGroupRetryStatePollingInterval(query.state.data, enabled),
   });
 }
 
-/** The server's execution-lane registry with live readiness (one query per user). */
+/** The server's execution-lane registry with its readiness, read on open and on window
+ *  focus; no table holds readiness, and a launch is refused server-side when a lane is not ready. */
 export function useExecutionLanes(devUserId: string, enabled = true) {
   return useQuery({
-    queryKey: ["run-group-lane-readiness", devUserId],
+    queryKey: executionLanesKey(devUserId),
     queryFn: ({ signal }) => fetchRunGroupLaneReadiness(signal),
-    refetchInterval: 5_000,
+    refetchOnWindowFocus: true,
     enabled,
   });
+}
+
+/** The lane readiness query's key, for a launch that re-reads it on submit. */
+export function executionLanesKey(devUserId: string) {
+  return ["run-group-lane-readiness", devUserId] as const;
 }
 
 /** A lane's display name, or the raw provider for one the registry no longer lists. */

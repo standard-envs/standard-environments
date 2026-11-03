@@ -112,10 +112,7 @@ export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "cu
     // `allowed_setup_page_ids` (`serves_stored_page`), and Zero re-asks every 5 s, so the old row
     // leaves in about 4 s (zero-display-sync.md) and this REST read answers live, as Standard's does.
     enabled: !live.page && live.fallbackReady,
-    // Review finding (PR 1382, restore one shared fallback timer): main's shared timer still
-    // invalidated each waiting owner per tick, so N open pages made N reads then as now; this
-    // refetches as Standard's group bar does (leaderboard-group-bar.tsx), and a Zero page stops it.
-    refetchInterval: 30_000,
+    // No timer: REST answers once while Zero shows no page, and Zero's stored row carries each later change.
     queryFn: /** Aggregate matching runs for every configured model group. */ ({ signal }) => fetchModelGroupPage(ownerKind, benchmarkId, audience, offset, sort, signal),
   });
   const pageScope = JSON.stringify([...ownerKey, "page", { offset, sort: sortKey, freshAfter }]);

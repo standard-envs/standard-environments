@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { dismissIssue, issuesQuery, type ImprovementIssue, type IssueState } from "@/data/improvement-issues";
 import type { BenchmarkSource } from "@/data/run-groups-client";
 import { useIdentity } from "@/lib/identity";
+import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { useZeroImprovementIssues, type ZeroImprovementIssue } from "@/lib/zero-reads";
 
 /** Rows the replica keeps live, as `improvementIssues.viewport` takes at most. */
@@ -104,7 +105,10 @@ function IssueRow({ issue, refinable }: { issue: ImprovementIssue; refinable: bo
 export function AnalyzeIssues({ source, reports }: { source: BenchmarkSource; reports: string }) {
   const { identity, capabilities } = useIdentity();
   const refinable = capabilities.isAdmin && source.kind === "custom";
-  const listed = useQuery(issuesQuery(identity.userId, source, reports));
+  const issuesOptions = issuesQuery(identity.userId, source, reports);
+  const listed = useQuery(issuesOptions);
+  // A report's findings are recorded after it reads ready, and that write notifies its `analysis:` subject.
+  useLiveSubjects(reports.split(",").map((report) => liveSubject.analysis(report.split(":")[0]?.replace(/^undefined$/, ""))), issuesOptions.queryKey);
   const ids = useMemo(() => (listed.data ?? []).slice(0, LIVE_ROWS).map((issue) => issue.issueId), [listed.data]);
   const live = useZeroImprovementIssues(ids, ids.length > 0);
   const issues = useMemo(() => withLiveState(listed.data ?? [], Array.isArray(live) ? live : []), [listed.data, live]);

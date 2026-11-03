@@ -13,14 +13,13 @@ import { ScoresStatus } from "@/components/scores-status";
 import { useLeaderboardSort } from "@/lib/leaderboard-sort";
 
 /** Rank configurations by fractional mean score over complete benchmark rounds. */
-function StandardBenchmarkLeaderboard({ benchmarkId, devUserId, working = false, canEdit = true }: {
+function StandardBenchmarkLeaderboard({ benchmarkId, devUserId, canEdit = true }: {
   benchmarkId: string;
   devUserId: string;
-  working?: boolean;
   canEdit?: boolean;
 }) {
   const { sort, setSort } = useLeaderboardSort();
-  const { settings, query, groupsQuery, selectedGroup, groupId, partitionId, effectiveGroupId, chooseComparison, revision, setRevision, offset, setOffset, navigationRestored } = useLeaderboardComparison({ benchmarkId, devUserId, working, canEdit, sort });
+  const { settings, query, groupsQuery, selectedGroup, groupId, partitionId, effectiveGroupId, chooseComparison, revision, setRevision, offset, setOffset, navigationRestored } = useLeaderboardComparison({ benchmarkId, devUserId, canEdit, sort });
   if (!navigationRestored || query.isPending) return <section aria-label="Overall leaderboard" className="space-y-4 p-4">{settings}<p className="text-muted">Loading leaderboard…</p></section>;
   if (query.isError && (!query.data || accessFailure(query.error))) {
     return (
@@ -110,6 +109,6 @@ function StandardBenchmarkLeaderboard({ benchmarkId, devUserId, working = false,
 }
 
 /** Keep Standard behavior intact while offering a separately saved model leaderboard. */
-export function CustomBenchmarkLeaderboard(props: { benchmarkId: string; devUserId: string; working?: boolean; canEdit?: boolean }) {
+export function CustomBenchmarkLeaderboard(props: { benchmarkId: string; devUserId: string; canEdit?: boolean }) {
   return <LeaderboardGrouping {...props} standard={<StandardBenchmarkLeaderboard {...props} />} />;
 }

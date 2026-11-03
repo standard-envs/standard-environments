@@ -30,6 +30,8 @@ export function ApiKeys() {
   const [now, setNow] = useState(() => Date.now());
   // A key that expires while the page is open leaves the active list within half a minute.
   useEffect(() => {
+    // A local clock that reads nothing from the server, so it is not a poll (Code rule 10).
+    // eslint-disable-next-line no-restricted-syntax
     const timer = setInterval(() => setNow(Date.now()), 30_000);
     return () => clearInterval(timer);
   }, []);

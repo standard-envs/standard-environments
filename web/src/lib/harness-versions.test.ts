@@ -8,7 +8,6 @@ import {
   cardRowKey,
   carryHarnessVersions,
   harnessVersionsFor,
-  listingPollInterval,
   stalledIfOverdue,
   resolvedHarnessVersion,
   withListingWait,
@@ -208,7 +207,7 @@ describe("cardRowKey and cardRow", () => {
   });
 });
 
-describe("withListingWait and listingPollInterval", () => {
+describe("withListingWait and stalledIfOverdue", () => {
   const listing = {
     name: "codex",
     modelCatalog: { state: "credential_derived", choices: [], freshness: "unavailable", reason: "listing" },
@@ -218,20 +217,12 @@ describe("withListingWait and listingPollInterval", () => {
     modelCatalog: { state: "credential_derived", choices: ["openai/gpt-6.1-sol"], freshness: "fresh" },
   } as unknown as AgentRosterEntry;
 
-  it("polls a listing row every 3 s from the first read that saw it", () => {
+  it("keeps a listing row's wait from the first read that saw it", () => {
     const first = withListingWait(listing, undefined, 1_000);
     const later = withListingWait(listing, first, 61_000);
 
     expect(first.listingWait).toEqual({ since: 1_000, stalled: false });
     expect(later.listingWait).toEqual({ since: 1_000, stalled: false });
-    expect(listingPollInterval(later, 61_000)).toBe(3_000);
-  });
-
-  it("ends the poll at the deadline even when no read stamped it stalled (L5 review #3)", () => {
-    const first = withListingWait(listing, undefined, 1_000);
-
-    expect(listingPollInterval(first, 1_000 + LISTING_DEADLINE_MS - 1)).toBe(3_000);
-    expect(listingPollInterval(first, 1_000 + LISTING_DEADLINE_MS)).toBe(false);
   });
 
   it("marks an overdue wait stalled for a failed read, and leaves others alone", () => {
@@ -245,12 +236,11 @@ describe("withListingWait and listingPollInterval", () => {
     expect(stalledIfOverdue(listed, 1_000 + LISTING_DEADLINE_MS)).toBeUndefined();
   });
 
-  it("stops polling once the wait passes the deadline, and says so", () => {
+  it("marks the wait stalled once a read lands past the deadline", () => {
     const first = withListingWait(listing, undefined, 1_000);
     const late = withListingWait(listing, first, 1_000 + LISTING_DEADLINE_MS);
 
     expect(late.listingWait).toEqual({ since: 1_000, stalled: true });
-    expect(listingPollInterval(late)).toBe(false);
   });
 
   it("drops the wait once the list arrives, so the next wait starts afresh", () => {
@@ -258,7 +248,6 @@ describe("withListingWait and listingPollInterval", () => {
     const done = withListingWait(listed, first, 9_000);
 
     expect(done).not.toHaveProperty("listingWait");
-    expect(listingPollInterval(done)).toBe(false);
     expect(withListingWait(listing, done, 20_000).listingWait?.since).toBe(20_000);
   });
 

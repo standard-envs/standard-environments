@@ -79,6 +79,8 @@ class ModelEndpoint(Base):
     )
     created_at: Mapped[datetime] = created_at()
     studio_load_expires_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    #: The running load's last stored phase and bytes; null when no load runs.
+    studio_load_progress: Mapped[dict | None] = mapped_column(JSONB)
     last_seen_at: Mapped[datetime | None] = mapped_column(Timestamp)
     #: frp run id of the connector holding the proxy; a replaced one is ignored.
     relay_run_id: Mapped[str | None] = mapped_column(sa.Text)

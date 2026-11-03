@@ -31,7 +31,6 @@ import {
   useBenchmarkTaskNames,
   useCorpusTasks,
   useDataset,
-  GRADED_RESULTS_POLL_INTERVAL_MS,
 } from "@/data/hooks";
 import { datasetSource } from "@/data/run-groups-client";
 import { useIdentity } from "@/lib/identity";
@@ -171,7 +170,7 @@ function BenchmarkDetailForDataset({
   /** Full membership feeds per-task run counts; the Runs tab uses the server join. */
   const scoped = datasetId !== DERIVED_CORPUS_ID;
   const membership = useBenchmarkTaskNames(datasetId, identity.userId, scoped && tasksVisible, {
-    refetchInterval: view === "tasks" ? GRADED_RESULTS_POLL_INTERVAL_MS : false,
+    live: view === "tasks",
   });
 
   const page = tasks.data;

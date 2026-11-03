@@ -691,7 +691,7 @@ in many. The public benchmark page has no such column, since its rows are the or
   task-run batch endpoint, with an offset for older rows. Individually opened
   tasks share the same first-page batch and refresh as Show all. Each expansion fits its header and four measured rows, scrolls independently and
   appends older runs automatically, retaining loaded rows without pagination buttons.
-  Hidden Tasks pauses history polling and continuation reads; returning resumes them
+  Hidden Tasks stops listening for history changes and pauses continuation reads; returning resumes them
   with the expanded rows and loaded pages retained.
   Matching task versions and resolved evaluation configurations aggregate in the task history.
   The Trials count and chevron expand sibling trial rows under the same header,
@@ -761,8 +761,9 @@ in many. The public benchmark page has no such column, since its rows are the or
   `useRunGroups`, shared with the Runs tab) and rereads the members once per group
   that settles: one seen going inactive, one first seen already inactive, or one
   pushed off the first page by newer groups, which is followed on its own query
-  until it settles. A settle rereads Run scores too, and Run scores polls every 10 s
-  while any watched group is still working, so the first score shows from an empty page. Never on a timer, since a reread walks every member page. While a launch is pending,
+  until it settles. A settle rereads Run scores too, and Run scores re-reads on the
+  viewer's run changes (`user:`) and, while scores are being stored, on the score drain
+  (`scores`), so the first score shows from an empty page. Never on a timer, since a reread walks every member page. While a launch is pending,
   member changes wait (no reseed, no empty state) until it settles.
   A saved order re-seeds the table's local order in place, so the launcher and
   the selection survive the save. A membership change under an unsaved order
@@ -1324,9 +1325,8 @@ No fractional reward is overwritten and no pass/fail task status is introduced.
 Unavailable k values remain absent. Rows expose configuration details and per-task
 round grades linked to their trials and groups. The API paginates ranked rows and
 returns incomplete coverage and unresolved group references separately. The view
-polls every 10 seconds while observed runs are active and every 30 seconds otherwise
-while open, so older active groups outside the watched page cannot leave it stale.
-It also refreshes when runs settle or membership changes. Pagination uses the API
+reads once per comparison and never on a timer (2026-11-03): Zero's stored page is its
+live path, and it refreshes when runs settle or membership changes. Pagination uses the API
 response limit, including when the server clamps the requested page size.
 
 Public leaderboard, Run scores and overall leaderboard share pure configuration

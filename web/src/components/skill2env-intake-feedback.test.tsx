@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import * as skillApi from "@/data/skill2env-client";
+import { emitChange } from "@/lib/live-events.test-support";
 import { credential, defaultMocks, generation, generationPage, renderSection, source } from "./skill2env-feedback.test-support";
 
 beforeEach(() => {
@@ -13,6 +14,7 @@ afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
   vi.useRealTimers();
+  vi.unstubAllGlobals();
 });
 
 /** Opens the real form and selects its one retained SkillHub source. */
@@ -138,7 +140,7 @@ it.each(["success", "refusal"])("does not mask a confirmed %s or strand inputs w
   else expect(screen.getByRole("alert")).toHaveTextContent("Generation refused: source unavailable");
 });
 
-it("retains entered inputs and keeps active-generation polling through close and reopen", async () => {
+it("retains entered inputs and keeps following an active generation through close and reopen", async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   vi.mocked(skillApi.fetchSkillGenerations).mockResolvedValue(generationPage([generation]));
   const cancel = vi.spyOn(skillApi, "cancelSkillGeneration").mockResolvedValue();
@@ -153,15 +155,17 @@ it("retains entered inputs and keeps active-generation polling through close and
   expect(search).not.toBeVisible();
   const completed = { ...generation, status: "succeeded", stage: "completed" };
   vi.mocked(skillApi.fetchSkillGenerations).mockResolvedValue(generationPage([completed]));
-  await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
-  expect(skillApi.fetchSkillGenerations).toHaveBeenCalledTimes(2);
+  await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
+  expect(skillApi.fetchSkillGenerations).toHaveBeenCalledTimes(1);
+  await act(async () => { emitChange([`job:${generation.job_id}`]); await vi.advanceTimersByTimeAsync(1); });
+  await waitFor(() => expect(skillApi.fetchSkillGenerations).toHaveBeenCalledTimes(2));
   expect(client.getQueryData(["skill2env", "generations", "owner"])).toEqual({ pages: [generationPage([completed])], pageParams: [0] });
   await user.click(screen.getByRole("button", { name: "Open Skill2Env" }));
   expect(search).toBeVisible();
   expect(search).toHaveValue("code-review");
   expect(screen.getByLabelText("Task limit")).toHaveValue("3");
   expect(await screen.findByText(/succeeded.*completed/)).toBeVisible();
-  await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
   expect(skillApi.fetchSkillGenerations).toHaveBeenCalledTimes(2);
   expect(cancel).not.toHaveBeenCalled();
 });

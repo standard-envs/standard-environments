@@ -12,6 +12,7 @@ import { ApiRequestError, fetchOpenRouterModelSearch } from "@/data/client";
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.unstubAllGlobals();
 });
 
 import { runTargetRefusal, selectAvailableTargets } from "@/components/run-setup";
@@ -26,7 +27,8 @@ import type {
 
 import { AgentSelector } from "./agent-selector";
 import { modelsFrom, verdictOf } from "@/data/roster.test-support";
-import { LISTING_DEADLINE_MS, LISTING_POLL_MS, cardRowKey } from "@/lib/harness-versions";
+import { LISTING_DEADLINE_MS, cardRowKey } from "@/lib/harness-versions";
+import { emitChange, installFakeEventSource, liveWrapper, streamSubjects } from "@/lib/live-events.test-support";
 
 const NO_ROWS: ReadonlyMap<string, AgentRosterEntry> = new Map();
 
@@ -3977,8 +3979,10 @@ describe("Studio load form (studio-load layer 2)", () => {
     });
   });
 
-  it("re-checks endpoint state through onStudioLoadSettled when polling gives up (PR 409 round 3)", async () => {
+  it("re-checks endpoint state through onStudioLoadSettled when progress reads give up (PR 409 round 3)", async () => {
     vi.useFakeTimers();
+    installFakeEventSource();
+    const { Wrapper } = liveWrapper();
     const settled = vi.fn(async () => {});
     const onLoadStudioProgress = vi.fn(async () => {
       throw new Error("network blip");
@@ -4011,10 +4015,15 @@ describe("Studio load form (studio-load layer 2)", () => {
         onLoadStudioProgress={onLoadStudioProgress}
         onStudioLoadSettled={settled}
       />,
+      { wrapper: Wrapper },
     );
     fireEvent.click(screen.getByRole("button", { name: /^load$/i }));
     await vi.advanceTimersByTimeAsync(0);
-    for (let i = 0; i < 4; i += 1) await vi.advanceTimersByTimeAsync(2000);
+    const [subject] = streamSubjects();
+    expect(subject).toMatch(/^endpoints:/);
+    for (let i = 0; i < 4; i += 1) {
+      await act(async () => { emitChange([subject!]); await vi.advanceTimersByTimeAsync(0); });
+    }
     await vi.advanceTimersByTimeAsync(0);
     expect(onLoadStudioProgress).toHaveBeenCalledTimes(4);
     expect(settled).toHaveBeenCalledWith("1a2b3c4d-0000-4000-8000-000000000001");
@@ -4768,15 +4777,19 @@ describe("stored CLI lists (main VM)", () => {
     for (const row of loads) onLoadAgentModels.mockResolvedValueOnce(row);
     onLoadAgentModels.mockResolvedValue(loads.at(-1));
     const onTargetsChange = vi.fn();
+    installFakeEventSource();
+    const { Wrapper } = liveWrapper();
     render(
-      <AgentSelector
-        agents={[verdictOf(loads[0]!)]}
-        rows={new Map()}
-        onLoadAgentModels={onLoadAgentModels}
-        targets={[]}
-        onTargetsChange={onTargetsChange}
-        pickHarnessVersions
-      />,
+      <Wrapper>
+        <AgentSelector
+          agents={[verdictOf(loads[0]!)]}
+          rows={new Map()}
+          onLoadAgentModels={onLoadAgentModels}
+          targets={[]}
+          onTargetsChange={onTargetsChange}
+          pickHarnessVersions
+        />
+      </Wrapper>,
     );
     return { onLoadAgentModels, onTargetsChange };
   };
@@ -4795,7 +4808,20 @@ describe("stored CLI lists (main VM)", () => {
       await userEvent.selectOptions(screen.getByRole("combobox", { name: "Harness" }), "codex");
       expect(await screen.findByText(/main VM is listing this sign-in's models/)).toBeVisible();
       await act(async () => {
-        await vi.advanceTimersByTimeAsync(2 * LISTING_POLL_MS);
+        await vi.advanceTimersByTimeAsync(60_000);
+      });
+      // The wait reads nothing until the sign-in's listing is stored.
+      expect(view.onLoadAgentModels).toHaveBeenCalledTimes(1);
+      const subjects = streamSubjects();
+      expect(subjects).toEqual([expect.stringMatching(/^listings:/)]);
+      await act(async () => {
+        emitChange(subjects);
+        await vi.advanceTimersByTimeAsync(1);
+      });
+      expect(view.onLoadAgentModels).toHaveBeenCalledTimes(2);
+      await act(async () => {
+        emitChange(subjects);
+        await vi.advanceTimersByTimeAsync(1);
       });
 
       await waitFor(() =>
@@ -4817,7 +4843,7 @@ describe("stored CLI lists (main VM)", () => {
 
       await userEvent.selectOptions(screen.getByRole("combobox", { name: "Harness" }), "codex");
       await act(async () => {
-        await vi.advanceTimersByTimeAsync(LISTING_DEADLINE_MS + LISTING_POLL_MS);
+        await vi.advanceTimersByTimeAsync(LISTING_DEADLINE_MS + 1);
       });
 
       expect(
@@ -4825,11 +4851,12 @@ describe("stored CLI lists (main VM)", () => {
           "codex: The main VM has not listed this sign-in's codex models yet.",
         ),
       ).toBeVisible();
-      const reads = view.onLoadAgentModels.mock.calls.length;
+      expect(view.onLoadAgentModels).toHaveBeenCalledTimes(1);
+      expect(streamSubjects()).toEqual([]);
       await act(async () => {
-        await vi.advanceTimersByTimeAsync(5 * LISTING_POLL_MS);
+        await vi.advanceTimersByTimeAsync(60_000);
       });
-      expect(view.onLoadAgentModels).toHaveBeenCalledTimes(reads);
+      expect(view.onLoadAgentModels).toHaveBeenCalledTimes(1);
       expect(view.onTargetsChange).not.toHaveBeenCalled();
     } finally {
       vi.useRealTimers();

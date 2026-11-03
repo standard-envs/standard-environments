@@ -102,6 +102,7 @@ import {
   selectionButton,
   task,
 } from "./benchmark-detail.test-support";
+import { emitChange } from "@/lib/live-events.test-support";
 
 /** A batch page as the server sends it when it has no totals to report. */
 const NO_RUN_TOTALS = { configurations: [], gradeCounts: {}, scoresUpdating: false, scoresStale: false } as const;
@@ -133,6 +134,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
@@ -1353,7 +1355,9 @@ describe("BenchmarkDetail", () => {
     ).toBeInTheDocument());
 
     count = 0;
-    await act(async () => vi.advanceTimersByTimeAsync(30_100));
+    await act(async () => vi.advanceTimersByTimeAsync(120_000));
+    expect(batch).toHaveBeenCalledTimes(1);
+    await act(async () => { emitChange(["user:dev-contributor"]); await vi.advanceTimersByTimeAsync(1); });
 
     await vi.waitFor(() => expect(batch).toHaveBeenCalledTimes(2));
     expect(batch).toHaveBeenLastCalledWith([visibleTask.id], 20, expect.anything());
@@ -1445,7 +1449,7 @@ describe("BenchmarkDetail", () => {
     expect(within(table).getByText("xhigh + high")).toBeInTheDocument();
   });
 
-  it("refreshes zero grade counts and open results without refreshing static queries", async () => {
+  it("refreshes zero grade counts and open results on the viewer's run changes without refreshing static queries", async () => {
     vi.useFakeTimers();
     const grades: Run[] = [];
     const detail = vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
@@ -1461,13 +1465,15 @@ describe("BenchmarkDetail", () => {
     await vi.waitFor(() => expect(screen.getByLabelText("0 graded trials")).toBeInTheDocument());
 
     grades.push(run());
-    await act(async () => vi.advanceTimersByTimeAsync(30_100));
+    await act(async () => vi.advanceTimersByTimeAsync(120_000));
+    expect(screen.getByLabelText("0 graded trials")).toBeInTheDocument();
+    await act(async () => { emitChange(["user:dev-contributor"]); await vi.advanceTimersByTimeAsync(1); });
     await vi.waitFor(() => expect(screen.getByRole("button", { name: "1 graded trial" })).toBeInTheDocument());
     fireEvent.click(screen.getByRole("button", { name: "1 graded trial" }));
     await vi.waitFor(() => expect(screen.getByRole("table", { name: "Graded runs" })).toBeInTheDocument());
 
     grades.push(run({ jobId: "second", reward: 0 }));
-    await act(async () => vi.advanceTimersByTimeAsync(30_100));
+    await act(async () => { emitChange(["user:dev-contributor"]); await vi.advanceTimersByTimeAsync(1); });
     await vi.waitFor(() => expect(screen.getByRole("button", { name: "2 graded trials" })).toBeInTheDocument());
     expect(within(screen.getByRole("table", { name: "Graded runs" })).getAllByRole("row")).toHaveLength(3);
     expect(results).toHaveBeenCalledTimes(2);

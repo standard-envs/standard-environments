@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { useModelSettings } from "@/lib/use-model-settings";
@@ -36,8 +36,8 @@ import {
   studioLoadRefusal,
   withSamplingPending,
 } from "@/lib/harness-routing";
+import { useExecutionLanes } from "@/data/run-groups-hooks";
 import {
-  fetchRunGroupLaneReadiness,
   sourceHref,
   sourceKey,
   submitComparison,
@@ -321,11 +321,7 @@ function BenchmarkRunLauncherIntent({
   const [launchNotice, setLaunchNotice] = useState<string | null>(null);
   // The key of the last unsettled launch, reused only for that exact request.
   const idempotencyKey = useRef<{ key: string; fingerprint: string } | null>(null);
-  const laneReadiness = useQuery({
-    queryKey: ["run-group-lane-readiness", devUserId],
-    queryFn: ({ signal }) => fetchRunGroupLaneReadiness(signal),
-    refetchInterval: 5_000,
-  });
+  const laneReadiness = useExecutionLanes(devUserId);
   const controlledSelectionKey = resultKey ?? (taskSelection
     ? JSON.stringify(
         taskSelection.mode === "all"
@@ -586,6 +582,8 @@ function BenchmarkRunLauncherIntent({
   /** Apply settings and submit each compatible sibling group under one launch key. */
   async function launch() {
     if (!runLane || laneRefusal || maxConcurrencyRefusal || maxSpendRefusal) return;
+    // Readiness has no write to wait on, so a launch reads it again; the API refuses an unready lane.
+    void laneReadiness.refetch();
     const groups = siblingRunGroups(targets);
     const configuredGroups = groups.map((group) =>
       configuredRunRequest({

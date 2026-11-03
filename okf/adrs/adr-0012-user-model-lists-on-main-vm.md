@@ -104,10 +104,10 @@ keeps no state on its host and Harbor already installs the picked release per tr
 
 ## Consequences
 
-- A launcher card, or a first-time sign-in's pick, waits on `listing` (polled every
-  3 s, then a stall note after 120 s); a dev stack without the sweep shows that state
-  rather than running a CLI.
-- The shared judge picker uses the same polling interval and deadline for each
+- A launcher card, or a first-time sign-in's pick, waits on `listing` (re-read when the
+  main VM stores the listing, a `listings:` live event since 2026-11-03; a stall note after
+  120 s); a dev stack without the sweep shows that state rather than running a CLI.
+- The shared judge picker uses the same live wait and deadline for each
   selected credential, with a retry after the deadline; a pending catalog is not
   reported as a removed model or a rejected credential.
 - Between a CLI release and the next image build, a list is labelled with the baked

@@ -65,7 +65,7 @@ flags and `computed_at`. The browser's
 REST query (`pageReadResult`) exactly as the Standard group bar does. The
 `modelGroupSettings` table, its `model_group_settings` permission kind and the browser's
 shared 30-second fallback timer are gone; while Zero does not show the page, the REST page
-refetches every 30 seconds. Each later change of the shown page (a new Zero row, a REST
+answers once and is not re-read on a timer (2026-11-03, `okf/architectures/live-events.md`). Each later change of the shown page (a new Zero row, a REST
 answer, or a refused REST read, which is how a hidden saved task arrives once Zero drops
 the row) reads the saved setup again, as the Standard group bar re-reads its groups summary,
 so another editor's save reaches the management panel; the first is the page arriving and reads nothing. A share or role change writes nothing: the next query

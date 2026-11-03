@@ -36,7 +36,11 @@ from ge_api.services.endpoints import (
     routing_snapshot,
 )
 from ge_core.adapters.litellm_proxy import LiteLlmProxyClient
-from ge_core.adapters.self_hosted_probe import EndpointTransport, HttpxEndpointTransport
+from ge_core.adapters.self_hosted_probe import (
+    EndpointTransport,
+    HttpxEndpointTransport,
+    ProbeTarget,
+)
 from ge_core.adapters.studio_control import (
     STUDIO_LOAD_TIMEOUT_SECONDS,
     StudioControlError,
@@ -84,11 +88,14 @@ _MAX_JOBS = 256
 _SETTINGS_WAIT_SECONDS = 900
 _SETTINGS_POLL_SECONDS = 2
 _SETTINGS_LEASE_SECONDS = _SETTINGS_WAIT_SECONDS + STUDIO_LOAD_TIMEOUT_SECONDS + 120
+#: Studio has no progress push, so one follower per process reads every running load
+#: at the cadence the load form read it before (studio-load-form.tsx, 2 s).
+_FOLLOW_SECONDS = 2
 
 
 @dataclass
 class StudioLoadJob:
-    """A load attempt this process started; state is polled, never awaited."""
+    """A load attempt this process started; its progress is stored for the page."""
 
     load_request_id: str
     gateway_alias: str
@@ -98,6 +105,75 @@ class StudioLoadJob:
     task: asyncio.Task[None] | None = field(default=None, repr=False)
     phase: str | None = None
     model_id: str | None = None
+    lease_until: datetime | None = None
+    #: Where the follower reads Studio's progress, once the load resolved it.
+    follow: tuple[EndpointTransport, ProbeTarget] | None = field(
+        default=None, repr=False
+    )
+    stored: dict | None = field(default=None, repr=False)
+
+
+#: Each process's one follower, by the identity of the job registry it follows.
+_followers: dict[int, asyncio.Task[None]] = {}
+
+
+def _stored_progress(job: StudioLoadJob, live: StudioLoadProgress | None) -> dict:
+    """The progress row a page reads: the job's own phase first, then Studio's."""
+    return {
+        "phase": job.phase or (live.phase if live is not None else None),
+        "bytes_loaded": live.bytes_loaded if live is not None else 0,
+        "bytes_total": live.bytes_total if live is not None else 0,
+        "fraction": live.fraction if live is not None else 0.0,
+    }
+
+
+def _ensure_follower(
+    jobs: dict[UUID, StudioLoadJob],
+    sessionmaker: async_sessionmaker[AsyncSession],
+) -> None:
+    """Start this registry's follower unless one is already following it."""
+    running = _followers.get(id(jobs))
+    if running is None or running.done():
+        _followers[id(jobs)] = asyncio.create_task(_follow_loads(jobs, sessionmaker))
+
+
+async def _follow_loads(
+    jobs: dict[UUID, StudioLoadJob],
+    sessionmaker: async_sessionmaker[AsyncSession],
+) -> None:
+    """Store every running load's progress when it changes; exit once none runs."""
+    try:
+        while True:
+            await asyncio.sleep(_FOLLOW_SECONDS)
+            loading = [
+                (key, job) for key, job in jobs.items() if job.state == "loading"
+            ]
+            if not loading:
+                return
+            for endpoint_id, job in loading:
+                live = None
+                if job.follow is not None:
+                    try:
+                        live = await fetch_load_progress(*job.follow)
+                    except Exception:
+                        logger.debug("load progress unavailable for %s", endpoint_id)
+                stored = _stored_progress(job, live)
+                if stored == job.stored or job.state != "loading":
+                    continue
+                async with sessionmaker() as session:
+                    await session.execute(
+                        sa.update(ModelEndpoint)
+                        .where(
+                            ModelEndpoint.endpoint_id == endpoint_id,
+                            ModelEndpoint.studio_load_expires_at == job.lease_until,
+                        )
+                        .values(studio_load_progress=stored)
+                    )
+                    await session.commit()
+                job.stored = stored
+    finally:
+        if _followers.get(id(jobs)) is asyncio.current_task():
+            del _followers[id(jobs)]
 
 
 @dataclass(frozen=True)
@@ -400,6 +476,7 @@ async def begin_load(
         gateway_alias=gateway_alias,
         started_at=datetime.now(UTC),
         model_id=model.model_id,
+        lease_until=lease_until,
     )
     jobs[endpoint.endpoint_id] = job
     _enforce_registry_cap(jobs)
@@ -445,6 +522,7 @@ async def begin_load(
                         f"the endpoint is unreachable ({target.value})"
                     )
                 sent_secrets = _sent_secrets(target.api_key, options)
+                job.follow = (transport or HttpxEndpointTransport(), target)
                 # A transport failure may follow a swap Studio already made.
                 load_sent = True
                 await load_model(
@@ -582,11 +660,12 @@ async def begin_load(
                         ModelEndpoint.endpoint_id == endpoint_id,
                         ModelEndpoint.studio_load_expires_at == lease_until,
                     )
-                    .values(studio_load_expires_at=None)
+                    .values(studio_load_expires_at=None, studio_load_progress=None)
                 )
                 await lease_session.commit()
 
     job.task = asyncio.create_task(run())
+    _ensure_follower(jobs, sessionmaker)
     return job
 
 
@@ -624,26 +703,6 @@ async def unload(
     return refreshed
 
 
-async def _best_effort_progress(
-    session: AsyncSession,
-    store: SecretStore,
-    settings: Settings,
-    resolver: Resolver | None,
-    transport: EndpointTransport | None,
-    endpoint: ModelEndpoint,
-) -> StudioLoadProgress | None:
-    """A tracked job is reported from its own state; the live poll is a
-    bonus that must not turn an unreachable server into a 502."""
-    try:
-        target = await _target(session, store, settings, resolver, endpoint)
-        return await fetch_load_progress(transport or HttpxEndpointTransport(), target)
-    except Exception:
-        logger.debug(
-            "live load-progress unavailable for endpoint %s", endpoint.endpoint_id
-        )
-        return None
-
-
 async def progress(
     session: AsyncSession,
     store: SecretStore,
@@ -676,9 +735,9 @@ async def progress(
         None,
     ) or _model_row(endpoint, gateway_alias)
     if job is not None and job.state != "loaded":
-        live = await _best_effort_progress(
-            session, store, settings, resolver, transport, endpoint
-        )
+        # The follower stores a running load's progress; the read serves that row.
+        stored = endpoint.studio_load_progress if job.state == "loading" else None
+        live = StudioLoadProgress(**stored) if stored else None
         return StudioProgressView(state=job.state, job=job, progress=live)
     if tracked is not None and tracked.state == "loading":
         # Another alias is loading; the endpoint-wide live phase is its

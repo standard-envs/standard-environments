@@ -9,6 +9,9 @@ import type { CorpusTask } from "@/data/dataset-client";
 import * as runGroupsApi from "@/data/run-groups-client";
 import type { RunGroup, RunGroupPage } from "@/data/run-groups-client";
 
+import { LiveEventsProvider } from "@/lib/live-events";
+import { installFakeEventSource } from "@/lib/live-events.test-support";
+
 import { CustomBenchmarkDetail } from "./custom-benchmark-detail";
 
 export const BENCHMARK_ID = "5d0c1e2f-0000-4000-8000-00000000c0de";
@@ -39,12 +42,13 @@ export function member(index: number): CustomBenchmarkMember {
 
 /** Renders the detail page on a view, returning its query client. */
 export function renderDetail(view: "tasks" | "runs" | "scores" | "prompts" | "qa" | "leaderboard" = "tasks") {
+  installFakeEventSource();
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: 0 } },
   });
-  /** Provides this test's query client to the tree under test. */
+  /** Provides this test's query client and a fake live stream to the tree under test. */
   const Wrapper = ({ children }: { children: ReactNode }) => (
-    <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    <QueryClientProvider client={client}><LiveEventsProvider>{children}</LiveEventsProvider></QueryClientProvider>
   );
   return {
     client,

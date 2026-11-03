@@ -51,7 +51,9 @@ scrubs one complete step at a time, and inserts at most 32 chunks per batch.
 Scopes that exceed a preparation limit publish `unavailable` with `display_limit`;
 they are never truncated, and retained original files remain downloadable.
 An absent step stays pending while the trial's preparation request is active;
-only a completed preparation can establish that the step artifact is absent.
+only a completed preparation can establish that the step artifact is absent. The
+trial page re-reads a pending preparation when its projection row is written (a
+`trial:` live event, `okf/architectures/live-events.md`), never on a timer.
 
 A durable database queue leases preparation to a serial control-worker consumer.
 The display consumer is supervised by the worker: unexpected cancellation or

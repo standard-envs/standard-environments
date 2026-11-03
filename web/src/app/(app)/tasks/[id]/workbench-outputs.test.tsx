@@ -24,6 +24,9 @@ import * as runGroupsApi from "@/data/run-groups-client";
 import * as trialStream from "@/data/trial-stream";
 import type { TrialStreamEvent } from "@/data/trial-stream";
 
+import { LiveEventsProvider } from "@/lib/live-events";
+import { emitChange, installFakeEventSource } from "@/lib/live-events.test-support";
+
 import { Workbench } from "./workbench";
 
 vi.mock("next/navigation", () => ({
@@ -231,8 +234,9 @@ async function renderActiveWorkbench(options: {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: 0 } },
   });
+  installFakeEventSource();
   const Wrapper = ({ children }: { children: ReactNode }) => (
-    <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    <QueryClientProvider client={client}><LiveEventsProvider>{children}</LiveEventsProvider></QueryClientProvider>
   );
   render(<Workbench taskId={TASK_ID} initialJobId={JOB_ID} />, { wrapper: Wrapper });
   // Transcript is always present once the run slot renders, whether the
@@ -243,6 +247,7 @@ async function renderActiveWorkbench(options: {
 }
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   window.history.replaceState(null, "", window.location.pathname);
@@ -493,14 +498,15 @@ it("workbench hides Outputs and grading retry until a retained trial exists, the
   expect(sawLiveRefRequest).toBe(false);
 });
 
-it("workbench's grading retry chip stops polling once the replacement job lands, without a reload (round 2 finding 2)", async () => {
+it("workbench's grading retry chip follows the replacement job's changes until it lands, without a reload (round 2 finding 2)", async () => {
   // fetchRecordedTrajectory (useWorkspace's transcript query, since TRANSCRIPT
   // has no steps) also GETs the bare /trials/{id} path — the identical URL
   // the retry-state endpoint uses — so the sequence below is keyed off
   // whether the retry mutation actually fired, not off a raw call count.
-  // Late Codex review on PR 396: while the replacement runs, the poll reads
+  // Late Codex review on PR 396: while the replacement runs, each change re-reads
   // the small job row, not the trial detail; the detail is re-read once the
   // job lands.
+  vi.useFakeTimers({ shouldAdvanceTime: true });
   const REPLACEMENT = "26af7554-ad7d-4141-b9bb-d31b12933aa0";
   let retryTriggered = false;
   let jobReads = 0;
@@ -543,7 +549,7 @@ it("workbench's grading retry chip stops polling once the replacement job lands,
   });
 
   // The workbench spies fetchJob for the source job; the shared control
-  // polls the replacement through the same client call, so answer by id.
+  // re-reads the replacement through the same client call, so answer by id.
   fetchJob.mockImplementation(async (jobId: string) => {
     if (jobId !== REPLACEMENT) return { ...JOB, status: "succeeded", trialIds: [TRIAL_ID] };
     jobReads += 1;
@@ -559,17 +565,19 @@ it("workbench's grading retry chip stops polling once the replacement job lands,
 
   await userEvent.click(await screen.findByRole("button", { name: "Retry grading" }));
   expect(await screen.findByText("retrying grading")).toBeInTheDocument();
+  await vi.waitFor(() => expect(jobReads).toBe(1));
+  await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
+  expect(jobReads).toBe(1);
 
   // No user action and no reload between "retrying" and "succeeded": only
-  // the control's own poll can produce this transition.
-  expect(
-    await screen.findByText("grading retry succeeded", {}, { timeout: 5000 }),
-  ).toBeInTheDocument();
+  // the replacement job's change event can produce this transition.
+  await act(async () => { emitChange([`job:${REPLACEMENT}`]); });
+  expect(await screen.findByText("grading retry succeeded")).toBeInTheDocument();
   // The retry action stays available beside the terminal chip.
   expect(await screen.findByRole("button", { name: "Retry grading" })).toBeEnabled();
-  expect(jobReads).toBeGreaterThanOrEqual(2);
+  expect(jobReads).toBe(2);
   // One detail read to learn of the replacement, one after it landed; the
-  // transcript query shares this URL, so allow its reads but no 1.5s poll.
+  // transcript query shares this URL, so allow its reads but no timed re-read.
   expect(detailReadsAfterTrigger).toBeLessThanOrEqual(4);
 });
 

@@ -1,6 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
@@ -67,20 +68,20 @@ export function TrialAnalysisControl({
   const latest = useQuery({
     queryKey: key,
     queryFn: () => fetchTrialAnalysis(trialId),
-    refetchInterval: (q) => (active(q.state.data) ? 1500 : false),
   });
   const selected = useQuery({
     queryKey: [...key, selectedId],
     queryFn: () => fetchTrialAnalysisAttempt(trialId, selectedId!),
     enabled: Boolean(selectedId),
-    refetchInterval: (q) => (active(q.state.data) ? 1500 : false),
   });
+  // A running analysis's row writes notify its trial's subject, which re-reads every
+  // query under `key`: the latest, the picked attempt and the history.
+  useLiveSubjects([(active(latest.data) || active(selected.data)) && liveSubject.trial(trialId)], key);
   const value = selectedId ? selected.data : latest.data;
   const history = useQuery({
     queryKey: [...key, "history", offset],
     queryFn: () => fetchTrialAnalysisHistory(trialId, offset),
     enabled: historyOpen,
-    refetchInterval: active(latest.data) ? 1500 : false,
   });
   const report = useQuery({
     queryKey: [...key, "report", value?.jobId],

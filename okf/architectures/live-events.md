@@ -1,0 +1,127 @@
+---
+type: architecture
+title: "Browser Live Events"
+description: "How an open page waits for the row change it needs: table triggers notify subjects on commit, the API streams subject names over SSE, and the page re-reads through REST; no page re-reads on a timer."
+resource: "web/src/lib/live-events.tsx"
+tags:
+  - architecture
+  - web
+  - api
+  - database
+timestamp: "2026-11-03T12:00:00Z"
+status: draft
+sources:
+  - resource: "services/api/migrations/versions/20261103_live_changes_notify.py"
+  - resource: "services/api/src/ge_api/services/live_changes.py"
+  - resource: "services/api/src/ge_api/routers/live.py"
+  - resource: "web/src/lib/live-events.tsx"
+covers:
+  - "services/api/migrations/versions/20261103_live_changes_notify.py"
+  - "services/api/migrations/versions/20261103_studio_load_progress.py"
+  - "services/api/src/ge_api/services/live_changes.py"
+  - "services/api/src/ge_api/routers/live.py"
+  - "services/api/src/ge_api/services/task_share_invalidation.py"
+  - "services/api/src/ge_api/services/studio_control.py"
+  - "web/src/lib/live-events.tsx"
+  - "web/src/lib/live-events.test-support.tsx"
+  - "web/eslint.config.mjs"
+related:
+  - "okf/architectures/zero-display-sync.md"
+  - "okf/runbooks/agent-and-review.md"
+---
+
+# Browser Live Events
+
+CLAUDE.md Code rule 10 forbids polling in every layer. A page that waits for something
+(a job to start, scores to be stored, a model list to land) waits for an event instead of
+re-reading on a timer. The event path reuses what already runs: Postgres NOTIFY, the API's
+one LISTEN connection per replica, and the SSE response shape of the Task QA stream.
+
+## Rules this sets for users
+
+- An open page re-reads as soon as the change it waits on commits. After a frame, a stream
+  holds its next one for `BATCH_SECONDS` (1 s), so a burst of writes costs one re-read a
+  second. No page re-reads on a timer.
+- If a tab's live stream drops, the page re-reads once when it reconnects, then waits again.
+- A stream carries only subject names ("this changed"), never data. Access is checked once,
+  when the tab subscribes, with the read rules Zero and REST use (`sync_reads`). A subject
+  the viewer may not read is dropped from the stream without an error, so that page simply
+  hears nothing for it; every re-read still goes through REST, so a viewer who loses access
+  gets the REST refusal on the next read. A per-user subject is only ever the viewer's own.
+- The run launcher reads lane readiness when it opens, on window focus, and on submit, and
+  the API still refuses a launch on a lane that is not ready.
+- The endpoint list re-reads when an endpoint's stored status or probe changes and on window
+  focus. A relay whose heartbeats stop without a CloseProxy shows as disconnected on the next
+  focus or change, because heartbeats update `last_seen_at`, which no trigger watches.
+- Job logs re-read when the job's status or stage changes, plus a Refresh logs button,
+  until the job-log live tail lands.
+
+## Database: triggers name subjects
+
+Migration `20261103_live_changes_notify` holds one registry, `LIVE_TABLES`: per table, the
+subjects a change names (a SQL query over the written row `r`) and the columns a page waits
+on. Each row becomes a function `live_change_<table>()` and two triggers: one on insert and
+delete, one on update guarded by `WHEN (OLD.cols IS DISTINCT FROM NEW.cols)`, so a heartbeat
+or counter column that no page waits on sends nothing. The function calls
+`pg_notify('ge_live_changes', '<kind>:<id>')` once per subject. Postgres sends a
+notification only at commit, folds repeats within one transaction, and takes no row lock, so
+every writer (worker, API, Temporal activities) is covered without being edited. The next
+table is one more registry row.
+
+| Kind | Key | Who may hear it |
+|---|---|---|
+| `job`, `trial`, `run_group`, `analysis` | row id | the `sync_reads` read rule of the same name |
+| `user` | user id | that user: their jobs, run groups and analyses |
+| `endpoints`, `listings`, `repo_imports`, `skill2env` | user id | that user, kept apart from `user` so a busy run wakes none of these pages |
+| `scores` | none | any signed-in viewer: the score drain finishing |
+| `pipelines` | none | any signed-in viewer: the pipelines page lists every run |
+
+## API: one stream per tab
+
+`main.py` adds `ge_live_changes` to the existing `TaskShareAuthorizationListener`, and the
+listener calls `live_wakes.resync` after a reconnect (notices may have been lost while it was
+down). `GET /live/stream?s=<subject>...` (`routers/live.py`) checks the asked subjects once
+through `readable_subjects` and the `LIVE_KINDS` registry, sends `event: ready` with the
+subjects it kept, then one `data:` frame per batch of changed subjects. After a frame it holds
+`BATCH_SECONDS` before the next, as Task QA does, so a burst of writes is one re-read. A
+`resync` frame tells the tab to re-read everything. `LiveWakes` keeps streams by subject and
+runs one heartbeat timer per process while any stream is open, which also keeps the tunnel
+from closing an idle stream.
+
+## Browser: one EventSource, many queries
+
+`LiveEventsProvider` (in the `(app)` layout) opens one `EventSource` per tab while any
+subscription exists. `useLiveSubjects(subjects, queryKey)` registers a query's subjects and
+invalidates that key when one changes; falsy subjects subscribe to nothing, which is how a
+query waits only while it is queued or running. Subscriptions added in one tick reopen the
+stream once, and the old stream stays open until the new one sends `ready`, so no change
+falls between them. `readUntil` and `waitForQuery` serve the two imperative waits (a first
+pick, a relist) the same way, each with its own deadline and no timer re-read.
+
+A page reads a row and then subscribes, so a change can land in between. Two rules close
+that gap. When a stream sends `ready`, every subscription whose subject that stream newly
+hears re-reads once. When a subscription joins a stream that already hears its subject, it
+re-reads only if a frame for that subject arrived after its query's read began.
+
+`web/eslint.config.mjs` refuses a `refetchInterval` that is not `false`, any `setInterval`, a
+sleep inside a loop, and a refetch inside a loop, outside tests. Three lines carry a reasoned
+disable: the API keys page's clock, the grade panel's score animation, and the repo import
+page's one-click retry of failed sets.
+
+## Studio load progress
+
+Unsloth Studio has no progress push (`GET /v1/load-progress` is a snapshot; recorded
+OpenAPI probe, 2026-10-04). A process that runs loads runs one follower across all of them
+(`_follow_loads` in `studio_control.py`): every 2 s it reads each running load's snapshot and
+stores it on `model_endpoints.studio_load_progress` when it changed, which the
+`model_endpoints` trigger turns into an `endpoints:` event. The load form re-reads the
+progress route on that event, and the route serves the stored row instead of asking Studio.
+The load task clears the column with its lease. Load state and errors still live in the
+process-local job registry, as before.
+
+## Out of scope
+
+Server-side timers stay as they are and are listed in the PR: Zero's publication check and
+retransform, the Zero VM release read, Deploy's report reads, the bucket trial stream's
+fixed re-ask in `routers/trials.py`, and `_wait_for_endpoint` in `studio_control.py`, which
+re-reads trial use every 2 s before applying Studio settings.

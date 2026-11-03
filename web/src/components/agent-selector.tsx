@@ -48,6 +48,8 @@ import {
 } from "@/data/client";
 import { ModelSamplingForm } from "@/components/model-sampling-form";
 import { StudioLoadForm } from "@/components/studio-load-form";
+import { useIdentity } from "@/lib/identity";
+import { liveSubject, readUntil, useLiveEvents } from "@/lib/live-events";
 import type { StudioSettingsModel } from "@/lib/use-model-settings";
 import { ModelSettingsForm } from "@/components/model-settings-form";
 import type { SettingsSave } from "@/components/model-sampling-form";
@@ -59,7 +61,6 @@ import {
   carryHarnessVersions,
   catalogIsListing,
   LISTING_DEADLINE_MS,
-  LISTING_POLL_MS,
   listingStalledMessage,
   MAX_COMPARED_VERSIONS,
   resolvedHarnessVersion,
@@ -828,6 +829,9 @@ export function AgentSelector({
   /** Asks the main VM to list a card's sign-in again (`usePickerRoster.relist`). */
   onRelist?: (pick: CardPick, credentialId: string) => Promise<void>;
 }) {
+  const live = useLiveEvents();
+  const { identity } = useIdentity();
+  const viewerId = devUserId ?? identity.userId;
   // Route and model controls rebuild targets; each card keeps its version pick.
   const emitCarried = (
     base: readonly RunTargetSelection[],
@@ -1003,19 +1007,20 @@ export function AgentSelector({
     setPendingHarness(name);
     setLoadingHarnesses((loading) => [...loading.filter((n) => n !== name), name]);
     try {
+      // This runs in a click handler, not render; it records when the read began, so a change during it is caught.
+      // eslint-disable-next-line react-hooks/purity
+      const readAt = Date.now();
       let row = await onLoadAgentModels(name);
-      // A first-time sign-in has no list yet: re-read until the main VM stores one,
+      // A first-time sign-in has no list yet: re-read when the main VM stores one,
       // or say it has not once the wait runs out.
-      for (let waited = 0; catalogIsListing(row); waited += LISTING_POLL_MS) {
+      if (catalogIsListing(row)) {
         if (seq !== pickSeq.current.get(key)) return;
-        if (waited >= LISTING_DEADLINE_MS) {
-          setPendingHarness("");
-          setPickRefusal(`${name}: ${listingStalledMessage(name)}`);
-          return;
-        }
         setPickRefusal(`${name}: ${catalogUnavailableReasonLabel("listing")}`);
-        await new Promise((settle) => setTimeout(settle, LISTING_POLL_MS));
-        row = await onLoadAgentModels(name);
+        const listings = liveSubject.listings(viewerId);
+        row = await readUntil(live, listings ? [listings] : [], () => onLoadAgentModels(name),
+          (next) => !catalogIsListing(next), LISTING_DEADLINE_MS,
+          () => new Error(listingStalledMessage(name)), () => seq !== pickSeq.current.get(key), readAt);
+        if (seq !== pickSeq.current.get(key)) return;
       }
       resolvedRows.current.set(name, row);
       if (seq !== pickSeq.current.get(key)) return;

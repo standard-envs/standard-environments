@@ -1,9 +1,10 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.unstubAllGlobals();
 });
 
 import type {
@@ -13,6 +14,7 @@ import type {
 } from "@/contracts";
 
 import type { ActionMap, ModuleCapabilities } from "../types";
+import { emitChange, installFakeEventSource, liveWrapper, streamSubjects } from "@/lib/live-events.test-support";
 import SelfHostedServers from "./module";
 import { selfHostedServersConfigSchema } from "./manifest";
 import type { SelfHostedServersConfig } from "./manifest";
@@ -151,6 +153,8 @@ function renderModule(
       error: null,
       startedAt: null,
     }));
+  installFakeEventSource();
+  const { Wrapper } = liveWrapper();
   const result = render(
     <SelfHostedServers
       instanceId="sh"
@@ -170,6 +174,7 @@ function renderModule(
       }}
       capabilities={CAPS}
     />,
+    { wrapper: Wrapper },
   );
   return {
     ...result,
@@ -716,7 +721,7 @@ describe("studio load/unload (ticket 144, studio-load layer 2)", () => {
     expect(screen.queryByText("redundant probe failed")).not.toBeInTheDocument();
   });
 
-  it("reports failed polling without a second endpoint probe", async () => {
+  it("reports failed progress reads without a second endpoint probe", async () => {
     vi.useFakeTimers();
     const refresh = vi.fn(async () => {});
     const { load, loadProgress } = renderModule(
@@ -739,9 +744,15 @@ describe("studio load/unload (ticket 144, studio-load layer 2)", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: "Models" }));
     fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
-    await vi.advanceTimersByTimeAsync(0);
-    for (let i = 0; i < 4; i += 1) await vi.advanceTimersByTimeAsync(2000);
-    await vi.advanceTimersByTimeAsync(0);
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
+    expect(loadProgress).not.toHaveBeenCalled();
+    const [subject] = streamSubjects();
+    expect(subject).toMatch(/^endpoints:/);
+    for (let i = 0; i < 4; i += 1) {
+      await act(async () => { emitChange([subject!]); await vi.advanceTimersByTimeAsync(0); });
+    }
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
     expect(load).toHaveBeenCalledTimes(1);
     expect(loadProgress).toHaveBeenCalledTimes(4);
     expect(refresh).not.toHaveBeenCalled();

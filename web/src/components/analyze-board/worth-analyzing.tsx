@@ -97,7 +97,7 @@ export function WorthAnalyzing({ model, board, source, computedAt, userId }: {
   });
   const trials = read.data?.trial_ids ?? [];
   // A stored board reaches people a private report does not, so issues come from the reader's own read.
-  const issues = useQuery({ ...issuesQuery(userId, source, ""), refetchInterval: false, enabled: trials.length > 0 });
+  const issues = useQuery({ ...issuesQuery(userId, source, ""), enabled: trials.length > 0 });
   if (read.isError) return <p className="text-sm text-muted">Could not read what is new.</p>;
   if (!read.data || !trials.length) return null;
   const covered = new Set(model.ids.flatMap((id) => model.cfg[id].trial_ids ?? []));

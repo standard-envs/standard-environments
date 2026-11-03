@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { EndpointModel, StudioLoadStatus } from "@/contracts";
+import { emitChange, installFakeEventSource, liveWrapper, streamSubjects } from "@/lib/live-events.test-support";
 import { ModelSettingsForm } from "./model-settings-form";
 import type { SettingsSave } from "./model-sampling-form";
 
@@ -168,22 +169,28 @@ describe("Save settings", () => {
       const onSave = vi.fn().mockResolvedValue(undefined);
       const onLoad = vi.fn().mockResolvedValue(idleStatus("loading"));
       const onProgress = vi.fn().mockResolvedValue(idleStatus("loading"));
+      installFakeEventSource();
+      const { Wrapper } = liveWrapper();
       render(<ModelSettingsForm endpointId={ENDPOINT_ID} model={model()}
         onSaveReady={(next) => {save = next;}} onSave={onSave} onLoad={onLoad}
-        onUnload={vi.fn()} onLoadProgress={onProgress} onLoaded={vi.fn()} />);
+        onUnload={vi.fn()} onLoadProgress={onProgress} onLoaded={vi.fn()} />, { wrapper: Wrapper });
       let completed = false;
       let pending: Promise<boolean>;
       await act(async () => {pending = save!().then((value) => {completed = true; return value;});});
       const joined = save!();
+      // Past the server's wait budget, the save still waits and reads nothing on a timer.
       await act(async () => {await vi.advanceTimersByTimeAsync(902_000);});
       expect(completed).toBe(false);
+      expect(onProgress).not.toHaveBeenCalled();
       onProgress.mockResolvedValue(idleStatus("loaded"));
-      await act(async () => {await vi.advanceTimersByTimeAsync(2_000);});
+      const [subject] = streamSubjects();
+      expect(subject).toMatch(/^endpoints:/);
+      await act(async () => {emitChange([subject!]); await vi.advanceTimersByTimeAsync(1);});
       expect(await pending!).toBe(true);
       expect(await joined).toBe(true);
       expect(onSave).toHaveBeenCalledOnce();
       expect(onLoad).toHaveBeenCalledOnce();
-    } finally {vi.useRealTimers();}
+    } finally {vi.useRealTimers(); vi.unstubAllGlobals();}
   });
 
 });

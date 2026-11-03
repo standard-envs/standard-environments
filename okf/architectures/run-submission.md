@@ -435,8 +435,9 @@ Worker schema readiness now expects trial-metric-values migration `c4e81d27a9f5`
 
 The benchmark launcher and single-task setup group controls into Agent, Grading, and Execution. Every applicable control stays visible inline, including rounds, concurrency, spend limits, continuation, retries, and execution lane where supported; grouping adds no wizard steps or hidden advanced settings. Submission payloads, defaults, readiness checks, and lane authorization are unchanged.
 
-The shared judge picker polls a pending account model list every 3 seconds for up to
-120 seconds, including lists requested for an Anthropic API key or OAuth subscription.
+The shared judge picker re-reads a pending account model list when the main VM stores a
+listing (a `listings:` live event, `okf/architectures/live-events.md`) for up to 120
+seconds, including lists requested for an Anthropic API key or OAuth subscription.
 It shows that listing is pending, then offers a retry when the wait expires; an empty
 pending list does not mean the selected model was removed. A credential change or retry
 starts a new wait. These checks apply to every lane and every page using the shared
@@ -2192,7 +2193,7 @@ after apply; retries preserve both windows and admission rejects known-window dr
 A variant rename updates the selection after successful or failed load verification
 and requires launch retry so a request prepared with the old alias cannot be
 submitted. Failed verification preserves the saved requested settings in the
-rebound editor; applying or polling a standalone load also reconciles failures.
+rebound editor; applying or following a standalone load also reconciles failures.
 
 ## Studio lane admission (ticket 415, layer 3 of 3, 2026-09-16)
 
@@ -2414,7 +2415,8 @@ probe failures still block launch.
 `wait_reason=runner_image` after dataset publication and sandbox preflight, before
 admission spends capacity. Direct jobs, replacements, and grader-only runs use
 the same hold. The launcher allows selection and says "prepares automatically";
-readiness refreshes every five seconds. Job progress reports `preparing_runner`.
+readiness is read when the launcher opens, on window focus and on submit (2026-11-03,
+no timer), and the API still refuses a launch on a lane that is not ready. Job progress reports `preparing_runner`.
 The stage parser maps unknown API strings to `null`; Job, Run and RunGroupChild
 expose that nullable stage, while `SandboxStage` names known tone-map keys.
 A missing stage uses the status tone.

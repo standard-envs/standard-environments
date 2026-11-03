@@ -60,11 +60,10 @@ export function preparedDisplayQuery(trialId: string, userId: string, artifactPa
     staleTime: 30_000,
     gcTime: 5 * 60_000,
     retry: false,
-    refetchInterval: (query) => query.state.data?.state === "pending" ? 2_000 : false,
   });
 }
 
-/** Explicitly restart a failed durable preparation request without turning polling into retries. */
+/** Explicitly restart a failed durable preparation request without turning waiting into retries. */
 export async function retryPreparedDisplay(trialId: string, artifactPath = ROOT_TRAJECTORY): Promise<PreparedDisplay> {
   const response = await fetch(`${API_BASE_URL}/trials/${encodeURIComponent(trialId)}/display/retry?artifact_path=${encodeURIComponent(artifactPath)}`, { method: "POST", cache: "no-store" });
   if (!response.ok) throw new Error(`Trajectory preparation retry failed (${response.status}).`);

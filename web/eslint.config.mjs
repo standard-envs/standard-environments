@@ -60,6 +60,36 @@ const eslintConfig = defineConfig([
     rules: { "no-restricted-imports": "off" },
   },
 
+  /**
+   * No polling (CLAUDE.md Code rule 10): a page waits for the change it needs through
+   * `useLiveSubjects` (src/lib/live-events.tsx), never a timer that re-reads the server.
+   */
+  {
+    files: ["src/**/*.{ts,tsx}"],
+    ignores: ["src/**/*.test.{ts,tsx}", "src/**/*.test-support.{ts,tsx}"],
+    rules: {
+      "no-restricted-syntax": [
+        "error",
+        {
+          selector: "Property[key.name='refetchInterval']:not([value.value=false]):not([value.expression.value=false])",
+          message: "No polling (CLAUDE.md Code rule 10): subscribe the query with useLiveSubjects instead of refetchInterval.",
+        },
+        {
+          selector: "CallExpression:matches([callee.name='setInterval'], [callee.property.name='setInterval'])",
+          message: "No polling (CLAUDE.md Code rule 10): a repeating timer re-reads state that has not changed; wait for its live event.",
+        },
+        {
+          selector: ":matches(ForStatement, ForOfStatement, ForInStatement, WhileStatement, DoWhileStatement) NewExpression[callee.name='Promise'] CallExpression[callee.name='setTimeout']",
+          message: "No polling (CLAUDE.md Code rule 10): a sleep inside a loop is a poll; wait with readUntil or waitForQuery.",
+        },
+        {
+          selector: ":matches(ForStatement, ForOfStatement, ForInStatement, WhileStatement, DoWhileStatement) CallExpression[callee.property.name=/^(refetch|refetchQueries)$/]",
+          message: "No polling (CLAUDE.md Code rule 10): a re-read inside a loop is a poll; wait with readUntil or waitForQuery.",
+        },
+      ],
+    },
+  },
+
   globalIgnores([".next/**", "out/**", "build/**", "next-env.d.ts"]),
 ]);
 

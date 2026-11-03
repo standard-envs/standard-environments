@@ -1,0 +1,224 @@
+import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
+import { renderHook, waitFor } from "@testing-library/react";
+import { Activity, type ReactNode } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { LiveEvents, LiveEventsProvider, readUntil, useLiveSubjects } from "./live-events";
+import { emitChange, FakeSource, installFakeEventSource, markReady, streamSubjects } from "./live-events.test-support";
+
+const tick = () => new Promise<void>((resolve) => queueMicrotask(resolve));
+
+describe("LiveEvents", () => {
+  let client: QueryClient;
+  let invalidate: ReturnType<typeof vi.spyOn>;
+  beforeEach(() => {
+    installFakeEventSource();
+    client = new QueryClient();
+    invalidate = vi.spyOn(client, "invalidateQueries").mockResolvedValue();
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("opens one stream per tick for every subscribed subject and re-reads only matches", async () => {
+    const live = new LiveEvents(client, "/live");
+    live.add(["job:a", "user:me"], ["job", "a"]);
+    live.add(["job:b"], ["job", "b"]);
+    await tick();
+    expect(FakeSource.instances).toHaveLength(1);
+    expect(FakeSource.instances[0].url).toBe("/live?s=job%3Aa&s=job%3Ab&s=user%3Ame");
+    FakeSource.instances[0].changed(["job:b"]);
+    expect(invalidate).toHaveBeenCalledTimes(1);
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["job", "b"] });
+  });
+
+  it("re-reads everything once after a dropped stream comes back, and on resync", async () => {
+    const live = new LiveEvents(client, "/live");
+    live.add(["job:a"], ["job", "a"]);
+    live.add(["job:b"], ["job", "b"]);
+    await tick();
+    const stream = FakeSource.instances[0];
+    stream.emit("ready");
+    expect(invalidate).toHaveBeenCalledTimes(2);
+    stream.onerror?.();
+    stream.emit("ready");
+    expect(invalidate).toHaveBeenCalledTimes(4);
+    stream.emit("ready");
+    expect(invalidate).toHaveBeenCalledTimes(4);
+    stream.emit("resync");
+    expect(invalidate).toHaveBeenCalledTimes(6);
+  });
+
+  it("keeps the old stream until the new subject set is ready, then closes every older one", async () => {
+    const live = new LiveEvents(client, "/live");
+    const removeA = live.add(["job:a"], ["job", "a"]);
+    await tick();
+    live.add(["job:b"], ["job", "b"]);
+    await tick();
+    removeA();
+    await tick();
+    const [first, second, third] = FakeSource.instances;
+    expect(first.closed || second.closed).toBe(false);
+    second.changed(["job:b"]);
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["job", "b"] });
+    third.emit("ready");
+    expect(first.closed && second.closed && !third.closed).toBe(true);
+    expect(third.url).toBe("/live?s=job%3Ab");
+  });
+
+  it("re-reads a subscription once when its stream starts hearing a new subject, and not for one already heard", async () => {
+    const live = new LiveEvents(client, "/live");
+    live.add(["job:a"], ["job", "a"]);
+    await tick();
+    FakeSource.instances[0].emit("ready");
+    expect(invalidate).toHaveBeenCalledTimes(1);
+    live.add(["job:a"], ["job", "a", "again"]);
+    await tick();
+    expect(FakeSource.instances).toHaveLength(1);
+    expect(invalidate).toHaveBeenCalledTimes(1);
+    live.add(["job:c"], ["job", "c"]);
+    await tick();
+    FakeSource.instances[1].emit("ready");
+    expect(invalidate).toHaveBeenCalledTimes(2);
+    expect(invalidate).toHaveBeenLastCalledWith({ queryKey: ["job", "c"] });
+  });
+
+  it("re-reads a late subscriber whose read began before a change its stream already delivered", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const live = new LiveEvents(client, "/live");
+      live.add(["job:a"], ["job", "a"]);
+      await tick();
+      FakeSource.instances[0].emit("ready");
+      invalidate.mockClear();
+      vi.setSystemTime(1_000);
+      await client.fetchQuery({ queryKey: ["early"], queryFn: () => 1 });
+      vi.setSystemTime(2_000);
+      FakeSource.instances[0].changed(["job:a"]);
+      vi.setSystemTime(3_000);
+      await client.fetchQuery({ queryKey: ["late"], queryFn: () => 1 });
+      invalidate.mockClear();
+      live.add(["job:a"], ["early"]);
+      live.add(["job:a"], ["late"]);
+      const read = vi.fn();
+      live.add(["job:a"], read, 1_500);
+      expect(invalidate).toHaveBeenCalledTimes(1);
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: ["early"] });
+      expect(read).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not re-read again when the read a frame started changes the subscription's subjects", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      invalidate.mockImplementation(async (filters: { queryKey: readonly unknown[] }) => {
+        await client.fetchQuery({ queryKey: filters.queryKey, queryFn: () => 1 });
+      });
+      vi.setSystemTime(1_000);
+      await client.fetchQuery({ queryKey: ["runs"], queryFn: () => 1 });
+      const live = new LiveEvents(client, "/live");
+      const stop = live.add(["job:a", "user:me"], ["runs"]);
+      await tick();
+      vi.setSystemTime(2_000);
+      FakeSource.instances[0].changed(["job:a", "user:me"]);
+      expect(invalidate).toHaveBeenCalledTimes(1);
+      stop();
+      live.add(["user:me"], ["runs"]);
+      expect(invalidate).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("closes the stream when the last subscription leaves", async () => {
+    const live = new LiveEvents(client, "/live");
+    const remove = live.add(["job:a"], ["job", "a"]);
+    await tick();
+    remove();
+    await tick();
+    expect(FakeSource.instances[0].closed).toBe(true);
+    expect(FakeSource.instances).toHaveLength(1);
+  });
+});
+
+describe("readUntil", () => {
+  beforeEach(() => installFakeEventSource());
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("reads again only on a change or once the stream listens, and resolves when done", async () => {
+    vi.useFakeTimers();
+    try {
+      const client = new QueryClient();
+      const live = new LiveEvents(client, "/live");
+      const read = vi.fn().mockResolvedValueOnce("listing").mockResolvedValueOnce("listing").mockResolvedValue("listed");
+      const result = readUntil(live, ["listings:me"], read, (value) => value === "listed", 120_000, () => new Error("late"), () => false, Date.now());
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(read).not.toHaveBeenCalled();
+      FakeSource.instances[0].emit("ready");
+      await vi.advanceTimersByTimeAsync(1);
+      expect(read).toHaveBeenCalledTimes(1);
+      FakeSource.instances[0].changed(["listings:me"]);
+      await vi.advanceTimersByTimeAsync(1);
+      FakeSource.instances[0].changed(["listings:me"]);
+      await expect(result).resolves.toBe("listed");
+      expect(read).toHaveBeenCalledTimes(3);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(FakeSource.instances[0].closed).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("rejects at the deadline without reading", async () => {
+    vi.useFakeTimers();
+    try {
+      const live = new LiveEvents(new QueryClient(), "/live");
+      const read = vi.fn();
+      const result = readUntil(live, ["listings:me"], read, () => false, 120_000, () => new Error("late"), () => false, Date.now());
+      const settled = expect(result).rejects.toThrow("late");
+      await vi.advanceTimersByTimeAsync(120_000);
+      await settled;
+      expect(read).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("LiveEventsProvider", () => {
+  beforeEach(() => installFakeEventSource());
+  afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
+
+  it("re-reads once on ready and once per change after the provider is hidden and shown", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(1_000);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    let finished = false;
+    const read = vi.fn(async () => (finished ? [] : ["job:a"]));
+    let mode: "visible" | "hidden" = "visible";
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}><Activity mode={mode}><LiveEventsProvider>{children}</LiveEventsProvider></Activity></QueryClientProvider>
+    );
+    const view = renderHook(() => {
+      const runs = useQuery({ queryKey: ["runs"], queryFn: read });
+      useLiveSubjects(["user:me", ...(runs.data ?? [])], ["runs"]);
+    }, { wrapper });
+    await waitFor(() => expect(streamSubjects()).toEqual(["job:a", "user:me"]));
+    markReady();
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+    mode = "hidden";
+    view.rerender();
+    mode = "visible";
+    view.rerender();
+    await waitFor(() => expect(streamSubjects()).toEqual(["job:a", "user:me"]));
+    const shown = read.mock.calls.length;
+    markReady();
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(shown + 1));
+    vi.setSystemTime(2_000);
+    finished = true;
+    emitChange(["job:a", "user:me"]);
+    await waitFor(() => expect(streamSubjects()).toEqual(["user:me"]));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(read).toHaveBeenCalledTimes(shown + 2);
+  });
+});

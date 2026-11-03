@@ -77,6 +77,7 @@ import {
   runGroupWith,
   serve,
 } from "./custom-benchmark-detail.test-support";
+import { emitChange } from "@/lib/live-events.test-support";
 
 /** A batch page as the server sends it when it has no totals to report. */
 const NO_RUN_TOTALS = { configurations: [], gradeCounts: {}, scoresUpdating: false, scoresStale: false } as const;
@@ -92,8 +93,12 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   routerPush.mockReset();
 });
+
+/** The id `runGroupWith` gives a group when none is named. */
+const GROUP = "11111111-0000-4000-8000-0000000000aa";
 
 
 it("moves a task down and saves the full order", async () => {
@@ -926,7 +931,9 @@ it("rereads the members when a run group settles, and not on a timer", async () 
     const before = reads();
 
     groups.mockResolvedValue(groupPage([runGroupWith(0)]));
-    await act(() => vi.advanceTimersByTimeAsync(6_000));
+    await act(() => vi.advanceTimersByTimeAsync(120_000));
+    expect(reads()).toBe(before);
+    await act(async () => { emitChange([`run_group:${GROUP}`]); });
     await waitFor(() => expect(reads()).toBe(before + 1));
     await act(() => vi.advanceTimersByTimeAsync(120_000));
     expect(reads()).toBe(before + 1);
@@ -949,9 +956,12 @@ it("rereads the members for a group first seen finished, once", async () => {
     const before = reads();
 
     groups.mockResolvedValue(groupPage([runGroupWith(0, "finished-fast")]));
-    await act(() => vi.advanceTimersByTimeAsync(31_000));
+    await act(() => vi.advanceTimersByTimeAsync(120_000));
+    expect(reads()).toBe(before);
+    await act(async () => { emitChange(["user:dev-contributor"]); });
     await waitFor(() => expect(reads()).toBe(before + 1));
-    await act(() => vi.advanceTimersByTimeAsync(31_000));
+    await act(async () => { emitChange(["user:dev-contributor"]); });
+    await act(() => vi.advanceTimersByTimeAsync(120_000));
     expect(reads()).toBe(before + 1);
   } finally {
     vi.useRealTimers();
@@ -974,12 +984,16 @@ it("follows a running group pushed off the first page until it really settles", 
 
     const newer = Array.from({ length: 50 }, (_, index) => runGroupWith(1, `newer-${index}`));
     groups.mockResolvedValue(groupPage(newer));
-    await act(() => vi.advanceTimersByTimeAsync(6_000));
+    await act(() => vi.advanceTimersByTimeAsync(120_000));
+    expect(one).not.toHaveBeenCalled();
+    await act(async () => { emitChange(["user:dev-contributor"]); });
     await waitFor(() => expect(one).toHaveBeenCalled());
     expect(reads()).toBe(before);
 
     one.mockResolvedValue(runGroupWith(0, "long-runner"));
-    await act(() => vi.advanceTimersByTimeAsync(6_000));
+    await act(() => vi.advanceTimersByTimeAsync(120_000));
+    expect(reads()).toBe(before);
+    await act(async () => { emitChange(["run_group:long-runner"]); });
     await waitFor(() => expect(reads()).toBe(before + 1));
   } finally {
     vi.useRealTimers();
@@ -1853,7 +1867,9 @@ it("refreshes an open leaderboard when its watched run settles", async () => {
     await waitFor(() => expect(groups).toHaveBeenCalled());
     const before = leaderboard.mock.calls.length;
     groups.mockResolvedValue(groupPage([runGroupWith(0)]));
-    await act(() => vi.advanceTimersByTimeAsync(6_000));
+    await act(() => vi.advanceTimersByTimeAsync(120_000));
+    expect(leaderboard).toHaveBeenCalledTimes(before);
+    await act(async () => { emitChange([`run_group:${GROUP}`]); });
     await waitFor(() => expect(leaderboard).toHaveBeenCalledTimes(before + 1));
   } finally {
     vi.useRealTimers();
