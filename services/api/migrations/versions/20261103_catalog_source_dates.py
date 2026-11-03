@@ -13,6 +13,90 @@ down_revision = "453d5f70e2e0"
 branch_labels = None
 depends_on = None
 
+_FIRST_DATES = (
+    ("MathArena/aime_2026", "2026-02-13"),
+    ("aacr-bench/aacr-bench", "2026-02-02"),
+    ("aider-polyglot/aider-polyglot", "2024-12-22"),
+    ("ale/ale", "2026-05-04"),
+    ("algotune/algotune", "2025-07-02"),
+    ("ampermbench/ampermbench", "2026-04-04"),
+    ("apex-agents/apex-agents", "2026-01-14"),
+    ("apexintelligence-ai/asi-bench-seed31415-b1", "2026-07-28"),
+    ("apexintelligence-ai/asi-bench-seed31415-b2", "2026-07-28"),
+    ("apexintelligence-ai/asi-bench-seed31415-b3", "2026-07-28"),
+    ("apexintelligence-ai/asi-bench-seed31415-b4", "2026-07-28"),
+    ("aspi/aspi", "2026-05-13"),
+    ("authorizationbench/authorizationbench", "2026-10-20"),
+    ("benchflow/skillsbench", "2026-05-05"),
+    ("clashbench/clashbench", "2026-09-15"),
+    ("claw-swe-bench/claw-swe-bench", "2026-06-10"),
+    ("clbench/clbench", "2026-01-26"),
+    ("continualskillbench/continualskillbench", "2026-08-04"),
+    ("dabstep/dabstep", "2024-12-21"),
+    ("dacode/dacode", "2024-05-29"),
+    ("dataworld-bench/dataworld-bench", "2026-10-13"),
+    ("delta-tau-bench/delta-tau-bench", "2026-10-25"),
+    ("dmaic-bench/dmaic-bench", "2026-10-22"),
+    ("dolphinbench/dolphinbench", "2026-09-22"),
+    ("duma-benchmark/duma-benchmark", "2025-10-30"),
+    ("facebook/BigOBench", "2025-03-14"),
+    ("gameasg-bench/gameasg-bench", "2026-09-17"),
+    ("google/simpleqa-verified", "2025-09-22"),
+    ("healthbench/healthbench", "2025-08-27"),
+    ("hera-bench/hera-bench", "2026-10-16"),
+    ("hil-bench/hil-bench", "2026-03-27"),
+    ("ineqmath/ineqmath", "2025-05-15"),
+    ("infuse/infuse", "2026-10-14"),
+    ("lab-bench/lab-bench", "2024-07-13"),
+    ("lakera/b3-agent-security-benchmark-weak", "2025-11-04"),
+    ("lawbench/lawbench", "2023-09-01"),
+    ("legalbench/legalbench", "2023-03-16"),
+    ("metrollm-bench/metrollm-bench", "2026-06-19"),
+    ("metrollm-bench/metrollm-bench-tier1-heldout", "2026-06-19"),
+    ("mimo-v2.6-rl-harbor-code/mimo-v2.6-rl-harbor-code", "2026-09-26"),
+    ("mimo-v2.6-rl-harbor-general/mimo-v2.6-rl-harbor-general", "2026-09-26"),
+    ("mimo-v2.6-rl-harbor-music/mimo-v2.6-rl-harbor-music", "2026-09-26"),
+    ("mimo-v2.6-rl-harbor-terminal/mimo-v2.6-rl-harbor-terminal", "2026-09-26"),
+    ("mimo-v2.6-rl-harbor-webdev/mimo-v2.6-rl-harbor-webdev", "2026-09-26"),
+    ("mlops-bench/mlops-bench", "2026-09-30"),
+    ("nvidia/cvdp_benchmark", "2025-06-18"),
+    ("openai/frontierscience", "2025-12-15"),
+    ("pinchbench/pinchbench", "2026-02-11"),
+    ("repo2rlenv-cli-gym/repo2rlenv-cli-gym", "2026-09-14"),
+    ("repo2rlenv-code-instruct/repo2rlenv-code-instruct", "2026-07-21"),
+    ("repo2rlenv-commit-runtime/repo2rlenv-commit-runtime", "2026-06-16"),
+    ("repo2rlenv-cve-patches/repo2rlenv-cve-patches", "2026-06-18"),
+    ("repo2rlenv-dataarc/repo2rlenv-dataarc", "2026-09-14"),
+    ("repo2rlenv-endless-terminals/repo2rlenv-endless-terminals", "2026-09-14"),
+    ("repo2rlenv-equivalence-tests/repo2rlenv-equivalence-tests", "2026-07-22"),
+    ("repo2rlenv-r2e-gym/repo2rlenv-r2e-gym", "2026-09-14"),
+    ("repo2rlenv-r2e/repo2rlenv-r2e", "2026-09-14"),
+    ("repo2rlenv-scaler/repo2rlenv-scaler", "2026-09-14"),
+    ("repo2rlenv-swe-flow/repo2rlenv-swe-flow", "2026-09-14"),
+    ("repo2rlenv-swe-gen/repo2rlenv-swe-gen", "2026-09-14"),
+    ("repo2rlenv-swe-next/repo2rlenv-swe-next", "2026-09-14"),
+    ("repo2rlenv-swe-smith/repo2rlenv-swe-smith", "2026-09-14"),
+    ("repo2rlenv-terminalworld/repo2rlenv-terminalworld", "2026-09-14"),
+    ("repo2rlenv-tmax/repo2rlenv-tmax", "2026-09-14"),
+    ("rli/rli", "2025-11-01"),
+    ("rubricbench/rubricbench", "2026-03-01"),
+    ("sabench/sabench", "2026-10-25"),
+    ("scaleai/drugdiscoverybench", "2026-06-26"),
+    ("skillcorpus-lifecycle/skillcorpus-lifecycle", "2026-10-23"),
+    ("sldbench/sldbench", "2025-07-27"),
+    ("smoldataenvs-harbor-eval/smoldataenvs-harbor-eval", "2026-09-24"),
+    ("smoldataenvs-harbor-test/smoldataenvs-harbor-test", "2026-09-24"),
+    ("spreadsheetbench-verified/spreadsheetbench-verified", "2025-08-04"),
+    ("sunblaze-ucb/cybergym", "2025-05-14"),
+    ("swe-prometheus/swe-prometheus", "2026-09-08"),
+    ("swe-residual/swe-residual", "2026-10-19"),
+    ("swebench-multilingual/swebench-multilingual", "2025-04-29"),
+    ("swesmith/swesmith", "2025-05-01"),
+    ("swtbench/swtbench", "2025-02-25"),
+    ("tau-indian-banking/tau-indian-banking", "2026-08-31"),
+    ("wildawm/wildawm", "2026-10-18"),
+)
+
 
 def upgrade() -> None:
     """Fill missing dates from sibling versions, then from the upstream source."""
@@ -24,132 +108,14 @@ def upgrade() -> None:
         "WHERE source_published_at IS NOT NULL GROUP BY name) AS s "
         "WHERE p.name = s.name AND p.source_published_at IS NULL"
     )
+    values = ", ".join(
+        f"('{name}', TIMESTAMPTZ '{day} 00:00:00+00')" for name, day in _FIRST_DATES
+    )
     op.execute(
-        "UPDATE canonical_dataset_publications "
-        "SET source_published_at = CASE name "
-        "WHEN 'MathArena/aime_2026' THEN TIMESTAMPTZ '2026-02-13 00:00:00+00' "
-        "WHEN 'aacr-bench/aacr-bench' THEN TIMESTAMPTZ '2026-02-02 00:00:00+00' "
-        "WHEN 'aider-polyglot/aider-polyglot' THEN TIMESTAMPTZ '2024-12-22 00:00:00+00' "
-        "WHEN 'ale/ale' THEN TIMESTAMPTZ '2026-05-04 00:00:00+00' "
-        "WHEN 'algotune/algotune' THEN TIMESTAMPTZ '2025-07-02 00:00:00+00' "
-        "WHEN 'ampermbench/ampermbench' THEN TIMESTAMPTZ '2026-04-04 00:00:00+00' "
-        "WHEN 'apex-agents/apex-agents' THEN TIMESTAMPTZ '2026-01-14 00:00:00+00' "
-        "WHEN 'apexintelligence-ai/asi-bench-seed31415-b1' THEN TIMESTAMPTZ '2026-07-28 00:00:00+00' "
-        "WHEN 'apexintelligence-ai/asi-bench-seed31415-b2' THEN TIMESTAMPTZ '2026-07-28 00:00:00+00' "
-        "WHEN 'apexintelligence-ai/asi-bench-seed31415-b3' THEN TIMESTAMPTZ '2026-07-28 00:00:00+00' "
-        "WHEN 'apexintelligence-ai/asi-bench-seed31415-b4' THEN TIMESTAMPTZ '2026-07-28 00:00:00+00' "
-        "WHEN 'aspi/aspi' THEN TIMESTAMPTZ '2026-05-13 00:00:00+00' "
-        "WHEN 'authorizationbench/authorizationbench' THEN TIMESTAMPTZ '2026-10-20 00:00:00+00' "
-        "WHEN 'benchflow/skillsbench' THEN TIMESTAMPTZ '2026-05-05 00:00:00+00' "
-        "WHEN 'clashbench/clashbench' THEN TIMESTAMPTZ '2026-09-15 00:00:00+00' "
-        "WHEN 'claw-swe-bench/claw-swe-bench' THEN TIMESTAMPTZ '2026-06-10 00:00:00+00' "
-        "WHEN 'clbench/clbench' THEN TIMESTAMPTZ '2026-01-26 00:00:00+00' "
-        "WHEN 'continualskillbench/continualskillbench' THEN TIMESTAMPTZ '2026-08-04 00:00:00+00' "
-        "WHEN 'dabstep/dabstep' THEN TIMESTAMPTZ '2024-12-21 00:00:00+00' "
-        "WHEN 'dacode/dacode' THEN TIMESTAMPTZ '2024-05-29 00:00:00+00' "
-        "WHEN 'dataworld-bench/dataworld-bench' THEN TIMESTAMPTZ '2026-10-13 00:00:00+00' "
-        "WHEN 'delta-tau-bench/delta-tau-bench' THEN TIMESTAMPTZ '2026-10-25 00:00:00+00' "
-        "WHEN 'dmaic-bench/dmaic-bench' THEN TIMESTAMPTZ '2026-10-22 00:00:00+00' "
-        "WHEN 'dolphinbench/dolphinbench' THEN TIMESTAMPTZ '2026-09-22 00:00:00+00' "
-        "WHEN 'duma-benchmark/duma-benchmark' THEN TIMESTAMPTZ '2025-10-30 00:00:00+00' "
-        "WHEN 'facebook/BigOBench' THEN TIMESTAMPTZ '2025-03-14 00:00:00+00' "
-        "WHEN 'gameasg-bench/gameasg-bench' THEN TIMESTAMPTZ '2026-09-17 00:00:00+00' "
-        "WHEN 'google/simpleqa-verified' THEN TIMESTAMPTZ '2025-09-22 00:00:00+00' "
-        "WHEN 'healthbench/healthbench' THEN TIMESTAMPTZ '2025-08-27 00:00:00+00' "
-        "WHEN 'hera-bench/hera-bench' THEN TIMESTAMPTZ '2026-10-16 00:00:00+00' "
-        "WHEN 'hil-bench/hil-bench' THEN TIMESTAMPTZ '2026-03-27 00:00:00+00' "
-        "WHEN 'ineqmath/ineqmath' THEN TIMESTAMPTZ '2025-05-15 00:00:00+00' "
-        "WHEN 'infuse/infuse' THEN TIMESTAMPTZ '2026-10-14 00:00:00+00' "
-        "WHEN 'lab-bench/lab-bench' THEN TIMESTAMPTZ '2024-07-13 00:00:00+00' "
-        "WHEN 'lakera/b3-agent-security-benchmark-weak' THEN TIMESTAMPTZ '2025-11-04 00:00:00+00' "
-        "WHEN 'lawbench/lawbench' THEN TIMESTAMPTZ '2023-09-01 00:00:00+00' "
-        "WHEN 'legalbench/legalbench' THEN TIMESTAMPTZ '2023-03-16 00:00:00+00' "
-        "WHEN 'metrollm-bench/metrollm-bench' THEN TIMESTAMPTZ '2026-06-19 00:00:00+00' "
-        "WHEN 'metrollm-bench/metrollm-bench-tier1-heldout' THEN TIMESTAMPTZ '2026-06-19 00:00:00+00' "
-        "WHEN 'mimo-v2.6-rl-harbor-code/mimo-v2.6-rl-harbor-code' THEN TIMESTAMPTZ '2026-09-26 00:00:00+00' "
-        "WHEN 'mimo-v2.6-rl-harbor-general/mimo-v2.6-rl-harbor-general' THEN TIMESTAMPTZ '2026-09-26 00:00:00+00' "
-        "WHEN 'mimo-v2.6-rl-harbor-music/mimo-v2.6-rl-harbor-music' THEN TIMESTAMPTZ '2026-09-26 00:00:00+00' "
-        "WHEN 'mimo-v2.6-rl-harbor-terminal/mimo-v2.6-rl-harbor-terminal' THEN TIMESTAMPTZ '2026-09-26 00:00:00+00' "
-        "WHEN 'mimo-v2.6-rl-harbor-webdev/mimo-v2.6-rl-harbor-webdev' THEN TIMESTAMPTZ '2026-09-26 00:00:00+00' "
-        "WHEN 'mlops-bench/mlops-bench' THEN TIMESTAMPTZ '2026-09-30 00:00:00+00' "
-        "WHEN 'nvidia/cvdp_benchmark' THEN TIMESTAMPTZ '2025-06-18 00:00:00+00' "
-        "WHEN 'openai/frontierscience' THEN TIMESTAMPTZ '2025-12-15 00:00:00+00' "
-        "WHEN 'pinchbench/pinchbench' THEN TIMESTAMPTZ '2026-02-11 00:00:00+00' "
-        "WHEN 'repo2rlenv-cli-gym/repo2rlenv-cli-gym' THEN TIMESTAMPTZ '2026-09-14 00:00:00+00' "
-        "WHEN 'repo2rlenv-code-instruct/repo2rlenv-code-instruct' THEN TIMESTAMPTZ '2026-07-21 00:00:00+00' "
-        "WHEN 'repo2rlenv-commit-runtime/repo2rlenv-commit-runtime' THEN TIMESTAMPTZ '2026-06-16 00:00:00+00' "
-        "WHEN 'repo2rlenv-cve-patches/repo2rlenv-cve-patches' THEN TIMESTAMPTZ '2026-06-18 00:00:00+00' "
-        "WHEN 'repo2rlenv-dataarc/repo2rlenv-dataarc' THEN TIMESTAMPTZ '2026-09-14 00:00:00+00' "
-        "WHEN 'repo2rlenv-endless-terminals/repo2rlenv-endless-terminals' THEN TIMESTAMPTZ '2026-09-14 00:00:00+00' "
-        "WHEN 'repo2rlenv-equivalence-tests/repo2rlenv-equivalence-tests' THEN TIMESTAMPTZ '2026-07-22 00:00:00+00' "
-        "WHEN 'repo2rlenv-r2e-gym/repo2rlenv-r2e-gym' THEN TIMESTAMPTZ '2026-09-14 00:00:00+00' "
-        "WHEN 'repo2rlenv-r2e/repo2rlenv-r2e' THEN TIMESTAMPTZ '2026-09-14 00:00:00+00' "
-        "WHEN 'repo2rlenv-scaler/repo2rlenv-scaler' THEN TIMESTAMPTZ '2026-09-14 00:00:00+00' "
-        "WHEN 'repo2rlenv-swe-flow/repo2rlenv-swe-flow' THEN TIMESTAMPTZ '2026-09-14 00:00:00+00' "
-        "WHEN 'repo2rlenv-swe-gen/repo2rlenv-swe-gen' THEN TIMESTAMPTZ '2026-09-14 00:00:00+00' "
-        "WHEN 'repo2rlenv-swe-next/repo2rlenv-swe-next' THEN TIMESTAMPTZ '2026-09-14 00:00:00+00' "
-        "WHEN 'repo2rlenv-swe-smith/repo2rlenv-swe-smith' THEN TIMESTAMPTZ '2026-09-14 00:00:00+00' "
-        "WHEN 'repo2rlenv-terminalworld/repo2rlenv-terminalworld' THEN TIMESTAMPTZ '2026-09-14 00:00:00+00' "
-        "WHEN 'repo2rlenv-tmax/repo2rlenv-tmax' THEN TIMESTAMPTZ '2026-09-14 00:00:00+00' "
-        "WHEN 'rli/rli' THEN TIMESTAMPTZ '2025-11-01 00:00:00+00' "
-        "WHEN 'rubricbench/rubricbench' THEN TIMESTAMPTZ '2026-03-01 00:00:00+00' "
-        "WHEN 'sabench/sabench' THEN TIMESTAMPTZ '2026-10-25 00:00:00+00' "
-        "WHEN 'scaleai/drugdiscoverybench' THEN TIMESTAMPTZ '2026-06-26 00:00:00+00' "
-        "WHEN 'skillcorpus-lifecycle/skillcorpus-lifecycle' THEN TIMESTAMPTZ '2026-10-23 00:00:00+00' "
-        "WHEN 'sldbench/sldbench' THEN TIMESTAMPTZ '2025-07-27 00:00:00+00' "
-        "WHEN 'smoldataenvs-harbor-eval/smoldataenvs-harbor-eval' THEN TIMESTAMPTZ '2026-09-24 00:00:00+00' "
-        "WHEN 'smoldataenvs-harbor-test/smoldataenvs-harbor-test' THEN TIMESTAMPTZ '2026-09-24 00:00:00+00' "
-        "WHEN 'spreadsheetbench-verified/spreadsheetbench-verified' THEN TIMESTAMPTZ '2025-08-04 00:00:00+00' "
-        "WHEN 'sunblaze-ucb/cybergym' THEN TIMESTAMPTZ '2025-05-14 00:00:00+00' "
-        "WHEN 'swe-prometheus/swe-prometheus' THEN TIMESTAMPTZ '2026-09-08 00:00:00+00' "
-        "WHEN 'swe-residual/swe-residual' THEN TIMESTAMPTZ '2026-10-19 00:00:00+00' "
-        "WHEN 'swebench-multilingual/swebench-multilingual' THEN TIMESTAMPTZ '2025-04-29 00:00:00+00' "
-        "WHEN 'swesmith/swesmith' THEN TIMESTAMPTZ '2025-05-01 00:00:00+00' "
-        "WHEN 'swtbench/swtbench' THEN TIMESTAMPTZ '2025-02-25 00:00:00+00' "
-        "WHEN 'tau-indian-banking/tau-indian-banking' THEN TIMESTAMPTZ '2026-08-31 00:00:00+00' "
-        "WHEN 'wildawm/wildawm' THEN TIMESTAMPTZ '2026-10-18 00:00:00+00' "
-        "END "
-        "WHERE source_published_at IS NULL AND name IN ("
-        "'MathArena/aime_2026','aacr-bench/aacr-bench','aider-polyglot/aider-po"
-        "lyglot','ale/ale','algotune/algotune','ampermbench/ampermbench','apex-"
-        "agents/apex-agents','apexintelligence-ai/asi-bench-seed31415-b1','apex"
-        "intelligence-ai/asi-bench-seed31415-b2','apexintelligence-ai/asi-bench"
-        "-seed31415-b3','apexintelligence-ai/asi-bench-seed31415-b4','aspi/aspi"
-        "','authorizationbench/authorizationbench','benchflow/skillsbench','cla"
-        "shbench/clashbench','claw-swe-bench/claw-swe-bench','clbench/clbench',"
-        "'continualskillbench/continualskillbench','dabstep/dabstep','dacode/da"
-        "code','dataworld-bench/dataworld-bench','delta-tau-bench/delta-tau-ben"
-        "ch','dmaic-bench/dmaic-bench','dolphinbench/dolphinbench','duma-benchm"
-        "ark/duma-benchmark','facebook/BigOBench','gameasg-bench/gameasg-bench'"
-        ",'google/simpleqa-verified','healthbench/healthbench','hera-bench/hera"
-        "-bench','hil-bench/hil-bench','ineqmath/ineqmath','infuse/infuse','lab"
-        "-bench/lab-bench','lakera/b3-agent-security-benchmark-weak','lawbench/"
-        "lawbench','legalbench/legalbench','metrollm-bench/metrollm-bench','met"
-        "rollm-bench/metrollm-bench-tier1-heldout','mimo-v2.6-rl-harbor-code/mi"
-        "mo-v2.6-rl-harbor-code','mimo-v2.6-rl-harbor-general/mimo-v2.6-rl-harb"
-        "or-general','mimo-v2.6-rl-harbor-music/mimo-v2.6-rl-harbor-music','mim"
-        "o-v2.6-rl-harbor-terminal/mimo-v2.6-rl-harbor-terminal','mimo-v2.6-rl-"
-        "harbor-webdev/mimo-v2.6-rl-harbor-webdev','mlops-bench/mlops-bench','n"
-        "vidia/cvdp_benchmark','openai/frontierscience','pinchbench/pinchbench'"
-        ",'repo2rlenv-cli-gym/repo2rlenv-cli-gym','repo2rlenv-code-instruct/rep"
-        "o2rlenv-code-instruct','repo2rlenv-commit-runtime/repo2rlenv-commit-ru"
-        "ntime','repo2rlenv-cve-patches/repo2rlenv-cve-patches','repo2rlenv-dat"
-        "aarc/repo2rlenv-dataarc','repo2rlenv-endless-terminals/repo2rlenv-endl"
-        "ess-terminals','repo2rlenv-equivalence-tests/repo2rlenv-equivalence-te"
-        "sts','repo2rlenv-r2e-gym/repo2rlenv-r2e-gym','repo2rlenv-r2e/repo2rlen"
-        "v-r2e','repo2rlenv-scaler/repo2rlenv-scaler','repo2rlenv-swe-flow/repo"
-        "2rlenv-swe-flow','repo2rlenv-swe-gen/repo2rlenv-swe-gen','repo2rlenv-s"
-        "we-next/repo2rlenv-swe-next','repo2rlenv-swe-smith/repo2rlenv-swe-smit"
-        "h','repo2rlenv-terminalworld/repo2rlenv-terminalworld','repo2rlenv-tma"
-        "x/repo2rlenv-tmax','rli/rli','rubricbench/rubricbench','sabench/sabenc"
-        "h','scaleai/drugdiscoverybench','skillcorpus-lifecycle/skillcorpus-lif"
-        "ecycle','sldbench/sldbench','smoldataenvs-harbor-eval/smoldataenvs-har"
-        "bor-eval','smoldataenvs-harbor-test/smoldataenvs-harbor-test','spreads"
-        "heetbench-verified/spreadsheetbench-verified','sunblaze-ucb/cybergym',"
-        "'swe-prometheus/swe-prometheus','swe-residual/swe-residual','swebench-"
-        "multilingual/swebench-multilingual','swesmith/swesmith','swtbench/swtb"
-        "ench','tau-indian-banking/tau-indian-banking','wildawm/wildawm'"
-        ")"
+        "UPDATE canonical_dataset_publications AS p "
+        "SET source_published_at = v.first_at "
+        f"FROM (VALUES {values}) AS v(name, first_at) "
+        "WHERE p.name = v.name AND p.source_published_at IS NULL"
     )
 
 
